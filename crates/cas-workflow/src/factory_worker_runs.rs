@@ -442,6 +442,18 @@ pub fn owner_current(root: &Path, id: &str) -> bool {
     load(root, id).and_then(|run| worker_current(root, &run)).unwrap_or(false)
 }
 
+/// Detached runners whose worker can still receive their result. They run in
+/// their own session by design, so an adopted parent does not orphan them.
+pub fn live_runners(root: &Path) -> Vec<u32> {
+    let now = Utc::now();
+    entries(root)
+        .unwrap_or_default()
+        .iter()
+        .filter(|run| alive(run, now) && worker_current(root, run).unwrap_or(true))
+        .filter_map(|run| run.pid)
+        .collect()
+}
+
 /// cas-fa0f: the PASS receipt lines this run appended to its log, so the one
 /// completion wake carries the result without a log read.
 fn receipt_lines(run: &Run) -> Vec<String> {

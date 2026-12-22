@@ -63,14 +63,26 @@ pub fn retire_workers_with_snapshot(
         None,
         (label != "_retired-workers").then_some(label),
         retirement_process_uses,
-        |root, worktree| {
-            let tasks = crate::store::open_task_store(root)
-                .map_err(io::Error::other)?
-                .list(None)
-                .map_err(io::Error::other)?;
-            Ok(registered_live_owner(root, worktree)? || !delivery_safe(agents, &tasks))
-        },
+        |root, worktree| Ok(unfinished(root, worktree, agents)?.is_some()),
     )
+}
+
+/// The one definition of a finished owner, shared by shutdown and GC: its
+/// worker is dead and its delivery is safe to leave. `Some` names what is not.
+fn unfinished(cas_root: &Path, worktree: &Path, agents: &[cas_types::Agent]) -> io::Result<Option<&'static str>> {
+    if registered_live_owner(cas_root, worktree)? {
+        return Ok(Some("its worker is live"));
+    }
+    let tasks = snapshot_workers_tasks(cas_root, agents)?;
+    Ok((!delivery_safe(agents, &tasks)).then_some("its worker has an open task, or uncommitted or unpushed work"))
+}
+
+/// [`unfinished`] for a checkout whose worker registration may be gone.
+fn checkout_unfinished(cas_root: &Path, worktree: &Path) -> io::Result<Option<&'static str>> {
+    let name = worktree.file_name().ok_or_else(|| io::Error::other("missing worker name"))?.to_string_lossy();
+    let mut agent = cas_types::Agent::new(name.clone().into_owned(), name.into_owned());
+    agent.metadata.insert("clone_path".into(), worktree.to_string_lossy().into_owned());
+    unfinished(cas_root, worktree, std::slice::from_ref(&agent))
 }
 
 #[cfg(unix)]
@@ -155,7 +167,7 @@ pub fn prepare_task_slot_for_launch(
         let refused = match displaced_owner {
             Some(_) => "successor already has a build slot".to_owned(),
             None => match owner::adopt_predecessor_slot(&cas_root, &previous, &worktree, task_id, |target, fds| {
-                retirement_process_uses(target, target, fds)
+                retirement_process_uses(target, target, fds).is_some()
             })? {
                 Ok(()) => return Ok(()),
                 Err(refused) => refused,
@@ -178,41 +190,48 @@ pub fn prepare_task_slot_for_launch(
 }
 
 #[cfg(unix)]
-fn abandoned_owner_blocks(cas_root: &Path, worktree: &Path, task_id: &str) -> io::Result<bool> {
+fn abandoned_owner_blocks(cas_root: &Path, worktree: &Path, task_id: &str) -> io::Result<Option<&'static str>> {
     let tasks = crate::store::open_task_store(cas_root).map_err(io::Error::other)?;
-    Ok(!tasks.get(task_id).map_err(io::Error::other)?.is_terminal()
-        || registered_live_owner(cas_root, worktree)?
-        || !legacy::registry_allows(cas_root, worktree))
+    if !tasks.get(task_id).map_err(io::Error::other)?.is_terminal() {
+        return Ok(Some("its task is still open"));
+    }
+    if !legacy::registry_allows(cas_root, worktree) {
+        return Ok(Some("its worker is live or its registration is unclear"));
+    }
+    if crate::factory_scratch::removed_worker(cas_root, worktree) {
+        return Ok(registered_live_owner(cas_root, worktree)?.then_some("its worker is live"));
+    }
+    checkout_unfinished(cas_root, worktree)
 }
 
+/// Releases every slot whose finished owner left it assigned. Shutdown tries
+/// once; this retries on each GC pass. `Err` names what kept a slot.
 #[cfg(unix)]
-pub(super) fn retire_abandoned_slots(cas_root: &Path) -> Vec<PathBuf> {
-    let mut retired = Vec::new();
+pub(super) fn retire_abandoned_slots(cas_root: &Path) -> Vec<(PathBuf, Result<(), String>)> {
+    let mut outcomes = Vec::new();
     for (worktree, task_id, target) in super::owner::abandoned_slots(cas_root) {
         let mut label = Path::new(&task_id).components();
-        if !matches!(label.next(), Some(std::path::Component::Normal(_))) || label.next().is_some()
-            || abandoned_owner_blocks(cas_root, &worktree, &task_id).unwrap_or(true)
-        {
+        if !matches!(label.next(), Some(std::path::Component::Normal(_))) || label.next().is_some() {
             continue;
         }
-        let kept = retirement_artifacts(cas_root).and_then(|artifacts| retire_with_reason(
-            cas_root, &worktree, &artifacts.join(&task_id), None, Some(&task_id), Some(&target),
-            retirement_process_uses,
-            |root, worktree| abandoned_owner_blocks(root, worktree, &task_id),
-        ));
-        match kept {
-            Ok(Ok(())) => retired.push(target),
-            Ok(Err(reason)) => tracing::debug!(target = %target.display(), reason, "abandoned build slot kept"),
-            Err(error) => tracing::warn!(target = %target.display(), %error, "abandoned build slot kept"),
-        }
+        let outcome = match abandoned_owner_blocks(cas_root, &worktree, &task_id) {
+            Ok(Some(reason)) => Ok(Err(reason.to_owned())),
+            Ok(None) => retirement_artifacts(cas_root).and_then(|artifacts| retire_with_reason(
+                cas_root, &worktree, &artifacts.join(&task_id), None, Some(&task_id), Some(&target),
+                retirement_process_uses,
+                |root, worktree| Ok(abandoned_owner_blocks(root, worktree, &task_id)?.is_some()),
+            )),
+            Err(error) => Err(error),
+        };
+        outcomes.push((target, outcome.unwrap_or_else(|error| Err(error.to_string()))));
     }
-    retired
+    outcomes
 }
 
 pub(super) fn released_slot_owner_terminal(cas_root: &Path, target: &Path) -> Option<bool> {
     #[cfg(unix)]
     if let Some((worktree, task_id)) = super::owner::released_removed_slot(cas_root, target) {
-        return Some(task_id.is_some_and(|task_id| !abandoned_owner_blocks(cas_root, &worktree, &task_id).unwrap_or(true)));
+        return Some(task_id.is_some_and(|task_id| matches!(abandoned_owner_blocks(cas_root, &worktree, &task_id), Ok(None))));
     }
     let _ = (cas_root, target);
     None
@@ -237,19 +256,14 @@ pub fn deep_reclaim(cas_root: &Path, worker: &str) -> io::Result<bool> {
     if !fs::symlink_metadata(&worktree)?.is_dir() {
         return Ok(false);
     }
-    let mut agent = cas_types::Agent::new(worker.into(), worker.into());
-    agent.metadata.insert("clone_path".into(), worktree.to_string_lossy().into_owned());
     retire(
         cas_root,
         &worktree,
         &retirement_artifacts(cas_root)?.join("_retired-workers"),
         None,
         None,
-        macos_deep_process_uses,
-        |root, worktree| {
-            let tasks = snapshot_worker_tasks(root, &agent)?;
-            Ok(registered_live_owner(root, worktree)? || !delivery_safe(std::slice::from_ref(&agent), &tasks))
-        },
+        |old, new, descriptors| macos_deep_process_uses(old, new, descriptors).then(|| UNNAMED_HOLDER.into()),
+        |root, worktree| Ok(checkout_unfinished(root, worktree)?.is_some()),
     )
 }
 
@@ -283,27 +297,27 @@ fn delivery_safe(agents: &[cas_types::Agent], tasks: &[cas_types::Task]) -> bool
     !integration::shutdown_worktree_safety(Path::new(worktree), local, &targets).1
 }
 
-fn retirement_process_uses(worktree: &Path, cache: &Path, descriptors: &[i32]) -> bool {
+/// `Some` names the process, or missing evidence, that keeps the output.
+fn retirement_process_uses(worktree: &Path, cache: &Path, descriptors: &[i32]) -> Option<String> {
     #[cfg(target_os = "linux")]
     {
-        super::process_probe::linux_uses_many_owned(
-            Path::new("/proc"),
-            worktree,
-            cache,
-            descriptors,
-            true,
-        )
+        super::process_probe::linux_holder(Path::new("/proc"), cache, worktree, descriptors)
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     {
-        let _ = descriptors;
-        macos_process_arguments_use(worktree, cache)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        process_uses_many(worktree, cache, descriptors)
+        #[cfg(target_os = "macos")]
+        let used = {
+            let _ = descriptors;
+            macos_process_arguments_use(worktree, cache)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let used = process_uses_many(worktree, cache, descriptors);
+        used.then(|| UNNAMED_HOLDER.into())
     }
 }
+
+#[cfg(not(target_os = "linux"))]
+const UNNAMED_HOLDER: &str = "live output or unavailable process evidence";
 
 fn retained(target: &Path, reason: &str) -> io::Result<Result<(), String>> {
     tracing::warn!(target = %target.display(), reason, "retired output retained");
@@ -336,7 +350,7 @@ pub fn retire_idle_worker_for_tests(
     artifacts: &Path,
     task_id: Option<&str>,
 ) -> io::Result<bool> {
-    retire(cas_root, worktree, artifacts, None, task_id, |_, _, _| false, |_, _| Ok(false))
+    retire(cas_root, worktree, artifacts, None, task_id, |_, _, _| None, |_, _| Ok(false))
 }
 
 fn retire(
@@ -345,7 +359,7 @@ fn retire(
     artifacts: &Path,
     expected_head: Option<&str>,
     task_id: Option<&str>,
-    probe: impl Fn(&Path, &Path, &[i32]) -> bool,
+    probe: impl Fn(&Path, &Path, &[i32]) -> Option<String>,
     registry: impl Fn(&Path, &Path) -> io::Result<bool>,
 ) -> io::Result<bool> {
     retire_with_reason(cas_root, worktree, artifacts, expected_head, task_id, None, probe, registry).map(|kept| kept.is_ok())
@@ -359,7 +373,7 @@ fn retire_with_reason(
     expected_head: Option<&str>,
     task_id: Option<&str>,
     bound_slot: Option<&Path>,
-    probe: impl Fn(&Path, &Path, &[i32]) -> bool,
+    probe: impl Fn(&Path, &Path, &[i32]) -> Option<String>,
     registry: impl Fn(&Path, &Path) -> io::Result<bool>,
 ) -> io::Result<Result<(), String>> {
     let removed = crate::factory_scratch::removed_worker(cas_root, worktree);
@@ -409,12 +423,12 @@ fn retire_with_reason(
     let temporary = crate::factory_scratch::test_tmp_dir(cas_root, &worktree);
     let in_use = |old: &Path, new: &Path, descriptors: &[i32]| {
         probe(old, new, descriptors)
-            || (temporary.exists() && probe(&temporary, &temporary, descriptors))
+            .or_else(|| temporary.exists().then(|| probe(&temporary, &temporary, descriptors)).flatten())
     };
     match fs::symlink_metadata(&target) {
         Err(error) if !removed && error.kind() == io::ErrorKind::NotFound => {
-            if temporary.exists() && probe(&temporary, &temporary, &[]) {
-                return retained(&temporary, "live temporary output or unavailable process evidence");
+            if temporary.exists() && let Some(holder) = probe(&temporary, &temporary, &[]) {
+                return retained(&temporary, &holder);
             }
             crate::factory_scratch::reclaim_test_tmp(cas_root, &worktree)?;
             return Ok(Ok(()));
@@ -446,8 +460,8 @@ fn retire_with_reason(
     // Refused process evidence must not enumerate Cargo output on each retry.
     // Only the lifetime lease is open here; profile locks are acquired below.
     #[cfg(unix)]
-    if in_use(&target, &target, &[target_lease.fd()]) {
-        return retained(&target, "live output or unavailable process evidence");
+    if let Some(holder) = in_use(&target, &target, &[target_lease.fd()]) {
+        return retained(&target, &holder);
     }
     // Acquire every Cargo profile/triple lock before moving any output. The
     // process probe excludes only these descriptors, never our entire PID.
@@ -487,8 +501,8 @@ fn retire_with_reason(
     };
     #[cfg(not(unix))]
     let descriptors: Vec<i32> = Vec::new();
-    if in_use(&target, &target, &descriptors) {
-        return retained(&target, "live output or unavailable process evidence");
+    if let Some(holder) = in_use(&target, &target, &descriptors) {
+        return retained(&target, &holder);
     }
     let stamp = uuid::Uuid::new_v4().to_string();
     let worker = worktree
@@ -525,8 +539,10 @@ fn retire_with_reason(
     if !target_lease.revalidate(&target)? {
         return retained(&target, "target ownership changed before quarantine");
     }
+    if let Some(holder) = in_use(&target, &target, &descriptors) {
+        return retained(&target, &holder);
+    }
     if registry(cas_root, &worktree)?
-        || in_use(&target, &target, &descriptors)
         || match identity {
             Some(ref identity) => !list_validated_git_worktrees(repo).iter().any(|tree| {
                 tree.path.canonicalize().ok().as_ref() == Some(&worktree)
@@ -536,7 +552,7 @@ fn retire_with_reason(
             None => !crate::factory_scratch::removed_worker(cas_root, &worktree),
         }
     {
-        return retained(&target, "delivery, process evidence or worktree identity changed");
+        return retained(&target, "delivery or worktree identity changed");
     }
     crate::factory_scratch::reclaim_test_tmp(cas_root, &worktree)?;
     #[cfg(unix)]
@@ -571,11 +587,11 @@ fn retire_with_reason(
         fs::rename(&quarantine, &target)?;
         return retained(&target, "target ownership changed during quarantine");
     }
-    if in_use(&target, &quarantine, &descriptors) {
+    if let Some(holder) = in_use(&target, &quarantine, &descriptors) {
         if !target.exists() {
             fs::rename(&quarantine, &target)?;
         }
-        return retained(&target, "live output or unavailable process evidence after quarantine");
+        return retained(&target, &format!("{holder}, after quarantine"));
     }
     let receipt = serde_json::json!({
         "worktree": worktree, "head": head, "target": target,
@@ -762,7 +778,7 @@ mod tests {
         fs::write(target.join("worker-check.log"), "proof log").unwrap();
         let artifacts = temp.path().join("artifacts/cas-fixture");
         assert!(
-            retire(&root, &worker, &artifacts, None, None, |_, _, _| false, |_, _| Ok(false)).unwrap()
+            retire(&root, &worker, &artifacts, None, None, |_, _, _| None, |_, _| Ok(false)).unwrap()
         );
         assert!(!target.exists());
         assert_eq!(fs::read_to_string(worker.join("source")).unwrap(), "keep");
@@ -788,7 +804,7 @@ mod tests {
                 &artifacts,
                 None,
                 None,
-                |_, _, _| false,
+                |_, _, _| None,
                 |_, _| Ok(false)
             )
             .unwrap()
@@ -847,7 +863,7 @@ mod tests {
                 &artifacts,
                 None,
                 None,
-                |_, _, _| false,
+                |_, _, _| None,
                 |_, _| Ok(true)
             )
             .unwrap()
@@ -863,7 +879,7 @@ mod tests {
                 &artifacts,
                 None,
                 None,
-                |_, _, _| false,
+                |_, _, _| None,
                 |_, _| Ok(false)
             )
             .unwrap()
@@ -882,7 +898,7 @@ mod tests {
                 &artifacts,
                 None,
                 None,
-                |_, _, _| false,
+                |_, _, _| None,
                 |_, _| Ok(false)
             )
             .unwrap()
@@ -895,7 +911,7 @@ mod tests {
                 &artifacts,
                 None,
                 None,
-                |_, _, _| true,
+                |_, _, _| Some("fixture process".into()),
                 |_, _| Ok(false)
             )
             .unwrap()
@@ -910,7 +926,7 @@ mod tests {
                 &artifacts,
                 None,
                 None,
-                |_, _, _| false,
+                |_, _, _| None,
                 |_, _| Ok(false)
             )
             .is_err()
@@ -931,7 +947,7 @@ mod tests {
         fs::write(process.join("cmdline"), b"program\0").unwrap();
         fs::create_dir(process.join("maps")).unwrap();
         let probe = |target: &Path, cache: &Path, fds: &[i32]| {
-            super::super::process_probe::linux_uses_many_owned(&proc_root, target, cache, fds, true)
+            super::super::process_probe::linux_uses_many_owned(&proc_root, target, cache, fds, true).then(|| "fixture process".into())
         };
         let lease = super::super::owner::acquire(&root, &worker)
             .unwrap()
@@ -979,7 +995,7 @@ mod tests {
                 &artifacts,
                 None,
                 None,
-                |_, _, _| false,
+                |_, _, _| None,
                 |_, _| Ok(false)
             )
             .unwrap()

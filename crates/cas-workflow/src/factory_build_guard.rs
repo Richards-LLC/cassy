@@ -35,6 +35,9 @@ struct AdmissionGcAttempt {
     reclaimed_bytes: u64,
     total_bytes: u64,
     available_bytes: u64,
+    /// The largest caches it kept, with the reason for each.
+    #[serde(default)]
+    holders: Vec<String>,
 }
 
 fn unix_secs(time: std::time::SystemTime) -> u64 {
@@ -42,31 +45,42 @@ fn unix_secs(time: std::time::SystemTime) -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// True when the last attempt reclaimed nothing, is inside the cooldown, and
+/// The last attempt when it reclaimed nothing, is inside the cooldown, and
 /// the disk has not changed materially since; any doubt runs the GC.
-fn admission_gc_cooling_down(cas_root: &Path, disk: &FilesystemCapacity) -> bool {
-    let Some(attempt) = std::fs::read_to_string(cas_root.join(ADMISSION_GC_STATE))
+fn admission_gc_cooling_down(cas_root: &Path, disk: &FilesystemCapacity) -> Option<AdmissionGcAttempt> {
+    let attempt = std::fs::read_to_string(cas_root.join(ADMISSION_GC_STATE))
         .ok()
-        .and_then(|text| serde_json::from_str::<AdmissionGcAttempt>(&text).ok())
-    else {
-        return false;
-    };
+        .and_then(|text| serde_json::from_str::<AdmissionGcAttempt>(&text).ok())?;
     let now = unix_secs(std::time::SystemTime::now());
     let material = MATERIAL_CHANGE_MIN_BYTES.max(disk.total_bytes / 100);
-    attempt.reclaimed_bytes == 0
+    let cooling = attempt.reclaimed_bytes == 0
         && attempt.at_unix_secs <= now
         && now - attempt.at_unix_secs < ADMISSION_GC_COOLDOWN.as_secs()
         && attempt.total_bytes == disk.total_bytes
-        && attempt.available_bytes.abs_diff(disk.available_bytes) < material
+        && attempt.available_bytes.abs_diff(disk.available_bytes) < material;
+    cooling.then_some(attempt)
+}
+
+/// The largest caches a cleanup kept, each with its size and reason.
+fn largest_holders(report: &crate::factory_target_cache::TargetCacheReport) -> Vec<String> {
+    let mut kept: Vec<_> = report.caches.iter().filter(|cache| cache.bytes > 0).collect();
+    kept.sort_by_key(|cache| std::cmp::Reverse(cache.bytes));
+    kept.into_iter().take(REFUSAL_RECLAIMABLE_DIRS).map(|cache| format!(
+        "{} {:.1}GiB ({})",
+        cache.worktree.file_name().unwrap_or(cache.worktree.as_os_str()).to_string_lossy(),
+        cache.bytes as f64 / 1024_f64.powi(3),
+        cache.reason,
+    )).collect()
 }
 
 /// Best effort and atomic: a lost record only costs one extra scan.
-fn record_admission_gc(cas_root: &Path, reclaimed_bytes: u64, disk: &FilesystemCapacity) {
+fn record_admission_gc(cas_root: &Path, reclaimed_bytes: u64, holders: &[String], disk: &FilesystemCapacity) {
     let attempt = AdmissionGcAttempt {
         at_unix_secs: unix_secs(std::time::SystemTime::now()),
         reclaimed_bytes,
         total_bytes: disk.total_bytes,
         available_bytes: disk.available_bytes,
+        holders: holders.to_vec(),
     };
     let Ok(text) = serde_json::to_string(&attempt) else {
         return;
@@ -181,6 +195,8 @@ pub struct BuildGuardSnapshot {
     pub disk_path: Option<PathBuf>,
     /// Largest reclaimable directories (largest first), set only for a refusal.
     pub reclaimable: Vec<(PathBuf, u64)>,
+    /// What the last cleanup kept, set only when it freed nothing.
+    pub holders: Vec<String>,
 }
 
 impl BuildGuardSnapshot {
@@ -231,8 +247,9 @@ impl BuildGuardSnapshot {
             _ => None,
         };
         if let Some(disk) = &pressured
-            && admission_gc_cooling_down(cas_root, disk)
+            && let Some(attempt) = admission_gc_cooling_down(cas_root, disk)
         {
+            self.holders = attempt.holders;
             eprintln!(
                 "Build guard scratch GC skipped: the last attempt reclaimed nothing within {}s and free space is unchanged",
                 ADMISSION_GC_COOLDOWN.as_secs()
@@ -265,6 +282,9 @@ impl BuildGuardSnapshot {
                                 == crate::factory_target_cache::CacheDisposition::Reclaimed)
                             .count(),
                     );
+                    if report.reclaimed_bytes == 0 {
+                        self.holders = largest_holders(&report);
+                    }
                     Some(report.reclaimed_bytes)
                 }
                 Err(error) => {
@@ -277,7 +297,7 @@ impl BuildGuardSnapshot {
             self.disk = Some(measure());
             // A deferred GC is retried; only a completed attempt starts the cooldown.
             if let (Some(reclaimed), Some(Ok(disk))) = (reclaimed, &self.disk) {
-                record_admission_gc(cas_root, reclaimed, disk);
+                record_admission_gc(cas_root, reclaimed, &self.holders, disk);
             }
         }
         self
@@ -338,7 +358,7 @@ impl BuildGuardSnapshot {
                         .saturating_add(self.requested_builders);
                     if disk_pressure(disk, lanes) {
                         violations.push(format!(
-                            "disk {:.2}GiB available on the filesystem of {} ({}% of {:.0}GiB used); estimated {} lane(s) x 10GiB growth would reach the {}% high watermark; free target caches before retrying",
+                            "disk {:.2}GiB available on the filesystem of {} ({}% of {:.0}GiB used); estimated {} lane(s) x 10GiB growth would reach the {}% high watermark; free target caches before retrying{}",
                             disk.available_bytes as f64 / 1024_f64.powi(3),
                             self.disk_path
                                 .as_deref()
@@ -347,6 +367,11 @@ impl BuildGuardSnapshot {
                             disk.total_bytes as f64 / 1024_f64.powi(3),
                             lanes,
                             disk.high_watermark_percent,
+                            if self.holders.is_empty() {
+                                String::new()
+                            } else {
+                                format!(". Cleanup freed nothing; largest holders: {}", self.holders.join(", "))
+                            },
                         ));
                     }
                 }
@@ -570,6 +595,7 @@ fn evaluate_with_builders(
         disk: None,
         disk_path: None,
         reclaimable: Vec::new(),
+        holders: Vec::new(),
     }
 }
 
@@ -900,7 +926,7 @@ fn proc_cargo_worker_count(_cas_root: &Path) -> usize {
     0
 }
 
-fn live_cargo_worker_count(cas_root: &Path) -> usize {
+pub(crate) fn live_cargo_worker_count(cas_root: &Path) -> usize {
     use fs2::FileExt;
     // OS slot locks are the portable source of live capped builders. Empty
     // lock files survive a run; only an occupied lock reserves target growth.
@@ -951,6 +977,9 @@ mod tests {
             ),
         )
         .unwrap();
+        let stray = cas_types::factory_scratch::project_scratch_dir(&scratch, &cas).join("targets/stray");
+        std::fs::create_dir_all(&stray).unwrap();
+        std::fs::write(stray.join("output"), "kept").unwrap();
         let config = crate::config::Config::load(&cas).unwrap().factory();
         let gib = 1024_u64.pow(3);
         let available = Cell::new(10 * gib);
@@ -970,7 +999,7 @@ mod tests {
                 });
             (probes.get() - before, snapshot)
         };
-        let (first, _) = admit();
+        let (first, fruitless) = admit();
         assert!(
             first > 1,
             "pressured admission runs the scratch GC: {first} probe(s)"
@@ -980,6 +1009,10 @@ mod tests {
             second, 1,
             "nothing was reclaimable: no rescan inside the cooldown"
         );
+        let kept = "stray 0.0GiB (scratch target has no verifiable checkout owner";
+        for snapshot in [&fruitless, &snapshot] {
+            assert!(snapshot.violations().join("; ").contains(kept), "{:?}", snapshot.violations());
+        }
 
         available.set(4 * gib);
         let (changed, _) = admit();

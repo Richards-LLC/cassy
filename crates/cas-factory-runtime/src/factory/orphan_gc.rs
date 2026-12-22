@@ -444,8 +444,11 @@ pub fn scan(
     // are *deliberately* reparented (the launcher shell exits by design), so
     // they would all look adopted. They are governed by the registry's own
     // rules — including the `shared` flag — not by this class.
-    let registry_pids: HashSet<u32> = servers.iter().map(|s| s.record.pid).collect();
-    let processes = scan_worktree_processes(cas_root, protected_pgids, &registry_pids, deregistered_worker_worktrees);
+    // The same holds for a live worker's detached test runs.
+    let owned_pids: HashSet<u32> = servers.iter().map(|s| s.record.pid)
+        .chain(crate::factory_worker_runs::live_runners(cas_root))
+        .collect();
+    let processes = scan_worktree_processes(cas_root, protected_pgids, &owned_pids, deregistered_worker_worktrees);
     OrphanReport { processes, servers }
 }
 
@@ -491,7 +494,7 @@ fn scan_registry(cas_root: &Path, live_sessions: &HashSet<String>) -> Vec<Orphan
 fn scan_worktree_processes(
     cas_root: &Path,
     protected_pgids: &HashSet<u32>,
-    registry_pids: &HashSet<u32>,
+    owned_pids: &HashSet<u32>,
     deregistered_worker_worktrees: &HashSet<PathBuf>,
 ) -> Vec<OrphanProcess> {
     let worktrees = cas_root.join("worktrees");
@@ -508,7 +511,7 @@ fn scan_worktree_processes(
         else {
             continue;
         };
-        if pid == self_pid || registry_pids.contains(&pid) {
+        if pid == self_pid || owned_pids.contains(&pid) {
             continue;
         }
         // `read_link` on /proc/<pid>/cwd fails for processes we do not own,
@@ -562,7 +565,7 @@ fn scan_worktree_processes(
 fn scan_worktree_processes(
     _cas_root: &Path,
     _protected_pgids: &HashSet<u32>,
-    _registry_pids: &HashSet<u32>,
+    _owned_pids: &HashSet<u32>,
     _deregistered_worker_worktrees: &HashSet<PathBuf>,
 ) -> Vec<OrphanProcess> {
     // No portable `/proc` equivalent; the registry class still works.

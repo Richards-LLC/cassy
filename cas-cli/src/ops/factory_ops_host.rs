@@ -6,10 +6,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use cas_factory::{CapabilityEvidence, RouteIdentity};
-use cas_factory_ops::factory_preflight::{BinaryObservation, RepositoryProbe};
+use cas_factory_ops::factory_preflight::BinaryObservation;
 use cas_factory_ops::host::{
     FactoryOpsHost, HeredocBody, JourneySelection, MergeSubject, ReviewScratchRow,
     ReviewScratchSweep,
@@ -18,11 +18,10 @@ use cas_factory_ops::prompt_revalidation::DeliveryContent;
 use cas_factory_ops::qa_registry::Safety;
 use cas_pty::{Harness, HarnessConformanceReceipt};
 use cas_store::{AgentStore, ProductionCandidate, TaskStore};
-use cas_types::{Agent, FindingTriage, Rule, Task, WorkTarget};
+use cas_types::{Agent, FindingTriage, Rule, Task};
 
 use crate::bounded_process::Deadline;
 use crate::mcp::tools::core::task::lifecycle::close_ops::{self, DeliveryContentPresence};
-use crate::mcp::tools::core::task::repo_context;
 
 struct CasCliFactoryOpsHost;
 
@@ -137,16 +136,6 @@ impl FactoryOpsHost for CasCliFactoryOpsHost {
         crate::rule_refs::file_expired_review_cleanups(cas_root)
     }
 
-    fn visible_tasks(&self, root: &Path) -> Box<dyn Fn(&Task) -> bool> {
-        let scope = crate::mcp::tools::core::task::ProjectScope::current(root);
-        Box::new(move |task| scope.shows(task))
-    }
-
-    fn evidence_dir(&self, root: &Path, task: &Task) -> anyhow::Result<PathBuf> {
-        crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(root, task)
-            .map_err(anyhow::Error::msg)
-    }
-
     fn automatic_retention_allowed(&self, root: &Path) -> bool {
         matches!(crate::mcp::qa_sandbox(root), Ok(None))
     }
@@ -230,15 +219,6 @@ impl FactoryOpsHost for CasCliFactoryOpsHost {
             option_env!("CAS_GIT_HASH").unwrap_or("unknown"),
             option_env!("CAS_BUILD_DATE").unwrap_or("unknown"),
         )
-    }
-
-    fn repo_probe(
-        &self,
-        deadline: Deadline,
-        timeout: Duration,
-        limit: usize,
-    ) -> Box<dyn RepositoryProbe> {
-        Box::new(repo_context::BoundedRepoProbe::new(deadline, timeout, limit))
     }
 
     fn compiled_cas_tool_names(&self) -> Vec<String> {
@@ -336,22 +316,6 @@ impl FactoryOpsHost for CasCliFactoryOpsHost {
             })
             .collect();
         Ok((journeys, impact.safety))
-    }
-
-    fn repo_root(&self, cas_root: &Path, target: &WorkTarget) -> Result<PathBuf, String> {
-        repo_context::resolve_repo_context(cas_root, target).map(|context| context.repo_root)
-    }
-
-    fn default_child_work_target_from_epic(&self, child: &Task, epic: &Task) -> Option<WorkTarget> {
-        repo_context::default_child_work_target_from_epic(child, epic)
-    }
-
-    fn origin_note(&self, origin: &str, repro: &str, affected: &str) -> String {
-        crate::mcp::tools::core::task::lifecycle::review_loop::origin_note(origin, repro, affected)
-    }
-
-    fn finding_label(&self) -> &'static str {
-        crate::mcp::tools::core::task::lifecycle::review_loop::FINDING_LABEL
     }
 
     fn finding_labels(&self, labels: &mut Vec<String>, triage: &FindingTriage) {

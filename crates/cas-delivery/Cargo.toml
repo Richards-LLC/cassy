@@ -27,6 +27,7 @@ cas-factory = { path = "../cas-factory" }
 cas-factory-protocol = { path = "../cas-factory-protocol" }
 cas-runtime = { path = "../cas-runtime" }
 cas-project = { path = "../cas-project" }
+cas-repo-facts = { path = "../cas-repo-facts" }
 cas-cloud = { path = "../cas-cloud" }
 cas-factory-ops = { path = "../cas-factory-ops" }
 cas-workflow = { path = "../cas-workflow" }

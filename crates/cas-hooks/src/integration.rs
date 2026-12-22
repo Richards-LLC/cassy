@@ -182,7 +182,6 @@ pub trait HooksHost: Any + Send + Sync {
         task_id: Option<&str>,
         prefix: &str,
     ) -> String;
-    fn repo_answers_to(&self, root: &Path, selector: &str) -> bool;
     fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;
     fn first_message_provenance(&self, row: &QueuedPrompt) -> String;
     fn collect_worker_git_status(&self, worktree: &Path) -> WorkerGitStatus;
@@ -282,10 +281,6 @@ pub(super) fn verifier_spawn_denial(
     prefix: &str,
 ) -> String {
     host().verifier_spawn_denial(denial, task_id, prefix)
-}
-
-pub(super) fn repo_answers_to(root: &Path, selector: &str) -> bool {
-    host().repo_answers_to(root, selector)
 }
 
 pub(super) fn commander_reply_framing(root: Option<&Path>, row: &QueuedPrompt) -> Option<String> {

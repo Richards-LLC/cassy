@@ -21,7 +21,7 @@ use super::tools::core::{
     task::{
         self, block_hold, close_refusal,
         lifecycle::{close_ops, supervisor_push},
-        repair_class, repeat_review, repo_context,
+        repair_class, repeat_review,
     },
     workflow::{self, premerge_verification},
 };
@@ -274,12 +274,6 @@ impl DaemonMcpHooks for McpHost {
 
     fn settle_repeated_rejections(&self, root: &Path, now: DateTime<Utc>) -> anyhow::Result<()> {
         repeat_review::settle_repeated_rejections(root, now)
-    }
-
-    fn resolve_repo_root(&self, root: &Path, target: &WorkTarget) -> Option<PathBuf> {
-        repo_context::resolve_repo_context(root, target)
-            .ok()
-            .map(|repo| repo.repo_root)
     }
 
     fn check_runs_still_running(&self, runs: &[Value]) -> bool {

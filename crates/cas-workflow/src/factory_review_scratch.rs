@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 pub use crate::host::Application;
 
 pub trait ReviewScratchHooks {
-    fn repo_root(&self, cas: &Path, target: &cas_types::WorkTarget) -> Result<PathBuf>;
     fn seed_review_target_from_worker(
         &self,
         cas: &Path,
@@ -276,7 +275,9 @@ pub fn create_candidate(cas: &Path, repo: &Path, task_id: &str, head: &str) -> R
 fn task_repository(cas: &Path, task_id: &str) -> Result<PathBuf> {
     let task = crate::store::open_task_store(cas)?.get(task_id)?;
     match task.deliverables.work_target.as_ref() {
-        Some(target) => Application.repo_root(cas, target),
+        Some(target) => cas_repo_facts::repo_context::resolve_repo_context(cas, target)
+            .map(|context| context.repo_root)
+            .map_err(anyhow::Error::msg),
         None => Ok(cas.parent().context("project root missing")?.to_path_buf()),
     }
 }

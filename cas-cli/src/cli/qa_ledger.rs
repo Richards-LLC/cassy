@@ -370,15 +370,6 @@ mod batch_evidence {
             close_ops::effective_close_work_target(task, parent)
         }
 
-        fn repo_answers_to(&self, repo: &Path, selector: &str) -> bool {
-            repo_context::repo_answers_to(repo, selector)
-        }
-
-        fn repo_context(&self, root: &Path, target: &WorkTarget) -> Result<(PathBuf, String), String> {
-            let context = repo_context::resolve_repo_context(root, target)?;
-            Ok((context.repo_root, context.target_branch))
-        }
-
         fn parent_branch(
             &self, worktree: Option<String>, epic: Option<String>, epic_target: Option<String>, repo: &Path,
         ) -> Result<String, String> {

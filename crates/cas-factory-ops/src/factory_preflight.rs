@@ -477,7 +477,7 @@ impl FactoryPreflightHooks for Application {
         timeout: Duration,
         limit: usize,
     ) -> impl RepositoryProbe {
-        crate::host::host().repo_probe(deadline, timeout, limit)
+        cas_repo_facts::repo_context::BoundedRepoProbe::new(deadline, timeout, limit)
     }
 
     fn compiled_cas_tool_names(&self) -> Vec<String> {

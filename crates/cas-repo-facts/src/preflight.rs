@@ -31,17 +31,3 @@ pub trait RepositoryProbe {
         cas_root: &Path,
     ) -> Result<RepositoryFacts, RepositoryFailure>;
 }
-
-impl<T: RepositoryProbe + ?Sized> RepositoryProbe for Box<T> {
-    fn git_output(&self, root: &Path, args: &[&str]) -> Result<String, BoundedCommandError> {
-        (**self).git_output(root, args)
-    }
-
-    fn collect_repository_facts(
-        &self,
-        project_root: &Path,
-        cas_root: &Path,
-    ) -> Result<RepositoryFacts, RepositoryFailure> {
-        (**self).collect_repository_facts(project_root, cas_root)
-    }
-}

@@ -210,8 +210,6 @@ pub trait DaemonMcpHooks: Send + Sync {
     ) -> Result<(RequestChangesOutcome, String), rmcp::ErrorData>;
     fn settle_repeated_rejections(&self, root: &Path, now: DateTime<Utc>) -> anyhow::Result<()>;
 
-    fn resolve_repo_root(&self, root: &Path, target: &WorkTarget) -> Option<PathBuf>;
-
     fn check_runs_still_running(&self, runs: &[Value]) -> bool;
 
     fn direct_verdict(&self, dispatch: &VerificationDispatch) -> String;

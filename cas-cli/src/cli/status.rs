@@ -241,20 +241,16 @@ fn section_rule(fmt: &mut Formatter<'_>) -> std::io::Result<()> {
 mod workflow_hooks {
     use std::path::{Path, PathBuf};
 
-    use cas_types::{Task, WorkTarget};
+    use cas_types::Task;
 
     use crate::mcp::tools::core::task::{
-        lifecycle::{merge_close, review_loop, review_tier},
+        lifecycle::{merge_close, review_tier},
         repo_context,
     };
     use crate::ops::workflow_host::Host;
     use crate::{finding_triage, github_issue_attach};
 
     impl cas_delivery::fast_lane::FastLaneHooks for crate::ops::delivery_host::Host {
-        fn finding_label(&self) -> &'static str {
-            review_loop::FINDING_LABEL
-        }
-
         fn adversarial_tier_reason(&self, paths: &[String]) -> Option<String> {
             match review_tier::tier_for_paths(paths) {
                 Some((review_tier::VerificationTier::Adversarial, reason)) => Some(reason),
@@ -264,15 +260,6 @@ mod workflow_hooks {
     }
 
     impl cas_delivery::fast_lane_walk::FastLaneWalkHooks for crate::ops::delivery_host::Host {
-        fn delivery_repo_target(
-            &self,
-            root: &Path,
-            target: &WorkTarget,
-        ) -> Result<(PathBuf, String), String> {
-            let context = repo_context::resolve_repo_context(root, target)?;
-            Ok((context.repo_root, context.target_branch))
-        }
-
         fn return_delivery_for_source_fix(
             &self,
             root: &Path,

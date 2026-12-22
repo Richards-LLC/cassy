@@ -263,9 +263,14 @@ pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option
     let approved = verdicts.iter().filter(|verdict| verdict.status == cas_types::VerificationStatus::Approved)
         .map(|verdict| verdict.created_at).max();
     let settled = !another && returned.max(approved) >= newest;
-    let since = if another { newest.max(returned) } else { newest };
     let rounds = usize::from(another) + rejected.iter().map(|verdict| verdict.created_at).chain(unrecorded)
         .filter(|at| Some(*at) > approved).count();
+    let mut since = if another { newest.max(returned) } else { newest };
+    // What answered the second rejection never answers the third: the ruling is
+    // newer than the version going back.
+    if another && rounds >= 3 {
+        since = since.max(cas_store::get_latest_verification_dispatch(root, task_id)?.map(|dispatch| dispatch.requested_at));
+    }
     let keep = rounds < 3 || crate::recovery_decision::waived_since(
         root, crate::store::open_task_store(root)?.as_ref(), task_id, "G-172", since);
     let ruled = settled || returning.is_some_and(|reason| rules_on_approach(reason, keep))
@@ -311,6 +316,7 @@ pub(crate) fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<V
 }
 
 // gate[G-172 repair]: Repeated rejections hold for the supervisor's ruling on the approach
+// gate-audit[keep]: selector Chooses which rulings the refusal names; approach_ruling_owed decides whether `keep` settles it.
 fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Option<u64>, keep: bool) -> McpError {
     let rejections = count.map_or_else(|| "at least 2".into(), |count| count.to_string());
     let choices = if keep {
@@ -377,7 +383,7 @@ pub(crate) fn admit_repair(root: &Path, task_id: &str) -> Result<RepairAdmission
     if artifact_id.is_some() {
         return Ok(RepairAdmission { reviewed_rejection: Some(rejection), artifact_id });
     }
-    tracing::warn!(%task_id, warning = %repeat_review_refusal(task_id, Some(&rejection), Some(count)).message);
+    tracing::warn!(%task_id, warning = %repeat_review_refusal(task_id, Some(&rejection), Some(count), true).message);
     Ok(RepairAdmission::default())
 }
 

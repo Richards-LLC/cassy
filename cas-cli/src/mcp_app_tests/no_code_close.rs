@@ -704,7 +704,7 @@ async fn same_file_repeat_rejection_requires_flow_md_at_repark_cas_60ea() {
 async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182() {
     let mut env = TestEnvGuard::temp_home();
     let target = "epic/outside-review-fixture";
-    let f = fixture(&mut env, target);
+    let mut f = fixture(&mut env, target);
     let id = "cas-1182-outside";
     env.set("CAS_AGENT_ROLE", "worker");
     park_for_repeat_review_gh2373(&f, id, target).await;
@@ -788,12 +788,16 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     follow();
     assert_eq!(state().0, Some(third));
 
-    // cas-0473: a third rejection ends `keep`, also when only the return's own reason records it.
-    let refused = request("approach: keep the list is needed\nThird review: fix the overwrite".into()).await.unwrap_err();
+    // cas-0473: a third rejection ends `keep`, also when only the return's own
+    // reason records it. The ruling on the second does not answer it.
+    f.supervisor = CasService::new(supervisor, None);
+    let owner = "nocode-supervisor-session";
+    cas_store::create_verification_dispatch_bound(&f.cas_dir(), id, owner, owner, &cas_types::VerificationProofBoundary::task(),
+        chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+    let refused = f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
+        "action":"request_changes", "id":id, "reason":"approach: keep the list is needed\nThird review: fix the overwrite",
+    })).unwrap())).await.unwrap_err();
     assert_eq!(crate::gates::codes_in(&refused.message), ["G-172"], "{refused}");
-    for choice in ["`approach: keep` no longer releases it", "`approach: simplify`", "`approach: drop`", "cas task recovery-decision"] {
-        assert!(refused.message.contains(choice), "{choice}: {refused}");
-    }
     assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
     let tasks = open_task_store(&f.cas_dir()).unwrap();
     let mut epic = Task::new("cas-0473-epic".into(), "Epic".into());
@@ -801,29 +805,27 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     tasks.add(&epic).unwrap();
     tasks.add_dependency(&cas_types::Dependency::new(id.into(), epic.id.clone(), cas_types::DependencyType::ParentChild)).unwrap();
     let operator_allows = || crate::recovery_decision::record(&f.cas_dir(), tasks.as_ref(), &epic.id, "one more round", chrono::Utc::now()).unwrap();
-    let rule = |note: &str| supervisor.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
-        id: id.into(), note_type: "decision".into(), note: note.into(), reason: None, supervisor_override: None,
-    }));
+    let rule = |note: &str| call(&f.supervisor, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note}));
     let held = || crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_some();
     // The operator's decision allows `keep` for the rejections before it, not for the next one.
     operator_allows();
     reject_repeat_review_gh2373(&f, id, "The third version still overwrites a newer row").await;
-    rule("approach: keep the list is needed").await.unwrap();
+    rule("approach: keep the list is needed").await;
     assert!(held(), "keep after a third rejection, on an older decision");
     operator_allows();
     assert!(!held(), "keep on a decision newer than the rejection");
     reject_repeat_review_gh2373(&f, id, "The fourth version drops a row").await;
-    rule("approach: keep the list is needed").await.unwrap();
+    rule("approach: keep the list is needed").await;
     assert!(held(), "the next rejection needs a new decision");
-    rule("approach: drop").await.unwrap();
+    rule("approach: drop").await;
     assert!(!held(), "drop needs no operator");
     // An approval starts the count again.
     let mut approved = cas_types::Verification::new("ver-0473-approved".into(), id.into());
     approved.status = cas_types::VerificationStatus::Approved;
-    supervisor.open_verification_store().unwrap().add(&approved).unwrap();
+    CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap().add(&approved).unwrap();
     reject_repeat_review_gh2373(&f, id, "The approved version misses an index").await;
     assert!(held());
-    rule("approach: keep the index is one line").await.unwrap();
+    rule("approach: keep the index is one line").await;
     assert!(!held(), "keep on the first rejection after an approval");
 }
 

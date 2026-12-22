@@ -59,20 +59,24 @@ fn outside_factory(agent: &cas_types::Agent) -> bool {
         && agent.parent_id.is_none() && agent.factory_session.is_none()
 }
 
-/// Whether `caller` may rule on this task's approach itself: no factory, so no
-/// supervisor, and the task is its own.
-pub(crate) fn owner_may_rule(agents: &dyn AgentStore, task: &cas_types::Task, caller: &cas_types::Agent) -> bool {
-    std::env::var_os("CAS_FACTORY_MODE").is_none() && outside_factory(caller)
-        && super::task_assignee_matches_agent(agents, task.assignee.as_deref(), caller)
+/// The open session working on the task, by its lease or else as assignee.
+/// `Err` when the task belongs to a factory. An ended session leaves only its
+/// name on the task, which is a factory's when it started a branch there or a
+/// supervisor is live to rule.
+fn solo_session(agents: &dyn AgentStore, task: &cas_types::Task) -> anyhow::Result<Result<Option<cas_types::Agent>, ()>> {
+    let holder = agents.get_lease(&task.id)?.and_then(|lease| agents.get(&lease.agent_id).ok());
+    let assignee = task.assignee.as_deref().and_then(|assignee| super::resolve_agent_identity(agents, assignee));
+    let ended = assignee.is_none() && (task.deliverables.factory_branch_start.is_some()
+        || agents.list(None)?.iter().any(|agent| agent.role == cas_types::AgentRole::Supervisor && agent.is_alive()));
+    if ended || holder.iter().chain(&assignee).any(|agent| !outside_factory(agent)) { return Ok(Err(())); }
+    Ok(Ok(holder.or(assignee).filter(cas_types::Agent::is_alive)))
 }
 
-/// Whether the task is worked on without a factory. A session that ended takes
-/// its row with it; then only a factory start says otherwise.
-fn worked_outside_factory(root: &Path, task_id: &str) -> anyhow::Result<bool> {
-    let task = crate::store::open_task_store(root)?.get(task_id)?;
-    let agents = crate::store::open_agent_store(root)?;
-    let owner = task.assignee.as_deref().and_then(|assignee| super::resolve_agent_identity(agents.as_ref(), assignee));
-    Ok(owner.map_or(task.deliverables.factory_branch_start.is_none(), |owner| outside_factory(&owner)))
+/// Whether `caller` may rule on this task's approach itself: no factory, so no
+/// supervisor, and no other open session is working on it.
+pub(crate) fn owner_may_rule(agents: &dyn AgentStore, task: &cas_types::Task, caller: &cas_types::Agent) -> anyhow::Result<bool> {
+    Ok(std::env::var_os("CAS_FACTORY_MODE").is_none() && outside_factory(caller)
+        && solo_session(agents, task)?.is_ok_and(|open| open.is_none_or(|open| open.id == caller.id)))
 }
 
 fn verified_review_artifact(
@@ -312,7 +316,8 @@ pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option
                 || event.metadata.as_ref().and_then(|data| data["owner_decision"].as_str()).is_some_and(rules)));
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
     if ruled { return Ok(None); }
-    let solo = worked_outside_factory(root, task_id)?;
+    let task = crate::store::open_task_store(root)?.get(task_id)?;
+    let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
     Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64), rounds < 3, solo)))
 }
 
@@ -365,7 +370,7 @@ fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Optio
             String::from("`approach: keep` no longer counts")
         };
         format!("It isn't reviewed again until you decide on the approach. Re-read the source first; don't only patch the findings. \
-             Then record one decision from the session that owns the task (`{task}=start id={task_id}` takes it over) and close it again: \
+             Then record one decision and close it again; if another session is still open on this task, do it there: \
              {} (build the simplest safe version); {} (solve it another way); {keep}.", note("simplify"), note("drop"))
     } else if keep {
         format!("No repair goes out and no new version parks until you rule on the approach. \

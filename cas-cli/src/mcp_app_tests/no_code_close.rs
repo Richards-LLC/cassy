@@ -841,10 +841,13 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
     env.remove("CAS_AGENT_ROLE");
     let agents = open_agent_store(&f.cas_dir()).unwrap();
     for id in ["nocode-worker-session", "nocode-supervisor-session"] { agents.unregister(id).unwrap(); }
-    agents.register(&Agent::new("solo-session".into(), "solo".into())).unwrap();
-    let core = CasCore::with_daemon(f.cas_dir(), None, None);
-    core.set_agent_id_for_testing("solo-session".into());
-    let solo = CasService::new(core, None);
+    let session = |name: &str| {
+        agents.register(&Agent::new(format!("{name}-session"), name.into())).unwrap();
+        let core = CasCore::with_daemon(f.cas_dir(), None, None);
+        core.set_agent_id_for_testing(format!("{name}-session"));
+        CasService::new(core, None)
+    };
+    let solo = session("solo");
     call(&solo, serde_json::json!({"action":"create", "title":"Repair the list", "task_type":"bug", "risk":"none"})).await;
     let id = &open_task_store(&f.cas_dir()).unwrap().list(None).unwrap()[0].id;
     call(&solo, serde_json::json!({"action":"start", "id":id})).await;
@@ -860,13 +863,13 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
         verdict.status = cas_types::VerificationStatus::Rejected;
         verdicts.add(&verdict).unwrap();
     };
-    let close = || async {
-        match solo.task(Parameters(serde_json::from_value(serde_json::json!({"action":"close", "id":id, "commit_receipt":tip, "reason":"Repair delivered"})).unwrap())).await {
+    let close = async |by: &CasService| {
+        match by.task(Parameters(serde_json::from_value(serde_json::json!({"action":"close", "id":id, "commit_receipt":tip, "reason":"Repair delivered"})).unwrap())).await {
             Ok(result) => format!("{:?}", result.content),
             Err(error) => error.message.to_string(),
         }
     };
-    let rule = |note: &str| call(&solo, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note}));
+    let rule = async |by: &CasService, note: &str| call(by, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note})).await;
     reject("1");
     reject("2");
     // A worker that lost its environment is still a worker on its own record.
@@ -877,8 +880,8 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
         worker.factory_session = session;
         agents.unregister("solo-session").unwrap();
         agents.register(&worker).unwrap();
-        rule("approach: simplify").await;
-        let refused = close().await;
+        rule(&solo, "approach: simplify").await;
+        let refused = close(&solo).await;
         assert!(crate::gates::codes_in(&refused).contains(&"G-172"), "{role}: {refused}");
     }
     agents.unregister("solo-session").unwrap();
@@ -889,15 +892,26 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
         assert!(!refused.to_lowercase().contains("supervisor"), "{refused}");
         for choice in choices { assert!(refused.contains(&format!("approach: {choice}")), "{refused}"); }
     };
-    held(close().await, &["keep <why", "simplify", "drop"]);
-    rule("approach: keep the list is needed").await;
-    let reviewed = close().await;
+    held(close(&solo).await, &["keep <why", "simplify", "drop"]);
+    rule(&solo, "approach: keep the list is needed").await;
+    let reviewed = close(&solo).await;
     assert_eq!(crate::gates::codes_in(&reviewed), ["G-68"], "a normal review: {reviewed}");
     reject("3");
-    rule("approach: keep the list is needed").await;
-    held(close().await, &["simplify", "drop"]);
-    rule("approach: simplify").await;
-    let reviewed = close().await;
+    rule(&solo, "approach: keep the list is needed").await;
+    held(close(&solo).await, &["simplify", "drop"]);
+    // A later session rules only once the first has ended and no supervisor is live.
+    let next = session("next");
+    rule(&next, "approach: simplify").await;
+    held(close(&next).await, &["simplify", "drop"]);
+    agents.unregister("solo-session").unwrap();
+    agents.register(&Agent::new_with_role("live-supervisor".into(), "supervisor".into(), AgentRole::Supervisor)).unwrap();
+    rule(&next, "approach: simplify").await;
+    let refused = close(&next).await;
+    assert!(refused.contains("SUPERVISOR DECISION"), "{refused}");
+    agents.unregister("live-supervisor").unwrap();
+    held(close(&next).await, &["simplify", "drop"]);
+    rule(&next, "approach: simplify").await;
+    let reviewed = close(&next).await;
     assert_eq!(crate::gates::codes_in(&reviewed), ["G-68"], "a normal review: {reviewed}");
 }
 

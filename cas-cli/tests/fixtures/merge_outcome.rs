@@ -17,22 +17,36 @@ pub async fn completed(root: &Path, task: &str, answer: CallToolResult) -> (Call
 async fn late_receipt(root: &Path, task: &str, data: &Value) -> Value {
     assert!(matches!((data["mutation_outcome"].as_str(), data["state"].as_str()),
         (Some("COMMITTED"), Some("merged")) | (Some("IN_PROGRESS"), Some("preparing"))));
-    let path = data["receipt_path"].as_str().unwrap();
+    let path = Path::new(data["receipt_path"].as_str().unwrap());
     let id = data["receipt_id"].as_str().unwrap();
+    let encoded_id = serde_json::to_vec(id).unwrap();
+    let running = std::fs::read_dir(path.parent().unwrap()).unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|entry| {
+            entry.extension().is_some_and(|ext| ext == "active")
+                && std::fs::read(entry).is_ok_and(|receipt| receipt == encoded_id)
+        })
+        .map(|active| std::fs::OpenOptions::new().read(true).write(true)
+            .open(active.with_extension("running")).unwrap());
     let store = cas::store::open_task_store(root).unwrap();
     let notices = cas::store::open_prompt_queue_store(root).unwrap();
     let saved = tokio::time::timeout(std::time::Duration::from_secs(20), async {
         loop {
             let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            // Keep the fixture alive through both durable outcome channels.
+            // The writer can still cause a replay after publishing the outcome.
             if matches!(saved["state"].as_str(), Some("completed" | "held" | "refused"))
                 && store.get(task).unwrap().notes.contains(id)
-                && notices.peek_all(1000).unwrap().iter().any(|notice| notice.prompt.contains(id)) {
+                && notices.peek_all(1000).unwrap().iter().any(|notice| notice.prompt.contains(id))
+                && running.as_ref().is_none_or(|lock| match fs2::FileExt::try_lock_exclusive(lock) {
+                    Ok(()) => true,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => false,
+                    Err(error) => panic!("could not check merge receipt {id} lock: {error}"),
+                }) {
                 break saved;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-    }).await.expect("merge continuation must persist its result and task citation");
+    }).await.expect("merge continuation must publish its outcome and release its running lock");
     assert_eq!(saved["receipt_id"], id);
     assert!(matches!((saved["mutation_outcome"].as_str(), saved["state"].as_str()),
         (Some("COMMITTED"), Some("completed")) | (Some("NOT_COMMITTED"), Some("held" | "refused"))));

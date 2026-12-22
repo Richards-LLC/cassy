@@ -195,7 +195,7 @@ fn unrecorded_rejections(root: &Path, task_id: &str) -> anyhow::Result<usize> {
 /// for review" cites none.
 fn cites_review(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase().replace("for review", "").replace("and review", "");
-    !reason.contains("merge_source=") && (reason.contains("review") || rules_on_approach(&reason, true)
+    !reason.contains("merge_source=") && (reason.contains("review") || rules_on_approach(&reason, |_| true)
         || reason.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| word.starts_with("ver-")))
 }
 
@@ -231,14 +231,24 @@ pub(crate) fn approach_answers(stands: bool, why: &str, simplest: &str) -> Strin
 
 /// A supervisor's ruling on the approach: a line `approach: keep <why>`,
 /// `approach: simplify` or `approach: drop`. Keeping it needs the reason, and
-/// counts only while `keep` is still open.
-fn rules_on_approach(text: &str, keep: bool) -> bool {
+/// `keeps` decides whether that is enough.
+fn rules_on_approach(text: &str, keeps: impl Fn(&str) -> bool) -> bool {
     text.lines().any(|line| {
         let line = line.trim().to_ascii_lowercase();
         let Some(ruling) = line.strip_prefix("approach:") else { return false };
         let ruling = ruling.trim_start();
         let (word, rest) = ruling.split_at(ruling.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(ruling.len()));
-        matches!(word, "simplify" | "drop") || keep && word == "keep" && rest.chars().any(char::is_alphanumeric)
+        matches!(word, "simplify" | "drop") || word == "keep" && rest.chars().any(char::is_alphanumeric) && keeps(rest)
+    })
+}
+
+/// Whether `<why> operator #<message id>` cites the operator's own Commander
+/// message, sent after `since`. An unreadable queue proves nothing.
+fn operator_keeps(root: &Path, ruling: &str, since: Option<chrono::DateTime<chrono::Utc>>) -> bool {
+    ruling.rsplit_once("operator #").is_some_and(|(why, id)| {
+        let id = id.split(|c: char| !c.is_ascii_digit()).next().and_then(|id| id.parse().ok());
+        why.chars().any(char::is_alphanumeric) && id.is_some_and(|id| matches!(
+            crate::tools::core::rules::operator_message(root, id), Ok(Some(message)) if Some(message.created_at) > since))
     })
 }
 
@@ -247,7 +257,7 @@ fn rules_on_approach(text: &str, keep: bool) -> bool {
 /// version replaces the latest dispatch, never the rejections. `returning` is the
 /// reason of the supervisor's own request_changes, itself a rejection when it
 /// cites a review nobody recorded. From the third rejection since an approval,
-/// keeping the approach takes an operator decision newer than that rejection.
+/// keeping the approach takes an operator message newer than that rejection.
 pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>) -> anyhow::Result<Option<McpError>> {
     let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
     let rejected: Vec<_> = verdicts.iter().filter(|verdict| verdict.is_rejected()).collect();
@@ -271,13 +281,12 @@ pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option
     if another && rounds >= 3 {
         since = since.max(cas_store::get_latest_verification_dispatch(root, task_id)?.map(|dispatch| dispatch.requested_at));
     }
-    let keep = rounds < 3 || crate::recovery_decision::waived_since(
-        root, crate::store::open_task_store(root)?.as_ref(), task_id, "G-172", since);
-    let ruled = settled || returning.is_some_and(|reason| rules_on_approach(reason, keep))
+    let rules = |text: &str| rules_on_approach(text, |ruling| rounds < 3 || operator_keeps(root, ruling, since));
+    let ruled = settled || returning.is_some_and(rules)
         || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
-            && supervisor_decisions(std::slice::from_ref(event)).any(|note| rules_on_approach(note, keep)));
+            && supervisor_decisions(std::slice::from_ref(event)).any(rules));
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
-    Ok((!ruled).then(|| repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64), keep)))
+    Ok((!ruled).then(|| repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64), rounds < 3)))
 }
 
 /// Whether a version pushed to a parked delivery stays on its branch until the
@@ -326,10 +335,10 @@ fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Optio
              `approach: simplify` (build the simplest safe version) or `approach: drop`. If you keep it, fix every finding in one repair. \
              No review named a simplest version? Run verification action=review_prompt task_id={task_id}.")
     } else {
-        format!("`approach: keep` no longer releases it. \
+        String::from("`approach: keep <why>` alone no longer releases it. \
              Put `approach: simplify` (build the simplest safe version) or `approach: drop` in the request_changes reason or in a decision note. \
-             Only the operator can allow another round of the same approach: ask them to run \
-             `cas task recovery-decision --scope <epic of {task_id}> --note \"...\"`, then write `approach: keep <why>`.")
+             Only the operator can allow another round of the same approach: ask them, then cite their reply: \
+             `approach: keep <why> operator #<message id>`.")
     };
     McpError {
         code: ErrorCode::INVALID_PARAMS,
@@ -383,7 +392,7 @@ pub(crate) fn admit_repair(root: &Path, task_id: &str) -> Result<RepairAdmission
     if artifact_id.is_some() {
         return Ok(RepairAdmission { reviewed_rejection: Some(rejection), artifact_id });
     }
-    tracing::warn!(%task_id, warning = %repeat_review_refusal(task_id, Some(&rejection), Some(count), true).message);
+    tracing::warn!(%task_id, %rejection, count, "repair after repeated rejections has no whole-flow review");
     Ok(RepairAdmission::default())
 }
 

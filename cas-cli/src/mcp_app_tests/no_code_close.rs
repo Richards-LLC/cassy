@@ -799,24 +799,22 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     })).unwrap())).await.unwrap_err();
     assert_eq!(crate::gates::codes_in(&refused.message), ["G-172"], "{refused}");
     assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
-    let tasks = open_task_store(&f.cas_dir()).unwrap();
-    let mut epic = Task::new("cas-0473-epic".into(), "Epic".into());
-    epic.task_type = TaskType::Epic;
-    tasks.add(&epic).unwrap();
-    tasks.add_dependency(&cas_types::Dependency::new(id.into(), epic.id.clone(), cas_types::DependencyType::ParentChild)).unwrap();
-    let operator_allows = || crate::recovery_decision::record(&f.cas_dir(), tasks.as_ref(), &epic.id, "one more round", chrono::Utc::now()).unwrap();
     let rule = |note: &str| call(&f.supervisor, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note}));
     let held = || crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_some();
-    // The operator's decision allows `keep` for the rejections before it, not for the next one.
-    operator_allows();
+    // The operator's own reply allows `keep` for the rejections before it, not for the next one.
+    let reply = || super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), "yes, one more round");
+    let keep = |message: i64| format!("approach: keep the list is needed operator #{message}");
+    let early = reply();
     reject_repeat_review_gh2373(&f, id, "The third version still overwrites a newer row").await;
     rule("approach: keep the list is needed").await;
-    assert!(held(), "keep after a third rejection, on an older decision");
-    operator_allows();
-    assert!(!held(), "keep on a decision newer than the rejection");
+    rule(&keep(early)).await;
+    assert!(held(), "keep alone, or on a reply older than the third rejection");
+    let allowed = reply();
+    rule(&keep(allowed)).await;
+    assert!(!held(), "keep on a reply newer than the rejection");
     reject_repeat_review_gh2373(&f, id, "The fourth version drops a row").await;
-    rule("approach: keep the list is needed").await;
-    assert!(held(), "the next rejection needs a new decision");
+    rule(&keep(allowed)).await;
+    assert!(held(), "the next rejection needs a new reply");
     rule("approach: drop").await;
     assert!(!held(), "drop needs no operator");
     // An approval starts the count again.

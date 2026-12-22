@@ -501,7 +501,9 @@ async fn proven_deliveries_merge_first_without_starving_the_rest_cas_01b4() {
     supervisor.factory_session = Some("line".into());
     crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
     // Each request has expired, so one attempt ends it.
-    for task in ["cas-other", "cas-proven"] {
+    // Several others, so directory order alone does not put the proven one first.
+    let others = (0..8).map(|n| format!("cas-other{n}")).collect::<Vec<_>>();
+    for task in others.iter().map(String::as_str).chain(["cas-proven"]) {
         let mut parked = cas_types::Task::new(task.into(), task.into());
         parked.status = cas_types::TaskStatus::AwaitingMerge;
         parked.deliverables.factory_branch_anchor = Some("a".repeat(40));
@@ -521,7 +523,7 @@ async fn proven_deliveries_merge_first_without_starving_the_rest_cas_01b4() {
     line.set_proven(vec![first.clone(), candidate("c", &["cas-later"])]);
     retry_pending_after(&root, "line", &line, std::slice::from_ref(&first)).await.unwrap();
     assert!(!is_armed(&root, "cas-proven"), "the proven delivery had its turn");
-    assert!(is_armed(&root, "cas-other"), "the newly proven candidate goes before other work");
+    assert!(others.iter().all(|task| is_armed(&root, task)), "the newly proven candidate goes before other work");
 
     // It did not land. The next pass still reaches every other request.
     assert!(!line.has_newer(&line.proven()) && line.tried_heads() == [first.head.clone()]);
@@ -531,7 +533,7 @@ async fn proven_deliveries_merge_first_without_starving_the_rest_cas_01b4() {
     for _ in 0..2 {
         retry_pending_after(&root, "line", &line, &line.proven()).await.unwrap();
     }
-    assert!(!is_armed(&root, "cas-other"));
+    assert!(!others.iter().any(|task| is_armed(&root, task)));
     let told = unlanded();
     let about = told.iter().filter(|prompt| prompt.contains(&"b".repeat(12))).collect::<Vec<_>>();
     assert!(about.len() == 1 && about[0].contains("cas-unasked: no automatic merge is armed for it"), "{told:?}");

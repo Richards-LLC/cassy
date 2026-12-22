@@ -218,8 +218,8 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
     let offered = surface(&root, &tool).unwrap();
     assert_eq!(
         offered.lines().filter(|line| line.starts_with("can start now")).collect::<Vec<_>>(),
-        ["can start now (no common code file in their task text): cas-snapshot-open-0 (files unknown), \
-          cas-snapshot-open-1 (files unknown), cas-snapshot-open-2 (files unknown)"]
+        ["can start now: cas-snapshot-open-0 (files unknown), cas-snapshot-open-1 (files unknown), \
+          cas-snapshot-open-2 (files unknown)"]
     );
     let line = || {
         let state = cas_workflow::state_snapshot::render(&root, "snapshot-factory", "snapshot-supervisor").unwrap();
@@ -244,8 +244,8 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
     start("cas-snapshot-open-0", "snapshot-worker");
     assert_eq!(
         line(),
-        ["can start now (no common code file in their task text): cas-snapshot-open-3 (files unknown), \
-          cas-snapshot-open-1 (files unknown), cas-snapshot-open-2 (files unknown)"]
+        ["can start now: cas-snapshot-open-3 (files unknown), cas-snapshot-open-1 (files unknown), \
+          cas-snapshot-open-2 (files unknown)"]
     );
     // No free worker slot at the next start: the line is gone.
     let mut busy = crate::types::Agent::new_with_role("busy-id".into(), "busy-worker".into(), AgentRole::Worker);

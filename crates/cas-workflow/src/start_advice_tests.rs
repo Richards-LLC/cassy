@@ -111,8 +111,8 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
         Task::new("cas-other".into(), "Rework `cas-cli/src/cli/hub.rs` and `cas-cli/src/mcp/host.rs` in cas-cli.".into());
     other.priority = Priority(0);
     store.add(&other).unwrap();
-    // Names a directory and a document, no code file, so its start link is
-    // never passed over.
+    // Names a directory and a document, no code file: "files unknown", which
+    // keeps nothing back, and neither does its start link with no reason.
     store.add(&Task::new("cas-audit".into(), "Audit the tests in cas-cli, as cut-map.md says.".into())).unwrap();
     link("cas-audit", "cas-delivery-3", DependencyType::RequiresStart);
     // Both name a file that is not in the repository, one by a longer path:
@@ -126,60 +126,83 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
         store.add(&task).unwrap();
     }
 
+    // The two things a task waits for: a result it needs, and a start link
+    // that states its reason.
+    store.add(&Task::new("cas-needs".into(), "Report on the split".into())).unwrap();
+    link("cas-needs", "cas-delivery-3", DependencyType::Blocks);
+    let mut reasoned = Task::new("cas-reasoned".into(), "Tidy after the split".into());
+    reasoned.notes = link_reason_note("cas-delivery-3", "it deletes what delivery 3 still reads");
+    store.add(&reasoned).unwrap();
+    link("cas-reasoned", "cas-delivery-3", DependencyType::RequiresStart);
+
     let tasks = store.list(None).unwrap();
-    let read = |focus, slots, whole| {
-        advise(repo, &store, &tasks, focus, slots, &|_: &Task, _: Option<&Task>| false, whole).unwrap()
+    let read = |focus, slots, whole, only: &[&str]| {
+        let held = |task: &Task, _: Option<&Task>| !only.is_empty() && !only.contains(&task.id.as_str());
+        advise(repo, &store, &tasks, focus, slots, &held, whole).unwrap()
     };
-    let advise = |focus, slots| read(focus, slots, true);
+    let advise = |focus, slots| read(focus, slots, true, &[]);
     let advice = advise(Some("cas-epic"), 6);
 
-    // Each is offered past a start link, which `task start` still refuses.
-    let linked = |delivery: u8| format!("cas-delivery-{delivery} (start link to cas-delivery-{} still set)", delivery - 1);
-    assert_eq!(advice.names(), [linked(4), linked(5), linked(8)].join(", "));
-    let waits = |advice: &Advice, task: &str| {
-        let (_, on, why) = advice.waits.iter().find(|(waiting, _, _)| waiting == task).unwrap();
-        format!("{on}: {why}")
+    // The map writes paths without `crates/`; each is the one tracked file
+    // ending so. 4, 5 and 8 share no code file with delivery 3 or each other.
+    // Each stands behind a start link with no reason, which keeps none back.
+    let clear = |delivery: u8| {
+        format!(
+            "cas-delivery-{delivery} (no common code file; start link to cas-delivery-{} still set)",
+            delivery - 1
+        )
     };
-    // 9 and 8 name the same file, so they are never both offered. The map
-    // writes it without `crates/`; it is the one tracked file ending so.
+    assert_eq!(advice.names(), [clear(4), clear(5), clear(8)].join(", "));
     assert_eq!(
-        waits(&advice, "cas-delivery-9"),
-        "cas-delivery-8: both name crates/cas-mcp-server/src/tools/core/task.rs"
+        advice.sentence(),
+        format!(
+            "Can start now, side by side: {}, {}, {}. cas-needs waits for cas-delivery-3: needs its result. \
+             cas-reasoned waits for cas-delivery-3: the start link gives a reason.",
+            clear(4),
+            clear(5),
+            clear(8)
+        )
     );
-    assert_eq!(waits(&advice, "cas-delivery-7"), "cas-delivery-3: both name cas-cli/src/ui/message_delivery.rs");
-    assert_eq!(waits(&advice, "cas-audit"), "cas-delivery-3: files unknown, so the start link stands");
-    assert!(
-        advice.sentence().starts_with(&format!(
-            "Can start now, side by side (no common code file in their task text): {}, {}, {}. \
-             cas-delivery-9 waits for cas-delivery-8: both name",
-            linked(4),
-            linked(5),
-            linked(8)
-        )),
-        "{}",
-        advice.sentence()
+    // Nothing else waits: not 9, which shares a file with 8, and not the
+    // audit, whose files are unknown.
+    assert_eq!(advice.waits.len(), 2, "{:?}", advice.waits);
+
+    // A shared file orders the offer and blocks nothing: 9 comes after every
+    // task that shares none, with the file named.
+    assert_eq!(
+        read(Some("cas-epic"), 6, true, &["cas-delivery-8", "cas-delivery-9", "cas-audit"]).names(),
+        format!(
+            "{}, cas-audit (files unknown; start link to cas-delivery-3 still set), \
+             cas-delivery-9 (both name task.rs; second to land merges; start link to cas-delivery-8 still set)",
+            clear(8)
+        )
     );
 
     // The lists are not the real overlap. A file only the running branch
-    // shows is named beside the task, which is still offered.
-    // A name with no file to place it on is counted beside the task, and
-    // the second task that writes the same name waits for the first.
-    let unfocused = advise(None, 6);
+    // shows is named beside the task. A name with no file to place it on is
+    // counted beside the task; the second task that writes it comes after
+    // the tasks that share nothing, here past the last place.
     assert_eq!(
-        unfocused.names(),
-        "cas-other (cas-delivery-3's branch also changed hub.rs and 1 more), \
-         cas-store-a (2 file names not placed; cas-delivery-3's branch also changed roster.rs), \
-         cas-delivery-4 (start link to cas-delivery-3 still set)"
+        advise(None, 6).names(),
+        format!(
+            "cas-other (no common code file; cas-delivery-3's branch also changed hub.rs and 1 more), \
+             cas-store-a (no common code file; 2 file names not placed; \
+             cas-delivery-3's branch also changed roster.rs), {}",
+            clear(4)
+        )
     );
     assert_eq!(
-        waits(&unfocused, "cas-store-b"),
-        "cas-store-a: both name crates/cas-store/src/verification_store.rs"
+        read(None, 6, true, &["cas-store-a", "cas-store-b"]).start[1],
+        (
+            "cas-store-b".to_owned(),
+            "both name verification_store.rs; second to land merges; 1 file name not placed".to_owned()
+        )
     );
-    assert_eq!(advise(Some("cas-epic"), 2).names(), [linked(4), linked(5)].join(", "));
+    assert_eq!(advise(Some("cas-epic"), 2).names(), [clear(4), clear(5)].join(", "));
     // The turn state's read stops at its last offer: the same offer, and no
     // wait past it.
-    let turn = read(Some("cas-epic"), 6, false);
+    let turn = read(Some("cas-epic"), 6, false, &[]);
     assert_eq!(turn.start, advice.start);
-    assert!(turn.waits.len() < advice.waits.len(), "{:?}", turn.waits);
+    assert!(turn.waits.is_empty(), "{:?}", turn.waits);
     assert_eq!(advise(Some("cas-epic"), 0), Advice::default());
 }

@@ -514,7 +514,7 @@ pub mod worker_attention_tests {
         let wakes = crate::store::open_prompt_queue_store(&cas_dir).unwrap().peek_all(10).unwrap();
         assert_eq!(wakes.len(), 2);
         for wake in &wakes {
-            assert!(wake.prompt.contains("Can start now, side by side (no common code file in their task text): cas-ready (files unknown)."), "{}", wake.prompt);
+            assert!(wake.prompt.contains("Can start now, side by side: cas-ready (files unknown)."), "{}", wake.prompt);
             assert!(!wake.prompt.contains("cas-done"), "{}", wake.prompt);
         }
 

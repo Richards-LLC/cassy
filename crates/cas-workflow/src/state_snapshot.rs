@@ -676,7 +676,7 @@ fn render_snapshot(
     let start = if start.is_empty() {
         String::new()
     } else {
-        format!("\n{}", short(&format!("can start now ({}): {start}", crate::start_advice::COMPARED), 260))
+        format!("\n{}", short(&format!("can start now: {start}"), 260))
     };
     let train: Vec<(String, String)> = Vec::new();
     let reminders = crate::store::open_reminder_store(root)?.list_all_pending()?;

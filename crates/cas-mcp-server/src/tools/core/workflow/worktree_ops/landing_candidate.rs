@@ -2197,6 +2197,45 @@ mod tests {
         assert_eq!(standing(&member), Some(false));
     }
 
+    /// cas-0d5d: the poll staged a delivery without allow_trunk and its armed
+    /// retry carried it. Either order keeps the place and the proof, and
+    /// neither leaves the queue holding an authorization one call lacked.
+    #[test]
+    fn retry_with_another_allow_trunk_lands_on_the_same_proof() {
+        for (queued, retried) in [(false, true), (true, false)] {
+            let fixture = Fixture::new();
+            let a = Member { allow_trunk: queued, ..fixture.delivery("a") };
+            stage_delivery(fixture.root(), &fixture.repo, "main", &a);
+            let proven = fixture.candidate();
+            fixture.checks(proven.head(), &complete());
+
+            let retry = Member { allow_trunk: retried, ..a.clone() };
+            stage_delivery(fixture.root(), &fixture.repo, "main", &retry);
+            let kept = fixture.candidate();
+            assert_eq!(kept.head(), proven.head(), "queued {queued}, retried {retried}");
+            assert_eq!(kept.members, [Member { allow_trunk: false, ..a }], "no call widens the queued authorization");
+            assert_eq!(fixture.merge(&retry).unwrap(), proven.head());
+        }
+    }
+
+    /// cas-0d5d: a P0 is proven next, ahead of a displaced group that would
+    /// otherwise go first.
+    #[test]
+    fn waiting_p0_goes_into_the_next_candidate() {
+        let fixture = Fixture::new();
+        let (a, b, c) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"));
+        let urgent = fixture.delivery("urgent");
+        let mut task = fixture.task(&urgent);
+        task.priority = cas_types::Priority::CRITICAL;
+        crate::store::open_task_store(fixture.root()).unwrap().update(&task).unwrap();
+        fixture.stage(&[a.clone(), b.clone(), c.clone()]);
+        fixture.stage(&[urgent.clone()]);
+        fixture.withdraw(&a);
+        fixture.stage(&[]);
+        assert_eq!(fixture.candidate().members, [urgent]);
+        assert_eq!(fixture.state().pending_batches, [vec![b, c]], "the displaced group keeps its place behind it");
+    }
+
     /// cas-8ac3: a delivery the queue cannot build is refused with what
     /// failed, and nothing waits on it. A measured conflict names its paths;
     /// a failed regeneration is reported as that.

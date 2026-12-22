@@ -23,7 +23,7 @@ pub(super) struct KnowledgeSyncSummary {
     pub(super) knowledge_deferred: bool,
     /// Another round held the quality lock (or the knowledge lock it rides in).
     pub(super) quality_deferred: bool,
-    /// Pages and deletions the pull could not save, by name.
+    /// Problems the pull had with single pages or deletions, by name.
     pub(super) errors: Vec<String>,
 }
 

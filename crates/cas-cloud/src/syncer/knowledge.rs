@@ -252,13 +252,16 @@ fn unsaved_page_error(what: &str, error: &dyn std::fmt::Display) -> String {
     format!(
         "{what}: {error}\n      `cas cloud sync --full` asks for it again, but can replace local \
          edits that Cloud does not have, and can replace or delete any knowledge page that is \
-         not locked. Copy those edits first."
+         not locked. Copy those edits first. If the same error comes back, asking again will not help."
     )
 }
 
 /// The error for a store failure that ends the pull before its position moves.
 fn stopped_pull_error(what: &str, error: &dyn std::fmt::Display) -> String {
-    format!("{what}: {error}\n      The knowledge pull stopped here. The next `cas cloud sync` asks for it again.")
+    format!(
+        "{what}: {error}\n      The knowledge pull stopped here. The next `cas cloud sync` asks for it again, \
+         and can replace or delete knowledge pages that are not locked. Copy local edits to them first."
+    )
 }
 
 impl CloudSyncer {

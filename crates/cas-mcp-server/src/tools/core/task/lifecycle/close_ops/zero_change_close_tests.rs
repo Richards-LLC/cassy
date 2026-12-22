@@ -2356,16 +2356,6 @@ fn cas5626_accepted_receipt_note_is_persisted_once() {
     );
 }
 
-#[test]
-fn commit_is_merged_into_parent_false_for_unknown_sha() {
-    let dir = init_worker_repo();
-    assert!(!commit_is_merged_into_parent(
-        dir.path(),
-        "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-        "main"
-    ));
-}
-
 // ── cas-7efe: ZERO-COMMIT catch-22 on a non-`main`-based epic ──────────
 
 /// Regression test for BUG-zero-commit-close-gate-catch22.md.

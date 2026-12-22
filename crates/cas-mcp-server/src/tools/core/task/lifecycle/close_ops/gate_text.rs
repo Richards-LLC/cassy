@@ -13,6 +13,8 @@
 
 use sha2::Digest as _;
 
+pub use crate::tools::core::task::close_refusal::BATCH_CLOSE_RULE;
+
 /// Persist a full routine receipt under its content hash and return a compact
 /// reference. The create-only path makes the detail immutable.
 pub(crate) fn compact_receipt(
@@ -235,8 +237,6 @@ pub(crate) fn rejected_premerge_review(task_id: &str, dispatch_id: &str, supervi
         "PRE-MERGE APPROVAL MISSING: factory delivery {task_id} was rejected in review (dispatch {dispatch_id}) and nothing approves it. Close does not dispatch a post-merge verifier, and a rejected review keeps its authority: a supervisor override cannot recover it. A live registered supervisor declines the delivery with `{supervisor_prefix}task action=request_changes id={task_id} reason=\"state what must be corrected or reverted\"`; the correction is then delivered and reviewed before publication."
     )
 }
-
-pub const BATCH_CLOSE_RULE: &str = "In qa.mode=batch, QA receipts retry ordinary close using existing merge approvals. A QA receipt cannot replace a missing code approval; the worker does nothing.";
 
 /// cas-5597: a successful park answers the worker as done. It keeps the
 /// `MERGE REQUIRED` head that runtime detectors read, drops the merge/retry

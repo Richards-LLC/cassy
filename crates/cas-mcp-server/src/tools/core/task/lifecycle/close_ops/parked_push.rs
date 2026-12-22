@@ -4,33 +4,7 @@
 //! and the pre-merge verification pipeline; it adds no merge path.
 use super::*;
 
-/// The branch and tip a worker has published for `task`'s delivery. Read from
-/// local refs (a worktree's push updates the project's `origin/<branch>`).
-/// Discovery makes no network call; anchor advance separately observes live
-/// origin before recording publication evidence. `None` while the lane's local
-/// and published tips differ: the pre-merge verifier reads the local branch.
-pub fn published_tip(repo: &std::path::Path, task: &Task) -> Option<(String, String)> {
-    let lane = task_delivery_branch(repo, task)?;
-    let branch = remote_branch_name(&lane);
-    let published = if task.delivery_mode == cas_types::DeliveryMode::LocalMerge {
-        format!("refs/heads/{branch}")
-    } else {
-        format!("refs/remotes/origin/{branch}")
-    };
-    let tip = crate::git_evidence::resolve_ref_commit_sha(repo, &published)?;
-    (crate::git_evidence::resolve_ref_commit_sha(repo, &format!("refs/heads/{branch}")).as_deref()
-        == Some(tip.as_str()))
-    .then(|| (branch.to_string(), tip))
-}
-
-/// The branch and tip of a push that continues `task`'s parked delivery: a
-/// published tip strictly ahead of the recorded anchor.
-pub fn pushed_continuation(repo: &std::path::Path, task: &Task) -> Option<(String, String)> {
-    let recorded = task.deliverables.factory_branch_anchor.as_deref()?;
-    let (branch, tip) = published_tip(repo, task).filter(|_| task.status == TaskStatus::AwaitingMerge)?;
-    (!commit_ids_match(recorded, &tip) && git_commit_is_ancestor(repo, recorded, &tip))
-        .then_some((branch, tip))
-}
+pub use super::delivery_branch_resolution::{published_tip, pushed_continuation};
 
 impl CasCore {
     /// Move a parked task to the tip its worker pushed. `self` acts as that

@@ -1,6 +1,10 @@
 //! Regenerated build artifacts, promoted fragments and target-identical delivered paths.
 use super::*;
 
+mod generated;
+pub use generated::{REFERENCE_HISTORY_LEDGER, release_generated_output};
+pub(super) use generated::regenerable_build_artifact;
+
 /// Per-task close-time guard: reject `task.close` when the worker's
 /// `factory/<assignee>` branch carries commits not present on the
 /// parent epic branch.
@@ -122,27 +126,6 @@ pub fn factory_branch_merge_conflict_paths(
         .preflight_merge_conflicts(&freshest_target_ref(repo_path, parent_branch), factory_branch)
 }
 
-/// cas-baf7: committed build output that is regenerated from source, never
-/// merged line by line. `hub-web/dist/**` is the Commander bundle; a project
-/// may mark any other output `linguist-generated` in `.gitattributes`.
-pub(super) fn regenerable_build_artifact(repo_path: &std::path::Path, path: &str) -> bool {
-    if path != REFERENCE_HISTORY_LEDGER && crate::qa_pass::is_generated_artifact(path) {
-        return true;
-    }
-    crate::bounded_process::Command::new("git")
-        .args(["check-attr", "linguist-generated", "--", path])
-        .current_dir(repo_path)
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .is_some_and(|output| {
-            let line = String::from_utf8_lossy(&output.stdout);
-            matches!(line.trim().rsplit(": ").next(), Some("set" | "true"))
-        })
-}
-
-/// cas-2ea6: the builtin reference-history ledger and its generator.
-pub const REFERENCE_HISTORY_LEDGER: &str = "cas-cli/src/builtins/reference-history.json";
 pub(super) const REFERENCE_HISTORY_GENERATOR: &str = "scripts/gen-builtin-reference-history.sh";
 pub(super) const REFERENCE_HISTORY_REGEN_SUBJECT: &str = "build(builtins): regenerate reference-history from merged history";
 

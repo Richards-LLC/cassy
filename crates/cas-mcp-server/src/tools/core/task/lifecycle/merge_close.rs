@@ -381,7 +381,7 @@ impl CasCore {
                 task.deliverables.factory_branch_anchor.as_deref(),
                 task.deliverables.green_merge_commit.as_deref(),
             ) else { return Ok(None) };
-            if task.status != TaskStatus::AwaitingMerge
+            if !matches!(task.status, TaskStatus::AwaitingMerge | TaskStatus::Blocked)
                 || !super::close_ops::commit_is_merged_into_parent(repo, anchor, target)
                 || !super::close_ops::commit_is_merged_into_parent(repo, merge, target)
             {

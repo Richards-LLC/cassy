@@ -727,7 +727,7 @@ pub fn batch_notice_deliverable(root: &Path, queue: &dyn cas_store::PromptQueueS
         // GH #2485: only a delivery still parked at the held tip needs recovery.
         let task = crate::store::open_task_store_local(root)?
             .get(payload["context"]["task_id"].as_str().context("recovery task identity unavailable")?)?;
-        task.status == cas_types::TaskStatus::AwaitingMerge
+        matches!(task.status, cas_types::TaskStatus::AwaitingMerge | cas_types::TaskStatus::Blocked)
             && task.deliverables.factory_branch_anchor.as_deref() == payload["context"]["delivery"].as_str()
     } else if payload["kind"] == "premerge_verification" {
         let (task, dispatch) = premerge_notice_scope(root, &payload, notice.transition_key.as_deref())?;

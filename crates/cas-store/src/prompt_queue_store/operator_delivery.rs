@@ -258,7 +258,9 @@ impl SqlitePromptQueueStore {
                 metadata.kind, attachments, metadata.dedupe_key],
         )?;
         let id = conn.last_insert_rowid();
+        // A progress note is not account history: nothing leaves for the cloud.
         if metadata.cloud_history_event_id.is_none()
+            && metadata.kind != Some("progress")
             && (turn.target.trim().eq_ignore_ascii_case("operator")
                 || (turn.source == "terminal" && turn.target == "terminal-history")
                 || operator.is_some_and(|stamp| stamp.verified))

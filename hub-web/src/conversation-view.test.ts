@@ -47,6 +47,9 @@ describe("long supervisor reply disclosure", () => {
     history.reply(reply(1, "answer", long), at(9, 0));
     const view = mount(history);
     expect(control(view, 1)).toBeNull();
+    history.reply(reply(3, "progress", "Checking the release notes."), at(9, 0));
+    view.update();
+    expect(control(view, 1), "a progress note leaves the newest answer open").toBeNull();
     history.reply(reply(2, "answer", "The latest answer."), at(9, 1));
     view.update();
     const show = control(view, 1)!;
@@ -392,6 +395,17 @@ describe("ConversationView (Pebble thread)", () => {
     expect(view.element.querySelector(".msgs > :last-child .working")?.textContent).toContain("working");
     working = false; view.refreshWorking();
     expect(view.element.querySelector(".working")).toBeNull();
+  });
+  it("shows each progress note apart from the answer and leaves the question open (cas-8e45)", () => {
+    const history = new ConversationHistory();
+    const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
+    history.hydrateSend({ notification_id: 1, target: "supervisor", text: "Is the sample build ready?", state: "delivered", stamped: true, device_id: "phone", at: new Date(at(19, 11)).toISOString() });
+    history.reply(reply(2, "answer", "The sample build is ready."), at(19, 12));
+    history.reply(reply(3, "progress", "Reading the build log for the sample project."), at(19, 13));
+    history.reply(reply(4, "progress", "Two checks left before the summary."), at(19, 13)); view.update();
+    expect([...view.element.querySelectorAll(".bub.progress")].map((note) => note.textContent)).toEqual(["Reading the build log for the sample project.", "Two checks left before the summary."]);
+    expect(view.element.querySelector('.bub[data-kind="answer"]')!.closest(".turn")!.querySelector(".progress")).toBeNull();
+    expect(history.awaitingReply()).toBe(true);
   });
   it("renders the operator's real row 20812 as a full supervisor bubble, not the quiet status line", () => {
     const history = new ConversationHistory();

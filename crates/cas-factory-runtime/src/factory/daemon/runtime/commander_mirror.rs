@@ -19,7 +19,8 @@ use cas_store::PromptQueueStore;
 mod transcript;
 
 use transcript::{
-    claude_transcript_window, completed_turns, terminal_inputs, text_blocks, transcript_tail,
+    claude_transcript_window, completed_turns, progress_notes, terminal_inputs, text_blocks,
+    transcript_tail,
 };
 
 const MAX_REPLY_CHARS: usize = 4_000;
@@ -59,11 +60,12 @@ fn activation_time(
     root: &Path,
     session: &str,
     first_pair_at: DateTime<Utc>,
+    suffix: &str,
     known: &mut Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
 ) -> Option<DateTime<Utc>> {
     let directory = root.join("commander-mirror");
     let hash = format!("{:x}", Sha256::digest(session.as_bytes()));
-    let marker = directory.join(format!("{hash}.started"));
+    let marker = directory.join(format!("{hash}.{suffix}"));
     let stamp = crate::fs_stamp::settled(&marker);
     if let Some(stamp) = stamp
         && let Some((seen, at)) = *known
@@ -142,9 +144,11 @@ pub struct MirrorScanState {
     unresolved_warned: HashMap<String, TranscriptSource>,
     codex_ownership: RefCell<HashMap<PathBuf, RolloutOwnership>>,
     activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
+    notes_activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
     receipt_next_poll: HashMap<i64, Instant>,
     published_inputs: HashSet<i64>,
     published_answers: HashSet<String>,
+    published_notes: HashSet<String>,
     pub(super) operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
     pub(super) pending_operator_receipts: HashSet<i64>,
     pub(super) finished_operator_receipts: Vec<i64>,
@@ -366,7 +370,11 @@ fn scan_transcripts(
     let policy_floor = crate::config::commander_mirror_resume_floor(root).ok()?;
     let local_floor = resume_floor(root, session, true, policy_floor).ok()?;
     let resumed_since = local_floor.into_iter().chain(policy_floor).max();
-    let active_since = activation_time(root, session, first_operator_at, &mut state.activation)?;
+    let active_since = activation_time(root, session, first_operator_at, "started", &mut state.activation)?;
+    // A session already running when notes shipped starts them here, so its
+    // earlier notes do not arrive below answers they came before.
+    let notes_since = activation_time(root, session, first_operator_at, "notes", &mut state.notes_activation)?
+        .max(resumed_since.unwrap_or(DateTime::<Utc>::MIN_UTC));
     state
         .cursors
         .retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
@@ -546,7 +554,13 @@ fn scan_transcripts(
             state.cursors.remove(&agent.id);
             continue;
         }
+        let mut notes = progress_notes(&values, cli).into_iter()
+            .filter(|note| note.at >= notes_since).peekable();
         'turn: for turn in turns {
+            // Rows are read back in the order they are written.
+            while let Some(note) = notes.next_if(|note| note.at < turn.completed_at) {
+                written &= mirror_note(queue, session, &agent.id, note, &mut state.published_notes);
+            }
             if resumed_since.is_some_and(|floor| turn.completed_at < floor) {
                 continue;
             }
@@ -677,6 +691,9 @@ fn scan_transcripts(
                 Ok(_) => {}
             }
         }
+        for note in notes {
+            written &= mirror_note(queue, session, &agent.id, note, &mut state.published_notes);
+        }
         // Only acknowledge a snapshot once its rows are durable. A failed
         // queue write retries on the next poll, with store dedupe intact.
         if written {
@@ -695,6 +712,38 @@ fn scan_transcripts(
     }
     // The oldest registration may own the current pane's shared cursor.
     attachment.filter(|pane| state.cursors.values().any(|cursor| cursor.path == pane.transcript))
+}
+
+/// Queue one progress note for every paired device. It answers nothing, so it
+/// carries no reply id. False when the row could not be written.
+fn mirror_note(
+    queue: &dyn PromptQueueStore,
+    session: &str,
+    agent_id: &str,
+    note: transcript::ProgressNote,
+    published: &mut HashSet<String>,
+) -> bool {
+    let key = format!("commander-mirror:{session}:{agent_id}:note:{}", note.key);
+    if published.contains(&key) {
+        return true;
+    }
+    let text = bounded_reply(&hooks().redact_secrets(note.text));
+    if !text.is_empty() && !no_action_reply(&text) {
+        let kind = crate::factory::OperatorTurnKind::Progress;
+        let summary: String = text.lines().next().unwrap_or("").chars().take(120).collect();
+        let payload = serde_json::json!({
+            "schema_version": 2, "reply_to": null, "message": text, "summary": summary,
+            "device_id": "*", "kind": kind, "attachments": [],
+        });
+        if let Err(error) = queue.mirror_supervisor_turn(
+            session, &key, note.at, note.at, &payload.to_string(), &summary, "*", kind.as_str(),
+        ) {
+            tracing::warn!(%error, "supervisor progress note queue write failed");
+            return false;
+        }
+    }
+    published.insert(key);
+    true
 }
 
 /// PreInvocation and inbox_poll deliver outside USER_INPUT. Never interpret

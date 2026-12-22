@@ -147,6 +147,9 @@ pub enum OperatorTurnKind {
     /// it is for (`message`); the value is answered over the hub's secrets
     /// route and never travels in any turn (cas-1996).
     Secret,
+    /// A note the supervisor wrote mid-turn, between tool calls. It answers
+    /// nothing and stays on this machine and its paired devices.
+    Progress,
 }
 
 impl Default for OperatorTurnKind {
@@ -164,6 +167,7 @@ impl OperatorTurnKind {
             Self::Ask => "ask",
             Self::Blocker => "blocker",
             Self::Secret => "secret",
+            Self::Progress => "progress",
         }
     }
 }

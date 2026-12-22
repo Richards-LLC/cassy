@@ -5457,7 +5457,8 @@ function renderConversationList(): void {
     // Preview is the last turn this page has seen; unread counts supervisor
     // turns that arrived while the thread was not open. Opening it reads them.
     const events = conversationHistories.get(key)?.events ?? [];
-    const replyIds = events.flatMap((event) => event.kind === "reply" ? [event.value.notification_id] : []);
+    // Progress notes are not unread mail.
+    const replyIds = events.flatMap((event) => event.kind === "reply" && event.value.kind !== "progress" ? [event.value.notification_id] : []);
     const replies = replyIds.length;
     if (selected) {
       readReplies.set(key, replies);

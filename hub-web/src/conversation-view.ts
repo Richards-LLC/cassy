@@ -831,7 +831,8 @@ export class ConversationView {
     if (!reuseModel || !this.model) {
       const events = this.history.visibleEvents();
       const replies = events.filter(event => event.kind === "reply");
-      const newest = replies.at(-1);
+      // A progress note never takes the final answer's place.
+      const newest = replies.filter(event => event.value.kind !== "progress").at(-1);
       this.foldReplies = new Map(replies.map(event => {
         const reply = event.value;
         const kind = reply.kind ?? "answer";
@@ -1648,7 +1649,7 @@ export class ConversationView {
     // F19 (cas-17e3): a screen reader hears who spoke and when, not bare
     // paragraphs and times. The visible time stays for sighted readers.
     const spoken = group.side === "you" ? { name: "You" } : this.spokenSpeakerOf(group.turns[0]?.event.session);
-    speaker(node, spoken.name, group.time, group.clockAhead, "description" in spoken ? spoken.description : undefined);
+    speaker(node, group.turns[0]?.kind === "progress" ? `${spoken.name}, progress` : spoken.name, group.time, group.clockAhead, "description" in spoken ? spoken.description : undefined);
     // Bubbles are keyed too: a later turn re-derives the earlier one's corner
     // classes without replacing its node, so a selection or focus inside it
     // survives the update.
@@ -2014,7 +2015,7 @@ export class ConversationView {
     const bubble = custom ?? document.createElement("div");
     if (!custom) {
       const body = () => renderBody(document, reply, context, { attachments: sheetRenderer ? "none" : "inline" });
-      bubble.className = kind === "receipt" ? "bub receipt" : "bub";
+      bubble.className = kind === "receipt" ? "bub receipt" : kind === "progress" ? "bub progress" : "bub";
       if (kind === "receipt") {
         const tick = document.createElement("template"); tick.innerHTML = TICK;
         const text = document.createElement("div"); text.className = "receipt-text"; text.append(...body());

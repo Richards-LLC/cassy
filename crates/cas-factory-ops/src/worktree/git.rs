@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
+use crate::git_evidence::measurement::CommandExt as _;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -58,6 +59,9 @@ pub enum GitError {
 
     #[error("Branch already exists: {0}")]
     BranchExists(String),
+
+    #[error("{0}")]
+    NoDefaultBranch(String),
 
     #[error("Branch not found: {0}")]
     BranchNotFound(String),
@@ -915,73 +919,61 @@ impl GitOperations {
         Ok(output.status.success())
     }
 
-    /// Detect the default branch of the repository.
+    /// The repository's default branch, or an error naming the command that
+    /// sets it. The one resolver (cas-7412): merge gates compare against this
+    /// answer, so it names only a branch that exists and never guesses one.
     ///
-    /// Uses git's own mechanisms in priority order:
-    /// 1. Remote origin HEAD (authoritative if remote exists)
-    /// 2. `init.defaultBranch` config
-    /// 3. Check common branch names that actually exist as refs
-    /// 4. HEAD symref target
-    /// 5. "main" as absolute last resort
-    pub fn detect_default_branch(&self) -> String {
-        // 1. Remote origin HEAD - most authoritative when a remote exists
-        if let Ok(output) = Command::new("git")
-            .args(["symbolic-ref", "refs/remotes/origin/HEAD"])
+    /// 1. `origin/HEAD`
+    /// 2. main, master, develop or trunk, on origin before local
+    /// 3. `init.defaultBranch`, which describes new repositories, not this one
+    pub fn default_branch(&self) -> Result<String> {
+        const NAMES: [&str; 4] = ["main", "master", "develop", "trunk"];
+        const PLACES: [&str; 2] = ["refs/remotes/origin/", "refs/heads/"];
+        let candidates = PLACES.map(|place| NAMES.map(|name| format!("{place}{name}"))).concat();
+        // for-each-ref skips a dangling origin/HEAD.
+        let output = Command::new("git")
+            .args(["for-each-ref", "--format=%(refname) %(symref)", "refs/remotes/origin/HEAD"])
+            .args(&candidates)
             .current_dir(&self.repo_root)
-            .output()
-        {
-            if output.status.success() {
-                let refname = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if let Some(branch) = refname.strip_prefix("refs/remotes/origin/") {
-                    if !branch.is_empty() {
-                        return branch.to_string();
-                    }
-                }
-            }
+            .measurement_output()?;
+        if !output.status.success() {
+            return Err(GitError::CommandFailed(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ));
         }
-
-        // 2. git config init.defaultBranch
-        if let Ok(output) = Command::new("git")
-            .args(["config", "init.defaultBranch"])
+        let listed = String::from_utf8_lossy(&output.stdout);
+        let refs: Vec<(&str, &str)> = listed.lines().filter_map(|line| line.split_once(' ')).collect();
+        if let Some(branch) = refs
+            .iter()
+            .find(|(name, _)| *name == "refs/remotes/origin/HEAD")
+            .and_then(|(_, target)| target.strip_prefix(PLACES[0]))
+            .filter(|branch| crate::git_evidence::is_safe_git_refname(branch))
+        {
+            return Ok(branch.to_string());
+        }
+        if let Some(index) = candidates.iter().position(|candidate| refs.iter().any(|(name, _)| name == candidate)) {
+            return Ok(NAMES[index % NAMES.len()].to_string());
+        }
+        let configured = Command::new("git")
+            .args(["config", "--get", "init.defaultBranch"])
             .current_dir(&self.repo_root)
-            .output()
+            .measurement_output()?;
+        let configured = String::from_utf8_lossy(&configured.stdout).trim().to_string();
+        if crate::git_evidence::is_safe_git_refname(&configured)
+            && PLACES.iter().any(|place| self.resolve_commit(&format!("{place}{configured}")).is_some())
         {
-            if output.status.success() {
-                let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !branch.is_empty() {
-                    return branch;
-                }
-            }
+            return Ok(configured);
         }
-
-        // 3. Check common branch names that actually exist as refs. This must
-        // precede HEAD so factory branch creation does not accidentally anchor
-        // to the supervisor's current feature/epic branch in local-only repos.
-        for candidate in &["main", "master", "develop", "trunk"] {
-            if self.branch_exists(candidate).unwrap_or(false) {
-                return candidate.to_string();
-            }
-        }
-
-        // 4. HEAD symref - useful in empty repos or repos with an uncommon
-        // default branch name and no configured/remote default.
-        if let Ok(output) = Command::new("git")
-            .args(["symbolic-ref", "HEAD"])
-            .current_dir(&self.repo_root)
-            .output()
-        {
-            if output.status.success() {
-                let refname = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if let Some(branch) = refname.strip_prefix("refs/heads/") {
-                    if !branch.is_empty() {
-                        return branch.to_string();
-                    }
-                }
-            }
-        }
-
-        // 5. Last resort
-        "main".to_string()
+        let command = if self.has_origin_remote() {
+            "git remote set-head origin <branch>"
+        } else {
+            "git config init.defaultBranch <branch>"
+        };
+        Err(GitError::NoDefaultBranch(format!(
+            "cannot resolve the default branch of {}: origin/HEAD is unset and no main, master, \
+             develop or trunk branch exists. Set it with `{command}`, then retry.",
+            self.repo_root.display()
+        )))
     }
 
     /// Check if a branch exists

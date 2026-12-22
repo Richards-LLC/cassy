@@ -107,12 +107,14 @@ impl FactoryApp {
         // Detect the configured trunk once — used both for epic branch creation
         // and as the base for worker worktrees when no epic is active.
         let git_ops = GitOperations::new(config.cwd.clone());
-        let trunk = Config::configured_epic_base_branch(&config.cwd)
-            .unwrap_or_else(|| git_ops.detect_default_branch());
+        // Only an epic branch or a worker worktree needs a trunk, so a
+        // supervisor-only session starts without one.
+        let trunk = || Config::configured_epic_base_branch(&config.cwd).map_or_else(|| git_ops.default_branch(), Ok);
 
         let epic_branch = if let EpicState::Active { .. } = &epic_state {
             let branch_name = epic_branch_for_state(&director_data, &epic_state)
                 .expect("active epic state must resolve a branch");
+            let trunk = trunk()?;
             // Warn when supervisor HEAD has drifted from trunk so operators know
             // the chosen base for the epic branch (AC: warn + surface base SHA).
             if let (Ok(head_sha), Ok(trunk_sha)) =
@@ -176,13 +178,13 @@ impl FactoryApp {
 
             // Worker worktrees base off the epic branch when one is active,
             // otherwise off the configured trunk — never off supervisor HEAD.
-            let worker_base = epic_branch.as_deref().unwrap_or(trunk.as_str());
+            let worker_base = epic_branch.clone().map_or_else(&trunk, Ok)?;
 
             let mut manager = WorktreeManager::new(&config.cwd, wt_config)?;
             let cwds = crate::factory::daemon::runtime::teams::worker_hooks::prepare_worker_worktrees(
                 &mut manager,
                 &worker_names,
-                worker_base,
+                &worker_base,
             )?;
 
             (Some(manager), cwds, initial_mux_cas_root(true, &cas_dir))

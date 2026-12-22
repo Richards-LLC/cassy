@@ -363,6 +363,9 @@ impl CasCore {
                             )),
                             data: None,
                         })?;
+                    let trunk = Config::configured_epic_base_branch(&cwd)
+                        .map_or_else(|| manager.git().default_branch(), Ok)
+                        .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
                     let resolved_target = resolve_system_b_merge_target(
                         task_store.as_ref(),
                         agent_store.as_ref(),
@@ -370,10 +373,7 @@ impl CasCore {
                         &assignee,
                         remote_source.as_ref().filter(|source| source.parked_recovery),
                         allow_trunk, // NOT force — dirty bypass stays separate (cas-0b32 review P1)
-                        || {
-                            Config::configured_epic_base_branch(&cwd)
-                                .unwrap_or_else(|| manager.git().detect_default_branch())
-                        },
+                        || trunk,
                     )?;
                     // cas-c85e (GH #997): the resolver is the sole merge
                     // authority. The declared WorkTarget binds the repository
@@ -402,7 +402,11 @@ impl CasCore {
         worktree.parent_branch = crate::tools::core::task::repo_context::effective_epic_ref(
             &self.cas_root, &worktree.parent_branch,
         );
-        let crown_takeover = if merge_target::lead_only_branch(manager.git(), &worktree.parent_branch) {
+        // An unknown default branch refuses: guessing one skipped both the
+        // lead-only and the PR requirement (cas-7412).
+        let default_target = merge_target::lead_only_branch(manager.git(), &worktree.parent_branch)
+            .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, format!("worktree_merge refused before any merge: {error}")))?;
+        let crown_takeover = if default_target {
             crate::cloud::crown::lead_only(
                 &cas_root,
                 self.get_agent_id().ok().as_deref(),
@@ -1262,7 +1266,6 @@ impl CasCore {
             // A confirmed default-branch queue requires a PR. Route it before
             // target mutation, after the same review/CI/source admission as a merge.
             production_batch_checked = production_batch.is_some();
-            let default_target = worktree.parent_branch == manager.git().detect_default_branch();
             // cas-662e: no slug is "not GitHub" only when origin says so. A
             // GitHub origin whose canonical lookup (or the CI walk before it)
             // failed never asked the queue; merging locally hit GH013.

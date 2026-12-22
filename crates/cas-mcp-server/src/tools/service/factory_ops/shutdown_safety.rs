@@ -311,11 +311,12 @@ pub(super) fn shutdown_local_worktree_safety(
             );
         }
     };
-    let default_branch = crate::worktree::GitOperations::new(repo_root).detect_default_branch();
+    let default_branch = crate::worktree::GitOperations::new(repo_root).default_branch().ok();
     let mut candidates = target_branches.to_vec();
-    if !candidates.iter().any(|branch| branch == &default_branch) {
-        candidates.push(default_branch.clone());
+    if let Some(branch) = default_branch.as_ref().filter(|branch| !candidates.contains(branch)) {
+        candidates.push(branch.clone());
     }
+    let default_branch = default_branch.as_deref().unwrap_or("the default branch, which is not set");
     let merged_into = candidates.iter().find(|target| {
         run_git(
             path,

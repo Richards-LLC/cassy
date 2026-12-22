@@ -132,7 +132,10 @@ fn protected_sync_branch(root: &Path, cas_root: &Path, branch: &str) -> Result<b
     }
     if matches!(branch, "main" | "master" | "staging" | "develop" | "trunk")
         || branch.starts_with("epic/")
-        || branch == crate::worktree::GitOperations::new(root.to_path_buf()).detect_default_branch()
+        // Without a known default branch, this one may be it.
+        || crate::worktree::GitOperations::new(root.to_path_buf())
+            .default_branch()
+            .map_or(true, |default| default == branch)
     {
         return Ok(true);
     }

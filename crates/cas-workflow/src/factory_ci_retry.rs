@@ -967,7 +967,8 @@ fn resolve_dead_receipt_repo_and_target(
         (default_repo, normalize_target_branch(branch).to_string())
     } else {
         let detected = crate::worktree::GitOperations::new(default_repo.clone())
-            .detect_default_branch();
+            .default_branch()
+            .ok()?;
         (default_repo, normalize_target_branch(&detected).to_string())
     };
     (!target.is_empty() && !target.starts_with('-') && repo.exists()).then_some((repo, target))

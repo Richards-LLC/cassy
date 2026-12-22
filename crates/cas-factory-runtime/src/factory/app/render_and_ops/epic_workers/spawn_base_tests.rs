@@ -1421,12 +1421,12 @@ pub fn dynamic_worker_spawn_base_uses_epic_or_trunk_not_current_head() {
     );
 
     assert_eq!(
-        worker_base_for_spawn(Some("epic/current"), &manager),
+        worker_base_for_spawn(Some("epic/current"), &manager).unwrap(),
         "epic/current",
         "dynamic isolated workers should branch from the active epic branch"
     );
     assert_eq!(
-        worker_base_for_spawn(None, &manager),
+        worker_base_for_spawn(None, &manager).unwrap(),
         "main",
         "without an active epic, dynamic isolated workers should branch from trunk, not supervisor HEAD"
     );
@@ -1526,7 +1526,7 @@ pub fn isolated_worker_spawn_contains_non_trunk_epic_tip() {
         },
     )
     .unwrap();
-    let worker_base = worker_base_for_spawn(Some("epic/stacked"), &manager);
+    let worker_base = worker_base_for_spawn(Some("epic/stacked"), &manager).unwrap();
     assert!(worker_base_mismatch_notice(manager.repo_root(), &worker_base, "epic/stacked").is_none());
 
     let worker_path = worktree_root.join("stacked-worker");

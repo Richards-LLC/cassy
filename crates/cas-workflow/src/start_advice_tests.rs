@@ -85,7 +85,8 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
         let id = format!("cas-delivery-{delivery}");
         let mut task = Task::new(id.clone(), format!("Cut map delivery {delivery}"));
         task.priority = Priority(if matches!(delivery, 6 | 7) { 2 } else { 1 });
-        task.description = format!("**Files:** `{}`", files.join("`, `"));
+        // Every delivery cites the plan. A shared document keeps none back.
+        task.description = format!("Plan: cut-map.md. **Files:** `{}`", files.join("`, `"));
         if *delivery == 3 {
             task.status = TaskStatus::InProgress;
             task.assignee = Some("subtle-jay-42".into());
@@ -110,8 +111,9 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
         Task::new("cas-other".into(), "Rework `cas-cli/src/cli/hub.rs` and `cas-cli/src/mcp/host.rs` in cas-cli.".into());
     other.priority = Priority(0);
     store.add(&other).unwrap();
-    // Names a directory and no file, so its start link is never passed over.
-    store.add(&Task::new("cas-audit".into(), "Audit the tests in cas-cli.".into())).unwrap();
+    // Names a directory and a document, no code file, so its start link is
+    // never passed over.
+    store.add(&Task::new("cas-audit".into(), "Audit the tests in cas-cli, as cut-map.md says.".into())).unwrap();
     link("cas-audit", "cas-delivery-3", DependencyType::RequiresStart);
     // Both name a file that is not in the repository, one by a longer path:
     // compared as written, ending against ending.
@@ -148,7 +150,7 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     assert_eq!(waits(&advice, "cas-audit"), "cas-delivery-3: files unknown, so the start link stands");
     assert!(
         advice.sentence().starts_with(&format!(
-            "Can start now, side by side (no common file in their task text): {}, {}, {}. \
+            "Can start now, side by side (no common code file in their task text): {}, {}, {}. \
              cas-delivery-9 waits for cas-delivery-8: both name",
             linked(4),
             linked(5),

@@ -12,7 +12,8 @@
 //! of, so `cas-store/src/lib.rs` is `crates/cas-store/src/lib.rs`. A name
 //! that fits no file or several (a file not made yet, `mod.rs`) is compared
 //! as written and counted beside the task as not placed. A directory is not
-//! a file: `cas-cli` in a sentence names nothing. A task that names no file
+//! a file: `cas-cli` in a sentence names nothing. Nor is a document compared:
+//! every child of an epic cites its plan, and that keeps none of them back. A task that names no file
 //! is "files unknown", and its start links stand. The lists are not the
 //! real overlap: that day the three branches went on to change 17 or 18 files
 //! in common per pair. So where running or parked work has commits, the files
@@ -30,7 +31,7 @@ use crate::types::{DependencyType, Task, TaskStatus, TaskType};
 pub const NAMED: usize = 3;
 
 /// What was compared, said wherever two tasks are called startable together.
-pub const COMPARED: &str = "no common file in their task text";
+pub const COMPARED: &str = "no common code file in their task text";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Advice {
@@ -181,6 +182,8 @@ impl Tracked {
                 || word.starts_with(['/', '~'])
                 || word.contains("://")
                 || word.split('/').any(|part| part == "..")
+                // A document many tasks cite: a plan, DESIGN.md.
+                || extension(word).is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
             {
                 continue;
             }

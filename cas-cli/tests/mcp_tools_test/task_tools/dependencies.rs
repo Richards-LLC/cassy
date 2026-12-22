@@ -510,7 +510,7 @@ async fn start_link_between_tasks_that_share_no_file_says_so_and_is_still_added(
     };
 
     let answer = extract_text(service.task(link(None)).await.expect("the link is added"));
-    assert!(answer.contains("no common file in their task text; they can run side by side"), "{answer}");
+    assert!(answer.contains("no common code file in their task text; they can run side by side"), "{answer}");
     let links = open_task_store(&temp.path().join(".cas")).unwrap().get_dependencies(&review).unwrap();
     assert!(
         links.iter().any(|link| link.to_id == landing && link.dep_type == cas::types::DependencyType::RequiresStart),

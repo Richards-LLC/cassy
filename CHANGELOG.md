@@ -7,6 +7,83 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.16.0] - 2026-12-22
+
+### Changed — Factory
+
+- **Default models are a setting** — Set `llm.worker.model`, `llm.supervisor.model` or the new `llm.reviewer.model` to any model your account or gateway serves, and the next launch uses it without a Cassy release. New Claude families are accepted, a supervisor model picks its own harness, and a model the gateway does not serve is refused with the setting to change. On direct accounts other than Codex, the harness itself reports a wrong id. Lane spawns still run the lane registry recipe.
+- **First reviews find more problems** — A Claude reviewer now writes concrete failure cases before opening the diff and checks each one against the code. On 20 past deliveries, each replayed twice, it named the defect that mattered in 6 of 10 bad changes per run, up from 4 and 5. It still misses some, and it turned down 2 of 10 sound changes that the earlier instructions approved. A rejected review must say which acceptance criteria and risk areas it checked, each clean or with findings, and a reviewer whose answer is missing a field is asked once to resend it instead of starting over. When a merged delivery is rejected, the worker now gets every finding, warnings included. `verification action=review_prompt` writes the full prompt for an independent reviewer, including earlier findings. The repair message names the failure class and asks the worker to fix its sibling cases.
+- **Codex reviewers keep their earlier instructions** — The new first-review instructions help Claude find more problems but did not help Codex, so each now gets the version it did better with, also when a review moves from one model to the other. A Codex rejection no longer has to list the areas it checked; a Claude rejection still does. `verification action=review_prompt` writes the Claude version and says so.
+
+### Fixed — Factory
+
+- **A retried merge keeps its finished proof** — Was: calling `worktree_merge` again for the same commit with a different `allow_trunk` discarded its landing candidate and queued it last. Now: it keeps its place and its proof, and the queue holds `allow_trunk` only if every call for that commit passed it.
+- **P0 deliveries are proven next** — Was: a waiting P0 could sit behind groups displaced from an earlier candidate. Now: the next landing candidate starts with it.
+- **A test run no longer breaks `gh` for every agent** — Was: a test that launched an agent pane rewrote `~/.cas/bin/gh` to run the test binary, and every agent's `gh` failed with `Unrecognized option: 'internal-gh-shim'`. Now: only the `cas` program writes that wrapper, and a `cas` updated while running points it at the new version.
+- **Merge gates know the real default branch** — Was: in a repository whose trunk is `master`, with `origin/HEAD` unset and git's `init.defaultBranch=main`, a merge into `master` skipped the lead-only check and the pull request requirement. Now: every command and gate asks one resolver, which names only a branch that exists. When it finds none, the merge is refused and the message gives the git command that sets the default branch.
+- **Workers cut from a detached checkout record their real parent** — Was: a new worktree recorded the literal `HEAD` as its parent branch. Now: it records the trunk, as a reused worktree does.
+- **An epic without a branch says so** — Was: when Cassy could not create the epic's branch, the reply said only that the task was created. Now: it says that no epic branch was created and why, including the git command that sets a missing default branch.
+- **Guards follow a plain variable through the whole command** — Was: the workspace guard refused `$DIR/file` when the same command also ran `export`, a `for` loop, or anything before the assignment, even with `DIR` set to a literal path inside the allowed roots. Now: it resolves the variable, and each value of a literal loop, and judges the real path. A value it cannot know is still refused.
+- **Loops and lookalike names no longer trip other guards** — Was: a loop with a pipe made `cd -` look like an unknown directory to the credential guard, and text such as `gitignore` could count as `git` to the commit guard. Now: both read these commands correctly.
+- **Secret and config files stay guarded behind a reused variable** — Was: the guards for files such as `.env` and `.cas/config.toml` kept one value per variable name, so a later loop with the same name could hide a write. Now: they also check every path the workspace guard resolved.
+- **Batch QA checks the commit that close ships** — Was: after a task moved to another worker, batch QA could still read the first worker's branch while close read the new one. Now: both read the same tip.
+- **An indentation-only change is a different patch** — Was: a rewritten branch that changed only whitespace passed as the parked delivery, even in Python or YAML. Now: it counts as new work, as the approval check already treated it.
+- **A hold ends when the delivery is re-parked** — Was: the status line kept showing "held" for a delivery parked again at a new commit, while the progress watchdog chased it. Now: both use the same hold.
+- **An epic with a batched child keeps its pre-close lint** — Was: a child recorded only by its integration batch let the epic close as operations-only. Now: that child counts as a delivery everywhere.
+- **A slow or leaky test no longer fails a passing worker check** — Was: when nextest reported `118 passed (1 slow)` or `(1 leaky)`, the check exited 1 without a receipt and blamed the log path. Now: slow and leaky passes count as passes, and a run with a failed, timed-out or retried test is refused with nextest's own summary in the message.
+- **Guards see the program behind any `env` entry** — Was: after `env fixture-key=x`, whose name is not a shell identifier, guards took the entry for the program and missed the build or in-place edit that followed. Now: every `NAME=value` operand of `env`, including inside `env -S`, is skipped and the real program is judged.
+
+### Fixed — Merge gate
+
+- **One documentation check for CI, merges and missing-CI alerts** — Was: the merge gate and the missing-CI alert each guessed from the file path, so Markdown compiled into the binary could merge on a docs lint alone or lose its alert. Now: both run CI's own classifier, and any file the build embeds needs code CI.
+
+### Fixed — Factory merges
+
+- **Your own files no longer block an approved merge** — Was: an edited,
+  staged, untracked or ignored file in the main checkout, such as leftover
+  release notes, refused an approved merge that wrote the same path. Now: the
+  merge lands on origin, your file stays exactly as it was, the rest of the
+  checkout follows, and the receipt names each file it left alone.
+
+### Fixed — Pre-push checks
+
+- **An older installed `cas` no longer refuses a clean push** — Was: when the installed `cas` predated the branch's gate audit, the pre-push `gate-audit` row refused worker and epic branches over gaps the branch's own audit does not report. Now: if the audit sources differ and the change includes Rust outside `tests/`, the push goes through with those gaps printed as a notice, and the branch's own audit runs in CI before it lands. Matching sources, an unverifiable build and changes without such Rust are still refused.
+
+### Fixed — Cloud sync
+
+- **A pull now names the rows it could not save** — Was: when a pulled memory, task, rule or skill could not be written, the pull reported an error without naming the row. Now: the error gives its type and ID, and warns that asking for it again with `cas cloud pull --full` can replace local edits Cloud does not have. This error does not schedule a retry for the failed row.
+- **`cas cloud sync` now names the knowledge pages it could not save** — Was: when a pulled knowledge page or deletion could not be saved, only the log said so. Now: the `cas cloud sync` summary names it. For a skipped page it gives `cas cloud sync --full`, which asks for the page again, and warns that the command can replace local edits Cloud does not have, and replace or delete any knowledge page that is not locked. Cassy does not retry a skipped page.
+
+### Fixed — CI
+
+- **A candidate whose shipped program does not compile can no longer land** — Was: landing CI compiled `cas` only with test features, so code that failed a normal build passed. Now: the required suite archive build first runs `cargo check -p cas`, on both the heavy slot and the hosted runner, and fails when the normal build does not compile.
+
+### Fixed — Skills
+
+- **Walkthrough videos name a font that didn't load** — Was: with a brand font file missing, the shipped example stopped with "board covered by #pill" and never mentioned the font. Now: the runner stops and names the font file, and it also stops if a page's own font fails to load.
+
+### Fixed — Commander
+
+- **Progress notes during a long turn** — Was: only the text that ended a supervisor's turn reached Commander, so a long turn looked dead. Now: the short notes a Claude or Codex supervisor writes between tool calls appear as they are written, in lighter text without a bubble. A note never marks your message as answered or counts as unread.
+- **"Open Paired machines" works on a phone** — Was: inside a conversation on a phone, tapping the link under Permissions did nothing. Now: it opens Paired machines, and closing it returns to the link.
+- **Tab reaches the commands in the palette** — Was: right after the command palette opened, Tab skipped every command, and only the arrow keys reached them. Now: Tab goes from the filter to the first command.
+- **The pairing dialog keeps a typed email** — Was: closing and reopening Pair a machine emptied the email field. Now: a typed email is still there, and a cleared one stays empty.
+- **Commander's first page is 3 KB smaller** — Was: the page loaded the release fireworks table before any show played, and its entry files had grown to 276 KB compressed, over their 275 KB limit. Now: the table loads with the first show, and the entry files are 273 KB.
+- **Stopping the hub right after it starts leaves no Tailscale mapping behind** — Was: the hub took over stop signals only once it was serving, so a stop that arrived just after it published its Tailscale Serve mapping killed it and left the mapping pointing at a dead port. Now: it handles stop signals before it publishes, and a stop during startup cancels the Tailscale command, removes the mapping and exits cleanly.
+
+### Fixed — Deterministic-red hold
+
+- **A fix to the failing Rust test's own file is no longer held** — Was: when
+  a branch failed twice on the same Rust test, a merge that edited that test's
+  file was refused as "touches no failing file" [G-179], and the diagnose task
+  could be titled with an unrelated workflow line. Now: a merge that edits the
+  file the test panicked in, or the test's module, is admitted, and the task is
+  titled with the failing test.
+
+### Fixed — Developer tests
+
+- **Stalled registry test no longer races the clock** — Was: `registration_skips_scratch_roots_and_forgets_recorded_rows_cas_ad27` failed when a busy machine took over 100 ms to read a healthy project. Now: the test marks stalled paths as already expired, and `cas-project` tests get a long read budget; shipped budgets are unchanged.
+
 ## [5.15.0] - 2026-12-22
 
 ### Fixed — Build

@@ -217,24 +217,9 @@ async fn verification_add_and_reads_preserve_all_statuses_issues_and_metadata() 
             persisted.blocking_count(),
             usize::from(reproduced && first_severity == "blocking")
         );
-        if !reproduced {
-            let followup_prefix = format!("{task_id}-");
-            let followups: Vec<_> = open_task_store_local(&fixture.root)
-                .unwrap()
-                .list(None)
-                .unwrap()
-                .into_iter()
-                .filter(|row| row.id.starts_with(&followup_prefix))
-                .collect();
-            assert_eq!(followups.len(), 1);
-            let saved: Vec<Value> = followups[0]
-                .description
-                .lines()
-                .filter_map(|line| serde_json::from_str(line).ok())
-                .collect();
-            assert_eq!(saved.len(), 1);
-            assert_eq!(saved[0]["line"].as_u64(), Some(42));
-        }
+        let followup_prefix = format!("{task_id}-");
+        let tasks = open_task_store_local(&fixture.root).unwrap().list(None).unwrap();
+        assert!(tasks.iter().all(|row| !row.id.starts_with(&followup_prefix)));
         assert_eq!(persisted.files_reviewed, ["src/main.rs", "src/lib.rs"]);
         let shown = text(
             fixture

@@ -165,12 +165,6 @@ pub fn take(notes: &mut String, task_id: &str) -> Vec<String> {
     receipts
 }
 
-fn is_busy(error: &cas_store::StoreError) -> bool {
-    matches!(error, cas_store::StoreError::Database(error) if cas_store::shared_db::is_busy_error(error))
-}
-
-/// Import every receipt that can be read and report the others together. A
-/// busy database stops at once, as its own error, so that a pull can repeat.
 pub fn import(cas_root: &Path, task: &Task, receipts: &[String]) -> anyhow::Result<()> {
     let store = crate::store::open_task_store_local(cas_root)?;
     let mut errors = Vec::new();
@@ -178,9 +172,6 @@ pub fn import(cas_root: &Path, task: &Task, receipts: &[String]) -> anyhow::Resu
         let mut accepted = true;
         for batch in batch_receipts(receipt, &task.id) {
             if let Err(error) = cas_store::import_qa_batch_receipt(cas_root, &batch) {
-                if is_busy(&error) {
-                    return Err(error.into());
-                }
                 errors.push(format!("{}: {error}", batch.id));
                 accepted = false;
             }
@@ -189,15 +180,12 @@ pub fn import(cas_root: &Path, task: &Task, receipts: &[String]) -> anyhow::Resu
             if let Err(error) =
                 cas_store::import_qa_pass(cas_root, &snapshot.pass, snapshot.changed_at)
             {
-                if is_busy(&error) {
-                    return Err(error.into());
-                }
                 errors.push(format!("{}: {error}", snapshot.pass.id));
                 accepted = false;
             }
         }
         if accepted {
-            store.append_trusted_note(&task.id, receipt)?;
+            store.append_synced_note(&task.id, receipt)?;
         }
     }
     anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));

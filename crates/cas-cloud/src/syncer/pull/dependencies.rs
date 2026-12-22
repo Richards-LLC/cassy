@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use super::record_parked_pull_row;
+use super::tasks::local_task;
 use super::scope::{
     entity_matches_project, pull_wire_id, row_attribution, task_dependency_matches_project,
 };
@@ -128,31 +129,6 @@ fn local_dependency_map(
         .collect())
 }
 
-/// Only `TaskNotFound` means that a task is absent.
-fn task_exists(task_store: &dyn TaskStore, id: &str) -> cas_store::Result<bool> {
-    match task_store.get(id) {
-        Ok(_) => Ok(true),
-        Err(cas_store::StoreError::TaskNotFound(_)) => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
-/// Report an edge that failed. A busy database ends the pull instead, before
-/// its position moves (cas-0b93).
-fn report_dependency(
-    result: &mut SyncResult,
-    what: &str,
-    edge: &str,
-    error: impl Into<CasError>,
-) -> Result<(), CasError> {
-    let error = error.into();
-    if error.is_busy() {
-        return Err(error);
-    }
-    result.errors.push(format!("Task dependency {what} error ({edge}): {error}"));
-    Ok(())
-}
-
 fn apply_task_dependencies(
     raw_dependencies: &[serde_json::Value],
     task_store: &dyn TaskStore,
@@ -160,7 +136,7 @@ fn apply_task_dependencies(
     result: &mut SyncResult,
     deleted_dependency_ids: &BTreeMap<String, DateTime<Utc>>,
     queue: &SyncQueue,
-) -> Result<(), CasError> {
+) {
     for raw in raw_dependencies {
         if !task_dependency_matches_project(raw, current_project_id) {
             continue;
@@ -182,9 +158,6 @@ fn apply_task_dependencies(
                     "pull_deserialize",
                     &reason,
                 ) {
-                    if parking_error.is_busy() {
-                        return Err(parking_error);
-                    }
                     result.errors.push(format!(
                         "{reason}; could not persist parked row: {parking_error}"
                     ));
@@ -206,7 +179,7 @@ fn apply_task_dependencies(
                 task_store,
                 queue,
                 result,
-            )?;
+            );
             continue;
         }
 
@@ -217,13 +190,15 @@ fn apply_task_dependencies(
             continue;
         }
 
-        let edge = format!("{}:{}", dependency.from_id, dependency.to_id);
-        let both_exist = task_exists(task_store, &dependency.from_id)
-            .and_then(|from| Ok(from && task_exists(task_store, &dependency.to_id)?));
+        let both_exist = local_task(task_store, &dependency.from_id)
+            .and_then(|from| Ok(from.is_some() && local_task(task_store, &dependency.to_id)?.is_some()));
         let both_exist = match both_exist {
             Ok(both_exist) => both_exist,
             Err(error) => {
-                report_dependency(result, "endpoint", &edge, error)?;
+                result.errors.push(format!(
+                    "Task dependency endpoint error ({}:{}): {error}",
+                    dependency.from_id, dependency.to_id
+                ));
                 continue;
             }
         };
@@ -238,12 +213,14 @@ fn apply_task_dependencies(
         }
 
         if let Err(error) = task_store.add_dependency(&dependency) {
-            report_dependency(result, "upsert", &edge, error)?;
+            result.errors.push(format!(
+                "Task dependency upsert error ({}:{}): {error}",
+                dependency.from_id, dependency.to_id
+            ));
         } else {
             result.pulled_task_dependencies += 1;
         }
     }
-    Ok(())
 }
 
 /// Apply one cloud deletion tombstone: drop the local edge, remember the
@@ -260,7 +237,7 @@ fn apply_dependency_tombstone(
     task_store: &dyn TaskStore,
     queue: &SyncQueue,
     result: &mut SyncResult,
-) -> Result<(), CasError> {
+) {
     match task_store.remove_dependency_deleted_at(
         &dependency.from_id,
         &dependency.to_id,
@@ -271,10 +248,13 @@ fn apply_dependency_tombstone(
         Ok(DependencyRemoval::Absent) => {}
         // Recreated here after the delete: newer state that must reach the
         // cloud, so its queued upsert stays too.
-        Ok(DependencyRemoval::KeptNewer) => return Ok(()),
+        Ok(DependencyRemoval::KeptNewer) => return,
         Err(error) => {
-            let edge = format!("{}:{}", dependency.from_id, dependency.to_id);
-            return report_dependency(result, "delete", &edge, error);
+            result.errors.push(format!(
+                "Task dependency delete error ({}:{}): {error}",
+                dependency.from_id, dependency.to_id
+            ));
+            return;
         }
     }
     if let Err(error) = queue.record_dependency_tombstone(
@@ -284,12 +264,13 @@ fn apply_dependency_tombstone(
         &dependency.dep_type.to_string(),
         deleted_at,
     ) {
-        report_dependency(result, "tombstone", dependency_id, error)?;
+        result.errors.push(format!(
+            "Task dependency tombstone error ({dependency_id}): {error}"
+        ));
     }
     // The server refuses a stale resurrection anyway; dropping the queued row
     // stops every future push from retrying a request that cannot succeed.
     let _ = queue.drop_queued_dependency_upsert(dependency_id);
-    Ok(())
 }
 
 #[derive(Debug, Default)]
@@ -317,6 +298,38 @@ impl CloudSyncer {
         team_id: Option<&str>,
         incremental: bool,
         result: &mut SyncResult,
+    ) {
+        let healed = self.heal_task_dependencies(
+            raw_dependencies, endpoint_tasks, task_store, current_project_id, team_id, incremental,
+            result,
+        );
+        match healed {
+            Ok(report) => Self::record_dependency_heal(result, report),
+            // A step that failed must not hold up the rows after it (cas-0b93).
+            // Without the time of the last repair, the next pull runs one.
+            Err(error) => {
+                let key = dependency_reconcile_key(team_id, current_project_id);
+                let next = match self.queue.delete_metadata(&key) {
+                    Ok(_) => "The next pull compares them again.",
+                    Err(_) => "A later pull compares them again.",
+                };
+                result.errors.push(format!(
+                    "Task dependencies were not all compared with Cloud: {error}. {next}"
+                ));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn heal_task_dependencies(
+        &self,
+        raw_dependencies: Vec<serde_json::Value>,
+        endpoint_tasks: Option<Vec<serde_json::Value>>,
+        task_store: &dyn TaskStore,
+        current_project_id: &str,
+        team_id: Option<&str>,
+        incremental: bool,
+        result: &mut SyncResult,
     ) -> Result<DependencyHealReport, CasError> {
         let local_before = local_dependency_map(task_store)?;
         let remote = remote_dependency_state(&raw_dependencies, current_project_id);
@@ -328,7 +341,7 @@ impl CloudSyncer {
             result,
             &remote.deleted,
             &self.queue,
-        )?;
+        );
 
         let local_after = local_dependency_map(task_store)?;
 
@@ -380,7 +393,7 @@ impl CloudSyncer {
                             result,
                             &snapshot_state.deleted,
                             &self.queue,
-                        )?;
+                        );
                         Some(snapshot_state)
                     }
                     Err(error) => {
@@ -459,10 +472,10 @@ impl CloudSyncer {
                     ) {
                         Ok(DependencyRemoval::KeptNewer) => continue,
                         Ok(_) => {}
-                        Err(error) => {
-                            let edge = format!("{}:{}", dependency.from_id, dependency.to_id);
-                            report_dependency(result, "delete", &edge, error)?;
-                        }
+                        Err(error) => result.errors.push(format!(
+                            "Task dependency delete error ({}:{}): {error}",
+                            dependency.from_id, dependency.to_id
+                        )),
                     }
                     skipped_by_tombstone += 1;
                     let _ = self.queue.record_dependency_tombstone(
@@ -520,7 +533,9 @@ impl CloudSyncer {
                         continue;
                     }
                     Err(error) => {
-                        report_dependency(result, "endpoint", &entity_id, error)?;
+                        result.errors.push(format!(
+                            "Task dependency endpoint error ({entity_id}): cannot read {id}: {error}"
+                        ));
                         continue 'edges;
                     }
                 };
@@ -557,7 +572,7 @@ impl CloudSyncer {
                 }
                 endpoints.push(task);
             }
-            if self.queue.stage_healed_dependency(
+            match self.queue.stage_healed_dependency(
                 &entity_id,
                 &payload,
                 &endpoints,
@@ -566,8 +581,11 @@ impl CloudSyncer {
                 current_project_id,
                 refusal,
                 self.config.max_retries,
-            )? {
-                to_cloud += 1;
+            ) {
+                Ok(staged) => to_cloud += usize::from(staged),
+                Err(error) => result.errors.push(format!(
+                    "Task dependency repair error ({entity_id}): {error}. A later pull tries it again."
+                )),
             }
         }
 

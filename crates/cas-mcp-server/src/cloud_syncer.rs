@@ -15,6 +15,7 @@ use crate::store::TaskStore;
 use crate::tools::core::task::repo_context::resolve_repo_context;
 use crate::types::{DeliveryMode, Task};
 use crate::worktree::GitOperations;
+use cas_store::task_note_markers::neutralize_new_markers;
 
 /// Cloud sync wrapper installing Cassy's task proof, QA receipt and parked-delivery hooks.
 ///
@@ -76,15 +77,12 @@ impl PullHooks for TaskPullHooks {
         if cited_bundle_path(&local.notes).is_none()
             && let Some(cited) = cited_bundle_path(&remote.notes)
         {
-            store.append_note(&remote.id, &bundle_citation_note(&cited))?;
+            let note = bundle_citation_note(&cited);
+            store.append_synced_note(&remote.id, &neutralize_new_markers(&note, None))?;
         }
         if let Some(root) = root {
-            qa_pass::sync::import(root, remote, receipts).map_err(|error| {
-                match error.downcast::<cas_store::StoreError>() {
-                    Ok(error) => CasError::from(error),
-                    Err(error) => CasError::Other(format!("QA snapshot import failed: {error}")),
-                }
-            })?;
+            qa_pass::sync::import(root, remote, receipts)
+                .map_err(|error| CasError::Other(format!("QA snapshot import failed: {error}")))?;
         }
         Ok(())
     }

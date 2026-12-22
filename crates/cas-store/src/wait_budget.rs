@@ -21,8 +21,11 @@
 //!   all. A store access inside it is counted (see
 //!   [`store_access_violations`]) and logged, so a test can prove a code path
 //!   is store-free.
+//! - [`busy_scope`] remembers that some step in it gave up on a busy database,
+//!   even when the caller dropped that error. Work that is repeated as a whole,
+//!   such as a cloud pull, checks it once before it counts as done (cas-0b93).
 //!
-//! Both are plain thread-locals. They only work for code that stays on the
+//! All are plain thread-locals. They only work for code that stays on the
 //! thread that set them: a future driven by `Runtime::block_on`, a std thread,
 //! or synchronous code. A Tokio task that can migrate between worker threads
 //! must not hold a guard across an `.await`.
@@ -39,6 +42,8 @@ thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     static FORBID_DEPTH: Cell<u32> = const { Cell::new(0) };
     static VIOLATIONS: Cell<u64> = const { Cell::new(0) };
+    /// Whether a step gave up on a busy database. `None` outside a scope.
+    static GAVE_UP: Cell<Option<bool>> = const { Cell::new(None) };
     static LAST_VIOLATION: Cell<Option<&'static str>> = const { Cell::new(None) };
     static LONG_WAIT: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
 }
@@ -115,9 +120,72 @@ pub fn grant_waits_for(budget: Duration) -> WaitBudgetGuard {
     }
 }
 
-/// The deadline in force on this thread, if any.
+/// The deadline in force on this thread, if any. It has passed once a
+/// [`busy_scope`] gave up: its work runs again, so waiting more is no use.
 pub fn wait_deadline() -> Option<Instant> {
+    if gave_up_busy() {
+        return Some(Instant::now());
+    }
     DEADLINE.with(Cell::get)
+}
+
+/// Restores the enclosing scope when dropped.
+#[must_use = "the scope lasts only while the guard is alive"]
+pub struct BusyScope {
+    enclosing: Option<bool>,
+    _not_send: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for BusyScope {
+    fn drop(&mut self) {
+        GAVE_UP.with(|cell| cell.set(self.enclosing));
+    }
+}
+
+/// Start watching this thread for a step that gives up on a busy database.
+/// Every SQLite error is seen when it becomes a Cassy error, so a step cannot
+/// hide one from [`gave_up_busy`] by ignoring or rewording it afterwards.
+pub fn busy_scope() -> BusyScope {
+    BusyScope {
+        enclosing: GAVE_UP.with(|cell| cell.replace(Some(false))),
+        _not_send: std::marker::PhantomData,
+    }
+}
+
+/// Whether a step gave up on a busy database in the current [`busy_scope`].
+pub fn gave_up_busy() -> bool {
+    GAVE_UP.with(Cell::get) == Some(true)
+}
+
+pub(crate) fn note_gave_up() {
+    GAVE_UP.with(|cell| cell.set(cell.get().map(|_| true)));
+}
+
+/// Called where a SQLite error becomes a Cassy error.
+pub fn note_sqlite_error(error: &rusqlite::Error) {
+    if crate::shared_db::is_busy_error(error) {
+        note_gave_up();
+    }
+}
+
+/// Run one attempt of a store call that its caller repeats while `retries`
+/// accepts the error, so that only the last attempt counts as giving up. An
+/// attempt that succeeds after it dropped a busy error still counts.
+pub(crate) fn busy_attempt<T>(
+    attempt: impl FnOnce() -> crate::Result<T>,
+    retries: impl FnOnce(&StoreError) -> bool,
+) -> crate::Result<T> {
+    if GAVE_UP.with(Cell::get) != Some(false) {
+        return attempt();
+    }
+    let scope = busy_scope();
+    let result = attempt();
+    let gave_up = gave_up_busy();
+    drop(scope);
+    if gave_up && !result.as_ref().is_err_and(retries) {
+        note_gave_up();
+    }
+    result
 }
 
 /// How long this thread may still wait: `None` when unbounded.
@@ -153,7 +221,7 @@ pub fn budget_exhausted_error(what: &str) -> rusqlite::Error {
 
 /// [`budget_exhausted_error`] as a store error.
 pub fn budget_exhausted_store_error(what: &str) -> StoreError {
-    StoreError::Database(budget_exhausted_error(what))
+    budget_exhausted_error(what).into()
 }
 
 /// Restores the previous forbid depth when dropped.
@@ -374,6 +442,61 @@ mod tests {
         assert!(wait_budget_exhausted());
         assert_eq!(clamp_wait(Duration::from_millis(5)), None);
         assert!(!busy_handler(0));
+    }
+
+    #[test]
+    fn a_busy_scope_remembers_a_wait_that_was_given_up_cas_0b93() {
+        use std::cell::Cell;
+        let busy = || {
+            let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY);
+            StoreError::from(rusqlite::Error::SqliteFailure(code, None))
+        };
+        let attempts = Cell::new(0);
+        let busy_for = |failures: u32| {
+            attempts.set(0);
+            crate::shared_db::with_write_retry(|| {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() <= failures { Err(busy()) } else { Ok(()) }
+            })
+        };
+        drop(busy());
+        assert!(!gave_up_busy(), "nothing is remembered outside a scope");
+        let _pass = busy_scope();
+        assert!(!gave_up_busy(), "nor from before it");
+        busy_for(2).unwrap();
+        assert!(!gave_up_busy(), "a retry that succeeded gave up nothing");
+        assert!(!wait_budget_exhausted());
+        {
+            let _nested = busy_scope();
+            // The caller keeps only the text, or nothing at all.
+            drop(busy().to_string());
+            assert!(gave_up_busy());
+            busy_for(u32::MAX).unwrap_err();
+            assert_eq!(attempts.get(), 2, "the pass runs again, so it waits no more");
+        }
+        assert!(!gave_up_busy(), "a nested scope keeps its own answer");
+        assert!(!wait_budget_exhausted());
+        crate::shared_db::with_write_retry(|| {
+            drop(busy());
+            Ok(())
+        })
+        .unwrap();
+        assert!(gave_up_busy(), "a step inside a successful write gave up");
+    }
+
+    /// The write lock's own wait ends in an error that is not a SQLite error.
+    #[test]
+    fn a_busy_scope_sees_a_write_lock_that_was_never_free_cas_0b93() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let db = temp.path().join("busy.db");
+        let holder = rusqlite::Connection::open(&db).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let shared = std::sync::Mutex::new(rusqlite::Connection::open(&db).unwrap());
+        let wait = Duration::from_millis(1);
+        let _pass = busy_scope();
+        let error = crate::shared_db::begin_immediate_pooled_bounded(&shared, wait, wait).err();
+        assert!(matches!(error, Some(StoreError::Other(_))), "{error:?}");
+        assert!(gave_up_busy());
     }
 
     #[test]

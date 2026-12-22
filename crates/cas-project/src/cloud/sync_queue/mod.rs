@@ -57,7 +57,7 @@ pub use types::{
     SyncOperation,
 };
 pub(crate) use types::QueuedWrite;
-pub use unauthored::UNAUTHORED_PULL_STATEMENTS;
+pub use unauthored::{PULLED_WITHOUT_ORIGIN, UNAUTHORED_PULL_STATEMENTS};
 
 /// Persistent sync queue backed by SQLite
 pub struct SyncQueue {

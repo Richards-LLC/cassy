@@ -3,9 +3,10 @@ use std::{path::Path, time::Instant};
 use chrono::{DateTime, Utc};
 
 use super::{
-    CloudSyncer, ConflictAction, ConflictResolution, PullResponse, SyncResult, TaskStatusTransition,
-    TeamPullResponse, UpsertResult,
+    CloudSyncer, ConflictAction, ConflictResolution, PullResponse, SyncResult, TeamPullResponse, UpsertResult,
 };
+use cas_store::wait_budget;
+
 use crate::{EntityType, SyncQueue};
 use crate::error::CasError;
 use crate::store::{
@@ -30,12 +31,9 @@ pub use tasks::{
 
 use super::entry_identity::saved_entry_payload;
 use scope::{
-    project_ids_match, pull_scope_rejection, pull_wire_id, record_project_warning, row_origin_project,
+    project_ids_match, pull_wire_id, record_project_warning, row_origin_project,
 };
-use tasks::{
-    is_web_close_tombstone, reconcile_web_close, select_owner_task_rows, task_wire_is_owner,
-    without_apply_clock,
-};
+use tasks::{TaskPull, select_owner_task_rows};
 
 #[derive(Default)]
 pub struct TaskProofs {
@@ -140,7 +138,7 @@ fn is_ours(row_origin: Option<&str>, current_project_id: &str) -> bool {
     row_origin.is_some_and(|origin| project_ids_match(origin, current_project_id))
 }
 
-/// How [`name_unsaved_row`] calls a row that carries a Cloud revision.
+/// How [`unsaved_row_error`] calls a row that carries a Cloud revision.
 fn row_kind(entity: EntityType) -> &'static str {
     match entity {
         EntityType::Entry => "Entry",
@@ -151,46 +149,49 @@ fn row_kind(entity: EntityType) -> &'static str {
     }
 }
 
-/// Name a pulled row that failed and let the pull go on to the next one. A
-/// busy database ends the pull instead, before its position moves.
-fn name_unsaved_row(
-    result: &mut SyncResult,
-    kind: &str,
-    id: &str,
-    error: CasError,
-) -> Result<(), CasError> {
-    if error.is_busy() {
-        return Err(error);
-    }
-    result.errors.push(unsaved_row_error(kind, id, &error));
-    Ok(())
+/// Where a pulled entry, rule or skill is saved. A store in `cas.db` settles
+/// the row's revision and authorship in the transaction that saves it. One
+/// whose rows are Markdown files cannot, so that follows the save.
+struct Saving<'a, S: ?Sized + 'a> {
+    store: &'a S,
+    /// The handles that settle an updated row and a created one.
+    settling: Option<(Box<S>, Box<S>)>,
 }
 
-/// Read a local row, or `None` when it cannot be read. A busy database is
-/// neither: taken for a missing row, it drops what the pull was about to do.
-fn unless_busy<T>(read: cas_store::Result<T>) -> Result<Option<T>, CasError> {
-    match read.map_err(CasError::from) {
-        Err(error) if error.is_busy() => Err(error),
-        read => Ok(read.ok()),
+impl<S: ?Sized> Saving<'_, S> {
+    fn update(&self) -> &S {
+        self.settling.as_ref().map_or(self.store, |(update, _)| &**update)
+    }
+
+    fn create(&self) -> &S {
+        self.settling.as_ref().map_or(self.store, |(_, create)| &**create)
     }
 }
 
 /// Run a pull again when another process holds the write lock past the
 /// connection's own busy wait (cas-581f). Applying a row twice is a no-op and
-/// the position only moves once a pass completes, so a repeat is safe. Events
-/// would be stored twice, so from there on a busy row is reported instead.
+/// the position only moves once a pass completes, so a repeat is safe.
+///
+/// A pass that met a busy database goes on without waiting any more, and ends
+/// at [`stop_if_busy`]. No step in between has to recognize or pass on the
+/// busy error (cas-0b93).
 fn retry_busy(
     mut pull: impl FnMut() -> Result<SyncResult, CasError>,
 ) -> Result<SyncResult, CasError> {
     const BUSY_BACKOFF_MS: [u64; 3] = [500, 1_000, 2_000];
     let mut retries = BUSY_BACKOFF_MS.into_iter();
     loop {
-        match pull() {
-            Err(error) if error.is_busy() => {
+        let scope = wait_budget::busy_scope();
+        let finished = pull();
+        let gave_up = wait_budget::gave_up_busy();
+        drop(scope);
+        match finished {
+            Err(error) if gave_up => {
                 // A thread under a store wait budget never sleeps past it.
-                let Some(sleep) = retries.next().and_then(|ms| {
-                    cas_store::wait_budget::clamp_wait(std::time::Duration::from_millis(ms))
-                }) else {
+                let Some(sleep) = retries
+                    .next()
+                    .and_then(|ms| wait_budget::clamp_wait(std::time::Duration::from_millis(ms)))
+                else {
                     return Err(error);
                 };
                 tracing::warn!("[Cassy sync] pull hit a locked database, retrying: {error}");
@@ -199,6 +200,19 @@ fn retry_busy(
             finished => return finished,
         }
     }
+}
+
+/// Refuse to count a pass as done when any step of it met a busy database.
+/// Each pull calls this once, before the first thing a repeat cannot undo.
+fn stop_if_busy() -> Result<(), CasError> {
+    if wait_budget::gave_up_busy() {
+        return Err(CasError::Other(
+            "The local database was busy, so this pull is not complete. Its position did not \
+             move, and the next pull asks for the same rows."
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The error for a pulled event that was not stored. Events have no identity
@@ -347,15 +361,35 @@ impl CloudSyncer {
             .ok_or_else(|| CasError::Other(format!("Full snapshot missing {collection} inventory")))
     }
 
-    /// Create a pulled entry, rule or skill, first recording a row with no
-    /// `origin_project` as not authored here (cas-3a90, GH #909).
+    /// The handles to save a pulled row with; see [`Saving`]. `with` is the
+    /// store's own `with_commit_step`.
+    fn saving<'a, S: ?Sized + 'a>(
+        &self,
+        store: &'a S,
+        entity_type: EntityType,
+        revision: Option<i64>,
+        row_origin: Option<&str>,
+        ours: bool,
+        with: impl Fn(&std::path::Path, cas_store::CommitStep) -> Option<Box<S>>,
+    ) -> Saving<'a, S> {
+        let step = |ours| {
+            with(&self.queue.db_path(), SyncQueue::pulled_row_step(entity_type, revision, ours))
+        };
+        let update = ours.then_some(true);
+        let create = if row_origin.is_none() { Some(false) } else { update };
+        Saving { store, settling: step(update).zip(step(create)) }
+    }
+
+    /// Create a pulled entry, rule or skill. A row with no `origin_project` is
+    /// recorded as not authored here (cas-3a90, GH #909): it can only be
+    /// attributed by the project scope field, which echoes the request, so
+    /// pushes must never publish it under this project.
     ///
-    /// Such a row can only be attributed by the project scope field, which
-    /// echoes the request, so pushes must never publish it under this project.
-    /// The marker goes first (cas-575b): without it the row is not created, so
-    /// no row is ever left publishable by a failed marker. If the row fails,
-    /// the marker this call added is taken back, because a rule created here
-    /// later can be given the same id. If that fails too, the error says so.
+    /// [`Saving`] records that with the row. For a Markdown store the marker
+    /// goes first (cas-575b): without it the row is not created, so no row is
+    /// ever left publishable by a failed marker. If the row fails, the marker
+    /// this call added is taken back, because a rule created here later can be
+    /// given the same id. If that fails too, the error says so.
     ///
     /// Another pull may create the same row at the same time. A marker is not
     /// taken back from a row that exists, and is recorded again after the row,
@@ -365,16 +399,17 @@ impl CloudSyncer {
         entity_type: EntityType,
         entity_id: &str,
         row_origin: Option<&str>,
+        settled: bool,
         add: impl FnOnce() -> cas_store::Result<()>,
     ) -> Result<(), CasError> {
-        if row_origin.is_some() {
+        if settled || row_origin.is_some() {
             return Ok(add()?);
         }
         let mark = || {
             self.queue.record_unauthored_pull(
                 entity_type.as_str(),
                 entity_id,
-                "pulled without origin_project; the project scope echoes the request",
+                crate::sync_queue::PULLED_WITHOUT_ORIGIN,
             )
         };
         let marked = mark()?;
@@ -386,22 +421,16 @@ impl CloudSyncer {
                 ))
             });
         };
-        let error = CasError::from(error);
         if marked && let Err(marker) = self.queue.take_back_unauthored_pull(entity_type, entity_id) {
-            // A repeated pull uses the marker again.
-            if error.is_busy() {
-                return Err(error);
-            }
             return Err(CasError::Other(format!(
                 "{error}; it is still marked as not authored here, so edits to it are not \
                  pushed: {marker}"
             )));
         }
-        Err(error)
+        Err(error.into())
     }
 
-    /// Settle a saved row whose store is outside `cas.db` (Markdown files), so
-    /// [`SyncQueue::pulled_row_step`] could not run with the save.
+    /// Settle a row saved in a Markdown store; see [`Saving`].
     fn settle_saved_row(
         &self,
         entity_type: EntityType,
@@ -409,7 +438,7 @@ impl CloudSyncer {
         revision: Option<i64>,
         ours: bool,
         result: &mut SyncResult,
-    ) -> Result<(), CasError> {
+    ) {
         let settle = || {
             if ours {
                 self.queue.forget_unauthored_pull(entity_type.as_str(), entity_id)?;
@@ -419,14 +448,15 @@ impl CloudSyncer {
                 None => Ok(()),
             }
         };
-        settle().or_else(|error| name_unsaved_row(result, row_kind(entity_type), entity_id, error))
+        if let Err(error) = settle() {
+            result.errors.push(unsaved_row_error(row_kind(entity_type), entity_id, &error));
+        }
     }
 
     /// A pulled revision authorizes a retry only with the reconciled local
     /// body, never with the old serialized queue entry. Unsafe skips remain
     /// visible conflicts; they do not silently consume the retry budget.
-    /// `rebase`: see [`SyncQueue::reconcile_pulled_revision`]. A failure is
-    /// handled by [`name_unsaved_row`].
+    /// `rebase`: see [`SyncQueue::reconcile_pulled_revision`].
     #[allow(clippy::too_many_arguments)]
     fn settle_pulled_revision(
         &self,
@@ -438,8 +468,8 @@ impl CloudSyncer {
         rebase: bool,
         read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
         result: &mut SyncResult,
-    ) -> Result<(), CasError> {
-        let Some(revision) = revision else { return Ok(()) };
+    ) {
+        let Some(revision) = revision else { return };
         let settlement = match outcome {
             Ok(UpsertResult::Created | UpsertResult::Updated) => true,
             Ok(UpsertResult::Skipped(_)) => can_reconcile_skip,
@@ -457,7 +487,9 @@ impl CloudSyncer {
                     }
                 })
         };
-        settled.or_else(|error| name_unsaved_row(result, row_kind(entity), id, error))
+        if let Err(error) = settled {
+            result.errors.push(unsaved_row_error(row_kind(entity), id, &error));
+        }
     }
 
     fn journal_local_overwrite<T: serde::Serialize>(
@@ -747,80 +779,7 @@ impl CloudSyncer {
 
         // Process entries
         for raw_entry in body.entries.unwrap_or_default() {
-            if !entity_matches_project(&raw_entry, &current_project_id, "entry") {
-                continue;
-            }
-            let remote_updated_at = pulled_entry_updated_at(&raw_entry);
-            let row_origin = row_origin_project(&raw_entry).map(str::to_owned);
-            let entry_revision = crate::wire_revision(&raw_entry);
-            let entry_revision_id = raw_entry
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned);
-            if let Some(id) = &entry_revision_id {
-                self.note_incoming_revision(EntityType::Entry, id, &raw_entry);
-            }
-            let remote_entry: Entry = match deserialize_pulled_entity(raw_entry, "entry") {
-                Ok(e) => e,
-                Err(e) => {
-                    result.errors.push(e);
-                    continue;
-                }
-            };
-            let remote_updated_at = remote_updated_at
-                .unwrap_or_else(|| remote_entry.last_accessed.unwrap_or(remote_entry.created));
-            let wire_id = remote_entry.id.clone();
-            let remote_entry = match self.prepare_pulled_entry(
-                store,
-                remote_entry,
-                remote_updated_at,
-                current_project_id,
-                None,
-                row_origin.as_deref(),
-            ) {
-                Ok(entry) => entry,
-                Err(e) => {
-                    name_unsaved_row(&mut result, "Entry", &wire_id, e)?;
-                    continue;
-                }
-            };
-            let remote_entry_id = remote_entry.id.clone();
-            let ours = is_ours(row_origin.as_deref(), current_project_id);
-            // Its revision is settled below, for a skipped row too.
-            let saving = store.with_commit_step(
-                &self.queue.db_path(),
-                SyncQueue::pulled_row_step(EntityType::Entry, None, ours),
-            );
-            let entry_outcome = self.upsert_entry_lww(
-                saving.as_deref().unwrap_or(store),
-                remote_entry,
-                remote_updated_at,
-                row_origin.as_deref(),
-                &mut result.memory_fold_conflicts,
-            );
-            if entry_revision_id.as_deref() == Some(remote_entry_id.as_str()) {
-                self.settle_pulled_revision(
-                    EntityType::Entry, &remote_entry_id, entry_revision, &entry_outcome,
-                    ours && !result.memory_fold_conflicts.contains(&remote_entry_id),
-                    false,
-                    |_| saved_entry_payload(store, &remote_entry_id),
-                    &mut result,
-                )?;
-            }
-            match entry_outcome {
-                Ok(UpsertResult::Created | UpsertResult::Updated) => {
-                    result.pulled_entries += 1;
-                    if saving.is_none() {
-                        self.settle_saved_row(
-                            EntityType::Entry, &remote_entry_id, None, ours, &mut result,
-                        )?;
-                    }
-                }
-                Ok(UpsertResult::Skipped(_)) => {
-                    result.record_local_conflict();
-                }
-                Err(e) => name_unsaved_row(&mut result, "Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), e)?,
-            }
+            self.apply_pulled_entry(raw_entry, store, None, current_project_id, false, &mut result);
         }
 
         // Preserve the inventory before consuming/merging task rows.
@@ -831,152 +790,15 @@ impl CloudSyncer {
             body.tasks.as_deref().unwrap_or_default(),
             current_project_id,
         )?;
-        for mut raw_task in body.tasks.unwrap_or_default() {
-            if quarantined_task_ids.contains(&*pull_wire_id(&raw_task)) {
-                continue;
-            }
-            if !entity_matches_project(&raw_task, &current_project_id, "task") {
-                let (strategy, reason) = pull_scope_rejection(&raw_task, current_project_id);
-                self.park_pulled_task_row(
-                    task_store,
-                    &raw_task,
-                    strategy,
-                    &reason,
-                    current_project_id,
-                )?;
-                continue;
-            }
-            // cas-fc52: a teammate's web-initiated close arrives as a soft
-            // tombstone (closed_via == "web"). The CLI owns the real local
-            // close — apply it authoritatively rather than via the
-            // timestamp-gated upsert.
-            let web_close = is_web_close_tombstone(&raw_task);
-            let task_revision = crate::wire_revision(&raw_task);
-            if let Some(id) = raw_task.get("id").and_then(serde_json::Value::as_str) {
-                self.note_incoming_revision(EntityType::Task, id, &raw_task);
-            }
-            if let Some(cas_root) = self.push_cas_root.as_deref() {
-                record_pulled_accepted_proposal(cas_root, &raw_task, &current_project_id)?;
-            }
-            let rendered_from_provenance = render_task_proposal_provenance(&mut raw_task);
-            let raw_task_for_parking = raw_task.clone();
-            let mut remote_task: Task = match deserialize_pulled_entity(raw_task, "task") {
-                Ok(t) => t,
-                Err(e) => {
-                    self.park_pulled_task_row(
-                        task_store,
-                        &raw_task_for_parking,
-                        "pull_deserialize",
-                        &e,
-                        current_project_id,
-                    )?;
-                    result.errors.push(e);
-                    continue;
-                }
-            };
-            let trusted_provenance =
-                take_rendered_provenance(&mut remote_task.notes, rendered_from_provenance);
-            let proofs = self.pull_hooks.take_task_proofs(&mut remote_task);
-            // cas-7a63: a row without its own origin cannot be attributed.
-            // Its project scope field echoes the request, so stamping it (as
-            // this code once did) gave a foreign legacy row the puller's
-            // identity and let it replace a local task by id alone.
-            if remote_task.origin_project.is_none() {
-                self.park_unattributed_task_row(
-                    task_store,
-                    &raw_task_for_parking,
-                    &remote_task.id,
-                    current_project_id,
-                )?;
-                continue;
-            }
-            if self.park_task_id_clash(task_store, &raw_task_for_parking, &remote_task, current_project_id)? {
-                continue;
-            }
-            let incoming_is_owner = remote_task
-                .origin_project
-                .as_deref()
-                .is_some_and(|origin| project_ids_match(origin, &current_project_id));
-            let previous_status = unless_busy(task_store.get(&remote_task.id))?.map(|task| task.status);
-            let mut task_outcome = if web_close {
-                reconcile_web_close(
-                    task_store,
-                    remote_task.clone(),
-                    &task_sync_id,
-                    "personal_pull",
-                )
-            } else {
-                self.upsert_task_with_owner_preference(
-                    task_store,
-                    remote_task.clone(),
-                    incoming_is_owner,
-                    None,
-                    &task_sync_id,
-                    "personal_pull",
-                )
-            };
-            let mut task_proofs_restored = true;
-            let mut busy = None;
-            without_apply_clock(task_store, &remote_task.id, || {
-                if task_outcome.is_ok() {
-                    if let Err(error) = self.restore_task_proofs(
-                        self.push_cas_root.as_deref(),
-                        task_store,
-                        &remote_task,
-                        incoming_is_owner,
-                        &proofs,
-                    ) {
-                        task_proofs_restored = false;
-                        if error.is_busy() {
-                            busy = Some(error);
-                        } else {
-                            // A rejected proof stays rejected without discarding other
-                            // task rows in this authenticated incremental batch.
-                            result.errors.push(format!(
-                                "task {} proof restore: {error}\n      The task was saved without \
-                                 this proof. `cas cloud pull --full` asks for it again, but can \
-                                 replace local edits that Cloud does not have. Copy those edits first.",
-                                remote_task.id
-                            ));
-                        }
-                    }
-                }
-                // A repeated pull finds the task saved and skips this note.
-                if matches!(task_outcome, Ok(UpsertResult::Created | UpsertResult::Updated))
-                    && let Some(block) = trusted_provenance.as_deref()
-                {
-                    task_store.append_trusted_note(&remote_task.id, block)?;
-                }
-                busy.map_or(Ok(()), Err)
-            })?;
-            if task_outcome.is_ok() && task_proofs_restored {
-                match self.settle_task_revision(task_store, &remote_task, task_revision,
-                    &task_outcome, incoming_is_owner, &task_sync_id, "personal_pull", &mut result)
-                {
-                    Ok(Some(applied)) => task_outcome = Ok(applied),
-                    Ok(None) => {}
-                    Err(e) => name_unsaved_row(&mut result, "Task", &remote_task.id, e)?,
-                }
-            }
-            match task_outcome {
-                Ok(UpsertResult::Created) | Ok(UpsertResult::Updated) => {
-                    result.pulled_tasks += 1;
-                    let applied_status = task_store.get(&remote_task.id)
-                        .map_or(remote_task.status, |task| task.status);
-                    if let Some(from) = previous_status.filter(|from| *from != applied_status) {
-                        result.task_status_transitions.push(TaskStatusTransition {
-                            task_id: remote_task.id,
-                            project_id: current_project_id.to_string(),
-                            source: "personal_pull".to_string(),
-                            from,
-                            to: applied_status,
-                        });
-                    }
-                }
-                Ok(UpsertResult::Skipped(_)) => {
-                    result.record_local_conflict();
-                }
-                Err(e) => name_unsaved_row(&mut result, "Task", &remote_task.id, e)?,
+        let task_pull = TaskPull {
+            project_id: current_project_id,
+            strategy: None,
+            sync_id: &task_sync_id,
+            source: "personal_pull",
+        };
+        for raw_task in body.tasks.unwrap_or_default() {
+            if !quarantined_task_ids.contains(&*pull_wire_id(&raw_task)) {
+                self.apply_pulled_task(raw_task, task_store, &task_pull, &mut result);
             }
         }
 
@@ -985,7 +807,7 @@ impl CloudSyncer {
         // without this optional field predates dependency healing, so it is
         // left untouched until the endpoint supports the collection.
         if let Some(raw_dependencies) = body.task_dependencies {
-            let report = self.apply_and_heal_task_dependencies(
+            self.apply_and_heal_task_dependencies(
                 raw_dependencies,
                 endpoint_tasks,
                 task_store,
@@ -993,94 +815,23 @@ impl CloudSyncer {
                 None,
                 since.is_some(),
                 &mut result,
-            )?;
-            Self::record_dependency_heal(&mut result, report);
+            );
         }
 
         // A quarantined task must remain unsendable after a team pull too;
         // personal pulls enforce this invariant at their tail.
         self.reassert_quarantine();
 
-        self.report_task_revision_conflicts(None, current_project_id, &mut result)?;
+        self.report_task_revision_conflicts(None, current_project_id, &mut result);
 
         // Process rules
         for raw_rule in body.rules.unwrap_or_default() {
-            if !entity_matches_project(&raw_rule, &current_project_id, "rule") {
-                continue;
-            }
-            let rule_revision = crate::wire_revision(&raw_rule);
-            let row_origin = row_origin_project(&raw_rule).map(str::to_owned);
-            if let Some(id) = raw_rule.get("id").and_then(serde_json::Value::as_str) {
-                self.note_incoming_revision(EntityType::Rule, id, &raw_rule);
-            }
-            let remote_rule: Rule = match deserialize_pulled_entity(raw_rule, "rule") {
-                Ok(r) => r,
-                Err(e) => {
-                    result.errors.push(e);
-                    continue;
-                }
-            };
-            let remote_rule_id = remote_rule.id.clone();
-            let ours = is_ours(row_origin.as_deref(), current_project_id);
-            let saving = rule_store.with_commit_step(
-                &self.queue.db_path(),
-                SyncQueue::pulled_row_step(EntityType::Rule, rule_revision, ours),
-            );
-            let store = saving.as_deref().unwrap_or(rule_store);
-            match self.upsert_rule(store, remote_rule, row_origin.as_deref()) {
-                Ok(UpsertResult::Created | UpsertResult::Updated) => {
-                    result.pulled_rules += 1;
-                    if saving.is_none() {
-                        self.settle_saved_row(
-                            EntityType::Rule, &remote_rule_id, rule_revision, ours, &mut result,
-                        )?;
-                    }
-                }
-                Ok(UpsertResult::Skipped(_)) => {
-                    result.record_local_conflict();
-                }
-                Err(e) => name_unsaved_row(&mut result, "Rule", &remote_rule_id, e)?,
-            }
+            self.apply_pulled_rule(raw_rule, rule_store, current_project_id, None, &mut result);
         }
 
         // Process skills
         for raw_skill in body.skills.unwrap_or_default() {
-            if !entity_matches_project(&raw_skill, &current_project_id, "skill") {
-                continue;
-            }
-            let skill_revision = crate::wire_revision(&raw_skill);
-            let row_origin = row_origin_project(&raw_skill).map(str::to_owned);
-            if let Some(id) = raw_skill.get("id").and_then(serde_json::Value::as_str) {
-                self.note_incoming_revision(EntityType::Skill, id, &raw_skill);
-            }
-            let remote_skill: Skill = match deserialize_pulled_entity(raw_skill, "skill") {
-                Ok(s) => s,
-                Err(e) => {
-                    result.errors.push(e);
-                    continue;
-                }
-            };
-            let remote_skill_id = remote_skill.id.clone();
-            let ours = is_ours(row_origin.as_deref(), current_project_id);
-            let saving = skill_store.with_commit_step(
-                &self.queue.db_path(),
-                SyncQueue::pulled_row_step(EntityType::Skill, skill_revision, ours),
-            );
-            let store = saving.as_deref().unwrap_or(skill_store);
-            match self.upsert_skill(store, remote_skill, row_origin.as_deref()) {
-                Ok(UpsertResult::Created | UpsertResult::Updated) => {
-                    result.pulled_skills += 1;
-                    if saving.is_none() {
-                        self.settle_saved_row(
-                            EntityType::Skill, &remote_skill_id, skill_revision, ours, &mut result,
-                        )?;
-                    }
-                }
-                Ok(UpsertResult::Skipped(_)) => {
-                    result.record_local_conflict();
-                }
-                Err(e) => name_unsaved_row(&mut result, "Skill", &remote_skill_id, e)?,
-            }
+            self.apply_pulled_skill(raw_skill, skill_store, current_project_id, None, &mut result);
         }
 
         // cas-bba4: process the 5 entity kinds the inline `cas cloud pull`
@@ -1111,29 +862,7 @@ impl CloudSyncer {
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
                 }
-                Err(e) => name_unsaved_row(&mut result, "Spec", &remote_spec_id, e)?,
-            }
-        }
-
-        // Process events. EventStore is append-only (`record()` is straight
-        // INSERT, no dedup); matches the pre-cas-ed15 inline path behavior.
-        // The `since=` watermark on the request limits volume on incremental
-        // pulls. `--full` re-imports duplicates — same as the prior path,
-        // not a regression.
-        for raw_event in body.events.unwrap_or_default() {
-            if !entity_matches_project(&raw_event, &current_project_id, "event") {
-                continue;
-            }
-            let remote_event: Event = match deserialize_pulled_entity(raw_event, "event") {
-                Ok(e) => e,
-                Err(e) => {
-                    result.errors.push(e);
-                    continue;
-                }
-            };
-            match event_store.record(&remote_event) {
-                Ok(_) => result.pulled_events += 1,
-                Err(e) => result.errors.push(unsaved_event_error(remote_event.id, &e)),
+                Err(e) => result.errors.push(unsaved_row_error("Spec", &remote_spec_id, &e)),
             }
         }
 
@@ -1212,6 +941,33 @@ impl CloudSyncer {
             }
         }
 
+        // Process events. EventStore is append-only (`record()` is straight
+        // INSERT, no dedup); matches the pre-cas-ed15 inline path behavior.
+        // The `since=` watermark on the request limits volume on incremental
+        // pulls. `--full` re-imports duplicates — same as the prior path,
+        // not a regression. So events come last, once nothing can make this
+        // pass repeat: a busy database is then reported per event, and does
+        // not keep the position below from waiting for its turn.
+        stop_if_busy()?;
+        let events = wait_budget::busy_scope();
+        for raw_event in body.events.unwrap_or_default() {
+            if !entity_matches_project(&raw_event, &current_project_id, "event") {
+                continue;
+            }
+            let remote_event: Event = match deserialize_pulled_entity(raw_event, "event") {
+                Ok(e) => e,
+                Err(e) => {
+                    result.errors.push(e);
+                    continue;
+                }
+            };
+            match event_store.record(&remote_event) {
+                Ok(_) => result.pulled_events += 1,
+                Err(e) => result.errors.push(unsaved_event_error(remote_event.id, &e)),
+            }
+        }
+        drop(events);
+
         for conflict in self.take_conflict_log() {
             result.record_conflict_detail(conflict);
         }
@@ -1253,13 +1009,101 @@ impl CloudSyncer {
         Ok(result)
     }
 
+    /// Apply one pulled rule. A team pull resolves conflicts by its `strategy`.
+    fn apply_pulled_rule(
+        &self,
+        raw: serde_json::Value,
+        store: &dyn RuleStore,
+        current_project_id: &str,
+        strategy: Option<ConflictResolution>,
+        result: &mut SyncResult,
+    ) {
+        if !entity_matches_project(&raw, current_project_id, "rule") {
+            return;
+        }
+        let revision = crate::wire_revision(&raw);
+        let row_origin = row_origin_project(&raw).map(str::to_owned);
+        let row_origin = row_origin.as_deref();
+        if let Some(id) = raw.get("id").and_then(serde_json::Value::as_str) {
+            self.note_incoming_revision(EntityType::Rule, id, &raw);
+        }
+        let rule: Rule = match deserialize_pulled_entity(raw, "rule") {
+            Ok(rule) => rule,
+            Err(e) => return result.errors.push(e),
+        };
+        let id = rule.id.clone();
+        let ours = is_ours(row_origin, current_project_id);
+        let saving = self.saving(
+            store, EntityType::Rule, revision, row_origin, ours,
+            |db, step| store.with_commit_step(db, step),
+        );
+        let applied = match strategy {
+            None => self.upsert_rule(&saving, rule, row_origin),
+            Some(strategy) => self.upsert_rule_with_strategy(&saving, rule, row_origin, strategy),
+        };
+        match applied {
+            Ok(UpsertResult::Created | UpsertResult::Updated) => {
+                result.pulled_rules += 1;
+                if saving.settling.is_none() {
+                    self.settle_saved_row(EntityType::Rule, &id, revision, ours, result);
+                }
+            }
+            Ok(UpsertResult::Skipped(_)) => result.record_local_conflict(),
+            Err(e) => result.errors.push(unsaved_row_error("Rule", &id, &e)),
+        }
+    }
+
+    /// Apply one pulled skill. A team pull resolves conflicts by its `strategy`.
+    fn apply_pulled_skill(
+        &self,
+        raw: serde_json::Value,
+        store: &dyn SkillStore,
+        current_project_id: &str,
+        strategy: Option<ConflictResolution>,
+        result: &mut SyncResult,
+    ) {
+        if !entity_matches_project(&raw, current_project_id, "skill") {
+            return;
+        }
+        let revision = crate::wire_revision(&raw);
+        let row_origin = row_origin_project(&raw).map(str::to_owned);
+        let row_origin = row_origin.as_deref();
+        if let Some(id) = raw.get("id").and_then(serde_json::Value::as_str) {
+            self.note_incoming_revision(EntityType::Skill, id, &raw);
+        }
+        let skill: Skill = match deserialize_pulled_entity(raw, "skill") {
+            Ok(skill) => skill,
+            Err(e) => return result.errors.push(e),
+        };
+        let id = skill.id.clone();
+        let ours = is_ours(row_origin, current_project_id);
+        let saving = self.saving(
+            store, EntityType::Skill, revision, row_origin, ours,
+            |db, step| store.with_commit_step(db, step),
+        );
+        let applied = match strategy {
+            None => self.upsert_skill(&saving, skill, row_origin),
+            Some(strategy) => self.upsert_skill_with_strategy(&saving, skill, row_origin, strategy),
+        };
+        match applied {
+            Ok(UpsertResult::Created | UpsertResult::Updated) => {
+                result.pulled_skills += 1;
+                if saving.settling.is_none() {
+                    self.settle_saved_row(EntityType::Skill, &id, revision, ours, result);
+                }
+            }
+            Ok(UpsertResult::Skipped(_)) => result.record_local_conflict(),
+            Err(e) => result.errors.push(unsaved_row_error("Skill", &id, &e)),
+        }
+    }
+
     fn upsert_rule(
         &self,
-        store: &dyn RuleStore,
+        saving: &Saving<'_, dyn RuleStore>,
         rule: Rule,
         row_origin: Option<&str>,
     ) -> Result<UpsertResult, CasError> {
-        match store.get(&rule.id) {
+        match saving.store.get(&rule.id) {
             Ok(local) => {
                 // Compare by last_accessed or created
                 let local_time = local.last_accessed.unwrap_or(local.created);
@@ -1273,14 +1117,17 @@ impl CloudSyncer {
                         "remote",
                         "timestamp_lww",
                     )?;
-                    store.update(&rule)?;
+                    saving.update().update(&rule)?;
                     Ok(UpsertResult::Updated)
                 } else {
                     Ok(UpsertResult::Skipped("local_conflict"))
                 }
             }
             Err(cas_store::StoreError::RuleNotFound(_)) => {
-                self.create_pulled_row(EntityType::Rule, &rule.id, row_origin, || store.add(&rule))?;
+                self.create_pulled_row(
+                    EntityType::Rule, &rule.id, row_origin, saving.settling.is_some(),
+                    || saving.create().add(&rule),
+                )?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1289,11 +1136,11 @@ impl CloudSyncer {
 
     fn upsert_skill(
         &self,
-        store: &dyn SkillStore,
+        saving: &Saving<'_, dyn SkillStore>,
         skill: Skill,
         row_origin: Option<&str>,
     ) -> Result<UpsertResult, CasError> {
-        match store.get(&skill.id) {
+        match saving.store.get(&skill.id) {
             Ok(local) => {
                 if self.remote_supersedes_local(
                     EntityType::Skill,
@@ -1308,7 +1155,7 @@ impl CloudSyncer {
                         "remote",
                         "timestamp_lww",
                     )?;
-                    store.update(&skill)?;
+                    saving.update().update(&skill)?;
                     Ok(UpsertResult::Updated)
                 } else {
                     Ok(UpsertResult::Skipped("local_conflict"))
@@ -1319,7 +1166,10 @@ impl CloudSyncer {
             // skill-specific variant. Both mean a team member has not pulled
             // this shared skill yet and must take the insert path.
             Err(cas_store::StoreError::SkillNotFound(_) | cas_store::StoreError::NotFound(_)) => {
-                self.create_pulled_row(EntityType::Skill, &skill.id, row_origin, || store.add(&skill))?;
+                self.create_pulled_row(
+                    EntityType::Skill, &skill.id, row_origin, saving.settling.is_some(),
+                    || saving.create().add(&skill),
+                )?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1355,15 +1205,15 @@ impl CloudSyncer {
     /// older team snapshot and would rewrite equal snapshots on every pull.
     fn upsert_entry_lww(
         &self,
-        store: &dyn Store,
+        saving: &Saving<'_, dyn Store>,
         entry: Entry,
         remote_updated_at: DateTime<Utc>,
         row_origin: Option<&str>,
         fold_conflicts: &mut Vec<String>,
     ) -> Result<UpsertResult, CasError> {
-        let local = match store.get(&entry.id) {
+        let local = match saving.store.get(&entry.id) {
             Ok(local) => Some(local),
-            Err(cas_store::StoreError::EntryNotFound(_)) => match store.get_archived(&entry.id) {
+            Err(cas_store::StoreError::EntryNotFound(_)) => match saving.store.get_archived(&entry.id) {
                 Ok(local) => Some(local),
                 Err(cas_store::StoreError::EntryNotFound(_)) => None,
                 Err(error) => return Err(error.into()),
@@ -1372,37 +1222,38 @@ impl CloudSyncer {
         };
 
         let Some(local) = local else {
-            let created = self.create_pulled_row(EntityType::Entry, &entry.id, row_origin, || {
-                store.add(&entry)
-            });
+            let created = self.create_pulled_row(
+                EntityType::Entry, &entry.id, row_origin, saving.settling.is_some(),
+                || saving.create().add(&entry),
+            );
             return match created {
                 Ok(()) => Ok(UpsertResult::Created),
                 // A concurrent local write can win the get→add race. Resolve
                 // that row through the same LWW path instead of surfacing a
                 // duplicate-key warning for an otherwise healthy pull.
                 Err(CasError::StoreErr(cas_store::StoreError::EntryExists(_))) => {
-                    let local = match store.get(&entry.id) {
+                    let local = match saving.store.get(&entry.id) {
                         Ok(local) => local,
                         Err(cas_store::StoreError::EntryNotFound(_)) => {
-                            match store.get_archived(&entry.id) {
+                            match saving.store.get_archived(&entry.id) {
                                 Ok(local) => local,
                                 Err(error) => return Err(error.into()),
                             }
                         }
                         Err(error) => return Err(error.into()),
                     };
-                    self.merge_entry_lww(store, local, entry, remote_updated_at, fold_conflicts)
+                    self.merge_entry_lww(saving, local, entry, remote_updated_at, fold_conflicts)
                 }
                 Err(error) => Err(error.into()),
             };
         };
 
-        self.merge_entry_lww(store, local, entry, remote_updated_at, fold_conflicts)
+        self.merge_entry_lww(saving, local, entry, remote_updated_at, fold_conflicts)
     }
 
     fn merge_entry_lww(
         &self,
-        store: &dyn Store,
+        saving: &Saving<'_, dyn Store>,
         local: Entry,
         remote: Entry,
         remote_updated_at: DateTime<Utc>,
@@ -1411,7 +1262,7 @@ impl CloudSyncer {
         if self.preserve_fold_conflict(&local, &remote, remote_updated_at, fold_conflicts)? {
             return Ok(UpsertResult::Skipped("local_conflict"));
         }
-        let local_time = store.conflict_timestamp(&local)?;
+        let local_time = saving.store.conflict_timestamp(&local)?;
         let action = self.resolve_conflict(
             "entry",
             &remote.id,
@@ -1429,7 +1280,7 @@ impl CloudSyncer {
                     "remote",
                     ConflictResolution::KeepRecent.as_str(),
                 )?;
-                store.update(&remote)?;
+                saving.update().update(&remote)?;
                 Ok(UpsertResult::Updated)
             }
             ConflictAction::UseLocal | ConflictAction::Skip => {
@@ -1449,12 +1300,12 @@ impl CloudSyncer {
     /// it may update a local rule that was itself an unauthored pull.
     fn upsert_rule_with_strategy(
         &self,
-        store: &dyn RuleStore,
+        saving: &Saving<'_, dyn RuleStore>,
         rule: Rule,
         row_origin: Option<&str>,
         strategy: ConflictResolution,
     ) -> Result<UpsertResult, CasError> {
-        match store.get(&rule.id) {
+        match saving.store.get(&rule.id) {
             Ok(local) => {
                 if row_origin.is_none()
                     && !self
@@ -1479,7 +1330,7 @@ impl CloudSyncer {
                             "remote",
                             strategy.as_str(),
                         )?;
-                        store.update(&rule)?;
+                        saving.update().update(&rule)?;
                         Ok(UpsertResult::Updated)
                     }
                     ConflictAction::UseLocal | ConflictAction::Skip => {
@@ -1488,7 +1339,10 @@ impl CloudSyncer {
                 }
             }
             Err(cas_store::StoreError::RuleNotFound(_)) => {
-                self.create_pulled_row(EntityType::Rule, &rule.id, row_origin, || store.add(&rule))?;
+                self.create_pulled_row(
+                    EntityType::Rule, &rule.id, row_origin, saving.settling.is_some(),
+                    || saving.create().add(&rule),
+                )?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1528,12 +1382,12 @@ impl CloudSyncer {
     /// Upsert skill with configurable conflict resolution for team sync
     fn upsert_skill_with_strategy(
         &self,
-        store: &dyn SkillStore,
+        saving: &Saving<'_, dyn SkillStore>,
         skill: Skill,
         row_origin: Option<&str>,
         strategy: ConflictResolution,
     ) -> Result<UpsertResult, CasError> {
-        match store.get(&skill.id) {
+        match saving.store.get(&skill.id) {
             Ok(local) => {
                 let action = self.resolve_conflict(
                     "skill",
@@ -1552,7 +1406,7 @@ impl CloudSyncer {
                             "remote",
                             strategy.as_str(),
                         )?;
-                        store.update(&skill)?;
+                        saving.update().update(&skill)?;
                         Ok(UpsertResult::Updated)
                     }
                     ConflictAction::UseLocal | ConflictAction::Skip => {
@@ -1563,7 +1417,10 @@ impl CloudSyncer {
             // Keep team and personal pulls aligned: a fresh local store may
             // represent an absent skill with either missing-row variant.
             Err(cas_store::StoreError::SkillNotFound(_) | cas_store::StoreError::NotFound(_)) => {
-                self.create_pulled_row(EntityType::Skill, &skill.id, row_origin, || store.add(&skill))?;
+                self.create_pulled_row(
+                    EntityType::Skill, &skill.id, row_origin, saving.settling.is_some(),
+                    || saving.create().add(&skill),
+                )?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1907,7 +1764,9 @@ impl CloudSyncer {
 
         // Process entries
         for raw_entry in body.entries.unwrap_or_default() {
-            self.apply_team_entry(raw_entry, store, team_id, current_project_id, false, &mut result)?;
+            self.apply_pulled_entry(
+                raw_entry, store, Some(team_id), current_project_id, false, &mut result,
+            );
         }
 
         // Preserve the inventory before consuming/merging task rows.
@@ -1930,142 +1789,19 @@ impl CloudSyncer {
             .collect();
         let (raw_tasks, discarded_task_rows) = select_owner_task_rows(raw_tasks);
         for (task_id, discarded_row) in discarded_task_rows {
-            self.record_owner_conflict_value(&task_id, &discarded_row)?;
-            result.record_local_conflict();
+            match self.record_owner_conflict_value(&task_id, &discarded_row) {
+                Ok(()) => result.record_local_conflict(),
+                Err(e) => result.errors.push(unsaved_row_error("Task", &task_id, &e)),
+            }
         }
+        let task_pull = TaskPull {
+            project_id: current_project_id,
+            strategy: Some(strategy),
+            sync_id: &task_sync_id,
+            source: "team_pull",
+        };
         for raw_task in raw_tasks {
-            if !entity_matches_project(&raw_task, current_project_id, "task") {
-                let (strategy, reason) = pull_scope_rejection(&raw_task, current_project_id);
-                self.park_pulled_task_row(
-                    task_store,
-                    &raw_task,
-                    strategy,
-                    &reason,
-                    current_project_id,
-                )?;
-                continue;
-            }
-            let mut raw_task = raw_task;
-            if let Some(cas_root) = self.push_cas_root.as_deref() {
-                record_pulled_accepted_proposal(cas_root, &raw_task, current_project_id)?;
-            }
-            let rendered_from_provenance = render_task_proposal_provenance(&mut raw_task);
-            let wire_is_owner = task_wire_is_owner(&raw_task);
-            let team_task_revision = crate::wire_revision(&raw_task);
-            if let Some(id) = raw_task.get("id").and_then(serde_json::Value::as_str) {
-                self.note_incoming_revision(EntityType::Task, id, &raw_task);
-            }
-            let raw_task_for_parking = raw_task.clone();
-            let mut remote_task: Task = match deserialize_pulled_entity(raw_task, "task") {
-                Ok(t) => t,
-                Err(e) => {
-                    self.park_pulled_task_row(
-                        task_store,
-                        &raw_task_for_parking,
-                        "pull_deserialize",
-                        &e,
-                        current_project_id,
-                    )?;
-                    result.errors.push(e);
-                    continue;
-                }
-            };
-            let trusted_provenance =
-                take_rendered_provenance(&mut remote_task.notes, rendered_from_provenance);
-            let proofs = self.pull_hooks.take_task_proofs(&mut remote_task);
-            // cas-7a63: a row without its own origin cannot be attributed.
-            // Its project scope field echoes the request, so stamping it (as
-            // this code once did) gave a foreign legacy row the puller's
-            // identity and let it replace a local task by id alone.
-            if remote_task.origin_project.is_none() {
-                self.park_unattributed_task_row(
-                    task_store,
-                    &raw_task_for_parking,
-                    &remote_task.id,
-                    current_project_id,
-                )?;
-                continue;
-            }
-            if self.park_task_id_clash(task_store, &raw_task_for_parking, &remote_task, current_project_id)? {
-                continue;
-            }
-            let incoming_is_owner = wire_is_owner
-                || remote_task
-                    .origin_project
-                    .as_deref()
-                    .is_some_and(|origin| project_ids_match(origin, current_project_id));
-            let previous_status = unless_busy(task_store.get(&remote_task.id))?.map(|task| task.status);
-            let mut task_outcome = self.upsert_task_with_owner_preference(
-                task_store,
-                remote_task.clone(),
-                incoming_is_owner,
-                Some(strategy),
-                &task_sync_id,
-                "team_pull",
-            );
-            let mut task_proofs_restored = true;
-            let mut busy = None;
-            without_apply_clock(task_store, &remote_task.id, || {
-                if task_outcome.is_ok() {
-                    if let Err(error) = self.restore_task_proofs(
-                        self.push_cas_root.as_deref(),
-                        task_store,
-                        &remote_task,
-                        incoming_is_owner,
-                        &proofs,
-                    ) {
-                        task_proofs_restored = false;
-                        if error.is_busy() {
-                            busy = Some(error);
-                        } else {
-                            // A rejected proof stays rejected without discarding other
-                            // task rows in this authenticated incremental batch.
-                            result.errors.push(format!(
-                                "task {} proof restore: {error}\n      The task was saved without \
-                                 this proof. `cas cloud pull --full` asks for it again, but can \
-                                 replace local edits that Cloud does not have. Copy those edits first.",
-                                remote_task.id
-                            ));
-                        }
-                    }
-                }
-                // A repeated pull finds the task saved and skips this note.
-                if matches!(task_outcome, Ok(UpsertResult::Created | UpsertResult::Updated))
-                    && let Some(block) = trusted_provenance.as_deref()
-                {
-                    task_store.append_trusted_note(&remote_task.id, block)?;
-                }
-                busy.map_or(Ok(()), Err)
-            })?;
-            if task_outcome.is_ok() && task_proofs_restored {
-                match self.settle_task_revision(task_store, &remote_task, team_task_revision,
-                    &task_outcome, incoming_is_owner, &task_sync_id, "team_pull", &mut result)
-                {
-                    Ok(Some(applied)) => task_outcome = Ok(applied),
-                    Ok(None) => {}
-                    Err(e) => name_unsaved_row(&mut result, "Task", &remote_task.id, e)?,
-                }
-            }
-            match task_outcome {
-                Ok(UpsertResult::Created) | Ok(UpsertResult::Updated) => {
-                    result.pulled_tasks += 1;
-                    let applied_status = task_store.get(&remote_task.id)
-                        .map_or(remote_task.status, |task| task.status);
-                    if let Some(from) = previous_status.filter(|from| *from != applied_status) {
-                        result.task_status_transitions.push(TaskStatusTransition {
-                            task_id: remote_task.id,
-                            project_id: current_project_id.to_string(),
-                            source: "team_pull".to_string(),
-                            from,
-                            to: applied_status,
-                        });
-                    }
-                }
-                Ok(UpsertResult::Skipped(_)) => {
-                    result.record_local_conflict();
-                }
-                Err(e) => name_unsaved_row(&mut result, "Task", &remote_task.id, e)?,
-            }
+            self.apply_pulled_task(raw_task, task_store, &task_pull, &mut result);
         }
 
         // Dependencies are applied after tasks; missing endpoints are parked
@@ -2073,7 +1809,7 @@ impl CloudSyncer {
         // without this optional field predates dependency healing, so it is
         // left untouched until the endpoint supports the collection.
         if let Some(raw_dependencies) = body.task_dependencies {
-            let report = self.apply_and_heal_task_dependencies(
+            self.apply_and_heal_task_dependencies(
                 raw_dependencies,
                 endpoint_tasks,
                 task_store,
@@ -2081,100 +1817,20 @@ impl CloudSyncer {
                 Some(team_id),
                 since.is_some(),
                 &mut result,
-            )?;
-            Self::record_dependency_heal(&mut result, report);
+            );
         }
 
         // Process rules
         for raw_rule in body.rules.unwrap_or_default() {
-            if !entity_matches_project(&raw_rule, &current_project_id, "rule") {
-                continue;
-            }
-            let rule_revision = crate::wire_revision(&raw_rule);
-            let row_origin = row_origin_project(&raw_rule).map(str::to_owned);
-            if let Some(id) = raw_rule.get("id").and_then(serde_json::Value::as_str) {
-                self.note_incoming_revision(EntityType::Rule, id, &raw_rule);
-            }
-            let remote_rule: Rule = match deserialize_pulled_entity(raw_rule, "rule") {
-                Ok(r) => r,
-                Err(e) => {
-                    result.errors.push(e);
-                    continue;
-                }
-            };
-            let remote_rule_id = remote_rule.id.clone();
-            let ours = is_ours(row_origin.as_deref(), current_project_id);
-            let saving = rule_store.with_commit_step(
-                &self.queue.db_path(),
-                SyncQueue::pulled_row_step(EntityType::Rule, rule_revision, ours),
-            );
-            let store = saving.as_deref().unwrap_or(rule_store);
-            match self.upsert_rule_with_strategy(
-                store,
-                remote_rule,
-                row_origin.as_deref(),
-                strategy,
-            ) {
-                Ok(UpsertResult::Created | UpsertResult::Updated) => {
-                    result.pulled_rules += 1;
-                    if saving.is_none() {
-                        self.settle_saved_row(
-                            EntityType::Rule, &remote_rule_id, rule_revision, ours, &mut result,
-                        )?;
-                    }
-                }
-                Ok(UpsertResult::Skipped(_)) => {
-                    result.record_local_conflict();
-                }
-                Err(e) => name_unsaved_row(&mut result, "Rule", &remote_rule_id, e)?,
-            }
+            self.apply_pulled_rule(raw_rule, rule_store, current_project_id, Some(strategy), &mut result);
         }
 
         // Process skills
         for raw_skill in body.skills.unwrap_or_default() {
-            if !entity_matches_project(&raw_skill, &current_project_id, "skill") {
-                continue;
-            }
-            let skill_revision = crate::wire_revision(&raw_skill);
-            let row_origin = row_origin_project(&raw_skill).map(str::to_owned);
-            if let Some(id) = raw_skill.get("id").and_then(serde_json::Value::as_str) {
-                self.note_incoming_revision(EntityType::Skill, id, &raw_skill);
-            }
-            let remote_skill: Skill = match deserialize_pulled_entity(raw_skill, "skill") {
-                Ok(s) => s,
-                Err(e) => {
-                    result.errors.push(e);
-                    continue;
-                }
-            };
-            let remote_skill_id = remote_skill.id.clone();
-            let ours = is_ours(row_origin.as_deref(), current_project_id);
-            let saving = skill_store.with_commit_step(
-                &self.queue.db_path(),
-                SyncQueue::pulled_row_step(EntityType::Skill, skill_revision, ours),
-            );
-            let store = saving.as_deref().unwrap_or(skill_store);
-            match self.upsert_skill_with_strategy(
-                store,
-                remote_skill,
-                row_origin.as_deref(),
-                strategy,
-            ) {
-                Ok(UpsertResult::Created | UpsertResult::Updated) => {
-                    result.pulled_skills += 1;
-                    if saving.is_none() {
-                        self.settle_saved_row(
-                            EntityType::Skill, &remote_skill_id, skill_revision, ours, &mut result,
-                        )?;
-                    }
-                }
-                Ok(UpsertResult::Skipped(_)) => {
-                    result.record_local_conflict();
-                }
-                Err(e) => name_unsaved_row(&mut result, "Skill", &remote_skill_id, e)?,
-            }
+            self.apply_pulled_skill(raw_skill, skill_store, current_project_id, Some(strategy), &mut result);
         }
 
+        stop_if_busy()?;
         // Update team pull timestamp under the new per-(team, project)
         // key. On successful write, best-effort retire the legacy
         // `last_team_pull_at_{team_id}` global-per-team key — once the
@@ -2210,13 +1866,7 @@ impl CloudSyncer {
         for conflict in self.take_conflict_log() {
             result.record_conflict_detail(conflict);
         }
-        if let Err(error) =
-            self.report_task_revision_conflicts(Some(team_id), project_id, &mut result)
-        {
-            result.errors.push(format!(
-                "Could not list the rejected task writes: {error}; inspect cas cloud queue --verbose"
-            ));
-        }
+        self.report_task_revision_conflicts(Some(team_id), project_id, &mut result);
         if let Err(error) = self.report_guarded_peer_closes(task_store, &mut result) {
             result
                 .errors
@@ -2226,21 +1876,21 @@ impl CloudSyncer {
         Ok(result)
     }
 
-    /// Apply one team entry row. `rebase` marks a fresh scoped read of a row
+    /// Apply one pulled entry. `rebase` marks a fresh scoped read of a row
     /// whose queued base Cloud refuted while this ledger holds a higher one:
     /// that base proves nothing about which body is newer, so the merge falls
     /// back to timestamps and the read's revision becomes the base.
-    fn apply_team_entry(
+    fn apply_pulled_entry(
         &self,
         raw_entry: serde_json::Value,
         store: &dyn Store,
-        team_id: &str,
+        team_id: Option<&str>,
         current_project_id: &str,
         rebase: bool,
         result: &mut SyncResult,
-    ) -> Result<(), CasError> {
+    ) {
         if !entity_matches_project(&raw_entry, current_project_id, "entry") {
-            return Ok(());
+            return;
         }
         let remote_updated_at = pulled_entry_updated_at(&raw_entry);
         let row_origin = row_origin_project(&raw_entry).map(str::to_owned);
@@ -2262,7 +1912,7 @@ impl CloudSyncer {
             Ok(e) => e,
             Err(e) => {
                 result.errors.push(e);
-                return Ok(());
+                return;
             }
         };
         let remote_updated_at = remote_updated_at
@@ -2273,21 +1923,24 @@ impl CloudSyncer {
             remote_entry,
             remote_updated_at,
             current_project_id,
-            Some(team_id),
+            team_id,
             row_origin.as_deref(),
         ) {
             Ok(entry) => entry,
-            Err(e) => return name_unsaved_row(result, "Entry", &wire_id, e),
+            Err(e) => {
+                result.errors.push(unsaved_row_error("Entry", &wire_id, &e));
+                return;
+            }
         };
         let remote_entry_id = remote_entry.id.clone();
         let ours = is_ours(row_origin.as_deref(), current_project_id);
         // Its revision is settled below, for a skipped row too.
-        let saving = store.with_commit_step(
-            &self.queue.db_path(),
-            SyncQueue::pulled_row_step(EntityType::Entry, None, ours),
+        let saving = self.saving(
+            store, EntityType::Entry, None, row_origin.as_deref(), ours,
+            |db, step| store.with_commit_step(db, step),
         );
         let entry_outcome = self.upsert_entry_lww(
-            saving.as_deref().unwrap_or(store),
+            &saving,
             remote_entry,
             remote_updated_at,
             row_origin.as_deref(),
@@ -2300,23 +1953,22 @@ impl CloudSyncer {
                 rebase,
                 |_| saved_entry_payload(store, &remote_entry_id),
                 result,
-            )?;
+            );
         }
         match entry_outcome {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_entries += 1;
-                if saving.is_none() {
-                    self.settle_saved_row(
-                        EntityType::Entry, &remote_entry_id, None, ours, result,
-                    )?;
+                if saving.settling.is_none() {
+                    self.settle_saved_row(EntityType::Entry, &remote_entry_id, None, ours, result);
                 }
             }
             Ok(UpsertResult::Skipped(_)) => {
                 result.record_local_conflict();
             }
-            Err(e) => name_unsaved_row(result, "Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), e)?,
+            Err(e) => result.errors.push(unsaved_row_error(
+                "Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), &e,
+            )),
         }
-        Ok(())
     }
 
     /// GH #2920: Cloud rejected these team entry writes as revision conflicts,
@@ -2354,12 +2006,16 @@ impl CloudSyncer {
                             continue;
                         }
                         let id = id.to_owned();
-                        let applied = self.queue.revision(EntityType::Entry, &id).and_then(|base| {
-                            let rebase = base.is_some_and(|base| base > revision);
-                            self.apply_team_entry(raw, store, team_id, project_id, rebase, result)
-                        });
-                        if let Err(error) = applied {
-                            result.errors.push(unsaved_row_error("Entry", &id, &error));
+                        match self.queue.revision(EntityType::Entry, &id) {
+                            Ok(base) => {
+                                let rebase = base.is_some_and(|base| base > revision);
+                                self.apply_pulled_entry(
+                                    raw, store, Some(team_id), project_id, rebase, result,
+                                );
+                            }
+                            Err(error) => {
+                                result.errors.push(unsaved_row_error("Entry", &id, &error));
+                            }
                         }
                     }
                 }
@@ -2372,7 +2028,12 @@ impl CloudSyncer {
             .queue
             .revision_conflicts(EntityType::Entry, Some(team_id), project_id, max_retries)?
         {
-            self.queue.park_revision_conflicts(EntityType::Entry, &id, max_retries)?;
+            if let Err(error) =
+                self.queue.park_revision_conflicts(EntityType::Entry, &id, max_retries)
+            {
+                result.errors.push(unsaved_row_error("Entry", &id, &error));
+                continue;
+            }
             let diagnostic = revision_reconciliation_required(EntityType::Entry.as_str(), &id);
             if !result.errors.contains(&diagnostic) {
                 result.errors.push(diagnostic);

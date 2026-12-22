@@ -15,7 +15,8 @@ use chrono::Utc;
 use cas_store::{CommitStep, StoreError};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::cloud::sync_queue::{EntityType, MEMORY_FOLD_CONFLICT, SyncQueue};
+use crate::cloud::sync_queue::{EntityType, SyncQueue};
+use crate::cloud::sync_queue::unauthored::PULLED_WITHOUT_ORIGIN;
 use crate::error::CasError;
 
 pub use crate::migration::migrations::SYNC_REVISION_STATEMENTS;
@@ -241,23 +242,26 @@ impl SyncQueue {
     }
 
     /// What saving a pulled entry, rule or skill also settles, in the same
-    /// transaction (cas-0b93): its Cloud `revision`, a marker that said the row
-    /// is not `ours`, and a conflict kept while its id was taken. Settled after
-    /// the save, a failure lost it: a repeated pull skips a row it has saved.
-    pub fn pulled_row_step(entity_type: EntityType, revision: Option<i64>, ours: bool) -> CommitStep {
+    /// transaction (cas-0b93): its Cloud `revision`, and the marker of a row not
+    /// authored here, which `ours` clears or sets; `None` leaves it. Settled
+    /// after the save, a failure lost it: a repeated pull skips a saved row.
+    pub fn pulled_row_step(
+        entity_type: EntityType,
+        revision: Option<i64>,
+        ours: Option<bool>,
+    ) -> CommitStep {
         std::sync::Arc::new(move |tx, id| {
             let settle = || {
                 if let Some(revision) = revision {
                     Self::record_revision_on(tx, entity_type, id, revision)?;
                 }
-                if ours {
-                    Self::forget_unauthored_pull_on(tx, entity_type.as_str(), id)?;
-                }
-                tx.execute(
-                    "DELETE FROM sync_conflicts
-                     WHERE entity_type = ?1 AND entity_id = ?2 AND strategy = ?3",
-                    params![entity_type.as_str(), id, MEMORY_FOLD_CONFLICT],
-                )?;
+                match ours {
+                    Some(true) => Self::forget_unauthored_pull_on(tx, entity_type.as_str(), id)?,
+                    Some(false) => Self::record_unauthored_pull_on(
+                        tx, entity_type.as_str(), id, PULLED_WITHOUT_ORIGIN,
+                    )?,
+                    None => false,
+                };
                 Ok(())
             };
             settle().map_err(|error: CasError| match error {

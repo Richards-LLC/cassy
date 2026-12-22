@@ -451,12 +451,22 @@ async fn cas_25eb1_archived_incumbent_and_occupied_recovery_are_preserved() {
         assert_eq!(bodies["incoming"]["content"], b.content);
         assert_eq!(bodies["local"]["content"], blocker.content);
 
-        // Once the ID is free, the same row is saved and its warning ends.
-        f.entries.delete(&blocker.id).unwrap();
-        assert!(f.pull().unwrap().errors.is_empty());
-        assert_eq!(f.entries.get(&blocker.id).unwrap().content, b.content);
+        // A newer edit of the memory that holds the ID settles nothing about
+        // B, and the journal has the only copy of B.
+        let mut edited = blocker.clone();
+        edited.content = "the holder, edited".into();
+        let mut wire = serde_json::to_value(&edited).unwrap();
+        wire["project_id"] = serde_json::json!(PROJECT);
+        wire["updated_at"] = serde_json::json!("2099-10-17T12:00:00Z");
+        f.respond_wires(vec![wire], "2026-10-17T12:00:00Z").await;
+        f.pull().unwrap();
+        assert_eq!(f.entries.get(&blocker.id).unwrap().content, edited.content);
         let kept = f.syncer.queue.list_conflicts(20).unwrap();
-        assert!(kept.iter().all(|row| row.strategy != crate::MEMORY_FOLD_CONFLICT), "{kept:?}");
+        assert!(
+            kept.iter().any(|row| row.strategy == crate::MEMORY_FOLD_CONFLICT
+                && row.discarded_row_json.contains(&b.content)),
+            "team={team}: {kept:?}"
+        );
     }
 }
 

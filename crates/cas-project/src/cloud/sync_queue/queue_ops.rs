@@ -159,6 +159,7 @@ impl SyncQueue {
                     |row| row.get::<_, Option<String>>(0),
                 )
                 .optional()
+                .map_err(CasError::from)
                 .ok()
                 .flatten()
                 .flatten();

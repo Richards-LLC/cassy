@@ -55,7 +55,7 @@ pub enum CoreError {
 
     /// Database error
     #[error("database error: {0}")]
-    Database(#[from] rusqlite::Error),
+    Database(#[source] rusqlite::Error),
 
     /// Migration failed
     #[error("migration failed: {name} - {reason}")]
@@ -64,6 +64,13 @@ pub enum CoreError {
     /// Schema is outdated
     #[error("database schema outdated: v{current} -> v{required}. Run 'cas update --schema-only'")]
     SchemaOutdated { current: u32, required: u32 },
+}
+
+impl From<rusqlite::Error> for CoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        cas_store::wait_budget::note_sqlite_error(&error);
+        Self::Database(error)
+    }
 }
 
 /// Result type alias using CoreError

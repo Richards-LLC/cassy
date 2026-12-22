@@ -450,6 +450,7 @@ impl CloudSyncer {
         if !self.is_available() {
             return Ok(report);
         }
+        let _busy = cas_store::wait_budget::busy_scope();
         let token = self
             .cloud_config
             .token
@@ -601,20 +602,22 @@ impl CloudSyncer {
                     report.applied += 1;
                     if let Err(e) = self.note_pulled_page_authorship(&page_id, authored_here) {
                         let what = "could not record the page's authorship";
-                        if e.is_busy() {
-                            report.errors.push((page_id, stopped_pull_error(what, &e)));
-                            return Ok(report);
-                        }
                         report.errors.push((page_id, unsaved_page_error(what, &e)));
                     }
                 }
                 Ok(false) => report.locked_preserved += 1,
-                Err(e) if e.is_busy() => {
-                    report.errors.push((rel_path, stopped_pull_error("page not saved", &e)));
-                    return Ok(report);
-                }
                 Err(e) => report.errors.push((rel_path, unsaved_page_error("page not saved", &e))),
             }
+        }
+
+        // The next pull asks for the same rows, so this is the one error to
+        // report (cas-0b93).
+        if cas_store::wait_budget::gave_up_busy() {
+            report.errors = vec![(
+                "(all)".into(),
+                stopped_pull_error("not every page was saved", &"the local database was busy"),
+            )];
+            return Ok(report);
         }
 
         // Advance the watermark to the SERVER's clock, not ours. Client
@@ -722,7 +725,7 @@ impl CloudSyncer {
                 .record_unauthored_pull(
                     KNOWLEDGE_PAGE_AUTHORSHIP,
                     page_id,
-                    "pulled without origin_project; the project scope echoes the request",
+                    crate::sync_queue::PULLED_WITHOUT_ORIGIN,
                 )
                 .map(|_| ()),
             Some(false) => Ok(()),
@@ -1988,8 +1991,8 @@ mod tests {
                 "CREATE TEMP TRIGGER busy BEFORE INSERT ON unauthored_pulled_rows
                  BEGIN SELECT busy_once('marker'); END;"));
             let errors = syncer.pull_knowledge_pages(&store).unwrap().errors;
-            assert_eq!(errors.last().unwrap().0, "cas-kn900");
-            assert!(errors.last().unwrap().1.contains("The knowledge pull stopped here"), "{errors:?}");
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].1.contains("database was busy"), "{errors:?}");
             assert_eq!(position(), None);
             syncer.pull_knowledge_pages(&store).unwrap();
             assert!(syncer.queue().is_unauthored_pull(KNOWLEDGE_PAGE_AUTHORSHIP, "cas-kn900").unwrap());

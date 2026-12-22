@@ -207,9 +207,9 @@ async fn a_pulled_acceptance_naming_another_task_id_grants_nothing() {
             }
         })
     };
-    crate::cloud::syncer::record_pulled_accepted_proposal(&core.cas_root, &pulled("cas-other"), "cas-src").unwrap();
+    crate::cloud::syncer::record_pulled_accepted_proposal(&core.cas_root, &pulled("cas-other"), "cas-src");
     start(&core, &foreign.id).await.unwrap_err();
 
-    crate::cloud::syncer::record_pulled_accepted_proposal(&core.cas_root, &pulled("cas-foreign"), "cas-src").unwrap();
+    crate::cloud::syncer::record_pulled_accepted_proposal(&core.cas_root, &pulled("cas-foreign"), "cas-src");
     start(&core, &foreign.id).await.unwrap();
 }

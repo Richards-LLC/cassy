@@ -425,7 +425,7 @@ use cas_types::{
 };
 use serde_json::Value;
 
-/// Runs on the transaction that writes entry, rule or skill `id`, just before
+/// Runs on the transaction that writes entry, rule, skill or task `id`, just before
 /// it commits. `Err` rolls the row back, so both are written or neither is.
 pub type CommitStep = std::sync::Arc<dyn Fn(&rusqlite::Connection, &str) -> Result<()> + Send + Sync>;
 
@@ -977,17 +977,17 @@ pub trait TaskStore: Send + Sync {
         ))
     }
 
-    /// Move `updated_at` from `expected` back to `to`, only while the row still
-    /// carries `expected`. Sync apply bookkeeping (proof and provenance notes)
-    /// uses it so restoring a note is not a new edit (GH #2105). Returns
-    /// whether the clock moved.
-    fn rewind_sync_clock(
-        &self,
-        _task_id: &str,
-        _expected: DateTime<Utc>,
-        _to: DateTime<Utc>,
-    ) -> Result<bool> {
-        Ok(false)
+    /// [`Self::append_trusted_note`] for a note that a pull restores. Restoring
+    /// is not a new edit, so `updated_at` stays: a stamp from this machine made
+    /// the owner's next lifecycle row look stale (GH #2105).
+    fn append_synced_note(&self, task_id: &str, formatted_note: &str) -> Result<()> {
+        self.append_trusted_note(task_id, formatted_note).map(drop)
+    }
+
+    /// See [`Store::with_commit_step`]. Runs on `add`, and on the updates that
+    /// replace a row.
+    fn with_commit_step(&self, _db: &std::path::Path, _step: CommitStep) -> Option<Box<dyn TaskStore>> {
+        None
     }
 
     fn append_trusted_note_with_mutation_receipt(

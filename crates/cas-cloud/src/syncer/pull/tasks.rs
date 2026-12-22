@@ -5,11 +5,13 @@ use serde::Deserialize;
 
 use super::scope::{
     deserialize_pulled_entity, entity_matches_project, is_provenance_paragraph, project_ids_match,
-    pull_wire_id, record_project_warning, render_task_proposal_provenance, take_rendered_provenance,
-    task_wire_cloud_project,
+    pull_scope_rejection, pull_wire_id, record_project_warning, record_pulled_accepted_proposal,
+    render_task_proposal_provenance, take_rendered_provenance, task_wire_cloud_project,
 };
-use super::{TaskProofs, record_parked_pull_row, revision_reconciliation_required, unless_busy};
-use crate::syncer::{CloudSyncer, ConflictAction, ConflictResolution, SyncResult, UpsertResult};
+use super::{TaskProofs, record_parked_pull_row, revision_reconciliation_required, unsaved_row_error};
+use crate::syncer::{
+    CloudSyncer, ConflictAction, ConflictResolution, SyncResult, TaskStatusTransition, UpsertResult,
+};
 use crate::{EntityType, PULL_ID_COLLISION, is_task_id_clash};
 use crate::error::CasError;
 use cas_project::task_audit as audit;
@@ -152,23 +154,24 @@ pub(super) fn reconcile_web_close(
     }
 }
 
-/// Proof and provenance restores append notes after a pulled row is applied,
-/// and the store stamps each append with the local clock. That apply-time
-/// stamp made the owner machine's next lifecycle row (a park) look older than
-/// this copy, so the park was dropped as stale (GH #2105, cas-3122 class).
-pub(super) fn without_apply_clock<T>(
-    store: &dyn TaskStore,
-    task_id: &str,
-    apply: impl FnOnce() -> Result<T, CasError>,
-) -> Result<T, CasError> {
-    let before = unless_busy(store.get(task_id))?.map(|task| task.updated_at);
-    let out = apply();
-    if let Some(before) = before
-        && let Ok(after) = store.get(task_id)
-    {
-        store.rewind_sync_clock(task_id, after.updated_at, before)?;
+/// The local task `id`, or `None` when there is none. What this decides is
+/// whether the next step replaces or hides that task, so a task that cannot be
+/// read is an error and never an absent one (cas-0b93).
+pub(super) fn local_task(store: &dyn TaskStore, id: &str) -> Result<Option<Task>, CasError> {
+    match store.get(id) {
+        Ok(task) => Ok(Some(task)),
+        Err(cas_store::StoreError::TaskNotFound(_) | cas_store::StoreError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error.into()),
     }
-    out
+}
+
+/// The pull that a task row belongs to.
+pub(super) struct TaskPull<'a> {
+    pub project_id: &'a str,
+    /// How a team pull resolves conflicts. `None` in a personal pull.
+    pub strategy: Option<ConflictResolution>,
+    pub sync_id: &'a str,
+    pub source: &'static str,
 }
 
 /// Merge append-only task-note blocks without allowing a whole-row conflict
@@ -631,6 +634,141 @@ fn append_sync_status_provenance(merged: &mut Task, local: &Task, sync_id: &str,
 impl CloudSyncer {
     /// A newer task body must preserve the owner's review verdict and published
     /// proof. Restore only when the incoming row owns this local task.
+    /// Apply one pulled task. A failure names the row, and the pull goes on.
+    pub(super) fn apply_pulled_task(
+        &self,
+        raw: serde_json::Value,
+        store: &dyn TaskStore,
+        pull: &TaskPull,
+        result: &mut SyncResult,
+    ) {
+        let id = pull_wire_id(&raw).into_owned();
+        if let Err(error) = self.apply_task_row(raw, store, pull, result) {
+            result.errors.push(unsaved_row_error("Task", &id, &error));
+        }
+    }
+
+    fn apply_task_row(
+        &self,
+        mut raw: serde_json::Value,
+        store: &dyn TaskStore,
+        pull: &TaskPull,
+        result: &mut SyncResult,
+    ) -> Result<(), CasError> {
+        let project_id = pull.project_id;
+        if !entity_matches_project(&raw, project_id, "task") {
+            let (strategy, reason) = pull_scope_rejection(&raw, project_id);
+            return self.park_pulled_task_row(store, &raw, strategy, &reason, project_id);
+        }
+        // cas-fc52: a teammate's web-initiated close arrives in a personal pull
+        // as a soft tombstone (closed_via == "web"). The CLI owns the real
+        // local close, so it is applied authoritatively rather than via the
+        // timestamp-gated upsert.
+        let web_close = pull.strategy.is_none() && is_web_close_tombstone(&raw);
+        let wire_is_owner = pull.strategy.is_some() && task_wire_is_owner(&raw);
+        let revision = crate::wire_revision(&raw);
+        if let Some(id) = raw.get("id").and_then(serde_json::Value::as_str) {
+            self.note_incoming_revision(EntityType::Task, id, &raw);
+        }
+        if let Some(cas_root) = self.push_cas_root.as_deref() {
+            record_pulled_accepted_proposal(cas_root, &raw, project_id);
+        }
+        let rendered = render_task_proposal_provenance(&mut raw);
+        let mut remote: Task = match deserialize_pulled_entity(raw.clone(), "task") {
+            Ok(task) => task,
+            Err(e) => {
+                self.park_pulled_task_row(store, &raw, "pull_deserialize", &e, project_id)?;
+                result.errors.push(e);
+                return Ok(());
+            }
+        };
+        let provenance = take_rendered_provenance(&mut remote.notes, rendered);
+        let proofs = self.pull_hooks.take_task_proofs(&mut remote);
+        // cas-7a63: a row without its own origin cannot be attributed. Its
+        // project scope field echoes the request, so stamping it (as this code
+        // once did) gave a foreign legacy row the puller's identity and let it
+        // replace a local task by id alone.
+        let Some(origin) = remote.origin_project.as_deref() else {
+            return self.park_unattributed_task_row(store, &raw, &remote.id, project_id);
+        };
+        let incoming_is_owner = wire_is_owner || project_ids_match(origin, project_id);
+        if self.park_task_id_clash(store, &raw, &remote, project_id)? {
+            return Ok(());
+        }
+        let previous_status = local_task(store, &remote.id)?.map(|task| task.status);
+        let mut outcome =
+            self.save_with_provenance(store, &remote.id, provenance.as_deref(), |store| {
+                if web_close {
+                    reconcile_web_close(store, remote.clone(), pull.sync_id, pull.source)
+                } else {
+                    self.upsert_task_with_owner_preference(
+                        store, remote.clone(), incoming_is_owner, pull.strategy, pull.sync_id,
+                        pull.source,
+                    )
+                }
+            })?;
+        let root = self.push_cas_root.as_deref();
+        if let Err(error) =
+            self.restore_task_proofs(root, store, &remote, incoming_is_owner, &proofs)
+        {
+            // A rejected proof stays rejected without discarding other task
+            // rows in this authenticated incremental batch.
+            result.errors.push(format!(
+                "task {} proof restore: {error}\n      The task was saved without this proof. \
+                 `cas cloud pull --full` asks for it again, but can replace local edits that \
+                 Cloud does not have. Copy those edits first.",
+                remote.id
+            ));
+        } else {
+            match self.settle_task_revision(
+                store, &remote, revision, &Ok(outcome), incoming_is_owner, pull.sync_id,
+                pull.source, result,
+            ) {
+                Ok(Some(applied)) => outcome = applied,
+                Ok(None) => {}
+                Err(error) => result.errors.push(unsaved_row_error("Task", &remote.id, &error)),
+            }
+        }
+        if matches!(outcome, UpsertResult::Skipped(_)) {
+            result.record_local_conflict();
+            return Ok(());
+        }
+        result.pulled_tasks += 1;
+        let to = store.get(&remote.id).map_or(remote.status, |task| task.status);
+        if let Some(from) = previous_status.filter(|from| *from != to) {
+            result.task_status_transitions.push(TaskStatusTransition {
+                task_id: remote.id,
+                project_id: project_id.to_string(),
+                source: pull.source.to_string(),
+                from,
+                to,
+            });
+        }
+        Ok(())
+    }
+
+    /// Save a pulled task together with its server-attested `provenance` note.
+    /// Added after the save, a failure lost the note: a repeated pull skips a
+    /// task it has saved (cas-0b93). A save that does not go through the handle,
+    /// as a peer's target correction, gets the note after it; for the others
+    /// that is a no-op.
+    fn save_with_provenance(
+        &self,
+        store: &dyn TaskStore,
+        id: &str,
+        provenance: Option<&str>,
+        save: impl FnOnce(&dyn TaskStore) -> Result<UpsertResult, CasError>,
+    ) -> Result<UpsertResult, CasError> {
+        let Some(note) = provenance else { return save(store) };
+        let step = cas_store::SqliteTaskStore::synced_note_step(note.to_owned());
+        let saving = store.with_commit_step(&self.queue.db_path(), step);
+        let outcome = save(saving.as_deref().unwrap_or(store))?;
+        if matches!(outcome, UpsertResult::Created | UpsertResult::Updated) {
+            store.append_synced_note(id, note)?;
+        }
+        Ok(outcome)
+    }
+
     pub(super) fn restore_task_proofs(
         &self,
         root: Option<&std::path::Path>,
@@ -651,7 +789,7 @@ impl CloudSyncer {
             return Ok(());
         }
         for proof in &proofs.published {
-            store.append_trusted_note(&remote.id, proof)?;
+            store.append_synced_note(&remote.id, proof)?;
         }
         self.pull_hooks
             .restore_task_qa(root, store, &local, remote, &proofs.qa_receipts)
@@ -713,18 +851,13 @@ impl CloudSyncer {
         let provenance = take_rendered_provenance(&mut task.notes, rendered);
         let proofs = self.pull_hooks.take_task_proofs(&mut task);
         let strategy = team.map(|_| self.config.team_conflict_resolution);
-        let outcome = self.upsert_task_with_owner_preference(
-            store, task.clone(), true, strategy, &uuid::Uuid::new_v4().to_string(), "merge_task_pull",
-        )?;
-        without_apply_clock(store, task_id, || {
-            self.restore_task_proofs(Some(root), store, &task, true, &proofs)?;
-            if matches!(outcome, UpsertResult::Created | UpsertResult::Updated)
-                && let Some(provenance) = provenance.as_deref()
-            {
-                store.append_trusted_note(task_id, provenance)?;
-            }
-            Ok(())
+        let sync_id = uuid::Uuid::new_v4().to_string();
+        self.save_with_provenance(store, task_id, provenance.as_deref(), |store| {
+            self.upsert_task_with_owner_preference(
+                store, task.clone(), true, strategy, &sync_id, "merge_task_pull",
+            )
         })?;
+        self.restore_task_proofs(Some(root), store, &task, true, &proofs)?;
         Ok(Some(task.status))
     }
 
@@ -750,7 +883,7 @@ impl CloudSyncer {
         current_project_id: &str,
     ) -> Result<(), CasError> {
         let id = &*pull_wire_id(raw);
-        let local = unless_busy(task_store.get(id))?.filter(|local| {
+        let local = local_task(task_store, id)?.filter(|local| {
             local
                 .origin_project
                 .as_deref()
@@ -829,7 +962,7 @@ impl CloudSyncer {
         let owned = |task: &Task| {
             task.origin_project.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
         };
-        let Some(local) = task_store.get(&remote.id).ok().filter(|local| owned(local) && owned(remote)) else {
+        let Some(local) = local_task(task_store, &remote.id)?.filter(|local| owned(local) && owned(remote)) else {
             return Ok(false);
         };
         if is_task_id_clash((&local.title, local.created_at), (&remote.title, remote.created_at)) {
@@ -959,7 +1092,7 @@ impl CloudSyncer {
         sync_id: &str,
         source: &str,
     ) -> Result<UpsertResult, CasError> {
-        if let Some(local) = unless_busy(store.get(&task.id))? {
+        if let Some(local) = local_task(store, &task.id)? {
             let origins_differ = match (
                 local.origin_project.as_deref(),
                 task.origin_project.as_deref(),
@@ -1140,7 +1273,7 @@ impl CloudSyncer {
                     team_id.as_deref(), self.cloud_config.team_only && team_id.is_some(),
                 )?.payload)
             }, result,
-        )?;
+        );
         Ok(applied)
     }
 
@@ -1152,13 +1285,28 @@ impl CloudSyncer {
         team_id: Option<&str>,
         project_id: &str,
         result: &mut SyncResult,
-    ) -> Result<(), CasError> {
-        for (id, _) in self.queue.revision_conflicts(EntityType::Task, team_id, project_id, self.config.max_retries)? {
-            self.queue.park_revision_conflicts(EntityType::Task, &id, self.config.max_retries)?;
+    ) {
+        let conflicts = match self.queue.revision_conflicts(
+            EntityType::Task, team_id, project_id, self.config.max_retries,
+        ) {
+            Ok(conflicts) => conflicts,
+            Err(error) => {
+                return result.errors.push(format!(
+                    "Could not list the rejected task writes: {error}; inspect cas cloud queue --verbose"
+                ));
+            }
+        };
+        for (id, _) in conflicts {
+            if let Err(error) =
+                self.queue.park_revision_conflicts(EntityType::Task, &id, self.config.max_retries)
+            {
+                let line = unsaved_row_error("Task", &id, &error);
+                if !result.errors.contains(&line) { result.errors.push(line); }
+                continue;
+            }
             let diagnostic = revision_reconciliation_required(EntityType::Task.as_str(), &id);
             if !result.errors.contains(&diagnostic) { result.errors.push(diagnostic); }
         }
-        Ok(())
     }
 
     fn apply_correction_to_local_park(
@@ -1191,11 +1339,6 @@ impl CloudSyncer {
                 "Apply the peer's target correction to the same parked delivery",
             ) {
                 Ok(_) => return Ok(UpsertResult::Updated),
-                Err(cas_store::StoreError::Database(error))
-                    if cas_store::shared_db::is_busy_error(&error) =>
-                {
-                    return Err(error.into());
-                }
                 Err(error) => tracing::warn!(task_id = %local.id, %error, "Peer target correction could not be applied"),
             }
         }

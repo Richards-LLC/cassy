@@ -31,6 +31,10 @@ use crate::error::CasError;
 
 pub use crate::migration::migrations::UNAUTHORED_PULL_STATEMENTS;
 
+/// Why a pulled row is recorded here.
+pub const PULLED_WITHOUT_ORIGIN: &str =
+    "pulled without origin_project; the project scope echoes the request";
+
 impl SyncQueue {
     /// Record that a pull is creating a row this project cannot prove it
     /// authored. Returns whether the marker is new.
@@ -44,7 +48,16 @@ impl SyncQueue {
         entity_id: &str,
         reason: &str,
     ) -> Result<bool, CasError> {
-        let conn = self.conn.lock().unwrap();
+        Self::record_unauthored_pull_on(&self.conn.lock().unwrap(), entity_type, entity_id, reason)
+    }
+
+    /// [`Self::record_unauthored_pull`] on the caller's transaction.
+    pub(super) fn record_unauthored_pull_on(
+        conn: &Connection,
+        entity_type: &str,
+        entity_id: &str,
+        reason: &str,
+    ) -> Result<bool, CasError> {
         let inserted = conn.execute(
             "INSERT OR IGNORE INTO unauthored_pulled_rows
                  (entity_type, entity_id, reason, recorded_at)

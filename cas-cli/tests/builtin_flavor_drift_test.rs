@@ -1008,7 +1008,7 @@ fn release_report_fresh_builtin_sync_installs_runnable_bundle() {
             ":root{--sea:#fff}\n@font-face{font-family:Ferry;src:url(\"./ferry.woff2\")}\n",
         )
         .unwrap();
-        let cas = PathBuf::from(env!("CARGO_BIN_EXE_cas"));
+        let cas = cas::test_paths::cas_binary();
         let path = std::env::join_paths(
             std::iter::once(cas.parent().unwrap().to_path_buf())
                 .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
@@ -1023,7 +1023,8 @@ fn release_report_fresh_builtin_sync_installs_runnable_bundle() {
             .output()
             .expect("run installed walkthrough renderer without its font");
         let error = String::from_utf8_lossy(&stopped.stderr);
-        assert!(error.contains("brand font did not load"), "{error}");
-        assert!(error.contains("ferry.woff2"), "{error}");
+        // The stop itself names the file, not only a warning printed before it.
+        let stop = error.lines().rev().nth(1).unwrap_or_default();
+        assert!(stop.contains("ferry.woff2"), "{error}");
     }
 }

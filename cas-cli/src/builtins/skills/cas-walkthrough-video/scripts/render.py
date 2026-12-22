@@ -177,13 +177,17 @@ def narration(beats, tmp):
 
 
 def brand(root, tmp):
-    receipt = json.loads(run("cas", "deliverable", "brand", "--root", root, "--audience", "customer",
-                             "--json", "--css-out", tmp / "brand.css"))
+    result = subprocess.run(["cas", "deliverable", "brand", "--root", root, "--audience", "customer",
+                             "--json", "--css-out", tmp / "brand.css"], stdout=subprocess.PIPE)
+    if result.returncode != 1:  # 1 is a refused brand, whose receipt says why
+        result.check_returncode()
+    receipt = json.loads(result.stdout)
     # The resolver drops every brand face when one file is missing, so the browser can't report it.
     missing = [w.partition(";")[0] for w in receipt["warnings"] if "font source missing" in w]
     require(not missing, "brand font did not load. " + "; ".join(missing))
     for warning in receipt["warnings"]:
         print(f"Brand: {warning}", file=sys.stderr)
+    require(not receipt["findings"], "; ".join(f["message"] for f in receipt["findings"]))
     require(receipt["design"] and receipt["mark"], "DESIGN.md must supply a project brand-mark")
     mark = root / receipt["mark"]["path"]
     uri = f"data:{mimetypes.guess_type(mark)[0]};base64," + base64.b64encode(mark.read_bytes()).decode()

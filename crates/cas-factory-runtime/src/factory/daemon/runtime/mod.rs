@@ -6,7 +6,6 @@ pub mod merge_queue_ejection;
 #[cfg(any(test, feature = "test-support"))]
 pub mod busy_claude_delivery_tests;
 mod client_input;
-pub mod cloud;
 pub mod commander_mirror;
 mod quality_turns;
 mod provider_refusal;

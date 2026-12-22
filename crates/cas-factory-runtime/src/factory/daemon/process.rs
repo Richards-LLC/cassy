@@ -126,10 +126,6 @@ pub fn daemon_relaunch_args(config: &DaemonConfig) -> Vec<std::ffi::OsString> {
     if factory.notify.enabled {
         args.push("--notify".into());
     }
-    // Pass phone-home setting
-    if !config.phone_home {
-        args.push("--no-phone-home".into());
-    }
     // cas-a5c0 (cas-2992 item 2): the resolved specs, so per-worker and
     // supervisor cli/model/effort/account-dir overrides survive the re-exec.
     for spec in &factory.resolved_worker_specs {
@@ -330,8 +326,6 @@ pub(super) fn from_app_after_fork(
 
     let session_manager = SessionManager::new();
 
-    // Start cloud phone-home (best-effort, returns None if not authenticated)
-    let cloud_handle = FactoryDaemon::try_start_cloud_client(&session_name);
 
     // Create GUI socket for desktop clients
     let gui_sock_path = gui_socket_path(&session_name);
@@ -437,10 +431,6 @@ pub(super) fn from_app_after_fork(
         binding_intake: Default::default(),
         spawn_task: None,
         spawn_verifications: HashMap::new(),
-        cloud_handle,
-        phone_home: false,
-        relay_clients: HashMap::new(),
-        pane_watchers: HashMap::new(),
         pane_buffers: HashMap::new(),
         session_summarizer: super::runtime::session_summarizer::SessionSummarizer::new(
             ai_enrichment,
@@ -460,7 +450,6 @@ pub(super) fn from_app_after_fork(
         terminal_exchange: Default::default(),
         next_ws_client_id: 0,
         relay_token: None,
-        web_pane_sizes: HashMap::new(),
         teams,
         notify_rx,
         dead_workers: std::collections::HashSet::new(),
@@ -552,13 +541,11 @@ pub async fn run_daemon_with_boot_progress(
     tracing::subscriber::set_global_default(subscriber).ok();
     install_panic_hook(panic_log_path(&config.session_name));
 
-    let phone_home = config.phone_home;
     let (init_phase, _sock_path) = super::fork_first::init_phase_without_fork(
         config.session_name,
         config.factory_config,
         supervisor_name,
         worker_names,
-        phone_home,
     )?;
     let mut daemon = init_phase.run_with_progress()?;
     daemon.run().await
@@ -655,7 +642,6 @@ pub mod tests {
             factory_config: factory,
             foreground: true,
             boot_progress: true,
-            phone_home: true,
         }
     }
 

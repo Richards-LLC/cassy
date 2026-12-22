@@ -810,7 +810,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 worker_cli,
                 tabbed,
                 record,
-                no_phone_home,
+                no_phone_home: _,
                 foreground,
                 boot_progress,
                 supervisor_name,
@@ -826,7 +826,6 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 *notify,
                 *tabbed,
                 *record,
-                !*no_phone_home,
                 supervisor_cli
                     .as_deref()
                     .map(parse_supervisor_cli)
@@ -1220,12 +1219,10 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         crate::ui::factory::SessionManager::new().save_daemon_metadata(metadata, &root)?;
     }
 
-    let phone_home = !args.no_phone_home;
-
     if args.legacy {
-        daemon::execute_legacy_daemon(session_name, config, phone_home)
+        daemon::execute_legacy_daemon(session_name, config)
     } else {
-        daemon::run_factory_with_daemon(session_name, config, phone_home)
+        daemon::run_factory_with_daemon(session_name, config)
     }
 }
 

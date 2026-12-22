@@ -599,9 +599,20 @@ impl CloudSyncer {
             match self.apply_knowledge_record(store, record) {
                 Ok(true) => {
                     report.applied += 1;
-                    self.note_pulled_page_authorship(&page_id, authored_here, &mut report);
+                    if let Err(e) = self.note_pulled_page_authorship(&page_id, authored_here) {
+                        let what = "could not record the page's authorship";
+                        if e.is_busy() {
+                            report.errors.push((page_id, stopped_pull_error(what, &e)));
+                            return Ok(report);
+                        }
+                        report.errors.push((page_id, unsaved_page_error(what, &e)));
+                    }
                 }
                 Ok(false) => report.locked_preserved += 1,
+                Err(e) if e.is_busy() => {
+                    report.errors.push((rel_path, stopped_pull_error("page not saved", &e)));
+                    return Ok(report);
+                }
                 Err(e) => report.errors.push((rel_path, unsaved_page_error("page not saved", &e))),
             }
         }
@@ -700,9 +711,8 @@ impl CloudSyncer {
         &self,
         page_id: &str,
         authored_here: Option<bool>,
-        report: &mut KnowledgePullReport,
-    ) {
-        let outcome = match authored_here {
+    ) -> Result<(), CasError> {
+        match authored_here {
             Some(true) => self
                 .queue()
                 .forget_unauthored_pull(KNOWLEDGE_PAGE_AUTHORSHIP, page_id)
@@ -716,12 +726,6 @@ impl CloudSyncer {
                 )
                 .map(|_| ()),
             Some(false) => Ok(()),
-        };
-        if let Err(error) = outcome {
-            report.errors.push((
-                page_id.to_string(),
-                format!("could not record the page's authorship: {error}"),
-            ));
         }
     }
 
@@ -742,9 +746,7 @@ impl CloudSyncer {
             sources: Vec::new(),
             tombstones: Vec::new(),
         };
-        let report = store
-            .commit_ingest(&batch)
-            .map_err(|e| CasError::Other(format!("Failed to apply knowledge page: {e}")))?;
+        let report = store.commit_ingest(&batch)?;
         Ok(report.pages_written > 0)
     }
 
@@ -1977,6 +1979,20 @@ mod tests {
                 assert!(message.contains("`cas cloud sync --full`") && message.contains("not locked"), "{message}");
             }
             assert_eq!(position().as_deref(), Some("2026-12-21T12:00:00Z"));
+            faults.execute_batch("DROP TRIGGER fault_knowledge_pages;").unwrap();
+
+            // cas-0b93: a busy database ends the pull too. The page was saved
+            // without its marker, so a push could send it as this project's.
+            syncer.queue().delete_metadata(LAST_PULL_KEY).unwrap();
+            syncer.queue().with_connection(|conn| super::super::tests::pull_rig::busy_once(conn,
+                "CREATE TEMP TRIGGER busy BEFORE INSERT ON unauthored_pulled_rows
+                 BEGIN SELECT busy_once('marker'); END;"));
+            let errors = syncer.pull_knowledge_pages(&store).unwrap().errors;
+            assert_eq!(errors.last().unwrap().0, "cas-kn900");
+            assert!(errors.last().unwrap().1.contains("The knowledge pull stopped here"), "{errors:?}");
+            assert_eq!(position(), None);
+            syncer.pull_knowledge_pages(&store).unwrap();
+            assert!(syncer.queue().is_unauthored_pull(KNOWLEDGE_PAGE_AUTHORSHIP, "cas-kn900").unwrap());
         })
         .await
         .unwrap();

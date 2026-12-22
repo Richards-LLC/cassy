@@ -28,6 +28,7 @@ pub use tasks::{
     peer_park_projection,
 };
 
+use super::entry_identity::saved_entry_payload;
 use scope::{
     project_ids_match, pull_scope_rejection, pull_wire_id, record_project_warning, row_origin_project,
 };
@@ -134,6 +135,17 @@ fn unsaved_row_error(kind: &str, id: &str, error: &dyn std::fmt::Display) -> Str
     )
 }
 
+/// How [`name_unsaved_row`] calls a row that carries a Cloud revision.
+fn row_kind(entity: EntityType) -> &'static str {
+    match entity {
+        EntityType::Entry => "Entry",
+        EntityType::Task => "Task",
+        EntityType::Rule => "Rule",
+        EntityType::Skill => "Skill",
+        other => other.as_str(),
+    }
+}
+
 /// Name a pulled row that failed and let the pull go on to the next one. A
 /// busy database ends the pull instead, before its position moves.
 fn name_unsaved_row(
@@ -147,6 +159,15 @@ fn name_unsaved_row(
     }
     result.errors.push(unsaved_row_error(kind, id, &error));
     Ok(())
+}
+
+/// Read a local row, or `None` when it cannot be read. A busy database is
+/// neither: taken for a missing row, it drops what the pull was about to do.
+fn unless_busy<T>(read: cas_store::Result<T>) -> Result<Option<T>, CasError> {
+    match read.map_err(CasError::from) {
+        Err(error) if error.is_busy() => Err(error),
+        read => Ok(read.ok()),
+    }
 }
 
 /// Run a pull again when another process holds the write lock past the
@@ -363,28 +384,26 @@ impl CloudSyncer {
         }
     }
 
-    /// Record the Cloud revision of an applied rule or skill.
+    /// Record the Cloud revision of an applied rule or skill. A failure is
+    /// handled by [`name_unsaved_row`].
     fn record_pulled_revision(
         &self,
         entity_type: EntityType,
         entity_id: &str,
         revision: Option<i64>,
         result: &mut SyncResult,
-    ) {
-        if let Some(revision) = revision
-            && let Err(error) = self.queue.record_revision(entity_type, entity_id, revision)
-        {
-            result.errors.push(format!(
-                "Pulled {} {entity_id} was saved, but not its Cloud revision {revision}: {error}",
-                entity_type.as_str()
-            ));
-        }
+    ) -> Result<(), CasError> {
+        let Some(revision) = revision else { return Ok(()) };
+        self.queue
+            .record_revision(entity_type, entity_id, revision)
+            .or_else(|error| name_unsaved_row(result, row_kind(entity_type), entity_id, error))
     }
 
     /// A pulled revision authorizes a retry only with the reconciled local
     /// body, never with the old serialized queue entry. Unsafe skips remain
     /// visible conflicts; they do not silently consume the retry budget.
-    /// `rebase`: see [`SyncQueue::reconcile_pulled_revision`].
+    /// `rebase`: see [`SyncQueue::reconcile_pulled_revision`]. A failure is
+    /// handled by [`name_unsaved_row`].
     #[allow(clippy::too_many_arguments)]
     fn settle_pulled_revision(
         &self,
@@ -396,8 +415,8 @@ impl CloudSyncer {
         rebase: bool,
         read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
         result: &mut SyncResult,
-    ) {
-        let Some(revision) = revision else { return };
+    ) -> Result<(), CasError> {
+        let Some(revision) = revision else { return Ok(()) };
         let settlement = match outcome {
             Ok(UpsertResult::Created | UpsertResult::Updated) => true,
             Ok(UpsertResult::Skipped(_)) => can_reconcile_skip,
@@ -415,9 +434,7 @@ impl CloudSyncer {
                     }
                 })
         };
-        if let Err(error) = settled {
-            result.errors.push(format!("revision reconciliation {} {id}: {error}", entity.as_str()));
-        }
+        settled.or_else(|error| name_unsaved_row(result, row_kind(entity), id, error))
     }
 
     fn journal_local_overwrite<T: serde::Serialize>(
@@ -757,10 +774,9 @@ impl CloudSyncer {
                     row_origin.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
                         && !result.memory_fold_conflicts.contains(&remote_entry_id),
                     false,
-                    |_| Ok(serde_json::to_string(&store.get(&remote_entry_id)
-                        .or_else(|_| store.get_archived(&remote_entry_id))?)?),
+                    |_| saved_entry_payload(store, &remote_entry_id),
                     &mut result,
-                );
+                )?;
             }
             match entry_outcome {
                 Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {
@@ -814,7 +830,7 @@ impl CloudSyncer {
                 self.note_incoming_revision(EntityType::Task, id, &raw_task);
             }
             if let Some(cas_root) = self.push_cas_root.as_deref() {
-                record_pulled_accepted_proposal(cas_root, &raw_task, &current_project_id);
+                record_pulled_accepted_proposal(cas_root, &raw_task, &current_project_id)?;
             }
             let rendered_from_provenance = render_task_proposal_provenance(&mut raw_task);
             let raw_task_for_parking = raw_task.clone();
@@ -852,7 +868,7 @@ impl CloudSyncer {
                 .origin_project
                 .as_deref()
                 .is_some_and(|origin| project_ids_match(origin, &current_project_id));
-            let previous_status = task_store.get(&remote_task.id).ok().map(|task| task.status);
+            let previous_status = unless_busy(task_store.get(&remote_task.id))?.map(|task| task.status);
             let mut task_outcome = if web_close {
                 reconcile_web_close(
                     task_store,
@@ -871,6 +887,7 @@ impl CloudSyncer {
                 )
             };
             let mut task_proofs_restored = true;
+            let mut busy = None;
             without_apply_clock(task_store, &remote_task.id, || {
                 if task_outcome.is_ok() {
                     if let Err(error) = self.restore_task_proofs(
@@ -881,22 +898,27 @@ impl CloudSyncer {
                         &proofs,
                     ) {
                         task_proofs_restored = false;
-                        // A rejected proof stays rejected without discarding other
-                        // task rows in this authenticated incremental batch.
-                        result.errors.push(format!(
-                            "task {} proof restore: {error}\n      The task was saved without \
-                             this proof. `cas cloud pull --full` asks for it again, but can \
-                             replace local edits that Cloud does not have. Copy those edits first.",
-                            remote_task.id
-                        ));
+                        if error.is_busy() {
+                            busy = Some(error);
+                        } else {
+                            // A rejected proof stays rejected without discarding other
+                            // task rows in this authenticated incremental batch.
+                            result.errors.push(format!(
+                                "task {} proof restore: {error}\n      The task was saved without \
+                                 this proof. `cas cloud pull --full` asks for it again, but can \
+                                 replace local edits that Cloud does not have. Copy those edits first.",
+                                remote_task.id
+                            ));
+                        }
                     }
                 }
+                // A repeated pull finds the task saved and skips this note.
                 if matches!(task_outcome, Ok(UpsertResult::Created | UpsertResult::Updated))
                     && let Some(block) = trusted_provenance.as_deref()
                 {
                     task_store.append_trusted_note(&remote_task.id, block)?;
                 }
-                Ok(())
+                busy.map_or(Ok(()), Err)
             })?;
             if task_outcome.is_ok() && task_proofs_restored {
                 match self.settle_task_revision(task_store, &remote_task, task_revision,
@@ -986,7 +1008,7 @@ impl CloudSyncer {
                         &remote_rule_id,
                         rule_revision,
                         &mut result,
-                    );
+                    )?;
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -1029,7 +1051,7 @@ impl CloudSyncer {
                         &remote_skill_id,
                         skill_revision,
                         &mut result,
-                    );
+                    )?;
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -1400,8 +1422,7 @@ impl CloudSyncer {
                 if row_origin.is_none()
                     && !self
                         .queue
-                        .is_unauthored_pull(EntityType::Rule.as_str(), &rule.id)
-                        .unwrap_or(false)
+                        .is_unauthored_pull(EntityType::Rule.as_str(), &rule.id)?
                 {
                     self.keep_local_rule_over_unattributed_row(&rule)?;
                     return Ok(UpsertResult::Skipped("local_conflict"));
@@ -1888,7 +1909,7 @@ impl CloudSyncer {
             }
             let mut raw_task = raw_task;
             if let Some(cas_root) = self.push_cas_root.as_deref() {
-                record_pulled_accepted_proposal(cas_root, &raw_task, current_project_id);
+                record_pulled_accepted_proposal(cas_root, &raw_task, current_project_id)?;
             }
             let rendered_from_provenance = render_task_proposal_provenance(&mut raw_task);
             let wire_is_owner = task_wire_is_owner(&raw_task);
@@ -1932,7 +1953,7 @@ impl CloudSyncer {
                     .origin_project
                     .as_deref()
                     .is_some_and(|origin| project_ids_match(origin, current_project_id));
-            let previous_status = task_store.get(&remote_task.id).ok().map(|task| task.status);
+            let previous_status = unless_busy(task_store.get(&remote_task.id))?.map(|task| task.status);
             let mut task_outcome = self.upsert_task_with_owner_preference(
                 task_store,
                 remote_task.clone(),
@@ -1942,6 +1963,7 @@ impl CloudSyncer {
                 "team_pull",
             );
             let mut task_proofs_restored = true;
+            let mut busy = None;
             without_apply_clock(task_store, &remote_task.id, || {
                 if task_outcome.is_ok() {
                     if let Err(error) = self.restore_task_proofs(
@@ -1952,22 +1974,27 @@ impl CloudSyncer {
                         &proofs,
                     ) {
                         task_proofs_restored = false;
-                        // A rejected proof stays rejected without discarding other
-                        // task rows in this authenticated incremental batch.
-                        result.errors.push(format!(
-                            "task {} proof restore: {error}\n      The task was saved without \
-                             this proof. `cas cloud pull --full` asks for it again, but can \
-                             replace local edits that Cloud does not have. Copy those edits first.",
-                            remote_task.id
-                        ));
+                        if error.is_busy() {
+                            busy = Some(error);
+                        } else {
+                            // A rejected proof stays rejected without discarding other
+                            // task rows in this authenticated incremental batch.
+                            result.errors.push(format!(
+                                "task {} proof restore: {error}\n      The task was saved without \
+                                 this proof. `cas cloud pull --full` asks for it again, but can \
+                                 replace local edits that Cloud does not have. Copy those edits first.",
+                                remote_task.id
+                            ));
+                        }
                     }
                 }
+                // A repeated pull finds the task saved and skips this note.
                 if matches!(task_outcome, Ok(UpsertResult::Created | UpsertResult::Updated))
                     && let Some(block) = trusted_provenance.as_deref()
                 {
                     task_store.append_trusted_note(&remote_task.id, block)?;
                 }
-                Ok(())
+                busy.map_or(Ok(()), Err)
             })?;
             if task_outcome.is_ok() && task_proofs_restored {
                 match self.settle_task_revision(task_store, &remote_task, team_task_revision,
@@ -2056,7 +2083,7 @@ impl CloudSyncer {
                         &remote_rule_id,
                         rule_revision,
                         &mut result,
-                    );
+                    )?;
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -2099,7 +2126,7 @@ impl CloudSyncer {
                         &remote_skill_id,
                         skill_revision,
                         &mut result,
-                    );
+                    )?;
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -2225,10 +2252,9 @@ impl CloudSyncer {
                 row_origin.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
                     && !result.memory_fold_conflicts.contains(&remote_entry_id),
                 rebase,
-                |_| Ok(serde_json::to_string(&store.get(&remote_entry_id)
-                    .or_else(|_| store.get_archived(&remote_entry_id))?)?),
+                |_| saved_entry_payload(store, &remote_entry_id),
                 result,
-            );
+            )?;
         }
         match entry_outcome {
             Ok(outcome @ (UpsertResult::Created | UpsertResult::Updated)) => {

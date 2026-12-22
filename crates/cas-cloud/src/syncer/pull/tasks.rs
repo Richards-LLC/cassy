@@ -8,7 +8,7 @@ use super::scope::{
     pull_wire_id, record_project_warning, render_task_proposal_provenance, take_rendered_provenance,
     task_wire_cloud_project,
 };
-use super::{TaskProofs, record_parked_pull_row, revision_reconciliation_required};
+use super::{TaskProofs, record_parked_pull_row, revision_reconciliation_required, unless_busy};
 use crate::syncer::{CloudSyncer, ConflictAction, ConflictResolution, SyncResult, UpsertResult};
 use crate::{EntityType, PULL_ID_COLLISION};
 use crate::error::CasError;
@@ -161,7 +161,7 @@ pub(super) fn without_apply_clock<T>(
     task_id: &str,
     apply: impl FnOnce() -> Result<T, CasError>,
 ) -> Result<T, CasError> {
-    let before = store.get(task_id).ok().map(|task| task.updated_at);
+    let before = unless_busy(store.get(task_id))?.map(|task| task.updated_at);
     let out = apply();
     if let Some(before) = before
         && let Ok(after) = store.get(task_id)
@@ -744,7 +744,7 @@ impl CloudSyncer {
         current_project_id: &str,
     ) -> Result<(), CasError> {
         let id = &*pull_wire_id(raw);
-        let local = task_store.get(id).ok().filter(|local| {
+        let local = unless_busy(task_store.get(id))?.filter(|local| {
             local
                 .origin_project
                 .as_deref()
@@ -903,7 +903,7 @@ impl CloudSyncer {
         sync_id: &str,
         source: &str,
     ) -> Result<UpsertResult, CasError> {
-        if let Ok(local) = store.get(&task.id) {
+        if let Some(local) = unless_busy(store.get(&task.id))? {
             let origins_differ = match (
                 local.origin_project.as_deref(),
                 task.origin_project.as_deref(),
@@ -1084,7 +1084,7 @@ impl CloudSyncer {
                     team_id.as_deref(), self.cloud_config.team_only && team_id.is_some(),
                 )?.payload)
             }, result,
-        );
+        )?;
         Ok(applied)
     }
 
@@ -1136,6 +1136,11 @@ impl CloudSyncer {
                         EntityType::Task, &local.id, local, "merged", "parked_retarget",
                     )?;
                     return Ok(UpsertResult::Updated);
+                }
+                Err(cas_store::StoreError::Database(error))
+                    if cas_store::shared_db::is_busy_error(&error) =>
+                {
+                    return Err(error.into());
                 }
                 Err(error) => tracing::warn!(task_id = %local.id, %error, "Peer target correction could not be applied"),
             }

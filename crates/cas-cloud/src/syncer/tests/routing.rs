@@ -666,18 +666,28 @@ async fn a_row_that_cannot_be_settled_does_not_stop_the_pull() {
         let next = PullRig::owned(Entry::new("mem-next".into(), "cloud".into()));
         let mut later = Task::new("cas-later".into(), "cloud".into());
         later.origin_project = Some(PullRig::PROJECT.into());
+        let [mut saved, mut rule] = [
+            PullRig::owned(Task { id: "cas-revision".into(), ..later.clone() }),
+            PullRig::owned(crate::types::Rule::new("rule-revision".into(), "cloud".into())),
+        ];
+        saved["revision"] = serde_json::json!("8");
+        rule["revision"] = serde_json::json!("8");
 
         rig.answer([serde_json::json!({
             "entries": [memory, next],
-            "tasks": [task, PullRig::owned(later)],
+            "tasks": [task, saved, PullRig::owned(later)],
+            "rules": [rule],
             "pulled_at": PULLED_AT,
         })]);
+        rig.fail("INSERT ON sync_revisions");
         rig.fail("UPDATE ON tasks WHEN NEW.id = 'cas-stuck'");
         rig.fail("INSERT ON sync_conflicts WHEN NEW.entity_id = '2026-12-01-1'");
         let result = rig.pull();
-        for id in ["cas-stuck", "2026-12-01-1"] {
+        for id in ["cas-stuck", "2026-12-01-1", "cas-revision", "rule-revision"] {
             assert_named(&result, id);
         }
+        let back = result.errors.iter().filter(|line| line.contains("cas cloud pull --full"));
+        assert_eq!(back.count(), 4, "{:?}", result.errors);
         assert_eq!(entries.get("mem-next").unwrap().content, "cloud", "team={team}");
         assert_eq!(rig.tasks.get("cas-later").unwrap().title, "cloud", "team={team}");
         assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
@@ -745,5 +755,106 @@ async fn a_busy_database_repeats_the_pull_before_its_position_moves() {
         let copies = events.list_recent(50).unwrap();
         let copies = copies.iter().filter(|event| event.summary == "stored once").count();
         assert_eq!(copies, usize::from(!team));
+    }
+}
+
+/// Restores a proof on its second call. The first meets a busy database.
+struct BusyProof(std::sync::atomic::AtomicBool);
+impl pull::PullHooks for BusyProof {
+    fn restore_task_qa(
+        &self,
+        _: Option<&std::path::Path>,
+        store: &dyn crate::store::TaskStore,
+        _: &crate::types::Task,
+        remote: &crate::types::Task,
+        _: &[String],
+    ) -> Result<(), crate::error::CasError> {
+        if !self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let busy = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY);
+            return Err(rusqlite::Error::SqliteFailure(busy, None).into());
+        }
+        store.append_trusted_note(&remote.id, "[PROOF]")?;
+        Ok(())
+    }
+}
+
+/// cas-0b93: a busy database met after a row was written, or while a local row
+/// was looked up, counted as a finished or a missing row. The position moved
+/// and the revision, dependency, proof or rule text was lost.
+#[tokio::test]
+async fn a_busy_step_repeats_the_pull_before_its_position_moves() {
+    use super::pull_rig::busy_once;
+    use crate::EntityType;
+    use crate::types::{Dependency, DependencyType, Entry, Rule, Task};
+    for team in [false, true] {
+        let hooks: &'static BusyProof = Box::leak(Box::new(BusyProof(false.into())));
+        let rig = PullRig::new(team, hooks).await;
+        for id in ["cas-a", "cas-b"] {
+            let mut task = Task::new(id.into(), id.into());
+            task.origin_project = Some(PullRig::PROJECT.into());
+            rig.tasks.add(&task).unwrap();
+        }
+        let mut entry = PullRig::owned(Entry::new("mem-busy".into(), "cloud".into()));
+        let mut rule = PullRig::owned(Rule::new("rule-901".into(), "cloud".into()));
+        entry["revision"] = serde_json::json!("8");
+        rule["revision"] = serde_json::json!("8");
+        let edge = Dependency::new("cas-a".into(), "cas-b".into(), DependencyType::Blocks);
+        rig.answer([serde_json::json!({
+            "entries": [entry], "rules": [rule], "task_dependencies": [PullRig::owned(edge)],
+            "pulled_at": PULLED_AT,
+        })]);
+        rig.queue.with_connection(|conn| busy_once(conn,
+            "CREATE TEMP TRIGGER busy BEFORE INSERT ON sync_revisions
+             BEGIN SELECT busy_once(NEW.entity_type); END;"));
+        let shared = cas_store::shared_db::shared_connection(&rig.root.join("cas.db")).unwrap();
+        busy_once(&shared.lock().unwrap(),
+            "CREATE TEMP VIEW tasks AS SELECT * FROM main.tasks
+             WHERE id != 'cas-b' OR NOT busy_once('endpoint');");
+        let result = rig.pull();
+        shared.lock().unwrap().execute_batch("DROP VIEW temp.tasks;").unwrap();
+        let revision = |kind, id| rig.queue.revision(kind, id).unwrap();
+        assert_eq!(
+            (
+                revision(EntityType::Entry, "mem-busy"),
+                revision(EntityType::Rule, "rule-901"),
+                rig.tasks.list_dependencies(None).unwrap().len(),
+                result.errors,
+            ),
+            (Some(8), Some(8), 1, Vec::new()),
+            "team={team}"
+        );
+        assert_eq!(rig.position().as_deref(), Some(PULLED_AT));
+
+        // A task saved without its proof, and a rule only a marker lets Cloud replace.
+        let rules = crate::store::open_rule_store_local(&rig.root).unwrap();
+        rules.add(&Rule::new("rule-902".into(), "local".into())).unwrap();
+        rig.queue.record_unauthored_pull("rule", "rule-902", "test").unwrap();
+        let mut unowned = serde_json::to_value(Rule::new("rule-902".into(), "cloud".into())).unwrap();
+        unowned["project_id"] = serde_json::json!(PullRig::PROJECT);
+        let mut task = Task::new("cas-proof".into(), "cloud".into());
+        task.origin_project = Some(PullRig::PROJECT.into());
+        let mut task = PullRig::owned(task);
+        task["proposal_provenance"] = serde_json::json!({
+            "server_attested": {
+                "proposal_id": "proposal-1", "target_task_id": "cas-proof",
+                "creator_user_id": "user-1", "team_id": PullRig::TEAM,
+                "origin_project_canonical_id": "elsewhere",
+                "target_project_canonical_id": PullRig::PROJECT,
+                "received_at": "2026-10-20T14:00:00.000Z", "client_request_id": "request-1"
+            },
+            "client_asserted": {}
+        });
+        rig.answer([serde_json::json!({
+            "tasks": [task], "rules": [unowned], "pulled_at": PULLED_AT,
+        })]);
+        rig.queue.with_connection(|conn| busy_once(conn,
+            "CREATE TEMP VIEW unauthored_pulled_rows AS
+             SELECT * FROM main.unauthored_pulled_rows WHERE NOT busy_once('marker');"));
+        let result = rig.pull();
+        assert_eq!(result.errors, Vec::<String>::new(), "team={team}");
+        let notes = rig.tasks.get("cas-proof").unwrap().notes;
+        assert!(notes.contains("[PROOF]") && notes.contains("SERVER-ATTESTED"), "team={team}: {notes}");
+        // A personal pull keeps the newer of the two rules without asking.
+        assert_eq!(rules.get("rule-902").unwrap().content, "cloud", "team={team}");
     }
 }

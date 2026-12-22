@@ -4,6 +4,23 @@ use crate::SyncQueue;
 use crate::store::TaskStore;
 use crate::syncer::SyncResult;
 
+/// Install `sql` on `conn` with a function `busy_once(name)`, which fails as a
+/// busy database on its first call per name. Temporary triggers and views hold
+/// it to one statement of one connection, which a held lock cannot do.
+pub fn busy_once(conn: &rusqlite::Connection, sql: &str) {
+    use rusqlite::{ffi, functions::FunctionFlags};
+    let met = std::sync::Mutex::new(std::collections::HashSet::new());
+    conn.create_scalar_function("busy_once", 1, FunctionFlags::SQLITE_UTF8, move |call| {
+        if met.lock().unwrap().insert(call.get::<String>(0)?) {
+            let busy = ffi::Error::new(ffi::SQLITE_BUSY);
+            return Err(rusqlite::Error::SqliteFailure(busy, None));
+        }
+        Ok(false)
+    })
+    .unwrap();
+    conn.execute_batch(sql).unwrap();
+}
+
 /// Pulls through the real HTTP route of either scope into a temporary store.
 /// `bodies` answers the pulls in order; the last one repeats.
 pub struct PullRig {

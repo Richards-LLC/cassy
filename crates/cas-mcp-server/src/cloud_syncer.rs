@@ -79,8 +79,12 @@ impl PullHooks for TaskPullHooks {
             store.append_note(&remote.id, &bundle_citation_note(&cited))?;
         }
         if let Some(root) = root {
-            qa_pass::sync::import(root, remote, receipts)
-                .map_err(|error| CasError::Other(format!("QA snapshot import failed: {error}")))?;
+            qa_pass::sync::import(root, remote, receipts).map_err(|error| {
+                match error.downcast::<cas_store::StoreError>() {
+                    Ok(error) => CasError::from(error),
+                    Err(error) => CasError::Other(format!("QA snapshot import failed: {error}")),
+                }
+            })?;
         }
         Ok(())
     }

@@ -102,6 +102,12 @@ impl SyncQueue {
         })
     }
 
+    /// Reach the queue's own connection, to make one of its statements fail.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_connection(&self, step: impl FnOnce(&Connection)) {
+        step(&self.conn.lock().unwrap());
+    }
+
     /// The `.cas` directory this queue was opened in.
     pub fn cas_dir(&self) -> &Path {
         &self.cas_dir

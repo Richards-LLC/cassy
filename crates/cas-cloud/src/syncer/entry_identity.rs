@@ -91,6 +91,13 @@ fn existing_entry(store: &dyn Store, id: &str) -> Result<Option<Entry>, CasError
     }
 }
 
+/// The saved entry, active or archived, as a push sends it.
+pub(super) fn saved_entry_payload(store: &dyn Store, id: &str) -> Result<String, CasError> {
+    let saved = existing_entry(store, id)?
+        .ok_or_else(|| cas_store::StoreError::EntryNotFound(id.to_owned()))?;
+    Ok(serde_json::to_string(&saved)?)
+}
+
 impl CloudSyncer {
     /// Preserve both bodies durably before consuming a contested Cloud key.
     /// Returning a local conflict lets the pull advance its watermark instead

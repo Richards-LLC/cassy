@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use crate::error::CasError;
 use crate::project_ids_match as canonical_project_ids_match;
 pub use crate::sync_queue::wire::deserialize_pulled_entity;
 pub(super) use crate::sync_queue::wire::pull_wire_id;
@@ -222,19 +223,20 @@ pub fn contains_proposal_provenance_marker(text: &str) -> bool {
 /// project's task. Ownership checks read only this record, never notes; the
 /// row is written only when the provenance attests this very task id and
 /// this project as its target.
+/// Only a busy database is an error: the pull then runs again.
 pub fn record_pulled_accepted_proposal(
     cas_root: &std::path::Path,
     raw: &serde_json::Value,
     current_project_id: &str,
-) {
+) -> Result<(), CasError> {
     if !accepted_proposal_targets_project(raw, current_project_id) {
-        return;
+        return Ok(());
     }
     let Some(provenance) = raw.get("proposal_provenance").and_then(|value| {
         serde_json::from_value::<crate::task_proposals::ProposalProvenance>(value.clone())
             .ok()
     }) else {
-        return;
+        return Ok(());
     };
     let server = &provenance.server_attested;
     if let Err(error) = cas_store::record_accepted_proposal_target(
@@ -243,8 +245,13 @@ pub fn record_pulled_accepted_proposal(
         &server.proposal_id,
         &server.target_project_canonical_id,
     ) {
+        let error = CasError::from(error);
+        if error.is_busy() {
+            return Err(error);
+        }
         tracing::warn!(task_id = %server.target_task_id, %error, "could not record accepted proposal");
     }
+    Ok(())
 }
 
 /// Persist proposal provenance visibly in the ordinary local task record.

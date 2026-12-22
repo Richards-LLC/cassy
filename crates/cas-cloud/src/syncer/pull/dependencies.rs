@@ -128,6 +128,15 @@ fn local_dependency_map(
         .collect())
 }
 
+/// Only `TaskNotFound` means that a task is absent.
+fn task_exists(task_store: &dyn TaskStore, id: &str) -> cas_store::Result<bool> {
+    match task_store.get(id) {
+        Ok(_) => Ok(true),
+        Err(cas_store::StoreError::TaskNotFound(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Report an edge that failed. A busy database ends the pull instead, before
 /// its position moves (cas-0b93).
 fn report_dependency(
@@ -173,6 +182,9 @@ fn apply_task_dependencies(
                     "pull_deserialize",
                     &reason,
                 ) {
+                    if parking_error.is_busy() {
+                        return Err(parking_error);
+                    }
                     result.errors.push(format!(
                         "{reason}; could not persist parked row: {parking_error}"
                     ));
@@ -205,9 +217,17 @@ fn apply_task_dependencies(
             continue;
         }
 
-        let from_exists = task_store.get(&dependency.from_id).is_ok();
-        let to_exists = task_store.get(&dependency.to_id).is_ok();
-        if !from_exists || !to_exists {
+        let edge = format!("{}:{}", dependency.from_id, dependency.to_id);
+        let both_exist = task_exists(task_store, &dependency.from_id)
+            .and_then(|from| Ok(from && task_exists(task_store, &dependency.to_id)?));
+        let both_exist = match both_exist {
+            Ok(both_exist) => both_exist,
+            Err(error) => {
+                report_dependency(result, "endpoint", &edge, error)?;
+                continue;
+            }
+        };
+        if !both_exist {
             tracing::warn!(
                 from_id = %dependency.from_id,
                 to_id = %dependency.to_id,
@@ -218,7 +238,6 @@ fn apply_task_dependencies(
         }
 
         if let Err(error) = task_store.add_dependency(&dependency) {
-            let edge = format!("{}:{}", dependency.from_id, dependency.to_id);
             report_dependency(result, "upsert", &edge, error)?;
         } else {
             result.pulled_task_dependencies += 1;
@@ -395,7 +414,7 @@ impl CloudSyncer {
         let quarantined = self.queue.quarantined_ids(EntityType::Task.as_str())?;
         let mut to_cloud = 0;
         let mut skipped_by_tombstone = 0;
-        for (entity_id, dependency) in local_after {
+        'edges: for (entity_id, dependency) in local_after {
             let prior = pending_operations.get(&entity_id);
             let repairable = prior.is_some_and(|row| {
                 row.operation == SyncOperation::Upsert
@@ -501,9 +520,8 @@ impl CloudSyncer {
                         continue;
                     }
                     Err(error) => {
-                        return Err(CasError::Other(format!(
-                            "Cannot read dependency endpoint {id}: {error}"
-                        )));
+                        report_dependency(result, "endpoint", &entity_id, error)?;
+                        continue 'edges;
                     }
                 };
                 if task.scope != crate::types::Scope::Project

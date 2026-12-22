@@ -95,7 +95,9 @@ fn remote_dependency_state(
         // Same origin-first attribution as the ingest guard (GH #701): the
         // healer must not resurrect an edge the guard just refused.
         let project_matches =
-            row_attribution(raw).is_some_and(|(project, _)| project == current_project_id);
+            row_attribution(raw).is_some_and(|(project, _)| {
+                canonical_project_ids_match(project, current_project_id)
+            });
         if !project_matches {
             continue;
         }

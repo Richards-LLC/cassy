@@ -743,7 +743,7 @@ impl CloudSyncer {
         reason: &str,
         current_project_id: &str,
     ) -> Result<(), CasError> {
-        let id = pull_wire_id(raw);
+        let id = &*pull_wire_id(raw);
         let local = task_store.get(id).ok().filter(|local| {
             local
                 .origin_project
@@ -1312,7 +1312,7 @@ impl CloudSyncer {
             .map(|row| (row.entity_id, row.quarantined_at))
             .collect();
         for raw in wire_rows {
-            let id = pull_wire_id(raw);
+            let id = &*pull_wire_id(raw);
             let created = raw
                 .get("created_at")
                 .and_then(serde_json::Value::as_str)

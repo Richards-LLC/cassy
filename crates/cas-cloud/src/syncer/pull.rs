@@ -103,7 +103,7 @@ fn record_parked_pull_row(
     strategy: &str,
     reason: &str,
 ) -> Result<(), CasError> {
-    let entity_id = pull_wire_id(raw);
+    let entity_id = &*pull_wire_id(raw);
     let discarded = serde_json::json!({
         "row": raw,
         "reason": reason,
@@ -140,7 +140,7 @@ fn unsaved_event_error(id: i64, error: &dyn std::fmt::Display) -> String {
     format!(
         "Event error: {id}: {error}\n      Cassy could not confirm that it was saved. \
          `cas cloud pull --full` asks for it again, but imports the events already here a \
-         second time."
+         second time and can replace local edits that Cloud does not have. Copy those edits first."
     )
 }
 
@@ -723,7 +723,7 @@ impl CloudSyncer {
             current_project_id,
         )?;
         for mut raw_task in body.tasks.unwrap_or_default() {
-            if quarantined_task_ids.contains(pull_wire_id(&raw_task)) {
+            if quarantined_task_ids.contains(&*pull_wire_id(&raw_task)) {
                 continue;
             }
             if !entity_matches_project(&raw_task, &current_project_id, "task") {
@@ -1830,7 +1830,7 @@ impl CloudSyncer {
             .tasks
             .unwrap_or_default()
             .into_iter()
-            .filter(|raw| !quarantined_task_ids.contains(pull_wire_id(raw)))
+            .filter(|raw| !quarantined_task_ids.contains(&*pull_wire_id(raw)))
             .collect();
         let (raw_tasks, discarded_task_rows) = select_owner_task_rows(raw_tasks);
         for (task_id, discarded_row) in discarded_task_rows {
@@ -2253,11 +2253,14 @@ impl CloudSyncer {
                         if !replay.contains(id) {
                             continue;
                         }
-                        let rebase = self
-                            .queue
-                            .revision(EntityType::Entry, id)?
-                            .is_some_and(|base| base > revision);
-                        self.apply_team_entry(raw, store, team_id, project_id, rebase, result)?;
+                        let id = id.to_owned();
+                        let applied = self.queue.revision(EntityType::Entry, &id).and_then(|base| {
+                            let rebase = base.is_some_and(|base| base > revision);
+                            self.apply_team_entry(raw, store, team_id, project_id, rebase, result)
+                        });
+                        if let Err(error) = applied {
+                            result.errors.push(unsaved_row_error("Entry", &id, &error));
+                        }
                     }
                 }
                 Err(error) => result

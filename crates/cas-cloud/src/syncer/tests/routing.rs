@@ -448,6 +448,39 @@ async fn a_late_team_failure_keeps_the_errors_already_collected() {
     assert_eq!(result.errors.len(), 2, "the late failure is reported too: {:?}", result.errors);
 }
 
+/// cas-625f: one rejected team entry whose revision could not be read stopped
+/// the recovery of the others, and the error did not say which entry it was.
+#[tokio::test]
+async fn an_unreadable_revision_does_not_stop_the_other_rejected_entries() {
+    use crate::types::Entry;
+    use crate::{EntityType, SyncOperation};
+    let rig = PullRig::new(true, &()).await;
+    let mut rows = Vec::new();
+    for id in ["mem-stuck", "mem-next"] {
+        let local = serde_json::to_string(&Entry::new(id.into(), "local".into())).unwrap();
+        rig.queue.enqueue_for_team(EntityType::Entry, id, SyncOperation::Upsert, Some(&local), PullRig::TEAM).unwrap();
+        let mut row = PullRig::owned(Entry::new(id.into(), "cloud".into()));
+        row["revision"] = serde_json::json!("8");
+        rows.push(row);
+    }
+    rig.queue.record_revision(EntityType::Entry, "mem-stuck", 7).unwrap();
+    rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict'; \
+             UPDATE sync_revisions SET revision = 'unreadable';");
+    rig.answer([
+        serde_json::json!({"entries": [], "pulled_at": PULLED_AT}),
+        serde_json::json!({"entries": rows}),
+    ]);
+    let result = rig.pull();
+    assert!(
+        result.errors.iter().any(|line| line.starts_with("Entry error: mem-stuck:")),
+        "{:?}",
+        result.errors
+    );
+    let entries = crate::store::open_store_local(&rig.root).unwrap();
+    assert!(entries.get("mem-stuck").is_err());
+    assert_eq!(entries.get("mem-next").unwrap().content, "cloud");
+}
+
 /// cas-625f: a position that could not be saved was reported as success.
 #[tokio::test]
 async fn an_unsaved_pull_position_is_reported() {
@@ -544,9 +577,12 @@ async fn personal_only_kinds_name_the_row_that_was_not_saved() {
         "id": 90210, "event_type": "task_created", "entity_type": "task", "entity_id": "cas-x",
         "summary": "s", "metadata": null, "created_at": PULLED_AT, "session_id": null,
     });
+    let mut malformed = event.clone();
+    malformed["id"] = serde_json::json!(90211);
+    malformed["created_at"] = serde_json::json!("not a date");
     rig.answer([serde_json::json!({
         "specs": [PullRig::owned(Spec::new("spec-lost".into(), "s".into()))],
-        "events": [PullRig::owned(event)],
+        "events": [PullRig::owned(event), PullRig::owned(malformed)],
         "prompts": [PullRig::owned(Prompt::new("prompt-lost".into(), "s".into(), "a".into(), "p".into()))],
         "file_changes": [PullRig::owned(FileChange::new("change-lost".into(), "s".into(), "a".into(),
             "r".into(), "f".into(), ChangeType::Modified, "t".into(), "h".into()))],
@@ -555,7 +591,9 @@ async fn personal_only_kinds_name_the_row_that_was_not_saved() {
         "pulled_at": PULLED_AT,
     })]);
     let result = rig.pull();
-    for id in ["spec-lost", "90210", "prompt-lost", "change-lost", "commit-lost"] {
+    for id in ["spec-lost", "90210", "90211", "prompt-lost", "change-lost", "commit-lost"] {
         assert_named(&result, id);
     }
+    let event = result.errors.iter().find(|line| line.contains("90210")).unwrap();
+    assert!(event.contains("second time") && event.contains("local edits"), "{event}");
 }

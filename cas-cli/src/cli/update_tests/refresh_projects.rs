@@ -291,9 +291,11 @@ fn refresh_cloud_phases_leave_unlinked_project_unlinked() {
 }
 
 /// cas-625f: a refresh whose pull lost a row said "up to date" and exited 0.
+/// The position has moved, so its normal output must show the row.
 #[tokio::test]
 async fn a_row_the_pull_did_not_save_fails_the_refresh_cas_625f() {
     use wiremock::{Mock, MockServer, ResponseTemplate};
+    let _output_lock = update_output_lock();
     for team in [None, Some("550e8400-e29b-41d4-a716-446655440000")] {
         let guard = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = guard.home().join("project");
@@ -339,9 +341,10 @@ async fn a_row_the_pull_did_not_save_fails_the_refresh_cas_625f() {
             .unwrap();
 
         let refreshed = tokio::task::spawn_blocking(move || {
-            let cli = update_test_cli(true);
-            let (cloud, _) = sync_project_cloud(&cas_root, false, &cli);
-            let detail = cloud.detail().to_owned();
+            let cli = update_test_cli(false);
+            let ((cloud, _), output, _) =
+                capture_phase_documents(&cli, || sync_project_cloud(&cas_root, false, &cli));
+            assert!(output.contains("Pull incomplete"), "{output}");
             let ok = || ProjectPhase::Ok(String::new());
             let results = RefreshResults {
                 receipts: vec![ProjectRefreshReceipt {
@@ -356,7 +359,10 @@ async fn a_row_the_pull_did_not_save_fails_the_refresh_cas_625f() {
                     details: String::new(),
                     documents: Vec::new(),
                     timings: Default::default(),
-                    phase_details: Vec::new(),
+                    phase_details: (0..4)
+                        .map(|_| (true, String::new()))
+                        .chain([(false, output)])
+                        .collect(),
                 }],
                 user_level: ok(),
                 user_details: String::new(),
@@ -368,11 +374,14 @@ async fn a_row_the_pull_did_not_save_fails_the_refresh_cas_625f() {
             };
             let started = std::time::Instant::now();
             let args = update_test_args();
-            (detail, finish_project_refresh(&args, &cli, results, None, None, None, started))
+            finish_project_refresh(&args, &cli, results, None, None, None, started)
         });
-        let (detail, refreshed) = refreshed.await.unwrap();
-        assert!(detail.contains("mem-lost"), "team={team:?}: {detail}");
-        assert!(refreshed.is_err(), "team={team:?}: a lost row must fail the refresh");
+        let error = refreshed.await.unwrap().err().expect("a lost row must fail the refresh");
+        let failed = error.downcast_ref::<RefreshFailed>().unwrap();
+        let causes: Vec<_> =
+            failed.0.sweep.iter().flat_map(|sweep| &sweep.findings).map(|found| &found.cause).collect();
+        assert_eq!(causes.len(), 1, "team={team:?}: {causes:?}");
+        assert!(causes[0].contains("mem-lost"), "team={team:?}: {causes:?}");
     }
 }
 

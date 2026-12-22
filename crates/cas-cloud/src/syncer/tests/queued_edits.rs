@@ -29,7 +29,9 @@ enum Cloud {
 use Cloud::*;
 
 /// Every type, in every scope: which copy stays, what the next push sends, and
-/// where the other copy is.
+/// where the other copy is. Where Cloud's copy replaces an unsent edit, a
+/// teammate changes it again before any push: nothing here is unsent any more,
+/// so that arrives too.
 #[tokio::test]
 async fn a_pull_never_replaces_an_unsent_edit_with_an_older_copy() {
     // (edit, last Cloud revision seen here, Cloud's revision, Cloud's time, Cloud's copy wins)
@@ -77,7 +79,8 @@ async fn pull_then_push(
     let now = chrono::Utc::now();
     let old = now - chrono::Duration::days(9);
     let rig = PullRig::new(team, &()).await;
-    let pushed = rig.accept_pushes(revision).await;
+    let again = cloud_wins && edit != Sent;
+    let pushed = rig.accept_pushes(revision.map(|revision| revision + i64::from(again))).await;
     let (entries, rules) = (open_store_local(&rig.root).unwrap(), open_rule_store_local(&rig.root).unwrap());
     let skills = open_skill_store_local(&rig.root).unwrap();
 
@@ -97,19 +100,29 @@ async fn pull_then_push(
     entries.add(&entry).unwrap();
 
     let at = if time == Later { now + chrono::Duration::hours(1) } else { old };
-    let wire = |row: serde_json::Value, clock: &str| {
-        let mut row = PullRig::owned(row);
-        if time != Same { row[clock] = serde_json::json!(at); }
-        if let Some(revision) = revision { row["revision"] = serde_json::json!(revision.to_string()); }
-        row
+    let [task_row, rule_row, skill_row, entry_row] = [
+        serde_json::to_value(&task).unwrap(), serde_json::to_value(&rule).unwrap(),
+        serde_json::to_value(&skill).unwrap(), serde_json::to_value(&entry).unwrap(),
+    ];
+    let answer = |change: i64| {
+        let wire = |row: &serde_json::Value, text: &str, clock: &str| {
+            let mut row = PullRig::owned(row);
+            // The teammate's second edit of a rule moves no clock either.
+            let at = if clock == "last_accessed" { at } else { at + chrono::Duration::hours(change) };
+            if time != Same { row[clock] = serde_json::json!(at); }
+            if change > 0 { row[text] = serde_json::json!("NEWEST"); }
+            if let Some(revision) = revision { row["revision"] = serde_json::json!((revision + change).to_string()); }
+            row
+        };
+        serde_json::json!({
+            "tasks": [wire(&task_row, "title", "updated_at")],
+            "rules": [wire(&rule_row, "content", "last_accessed")],
+            "skills": [wire(&skill_row, "description", "updated_at")],
+            "entries": [wire(&entry_row, "content", "updated_at")],
+            "pulled_at": "2026-12-01T12:10:00Z",
+        })
     };
-    rig.answer([serde_json::json!({
-        "tasks": [wire(serde_json::to_value(&task).unwrap(), "updated_at")],
-        "rules": [wire(serde_json::to_value(&rule).unwrap(), "last_accessed")],
-        "skills": [wire(serde_json::to_value(&skill).unwrap(), "updated_at")],
-        "entries": [wire(serde_json::to_value(&entry).unwrap(), "updated_at")],
-        "pulled_at": "2026-12-01T12:10:00Z",
-    })]);
+    rig.answer(if again { vec![answer(0), answer(1)] } else { vec![answer(0)] });
     for (id, kind) in IDS {
         if let Some(base) = base { rig.queue.record_revision(kind, id, base).unwrap(); }
     }
@@ -143,6 +156,7 @@ async fn pull_then_push(
     }
 
     let mut wrong = rig.pull().errors;
+    if again { wrong.extend(rig.pull().errors); }
     let kept = [
         rig.tasks.get("task").unwrap().title, rules.get("rule").unwrap().content,
         skills.get("skill").unwrap().description, entries.get("entry").unwrap().content,
@@ -153,11 +167,13 @@ async fn pull_then_push(
     let pushed = pushed.lock().unwrap();
     for ((id, kind), kept) in IDS.into_iter().zip(kept) {
         let cloud_wins = cloud_wins && (time != Same || kind == EntityType::Rule);
-        let (winner, loser) = if cloud_wins { ("CLOUD", "MINE") } else { ("MINE", "CLOUD") };
+        let (winner, loser) = if again { ("NEWEST", "MINE") } else if cloud_wins { ("CLOUD", "MINE") } else { ("MINE", "CLOUD") };
         if kept != winner { wrong.push(format!("{id} is {kept}")); }
         if edit == Sent { continue }
         let sent: Vec<_> = pushed.iter().filter(|row| row["id"] == id).map(|row| row.to_string()).collect();
-        if sent.len() != 1 || !sent[0].contains(winner) || sent[0].contains(loser) {
+        // After Cloud wins only a task is sent, for the notes it may still hold.
+        let expected = usize::from(!cloud_wins || kind == EntityType::Task);
+        if sent.len() != expected || sent.iter().any(|row| !row.contains(winner) || row.contains(loser)) {
             wrong.push(format!("{id} pushed {sent:?}"));
         }
         // Every replaced edit is kept, and so is a newer Cloud copy that the push replaces.

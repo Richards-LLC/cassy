@@ -746,9 +746,9 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     assert_eq!((kept.retry_count, kept.last_reason), (0, None));
     assert_eq!(kept.payload, Some(serde_json::to_string(&local).unwrap()));
     assert_eq!(queue.revision(EntityType::Entry, KEPT).unwrap(), Some(1));
-    // Cloud's newer copy arrived, and its rejected write is settled too.
+    // Cloud's newer copy arrived, and nothing is left to send for it.
     assert!(entries.get(NEWER).unwrap().content.ends_with("as the team saw it"));
-    assert_eq!((row(NEWER).retry_count, row(NEWER).last_reason), (0, None));
+    assert!(queue.list_all(10).unwrap().iter().all(|row| row.entity_id != NEWER));
     // The omitted row stays explicitly unresolved on its old guarded base.
     let omitted = row(OMITTED);
     assert_eq!(omitted.last_outcome.as_deref(), Some("reconciliation_required"));
@@ -761,7 +761,7 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     );
 
     // The next push delivers the local edit on Cloud's base; no blind retry.
-    assert_eq!(push().pushed_entries, 2);
+    assert_eq!(push().pushed_entries, 1);
     let delivered = cloud.lock().unwrap()[KEPT].clone();
     assert_eq!((delivered.0["content"].clone(), delivered.1), (serde_json::json!(local.content), 2));
     assert_eq!(cloud.lock().unwrap()[OMITTED].1, 1);

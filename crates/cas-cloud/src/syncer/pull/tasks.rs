@@ -1216,6 +1216,10 @@ impl CloudSyncer {
                 && self.queue.task_has_revision_conflict(&remote.id)?;
             let adopts_remote = replay_park
                 && !matches!(remote.status, TaskStatus::Open | TaskStatus::InProgress);
+            // The one exception to the conflict rule: when Cloud refused a park,
+            // Cloud's text wins and the replaced local copy goes to `cas cloud
+            // conflicts`. A park moves the task's clock like a text edit, so the
+            // two cannot be told apart, and a lead's edit must survive the park.
             let mut merged = if replay_park { remote.clone() } else { local.clone() };
             if replay_park && !adopts_remote {
                 merged.status = local.status;

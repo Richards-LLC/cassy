@@ -128,7 +128,7 @@ impl SyncQueue {
 
     /// Rebuild queued upserts and advance their base in one write transaction.
     /// That includes uploads that were given up: a later retry must not send
-    /// text that a pull replaced. Without a `revision` the base stays.
+    /// text that a pull replaced. Without a `revision` only the text changes.
     /// The reader must only read the local store: the SQLite write lock keeps
     /// a concurrent mutation from enqueueing between that read and this update.
     ///
@@ -168,6 +168,10 @@ impl SyncQueue {
         };
         for (id, previous_payload) in pending {
             let payload = read_payload(previous_payload.as_deref())?;
+            if revision.is_none() {
+                tx.execute("UPDATE sync_queue SET payload=?2 WHERE id=?1", params![id, payload])?;
+                continue;
+            }
             tx.execute(
                 "UPDATE sync_queue SET payload=?2,
                     retry_count=CASE WHEN last_reason='revision_conflict' THEN 0 ELSE retry_count END,
@@ -250,47 +254,46 @@ impl SyncQueue {
         Ok(())
     }
 
-    /// Make every queued upload of this row carry `payload`, the text a pull
-    /// saved over it. The rows stay queued: another scope may still need it.
-    pub fn replace_queued_upserts(
+    /// Drop the queued uploads of a row that a pull just replaced, if they were
+    /// queued before it was `read`. They hold text that lost, and nothing of
+    /// this machine is unsent any more. An edit made meanwhile stays queued.
+    pub fn drop_replaced_upserts(
         &self,
         entity_type: EntityType,
         entity_id: &str,
-        payload: &str,
+        read: chrono::DateTime<Utc>,
     ) -> Result<(), CasError> {
-        Self::replace_queued_upserts_on(&self.conn.lock().unwrap(), entity_type, entity_id, payload)
+        Self::drop_replaced_upserts_on(&self.conn.lock().unwrap(), entity_type, entity_id, read)
     }
 
-    fn replace_queued_upserts_on(
+    fn drop_replaced_upserts_on(
         conn: &Connection,
         entity_type: EntityType,
         entity_id: &str,
-        payload: &str,
+        read: chrono::DateTime<Utc>,
     ) -> Result<(), CasError> {
         conn.execute(
-            "UPDATE sync_queue SET payload=?3
-             WHERE entity_type=?1 AND entity_id=?2 AND operation='upsert'",
-            params![entity_type.as_str(), entity_id, payload],
+            "DELETE FROM sync_queue WHERE entity_type=?1 AND entity_id=?2
+               AND operation='upsert' AND created_at<=?3",
+            params![entity_type.as_str(), entity_id, read.to_rfc3339()],
         )?;
         Ok(())
     }
 
     /// What saving a pulled entry, rule or skill also settles, in the same
     /// transaction (cas-0b93): its Cloud `revision`, and the marker of a row not
-    /// authored here, which `ours` clears or sets; `None` leaves it. `queued`
-    /// replaces the text of the row's queued uploads. Settled
+    /// authored here, which `ours` clears or sets; `None` leaves it. The
+    /// uploads it replaced go too; see [`Self::drop_replaced_upserts`]. Settled
     /// after the save, a failure lost it: a repeated pull skips a saved row.
     pub fn pulled_row_step(
         entity_type: EntityType,
         revision: Option<i64>,
         ours: Option<bool>,
-        queued: Option<String>,
+        read: chrono::DateTime<Utc>,
     ) -> CommitStep {
         std::sync::Arc::new(move |tx, id| {
             let settle = || {
-                if let Some(queued) = &queued {
-                    Self::replace_queued_upserts_on(tx, entity_type, id, queued)?;
-                }
+                Self::drop_replaced_upserts_on(tx, entity_type, id, read)?;
                 if let Some(revision) = revision {
                     Self::record_revision_on(tx, entity_type, id, revision)?;
                 }

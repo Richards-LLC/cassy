@@ -229,7 +229,9 @@ impl SyncQueue {
 
     /// When the newest local change of this row that has not left the queue was
     /// made; `None` when nothing waits. Counts uploads that failed, back off or
-    /// were given up: those edits exist nowhere else.
+    /// were given up: those edits exist nowhere else. A pull that replaces an
+    /// entry, rule or skill drops its uploads. A task's stays, for the notes
+    /// it may still hold; the task then has Cloud's time, not an edit's.
     pub fn waiting_since(
         &self,
         entity_type: EntityType,

@@ -410,6 +410,12 @@ async fn replayed_park_preserves_cloud_body_edits_and_existing_execution_state()
         let note = "[2026-11-22 16:30] builder note to preserve";
         fixture.append_local_note(note);
         fixture.sync();
+        // The replaced local copy is kept for the operator (cas-54da7697).
+        assert!(fixture.queue.list_conflicts(20).unwrap().iter().any(|row| {
+            row.strategy == "revision_settlement"
+                && row.discarded_row_json.contains("Park across machines")
+                && row.discarded_row_json.contains(note)
+        }));
         let remote = fixture.remote.lock().unwrap();
         let received = fixture.tasks.get("cas-revision-park").unwrap();
         for task in [&received, &remote.0] {

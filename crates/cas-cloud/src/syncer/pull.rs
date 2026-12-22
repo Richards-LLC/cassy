@@ -154,6 +154,8 @@ fn row_kind(entity: EntityType) -> &'static str {
 /// whose rows are Markdown files cannot, so that follows the save.
 struct Saving<'a, S: ?Sized + 'a> {
     store: &'a S,
+    /// Uploads queued after this are newer than what the pull compared.
+    read: DateTime<Utc>,
     /// The handles that settle an updated row and a created one.
     settling: Option<(Box<S>, Box<S>)>,
 }
@@ -368,8 +370,7 @@ impl CloudSyncer {
     }
 
     /// The handles to save a pulled row with; see [`Saving`]. `with` is the
-    /// store's own `with_commit_step`. `queued` replaces the text of the row's
-    /// waiting uploads, so an edit that lost to this row is never pushed.
+    /// store's own `with_commit_step`; `read` is before the local row was read.
     fn saving<'a, S: ?Sized + 'a>(
         &self,
         store: &'a S,
@@ -377,15 +378,15 @@ impl CloudSyncer {
         revision: Option<i64>,
         row_origin: Option<&str>,
         ours: bool,
-        queued: Option<&str>,
+        read: DateTime<Utc>,
         with: impl Fn(&std::path::Path, cas_store::CommitStep) -> Option<Box<S>>,
     ) -> Saving<'a, S> {
         let step = |ours| {
-            with(&self.queue.db_path(), SyncQueue::pulled_row_step(entity_type, revision, ours, queued.map(str::to_owned)))
+            with(&self.queue.db_path(), SyncQueue::pulled_row_step(entity_type, revision, ours, read))
         };
         let update = ours.then_some(true);
         let create = if row_origin.is_none() { Some(false) } else { update };
-        Saving { store, settling: step(update).zip(step(create)) }
+        Saving { store, read, settling: step(update).zip(step(create)) }
     }
 
     /// Create a pulled entry, rule or skill. A row with no `origin_project` is
@@ -445,13 +446,11 @@ impl CloudSyncer {
         entity_id: &str,
         revision: Option<i64>,
         ours: bool,
-        queued: Option<&str>,
+        read: DateTime<Utc>,
         result: &mut SyncResult,
     ) {
         let settle = || {
-            if let Some(queued) = queued {
-                self.queue.replace_queued_upserts(entity_type, entity_id, queued)?;
-            }
+            self.queue.drop_replaced_upserts(entity_type, entity_id, read)?;
             if ours {
                 self.queue.forget_unauthored_pull(entity_type.as_str(), entity_id)?;
             }
@@ -1055,13 +1054,9 @@ impl CloudSyncer {
             Err(e) => return result.errors.push(e),
         };
         let id = rule.id.clone();
-        let queued = match serde_json::to_string(&rule) {
-            Ok(queued) => queued,
-            Err(e) => return result.errors.push(unsaved_row_error("Rule", &id, &e)),
-        };
         let ours = is_ours(row_origin, current_project_id);
         let saving = self.saving(
-            store, EntityType::Rule, revision, row_origin, ours, Some(&queued),
+            store, EntityType::Rule, revision, row_origin, ours, Utc::now(),
             |db, step| store.with_commit_step(db, step),
         );
         let applied = self.upsert_rule_with_strategy(&saving, rule, row_origin, strategy);
@@ -1069,7 +1064,7 @@ impl CloudSyncer {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_rules += 1;
                 if saving.settling.is_none() {
-                    self.settle_saved_row(EntityType::Rule, &id, revision, ours, Some(&queued), result);
+                    self.settle_saved_row(EntityType::Rule, &id, revision, ours, saving.read, result);
                 }
             }
             Ok(UpsertResult::Skipped(_)) => result.record_local_conflict(),
@@ -1100,13 +1095,9 @@ impl CloudSyncer {
             Err(e) => return result.errors.push(e),
         };
         let id = skill.id.clone();
-        let queued = match serde_json::to_string(&skill) {
-            Ok(queued) => queued,
-            Err(e) => return result.errors.push(unsaved_row_error("Skill", &id, &e)),
-        };
         let ours = is_ours(row_origin, current_project_id);
         let saving = self.saving(
-            store, EntityType::Skill, revision, row_origin, ours, Some(&queued),
+            store, EntityType::Skill, revision, row_origin, ours, Utc::now(),
             |db, step| store.with_commit_step(db, step),
         );
         let applied = self.upsert_skill_with_strategy(
@@ -1116,7 +1107,7 @@ impl CloudSyncer {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_skills += 1;
                 if saving.settling.is_none() {
-                    self.settle_saved_row(EntityType::Skill, &id, revision, ours, Some(&queued), result);
+                    self.settle_saved_row(EntityType::Skill, &id, revision, ours, saving.read, result);
                 }
             }
             Ok(UpsertResult::Skipped(_)) => result.record_local_conflict(),
@@ -1880,6 +1871,7 @@ impl CloudSyncer {
         let remote_updated_at = remote_updated_at
             .unwrap_or_else(|| remote_entry.last_accessed.unwrap_or(remote_entry.created));
         let wire_id = remote_entry.id.clone();
+        let read = Utc::now();
         let remote_entry = match self.prepare_pulled_entry(
             store,
             remote_entry,
@@ -1896,10 +1888,12 @@ impl CloudSyncer {
         };
         let remote_entry_id = remote_entry.id.clone();
         let ours = is_ours(row_origin.as_deref(), current_project_id);
-        // Its revision is settled below, for a skipped row too.
+        // Its revision is settled below, for a skipped row too. Cloud does not
+        // have a memory under its recovery ID yet, so that upload stays.
+        let read = if remote_entry_id == wire_id { read } else { DateTime::UNIX_EPOCH };
         let saving = self.saving(
-            store, EntityType::Entry, None, row_origin.as_deref(), ours,
-            None, |db, step| store.with_commit_step(db, step),
+            store, EntityType::Entry, None, row_origin.as_deref(), ours, read,
+            |db, step| store.with_commit_step(db, step),
         );
         let entry_outcome = self.upsert_entry_lww(
             &saving,
@@ -1921,7 +1915,7 @@ impl CloudSyncer {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_entries += 1;
                 if saving.settling.is_none() {
-                    self.settle_saved_row(EntityType::Entry, &remote_entry_id, None, ours, None, result);
+                    self.settle_saved_row(EntityType::Entry, &remote_entry_id, None, ours, saving.read, result);
                 }
             }
             Ok(UpsertResult::Skipped(_)) => {

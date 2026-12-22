@@ -238,7 +238,6 @@ impl StallEvidenceRequest {
                     && agent.visible_to_factory_session(Some(&self.session))
                     && agent.machine_id.as_deref() == Some(machine.as_str())
             })
-            .flat_map(|agent| [agent.id.as_str(), agent.name.as_str()])
             .collect();
         let now = Utc::now();
         // Match the start/claim gate's binding rules, including cancellation
@@ -252,11 +251,9 @@ impl StallEvidenceRequest {
             .into_iter()
             .map(|parked| {
                 let outside_factory = peer_tasks.contains(parked.task.id.as_str())
-                    || !parked
-                        .task
-                        .assignee
-                        .as_deref()
-                        .is_some_and(|id| local_workers.contains(id));
+                    || !local_workers.iter().any(|agent| {
+                        cas_types::task_assignee_matches(parked.task.assignee.as_deref(), &agent.id, &agent.name)
+                    });
                 let facts = self.facts_for(parked, stores, outside_factory);
                 (facts.task.id.clone(), facts)
             })

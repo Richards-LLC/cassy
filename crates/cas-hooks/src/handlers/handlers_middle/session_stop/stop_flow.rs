@@ -827,7 +827,7 @@ fn supervisor_turn_leaves_messaged_workers_uncovered(
             let held: Vec<&str> = tasks
                 .iter()
                 .filter(|task| {
-                    task.assignee.as_deref() == Some(worker.as_str())
+                    cas_types::task_assignee_matches(task.assignee.as_deref(), "", &worker)
                         && matches!(
                             task.status,
                             crate::types::TaskStatus::InProgress

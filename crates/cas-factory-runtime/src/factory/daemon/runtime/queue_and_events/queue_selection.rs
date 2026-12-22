@@ -26,8 +26,9 @@ fn stall_nudge_task_stale(
     let task = tasks.get(task_id);
     let stale_task = match task {
         Ok(task) => task.status != cas_types::TaskStatus::InProgress
-            || !(task.assignee.as_deref() == Some(row.target.as_str())
-                || worker.is_some_and(|agent| task.assignee.as_deref() == Some(agent.id.as_str()))),
+            || !cas_types::task_assignee_matches(
+                task.assignee.as_deref(), worker.map_or("", |agent| &agent.id), &row.target,
+            ),
         Err(cas_store::StoreError::TaskNotFound(_)) => true,
         Err(error) => return Err(error.into()),
     };

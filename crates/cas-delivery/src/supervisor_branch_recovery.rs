@@ -248,7 +248,7 @@ pub fn recover(core: &dyn Any, task_id: &str, payload: &str) -> Result<Receipt> 
     let remote_tip = git.remote_tip(&url, &reference)?;
     // An interrupted response can be safely retried after its durable task
     // update. This cannot adopt a new tip or relax the original source proof.
-    if task.assignee.as_deref() == Some(actor.name.as_str())
+    if cas_types::task_assignee_matches(task.assignee.as_deref(), &actor.id, &actor.name)
         && task.deliverables.parked_branch.as_deref() == Some(branch.as_str())
         && task.deliverables.factory_branch_anchor.as_deref() == Some(request.head.as_str())
         && task.deliverables.handoff_branches.contains(&request.branch)

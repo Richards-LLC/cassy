@@ -164,7 +164,7 @@ pub(crate) fn prune_inactive_workers_and_tasks(snapshot: &mut cas_store::Supervi
     snapshot.tasks.retain(|task| match task["status"].as_str() {
         Some("awaiting_merge") => true,
         Some("in_progress" | "blocked") => {
-            !task["assignee"].as_str().is_some_and(|owner| dead_owners.contains(owner))
+            !dead_owners.iter().any(|owner| cas_types::task_assignee_matches(task["assignee"].as_str(), owner, ""))
         }
         _ => false,
     });

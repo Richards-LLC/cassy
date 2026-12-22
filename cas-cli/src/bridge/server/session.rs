@@ -302,18 +302,19 @@ fn session_agents<T>(
             // Task ownership survives a harness recycle. Keep retired IDs
             // only for this logical worker in the selected session; a same-
             // name registration in another session is not an alias.
-            let aliases: std::collections::HashSet<_> = registrations
+            let aliases: Vec<_> = registrations
                 .iter()
                 .filter(|registration| {
                     registration.name == agent.name && registration.role == agent.role
                 })
                 .map(|registration| registration.id.as_str())
-                .chain(std::iter::once(agent.name.as_str()))
                 .collect();
             let task = held
                 .iter()
                 .filter(|task| {
-                    task.assignee.as_deref().is_some_and(|owner| aliases.contains(owner))
+                    let assignee = task.assignee.as_deref();
+                    cas_types::task_assignee_matches(assignee, "", &agent.name)
+                        || aliases.iter().any(|id| cas_types::task_assignee_matches(assignee, id, ""))
                 })
                 .map(|task| {
                     // A batch note or merge receipt changes updated_at without

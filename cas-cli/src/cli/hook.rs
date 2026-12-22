@@ -266,8 +266,10 @@ fn execute_worker_checkpoint_push() -> anyhow::Result<()> {
 
 /// Whether `task` is assigned to `worker`, by name or by its agent id.
 fn assigned_to(root: &Path, task: &cas_types::Task, worker: &str) -> bool {
-    task.assignee.as_deref().is_some_and(|owner| owner == worker
-        || store::open_agent_store(root).ok().and_then(|agents| agents.get(owner).ok()).is_some_and(|agent| agent.name == worker))
+    let assignee = task.assignee.as_deref();
+    cas_types::task_assignee_matches(assignee, "", worker)
+        || assignee.is_some_and(|owner| store::open_agent_store(root).ok()
+            .and_then(|agents| agents.get(owner).ok()).is_some_and(|agent| agent.name == worker))
 }
 
 /// cas-c08d: the H-39/H-40 hooks have already matched the branch to the one

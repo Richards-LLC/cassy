@@ -754,7 +754,7 @@ impl DirectorData {
                         tasks.iter().find(|task| {
                             task.status == TaskStatus::AwaitingMerge
                                 && task.deliverables.integration_batch.is_none()
-                                && task.assignee.as_deref() == Some(a.name.as_str())
+                                && cas_types::task_assignee_matches(task.assignee.as_deref(), &a.id, &a.name)
                         })
                     })
                     .map(|task| ActiveLeaseSummary {

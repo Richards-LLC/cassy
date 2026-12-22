@@ -2837,7 +2837,7 @@ done
             && output.contains(outcome)) {
             failures.push(format!("missing terminal teardown evidence: {output:?}"));
         }
-        if owned && (recovered.status != cas_types::TaskStatus::Blocked || recovered.assignee.as_deref() != Some(worker)) {
+        if owned && (recovered.status != cas_types::TaskStatus::Blocked || !cas_types::task_assignee_matches(recovered.assignee.as_deref(), "", worker)) {
             failures.push(format!("interrupted task not held: {:?} {:?}", recovered.status, recovered.assignee));
         }
         if owned {

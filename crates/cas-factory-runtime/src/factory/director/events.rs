@@ -2038,8 +2038,7 @@ impl DirectorEventDetector {
             // `transcript_confirms_stall`.
             let assigned_open_task = data.ready_tasks.iter().find(|task| {
                 task.status == TaskStatus::Open
-                    && (task.assignee.as_deref() == Some(resolved_name.as_str())
-                        || task.assignee.as_deref() == Some(agent.id.as_str()))
+                    && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &resolved_name)
             });
             // An active InProgress task is the stronger signal: let the
             // existing stall block below evaluate it instead of allowing a

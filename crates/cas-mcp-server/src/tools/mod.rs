@@ -607,9 +607,7 @@ pub(crate) fn parked_delivery_at_tip(
         .ok()?
         .into_iter()
         .find(|task| {
-            task.assignee
-                .as_deref()
-                .is_some_and(|assignee| assignee.eq_ignore_ascii_case(worker))
+            cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker)
                 && task
                     .deliverables
                     .factory_branch_anchor

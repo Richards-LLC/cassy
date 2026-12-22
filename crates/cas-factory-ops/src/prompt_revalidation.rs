@@ -224,7 +224,7 @@ pub fn assignment_targets_started_task(
     )
     .then(|| assignment_solicited_task_id(prompt))
     .flatten()
-    .filter(|_| assignee.is_some_and(|owner| owner.eq_ignore_ascii_case(recipient)))
+    .filter(|_| cas_types::task_assignee_matches(assignee, "", recipient))
 }
 
 /// Return the task state that makes an assignment/start prompt stale at the
@@ -935,10 +935,7 @@ pub fn select_unambiguous_merge_task<'a>(
 ) -> Option<&'a Task> {
     let mut matches = parked_tasks.iter().filter(|task| {
         task.status == TaskStatus::AwaitingMerge
-            && task
-                .assignee
-                .as_deref()
-                .is_some_and(|name| name.eq_ignore_ascii_case(worker))
+            && cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker)
             && explicit_task_id.is_none_or(|id| task.id == id)
     });
     let only = matches.next()?;
@@ -963,10 +960,7 @@ pub fn select_merge_request_task<'a>(
     // selector ambiguous.
     if tasks.iter().any(|task| {
         task.status == TaskStatus::AwaitingMerge
-            && task
-                .assignee
-                .as_deref()
-                .is_some_and(|name| name.eq_ignore_ascii_case(worker))
+            && cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker)
             && explicit_task_id.is_none_or(|id| task.id == id)
     }) {
         return None;
@@ -979,10 +973,7 @@ pub fn select_merge_request_task<'a>(
         task.status != TaskStatus::AwaitingMerge
             && !task.is_terminal()
             && !task.deliverables.historical_factory_branch_anchors.is_empty()
-            && task
-                .assignee
-                .as_deref()
-                .is_some_and(|name| name.eq_ignore_ascii_case(worker))
+            && cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker)
             && explicit_task_id.is_none_or(|id| task.id == id)
     });
     let only = matches.next()?;

@@ -46,10 +46,9 @@ impl FactoryApp {
 
     /// Check if a task matches the current filter
     fn task_matches_filter(&self, task: &crate::factory::director::TaskSummary) -> bool {
-        match &self.agent_filter {
-            None => true,
-            Some(filter_name) => task.assignee.as_deref() == Some(filter_name),
-        }
+        crate::factory::director::tasks::task_matches_agent_filter(
+            task, &self.director_data, self.agent_filter.as_deref(),
+        )
     }
 
     /// Get filtered ready tasks
@@ -150,7 +149,7 @@ impl FactoryApp {
                 group
                     .subtasks
                     .iter()
-                    .filter(|t| task_matches_agent_filter(t, Some(agent_id)))
+                    .filter(|t| task_matches_agent_filter(t, &self.director_data, Some(agent_id)))
                     .collect()
             } else {
                 group.subtasks.iter().collect()

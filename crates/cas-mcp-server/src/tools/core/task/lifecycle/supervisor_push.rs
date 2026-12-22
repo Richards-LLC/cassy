@@ -497,7 +497,7 @@ fn owner_route(cas_root: &Path, task: &cas_types::Task) -> Result<OwnerRoute, St
         .list(None)
         .map_err(|error| format!("agent list failed while resolving the task owner: {error}"))?
         .into_iter()
-        .filter(|agent| agent.role == AgentRole::Worker && (agent.name == assignee || agent.id == assignee))
+        .filter(|agent| agent.role == AgentRole::Worker && cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name))
         .collect::<Vec<_>>();
     // A late heartbeat or a same-name successor is not a dead owner: a running
     // harness keeps its unsaved work, so it is woken, never relaunched.

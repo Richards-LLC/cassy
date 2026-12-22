@@ -374,7 +374,7 @@ pub(crate) fn execute_kill(cas_root: Option<&Path>, worker: &str, force: bool) -
         // can never claim them. Match the MCP `cas_task_reset` semantics:
         // release lease + status=Open + clear assignee, covers both
         // InProgress and Blocked task states (adversarial P2).
-        match reset_worker_tasks(cas_root, &w.name) {
+        match reset_worker_tasks(cas_root, &w.agent_id, &w.name) {
             Ok(n) if n > 0 => summary.push(format!(
                 "reset {n} task(s) held by {}: released lease + status→Open + cleared assignee",
                 w.name
@@ -480,7 +480,7 @@ fn send_sigkill(pgid: u32) -> Result<()> {
 /// running `cas factory kill` doesn't have to chase up with a second
 /// `action=reset` per task to make them claimable again. Covers both
 /// `InProgress` and `Blocked` assignment states (cas-4513 adversarial P2).
-fn reset_worker_tasks(cas_root: &Path, worker_name: &str) -> Result<usize> {
+fn reset_worker_tasks(cas_root: &Path, worker_id: &str, worker_name: &str) -> Result<usize> {
     use cas_store::{AgentStore, SqliteAgentStore, SqliteTaskStore, TaskStore};
     use cas_types::TaskStatus;
     let task_store = SqliteTaskStore::open(cas_root).with_context(|| "open task store")?;
@@ -491,7 +491,7 @@ fn reset_worker_tasks(cas_root: &Path, worker_name: &str) -> Result<usize> {
         .into_iter()
         .filter(|t| {
             matches!(t.status, TaskStatus::InProgress | TaskStatus::Blocked)
-                && t.assignee.as_deref() == Some(worker_name)
+                && cas_types::task_assignee_matches(t.assignee.as_deref(), worker_id, worker_name)
         })
         .collect();
     let mut reset_count = 0usize;
@@ -764,6 +764,7 @@ mod tests {
         let helper = std::process::id();
         let started = crate::mcp::daemon::read_pid_starttime(harness.id()).unwrap();
         let mut w = ResolvedWorker {
+            agent_id: "agent".into(),
             name: "w".into(),
             pid: Some(helper),
             registered_at: chrono::Utc::now(),

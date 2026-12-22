@@ -63,13 +63,14 @@ impl ScopedTaskView {
 
     pub fn visible_row_count(
         &self,
+        data: &DirectorData,
         agent_filter: Option<&str>,
         collapsed_epics: &HashSet<String>,
     ) -> usize {
         let mut count = 0;
 
         for group in &self.epic_groups {
-            let visible_subtasks = visible_subtask_count(group, agent_filter);
+            let visible_subtasks = visible_subtask_count(group, data, agent_filter);
             if agent_filter.is_some() && visible_subtasks == 0 {
                 continue;
             }
@@ -80,7 +81,7 @@ impl ScopedTaskView {
             }
         }
 
-        let standalone_count = filtered_standalone_count(&self.standalone, agent_filter);
+        let standalone_count = filtered_standalone_count(&self.standalone, data, agent_filter);
         if count > 0 && standalone_count > 0 {
             count += 1;
         }
@@ -90,8 +91,7 @@ impl ScopedTaskView {
 
 pub fn task_assigned_to_session_agent(task: &TaskSummary, data: &DirectorData) -> bool {
     task.assignee.as_ref().is_some_and(|assignee| {
-        data.agent_id_to_name.contains_key(assignee)
-            || data.agent_id_to_name.values().any(|name| name == assignee)
+        data.agent_id_to_name.iter().any(|(id, name)| cas_types::task_assignee_matches(Some(assignee), id, name))
     })
 }
 
@@ -116,25 +116,26 @@ pub fn epic_is_renderable_source_blind(data: &DirectorData, epic_id: &str) -> bo
         .all(|task| task.assignee.is_none() || task_assigned_to_session_agent(task, data))
 }
 
-pub fn task_matches_agent_filter(task: &TaskSummary, agent_filter: Option<&str>) -> bool {
-    match agent_filter {
-        None => true,
-        Some(filter) => task.assignee.as_deref() == Some(filter),
-    }
+pub fn task_matches_agent_filter(
+    task: &TaskSummary,
+    data: &DirectorData,
+    agent_filter: Option<&str>,
+) -> bool {
+    agent_filter.is_none_or(|filter| super::task_assigned_to_worker(data, task, filter))
 }
 
-fn visible_subtask_count(group: &EpicGroup, agent_filter: Option<&str>) -> usize {
+fn visible_subtask_count(group: &EpicGroup, data: &DirectorData, agent_filter: Option<&str>) -> usize {
     group
         .subtasks
         .iter()
-        .filter(|task| task_matches_agent_filter(task, agent_filter))
+        .filter(|task| task_matches_agent_filter(task, data, agent_filter))
         .count()
 }
 
-fn filtered_standalone_count(standalone: &[TaskSummary], agent_filter: Option<&str>) -> usize {
+fn filtered_standalone_count(standalone: &[TaskSummary], data: &DirectorData, agent_filter: Option<&str>) -> usize {
     standalone
         .iter()
-        .filter(|task| task_matches_agent_filter(task, agent_filter))
+        .filter(|task| task_matches_agent_filter(task, data, agent_filter))
         .count()
 }
 
@@ -176,7 +177,7 @@ pub fn render_with_focus(
 ) {
     let palette = &theme.palette;
     let styles = &theme.styles;
-    let task_count = scoped.visible_row_count(agent_filter, collapsed_epics);
+    let task_count = scoped.visible_row_count(data, agent_filter, collapsed_epics);
     let border_style = if focused {
         styles.border_focused
     } else {
@@ -204,7 +205,7 @@ pub fn render_with_focus(
     let filtered_standalone: Vec<_> = scoped
         .standalone
         .iter()
-        .filter(|t| task_matches_agent_filter(t, agent_filter))
+        .filter(|t| task_matches_agent_filter(t, data, agent_filter))
         .collect();
 
     // Build list items with epic grouping
@@ -215,7 +216,7 @@ pub fn render_with_focus(
         let filtered_subtasks: Vec<_> = group
             .subtasks
             .iter()
-            .filter(|t| task_matches_agent_filter(t, agent_filter))
+            .filter(|t| task_matches_agent_filter(t, data, agent_filter))
             .collect();
 
         // Skip epic if no visible subtasks after filtering
@@ -644,13 +645,13 @@ pub mod tests {
         let data = data_for_scoping();
         let scoped = ScopedTaskView::new(&data, Some("cas-focused"));
 
-        assert_eq!(scoped.visible_row_count(None, &HashSet::new()), 6);
+        assert_eq!(scoped.visible_row_count(&data, None, &HashSet::new()), 6);
         assert_eq!(
-            scoped.visible_row_count(None, &HashSet::from(["cas-focused".to_string()])),
+            scoped.visible_row_count(&data, None, &HashSet::from(["cas-focused".to_string()])),
             4
         );
         assert_eq!(
-            scoped.visible_row_count(Some("worker-one"), &HashSet::new()),
+            scoped.visible_row_count(&data, Some("worker-one"), &HashSet::new()),
             4
         );
     }

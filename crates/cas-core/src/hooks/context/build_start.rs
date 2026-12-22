@@ -861,7 +861,11 @@ pub fn build_context_with_recall(
         let mut task_titles = Vec::new();
         if let Some(ts) = stores.task_store {
             if let Ok(in_progress) = ts.list(Some(TaskStatus::InProgress)) {
-                task_titles = super::select_task_titles(&in_progress, stores.agent_id.as_deref());
+                task_titles = super::select_task_titles(
+                    &in_progress,
+                    stores.agent_id.as_deref(),
+                    handoff_agent.as_ref().map(|agent| agent.name.as_str()),
+                );
             }
         }
         let has_live_task = !task_titles.is_empty();

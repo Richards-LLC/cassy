@@ -121,7 +121,7 @@ impl CasCore {
                     tasks
                         .get(task_ref)
                         .ok()
-                        .filter(|task| task.assignee.as_deref() == Some(worker))
+                        .filter(|task| cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker))
                         .map(|_| task_ref.to_string())
                 })
             })

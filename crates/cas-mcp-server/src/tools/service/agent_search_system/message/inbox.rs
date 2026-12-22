@@ -357,10 +357,7 @@ impl CasService {
                     .ok()
                     .map(|task| {
                         task.status != cas_types::TaskStatus::Open
-                            && task
-                                .assignee
-                                .as_deref()
-                                .is_some_and(|assignee| assignee.eq_ignore_ascii_case(&recipient))
+                            && cas_types::task_assignee_matches(task.assignee.as_deref(), "", &recipient)
                     })
                     .unwrap_or(false),
                 _ => false,

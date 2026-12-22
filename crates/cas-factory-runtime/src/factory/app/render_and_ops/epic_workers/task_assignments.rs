@@ -69,7 +69,7 @@ pub fn assign_task_to_new_worker_with_review(
     }
 
     let review = services().require_review(cas_dir, &task.id)?;
-    if task.assignee.as_deref() == Some(worker_name) {
+    if cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker_name) {
         return Ok(review);
     }
 
@@ -180,6 +180,7 @@ fn reset_stale_preassign_holder(
     let mut reset = store
         .get(&task.id)
         .map_err(|e| format!("could not reload task after lease release: {e}"))?;
+    // not ownership: the same stored assignee, re-read
     if reset.assignee.as_deref() != Some(holder) {
         return Err(format!(
             "task assignee changed from stale holder '{holder}' while preparing reset"
@@ -322,7 +323,7 @@ pub fn recycle_resume_brief(
     let all_tasks = task_store.list(None).ok()?;
     let mut held: Vec<cas_types::Task> = all_tasks
         .iter()
-        .filter(|task| task.assignee.as_deref() == Some(worker_name) && !task.is_terminal())
+        .filter(|task| cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker_name) && !task.is_terminal())
         .cloned()
         .collect();
     if held.is_empty() {
@@ -783,7 +784,7 @@ pub fn release_preassign_if_bound(
         Ok(t) => t,
         Err(_) => return,
     };
-    if task.assignee.as_deref() != Some(worker_name) {
+    if !cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker_name) {
         return;
     }
     if matches!(

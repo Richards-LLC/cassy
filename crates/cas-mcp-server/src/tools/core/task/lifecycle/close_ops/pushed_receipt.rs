@@ -111,6 +111,7 @@ pub(super) fn worker_worktree_heads(repo_path: &std::path::Path, assignee: &str)
             && let Some(worktree) = path.take()
             && std::path::Path::new(&worktree)
                 .file_name()
+                // not ownership: a worktree directory name
                 .is_some_and(|name| name == assignee)
         {
             heads.push((worktree, head.trim().to_string()));

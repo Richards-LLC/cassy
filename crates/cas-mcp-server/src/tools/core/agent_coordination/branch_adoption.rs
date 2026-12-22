@@ -247,7 +247,7 @@ fn adopt_into(
         task.deliverables
             .factory_branch_start
             .as_ref()
-            .filter(|start| task.assignee.is_some() && start.assignee != receiver)
+            .filter(|start| task.assignee.is_some() && !cas_types::task_assignee_matches(Some(&start.assignee), "", receiver))
             .map(|start| start.branch.clone()),
     );
     if let Some(prior) = task.assignee.as_deref() {

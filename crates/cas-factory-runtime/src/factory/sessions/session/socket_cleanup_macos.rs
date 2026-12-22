@@ -246,7 +246,7 @@ pub mod tests {
     }
 
     // XNU returns just the opening generation for a globally empty table.
-    pub(in crate::factory::session) fn with_empty_inventory<T>(
+    pub fn with_empty_inventory<T>(
         stream: u64,
         dgram: u64,
         run: impl FnOnce() -> T,

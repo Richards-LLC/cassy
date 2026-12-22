@@ -57,6 +57,9 @@ pub mod server_registry;
 #[path = "app_tests/session.rs"]
 pub mod session;
 #[cfg(test)]
+#[path = "app_tests/sessions.rs"]
+pub mod sessions;
+#[cfg(test)]
 #[path = "app_tests/status_bar.rs"]
 pub mod status_bar;
 // @generated factory app tests: end

@@ -94,6 +94,10 @@ pub mod renderer;
 /// cas-7c93 (GH #87): sanctioned lifecycle for servers that outlive a task.
 pub mod server_registry;
 pub mod session;
+mod sessions;
+pub use sessions::epic_focus::{
+    preferred_epic_id_from_session_metadata, preferred_epic_id_from_session_metadata_named,
+};
 pub mod status_bar;
 pub use app::{
     persist_session_metadata_delivery_mode_at, persist_session_metadata_pinned_epic_id_at,
@@ -101,25 +105,6 @@ pub use app::{
     seed_worker_target_from_baseline, seed_review_target_from_worker, supervisor_progress_from_session_metadata_named,
     worker_holds_from_session_metadata_named,
 };
-
-/// The pinned/default epic is shared session state, not only a TUI concern.
-/// Keep the private focus-source detail inside `app`; hook consumers only need
-/// the resolved identifier for bounded domain conditioning.
-pub fn preferred_epic_id_from_session_metadata() -> Option<String> {
-    app::preferred_epic_focus_from_session_metadata().epic_id
-}
-
-/// The same resolution for a NAMED session rather than this process's own
-/// (cas-5087).
-///
-/// Session metadata lives in one shared `~/.cas/sessions/` directory, so a
-/// supervisor can read what another live supervisor on this clone declared it
-/// is running. That is the whole point: `worker_status` is read before a gate,
-/// and "who else is here" is only half the answer without "and what are they
-/// in the middle of".
-pub fn preferred_epic_id_from_session_metadata_named(session: &str) -> Option<String> {
-    app::preferred_epic_focus_from_session_metadata_named(session).epic_id
-}
 
 /// Resolve the durable metadata path for an explicitly named factory session.
 /// Callers must still validate the session/project binding in the file.

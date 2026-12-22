@@ -114,6 +114,7 @@ pub mod preflight_hooks;
 pub mod server;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub use server::memory::configure_allocator as configure_serve_allocator;
+mod daemon_socket;
 pub mod socket;
 pub mod tools;
 mod worker_queue;

@@ -12,14 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, ensure};
 
-/// WebSocket handshake header the hub relay presents to a session daemon.
-pub const RELAY_TOKEN_HEADER: &str = "x-cas-relay-token";
-
-pub fn token_path(hub_root: &Path, session: &str) -> PathBuf {
-    hub_root
-        .join("relay-tokens")
-        .join(format!("{session}.token"))
-}
+pub use crate::factory::sessions::relay_token::*;
 
 // The daemon logs a refusal. Keep OS details and private paths out of it.
 fn directory_error(error: std::io::Error) -> anyhow::Error {
@@ -156,13 +149,6 @@ pub fn mint(hub_root: &Path, session: &str) -> anyhow::Result<String> {
     Ok(token)
 }
 
-pub fn read(hub_root: &Path, session: &str) -> Option<String> {
-    std::fs::read_to_string(token_path(hub_root, session))
-        .ok()
-        .map(|token| token.trim().to_owned())
-        .filter(|token| !token.is_empty())
-}
-
 pub fn remove(hub_root: &Path, session: &str) {
     let _ = std::fs::remove_file(token_path(hub_root, session));
 }
@@ -176,20 +162,6 @@ pub fn matches(presented: Option<&str>, expected: &str) -> bool {
         }
         _ => false,
     }
-}
-
-pub type HandshakeRequest = tokio_tungstenite::tungstenite::handshake::client::Request;
-
-/// The hub's upstream request to a session daemon, carrying the relay token.
-pub fn upstream_request(port: u16, token: Option<&str>) -> anyhow::Result<HandshakeRequest> {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let mut request = format!("ws://127.0.0.1:{port}").into_client_request()?;
-    if let Some(token) = token {
-        request
-            .headers_mut()
-            .insert(RELAY_TOKEN_HEADER, token.parse()?);
-    }
-    Ok(request)
 }
 
 /// The relay token a WebSocket client presented in its handshake, if any.

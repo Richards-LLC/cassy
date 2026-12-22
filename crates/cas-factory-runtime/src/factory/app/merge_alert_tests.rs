@@ -427,7 +427,10 @@ pub fn cas_97dc_new_assignment_after_task_complete_gets_no_pending_delivery_rela
     // The idle basis: the worker's own rollout ends in task_complete.
     f.in_progress();
     // Control: the same worker and idle basis with the delivery parked again.
-    store.update(&parked).unwrap();
+    let mut again = store.get("cas-9efb-test").unwrap();
+    again.status = TaskStatus::AwaitingMerge;
+    again.deliverables = parked.deliverables.clone();
+    store.update(&again).unwrap();
     agents.release_lease("cas-9efb-test", "merge-w").unwrap();
     f.event = parked_relay.clone();
     assert!(f.relay().iter().any(|prompt| prompt.retract_task.as_deref() == Some("cas-9efb-test")),

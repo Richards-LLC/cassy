@@ -1428,7 +1428,7 @@ async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
 
         // Deleted branches or an empty current range cannot erase a prior
         // delivery. Restore the original row so the valid retry is unchanged.
-        let original = f.task(id);
+        let mut original = f.task(id);
         let mut historical = original.clone();
         historical.deliverables.historical_factory_branch_anchors.push(f.foreign_tip.clone());
         f.put(&historical);
@@ -1436,7 +1436,9 @@ async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
             "action": "close", "id": id, "reason": "Simulator released", "no_delivery": true,
         })).await;
         assert_ne!(f.task(id).status, TaskStatus::Closed, "{recorded}");
-        f.put(&original);
+        // Without a baseline, naming the current row replaces all of it (cas-d209).
+        original.baseline = Default::default();
+        open_task_store(&f.cas_dir()).unwrap().update_if_current(&original, &f.task(id)).unwrap();
         let broken_ref = repo.join(".git/refs/heads").join(format!("{LANE}-{id}"));
         std::fs::create_dir_all(broken_ref.parent().unwrap()).unwrap();
         std::fs::write(&broken_ref, "unreadable-object\n").unwrap();
@@ -1928,6 +1930,62 @@ async fn close_refuses_terminal_write_over_a_concurrent_proof_scope_fix_cas_c202
             assert!(response.contains("CLOSE REFUSED") && response.contains("Reload"), "{response}");
         }
     }
+}
+
+/// cas-d209: the close holds the row it read at its start, so an edit made
+/// while its checks ran must stay on the closed task.
+#[tokio::test]
+async fn close_keeps_an_edit_made_while_it_ran_cas_d209() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let id = "cas-d209-close";
+    f.put(&assigned(id, TaskType::Task, "main"));
+    claim(&f, id);
+    let cas_dir = f.cas_dir();
+    lifecycle_race_hook::before_terminal_write(id, move || {
+        let store = open_task_store(&cas_dir).unwrap();
+        let mut edited = store.get(id).unwrap();
+        edited.title = "Edited title".into();
+        edited.acceptance_criteria = "Edited criteria".into();
+        store.update(&edited).unwrap();
+    });
+    let response = call(&f.worker, serde_json::json!({
+        "action": "close", "id": id, "reason": "Deployed the monthly release",
+        "execution_note": "no-code", "external_ref": PROOF,
+    })).await;
+    let task = f.task(id);
+    assert_eq!(task.status, TaskStatus::Closed, "{response}");
+    assert_eq!(task.title, "Edited title");
+    assert_eq!(task.acceptance_criteria, "Edited criteria");
+}
+
+/// cas-d209: the worker learns which field stopped its close.
+#[tokio::test]
+async fn close_names_the_field_someone_else_changed_cas_d209() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let id = "cas-d209-refused";
+    // Another task's lane records, which the final write retires.
+    let mut lane = assigned(id, TaskType::Task, "main");
+    lane.deliverables.parked_branch = Some(LANE.into());
+    lane.deliverables.factory_branch_anchor = Some(f.foreign_tip.clone());
+    f.put(&lane);
+    claim(&f, id);
+    let cas_dir = f.cas_dir();
+    lifecycle_race_hook::before_terminal_write(id, move || {
+        let store = open_task_store(&cas_dir).unwrap();
+        let mut edited = store.get(id).unwrap();
+        edited.deliverables.parked_branch = Some("factory/renamed".into());
+        store.update(&edited).unwrap();
+    });
+    let response = call(&f.worker, serde_json::json!({
+        "action": "close", "id": id, "reason": "Deployed the monthly release",
+        "execution_note": "no-code", "external_ref": PROOF,
+    })).await;
+    let task = f.task(id);
+    assert_eq!(task.status, TaskStatus::InProgress, "{response}");
+    assert_eq!(task.deliverables.parked_branch.as_deref(), Some("factory/renamed"));
+    assert!(response.contains("CLOSE REFUSED") && response.contains("deliverables.parked_branch changed"), "{response}");
 }
 
 async fn note_only_close_race(rewrite: bool, after_read: bool) {

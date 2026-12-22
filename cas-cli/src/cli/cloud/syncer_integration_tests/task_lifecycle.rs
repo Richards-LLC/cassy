@@ -387,7 +387,7 @@ async fn peer_verdicts_reopen_the_owning_store_cas_a836() {
         let result = core.cas_verification_add(Parameters(serde_json::from_value(serde_json::json!({
             "task_id": id, "dispatch_id": dispatch.id, "status": status,
             "verification_type": if delivery { "task" } else { "epic" },
-            "summary": "Standalone peer verdict",
+            "summary": "Standalone peer verdict", "coverage": r#"{"task goal":"findings"}"#,
         })).unwrap())).await.unwrap();
         assert_ne!(result.is_error, Some(true), "{id}: {result:?}");
         let local = crate::store::open_task_store_local(&reviewer).unwrap().get(id).unwrap();

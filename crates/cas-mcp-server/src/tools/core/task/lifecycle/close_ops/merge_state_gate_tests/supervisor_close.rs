@@ -286,7 +286,7 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         assert!(!dispatch.repository.as_ref().unwrap().anchor_commits.contains(&rev_parse_local(p, "HEAD")));
         let reject = serde_json::from_value(serde_json::json!({
             "action": "add", "task_id": epic.id, "dispatch_id": dispatch.id,
-            "verification_type": "epic", "status": "rejected",
+            "verification_type": "epic", "coverage":r#"{"task goal":"findings"}"#, "status": "rejected",
             "summary": "Step 0A: REJECT stale epic flow walk; assembled tip differs from the recorded walk. Live deployment evidence is retained; current-tip evidence is owed.",
         })).unwrap();
         let verdict = service.verification(Parameters(reject)).await.unwrap();

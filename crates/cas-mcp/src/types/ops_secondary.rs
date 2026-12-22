@@ -344,7 +344,7 @@ pub struct VerificationRequest {
     /// Action to perform
     #[schemars(
         schema_with = "crate::actions::verification_action_schema",
-        description = "Operation. batch_receipt: immutable supervisor-only batch PASS. qa_record: independent verdict; qa_waive: logged waiver; qa_status: read QA. qa_reconcile: retire obsolete children, preserving current evidence. external_verify: supervisor-only checks."
+        description = "Operation. batch_receipt: immutable supervisor-only batch PASS. qa_record: independent verdict; qa_waive: logged waiver; qa_status: read QA. qa_reconcile: retire obsolete children, preserving current evidence. review_prompt: Cassy-written independent review prompt for task_id. external_verify: supervisor-only checks."
     )]
     pub action: String,
 
@@ -377,6 +377,11 @@ pub struct VerificationRequest {
     #[schemars(description = "JSON array of issues found")]
     #[serde(default)]
     pub issues: Option<String>,
+
+    /// Areas checked, as a JSON object (for add); required to reject
+    #[schemars(description = "add, required to reject: JSON object, each review area `clean` or `findings`")]
+    #[serde(default)]
+    pub coverage: Option<String>,
 
     /// Files reviewed, comma-separated (for add). `files_reviewed` is
     /// accepted as an alias: verifier templates used that name, and this

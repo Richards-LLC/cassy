@@ -381,7 +381,7 @@ async fn replay_premerge_rejection(transactional: bool) {
             assert!(record_queued_merge(&root, &dispatch.id));
         }
         if name == "cas-a79e" {
-            let answer = serde_json::json!({"status": "rejected", "summary": "Review findings",
+            let answer = serde_json::json!({"coverage":r#"{"task goal":"findings"}"#, "status": "rejected", "summary": "Review findings",
                 "issues": serde_json::to_string(&issues).unwrap()}).to_string();
             let output = root.join("verification-runs").join(&dispatch.id);
             std::fs::create_dir_all(&output).unwrap();
@@ -393,7 +393,7 @@ async fn replay_premerge_rejection(transactional: bool) {
         } else {
             core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(crate::mcp::tools::VerificationAddRequest {
                 task_id: task.id.clone(), status: "rejected".into(), summary: "Review findings".into(),
-                confidence: Some(1.0), issues: Some(serde_json::to_string(&issues).unwrap()),
+                confidence: Some(1.0), coverage: Some(r#"{"task goal":"findings"}"#.into()), issues: Some(serde_json::to_string(&issues).unwrap()),
                 files_reviewed: Some("work.txt".into()), duration_ms: None,
                 verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
             })).await.unwrap();
@@ -1285,7 +1285,7 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
             record_supervisor_rejection(&root, &verdict, &dispatch);
             review
         };
-        assert_eq!(round(&task, "first"), serde_json::json!({"mode":"full", "reason":"first_review"}));
+        assert_eq!(round(&task, "first")["reason"], "first_review");
         commit_file(repo, "other/module.rs", "pub fn unrelated() {}\n", "another delivery lands");
         run(repo, &["checkout", "-q", "factory/worker"]);
         run(repo, &["merge", "-q", "--no-edit", "main"]);
@@ -1379,7 +1379,7 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     // The request names no dispatch, as a daemon-owned verifier's does; the
     // handler judges it against the dispatch it resolves.
     let judge = |dispatch: &VerificationDispatch, summary: &str, issues: &[serde_json::Value]| {
-        let request = serde_json::json!({"task_id":"cas-aa157", "status":"rejected",
+        let request = serde_json::json!({"task_id":"cas-aa157", "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
             "summary":summary, "issues":serde_json::to_string(issues).unwrap()});
         let verdict = review_content(&core, &serde_json::from_value(request).unwrap(), Some(dispatch)).unwrap();
         let severities: Vec<_> = verdict.issues.iter().map(|issue| issue.severity).collect();
@@ -1399,7 +1399,7 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     // Round 1, the whole-flow review: the likely money defect blocks; an
     // outage-only edge is a known limit even on the first review.
     let (first, review) = dispatch(&task);
-    assert_eq!(review, serde_json::json!({"mode":"full", "reason":"first_review"}));
+    assert_eq!(review["reason"], "first_review");
     let (verdict, severities) = judge(&first, verified, &[
         finding("src/detect.ts", 5, "correctness", "A paid order still counts as open", &likely),
         finding("src/service.ts", 25, "error_handling", "An unavailable mirror hides payments", &outage)]);

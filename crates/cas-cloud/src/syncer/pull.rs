@@ -124,6 +124,16 @@ fn record_parked_pull_row(
     Ok(())
 }
 
+/// The error for a pulled row whose upsert failed. The saved position still
+/// moves past the row, so this line is what tells the user which row it was.
+fn unsaved_row_error(kind: &str, id: &str, error: &CasError) -> String {
+    format!(
+        "{kind} error: {id}: {error}\n      Cassy could not confirm that it was saved. \
+         `cas cloud pull --full` asks for it again, but can replace local edits that Cloud \
+         does not have. Copy those edits first."
+    )
+}
+
 /// Metadata key of a team scope's last completed pull (cas-53d5).
 fn team_pull_watermark_key(team_id: &str, project_id: &str) -> String {
     format!("last_team_pull_at_{team_id}_{project_id}")
@@ -671,7 +681,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Entry error: {e}"));
+                    result.errors.push(unsaved_row_error("Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), &e));
                 }
             }
         }
@@ -815,7 +825,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Task error: {e}"));
+                    result.errors.push(unsaved_row_error("Task", &remote_task.id, &e));
                 }
             }
         }
@@ -882,7 +892,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Rule error: {e}"));
+                    result.errors.push(unsaved_row_error("Rule", &remote_rule_id, &e));
                 }
             }
         }
@@ -928,7 +938,7 @@ impl CloudSyncer {
                     result.record_local_conflict();
                 }
                 Err(e) => {
-                    result.errors.push(format!("Skill error: {e}"));
+                    result.errors.push(unsaved_row_error("Skill", &remote_skill_id, &e));
                 }
             }
         }
@@ -1910,7 +1920,7 @@ impl CloudSyncer {
                 // A row lost to a lock must not be consumed by the watermark.
                 Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    result.errors.push(format!("Task error: {e}"));
+                    result.errors.push(unsaved_row_error("Task", &remote_task.id, &e));
                 }
             }
         }
@@ -1977,7 +1987,7 @@ impl CloudSyncer {
                 }
                 Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    result.errors.push(format!("Rule error: {e}"));
+                    result.errors.push(unsaved_row_error("Rule", &remote_rule_id, &e));
                 }
             }
         }
@@ -2024,7 +2034,7 @@ impl CloudSyncer {
                 }
                 Err(e) if e.is_busy() => return Err(e),
                 Err(e) => {
-                    result.errors.push(format!("Skill error: {e}"));
+                    result.errors.push(unsaved_row_error("Skill", &remote_skill_id, &e));
                 }
             }
         }
@@ -2143,7 +2153,7 @@ impl CloudSyncer {
             }
             Err(e) if e.is_busy() => return Err(e),
             Err(e) => {
-                result.errors.push(format!("Entry error: {e}"));
+                result.errors.push(unsaved_row_error("Entry", entry_revision_id.as_deref().unwrap_or(&remote_entry_id), &e));
             }
         }
         Ok(())

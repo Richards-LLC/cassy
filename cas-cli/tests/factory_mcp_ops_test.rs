@@ -12925,7 +12925,10 @@ async fn test_review_hold_resume_preserves_own_commits_refuses_foreign_cas_5eb1a
     ] {
         git_stdout(&worker_path, &["reset", "--hard", &base]);
         git_stdout(env.cas_root.parent().unwrap(), &["reset", "--hard", &base]);
-        env.task_store().update(&task).unwrap();
+        let mut reset = env.task_store().get(&task.id).unwrap();
+        reset.status = task.status;
+        reset.deliverables = task.deliverables.clone();
+        env.task_store().update(&reset).unwrap();
         if after == "unattributed-local-pin" {
             std::fs::create_dir_all(worker_path.join(".cas")).unwrap();
             std::fs::write(

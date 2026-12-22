@@ -2181,6 +2181,7 @@ pub async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6<W: E
     std::fs::write(project.join(".gitignore"), ".cas/\n").unwrap();
     git(&project, &["add", ".gitignore"]);
     git(&project, &["commit", "-qm", "base"]);
+    git(&project, &["branch", "main"]);
     let base = git(&project, &["rev-parse", "HEAD"]);
     let root = init_cas_dir(&project).unwrap();
     std::fs::write(

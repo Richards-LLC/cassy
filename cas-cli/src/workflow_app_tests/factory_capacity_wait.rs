@@ -93,6 +93,38 @@ fn capacity_notices_aggregate_disk_and_silence_priority_queue_cas_ed71() {
     assert_eq!(notices.pending_count("capacity-lead").unwrap(), 6);
 }
 
+/// A disk wait nothing can end by itself reaches the supervisor in 5 minutes.
+#[test]
+fn disk_wait_with_nothing_building_escalates_early_cas_9d54() {
+    use fs2::FileExt;
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join(".cas");
+    let repo = root.join("worktrees/waiter");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(root.join("worker-check-slots")).unwrap();
+    let agents = open_agent_store(&root).unwrap();
+    agents.init().unwrap();
+    let tasks = open_task_store(&root).unwrap();
+    tasks.init().unwrap();
+    agents.register(&Agent::new_with_role("waiter".into(), "waiter".into(), AgentRole::Worker)).unwrap();
+    let mut task = Task::new("cas-waiter".into(), "capacity fixture".into());
+    task.status = TaskStatus::InProgress;
+    task.assignee = Some("waiter".into());
+    tasks.add(&task).unwrap();
+    agents.try_claim(&task.id, "waiter", 7200, Some("working")).unwrap();
+    let now = Utc::now();
+    record_refusal_with_kind(&root, &repo, "disk_fixture", CapacityKind::Disk, now).unwrap();
+    let notices = |minutes| reconcile_with_inventory(&root, None, now + Duration::minutes(minutes), || Ok(Default::default())).unwrap();
+
+    let builder = std::fs::File::create(root.join("worker-check-slots/slot-0.lock")).unwrap();
+    builder.lock_exclusive().unwrap();
+    assert_eq!(notices(5), 0, "a running build may free the disk");
+    drop(builder);
+    assert_eq!(notices(4), 0);
+    assert_eq!(notices(5), 1);
+}
+
 /// cas-7a37: a completed review walk still holds its build output on disk,
 /// so the notice's reclaimable total (read through the production
 /// inventory, with no staged trash) counts it.

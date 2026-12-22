@@ -690,7 +690,25 @@ fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
 
+    // A live worker's detached test run: adopted by design, never an orphan.
+    let mut owner = cas_types::Agent::new_with_role("runner-id".into(), "worker-b".into(), cas_types::AgentRole::Worker);
+    owner.metadata.insert("clone_path".into(), cas_root.join("worktrees/worker-b").display().to_string());
+    std::fs::create_dir_all(cas_root.join("worktrees/worker-b")).unwrap();
+    let agents = crate::store::open_agent_store(&cas_root).unwrap();
+    agents.init().unwrap();
+    crate::store::open_task_store(&cas_root).unwrap().init().unwrap();
+    agents.register(&owner).unwrap();
+    let log = cas_root.join("run.log");
+    std::fs::write(&log, "").unwrap();
+    let run = crate::factory_worker_runs::register(&cas_root, &cas_root.join("worktrees/worker-b"), &log, chrono::Utc::now())
+        .unwrap().unwrap();
+    crate::factory_worker_runs::bind(&cas_root, &run, orphan_pid).unwrap();
+
     let live_workers = live_factory_workers_from_agents([]);
+    let owned = scan_orphan_processes(&cas_root, &live_workers);
+    assert!(owned.processes.iter().all(|process| process.pid != orphan_pid), "{:?}", owned.processes);
+    owner.status = cas_types::AgentStatus::Shutdown;
+    agents.update(&owner).unwrap();
     let report = scan_orphan_processes(&cas_root, &live_workers);
 
     let orphan = report

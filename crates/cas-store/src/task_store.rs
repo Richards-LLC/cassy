@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use crate::delivery_reasons::{DeliveryReason, record_delivery_reason_with_conn};
 use crate::error::StoreError;
 use crate::event_store::record_event_with_conn;
-use crate::{Result, TaskStore};
+use crate::{DependencyRemoval, Result, TaskStore};
 use cas_types::{
     Dependency, DependencyType, Event, EventEntityType, EventType, Priority, Scope, Task, TaskDeliverables, TaskRisk, TaskStatus, TaskTerminalOutcome, TaskType,
 };
@@ -2110,6 +2110,37 @@ impl TaskStore for SqliteTaskStore {
                 params![from_id, to_id, dep_type_str],
             )?;
             Ok(rows_deleted > 0)
+        })
+    }
+
+    fn remove_dependency_deleted_at(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        dep_type: DependencyType,
+        deleted_at: DateTime<Utc>,
+    ) -> Result<DependencyRemoval> {
+        let dep_type = dep_type.to_string();
+        crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
+            let edge = tx
+                .query_row(
+                    "SELECT from_id, to_id, dep_type, created_at, created_by
+                     FROM dependencies WHERE from_id = ? AND to_id = ? AND dep_type = ?",
+                    params![from_id, to_id, dep_type],
+                    Self::dep_from_row,
+                )
+                .optional()?;
+            match edge {
+                None => Ok(DependencyRemoval::Absent),
+                Some(edge) if edge.created_at > deleted_at => Ok(DependencyRemoval::KeptNewer),
+                Some(_) => {
+                    tx.execute(
+                        "DELETE FROM dependencies WHERE from_id = ? AND to_id = ? AND dep_type = ?",
+                        params![from_id, to_id, dep_type],
+                    )?;
+                    Ok(DependencyRemoval::Removed)
+                }
+            }
         })
     }
 

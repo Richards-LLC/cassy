@@ -287,6 +287,13 @@ mod process_runner {
             run(&binary, &repo, Duration::from_secs(30)),
             RunResult::Failed("exit 3: Error: cloud said no".into())
         );
+        let binary = script(dir.path(), "echo 'Error: a row was lost' >&2\nexit 65");
+        assert_eq!(
+            run(&binary, &repo, Duration::from_secs(30)),
+            RunResult::Incomplete("exit 65: Error: a row was lost".into())
+        );
+        let binary = script(dir.path(), "echo 'Error: cloud said no' >&2\nexit 3");
+        run(&binary, &repo, Duration::from_secs(30));
         let log =
             std::fs::read_to_string(repo.join(".cas").join("logs").join(STORE_LOG_FILE)).unwrap();
         assert!(log.contains("cloud said no"), "the store keeps the sync's output");
@@ -340,4 +347,23 @@ mod process_runner {
         assert!(report.cancelled);
         assert!(IdleSyncState::load(&state).unwrap().record(&repo).is_none());
     }
+}
+
+/// cas-625f: a sync that ran but could not save a row now exits nonzero. The
+/// sweep shows it, and still syncs the store's other rows on time.
+#[test]
+fn an_incomplete_sync_is_recorded_without_a_backoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = linked_repo(dir.path(), "alpha");
+    let state = dir.path().join(STATE_FILE);
+    let incomplete = RunResult::Incomplete("exit 65: Error: Pull incomplete: 1 error(s)".into());
+    let runner = FakeRunner::default().answering(&repo, incomplete);
+    let t0 = Utc::now();
+    sweep(&IdleSyncConfig::default(), &[repo.clone()], &runner, &state, t0);
+    let record = IdleSyncState::load(&state).unwrap().record(&repo).cloned().unwrap();
+    assert_eq!(record.outcome, SweepOutcome::Failed);
+    assert!(record.detail.is_some());
+    assert_eq!((record.consecutive_failures, record.next_attempt_after), (0, None));
+    let next = sweep(&IdleSyncConfig::default(), &[repo.clone()], &runner, &state, t0 + chrono::Duration::minutes(5));
+    assert_eq!(next.ran.len(), 1);
 }

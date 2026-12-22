@@ -26,6 +26,11 @@ pub const SYNC_LEASE_FILE: &str = "cloud-sync.lock";
 /// lease (`EX_TEMPFAIL`): entity push/pull did not run; the store is retried later.
 pub const SYNC_LEASE_BUSY_EXIT: i32 = 75;
 
+/// Exit code of `cas cloud sync --background` when the sync ran but some
+/// pulled rows were not saved (`EX_DATAERR`). The next sync should still run
+/// on time: other rows of the store keep changing.
+pub const SYNC_INCOMPLETE_EXIT: i32 = 65;
+
 /// The lease file for one store.
 pub fn sync_lease_path(cas_root: &Path) -> PathBuf {
     cas_root.join(SYNC_LEASE_FILE)

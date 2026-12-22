@@ -706,15 +706,23 @@ impl CloudSyncer {
         local_time: chrono::DateTime<chrono::Utc>,
         remote_time: chrono::DateTime<chrono::Utc>,
         strategy: ConflictResolution,
-    ) -> ConflictAction {
-        let local_revision = EntityType::parse(entity_type)
-            .and_then(|entity| self.queue.revision(entity, entity_id).ok().flatten());
+    ) -> Result<ConflictAction, CasError> {
+        let local_revision = match EntityType::parse(entity_type) {
+            None => None,
+            Some(entity) => match self.queue.revision(entity, entity_id) {
+                Ok(revision) => revision,
+                // Reading "unreadable" as "none" would let the clock pick the
+                // winner. The explicit strategies never consult revisions.
+                Err(error) if strategy == ConflictResolution::KeepRecent => return Err(error),
+                Err(_) => None,
+            },
+        };
         let remote_revision = self.incoming_revisions.lock().ok().and_then(|revisions| {
             revisions
                 .get(&(entity_type.to_string(), entity_id.to_string()))
                 .copied()
         });
-        self.resolve_conflict_with_revisions(
+        Ok(self.resolve_conflict_with_revisions(
             entity_type,
             entity_id,
             local_time,
@@ -722,7 +730,7 @@ impl CloudSyncer {
             local_revision,
             remote_revision,
             strategy,
-        )
+        ))
     }
 
     /// Whether an incoming row supersedes the local one.
@@ -739,17 +747,17 @@ impl CloudSyncer {
         entity_id: &str,
         local_time: chrono::DateTime<chrono::Utc>,
         remote_time: chrono::DateTime<chrono::Utc>,
-    ) -> bool {
-        let local_revision = self.queue.revision(entity_type, entity_id).ok().flatten();
+    ) -> Result<bool, CasError> {
+        let local_revision = self.queue.revision(entity_type, entity_id)?;
         let remote_revision = self.incoming_revisions.lock().ok().and_then(|revisions| {
             revisions
                 .get(&(entity_type.as_str().to_string(), entity_id.to_string()))
                 .copied()
         });
-        match (local_revision, remote_revision) {
+        Ok(match (local_revision, remote_revision) {
             (Some(local), Some(remote)) if local != remote => remote > local,
             _ => remote_time > local_time,
-        }
+        })
     }
 
     /// Stage the server revision carried by a row about to be applied.

@@ -643,7 +643,11 @@ impl CloudSyncer {
             return Ok(());
         }
         let local = store.get(&remote.id)?;
-        if local.origin_project != remote.origin_project {
+        let same_owner = match (&local.origin_project, &remote.origin_project) {
+            (Some(local), Some(remote)) => project_ids_match(local, remote),
+            (local, remote) => local == remote,
+        };
+        if !same_owner {
             return Ok(());
         }
         for proof in &proofs.published {
@@ -739,7 +743,7 @@ impl CloudSyncer {
         reason: &str,
         current_project_id: &str,
     ) -> Result<(), CasError> {
-        let id = pull_wire_id(raw);
+        let id = &*pull_wire_id(raw);
         let local = task_store.get(id).ok().filter(|local| {
             local
                 .origin_project
@@ -1308,7 +1312,7 @@ impl CloudSyncer {
             .map(|row| (row.entity_id, row.quarantined_at))
             .collect();
         for raw in wire_rows {
-            let id = pull_wire_id(raw);
+            let id = &*pull_wire_id(raw);
             let created = raw
                 .get("created_at")
                 .and_then(serde_json::Value::as_str)
@@ -1395,7 +1399,7 @@ impl CloudSyncer {
                     &task.id,
                     local.updated_at,
                     task.updated_at,
-                ) {
+                )? {
                     let notes_differ = local.notes != task.notes;
                     let mut merged = task;
                     if notes_differ {
@@ -1452,7 +1456,7 @@ impl CloudSyncer {
                     local.updated_at,
                     task.updated_at,
                     strategy,
-                );
+                )?;
 
                 match action {
                     ConflictAction::UseRemote => {

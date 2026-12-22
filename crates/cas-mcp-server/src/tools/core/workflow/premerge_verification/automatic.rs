@@ -13,6 +13,7 @@ pub use cas_notices::timing::{ANSWER_QUIET, DispatchTiming};
 use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_APPROACH_REQUIRED, VERDICT_COVERAGE_REQUIRED};
+use crate::tools::core::task::lifecycle::merge_close::held_gate;
 
 use cas_review_facts::verdict::{ACCOUNTS_EXHAUSTED_CODE, refusal_code};
 
@@ -2139,6 +2140,10 @@ pub async fn approved(
     })
     .await;
     let landed = matches!(&result, Ok(result) if result.is_error != Some(true));
+    let close_held = result.as_ref().ok().and_then(|result| result.content.iter()
+        .find_map(|block| held_gate(&block.as_text()?.text)))
+        .map(|gate| format!(" Its close is held; the supervisor owns this gate:\n{gate}"))
+        .unwrap_or_default();
     let detail = match result {
         // cas-25ad: a crown taken from a holder that was not live says so.
         Ok(result) if result.is_error != Some(true) => match result
@@ -2189,7 +2194,7 @@ pub async fn approved(
         let occurrence = current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
             .unwrap_or_else(|| format!("automatic-approval:{}", dispatch.id));
         let woke = crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&executor),
-            &format!("Task {} dispatch {}: approved; the merge landed automatically and the task status is now `{status}`.",
+            &format!("Task {} dispatch {}: approved; the merge landed automatically and the task status is now `{status}`.{close_held}",
                 dispatch.task_id, dispatch.id),
             &occurrence, serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id, "task_status":status,
                 "landed":true, "requested_by":dispatch.requester_agent_id, "executed_by":executor}));

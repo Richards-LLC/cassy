@@ -219,7 +219,10 @@ def cfg_outcomes(rust):
 
 
 def product_tokens(source):
-    """Rust tokens without the items that only a test build compiles."""
+    """Rust tokens without the items that only a test build compiles.
+
+    A field or match arm ends at a comma; an item ends at its body or semicolon.
+    """
     rust = tokens(source)
     closes = pairs(rust)
     kept, index = [], 0
@@ -244,7 +247,6 @@ def product_tokens(source):
             index += 1
             if rust[index].value == "(":
                 index = closes[index] + 1
-        # A field or match arm ends at a comma; an item ends at its body or semicolon.
         stops = (";", ",") if rust[index + 1].value == ":" else (";",)
         while index < len(rust) and rust[index].value not in (*stops, ")", "]", "}"):
             value = rust[index].value
@@ -373,7 +375,9 @@ def filled_interfaces(rust):
             while before > 1 and rust[before - 1].value == "::":
                 before -= 2
             previous = rust[before - 1].value if before else ""
-            if previous in ("struct", "enum", "union", "trait", "mod", "impl", "for", "let", ">"):
+            if previous in ("struct", "enum", "union", "trait", "mod", "impl", "for", "let"):
+                continue
+            if previous == ">" and rust[before - 2].value == "-":
                 continue
             yield "struct", token.value, {
                 rust[field].value for field in top_level(rust, closes, index + 1)
@@ -384,15 +388,18 @@ def filled_interfaces(rust):
 
 def callbacks(root, packages):
     """Functions cas-cli's product code fills in for a lower crate: interface -> names."""
-    application = next(path for path, (package, _) in packages.items() if package == "cas")
+    application = next((path for path, (package, _) in packages.items() if package == "cas"), None)
+    if application is None:
+        return {}
     filled = []
     for _, rust in product_sources(application):
         text = [token.value for token in rust]
         aliases = {text[index + 1]: text[index - 1]
                    for index in range(1, len(text) - 1) if text[index] == "as"}
-        declared = {text[index + 1] for index in range(len(text) - 1) if text[index] in ("trait", "struct")}
+        declared = {(text[index], text[index + 1]) for index in range(len(text) - 1)
+                    if text[index] in ("trait", "struct")}
         filled.extend((kind, aliases.get(name, name), functions)
-                      for kind, name, functions in filled_interfaces(rust) if name not in declared)
+                      for kind, name, functions in filled_interfaces(rust) if (kind, name) not in declared)
     lower = lower_interfaces(sorted(path for path in packages if path != application),
                              {name for _, name, _ in filled})
     found = {}
@@ -434,10 +441,14 @@ def callback_violations(root, found, limit):
     if total <= limit:
         return
     before = committed_callbacks(root, limit)
-    grown = "; ".join(
-        f"{name} gained {', '.join(sorted(functions - before.get(name, set())))}"
-        for name, functions in sorted(found.items()) if functions - before.get(name, set())
-    )
+    gains = []
+    for name, functions in sorted(found.items()):
+        moved = [old for old in before if old not in found and old.split()[0] == name.split()[0]]
+        source = name if name in before or len(moved) != 1 else moved[0]
+        gained = functions - before.get(source, set())
+        if gained:
+            gains.append(f"{name} gained {', '.join(sorted(gained))}")
+    grown = "; ".join(gains)
     yield (
         f"{POLICY_PATH}: [cas-cli-callbacks] cas-cli fills in {total} functions for the lower "
         f"crates, above the committed {limit}. {grown}. Move the code the callback reaches into "

@@ -159,7 +159,6 @@ pub struct Clock { pub now: fn() -> u64, pub zone: String }
 pub struct Local;
 impl Evidence for Local { fn read(&self) {} }
 """)
-        # Only the first three functions are product code that a lower crate calls.
         product = """\
 use cas_workflow::{Clock, Evidence, Landing as Lands};
 #[cfg(test)]
@@ -171,19 +170,22 @@ impl Own for Host { fn own(&self) {} }
 impl Lands for Host { fn land(&self) {} }
 #[cfg(any(test, feature = "test-support"))]
 impl Evidence for Host { fn read(&self) {} }
-fn clock() -> Clock { Clock { now: || 0, zone: String::new() } }
+fn clock() -> Clock { match () { _ => Clock { now: || 0, zone: String::new() } } }
 """
         self.write("cas-cli/src/lib.rs", product)
         self.write("cas-cli/src/live/mod.rs",
-                   "#[cfg(not(test))]\nimpl cas_workflow::Evidence for super::Host { fn read(&self) {} }\n")
+                   "struct Evidence;\n#[cfg(not(test))]\nimpl cas_workflow::Evidence for Evidence { fn read(&self) {} }\n")
         self.write("cas-cli/src/fakes/mod.rs", "impl cas_workflow::Landing for () { fn retry(&self) {} }\n")
         self.assertRegex(self.set_callback_limit(4), r"\bcas-cli-functions = 3\b")
         self.assertEqual(self.set_callback_limit(3), "")
 
         self.write("cas-cli/src/lib.rs", product.replace(
             "fn land(&self) {} }", "fn land(&self) {} fn retry(&self) {} }"))
+        workflow = self.fixture_root / "crates/cas-workflow/src"
+        (workflow / "lib.rs").rename(workflow / "moved.rs")
         growth = self.check(self.fixture_root).stderr
-        self.assertRegex(growth, r"\b4\b.*\b3\b.*Landing \(crates/cas-workflow/src/lib\.rs\).*\bretry\b")
+        self.assertRegex(growth, r"\b4\b.*\b3\b.*Landing \(crates/cas-workflow/src/moved\.rs\).*\bretry\b")
+        self.assertNotRegex(growth, r"\bland\b")
         self.assertNotIn("Evidence", growth)
 
     def set_callback_limit(self, limit):

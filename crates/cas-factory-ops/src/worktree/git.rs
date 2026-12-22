@@ -14,6 +14,7 @@ use super::integration;
 
 pub mod branch_ops;
 mod epic_branch;
+mod kept_files;
 mod porcelain;
 mod rescue;
 
@@ -1742,9 +1743,9 @@ impl GitOperations {
         }, None)
     }
 
-    /// The manager validates scoped residue in the primary checkout before
-    /// using this publication path. Other linked checkouts retain their
-    /// existing clean-tree guard.
+    /// Merges in an ephemeral worktree and publishes. Files the operator holds
+    /// in the main checkout never refuse it and stay as they are; other linked
+    /// checkouts retain their clean-tree guard.
     pub fn merge_branch_with_publication(
         &self,
         target_branch: &str,
@@ -1893,14 +1894,22 @@ impl GitOperations {
             });
         }
 
-        // The ref moved. Every checkout listed above was clean when we looked
-        // and holds this branch, so realigning it discards nothing and is the
-        // difference between a usable checkout and one stranded on an
-        // ancestor of its own HEAD.
+        // The ref moved. Every linked checkout listed above was clean when we
+        // looked, and the main checkout keeps whatever the operator holds, so
+        // realigning them discards nothing and is the difference between a
+        // usable checkout and one stranded on an ancestor of its own HEAD.
         for checkout in &checkouts {
-            if let CheckoutRefresh::LeftStale { reason } =
+            let refresh = if checkout.path == self.repo_root {
+                match self.advance_main_checkout(target_branch, &old_tip, &new_tip) {
+                    Ok(()) => CheckoutRefresh::Updated,
+                    Err(error) => CheckoutRefresh::LeftStale {
+                        reason: branch_ops::first_line(&error.to_string()),
+                    },
+                }
+            } else {
                 self.refresh_linked_checkout(&checkout.path, target_branch, &old_tip, &new_tip)
-            {
+            };
+            if let CheckoutRefresh::LeftStale { reason } = refresh {
                 self.record_stale_checkout(
                     target_branch,
                     &checkout.path,
@@ -1985,6 +1994,11 @@ impl GitOperations {
             short_tip(new_tip),
             path.display(),
         );
+        self.push_checkout_note(note);
+    }
+
+    /// Add a line about a checkout to the next merge receipt.
+    fn push_checkout_note(&self, note: String) {
         tracing::warn!("{}", note.trim());
         // A poisoned lock must not drop a safety warning: recover the
         // contained notes rather than discarding them.

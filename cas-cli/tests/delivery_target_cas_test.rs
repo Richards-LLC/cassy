@@ -552,10 +552,12 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
     }
     let incoming = "remote-only-file.txt";
     let operator_contents = "unsaved operator work\n";
-    let blocked_path = match shape {
-        "tracked" => Some("README.md"),
-        "untracked" | "ignored" => Some(incoming),
-        _ => None,
+    // cas-43d5b: files the operator holds where origin's progress ("README.md",
+    // the incoming file) or the delivery itself ("delivered.txt") also writes.
+    let held: &[&str] = match shape {
+        "tracked" => &["README.md"],
+        "untracked" | "ignored" => &["delivered.txt", incoming],
+        _ => &[],
     };
     if !matches!(shape, "ahead" | "equal") {
         run_git(&["switch", "-c", "remote-progress", "origin/integration"], &repo.root);
@@ -579,10 +581,10 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
             std::fs::write(repo.root.join("unrelated-untracked.txt"), operator_contents).unwrap();
         }
         if shape == "ignored" {
-            std::fs::write(repo.root.join(".git/info/exclude"), format!("{incoming}\n")).unwrap();
+            std::fs::write(repo.root.join(".git/info/exclude"), format!("{incoming}\ndelivered.txt\n")).unwrap();
         }
         // GH #2866: an edit the incoming range never touches must not block.
-        if let Some(path) = blocked_path.or((shape == "disjoint").then_some("README.md")) {
+        for path in held.iter().copied().chain((shape == "disjoint").then_some("README.md")) {
             std::fs::write(repo.root.join(path), operator_contents).unwrap();
         }
     }
@@ -596,16 +598,12 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
     merge.cleanup = Some(false);
     let merged = service.factory(Parameters(merge)).await;
     let output = match &merged { Ok(result) => get_text(result), Err(error) => error.to_string() };
-    if matches!(shape, "ahead" | "diverged") || blocked_path.is_some() {
+    if matches!(shape, "ahead" | "diverged") {
         assert!(output.contains("[G-110]"), "{shape}: {output}");
         if shape == "ahead" {
             for commit in unpublished.iter().chain([&local_before, &remote_before]) {
                 assert!(output.contains(commit), "missing commit identity {commit}: {output}");
             }
-        }
-        if let Some(path) = blocked_path {
-            assert!(output.contains(path), "{shape}: {output}");
-            assert_eq!(std::fs::read_to_string(repo.root.join(path)).unwrap(), operator_contents);
         }
         assert_eq!(git_stdout(&repo.root, &["rev-parse", "integration"]), local_before);
         assert_eq!(git_stdout(remote.path(), &["rev-parse", "refs/heads/integration"]), remote_before);
@@ -617,6 +615,15 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
     assert!(cas_git_is_ancestor(&repo.root, &remote_before, "integration"), "{output}");
     assert_eq!(git_stdout(&repo.root, &["rev-parse", "integration"]),
         git_stdout(remote.path(), &["rev-parse", "refs/heads/integration"]), "{output}");
+    if !held.is_empty() {
+        for path in held {
+            assert!(output.contains(path), "{shape}: {output}");
+            assert_eq!(std::fs::read_to_string(repo.root.join(path)).unwrap(), operator_contents, "{shape}");
+        }
+        assert_eq!(git_stdout(&repo.root, &["diff", "--name-only", "HEAD"]), held.join("\n"),
+            "{shape}: the rest of the checkout follows the merge");
+        assert_eq!(git_stdout(&repo.root, &["diff", "--cached", "--name-only"]), "", "{shape}");
+    }
     if shape == "disjoint" {
         assert_eq!(std::fs::read_to_string(repo.root.join("README.md")).unwrap(), operator_contents);
     }

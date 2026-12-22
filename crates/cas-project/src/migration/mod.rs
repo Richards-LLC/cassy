@@ -2036,6 +2036,8 @@ mod tests {
 
     #[test]
     fn migrations_use_normal_synchronous_policy() {
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
+        env.remove("NEXTEST");
         let temp = TempDir::new().unwrap();
         {
             let conn = Connection::open(temp.path().join("cas.db")).unwrap();

@@ -602,6 +602,8 @@ pub fn open_writable(db_path: &Path) -> rusqlite::Result<Connection> {
 }
 
 /// A test throws its database away, so waiting for the disk buys nothing.
+/// Only a power cut tells the difference: locks, busy waits, concurrent
+/// writers and killed processes behave the same.
 ///
 /// No release can do this: `test-support` is enabled only by dev-dependencies,
 /// and release profiles have no debug assertions. A debug `cas` left by a test
@@ -609,7 +611,7 @@ pub fn open_writable(db_path: &Path) -> rusqlite::Result<Connection> {
 /// which nextest sets for every test and the processes it starts.
 #[cfg(all(any(test, feature = "test-support"), debug_assertions))]
 pub fn skip_forced_writes_in_tests(conn: &Connection) -> rusqlite::Result<()> {
-    if std::env::var_os("NEXTEST").is_none() || crate::real_write_tests::running() {
+    if std::env::var_os("NEXTEST").is_none() {
         return Ok(());
     }
     conn.execute_batch("PRAGMA synchronous=OFF;")
@@ -1417,6 +1419,8 @@ mod tests {
 
     #[test]
     fn shared_connection_pragmas_are_set() {
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
+        env.remove("NEXTEST");
         let temp = TempDir::new().unwrap();
         let db_path = temp.path().join("test.db");
 
@@ -1442,6 +1446,9 @@ mod tests {
 
     #[test]
     fn a_test_database_skips_forced_disk_writes() {
+        if std::env::var_os("NEXTEST").is_none() {
+            return;
+        }
         let temp = TempDir::new().unwrap();
         let db_path = temp.path().join("test.db");
         let sync = |conn: &Connection| -> i64 {

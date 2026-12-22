@@ -422,6 +422,8 @@ pub fn handle_pre_compact(
         }
     }
 
+    save_supervisor_handoff(input, cas_root);
+
     if context_parts.is_empty() {
         return Ok(HookOutput::empty());
     }
@@ -439,6 +441,29 @@ pub fn handle_pre_compact(
         system_message: Some(context),
         ..Default::default()
     })
+}
+
+/// Compaction never waits longer than this for a supervisor's handoff.
+const HANDOFF_SAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// cas-36ded6aa: a failed or slow save is logged to the factory session log and
+/// compaction goes ahead.
+fn save_supervisor_handoff(input: &HookInput, cas_root: &Path) {
+    let (done, saved) = std::sync::mpsc::channel();
+    let (root, session) = (cas_root.to_path_buf(), input.session_id.clone());
+    std::thread::spawn(move || {
+        let _ = done.send(crate::supervisor_auto_clear::save_handoff_before_compaction(&root, &session));
+    });
+    let error = match saved.recv_timeout(HANDOFF_SAVE_LIMIT) {
+        Ok(Ok(())) => return,
+        Ok(Err(error)) => format!("{error:#}"),
+        Err(error) => format!("not saved within {HANDOFF_SAVE_LIMIT:?}: {error}"),
+    };
+    let _ = crate::handlers::session_hygiene::append_factory_session_event(
+        cas_root,
+        "pre_compact_handoff_failed",
+        &[("session_id", input.session_id.as_str()), ("error", error.as_str())],
+    );
 }
 
 // =============================================================================

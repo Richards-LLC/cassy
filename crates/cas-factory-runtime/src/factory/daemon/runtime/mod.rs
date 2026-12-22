@@ -139,13 +139,6 @@ pub mod test_mcp_hooks {
         NoSupervisor,
     }
 
-    /// The statusline fields read from Claude Code's hook input.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct ClaudeCodeInput {
-        pub session_id: Option<String>,
-        pub context_window_size: Option<u64>,
-    }
-
     pub trait DaemonTestMcpHooks: Send + Sync {
         /// The application core over the store at `root`.
         fn core(&self, root: PathBuf) -> Box<dyn TestCore>;
@@ -244,7 +237,6 @@ pub mod test_mcp_hooks {
             payload: &str,
         ) -> Option<MachinePromptProvenance>;
         fn reexec(&self, session: &str, binary: &Path) -> anyhow::Result<ReexecReceipt>;
-        fn parse_claude_code_input(&self, input: &str) -> Option<ClaudeCodeInput>;
         /// A hub serving `session`: the relay token, an attach ticket and its router.
         #[allow(clippy::too_many_arguments)]
         fn idle_hub(

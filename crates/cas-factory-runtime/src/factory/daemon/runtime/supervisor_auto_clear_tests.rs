@@ -1,6 +1,5 @@
 //! cas-5f67: the automatic supervisor handoff and clear, through the daemon's
 //! real turn scanner.
-use super::test_mcp_hooks::test_hooks;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +12,7 @@ use crate::supervisor_auto_clear::{MAX_OPERATOR_ASK_DEFERRAL_SECS, SOURCE};
 use crate::supervisor_continuity::MAX_HANDOFF_RECEIPT_BYTES;
 
 const SESSION: &str = "factory-5f67";
+const NATIVE: &str = "019f84af-3121-7950-ba14-b01db2daa152";
 const APPROVAL: &str = "[2026-11-07 18:17] ✅ DECISION OPERATOR APPROVED: cut v9.99.1 unattended once green";
 
 struct Lane {
@@ -27,6 +27,7 @@ struct Lane {
 }
 
 impl Lane {
+    /// A Codex supervisor: Claude clears only on a hard limit.
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().to_path_buf();
@@ -41,9 +42,9 @@ impl Lane {
         queue.init().unwrap();
         let account = project.join("account");
         let mut supervisor = Agent::new_with_role("sup-5f67".into(), "calm-koala".into(), AgentRole::Supervisor);
-        supervisor.cc_session_id = Some("native-5f67".into());
+        supervisor.cc_session_id = Some(NATIVE.into());
         supervisor.factory_session = Some(SESSION.into());
-        supervisor.metadata.insert("supervisor_cli".into(), "claude".into());
+        supervisor.metadata.insert("supervisor_cli".into(), "codex".into());
         supervisor.metadata.insert("supervisor_account_dir".into(), account.to_string_lossy().into_owned());
         let store = SqliteAgentStore::open(&root).unwrap();
         store.init().unwrap();
@@ -54,29 +55,41 @@ impl Lane {
         epic.status = TaskStatus::InProgress;
         tasks.add(&epic).unwrap();
         tasks.append_note("cas-train", APPROVAL).unwrap();
-        let transcript = account
-            .join("projects")
-            .join(crate::factory_context_reset::claude_project_slug(&project.to_string_lossy()))
-            .join("native-5f67.jsonl");
+        let transcript = account.join("sessions").join(format!("rollout-{NATIVE}.jsonl"));
         std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-        std::fs::write(&transcript, "").unwrap();
+        std::fs::write(&transcript, format!("{}\n", json!({"type":"session_meta","payload":{"id":NATIVE,"cwd":project}}))).unwrap();
         Self { _temp: temp, root, project, transcript, queue, agents: vec![supervisor], state: MirrorScanState::default(), turn: 0 }
+    }
+
+    fn append(&self, rows: &[serde_json::Value]) {
+        let mut file = std::fs::OpenOptions::new().append(true).open(&self.transcript).unwrap();
+        for row in rows {
+            writeln!(file, "{row}").unwrap();
+        }
     }
 
     /// Append one supervisor turn; `end=false` leaves it running.
     fn turn(&mut self, input_tokens: u64, end: bool) {
         self.turn += 1;
-        let at = (chrono::Utc::now() + chrono::Duration::seconds(i64::from(self.turn))).to_rfc3339();
-        let id = format!("turn-{}", self.turn);
-        let mut lines = vec![json!({"type":"user","uuid":id,"timestamp":at,"message":{"content":"status?"}})];
+        self.append(&[json!({"timestamp":self.at(),"type":"event_msg","payload":{"type":"task_started","turn_id":format!("turn-{}", self.turn)}})]);
         if end {
-            lines.push(json!({"type":"assistant","timestamp":at,"message":{"id":format!("msg-{id}"),"role":"assistant",
-                "usage":{"input_tokens":input_tokens,"output_tokens":5},"content":[{"type":"text","text":"Done."}],"stop_reason":"end_turn"}}));
+            self.end_turn(input_tokens, None);
         }
-        let mut file = std::fs::OpenOptions::new().append(true).open(&self.transcript).unwrap();
-        for line in lines {
-            writeln!(file, "{line}").unwrap();
-        }
+    }
+
+    fn at(&self) -> String {
+        (chrono::Utc::now() + chrono::Duration::seconds(i64::from(self.turn))).to_rfc3339()
+    }
+
+    /// End the running turn; the total grows as billing does, far past the latest call.
+    fn end_turn(&self, input_tokens: u64, window: Option<u64>) {
+        let at = self.at();
+        self.append(&[
+            json!({"timestamp":at,"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":input_tokens},
+                "total_token_usage":{"input_tokens":input_tokens * 65 * u64::from(self.turn),"output_tokens":5 * self.turn},"model_context_window":window}}}),
+            json!({"timestamp":at,"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Done."}]}}),
+            json!({"timestamp":at,"type":"event_msg","payload":{"type":"task_complete","turn_id":format!("turn-{}", self.turn)}}),
+        ]);
     }
 
     fn scan(&mut self) {
@@ -120,31 +133,19 @@ pub fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
         let mut lane = Lane::new();
         let cap = cap.map(|cap| format!("supervisor_wake_input_budget={cap}\n")).unwrap_or_default();
         std::fs::write(lane.root.join("config.toml"), format!("[factory]\ncommander_mirror_enabled=false\n{cap}")).unwrap();
-        let native = "019f84af-3121-7950-ba14-b01db2daa152";
-        lane.agents[0].cc_session_id = Some(native.into());
-        lane.agents[0].metadata.insert("supervisor_cli".into(), "codex".into());
-        crate::store::open_agent_store(&lane.root).unwrap().update(&lane.agents[0]).unwrap();
-        lane.transcript = PathBuf::from(&lane.agents[0].metadata["supervisor_account_dir"]).join("sessions").join(format!("rollout-{native}.jsonl"));
-        std::fs::create_dir_all(lane.transcript.parent().unwrap()).unwrap();
-        std::fs::write(&lane.transcript, format!("{}\n", json!({"type":"session_meta","payload":{"id":native,"cwd":lane.project}}))).unwrap();
-        let append = |lane: &Lane, n: u64, input: u64, hard_limit: bool| {
-            let at = (chrono::Utc::now() + chrono::Duration::seconds(n as i64)).to_rfc3339();
-            let mut file = std::fs::OpenOptions::new().append(true).open(&lane.transcript).unwrap();
-            let turn_id = format!("turn-{n}");
-            writeln!(file, "{}", json!({"timestamp":at,"type":"event_msg","payload":{"type":"task_started","turn_id":turn_id}})).unwrap();
-            if !hard_limit {
-                writeln!(file, "{}", json!({"timestamp":at,"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":input},"total_token_usage":{"input_tokens":input*n,"output_tokens":n*5},"model_context_window":window}}})).unwrap();
-                writeln!(file, "{}", json!({"timestamp":at,"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"status ".repeat(1500)}]}})).unwrap();
-            }
-            writeln!(file, "{}", json!({"timestamp":at,"type":"event_msg","payload":{"type":"task_complete","turn_id":turn_id,
-                "error":hard_limit.then(|| json!({"codex_error_info":"context_window_exceeded"}))}})).unwrap();
-        };
         // The clear starts at 90% of the budget: one token under waits, the floor clears.
         let floor = threshold * 9 / 10;
-        append(&lane, 1, floor - 1, false);
+        lane.turn(0, false);
+        lane.end_turn(floor - 1, Some(window));
         lane.scan();
         assert!(lane.handoffs().is_empty());
-        append(&lane, 2, if hard_limit { floor - 1 } else { floor }, hard_limit);
+        lane.turn(0, false);
+        if hard_limit {
+            lane.append(&[json!({"timestamp":lane.at(),"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-2",
+                "error":{"codex_error_info":"context_window_exceeded"}}})]);
+        } else {
+            lane.end_turn(floor, Some(window));
+        }
         lane.scan();
         assert_eq!(lane.handoffs().len(), 1);
         let request = crate::factory_daemon_health::take_supervisor_restart(&lane.root, SESSION, chrono::Utc::now()).unwrap();
@@ -156,19 +157,30 @@ pub fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
     }
 }
 
+/// cas-36ded6aa: Claude compacts by itself, so size never restarts its
+/// supervisor. Only the error that compaction could not prevent does.
 // app-test #[test]
-pub fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
+pub fn claude_supervisor_restarts_on_a_hard_context_limit_not_on_size() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
-    lane.turn(1_300_000, true);
-    lane.scan();
-    assert_eq!(lane.handoffs().len(), 1);
-    assert!(lane.current_handoff().content.contains(APPROVAL));
-    let request = crate::factory_daemon_health::take_supervisor_restart(&lane.root, SESSION, chrono::Utc::now()).unwrap();
-    assert_eq!(request.requester, SOURCE);
-    assert!(lane.queue.peek_all(500).unwrap().is_empty());
-    lane.scan();
-    assert!(!lane.restart_path().exists());
+    lane.agents[0].metadata.insert("supervisor_cli".into(), "claude".into());
+    crate::store::open_agent_store(&lane.root).unwrap().update(&lane.agents[0]).unwrap();
+    lane.transcript = PathBuf::from(&lane.agents[0].metadata["supervisor_account_dir"]).join("projects")
+        .join(crate::factory_context_reset::claude_project_slug(&lane.project.to_string_lossy()))
+        .join(format!("{NATIVE}.jsonl"));
+    std::fs::create_dir_all(lane.transcript.parent().unwrap()).unwrap();
+    std::fs::write(&lane.transcript, "").unwrap();
+    for (id, text, error) in [("a", "Done.", false), ("b", "Prompt is too long", true)] {
+        let at = lane.at();
+        lane.append(&[
+            json!({"type":"user","uuid":id,"timestamp":at,"message":{"content":"status?"}}),
+            json!({"type":"assistant","timestamp":at,"isApiErrorMessage":error,"message":{"id":format!("msg-{id}"),"role":"assistant",
+                "usage":{"input_tokens":1_300_000,"output_tokens":5},"content":[{"type":"text","text":text}],"stop_reason":"end_turn"}}),
+        ]);
+        lane.scan();
+        assert_eq!(lane.handoffs().len(), usize::from(error), "{text}");
+        assert_eq!(lane.restart_path().is_file(), error, "{text}");
+    }
 }
 
 /// GH #2922: a real agy row names gemini-4-neon-xhigh but no window. Its
@@ -183,7 +195,7 @@ pub fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes
     lane.agents[0].metadata.insert("supervisor_cli".into(), "agy".into());
     lane.agents[0].metadata.remove("supervisor_account_dir");
     crate::store::open_agent_store(&lane.root).unwrap().update(&lane.agents[0]).unwrap();
-    let logs = cas_pty::agy_state_dir().unwrap().join("brain/native-5f67/.system_generated/logs");
+    let logs = cas_pty::agy_state_dir().unwrap().join("brain").join(NATIVE).join(".system_generated/logs");
     std::fs::create_dir_all(&logs).unwrap();
     for (n, model, input) in [(0u64, "gemini-4-neon-xhigh", 368_639u64), (1, "gemini-3-flash", 300_000)] {
         let at = (chrono::Utc::now() + chrono::Duration::seconds(n as i64)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -208,7 +220,7 @@ pub fn grok_prompt_size_over_the_clear_floor_hands_off_and_clears_once() {
     lane.agents[0].metadata.insert("supervisor_cli".into(), "grok".into());
     crate::store::open_agent_store(&lane.root).unwrap().update(&lane.agents[0]).unwrap();
     let account = PathBuf::from(&lane.agents[0].metadata["supervisor_account_dir"]);
-    lane.transcript = account.join("sessions/project/native-5f67/updates.jsonl");
+    lane.transcript = account.join("sessions/project").join(NATIVE).join("updates.jsonl");
     std::fs::create_dir_all(lane.transcript.parent().unwrap()).unwrap();
     std::fs::write(lane.transcript.with_file_name("signals.json"), json!({"contextWindowTokens":256_000}).to_string()).unwrap();
     std::fs::write(&lane.transcript, "").unwrap();
@@ -221,7 +233,7 @@ pub fn grok_prompt_size_over_the_clear_floor_hands_off_and_clears_once() {
             (json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}), meta),
             (json!({"sessionUpdate":"turn_completed","prompt_id":format!("p{n}"),"usage":{"inputTokens":total,"outputTokens":5}}), json!({})),
         ] {
-            writeln!(file, "{}", json!({"timestamp":at,"method":"session/update","params":{"sessionId":"native-5f67","update":update,"_meta":meta}})).unwrap();
+            writeln!(file, "{}", json!({"timestamp":at,"method":"session/update","params":{"sessionId":NATIVE,"update":update,"_meta":meta}})).unwrap();
         }
     };
     append(&lane, 1, 184_319);
@@ -251,86 +263,28 @@ pub fn over_budget_wake_waits_for_idle_and_never_clears_mid_turn() {
     lane.scan();
     assert!(lane.handoffs().is_empty());
     assert!(!lane.restart_path().exists());
-    let mut file = std::fs::OpenOptions::new().append(true).open(&lane.transcript).unwrap();
-    writeln!(file, "{}", json!({"type":"assistant","timestamp":chrono::Utc::now().to_rfc3339(),"message":{"id":"msg-late","role":"assistant",
-        "usage":{"input_tokens":20_000,"output_tokens":5},"content":[{"type":"text","text":"Done."}],"stop_reason":"end_turn"}})).unwrap();
+    lane.end_turn(20_000, None);
     lane.scan();
     assert_eq!(lane.handoffs().len(), 1);
     assert!(lane.restart_path().is_file());
 }
 
 /// GH #1665: repeated cache reads measure billing, not live context pressure.
+/// State saved from a cumulative total never clears a 116,844-token session.
 // app-test #[test]
-pub fn cached_wake_replay_uses_latest_call_and_reported_window() {
+pub fn legacy_cumulative_trigger_does_not_clear_a_small_context() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();
-    lane.turn(0, false);
-    let at = chrono::Utc::now().to_rfc3339();
-    let mut file = std::fs::OpenOptions::new().append(true).open(&lane.transcript).unwrap();
-    // 78 calls, first 62,490, peak 116,844, cumulative 7,627,334.
-    for call in 0..78 {
-        let input = match call { 0 => 62_490, 77 => 116_844, _ => 98_000 };
-        writeln!(file, "{}", json!({"type":"assistant","timestamp":at,"message":{
-            "id":format!("cached-{call}"),"role":"assistant",
-            "usage":{"input_tokens":100,"cache_read_input_tokens":input - 200,
-                "cache_creation_input_tokens":100,"output_tokens":5},
-            "content":[{"type":"text","text":"ok"}],
-            "stop_reason":if call == 77 { "end_turn" } else { "tool_use" }
-        }})).unwrap();
-    }
     let legacy_dir = lane.root.join(SOURCE);
     std::fs::create_dir_all(&legacy_dir).unwrap();
     std::fs::write(legacy_dir.join(format!("{}.json", lane.agents[0].id)), json!({
-        "agent_id":lane.agents[0].id, "harness_session":"native-5f67", "trigger_tokens":7_627_334,
-        "budget":1_000_000, "triggered_at":at, "phase":{"phase":"deferred"}
+        "agent_id":lane.agents[0].id, "harness_session":NATIVE, "trigger_tokens":7_627_334,
+        "budget":1_000_000, "triggered_at":lane.at(), "phase":{"phase":"deferred"}
     }).to_string()).unwrap();
+    lane.turn(116_844, true);
     lane.scan();
     assert!(lane.handoffs().is_empty());
     assert!(!lane.restart_path().exists());
-    lane.scan();
-    let skipped: Vec<_> = lane.queue.peek_all(500).unwrap().into_iter()
-        .filter(|row| row.source == "supervisor-auto-clear:latest-call-below-threshold")
-        .collect();
-    assert!(skipped.is_empty());
-
-    // A prompt at 85% of a harness-reported 200K window triggers even
-    // though the absolute cap is 1M. Reuse the daemon scanner, not a helper.
-    lane.turn(0, false);
-    writeln!(file, "{}", json!({"type":"assistant","timestamp":at,"model_context_window":200_000,
-        "message":{"id":"near-window","role":"assistant",
-            "usage":{"input_tokens":100,"cache_read_input_tokens":169_800,
-                "cache_creation_input_tokens":100,"output_tokens":5},
-            "content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}
-    })).unwrap();
-    lane.scan();
-    assert_eq!(lane.handoffs().len(), 1);
-
-}
-
-/// cas-27e3: Claude compacted a 1M-window supervisor at ~967k while Cassy
-/// waited for its 1,000,000 cap; Claude transcripts carry no window. With the
-/// window from Claude's statusline input, the budget is 80% of it and the
-/// handoff starts at 90% of that budget, below Claude's own compaction point
-/// (about the window less 33k) at either size. cas-9fc7: a supervisor that
-/// stopped at 596K of a 600K budget slept there for 11 hours.
-// app-test #[test]
-pub fn claude_statusline_window_starts_handoff_near_budget_before_compaction() {
-    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    for (window, below, above) in [(200_000, 143_999, 144_000), (1_000_000, 719_999, 720_000)] {
-        let mut lane = Lane::new();
-        let input = json!({"session_id":"native-5f67","context_window":{"context_window_size":window}});
-        let info = test_hooks().parse_claude_code_input(&input.to_string()).unwrap();
-        crate::supervisor_auto_clear::record_harness_window(
-            &lane.root, info.session_id.as_deref().unwrap(), info.context_window_size.unwrap(),
-        );
-        lane.turn(below, true);
-        lane.scan();
-        assert!(lane.handoffs().is_empty(), "{window}: {below} is under the floor");
-        lane.turn(above, true);
-        lane.scan();
-        assert_eq!(lane.handoffs().len(), 1, "{window}: {above} is at the floor");
-        assert!(lane.restart_path().is_file(), "{window}: restart queued");
-    }
 }
 
 // app-test #[test]
@@ -642,7 +596,7 @@ pub fn auto_clear_handoff_receipt_enforces_hard_size_cap_preserving_live_state()
         state_dir.join(format!("{}.json", lane.agents[0].id)),
         json!({
             "agent_id": lane.agents[0].id,
-            "harness_session": "native-5f67",
+            "harness_session": NATIVE,
             "trigger_tokens": 1_300_000,
             "latest_call": true,
             "budget": 1_000_000,

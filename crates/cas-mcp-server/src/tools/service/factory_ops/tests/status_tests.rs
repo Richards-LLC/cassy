@@ -1377,6 +1377,7 @@ fn context_band_follows_configured_checkpoint_and_rearm_cas_8832() {
     );
     worker.factory_session = Some("sess-k4".into());
     worker.metadata.insert("worker_task_id".into(), "cas-t1".into());
+    worker.metadata.insert("worker_cli".into(), "codex".into());
 
     for (threshold, input, expected_band, expected_limit_k) in [
         (60, 350_000, "ok", 600),

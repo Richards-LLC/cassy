@@ -504,7 +504,7 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
     };
     // A confirmed clear keeps the agent ID and moves the Claude session, whose
     // statusline reports the 1M model window. Claude compacts in the 400,000
-    // its launch pins, so the limit is 80% of that (cas-36ded6aa).
+    // its launch pins, so the limit stops at 80% of that (cas-36ded6aa).
     worker.cc_session_id = Some("claude-session-cleared".into());
     crate::store::open_agent_store(&root).unwrap().update(&worker).unwrap();
     crate::supervisor_auto_clear::record_harness_window(&root, "claude-session-cleared", 1_000_000);
@@ -512,7 +512,7 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
     let rows = measure(&worker, 320_000);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
-    assert!(rows[0].prompt.contains("(worker limit 320000; 80% of the 400000-token model window)"), "{}", rows[0].prompt);
+    assert!(rows[0].prompt.contains("(worker limit 320000; 80% of the 400000-token window Claude compacts in)"), "{}", rows[0].prompt);
     // The worker's MCP notice reads the same decision.
     let notice = |agent: &Agent| crate::mcp::tools::service::factory_ops::worker_context_notice(
         &root, agent, Some(&transcript));

@@ -827,6 +827,58 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(!held(), "keep on the first rejection after an approval");
 }
 
+/// cas-200efa20: without a factory no supervisor can rule, so the session that
+/// owns the task does. A factory worker's own note still settles nothing.
+#[tokio::test]
+async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_200efa20() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let repo = f.dir.path();
+    let config = f.cas_dir().join("config.toml");
+    std::fs::write(&config, std::fs::read_to_string(&config).unwrap().replace("enabled=false", "enabled=true")).unwrap();
+    env.remove("CAS_FACTORY_MODE");
+    env.remove("CAS_FACTORY_SESSION");
+    env.remove("CAS_AGENT_ROLE");
+    let agents = open_agent_store(&f.cas_dir()).unwrap();
+    for id in ["nocode-worker-session", "nocode-supervisor-session"] { agents.unregister(id).unwrap(); }
+    let id = "cas-200e";
+    agents.register(&Agent::new("solo-session".into(), "solo".into())).unwrap();
+    let core = CasCore::with_daemon(f.cas_dir(), None, None);
+    core.set_agent_id_for_testing("solo-session".into());
+    let solo = CasService::new(core, None);
+    let mut task = assigned(id, TaskType::Bug, "main");
+    task.status = TaskStatus::Open;
+    task.assignee = None;
+    f.put(&task);
+    call(&solo, serde_json::json!({"action":"start", "id":id})).await;
+    std::fs::write(repo.join("feature.rs"), "pub fn feature() {}\n").unwrap();
+    git(repo, &["add", "feature.rs"]);
+    git(repo, &["commit", "-qm", &format!("fix({id}): repair")]);
+    git(repo, &["push", "-q", "origin", "main"]);
+
+    let verdicts = CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap();
+    let reject = |round: &str| {
+        let mut verdict = cas_types::Verification::new(format!("ver-200e-{round}"), id.into());
+        verdict.status = cas_types::VerificationStatus::Rejected;
+        verdicts.add(&verdict).unwrap();
+    };
+    let close = || async {
+        match solo.task(Parameters(serde_json::from_value(serde_json::json!({"action":"close", "id":id, "reason":"Repair delivered"})).unwrap())).await {
+            Ok(result) => format!("{:?}", result.content),
+            Err(error) => error.message.to_string(),
+        }
+    };
+    let rule = |note: &str| call(&solo, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note}));
+    println!("ZERO {}", close().await);
+    reject("1");
+    reject("2");
+    rule("approach: keep the list is needed").await;
+    let refused = close().await;
+    println!("REPRO {refused}");
+    println!("OWNER {:?} {:?} {:?}", f.task(id).assignee, f.task(id).deliverables.factory_branch_start, f.task(id).status);
+    assert_eq!(crate::gates::codes_in(&refused), ["G-999"], "{refused}");
+}
+
 /// Ordinary parks must make all close-reason proof portable before handing
 /// the delivery to a verifier on another machine (cas-dae1).
 #[tokio::test(flavor = "multi_thread")]

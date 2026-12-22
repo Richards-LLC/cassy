@@ -2059,7 +2059,6 @@ fn hand_to_crown_holder(
 ) -> Option<Result<String, String>> {
     use crate::cloud::peer_mailbox::{MERGE_READY_KEY_PREFIX, PeerScope, PeerSend, attach_message_intent, enqueue_feedback};
     let git = crate::worktree::GitOperations::new(candidate.repository.clone());
-    // An unknown default branch goes on to the merge, which refuses and says how to set it.
     if !crate::tools::core::workflow::worktree_ops::merge_target::lead_only_branch(&git, &candidate.target_branch).unwrap_or(false) {
         return None;
     }

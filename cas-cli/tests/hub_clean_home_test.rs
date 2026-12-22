@@ -419,11 +419,21 @@ fn post_swap_preserves_operator_stop_but_recovers_a_crashed_hub() {
     let crashed = paths.read_process_record().unwrap();
     assert_eq!(unsafe { libc::kill(crashed.pid as i32, libc::SIGKILL) }, 0);
     assert!(hub_fixture::wait_for_hub_exit(crashed.pid, CHILD_PROGRESS_TIMEOUT));
+    // Another process takes the dead hub's kernel-chosen port. If a parallel
+    // test already has it, this bind fails and the port is taken all the same.
+    let _port_taken = TcpListener::bind(("127.0.0.1", crashed.port));
     let update = cas_command(home.path(), &path)
         .args(["--json", "update", "--post-swap", "--from", "old",
             "--refresh-receipt", receipt_path.to_str().unwrap()])
         .output().unwrap();
-    assert!(update.status.success(), "{}", String::from_utf8_lossy(&update.stderr));
+    // The private home, and hub.log with it, is deleted when this test fails.
+    let log = fs::read(paths.log_path()).unwrap_or_default();
+    assert!(
+        update.status.success(),
+        "{}\nhub.log tail:\n{}",
+        String::from_utf8_lossy(&update.stderr),
+        String::from_utf8_lossy(&log[log.len().saturating_sub(4096)..])
+    );
     let receipt: Value = serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
     let hub = &receipt["hub_restart"];
     assert_eq!(hub["action"], "started", "{receipt}");
@@ -433,7 +443,26 @@ fn post_swap_preserves_operator_stop_but_recovers_a_crashed_hub() {
     assert_eq!(hub["recovery_attempted"], false, "{receipt}");
     assert!(hub["failure"].is_null(), "{receipt}");
     assert!(hub["transport_warning"].is_string(), "{receipt}");
-    assert_ne!(paths.read_process_record().unwrap().pid, crashed.pid);
+    let recovered = paths.read_process_record().unwrap();
+    assert_ne!(recovered.pid, crashed.pid);
+    assert_ne!(recovered.port, crashed.port, "the held port cannot be reused");
+    assert!(recovered.kernel_assigned_port);
+
+    // A chosen port is never swapped. A record from before the field existed
+    // reads the same way, because false is not written.
+    assert_eq!(unsafe { libc::kill(recovered.pid as i32, libc::SIGKILL) }, 0);
+    assert!(hub_fixture::wait_for_hub_exit(recovered.pid, CHILD_PROGRESS_TIMEOUT));
+    let _pinned_port_taken = TcpListener::bind(("127.0.0.1", recovered.port));
+    let pinned = cas::hub::HubProcessRecord { kernel_assigned_port: false, ..recovered };
+    paths.write_process_record(&pinned).unwrap();
+    let update = cas_command(home.path(), &path)
+        .args(["--json", "update", "--post-swap", "--from", "old",
+            "--refresh-receipt", receipt_path.to_str().unwrap()])
+        .output().unwrap();
+    let stderr = String::from_utf8_lossy(&update.stderr);
+    assert!(!update.status.success(), "{stderr}");
+    let refusal = format!("bind hub listener 127.0.0.1:{}: Address already in use", pinned.port);
+    assert!(stderr.contains(&refusal), "{stderr}");
 }
 
 #[cfg(target_os = "linux")]

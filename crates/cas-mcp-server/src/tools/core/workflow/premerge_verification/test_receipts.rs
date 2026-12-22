@@ -138,6 +138,12 @@ pub(super) fn require(core: &CasCore, task: &Task, repo: &Path, source: &str, ta
         Err(reason) => return Ok(Some(serde_json::json!({"commit": head, "unknown": reason}))),
         Ok(Err(missing)) => missing,
     };
+    // Reopens the worker's ready for this commit. The time keeps a repeated hold its own row.
+    cas_store::note_delivery_reason(
+        &core.cas_root, &task.id, &cas_store::DeliveryReason::held("tests_not_run"),
+        Some(&format!("{head} {}", chrono::Utc::now().to_rfc3339())),
+        &core.get_agent_id().unwrap_or_else(|_| "unregistered".to_string()),
+    );
     let mut error = fail(format!(
         "task {}: review not started. These suites have no passing run at {}:\n{}\nThe worker runs each command once on that commit, then retry the merge. If a crate cannot be built here, the worker sends the supervisor a blocker with the build error; the supervisor's decision note `tests not run: <crate>: <reason>` lets the review start without it",
         task.id, short_sha(&head),

@@ -210,6 +210,7 @@ fn regenerated_reference_history_is_not_a_dropped_delivery_cas_2ea6() {
     git(p, &["checkout", "-q", "main"]);
     write("scripts/gen-builtin-reference-history.sh", GENERATOR);
     write("cas-cli/src/builtins/agents/task-verifier.body.md", "Verify the task.\n");
+    write("cas-cli/src/builtins/agents/task-verifier.codex-wording.json", "{\"lines\": {}, \"text\": {}}\n");
     write("cas-cli/src/builtins/skills/demo/SKILL.md", "# Demo\n");
     git(p, &["add", "-A"]);
     git(p, &["commit", "-q", "-m", "builtins"]);

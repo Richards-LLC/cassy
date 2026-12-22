@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use super::record_parked_pull_row;
+use super::tasks::local_task;
 use super::scope::{
     entity_matches_project, pull_wire_id, row_attribution, task_dependency_matches_project,
 };
@@ -13,7 +14,7 @@ use crate::{
 };
 use crate::error::CasError;
 use crate::store::TaskStore;
-use cas_store::DependencyRemoval;
+use cas_store::{DependencyRemoval, wait_budget};
 use crate::types::{Dependency, DependencyType};
 
 #[derive(Debug, Deserialize)]
@@ -189,9 +190,19 @@ fn apply_task_dependencies(
             continue;
         }
 
-        let from_exists = task_store.get(&dependency.from_id).is_ok();
-        let to_exists = task_store.get(&dependency.to_id).is_ok();
-        if !from_exists || !to_exists {
+        let both_exist = local_task(task_store, &dependency.from_id)
+            .and_then(|from| Ok(from.is_some() && local_task(task_store, &dependency.to_id)?.is_some()));
+        let both_exist = match both_exist {
+            Ok(both_exist) => both_exist,
+            Err(error) => {
+                result.errors.push(format!(
+                    "Task dependency endpoint error ({}:{}): {error}",
+                    dependency.from_id, dependency.to_id
+                ));
+                continue;
+            }
+        };
+        if !both_exist {
             tracing::warn!(
                 from_id = %dependency.from_id,
                 to_id = %dependency.to_id,
@@ -287,6 +298,38 @@ impl CloudSyncer {
         team_id: Option<&str>,
         incremental: bool,
         result: &mut SyncResult,
+    ) {
+        let healed = self.heal_task_dependencies(
+            raw_dependencies, endpoint_tasks, task_store, current_project_id, team_id, incremental,
+            result,
+        );
+        match healed {
+            Ok(report) => Self::record_dependency_heal(result, report),
+            // A step that failed must not hold up the rows after it (cas-0b93).
+            // Without the time of the last repair, the next pull runs one.
+            Err(error) => {
+                let key = dependency_reconcile_key(team_id, current_project_id);
+                let next = match self.queue.delete_metadata(&key) {
+                    Ok(_) => "The next pull compares them again.",
+                    Err(_) => "A later pull compares them again.",
+                };
+                result.errors.push(format!(
+                    "Task dependencies were not all compared with Cloud: {error}. {next}"
+                ));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn heal_task_dependencies(
+        &self,
+        raw_dependencies: Vec<serde_json::Value>,
+        endpoint_tasks: Option<Vec<serde_json::Value>>,
+        task_store: &dyn TaskStore,
+        current_project_id: &str,
+        team_id: Option<&str>,
+        incremental: bool,
+        result: &mut SyncResult,
     ) -> Result<DependencyHealReport, CasError> {
         let local_before = local_dependency_map(task_store)?;
         let remote = remote_dependency_state(&raw_dependencies, current_project_id);
@@ -324,13 +367,18 @@ impl CloudSyncer {
         // envelope itself when no watermark was sent, otherwise one extra
         // `types=task_dependencies` request, taken on an interval.
         let snapshot = if incremental {
-            match self.due_dependency_reconcile(team_id, current_project_id)?
+            let due = self.due_dependency_reconcile(team_id, current_project_id)?
                 || pending_operations
                     .values()
                     .any(|row| row.last_reason.as_deref() == Some("orphan_dependency")
                         || (row.retry_count < self.config.max_retries
-                            && row.last_reason.as_deref().is_some_and(crate::sync_queue::dependency_repair_reason)))
-            {
+                            && row.last_reason.as_deref().is_some_and(crate::sync_queue::dependency_repair_reason)));
+            if due {
+                // This pass may settle what made the comparison due. Without the
+                // time of the last one, it stays due until a pass finishes.
+                self.queue.delete_metadata(&dependency_reconcile_key(team_id, current_project_id))?;
+            }
+            match due {
                 false => None,
                 true => match self.fetch_dependency_snapshot(team_id, current_project_id) {
                     Ok(raw_snapshot) => {
@@ -384,7 +432,7 @@ impl CloudSyncer {
         let quarantined = self.queue.quarantined_ids(EntityType::Task.as_str())?;
         let mut to_cloud = 0;
         let mut skipped_by_tombstone = 0;
-        for (entity_id, dependency) in local_after {
+        'edges: for (entity_id, dependency) in local_after {
             let prior = pending_operations.get(&entity_id);
             let repairable = prior.is_some_and(|row| {
                 row.operation == SyncOperation::Upsert
@@ -490,9 +538,10 @@ impl CloudSyncer {
                         continue;
                     }
                     Err(error) => {
-                        return Err(CasError::Other(format!(
-                            "Cannot read dependency endpoint {id}: {error}"
-                        )));
+                        result.errors.push(format!(
+                            "Task dependency endpoint error ({entity_id}): cannot read {id}: {error}"
+                        ));
+                        continue 'edges;
                     }
                 };
                 if task.scope != crate::types::Scope::Project
@@ -528,7 +577,7 @@ impl CloudSyncer {
                 }
                 endpoints.push(task);
             }
-            if self.queue.stage_healed_dependency(
+            match self.queue.stage_healed_dependency(
                 &entity_id,
                 &payload,
                 &endpoints,
@@ -537,15 +586,21 @@ impl CloudSyncer {
                 current_project_id,
                 refusal,
                 self.config.max_retries,
-            )? {
-                to_cloud += 1;
+            ) {
+                Ok(staged) => to_cloud += usize::from(staged),
+                Err(error) => result.errors.push(format!(
+                    "Task dependency repair error ({entity_id}): {error}. A later pull tries it again."
+                )),
             }
         }
 
-        self.queue.set_metadata(
-            &dependency_reconcile_key(team_id, current_project_id),
-            &Utc::now().to_rfc3339(),
-        )?;
+        // A pass that met a busy database is repeated, and compares again.
+        if !wait_budget::gave_up_busy() {
+            self.queue.set_metadata(
+                &dependency_reconcile_key(team_id, current_project_id),
+                &Utc::now().to_rfc3339(),
+            )?;
+        }
         // Follow the cloud's 90-day tombstone horizon so the ledger cannot
         // outlive the server's own memory of the delete.
         let _ = self.queue.prune_dependency_tombstones(Utc::now());

@@ -38,6 +38,27 @@ impl SyncQueue {
         Ok(())
     }
 
+    /// Save the position a finished pull reached. A pull that `started_from` a
+    /// saved position replaces it only while it is still there: `--full` and
+    /// purge clear it to ask for everything again, and a pull already running
+    /// must not put it back (cas-0b93).
+    pub fn save_pull_position(
+        &self,
+        key: &str,
+        started_from: Option<&str>,
+        pulled_at: &str,
+    ) -> Result<(), CasError> {
+        if started_from.is_none() {
+            return self.set_metadata(key, pulled_at);
+        }
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE sync_metadata SET value = ?2 WHERE key = ?1",
+            params![key, pulled_at],
+        )?;
+        Ok(())
+    }
+
     /// The newest pull watermark of this store: the personal pull or the
     /// team pull for `project_id`, whichever is later.
     pub fn newest_pull_at(

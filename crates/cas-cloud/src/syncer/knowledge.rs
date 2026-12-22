@@ -450,6 +450,7 @@ impl CloudSyncer {
         if !self.is_available() {
             return Ok(report);
         }
+        let _busy = cas_store::wait_budget::busy_scope();
         let token = self
             .cloud_config
             .token
@@ -457,7 +458,8 @@ impl CloudSyncer {
             .ok_or_else(|| CasError::Other("Not logged in".to_string()))?;
 
         let mut params = vec![format!("types={KNOWLEDGE_ENTITY}")];
-        if let Some(since) = self.queue().get_metadata(LAST_PULL_KEY)? {
+        let started_from = self.queue().get_metadata(LAST_PULL_KEY)?;
+        if let Some(since) = &started_from {
             params.push(format!("since={since}"));
         }
         // Send the active team so the server can narrow to it. Without this a
@@ -598,11 +600,24 @@ impl CloudSyncer {
             match self.apply_knowledge_record(store, record) {
                 Ok(true) => {
                     report.applied += 1;
-                    self.note_pulled_page_authorship(&page_id, authored_here, &mut report);
+                    if let Err(e) = self.note_pulled_page_authorship(&page_id, authored_here) {
+                        let what = "could not record the page's authorship";
+                        report.errors.push((page_id, unsaved_page_error(what, &e)));
+                    }
                 }
                 Ok(false) => report.locked_preserved += 1,
                 Err(e) => report.errors.push((rel_path, unsaved_page_error("page not saved", &e))),
             }
+        }
+
+        // The next pull asks for the same rows, so this is the one error to
+        // report (cas-0b93).
+        if cas_store::wait_budget::gave_up_busy() {
+            report.errors = vec![(
+                "(all)".into(),
+                stopped_pull_error("not every page was saved", &"the local database was busy"),
+            )];
+            return Ok(report);
         }
 
         // Advance the watermark to the SERVER's clock, not ours. Client
@@ -613,7 +628,7 @@ impl CloudSyncer {
         // sends no `pulled_at` the mark is left alone, so the next pull
         // re-requests the same window rather than skipping it.
         if let Some(pulled_at) = body.get("pulled_at").and_then(|v| v.as_str()) {
-            let _ = self.queue().set_metadata(LAST_PULL_KEY, pulled_at);
+            let _ = self.queue().save_pull_position(LAST_PULL_KEY, started_from.as_deref(), pulled_at);
         }
 
         report.starvation_warning = self.check_pull_starvation(envelope_was_empty, &project_id);
@@ -699,9 +714,8 @@ impl CloudSyncer {
         &self,
         page_id: &str,
         authored_here: Option<bool>,
-        report: &mut KnowledgePullReport,
-    ) {
-        let outcome = match authored_here {
+    ) -> Result<(), CasError> {
+        match authored_here {
             Some(true) => self
                 .queue()
                 .forget_unauthored_pull(KNOWLEDGE_PAGE_AUTHORSHIP, page_id)
@@ -711,16 +725,10 @@ impl CloudSyncer {
                 .record_unauthored_pull(
                     KNOWLEDGE_PAGE_AUTHORSHIP,
                     page_id,
-                    "pulled without origin_project; the project scope echoes the request",
+                    crate::sync_queue::PULLED_WITHOUT_ORIGIN,
                 )
                 .map(|_| ()),
             Some(false) => Ok(()),
-        };
-        if let Err(error) = outcome {
-            report.errors.push((
-                page_id.to_string(),
-                format!("could not record the page's authorship: {error}"),
-            ));
         }
     }
 
@@ -741,9 +749,7 @@ impl CloudSyncer {
             sources: Vec::new(),
             tombstones: Vec::new(),
         };
-        let report = store
-            .commit_ingest(&batch)
-            .map_err(|e| CasError::Other(format!("Failed to apply knowledge page: {e}")))?;
+        let report = store.commit_ingest(&batch)?;
         Ok(report.pages_written > 0)
     }
 
@@ -1976,6 +1982,20 @@ mod tests {
                 assert!(message.contains("`cas cloud sync --full`") && message.contains("not locked"), "{message}");
             }
             assert_eq!(position().as_deref(), Some("2026-12-21T12:00:00Z"));
+            faults.execute_batch("DROP TRIGGER fault_knowledge_pages;").unwrap();
+
+            // cas-0b93: a busy database ends the pull too. The page was saved
+            // without its marker, so a push could send it as this project's.
+            syncer.queue().delete_metadata(LAST_PULL_KEY).unwrap();
+            syncer.queue().with_connection(|conn| super::super::tests::pull_rig::busy_once(conn,
+                "CREATE TEMP TRIGGER busy BEFORE INSERT ON unauthored_pulled_rows
+                 BEGIN SELECT busy_once('marker'); END;"));
+            let errors = syncer.pull_knowledge_pages(&store).unwrap().errors;
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].1.contains("database was busy"), "{errors:?}");
+            assert_eq!(position(), None);
+            syncer.pull_knowledge_pages(&store).unwrap();
+            assert!(syncer.queue().is_unauthored_pull(KNOWLEDGE_PAGE_AUTHORSHIP, "cas-kn900").unwrap());
         })
         .await
         .unwrap();

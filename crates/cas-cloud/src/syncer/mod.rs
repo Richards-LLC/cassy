@@ -864,6 +864,7 @@ impl CloudSyncer {
     }
 }
 
+#[derive(Clone, Copy)]
 enum UpsertResult {
     Created,
     Updated,

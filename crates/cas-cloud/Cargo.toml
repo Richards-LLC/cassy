@@ -45,6 +45,9 @@ wiremock = { version = "0.6", optional = true }
 
 [dev-dependencies]
 cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+cas-project = { path = "../cas-project", features = ["test-support"] }
+# Test-only SQL function that fails as a busy database.
+rusqlite = { version = "0.39", features = ["functions"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 wiremock = "0.6"

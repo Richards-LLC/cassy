@@ -57,7 +57,7 @@ pub use types::{
     SyncOperation,
 };
 pub(crate) use types::QueuedWrite;
-pub use unauthored::UNAUTHORED_PULL_STATEMENTS;
+pub use unauthored::{PULLED_WITHOUT_ORIGIN, UNAUTHORED_PULL_STATEMENTS};
 
 /// Persistent sync queue backed by SQLite
 pub struct SyncQueue {
@@ -101,6 +101,12 @@ impl SyncQueue {
             conn: Mutex::new(conn),
             cas_dir: cas_dir.to_path_buf(),
         })
+    }
+
+    /// Reach the queue's own connection, to make one of its statements fail.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_connection(&self, step: impl FnOnce(&Connection)) {
+        step(&self.conn.lock().unwrap());
     }
 
     /// The `.cas` directory this queue was opened in.

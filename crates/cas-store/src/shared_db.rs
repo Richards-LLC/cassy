@@ -776,6 +776,7 @@ pub fn begin_immediate_with_retry_bounded<'a>(
             "BEGIN IMMEDIATE",
         ));
     }
+    crate::wait_budget::note_gave_up();
     // The bare "database is locked" is what made the original report
     // un-triageable: it does not say whether anything waited. State it.
     Err(StoreError::Other(format!(
@@ -993,6 +994,7 @@ pub fn begin_immediate_pooled_bounded(
         ));
     }
 
+    crate::wait_budget::note_gave_up();
     Err(StoreError::Other(format!(
         "database busy for {:.1}s across {attempts} attempt(s); another connection held the \
          write lock for the whole wait (last: {last_busy})",
@@ -1113,11 +1115,15 @@ pub fn ensure_column(
             if column_exists(conn, table, column) {
                 Ok(())
             } else {
-                Err(crate::error::StoreError::Database(e))
+                Err(e.into())
             }
         }
-        Err(e) => Err(crate::error::StoreError::Database(e)),
+        Err(e) => Err(e.into()),
     }
+}
+
+fn is_busy_store_error(error: &StoreError) -> bool {
+    matches!(error, StoreError::Database(error) if is_busy_error(error))
 }
 
 /// Execute a fallible closure with retry on SQLITE_BUSY errors.
@@ -1134,9 +1140,9 @@ where
     let base_delays_ms: [u64; 5] = [50, 100, 200, 400, 800];
 
     for base_ms in &base_delays_ms {
-        match f() {
+        match crate::wait_budget::busy_attempt(&f, is_busy_store_error) {
             Ok(val) => return Ok(val),
-            Err(crate::error::StoreError::Database(ref e)) if is_busy_error(e) => {
+            Err(ref e) if is_busy_store_error(e) => {
                 // Add ±50% jitter: actual delay is in [base/2, base*3/2]
                 let jitter_range = base_ms / 2;
                 let jitter = cheap_random_u64() % (jitter_range * 2 + 1);

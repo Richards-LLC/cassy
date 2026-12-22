@@ -12,9 +12,11 @@
 //! machinery that has to send it back as the base revision.
 
 use chrono::Utc;
-use rusqlite::{OptionalExtension, params};
+use cas_store::{CommitStep, StoreError};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::cloud::sync_queue::{EntityType, SyncQueue};
+use crate::cloud::sync_queue::unauthored::PULLED_WITHOUT_ORIGIN;
 use crate::error::CasError;
 
 pub use crate::migration::migrations::SYNC_REVISION_STATEMENTS;
@@ -192,6 +194,10 @@ impl SyncQueue {
         entity_id: &str,
         max_retries: i32,
     ) -> Result<usize, CasError> {
+        // A pass that will be repeated parks nothing: a parked row is not asked for again.
+        if cas_store::wait_budget::gave_up_busy() {
+            return Ok(0);
+        }
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute(
             "UPDATE sync_queue SET retry_count=?3, last_outcome='reconciliation_required',
@@ -212,7 +218,15 @@ impl SyncQueue {
         entity_id: &str,
         revision: i64,
     ) -> Result<(), CasError> {
-        let conn = self.conn.lock().unwrap();
+        Self::record_revision_on(&self.conn.lock().unwrap(), entity_type, entity_id, revision)
+    }
+
+    fn record_revision_on(
+        conn: &Connection,
+        entity_type: EntityType,
+        entity_id: &str,
+        revision: i64,
+    ) -> Result<(), CasError> {
         conn.execute(
             r#"
             INSERT INTO sync_revisions (entity_type, entity_id, revision, updated_at)
@@ -229,6 +243,36 @@ impl SyncQueue {
             ],
         )?;
         Ok(())
+    }
+
+    /// What saving a pulled entry, rule or skill also settles, in the same
+    /// transaction (cas-0b93): its Cloud `revision`, and the marker of a row not
+    /// authored here, which `ours` clears or sets; `None` leaves it. Settled
+    /// after the save, a failure lost it: a repeated pull skips a saved row.
+    pub fn pulled_row_step(
+        entity_type: EntityType,
+        revision: Option<i64>,
+        ours: Option<bool>,
+    ) -> CommitStep {
+        std::sync::Arc::new(move |tx, id| {
+            let settle = || {
+                if let Some(revision) = revision {
+                    Self::record_revision_on(tx, entity_type, id, revision)?;
+                }
+                match ours {
+                    Some(true) => Self::forget_unauthored_pull_on(tx, entity_type.as_str(), id)?,
+                    Some(false) => Self::record_unauthored_pull_on(
+                        tx, entity_type.as_str(), id, PULLED_WITHOUT_ORIGIN,
+                    )?,
+                    None => false,
+                };
+                Ok(())
+            };
+            settle().map_err(|error: CasError| match error {
+                CasError::Database(error) => StoreError::Database(error),
+                error => StoreError::Other(error.to_string()),
+            })
+        })
     }
 
     /// The last server revision this client observed for a row, if any.

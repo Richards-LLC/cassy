@@ -184,7 +184,11 @@ async fn artifact_note_append_survives_personal_and_team_reconciliation_once() {
             let entries = crate::store::open_store_local(&root).unwrap();
             let rules = crate::store::open_rule_store_local(&root).unwrap();
             let skills = crate::store::open_skill_store_local(&root).unwrap();
-            for _ in 0..2 {
+            for pass in 1..=2 {
+                // The local copy is older each time, so each pull applies the row. A
+                // restored proof used to leave this machine's time instead (cas-0b93).
+                cas_store::shared_db::shared_connection(&root.join("cas.db")).unwrap().lock().unwrap()
+                    .execute("UPDATE tasks SET updated_at = ?1", [task.updated_at.to_rfc3339()]).unwrap();
                 let result = if team {
                     syncer.pull_team("note-team", "note-project", &*entries, &*tasks, &*rules, &*skills)
                 } else {
@@ -196,8 +200,10 @@ async fn artifact_note_append_survives_personal_and_team_reconciliation_once() {
                         &*crate::store::open_commit_link_store(&root).unwrap())
                 }.unwrap();
                 assert!(result.errors.is_empty(), "{:?}", result.errors);
-                assert_eq!(result.pulled_tasks, 1, "Cloud row did not reconcile: {result:?}");
-                let notes = tasks.get(&task.id).unwrap().notes;
+                assert_eq!(result.pulled_tasks, 1, "pass {pass}: Cloud row did not reconcile: {result:?}");
+                let saved = tasks.get(&task.id).unwrap();
+                assert_eq!(saved.updated_at, published.updated_at, "pass {pass}");
+                let notes = saved.notes;
                 assert_eq!(notes.matches("Epic flow walk").count(), 1, "team={team}: {notes}");
                 assert_eq!(notes.matches("cells=16").count(), 1, "duplicated receipt body: {notes}");
                 assert!(notes.contains(&published.notes), "proof detached from receipt: {notes}");

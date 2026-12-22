@@ -93,7 +93,7 @@ fn ordinary_policy(sender: &WakeSender, pane: PaneWakeState) -> super::WakeDecis
     )
 }
 
-// app-test #[test]
+#[test]
 pub fn same_session_supervisor_decision_wakes_a_parked_worker_promptly() {
     let supervisor = registered(AgentRole::Supervisor, SUPERVISOR);
     for tool_call in [ToolCallEvidence::Idle, ToolCallEvidence::Unknown] {
@@ -135,7 +135,7 @@ pub fn same_session_supervisor_decision_wakes_a_parked_worker_promptly() {
     assert!(!ordinary_policy(&supervisor, settled).allowed);
 }
 
-// app-test #[test]
+#[test]
 pub fn hard_vetoes_still_hold_for_a_supervisor_decision() {
     let supervisor = registered(AgentRole::Supervisor, SUPERVISOR);
     let in_flight = repainting_pane(ToolCallEvidence::InFlight);
@@ -170,7 +170,7 @@ pub fn hard_vetoes_still_hold_for_a_supervisor_decision() {
     assert!(!unsettled.allowed, "{}", unsettled.reason);
 }
 
-// app-test #[test]
+#[test]
 pub fn ordinary_message_to_a_running_worker_keeps_the_normal_policy() {
     let supervisor = registered(AgentRole::Supervisor, SUPERVISOR);
     let pane = repainting_pane(ToolCallEvidence::Idle);
@@ -193,7 +193,7 @@ pub fn ordinary_message_to_a_running_worker_keeps_the_normal_policy() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn forged_or_foreign_session_senders_cannot_use_the_supervisor_decision_wake() {
     let pane = repainting_pane(ToolCallEvidence::Idle);
     for sender in [
@@ -224,7 +224,7 @@ pub fn forged_or_foreign_session_senders_cannot_use_the_supervisor_decision_wake
 
 /// cas-901f: a reminder the daemon fired for a worker reaches it once its
 /// turn has ended, though its harness keeps repainting the pane.
-// app-test #[test]
+#[test]
 pub fn cas_901f_fired_self_reminder_wakes_a_worker_whose_turn_has_ended() {
     let pane = repainting_pane(ToolCallEvidence::Idle);
     assert!(!ordinary_policy(&WakeSender::Daemon, pane).allowed, "the live decline");

@@ -795,11 +795,11 @@ fn truncate_path(path: &str, max_len: usize) -> String {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::{LOGO, LOGO_SMALL, MINION_LOGO, MINION_LOGO_SMALL};
 
-    // app-test #[test]
+    #[test]
     pub fn cassy_boot_wordmarks_fit_at_80_columns() {
         for logo in [LOGO, LOGO_SMALL, MINION_LOGO, MINION_LOGO_SMALL] {
             let rows: Vec<_> = logo.lines().filter(|row| !row.is_empty()).collect();

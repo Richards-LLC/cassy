@@ -1644,5 +1644,5 @@ impl TeamsManager {
 
 pub mod worker_hooks;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests;

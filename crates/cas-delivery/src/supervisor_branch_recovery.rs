@@ -1,6 +1,6 @@
 //! Explicit recovery of a dead worker's exact committed work. Publishing uses
 //! the authenticated successor's own ref and the normal private Git guard.
-use std::{any::Any, path::{Path, PathBuf}, time::Duration};
+use std::{any::Any, path::Path, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use cas_types::{Agent, AgentRole, AgentStatus, ClaimResult, TaskLease};
@@ -12,7 +12,6 @@ use crate::host::Application;
 use crate::worker_task_queue::WorkflowContext;
 
 pub trait RecoveryHooks {
-    fn repo_root(&self, root: &Path, target: &cas_types::WorkTarget) -> Result<PathBuf>;
     fn install_worker_pre_commit_hook(&self, path: &Path) -> Result<()>;
     /// The application's own core behind `core`, which binds the caller's
     /// supervisor authority and cached stores; `None` for any other value, so
@@ -208,7 +207,9 @@ pub fn recover(core: &dyn Any, task_id: &str, payload: &str) -> Result<Receipt> 
         bail!("cannot recover a terminal task");
     }
     let root = if let Some(target) = &task.deliverables.work_target {
-        Application.repo_root(core.root(), target)?
+        cas_repo_facts::repo_context::resolve_repo_context(core.root(), target)
+            .map_err(anyhow::Error::msg)?
+            .repo_root
     } else {
         core.root()
             .parent()

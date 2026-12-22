@@ -6,6 +6,13 @@ use super::delivery_attention::{
 };
 use crate::store::{open_agent_store, open_spawn_queue_store};
 
+/// The checkout a work target resolves to on this host, if one does.
+fn target_repo_root(cas_dir: &std::path::Path, target: &cas_types::WorkTarget) -> Option<std::path::PathBuf> {
+    cas_repo_facts::repo_context::resolve_repo_context(cas_dir, target)
+        .ok()
+        .map(|repo| repo.repo_root)
+}
+
 /// Withdraw obsolete task alarms at the probe cadence, even for a busy pane.
 /// Whether a daemon stall nudge's worker no longer holds its task (read
 /// only; the withdrawal is a stamp). cas-786a6: read in the selecting job.
@@ -189,7 +196,7 @@ pub fn read_row_facts(
             let repo_root = prompt.merge_alert.as_ref()
                 .and_then(|evidence| tasks.and_then(|tasks| tasks.get(&evidence.task_id).ok()))
                 .and_then(|task| task.deliverables.work_target
-                    .and_then(|target| mcp().resolve_repo_root(cas_dir, &target)))
+                    .and_then(|target| target_repo_root(cas_dir, &target)))
                 .unwrap_or_else(|| cas_dir.parent().unwrap_or(cas_dir).to_path_buf());
             crate::factory::director::DirectorData::load_with_stores_for_project(
                 cas_dir, None, false, None, None,
@@ -209,7 +216,7 @@ pub fn read_row_facts(
         let task = tasks.and_then(|tasks| tasks.get(&evidence.task_id).ok());
         let repo_root = task.as_ref()
             .and_then(|task| task.deliverables.work_target.as_ref())
-            .and_then(|target| mcp().resolve_repo_root(cas_dir, target))
+            .and_then(|target| target_repo_root(cas_dir, target))
             .unwrap_or_else(|| cas_dir.parent().unwrap_or(cas_dir).to_path_buf());
         facts.director_ready = Some(crate::factory::director::DirectorData::load_with_stores_for_project(
             cas_dir, None, false, None, None,
@@ -262,7 +269,7 @@ pub fn read_row_facts(
         let repo_root = task
             .as_ref()
             .and_then(|task| task.deliverables.work_target.clone())
-            .and_then(|work_target| mcp().resolve_repo_root(cas_dir, &work_target))
+            .and_then(|work_target| target_repo_root(cas_dir, &work_target))
             .unwrap_or_else(|| cas_dir.parent().unwrap_or(cas_dir).to_path_buf());
         let git = crate::prompt_revalidation::queued_merge_request_decision(
             &repo_root,

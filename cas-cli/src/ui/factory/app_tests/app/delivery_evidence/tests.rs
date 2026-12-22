@@ -3,21 +3,4 @@
 
 pub use cas_factory_runtime::factory::app::delivery_evidence::tests::*;
 
-use cas_factory_runtime::factory::app::delivery_evidence::tests as real;
-
-#[test]
-fn c2_evidence_joins_store_facts_with_git_evidence() {
-    real::c2_evidence_joins_store_facts_with_git_evidence();
-}
-
-#[test]
-fn cas_7809_stall_only_names_this_factorys_deliveries() {
-    real::cas_7809_stall_only_names_this_factorys_deliveries();
-}
-
-#[test]
-fn cas_f439_containment_cache_retries_unknown_and_invalidates_changed_tips() {
-    real::cas_f439_containment_cache_retries_unknown_and_invalidates_changed_tips();
-}
-
 include!("../../../../../../tests/factory_app/delivery_evidence.rs");

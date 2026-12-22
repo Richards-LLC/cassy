@@ -3,19 +3,11 @@
 
 pub use cas_factory_runtime::factory::app::tests::*;
 
-#[path = "tests/task_belongs_to_current_session_tests.rs"]
-pub mod task_belongs_to_current_session_tests;
-
 use cas_factory_runtime::factory::app::tests as real;
 
 #[test]
 fn agy_supervisor_queued_context_names_the_agy_tool_prefix() {
     real::agy_supervisor_queued_context_names_the_agy_tool_prefix();
-}
-
-#[test]
-fn apply_session_metadata_focus_retries_inference_once_assignee_lands_on_a_later_tick() {
-    real::apply_session_metadata_focus_retries_inference_once_assignee_lands_on_a_later_tick();
 }
 
 #[test]
@@ -29,16 +21,6 @@ fn apply_session_metadata_focus_updates_current_id_and_epic_state() {
 }
 
 #[test]
-fn branch_visible_epics_for_ahead_behind_dedupes_current_epic_referenced_by_a_task() {
-    real::branch_visible_epics_for_ahead_behind_dedupes_current_epic_referenced_by_a_task();
-}
-
-#[test]
-fn branch_visible_epics_for_ahead_behind_selects_current_and_referenced_epics_with_branches() {
-    real::branch_visible_epics_for_ahead_behind_selects_current_and_referenced_epics_with_branches();
-}
-
-#[test]
 fn c3b16_snapshot_applies_the_session_metadata_its_job_read() {
     real::c3b16_snapshot_applies_the_session_metadata_its_job_read();
 }
@@ -49,48 +31,8 @@ fn c4491f_applying_a_snapshot_reads_no_store_on_the_loop() {
 }
 
 #[test]
-fn cas_dbbe_filter_leaves_unfiltered_snapshot_untouched() {
-    real::cas_dbbe_filter_leaves_unfiltered_snapshot_untouched();
-}
-
-#[test]
-fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
-    real::cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task();
-}
-
-#[test]
 fn claude_custom_config_supervisor_intro_carries_context_fallback() {
     real::claude_custom_config_supervisor_intro_carries_context_fallback();
-}
-
-#[test]
-fn codex_supervisor_intro_uses_native_context_and_compact_trigger() {
-    real::codex_supervisor_intro_uses_native_context_and_compact_trigger();
-}
-
-#[test]
-fn detect_epic_falls_back_to_ready_subtasks_when_no_in_progress() {
-    real::detect_epic_falls_back_to_ready_subtasks_when_no_in_progress();
-}
-
-#[test]
-fn detect_epic_preferred_id_takes_priority_over_heuristic() {
-    real::detect_epic_preferred_id_takes_priority_over_heuristic();
-}
-
-#[test]
-fn detect_epic_preferred_id_takes_priority_over_open_branch_subtask_heuristic() {
-    real::detect_epic_preferred_id_takes_priority_over_open_branch_subtask_heuristic();
-}
-
-#[test]
-fn detect_epic_prefers_epic_with_active_subtasks_over_stale() {
-    real::detect_epic_prefers_epic_with_active_subtasks_over_stale();
-}
-
-#[test]
-fn detector_driven_adoption_without_metadata_keeps_inference_source() {
-    real::detector_driven_adoption_without_metadata_keeps_inference_source();
 }
 
 #[test]
@@ -114,16 +56,6 @@ fn epic_completed_clears_current_and_session_default_without_clearing_pin() {
 }
 
 #[test]
-fn epic_state_update_before_filter_retains_new_epic_tasks() {
-    real::epic_state_update_before_filter_retains_new_epic_tasks();
-}
-
-#[test]
-fn explicit_focus_sources_render_unassigned_window_but_inference_zero_subtask_is_gated() {
-    real::explicit_focus_sources_render_unassigned_window_but_inference_zero_subtask_is_gated();
-}
-
-#[test]
 fn grok_supervisor_intro_carries_handoff_and_supervisor_skills() {
     real::grok_supervisor_intro_carries_handoff_and_supervisor_skills();
 }
@@ -131,16 +63,6 @@ fn grok_supervisor_intro_carries_handoff_and_supervisor_skills() {
 #[test]
 fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     real::idle_factory_wake_waits_for_the_operator_cas_bff7();
-}
-
-#[test]
-fn inferred_epic_displayability_requires_session_agent_subtask() {
-    real::inferred_epic_displayability_requires_session_agent_subtask();
-}
-
-#[test]
-fn keeps_loaded_changes_when_git_refresh_is_due() {
-    real::keeps_loaded_changes_when_git_refresh_is_due();
 }
 
 #[test]
@@ -179,58 +101,8 @@ fn preferred_epic_id_from_session_metadata_named_filters_empty_missing_and_malfo
 }
 
 #[test]
-fn preserves_previous_changes_when_git_refresh_not_due() {
-    real::preserves_previous_changes_when_git_refresh_not_due();
-}
-
-#[test]
-fn refresh_then_handle_same_foreign_epic_started_event_does_not_adopt_focus() {
-    real::refresh_then_handle_same_foreign_epic_started_event_does_not_adopt_focus();
-}
-
-#[test]
-fn render_status_bar_surfaces_focused_worker_pane_branch_label() {
-    real::render_status_bar_surfaces_focused_worker_pane_branch_label();
-}
-
-#[test]
 fn reset_epic_state_clears_current_and_session_default_without_clearing_pin() {
     real::reset_epic_state_clears_current_and_session_default_without_clearing_pin();
-}
-
-#[test]
-fn runtime_detector_does_not_hijack_active_epic_with_stray_open_branch_epic() {
-    real::runtime_detector_does_not_hijack_active_epic_with_stray_open_branch_epic();
-}
-
-#[test]
-fn runtime_detector_picks_same_epic_as_init_when_no_current_epic() {
-    real::runtime_detector_picks_same_epic_as_init_when_no_current_epic();
-}
-
-#[test]
-fn runtime_detector_recovers_when_tracked_epic_disappears() {
-    real::runtime_detector_recovers_when_tracked_epic_disappears();
-}
-
-#[test]
-fn session_metadata_atomic_write_supports_concurrent_writers() {
-    real::session_metadata_atomic_write_supports_concurrent_writers();
-}
-
-#[test]
-fn session_metadata_collision_never_removes_unowned_tempfile() {
-    real::session_metadata_collision_never_removes_unowned_tempfile();
-}
-
-#[test]
-fn session_metadata_without_pinned_epic_id_still_parses() {
-    real::session_metadata_without_pinned_epic_id_still_parses();
-}
-
-#[test]
-fn session_shutdown_cancels_held_workers_reminders_cas_5f4b() {
-    real::session_shutdown_cancels_held_workers_reminders_cas_5f4b();
 }
 
 #[test]
@@ -239,41 +111,11 @@ fn session_worker_holds_reconcile_into_detector_and_clear_on_removal() {
 }
 
 #[test]
-fn set_factory_session_handles_missing_malformed_and_valid_created_at() {
-    real::set_factory_session_handles_missing_malformed_and_valid_created_at();
-}
-
-#[test]
-fn supervisor_intro_is_idempotent_for_a_factory_session() {
-    real::supervisor_intro_is_idempotent_for_a_factory_session();
-}
-
-#[test]
-fn sync_worker_pane_branch_titles_only_touches_worker_panes() {
-    real::sync_worker_pane_branch_titles_only_touches_worker_panes();
-}
-
-#[test]
-fn test_a91b_non_closed_task_ids_excludes_closed_epics() {
-    real::test_a91b_non_closed_task_ids_excludes_closed_epics();
-}
-
-#[test]
 fn test_claude_intro_prompts_carry_full_role_contract() {
     real::test_claude_intro_prompts_carry_full_role_contract();
 }
 
 #[test]
-fn trusted_factory_spawn_stamps_existing_standard_session_as_supervisor() {
-    real::trusted_factory_spawn_stamps_existing_standard_session_as_supervisor();
-}
-
-#[test]
 fn unchanged_db_refresh_reconciles_worker_holds_before_idle_detection() {
     real::unchanged_db_refresh_reconciles_worker_holds_before_idle_detection();
-}
-
-#[test]
-fn worker_removal_does_not_cancel_same_named_foreign_session_reminder() {
-    real::worker_removal_does_not_cancel_same_named_foreign_session_reminder();
 }

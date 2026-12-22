@@ -17,7 +17,7 @@ mcp-proxy = ["dep:cmcp_core", "dep:image", "cas-mcp/mcp-proxy", "cas-runtime/mcp
 # Fixtures and test seams (`cfg(any(test, feature = "test-support"))`) for
 # dependent crates' tests; enabled only through their dev-dependencies, never
 # in a release build.
-test-support = ["cas-runtime/test-support", "cas-delivery/test-support", "cas-sessions/test-support"]
+test-support = ["cas-runtime/test-support", "cas-repo-facts/test-support", "cas-delivery/test-support", "cas-sessions/test-support"]
 
 [dependencies]
 cas-types = { path = "../cas-types" }
@@ -32,6 +32,7 @@ cas-factory = { path = "../cas-factory" }
 cas-runtime = { path = "../cas-runtime" }
 cas-project = { path = "../cas-project" }
 cas-cloud = { path = "../cas-cloud" }
+cas-repo-facts = { path = "../cas-repo-facts" }
 cas-factory-ops = { path = "../cas-factory-ops" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }

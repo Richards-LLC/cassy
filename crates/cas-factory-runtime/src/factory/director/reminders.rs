@@ -152,11 +152,11 @@ fn truncate_message(message: &str, max_msg_len: usize) -> String {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::truncate_message;
 
-    // app-test #[test]
+    #[test]
     pub fn truncation_never_splits_multibyte_char() {
         // Exact reminder message that panicked boot: byte 65 falls inside
         // the '—' (bytes 64..67) when truncated to width 82 (65 + 3 + 14).
@@ -168,12 +168,12 @@ pub mod tests {
         assert!(truncate_message(message, 68).ends_with("..."));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn narrow_width_yields_empty() {
         assert_eq!(truncate_message("anything", 3), "");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn short_message_untruncated() {
         assert_eq!(truncate_message("check CI", 40), "check CI");
     }

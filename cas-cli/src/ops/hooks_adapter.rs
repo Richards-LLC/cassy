@@ -19,7 +19,7 @@ use cas_hooks::integration::{
 };
 #[cfg(feature = "mcp-proxy")]
 use crate::mcp;
-use crate::mcp::tools::core::task::{lifecycle::close_ops::gate_text, repo_context};
+use crate::mcp::tools::core::task::lifecycle::close_ops::gate_text;
 use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
 use crate::mcp::{daemon, socket};
 use crate::ui::factory::{
@@ -163,10 +163,6 @@ impl HooksHost for Host {
             VerifierSpawnDenial::HandoffFailed => GateDenial::HandoffFailed,
         };
         gate_text::verifier_spawn_denial(denial, task_id, prefix)
-    }
-
-    fn repo_answers_to(&self, root: &Path, selector: &str) -> bool {
-        repo_context::repo_answers_to(root, selector)
     }
 
     fn collect_worker_git_status(&self, worktree: &Path) -> WorkerGitStatus {

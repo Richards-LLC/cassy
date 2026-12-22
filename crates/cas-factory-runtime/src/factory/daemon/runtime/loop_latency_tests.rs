@@ -90,7 +90,7 @@ fn seed(cas_dir: &Path) -> cas_types::Task {
     task
 }
 
-// app-test #[test]
+#[test]
 pub fn without_a_budget_the_same_task_write_queues_behind_the_flock() {
     // Control: with no budget the daemon's task write still waits for the
     // foreign flock holder.
@@ -112,7 +112,7 @@ pub fn without_a_budget_the_same_task_write_queues_behind_the_flock() {
     writer.join().unwrap();
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn input_forwarding_exchange_and_draw_touch_no_store() {
     let (_dir, cas_dir) = logged_in_project();
     let task = seed(&cas_dir);
@@ -166,7 +166,7 @@ pub async fn input_forwarding_exchange_and_draw_touch_no_store() {
 /// Keys typed on the client socket reach a real PTY and its echo is drained,
 /// with the lane held exactly as `run` holds it and enforced violations set
 /// to panic: no blocking call, no store access.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn flv2_input_and_pty_exchange_run_enforced() {
     let (_dir, cas_dir) = logged_in_project();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);
@@ -224,7 +224,7 @@ pub async fn flv2_input_and_pty_exchange_run_enforced() {
 /// timeout with `busy_timeout(SQLITE_BUSY_TIMEOUT)`. That replaces the
 /// budget-aware handler and lets a budgeted thread wait the full 5 s again.
 /// Use `cas_store::shared_db::install_busy_handler` instead.
-// app-test #[test]
+#[test]
 pub fn no_production_code_installs_sqlites_builtin_busy_timeout() {
     // Source scan: the archived test binary on a merge-queue shard has no
     // checkout, so this guard runs only where the sources exist.
@@ -275,7 +275,7 @@ pub fn no_production_code_installs_sqlites_builtin_busy_timeout() {
 /// was doing on that connection, budget or not. Measured under the cas-98b24
 /// load: 5 s waits in "session mappings" and the relays. Both stores now
 /// honour the pass budget like the others.
-// app-test #[test]
+#[test]
 pub fn agent_and_event_reads_stay_in_budget_while_the_connection_is_held_cas_ee9ab() {
     let (_dir, cas_dir) = logged_in_project();
     let agents = crate::store::open_agent_store(&cas_dir).unwrap();
@@ -324,7 +324,7 @@ pub fn agent_and_event_reads_stay_in_budget_while_the_connection_is_held_cas_ee9
 /// spec-4c5b §7 gate test (C2, cas-223f): the pass touches no store at all.
 /// Reminder expiry, the due read and firing run as a `ReminderScan` job on
 /// the write lane, and a due time reminder still fires.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn flv2_external_reminders_never_on_lane() {
     const EXTERNAL_REMINDERS: usize = 5;
     let dir = tempfile::tempdir().unwrap();

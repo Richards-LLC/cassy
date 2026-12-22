@@ -7,6 +7,40 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.20.0] - 2026-12-22
+
+### Changed — Supervisor guidance
+
+- **Supervisors start everything that can run together** — Was: the supervisor skill advised 3 to 4 workers on most epics and gave no test for when a task should wait. Now: every task that can start does, up to the free worker and build slots. A task waits only when it rewrites the same code as another, needs another's result, tries a new method, or changes something every delivery goes through, and the plan names which.
+
+### Fixed — Cloud sync
+
+- **Deleting a task or changing its links is saved together with its push** — Was:
+  when the push could not be queued, the delete or link change still succeeded,
+  and the next full pull could bring the task or link back, or drop a new link.
+  Now: the task, its links and their pushes are saved together or not at all, and
+  the error says nothing was saved and how to repair the queue. This also covers
+  the links a new task is created with.
+
+### Changed — Developer tests
+
+- **Test databases no longer wait for the disk** — Was: every test that opened a database waited until its writes were safely on the disk, though the test deletes that database a moment later. Now: test builds skip that wait, which took 17 to 23% off the time of the test groups measured. Only a power cut could tell the difference, and no test causes one. A released `cas` contains no code that can skip them.
+
+### Fixed — Factory
+
+- **Workers are told which tests a review waits for** — Was: the start brief and the park notice asked for one named test per changed crate, while the merge waited for every test command `scripts/ci-test-impact.py lane` prints, so a delivery could be held after hand-in. Now: both name that command and say the merge waits for it. A repository without the script keeps the old wording.
+- **A worker's "tests passed" message restarts a held merge** — Was: when a merge was held because its tests had not run, the worker's message that they now pass was filed as a repeat, since the commit had not changed, and the supervisor was never woken. Now: the first such message after each hold wakes the supervisor. A second one with no new hold in between is still filed as a repeat.
+
+### Fixed — Tasks
+
+- **An edit made while a task is being started or closed is kept** — Was: a
+  start, close, claim or cancel wrote back every field from the copy it had read
+  earlier, so a title, description or acceptance-criteria edit made in between
+  answered success and then disappeared. Now: a save writes only the fields that
+  action changed, and both changes stay. If both sides changed the same field to
+  different values, the later save is refused and names the field. Starting a
+  task that was given to someone else in the meantime is refused too.
+
 ## [5.19.0] - 2026-12-22
 
 ### Fixed — Factory

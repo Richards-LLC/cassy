@@ -29,6 +29,7 @@ cas-pty = { path = "../cas-pty" }
 cas-factory = { path = "../cas-factory" }
 cas-runtime = { path = "../cas-runtime" }
 cas-project = { path = "../cas-project" }
+cas-repo-facts = { path = "../cas-repo-facts" }
 cas-cloud = { path = "../cas-cloud" }
 cas-factory-ops = { path = "../cas-factory-ops" }
 schemars = { version = "1.0", features = ["chrono04"], optional = true }

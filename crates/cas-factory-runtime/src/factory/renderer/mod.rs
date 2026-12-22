@@ -69,17 +69,17 @@ impl MissionControlFocus {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
-    // app-test #[test]
+    #[test]
     pub fn test_factory_view_mode_default_is_panes() {
         let mode = FactoryViewMode::default();
         assert_eq!(mode, FactoryViewMode::Panes);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_factory_view_mode_toggle() {
         let mut app = crate::factory::app::FactoryApp::for_test();
         assert_eq!(app.factory_view_mode, FactoryViewMode::Panes);

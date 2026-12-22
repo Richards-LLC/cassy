@@ -4,14 +4,14 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use cas_store::{AgentStore, TaskStore};
-use cas_types::{Agent, Task, WorkTarget};
+use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
 use rmcp::ErrorData as McpError;
 
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::{
     lifecycle::{review_tier, supervisor_push},
-    repeat_review, repo_context, task_owned_by_project,
+    repeat_review, task_owned_by_project,
 };
 use crate::mcp::tools::service::{close_continuation, factory_ops};
 use crate::ops::workflow_host::Host;
@@ -77,12 +77,6 @@ impl QueueHooks for Host {
 }
 
 impl cas_delivery::supervisor_branch_recovery::RecoveryHooks for crate::ops::delivery_host::Host {
-    fn repo_root(&self, root: &Path, target: &WorkTarget) -> anyhow::Result<PathBuf> {
-        repo_context::resolve_repo_context(root, target)
-            .map(|context| context.repo_root)
-            .map_err(anyhow::Error::msg)
-    }
-
     fn install_worker_pre_commit_hook(&self, path: &Path) -> anyhow::Result<()> {
         crate::ui::factory::daemon::runtime::teams::TeamsManager::install_worker_pre_commit_hook(
             path,
@@ -118,10 +112,6 @@ impl NoticeHooks for Host {
             reply_to_session: None,
             task_id: None,
         })
-    }
-
-    fn inherited_target(&self, epic: &Task) -> Option<WorkTarget> {
-        repo_context::inherited_work_target_from_epic(epic)
     }
 }
 

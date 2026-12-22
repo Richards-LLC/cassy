@@ -419,7 +419,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn orphan_cleanup_preserves_live_listener_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
@@ -462,7 +462,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn cleanup_refuses_symlinks_regular_files_and_bad_receipts_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
@@ -652,7 +652,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_session_paths() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let name = "test-session";

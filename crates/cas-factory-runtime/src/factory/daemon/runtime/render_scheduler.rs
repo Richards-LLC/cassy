@@ -248,7 +248,7 @@ impl RenderScheduler {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
@@ -276,7 +276,7 @@ pub mod tests {
     /// 200 writes/s (the acceptance criterion's fake panes).
     const PASS_200_PER_SEC: Duration = Duration::from_millis(5);
 
-    // app-test #[test]
+    #[test]
     pub fn flv2_output_frames_capped() {
         let caps = RenderCaps::default();
         let mut scheduler = RenderScheduler::new(caps);
@@ -325,7 +325,7 @@ pub mod tests {
         assert!(frames.len() <= 9, "{} frames at max_fps 8", frames.len());
     }
 
-    // app-test #[test]
+    #[test]
     pub fn flv2_unfocused_frames_capped() {
         let caps = RenderCaps::default();
         let mut scheduler = RenderScheduler::new(caps);
@@ -348,7 +348,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn flv2_invisible_pane_output_sends_no_frame() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
@@ -368,7 +368,7 @@ pub mod tests {
         assert_eq!(scheduler.take_frame(start), None);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn flv2_input_frame_precedes_output_frame() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
@@ -467,7 +467,7 @@ pub mod tests {
     /// Three time-shifted copies reproduce the issue's three codex workers:
     /// the old rule gives ~33 frames/s while streaming, as the issue
     /// measured (30.4). The same numbers come from the artifact's replay.
-    // app-test #[test]
+    #[test]
     pub fn flv2_codex_trace_frames_before_after() {
         use PaneView::{Focused, Hidden, Unfocused};
         assert_eq!(replay_codex_trace(&[(Focused, 0)]), (478, 356));
@@ -481,7 +481,7 @@ pub mod tests {
 
     /// cas-77f39 review: output that stops still gets its frame once the
     /// cap window passes, with no new output to prompt it.
-    // app-test #[test]
+    #[test]
     pub fn flv2_trailing_output_frame_is_drawn_without_new_output() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
@@ -527,7 +527,7 @@ pub mod tests {
     /// cas-77f39 review: switching focus to a pane that was off screen is
     /// input, so its frame is drawn in the same pass, and its output is then
     /// its echo.
-    // app-test #[test]
+    #[test]
     pub fn flv2_focus_switch_to_off_screen_pane_draws_at_once() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
@@ -553,7 +553,7 @@ pub mod tests {
 
     /// cas-77f39 review: the spawn spinner animates at most 10 frames/s, not
     /// on every pass.
-    // app-test #[test]
+    #[test]
     pub fn flv2_spawning_animation_stays_under_10_fps() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();
@@ -588,7 +588,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn layout_changes_coalesce_within_16_ms() {
         let mut scheduler = RenderScheduler::new(RenderCaps::default());
         let start = Instant::now();

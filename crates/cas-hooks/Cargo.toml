@@ -29,6 +29,7 @@ cas-pty = { path = "../cas-pty" }
 cas-claude = { path = "../cas-claude" }
 cas-runtime = { path = "../cas-runtime" }
 cas-project = { path = "../cas-project" }
+cas-repo-facts = { path = "../cas-repo-facts" }
 cas-factory-ops = { path = "../cas-factory-ops" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }

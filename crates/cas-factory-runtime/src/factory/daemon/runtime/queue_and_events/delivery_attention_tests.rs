@@ -1,7 +1,7 @@
 use super::recipient_wake_tests::awaiting_merge_payload;
 use cas_types::{Task, TaskStatus};
 
-// app-test #[test]
+#[test]
 pub fn operator_stall_notice_never_claims_a_worker_harness_cas_8422() {
     use cas_store::PromptQueueStore;
     let temp = tempfile::TempDir::new().unwrap();
@@ -38,7 +38,7 @@ pub fn operator_stall_notice_never_claims_a_worker_harness_cas_8422() {
 /// one Commander blocker for the operator within the 10-minute window.
 /// A relay whose task moved on, or one still inside the window, stays
 /// quiet, and a later sweep never repeats an alert.
-// app-test #[test]
+#[test]
 pub fn an_undelivered_supervisor_relay_alerts_the_operator_once_within_ten_minutes() {
     use cas_store::{EnqueueIdempotentResult, PromptQueueStore, TaskStore};
     let temp = tempfile::TempDir::new().unwrap();

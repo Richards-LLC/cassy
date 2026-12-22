@@ -367,7 +367,7 @@ fn resolve_release_inventory_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>
             .find(|d| d.from_id == id)
             .and_then(|d| tasks.get(&d.to_id));
         if let Some(target) = evidence.work_target(t, parent) {
-            if !evidence.repo_answers_to(repo, &target.repo_selector) {
+            if !cas_repo_facts::repo_context::repo_answers_to(repo, &target.repo_selector) {
                 issue(ReleaseInventoryCode::ForeignScope);
                 continue;
             }
@@ -678,9 +678,9 @@ fn task_context_with<E: DeliveryEvidence + ?Sized>(evidence: &E, root: &Path, ta
     let store = crate::store::open_task_store(root).map_err(|e| e.to_string())?;
     let parent = store.get_parent_epic(&task.id).map_err(|e| e.to_string())?;
     if let Some(target) = evidence.work_target(task, parent.as_ref()) {
-        let (repo, target) = evidence.repo_context(root, &target)?;
-        let target = release_close::target(root, &task.id).unwrap_or(target);
-        return Ok((repo, target));
+        let context = cas_repo_facts::repo_context::resolve_repo_context(root, &target)?;
+        let target = release_close::target(root, &task.id).unwrap_or(context.target_branch);
+        return Ok((context.repo_root, target));
     }
     let repo = root
         .parent()
@@ -1320,7 +1320,7 @@ fn release_delivery_effect_for_task<E: DeliveryEvidence + ReviewEvidence + ?Size
         if sources.next().is_some() || start.base_sha == *source_head
             || commit(repo, &start.base_sha).as_deref() != Some(start.base_sha.as_str())
             || ancestor(repo, &start.base_sha, source_head) != Some(true)
-            || !evidence.repo_answers_to(repo, &start.work_target.repo_selector)
+            || !cas_repo_facts::repo_context::repo_answers_to(repo, &start.work_target.repo_selector)
             || !same_tree(base, &start.base_sha) {
             return None;
         }

@@ -33,6 +33,7 @@ cas-claude = { path = "../cas-claude" }
 cas-runtime = { path = "../cas-runtime" }
 cas-project = { path = "../cas-project" }
 cas-cloud = { path = "../cas-cloud" }
+cas-repo-facts = { path = "../cas-repo-facts" }
 cmcp_core = { package = "code-mode-mcp", path = "../cas-mcp-proxy", optional = true }
 schemars = { version = "1.0", features = ["chrono04"], optional = true }
 

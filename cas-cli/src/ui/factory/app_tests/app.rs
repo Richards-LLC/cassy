@@ -3,29 +3,11 @@
 
 pub use cas_factory_runtime::factory::app::*;
 
-#[path = "app/branch_visibility.rs"]
-pub mod branch_visibility;
-
 #[path = "app/delivery_evidence.rs"]
 pub mod delivery_evidence;
 
-#[path = "app/director_refresh.rs"]
-pub mod director_refresh;
-
-#[path = "app/init.rs"]
-pub mod init;
-
-#[path = "app/merge_alert.rs"]
-pub mod merge_alert;
-
 #[path = "app/merge_alert_tests.rs"]
 pub mod merge_alert_tests;
-
-#[path = "app/pane_geometry_tests.rs"]
-pub mod pane_geometry_tests;
-
-#[path = "app/panels_and_modes.rs"]
-pub mod panels_and_modes;
 
 #[path = "app/pending_delivery_tests.rs"]
 pub mod pending_delivery_tests;
@@ -36,14 +18,8 @@ pub mod provisioning;
 #[path = "app/render_and_ops.rs"]
 pub mod render_and_ops;
 
-#[path = "app/sidecar_and_selection.rs"]
-pub mod sidecar_and_selection;
-
 #[path = "app/spawn_isolation_tests.rs"]
 pub mod spawn_isolation_tests;
-
-#[path = "app/task_dialog_load.rs"]
-pub mod task_dialog_load;
 
 #[path = "app/tests.rs"]
 pub mod tests;

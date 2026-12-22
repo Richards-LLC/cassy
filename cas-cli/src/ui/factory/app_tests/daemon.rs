@@ -6,11 +6,5 @@ pub use cas_factory_runtime::factory::daemon::*;
 #[path = "daemon/process.rs"]
 pub mod process;
 
-#[path = "daemon/reexec.rs"]
-pub mod reexec;
-
 #[path = "daemon/runtime.rs"]
 pub mod runtime;
-
-#[path = "daemon/tests.rs"]
-pub mod tests;

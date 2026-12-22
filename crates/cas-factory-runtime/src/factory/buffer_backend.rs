@@ -282,7 +282,7 @@ impl Backend for BufferBackend {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::{BufferBackend, new_hyperlink_map};
     use ghostty_vt::{CursorShape, CursorState};
@@ -294,7 +294,7 @@ pub mod tests {
         Cell::new(symbol)
     }
 
-    // app-test #[test]
+    #[test]
     pub fn linked_cells_emit_osc8_around_contiguous_runs() {
         let links = new_hyperlink_map();
         {
@@ -313,7 +313,7 @@ pub mod tests {
         assert!(output.contains("\x1b]8;;https://example.com\x1b\\cl\x1b]8;;\x1b\\i"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn different_links_close_and_reopen_at_run_boundaries() {
         let links = new_hyperlink_map();
         {
@@ -334,7 +334,7 @@ pub mod tests {
         ));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn unlinked_cells_emit_no_osc8() {
         let mut backend = BufferBackend::new(10, 2);
         let cells = [cell("x"), cell("y")];
@@ -347,7 +347,7 @@ pub mod tests {
         assert!(!output.contains("\x1b]8;;"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn cursor_jumps_close_active_link() {
         let links = new_hyperlink_map();
         {
@@ -370,7 +370,7 @@ pub mod tests {
         assert_eq!(output.matches("\x1b]8;;\x1b\\").count(), 2);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn osc8_uri_sanitization_strips_esc_and_bel() {
         let links = new_hyperlink_map();
         {
@@ -400,7 +400,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn cursor_style_sequences_forward_shape_and_blink() {
         let cases = [
             (CursorShape::Block, false, b"\x1b[2 q".as_slice()),

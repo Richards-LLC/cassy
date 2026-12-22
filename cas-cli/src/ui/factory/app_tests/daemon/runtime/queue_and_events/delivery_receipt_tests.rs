@@ -6,33 +6,8 @@ pub use cas_factory_runtime::factory::daemon::runtime::queue_and_events::deliver
 use cas_factory_runtime::factory::daemon::runtime::queue_and_events::delivery_receipt_tests as real;
 
 #[test]
-fn a_legacy_transport_receipt_stays_pollable_until_the_recipient_claims_it() {
-    real::a_legacy_transport_receipt_stays_pollable_until_the_recipient_claims_it();
-}
-
-#[test]
-fn an_urgent_row_consumed_on_an_observed_wake_leaves_the_unread_view_cas_1a54() {
-    real::an_urgent_row_consumed_on_an_observed_wake_leaves_the_unread_view_cas_1a54();
-}
-
-#[test]
-fn cas_27ad_atomic_channel_race_and_failed_transport_release() {
-    real::cas_27ad_atomic_channel_race_and_failed_transport_release();
-}
-
-#[test]
 fn cas_27ad_stale_transport_snapshot_loses_to_hook_or_poll() {
     real::cas_27ad_stale_transport_snapshot_loses_to_hook_or_poll();
-}
-
-#[test]
-fn cas_27ad_transport_receipt_excludes_hook_and_poll() {
-    real::cas_27ad_transport_receipt_excludes_hook_and_poll();
-}
-
-#[test]
-fn cas_ad92_transport_receipt_yields_to_the_wake_that_names_it() {
-    real::cas_ad92_transport_receipt_yields_to_the_wake_that_names_it();
 }
 
 #[test]
@@ -43,11 +18,6 @@ fn commander_and_mcp_messages_have_queue_and_recipient_receipt_parity() {
 #[test]
 fn commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask() {
     real::commander_reply_to_an_ask_binds_the_row_and_confirms_the_ask();
-}
-
-#[test]
-fn the_urgent_receipt_is_keyed_by_row_target_not_pane_name_cas_1a54() {
-    real::the_urgent_receipt_is_keyed_by_row_target_not_pane_name_cas_1a54();
 }
 
 #[test]

@@ -136,7 +136,7 @@ fn kill_process_group_fingerprinted(pgid: u32, expected_starttime: Option<u64>) 
     Ok(true)
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     use std::collections::HashSet;
@@ -154,7 +154,7 @@ pub mod tests {
     // ---------------------------------------------------------------
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn planted_orphan_is_reported_and_reaped_only_when_authorized() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -232,7 +232,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn a_live_workers_own_process_group_is_never_reaped() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -259,7 +259,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn deregistered_worker_pane_in_its_worktree_is_reported_and_group_reaped() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -293,7 +293,7 @@ pub mod tests {
     /// said "spared (live owner)", and one of them went on to block a later
     /// build in a different `CARGO_TARGET_DIR` for 57 minutes.
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn orphaned_rustc_in_a_live_workers_group_is_reaped() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -435,7 +435,7 @@ pub mod tests {
     #[cfg(target_os = "linux")]
     const PLANT_ATTEMPTS: usize = 5;
 
-    // app-test #[test]
+    #[test]
     pub fn stale_registry_entry_for_a_dead_session_is_reported_and_its_record_cleared() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
@@ -482,7 +482,7 @@ pub mod tests {
         );
     }
 
-    // app-test #[test]
+    #[test]
     pub fn shared_registry_entry_from_a_dead_session_survives_cleanup() {
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");

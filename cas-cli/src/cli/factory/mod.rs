@@ -3297,19 +3297,6 @@ mod workflow_bindings {
             close_ops::resolve_close_parent_branch(worktree, epic_branch, epic_target, project)
         }
 
-        fn repo_context(
-            &self,
-            root: &Path,
-            target: &WorkTarget,
-        ) -> Result<(PathBuf, String), String> {
-            let context = repo_context::resolve_repo_context(root, target)?;
-            Ok((context.repo_root, context.target_branch))
-        }
-
-        fn repo_answers_to(&self, project: &Path, selector: &str) -> bool {
-            repo_context::repo_answers_to(project, selector)
-        }
-
         fn lead_only_merge_target(&self, root: &Path, task: &Task) -> Option<String> {
             let tasks = crate::store::open_task_store(root).ok()?;
             crate::mcp::tools::core::workflow::worktree_ops::merge_target::lead_only_merge_target(
@@ -3335,10 +3322,6 @@ mod workflow_bindings {
             project_id: Option<&str>,
         ) -> bool {
             task::task_owned_by_project(task, root, project_id)
-        }
-
-        fn is_release_train(&self, epic: &Task) -> bool {
-            task::retired_trains::is_release_train(epic)
         }
 
         fn normalize_target(&self, target: &str) -> String {

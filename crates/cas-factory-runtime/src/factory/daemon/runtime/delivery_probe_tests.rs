@@ -158,8 +158,8 @@ pub async fn cas_031e_poison_idle_probe_runs_under_enforced_daemon_step() {
     );
 }
 
-// app-test #[test]
-// app-test #[should_panic(expected = "enforce mode: move it to the jobs lane")]
+#[test]
+#[should_panic(expected = "enforce mode: move it to the jobs lane")]
 pub fn cas_031e_old_probe_read_panics_under_enforcement_control() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, daemon, _queue, _row) = fixture(true);
@@ -346,8 +346,8 @@ pub async fn cas_cc89_whole_poison_sweep_runs_under_enforced_daemon_step() {
     );
 }
 
-// app-test #[test]
-// app-test #[should_panic(expected = "enforce mode: move it to the jobs lane")]
+#[test]
+#[should_panic(expected = "enforce mode: move it to the jobs lane")]
 pub fn cas_cc89_old_completion_read_panics_under_enforcement_control() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, daemon, _queue, _row) = fixture(false);
@@ -767,8 +767,8 @@ pub async fn cas_cc89_shutdown_releases_a_pointer_claim_waiting_on_the_writer() 
     assert!(daemon.queue_jobs.poison_jobs.pointers.is_empty());
 }
 
-// app-test #[test]
-// app-test #[should_panic(expected = "enforce mode: move it to the jobs lane")]
+#[test]
+#[should_panic(expected = "enforce mode: move it to the jobs lane")]
 pub fn cas_cc89_old_sweep_shape_panics_under_enforcement_control() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, daemon, queue, _row) = fixture(false);

@@ -154,7 +154,6 @@ pub trait HooksHost: Any + Send + Sync {
         task_id: Option<&str>,
         prefix: &str,
     ) -> String;
-    fn repo_answers_to(&self, root: &Path, selector: &str) -> bool;
     fn collect_worker_git_status(&self, worktree: &Path) -> WorkerGitStatus;
 
     fn session_delivery_mode(&self, session: &str) -> Option<cas_types::DeliveryMode>;
@@ -243,10 +242,6 @@ pub(super) fn verifier_spawn_denial(
     prefix: &str,
 ) -> String {
     host().verifier_spawn_denial(denial, task_id, prefix)
-}
-
-pub(super) fn repo_answers_to(root: &Path, selector: &str) -> bool {
-    host().repo_answers_to(root, selector)
 }
 
 pub(super) fn collect_worker_git_status(worktree: &Path) -> WorkerGitStatus {

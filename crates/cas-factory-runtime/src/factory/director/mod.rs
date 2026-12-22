@@ -399,7 +399,7 @@ pub fn render_with_state(
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod tests {
     use std::collections::{HashMap, HashSet};
 
@@ -479,7 +479,7 @@ pub mod tests {
             .join("")
     }
 
-    // app-test #[test]
+    #[test]
     pub fn render_with_state_prefers_state_focused_epic_id_over_parameter() {
         let data = data_with_two_epics();
         let backend = TestBackend::new(90, 24);
@@ -533,7 +533,7 @@ pub mod tests {
         assert!(!text.contains("EPIC: cas-param"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn empty_sidecar_sections_collapse_to_headers_and_activity_gains_space() {
         let data = empty_data();
         let backend = TestBackend::new(90, 24);
@@ -601,7 +601,7 @@ pub mod tests {
     /// cas-6945 was filed to fix. A live epic with no session-owned
     /// standalone task (so `visible_task_rows` is genuinely 0) must still
     /// leave the panel expanded so the hint renders.
-    // app-test #[test]
+    #[test]
     pub fn render_with_state_does_not_auto_collapse_tasks_when_unfocused_hint_has_content() {
         let data = DirectorData {
             ready_tasks: vec![TaskSummary {
@@ -696,7 +696,7 @@ pub mod tests {
         assert!(text.contains("focus_epic"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn manual_sidecar_collapse_still_overrides_non_empty_sections() {
         let data = data_with_two_epics();
         let backend = TestBackend::new(90, 24);

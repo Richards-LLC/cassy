@@ -401,6 +401,7 @@ pub use automatic::{DispatchTiming, run_harness_with_timing};
 pub use automatic::{LaunchError, Retry, retry_for_code};
 pub use automatic::{direct_verdict, waiting_on_exhausted_accounts};
 pub mod review_scope;
+mod test_receipts;
 #[cfg(any(test, feature = "test-support"))]
 pub use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
 #[cfg(unix)]
@@ -2354,6 +2355,7 @@ impl CasCore {
         if !refreshed_target {
             refresh_review_target(repo, target)?;
         }
+        let tests = test_receipts::require(self, task, repo, source, target)?;
         let candidate = self.build_verification_candidate(
             task,
             repo,
@@ -2378,6 +2380,9 @@ impl CasCore {
         };
         let candidate = candidate?;
         candidate.validate(&self.cas_root, task).map_err(fail)?;
+        if let Some(tests) = &tests {
+            test_receipts::record(&candidate, tests).map_err(fail)?;
+        }
         if let Some(inherited) = &candidate.inherited_supervisor_call {
             let store = self.open_task_store()?;
             let current = store.get(&task.id).map_err(fail)?;

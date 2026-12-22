@@ -196,6 +196,7 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         "qa": {"mode": qa.mode, "evidence_gate": qa.evidence_gate, "visual_gate": qa.visual_gate, "rendered_surface": rendered_surface, "visual_evidence_present": visual_evidence_present, "visual_waiver": visual_waiver, "production_walk_owns_visual_evidence": walk_owned,
             "frame_review_evidence": crate::qa_batch::frame_review::for_task(&core.cas_root, &task.id),
             "batch_receipts": crate::qa_batch::production::task_receipts(&core.cas_root, &task.id)},
+        "tests": candidate.as_ref().and_then(super::super::test_receipts::recorded),
         "supervisor_calls": supervisor_calls,
         "supervisor_decisions": supervisor_decisions,
         "flow_evidence": flow_evidence,
@@ -255,7 +256,7 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         evidence_dir.display(),
         input,
     );
-    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently. A decision is binding: never re-litigate it or reject for what it rules.\n{frames}{}\n{approach_review}", walk_review()))
+    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently. A decision is binding: never re-litigate it or reject for what it rules.\nThe tests object, when present, was checked before this review started. tests.passed lists the capped runner's passing receipts that count at this commit, tests.not_run names each suite nobody ran here and why, and tests.unknown says why the set could not be read. Never ask for those results again or reject because a listed suite was not run; the landing run is the first full suite.\n{frames}{}\n{approach_review}", walk_review()))
 }
 
 /// The full prompt's design/UX frame review; the criteria-only prompt leaves it to the release batch.

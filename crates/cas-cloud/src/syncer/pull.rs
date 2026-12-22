@@ -2040,9 +2040,6 @@ impl CloudSyncer {
                     .push(format!("Team entry revision recovery could not read Cloud: {error}")),
             }
         }
-        // A parked entry is not asked for again, so a pass that will be repeated
-        // parks none.
-        stop_if_busy()?;
         for (id, _) in self
             .queue
             .revision_conflicts(EntityType::Entry, Some(team_id), project_id, max_retries)?

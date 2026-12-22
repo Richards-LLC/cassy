@@ -194,6 +194,10 @@ impl SyncQueue {
         entity_id: &str,
         max_retries: i32,
     ) -> Result<usize, CasError> {
+        // A pass that will be repeated parks nothing: a parked row is not asked for again.
+        if cas_store::wait_budget::gave_up_busy() {
+            return Ok(0);
+        }
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute(
             "UPDATE sync_queue SET retry_count=?3, last_outcome='reconciliation_required',

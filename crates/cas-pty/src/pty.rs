@@ -1384,7 +1384,7 @@ impl PtyConfig {
             args.extend(["--name".into(), name.into()]);
         }
         if claude_supports_flag("--autocompact") {
-            args.extend(["--autocompact".into(), CLAUDE_AUTOCOMPACT_WINDOW.to_string()]);
+            args.extend(["--autocompact".into(), crate::CLAUDE_AUTOCOMPACT_WINDOW.to_string()]);
         }
         if claude_supports_chrome_flag() {
             args.push("--chrome".to_string());
@@ -2236,11 +2236,6 @@ fn push_codex_mcp_server_args(
         args.push("mcp_servers.cs.env.CAS_FACTORY_SUPERVISOR_CLI=\"codex\"".to_string());
     }
 }
-
-/// The window every factory Claude launch pins with `--autocompact`, equal to
-/// the CLI's own automatic size on 1M models. Claude compacts about 33,000
-/// tokens below it and caps it at a smaller model's window.
-pub const CLAUDE_AUTOCOMPACT_WINDOW: u64 = 400_000;
 
 /// Exact option support from one successful, cached `claude --help` probe.
 /// A failed probe advertises no capabilities. The comma/whitespace-separated

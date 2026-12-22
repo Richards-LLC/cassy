@@ -2,7 +2,6 @@ use super::{
     BranchCiState, CI_ADVISORY_POLICY_NOTICE, GhApiOutput,
     admit_branch_ci, require_code_validation,
     authorize_explicit_task_for_system_b_worker,
-    declared_system_b_merge_target,
     derive_delivery_supervisor_authority, describe_branch_ci_state, describe_target_push_state,
     describe_target_reconcile, delivery_observation_failure_message,
     is_cas_pattern_worktree, is_factory_style_worktree,
@@ -83,67 +82,6 @@ fn only_standing_polls_may_read_a_shared_check_runs_answer_cas_0bc1() {
     assert_eq!(status(super::standing_ci_reads(read)), "in_progress");
     let candidate = super::branch_ci::standing_ci_reads_within(super::landing_candidate::CANDIDATE_CI_TTL, read);
     assert_eq!(status(candidate), "completed", "the queue sees a finished candidate run on its next pass");
-}
-
-/// cas-cf7d: a parked candidate commit GitHub does not have answered 422
-/// to every merge-alert and idle-relay pass, 56 core calls an hour. A
-/// standing poll remembers that answer as long as an unfinished one; the
-/// next commit, an admission read and any other failure still ask GitHub.
-#[cfg(unix)]
-#[test]
-fn standing_polls_remember_a_commit_github_does_not_have_cas_cf7d() {
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    env.set("CAS_TEST_GH_BUDGET", "1");
-    let dir = env.home().join("gh");
-    std::fs::create_dir_all(&dir).unwrap();
-    let gh = dir.join("gh");
-    let log = dir.join("calls.log");
-    // `gh api` prints GitHub's JSON body on stdout and its own line on stderr.
-    let sha = "21a246ad2fb5d17da9bcb3b9aa054dfaba6b8d73";
-    let next_commit = "b".repeat(40);
-    let stub = |body: &str, stderr: &str| {
-        crate::test_paths::warm_stub(
-            &gh,
-            &format!(
-                "#!/bin/sh\necho x >> '{log}'\nprintf '%s' '{body}'\nprintf '%s\\n' '{stderr}' >&2\nexit 1\n",
-                log = log.display(),
-            ),
-        );
-    };
-    let no_commit_body = format!(
-        r#"{{"message":"No commit found for SHA: {sha}","documentation_url":"https://docs.github.com/rest/checks/runs#list-check-runs-for-a-git-reference","status":"422"}}"#
-    );
-    stub(&no_commit_body, &format!("gh: No commit found for SHA: {sha} (HTTP 422)"));
-    let calls = || std::fs::read_to_string(&log).map_or(0, |log| log.lines().count());
-    let standing = |sha: &str| super::standing_ci_reads(|| super::fetch_branch_ci(sha, &dir, "org/repo", &gh));
-    let age_cache = |secs: u64| {
-        let aged = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
-        for entry in std::fs::read_dir(env.home().join(".cas/gh-cache")).unwrap().flatten() {
-            let _ = std::fs::File::options().write(true).open(entry.path()).and_then(|file| file.set_modified(aged));
-        }
-    };
-
-    for _ in 0..5 {
-        let state = super::classify_branch_ci_response("factory/w", sha, standing(sha));
-        assert!(matches!(state, BranchCiState::MissingCommit { .. }), "{state:?}");
-    }
-    assert_eq!(calls(), 1, "five passes over a commit GitHub lacks are one read");
-    standing(next_commit.as_str());
-    assert_eq!(calls(), 2, "a different commit is asked about fresh");
-    super::fetch_branch_ci(sha, &dir, "org/repo", &gh);
-    assert_eq!(calls(), 3, "an admission read always asks GitHub");
-    age_cache(150);
-    standing(sha);
-    assert_eq!(calls(), 3, "remembered as long as an unfinished answer, past two minutes");
-    age_cache(200);
-    standing(sha);
-    assert_eq!(calls(), 4, "and asked again at three minutes");
-
-    stub("", "gh: Bad Gateway (HTTP 502)");
-    let third_commit = "c".repeat(40);
-    standing(third_commit.as_str());
-    standing(third_commit.as_str());
-    assert_eq!(calls(), 6, "any other failure is asked again every pass");
 }
 
 #[test]
@@ -2016,98 +1954,4 @@ fn foreign_assignee_is_still_refused_cas_f8bc() {
         store.as_ref(),
     )
     .expect_err("cas-bd5f must keep refusing a foreign task's epic");
-}
-
-/// GH #421: the MCP task surface writes WorkTarget, not the old
-/// `epic.branch` field. A branchless parent must therefore merge through
-/// its declared target instead of demanding an unwriteable legacy field.
-#[test]
-fn declared_merge_target_uses_work_targets_before_legacy_branch_cas_0f97() {
-    let mut task = cas_types::Task::new("cas-child".into(), "child".into());
-    let mut epic = cas_types::Task::new("cas-epic".into(), "epic".into());
-    epic.task_type = cas_types::TaskType::Epic;
-    epic.branch = Some("epic/live-lane".into());
-    epic.deliverables.work_target = Some(cas_types::WorkTarget {
-        repo_selector: "project:test".into(),
-        target_branch: "epic/declared-lane".into(),
-    });
-    task.deliverables.work_target = Some(cas_types::WorkTarget {
-        repo_selector: "project:test".into(),
-        target_branch: "release/task-lane".into(),
-    });
-
-    assert_eq!(
-        declared_system_b_merge_target(&task, Some(&epic), "cas-child")
-            .expect("task WorkTarget is merge authority")
-            .branch,
-        "release/task-lane"
-    );
-
-    task.deliverables.work_target = None;
-    assert_eq!(
-        declared_system_b_merge_target(&task, Some(&epic), "cas-child")
-            .expect("recorded epic branch outranks epic WorkTarget")
-            .branch,
-        "epic/live-lane"
-    );
-
-    epic.branch = None;
-    let resolved = declared_system_b_merge_target(&task, Some(&epic), "cas-child")
-        .expect("branchless epic WorkTarget must replace the legacy field");
-    assert_eq!(resolved.branch, "epic/declared-lane");
-}
-
-/// GH #1216 (cas-cf8e0): an epic created with target_branch=epic/x
-/// records epic/x as both its branch and its WorkTarget, and its child
-/// inherits it. worktree_merge must land on epic/x, as the epic's lane.
-#[test]
-fn declared_merge_target_for_an_adopted_explicit_epic_lane_gh_1216() {
-    let lane = cas_types::WorkTarget {
-        repo_selector: "project:test".into(),
-        target_branch: "epic/violet-log-hygiene".into(),
-    };
-    let mut epic = cas_types::Task::new("cas-c3da".into(), "epic".into());
-    epic.task_type = cas_types::TaskType::Epic;
-    epic.branch = Some("epic/violet-log-hygiene".into());
-    epic.deliverables.work_target = Some(lane.clone());
-    let mut child = cas_types::Task::new("cas-c3da-child".into(), "child".into());
-    child.deliverables.work_target = Some(lane);
-
-    let resolved = declared_system_b_merge_target(&child, Some(&epic), &child.id)
-        .expect("the adopted lane resolves");
-    assert_eq!(resolved.branch, "epic/violet-log-hygiene");
-    assert!(resolved.epic_lane, "{}", resolved.reason);
-    assert!(!resolved.trunk_fallback);
-}
-
-#[test]
-fn declared_merge_target_moves_duplicate_child_default_to_live_epic_lane_cas_d22d() {
-    let mut epic = cas_types::Task::new("cas-d22d-epic".into(), "epic".into());
-    epic.task_type = cas_types::TaskType::Epic;
-    epic.branch = Some("epic/live-lane".into());
-    epic.deliverables.work_target = Some(cas_types::WorkTarget {
-        repo_selector: "project:test".into(),
-        target_branch: "main".into(),
-    });
-
-    let mut child = cas_types::Task::new("cas-d22d-child".into(), "child".into());
-    child.deliverables.work_target = Some(cas_types::WorkTarget {
-        repo_selector: "project:test".into(),
-        target_branch: "main".into(),
-    });
-    let resolved = declared_system_b_merge_target(&child, Some(&epic), &child.id)
-        .expect("duplicate epic default must resolve through the live epic lane");
-    assert_eq!(resolved.branch, "epic/live-lane");
-    assert!(!resolved.trunk_fallback);
-
-    child.deliverables.work_target = Some(cas_types::WorkTarget {
-        repo_selector: "project:test".into(),
-        target_branch: "release/operator-selected".into(),
-    });
-    assert_eq!(
-        declared_system_b_merge_target(&child, Some(&epic), &child.id)
-            .expect("distinct child target remains authoritative")
-            .branch,
-        "release/operator-selected"
-    );
 }

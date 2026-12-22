@@ -6,10 +6,14 @@ pub mod operator;
 mod receipts;
 mod routing;
 
-pub use formatting::{first_message_provenance, operator_clock_at, parse_peer_copy, peer_copy_text, wake_attempt_narrative};
+pub use formatting::wake_attempt_narrative;
 pub(crate) use formatting::{operator_turn_waiting_for_commander, recipient_receipt_narrative, recipient_transport_warning, recipient_verdict};
-pub use operator::{commander_reply_framing};
-pub(crate) use operator::{COMMANDER_SOURCE_PREFIX, OperatorClass, operator_class};
+pub use cas_notices::provenance::{
+    COMMANDER_REPLY_CONTRACT_POINTER, commander_reply_framing, first_message_provenance,
+    operator_clock_at, parse_peer_copy, peer_copy_text, queued_message_provenance,
+    queued_message_provenance_at,
+};
+pub(crate) use cas_notices::provenance::COMMANDER_SOURCE_PREFIX;
 pub(crate) use routing::{resolve_worker_supervisor_target, target_is_reserved_source};
 
 /// Message `kind`s a worker may send (cas-e06d). `message_send` refuses any
@@ -52,24 +56,6 @@ pub const INBOX_REDELIVERY_MARKER: &str = "[redelivery]";
 /// freshness marker, not the 24-hour terminal quarantine TTL: a message can be
 /// valid but still worth calling out as late to the recipient.
 pub(crate) const MESSAGE_PROVENANCE_STALE_AFTER_SECS: i64 = 5 * 60;
-
-pub const COMMANDER_REPLY_CONTRACT_POINTER: &str =
-    "Reply contract, with the diagram, callout, table and colored-code forms Commander renders: see `cas-supervisor/references/operator-reply.md`.";
-
-pub fn queued_message_provenance_at(
-    message: &cas_store::QueuedPrompt,
-    observed_at: chrono::DateTime<chrono::Utc>,
-) -> String {
-    format!(
-        "{} [{}]",
-        formatting::message_provenance_at(message, observed_at),
-        operator_clock_at(observed_at)
-    )
-}
-
-pub fn queued_message_provenance(message: &cas_store::QueuedPrompt) -> String {
-    queued_message_provenance_at(message, chrono::Utc::now())
-}
 
 /// cas-99d2 (GH #127): what to do with one row an inbox poll selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,8 +183,6 @@ mod inbox_poll_identity_tests;
 mod operator_delivery_tests;
 #[cfg(test)]
 mod pending_deadline_tests;
-#[cfg(test)]
-mod provenance_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn response_text(result: rmcp::model::CallToolResult) -> String {

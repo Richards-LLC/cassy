@@ -1,6 +1,8 @@
 //! Delivery content presence on targets and in parents.
 use super::*;
 
+pub use super::regenerated_artifacts::release_generated_output;
+
 /// Content-level delivery proof for one immutable commit against one exact
 /// target history (cas-b278 / GH #324).
 ///
@@ -219,14 +221,6 @@ pub fn delivery_content_presence_from_base_on_target_for_task(
         .unwrap_or_else(|| DeliveryContentPresence::Unknown {
             reason: "delivery has no measurable task-owned first-parent content".into(),
         })
-}
-
-/// Release-generated outputs cannot establish that a delivery's source was
-/// reverted (cas-895d3). Folded fragments retain their existing blob proof.
-pub fn release_generated_output(repo: &std::path::Path, path: &str) -> bool {
-    matches!(path, ".claude/CODEMAP.md" | "docs/PRODUCT_OVERVIEW.md" | "docs/qa/journeys.yaml"
-        | "CHANGELOG.md" | REFERENCE_HISTORY_LEDGER)
-        || regenerable_build_artifact(repo, path)
 }
 
 /// Generated-only losses still need real delivery evidence. Reuse the same

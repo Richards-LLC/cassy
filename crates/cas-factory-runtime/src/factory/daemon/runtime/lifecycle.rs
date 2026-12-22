@@ -1,20 +1,5 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use crate::factory::daemon::imports::*;
 use std::path::Path;
-
-static HOST: crate::host_slot::Slot<dyn DaemonLifecycleHooks> = std::sync::OnceLock::new();
-
-pub fn install<H: DaemonLifecycleHooks + 'static>(host: &'static H) {
-    crate::host_slot::install(&HOST, host as &'static dyn DaemonLifecycleHooks, std::any::TypeId::of::<H>());
-}
-
-pub fn lifecycle_host() -> &'static dyn DaemonLifecycleHooks {
-    crate::host_slot::get(&HOST).expect("Cassy daemon lifecycle host is not installed")
-}
-
-pub trait DaemonLifecycleHooks: Send + Sync {
-    fn idle_supervisor_name(&self, root: &Path, session: Option<&str>) -> String;
-}
 
 #[cfg(any(test, feature = "test-support"))]
 static TEST_HOST: crate::host_slot::Slot<dyn DaemonLifecycleTestHooks> = std::sync::OnceLock::new();
@@ -44,12 +29,6 @@ pub trait DaemonLifecycleTestHooks: Send + Sync {
         store: &dyn cas_store::TaskStore,
         id: &str,
     ) -> Result<Option<cas_types::TaskBlockedHold>, String>;
-    fn retire_dead_worker_for_shutdown(
-        &self,
-        root: &Path,
-        name: &str,
-        session: Option<&str>,
-    ) -> crate::Result<Option<usize>>;
     fn record_close_refusal(
         &self,
         root: &Path,
@@ -122,7 +101,7 @@ fn enqueue_stall_nudge_prompt(
     episode_start: Option<chrono::DateTime<chrono::Utc>>,
 ) -> anyhow::Result<Option<i64>> {
     let Some(task_id) = prompt.stall_nudge_task.as_deref() else { return Ok(None); };
-    if mcp().route_held_no_delivery_close(cas_dir, task_id)? {
+    if cas_notices::close_recovery::route_held_no_delivery_close(cas_dir, task_id)? {
         return Ok(None);
     }
     let start = episode_start.unwrap_or_else(|| {
@@ -162,9 +141,12 @@ fn page_operator_for_idle_supervisor(
     episode: chrono::DateTime<chrono::Utc>,
 ) {
     let session = std::env::var("CAS_FACTORY_SESSION").unwrap_or_default();
-    let supervisor = lifecycle_host().idle_supervisor_name(
-        cas_dir, (!session.is_empty()).then_some(session.as_str()),
-    );
+    let supervisor = crate::store::open_agent_store(cas_dir)
+        .map(|agents| {
+            let session = (!session.is_empty()).then_some(session.as_str());
+            cas_notices::supervisors::resolve_notice_recipient(agents.as_ref(), session).name
+        })
+        .unwrap_or_else(|_| "the supervisor".to_string());
     let hours = crate::factory::director::SUPERVISOR_IDLE_OPERATOR_PAGE_SECS / 3600;
     let summary = format!("Supervisor {supervisor} idle {hours}h+ with work waiting");
     let message = format!(
@@ -285,7 +267,7 @@ pub(super) use delivery_ci::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use delivery_ci::{enqueue_delivery_pr_merged_wake, relay_delivery_pr_merge_timeouts};
-pub use verification_dispatches::{
+pub use cas_notices::timing::{
     DISPATCH_CEILING, DISPATCH_EXTENSION, DISPATCH_EXTENSION_LEAD,
 };
 pub(super) use verification_dispatches::{
@@ -1231,7 +1213,7 @@ pub mod worker_attention_tests {
         assert!(limited.prompt.contains("reassign or recover"), "{}", limited.prompt);
         assert!(rows.iter().all(|row| {
             row.target == "supervisor"
-                && mcp().is_lifecycle_wake_source(&row.source)
+                && cas_notices::provenance::is_lifecycle_wake_source(&row.source)
                 && crate::prompt_revalidation::is_supervisor_wake_envelope(&row.prompt)
         }));
         assert!(
@@ -2164,7 +2146,7 @@ pub mod worker_attention_tests {
             // Must satisfy the real wake gate's Daemon class, or the fail-safe
             // is as silent as the traffic it is reporting.
             assert_eq!(row.origin, Some(cas_store::QueueOrigin::Daemon));
-            assert!(mcp().is_lifecycle_wake_source(&row.source));
+            assert!(cas_notices::provenance::is_lifecycle_wake_source(&row.source));
             assert!(crate::prompt_revalidation::is_supervisor_wake_envelope(
                 &row.prompt
             ));
@@ -2867,7 +2849,7 @@ done
         cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
         agent.metadata.insert("clone_path".into(), root.join("worktrees/idle-cleanup").display().to_string());
         agents.register(&agent).unwrap();
-        lifecycle_test_hooks().retire_dead_worker_for_shutdown(&root, &agent.name, None).unwrap();
+        cas_recovery::dead_workers::retire_dead_worker_for_shutdown(&root, &agent.name, None).unwrap();
         let incoming = root.join("worker-cleanups/incoming");
         assert_eq!(std::fs::read_dir(&incoming).unwrap().count(), 1);
         let mut daemon = super::super::provisioning_tests::daemon(&root);

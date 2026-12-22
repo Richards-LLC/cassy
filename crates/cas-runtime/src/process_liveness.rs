@@ -10,7 +10,7 @@ pub use crate::server_signals::{
     stamp_pid_fingerprint,
 };
 #[cfg(target_os = "linux")]
-pub use crate::server_signals::{parse_starttime_from_stat, read_pid_stat};
+pub use crate::server_signals::{parse_starttime_from_stat, read_pid_stat, stat_state_is_dead};
 
 /// Metadata key holding the start-time fingerprint of the harness that
 /// spawned an eagerly registering `cas serve` (the row's `ppid`).

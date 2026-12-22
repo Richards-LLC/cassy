@@ -102,5 +102,5 @@ pub trait DirectorHost: Send + Sync {
 pub(super) fn is_pushed_task_delivery(repo: &Path, task: &Task, branch: &str, tip: &str) -> bool {
     let services = crate::factory::app::services::services();
     services.pushed_delivery(repo, task, branch, tip).is_ok()
-        && services.delivery_belongs(repo, task, branch, tip)
+        && cas_landing::commit_identity::delivery_tip_belongs_to_task(repo, task, branch, tip)
 }

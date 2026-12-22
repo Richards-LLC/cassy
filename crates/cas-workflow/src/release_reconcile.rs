@@ -23,9 +23,7 @@ type Result<T> = std::result::Result<T, String>;
 pub type ReleaseCore = std::sync::Arc<dyn std::any::Any + Send + Sync>;
 
 pub trait ReleaseHooks {
-    fn release_repo(&self, root: &Path) -> Result<std::path::PathBuf>;
     fn release_core(&self, root: &Path) -> ReleaseCore;
-    fn owns_proof(&self, owner: &cas_types::Task, root: &Path, project_id: &str) -> bool;
     /// Close every member, checkpointing each outcome before the next close.
     fn close_members(
         &self,
@@ -421,7 +419,7 @@ pub async fn reconcile_release(
         }
         _ => {}
     }
-    let repo = Application.release_repo(root)?;
+    let repo = cas_landing::close_target::resolve_close_gate_repo_root(root)?;
     // Reconciliation writes task/sync outcomes; initialize optional queue tables
     // before issue, quarantine, or sync-state reads on a fresh project store.
     let queue = crate::cloud::SyncQueue::open(root).map_err(|e| e.to_string())?;
@@ -571,7 +569,7 @@ pub fn validate_no_code_proofs(
         if proof.sha256.len() != 64 || !proof.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             || proof.sha256 != artifact.sha256 || proof.size_bytes == 0
             || proof.size_bytes != artifact.size_bytes
-            || !Application.owns_proof(&owner, root, &scope.project_id)
+            || !cas_landing::project_ownership::task_owned_by_project(&owner, root, Some(&scope.project_id))
             || (proof.kind == crate::qa_batch::ReleaseProofKind::Report && artifact.task_id != task_id)
         {
             return Err(format!("RELEASE_NO_CODE_PROOF_BINDING: {task_id}"));

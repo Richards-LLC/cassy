@@ -118,7 +118,6 @@ pub async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
 /// that brief, so the worker has it before it can start the task.
 // app-test #[tokio::test]
 pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
-    use crate::factory::daemon::mcp_hooks::mcp;
     use super::super::lifecycle::worker_attention_tests::record_bound_rejection;
 
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -215,7 +214,7 @@ pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     let worker_rows = rows.iter().filter(|row| row.target == worker.name).collect::<Vec<_>>();
     assert_eq!(worker_rows.len(), 1, "worker assignment must be reused: {rows:?}");
     // cas-3e412 row 1: a queued start no longer relays task_started.
-    assert!(!rows.iter().any(|row| row.target == "supervisor" && row.source.starts_with(mcp().lifecycle_source_prefix())), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.target == "supervisor" && row.source.starts_with(cas_notices::provenance::LIFECYCLE_SOURCE_PREFIX)), "{rows:?}");
     let row = worker_rows[0];
     assert_eq!(row.id, assignment_id);
     assert!(row.prompt.contains(&review), "{}", row.prompt);
@@ -224,7 +223,7 @@ pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     ).is_none(), "an initial assignment still waiting for transport must become a continuation");
     queue.record_recipient_transport_delivered(row.id, &worker.name).unwrap();
     queue.mark_transport_delivered(row.id).unwrap();
-    let repair_brief = mcp().mismatch_brief(&review);
+    let repair_brief = cas_landing::repair_hold::mismatch_brief(&review);
     crate::task_assignment::enqueue_queued(&cas_dir, &task, cursor.dispatch_revision, true, &repair_brief).unwrap();
     assert!(queue.peek_all(10).unwrap().iter().all(|row| row.target != worker.name),
         "a handed-off startup must not create another worker turn");

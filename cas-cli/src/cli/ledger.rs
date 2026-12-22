@@ -1467,11 +1467,25 @@ const GATE_PATHS: &[(&str, &str)] = &[
     (".claude/rules/", "rule"),
     ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs", "close gate"),
     ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close.rs", "merge gate"),
+    // Verification and decision holds, and the no-delivery close hold.
+    ("crates/cas-notices/src/close_recovery.rs", "close gate"),
+    ("crates/cas-notices/src/holds.rs", "close gate"),
     ("cas-cli/src/mcp/tools/core/workflow_bindings.rs", "merge gate"),
     ("crates/cas-mcp-server/src/tools/core/workflow_bindings.rs", "merge gate"),
     ("cas-cli/src/mcp/host.rs", "guard"),
     ("crates/cas-mcp-server/src/host.rs", "guard"),
     ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs", "merge gate"),
+    // The landing facts those gates read moved out of close_ops and worktree_ops.
+    ("crates/cas-landing/src/close_target.rs", "close gate"),
+    ("crates/cas-landing/src/commit_identity.rs", "close gate"),
+    ("crates/cas-landing/src/delivery_branch.rs", "close gate"),
+    ("crates/cas-landing/src/delivery_git.rs", "close gate"),
+    ("crates/cas-landing/src/generated_output.rs", "close gate"),
+    ("crates/cas-landing/src/landed_commit.rs", "close gate"),
+    ("crates/cas-landing/src/other_task.rs", "close gate"),
+    ("crates/cas-landing/src/verification_cycle.rs", "close gate"),
+    ("crates/cas-landing/src/branch_ci.rs", "merge gate"),
+    ("crates/cas-landing/src/merge_target.rs", "merge gate"),
 ];
 
 /// The skills, guards, rules and gates touched between a release's tags:
@@ -1906,11 +1920,17 @@ mod tests {
             ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/close_context.rs", Some("close gate")),
             ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close.rs", Some("merge gate")),
             ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close/receipt.rs", Some("merge gate")),
+            ("crates/cas-notices/src/close_recovery.rs", Some("close gate")),
+            ("crates/cas-notices/src/holds.rs", Some("close gate")),
+            ("crates/cas-notices/src/supervisors.rs", None),
             ("cas-cli/src/mcp/tools/core/workflow_bindings.rs", Some("merge gate")),
             ("cas-cli/src/mcp/tools/core/workflow_bindings/verifier_socket.rs", Some("merge gate")),
             ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs", Some("merge gate")),
             ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/merge_attempt.rs", Some("merge gate")),
             ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops_extra/merge.rs", None),
+            ("crates/cas-landing/src/commit_identity/tests.rs", Some("close gate")),
+            ("crates/cas-landing/src/branch_ci.rs", Some("merge gate")),
+            ("crates/cas-landing/src/project_ownership.rs", None),
         ] {
             let file = repo.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();

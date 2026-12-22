@@ -7,7 +7,6 @@ use chrono::{DateTime, Local};
 
 use super::daemon::runtime::{
     delivery::{self, DeliveryHost},
-    lifecycle::{self, DaemonLifecycleHooks},
 };
 use super::daemon::services::{self, Host};
 use crate::cli::{self, factory::wedged};
@@ -28,9 +27,8 @@ static HOST: CliHost = CliHost;
 pub(crate) fn ensure_daemon_host_installed() {
     services::install(&HOST);
     delivery::install(&HOST);
-    lifecycle::install(&HOST);
     #[cfg(test)]
-    lifecycle::install_test_hooks(&HOST);
+    super::daemon::runtime::lifecycle::install_test_hooks(&HOST);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -188,15 +186,6 @@ impl DeliveryHost for CliHost {
     }
 }
 
-impl DaemonLifecycleHooks for CliHost {
-    fn idle_supervisor_name(&self, root: &Path, session: Option<&str>) -> String {
-        use crate::mcp::tools::core::task::lifecycle::supervisor_push;
-        cas_project::store::open_agent_store(root)
-            .map(|agents| supervisor_push::resolve_notice_recipient(agents.as_ref(), session).name)
-            .unwrap_or_else(|_| "the supervisor".to_string())
-    }
-}
-
 #[cfg(test)]
 mod lifecycle_test_hooks {
     use std::future::Future;
@@ -238,17 +227,6 @@ mod lifecycle_test_hooks {
             id: &str,
         ) -> Result<Option<cas_types::TaskBlockedHold>, String> {
             crate::mcp::tools::core::task::block_hold::read(store, id)
-        }
-
-        fn retire_dead_worker_for_shutdown(
-            &self,
-            root: &Path,
-            name: &str,
-            session: Option<&str>,
-        ) -> crate::Result<Option<usize>> {
-            crate::mcp::tools::service::factory_ops::retire_dead_worker_for_shutdown(
-                root, name, session,
-            )
         }
 
         fn record_close_refusal(

@@ -1,6 +1,10 @@
 //! Unmerged-commit counts, delivery branch resolution and no-delivery measurement.
 use super::*;
 
+pub use cas_landing::delivery_branch::{task_delivery_branch, task_delivery_branch_matches};
+pub(crate) use cas_landing::delivery_branch::remote_branch_name;
+pub(super) use cas_landing::delivery_branch::{handoff_prior_holders, task_delivery_branch_candidates};
+
 /// cas-e74c: count commits on `commit_ish` that are not on `parent_branch`
 /// AND either fall inside this task's work cycle (committer date at or after
 /// `window.not_before`, with the same clock-skew allowance the commit
@@ -155,32 +159,6 @@ pub(super) fn patch_equivalent_on_targets(
     equivalent
 }
 
-/// cas-e33f (GH #1004): agents that held this task before a transfer,
-/// recovered from the audit notes the transfer path writes
-/// (`Handoff from <agent> to …` and a supervisor force-transfer's
-/// `released live lease from '<agent>'`). Legacy tasks transferred before
-/// `handoff_branches` existed have only this record. Most recent first.
-pub(super) fn handoff_prior_holders(notes: &str) -> Vec<&str> {
-    let mut holders = Vec::new();
-    for line in notes.lines().rev() {
-        let holder = if let Some((_, rest)) = line.split_once("] Handoff from ") {
-            rest.split_once(" to ").map(|(holder, _)| holder)
-        } else if let Some((_, rest)) = line.split_once("released live lease from '") {
-            rest.split_once('\'').map(|(holder, _)| holder)
-        } else {
-            None
-        };
-        if let Some(holder) = holder.map(str::trim).filter(|holder| {
-            !holder.is_empty() && !holder.contains(char::is_whitespace)
-        }) {
-            if !holders.contains(&holder) {
-                holders.push(holder);
-            }
-        }
-    }
-    holders
-}
-
 /// cas-73b8: `factory/<assignee>-<task-id>` when it exists locally, else
 /// `origin/factory/<assignee>-<task-id>` when only the remote has it.
 pub(crate) fn worker_task_branch_ref(
@@ -224,66 +202,6 @@ pub(crate) fn task_changed_hands(task: &Task) -> bool {
             .as_deref()
             .is_some_and(foreign)
         || !handoff_prior_holders(&task.notes).is_empty()
-}
-
-/// cas-e33f (GH #1004): the branch that holds this task's commits.
-///
-/// Normally that is the assignee's own `factory/<assignee>`. After a
-/// handoff (worker → supervisor) the new assignee has no such branch; the
-/// commits live on the original worker's branch instead. Candidates, in
-/// order: the commit-time `parked_branch`, the assignee's branches, recorded
-/// handoff branches (most recent first), then branches named by transfer
-/// audit notes — each checked locally, then as `origin/<branch>`. Returns
-/// `None` when none of the recorded candidates resolves. A released task
-/// retains its recorded delivery even though it no longer has an assignee.
-pub fn task_delivery_branch(repo_path: &std::path::Path, task: &Task) -> Option<String> {
-    let unique = task_delivery_branch_candidates(task);
-    unique.into_iter().find_map(|branch| {
-        [branch.clone(), format!("origin/{branch}")].into_iter()
-            .find(|reference| git_ref_exists(repo_path, reference))
-    })
-}
-
-/// The branch names that may hold `task`'s commits, in
-/// [`task_delivery_branch`] order, deduplicated and refname-safe: the
-/// recorded parked branch, the assignee's per-task and own branches, then
-/// handoff branches and prior holders' branches.
-pub(super) fn task_delivery_branch_candidates(task: &Task) -> Vec<String> {
-    let mut candidates = Vec::new();
-    if task.status == TaskStatus::AwaitingMerge {
-        candidates.extend(task.deliverables.parked_branch.clone());
-    }
-    if let Some(assignee) = task.assignee.as_deref() {
-        candidates.push(crate::factory_isolation::worker_task_branch(assignee, &task.id));
-        candidates.extend(task.deliverables.factory_branch_start.as_ref()
-            .filter(|start| start.assignee == assignee).map(|start| start.branch.clone()));
-        candidates.push(format!("factory/{assignee}"));
-    }
-    candidates.extend(task.deliverables.parked_branch.clone());
-    candidates.extend(task.deliverables.handoff_branches.iter().rev().cloned());
-    candidates.extend(
-        handoff_prior_holders(&task.notes)
-            .into_iter()
-            .map(|holder| format!("factory/{holder}")),
-    );
-    // cas-d9d38: an approved rebind records its lane only as the start
-    // boundary (for example a `-redelivery` suffix). Last, so earlier
-    // candidates keep their precedence.
-    candidates.extend(task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.clone()));
-    let mut unique: Vec<String> = Vec::new();
-    for candidate in candidates {
-        if is_safe_git_refname(&candidate) && !unique.contains(&candidate) {
-            unique.push(candidate);
-        }
-    }
-    unique
-}
-
-/// cas-6c33: a branch spelled as its remote-tracking ref (`origin/<name>`) is
-/// still the branch `<name>`. Fetching it, or building `origin/` around it,
-/// as spelled names refs that do not exist.
-pub(crate) fn remote_branch_name(branch: &str) -> &str {
-    branch.strip_prefix("origin/").unwrap_or(branch)
 }
 
 /// cas-6c33: the tip a peer machine's lane delivers. For a pushed delivery

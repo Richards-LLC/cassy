@@ -221,7 +221,7 @@ fn normalize(branch: &str) -> &str {
 /// attempts and the red-lane relay already routes them.
 pub fn observe(cas_dir: &Path, session_name: &str, transport: &dyn FailedLogSource, runs: &[impl WatchedRun]) {
     let listed: Vec<CompletedRun> = runs.iter().map(WatchedRun::completed_run).collect();
-    let shared: Vec<String> = [RootAccountHost.integration_branch(cas_dir), RootAccountHost.resolve_default_branch(cas_dir).ok()]
+    let shared: Vec<String> = [RootAccountHost.integration_branch(cas_dir), cas_landing::task_target::resolve_default_branch(cas_dir).ok()]
         .into_iter()
         .flatten()
         .collect();

@@ -66,7 +66,7 @@ fn read(row: HubSession) -> Option<Models> {
         session: row.name,
         harness: cli.backend().name().to_owned(),
         current: Current { model: row.model, effort: row.effort },
-        pick_scope: list.as_ref().map(|_| if factory_host().pick_is_session_only(cli) { "session" } else { "default" }),
+        pick_scope: list.as_ref().map(|_| if crate::account_selection::pick_is_session_only(cli) { "session" } else { "default" }),
         source: list.as_ref().map(|list| list.source),
         read_at: list.as_ref().map(|list| list.read_at),
         stale: list.as_ref().is_some_and(|list| list.stale),

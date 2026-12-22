@@ -1,0 +1,31 @@
+[package]
+name = "cas-recovery"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Records about dead and retired Cassy workers: close and shutdown locks, retirement and death notices"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-mux = { path = "../cas-mux" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+cas-factory-ops = { path = "../cas-factory-ops" }
+cas-workflow = { path = "../cas-workflow" }
+cas-observe = { path = "../cas-observe" }
+
+fs2 = "0.4"
+hex = "0.4"
+serde_json = "1.0"
+sha2 = "0.10.9"
+
+[dev-dependencies]
+cas-factory-ops = { path = "../cas-factory-ops", features = ["test-support"] }
+cas-observe = { path = "../cas-observe", features = ["test-support"] }
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }

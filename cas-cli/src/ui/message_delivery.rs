@@ -4,20 +4,17 @@
 //! before any test thread, so no MCP caller sees the services without it.
 
 use super::factory::daemon::runtime::{
-    ci_watch, external_wake, queue_and_events, teams::TeamsManager,
+    queue_and_events, teams::TeamsManager,
 };
 use super::factory::{
     self, orphan_gc, process_groups, server_registry,
 };
-use crate::mcp::tools::service::agent_search_system::message::delivery::{
-    MessageDelivery, ReceiptPolicy,
-};
+use crate::mcp::tools::service::agent_search_system::message::delivery::MessageDelivery;
 use crate::mcp::tools::service::factory_ops::ui_hooks::{
     self, CleanupSummary, FactoryOpsUiHooks, ReapFuture, ReapOutcome,
 };
 use cas_sessions::{orphan_gc::OrphanReport, process_groups::TrackedProcessGroup};
 use crate::mcp::tools::service::{ServiceUiHooks, install_service_ui_hooks};
-use chrono::{DateTime, Utc};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -50,17 +47,7 @@ impl ServiceUiHooks for Host {
     fn messages(&self) -> &'static MessageDelivery {
         &FACTORY_MESSAGES
     }
-
-    fn receipt_policy(&self) -> &'static ReceiptPolicy {
-        &RECEIPT_POLICY
-    }
 }
-
-static RECEIPT_POLICY: ReceiptPolicy = ReceiptPolicy {
-    stalled_threshold: queue_and_events::delivery_stalled_threshold_before_abandonment,
-    urgent_hold: queue_and_events::URGENT_TOOL_CALL_HOLD,
-    urgent_detail: queue_and_events::URGENT_TOOL_CALL_DETAIL,
-};
 
 static FACTORY_MESSAGES: MessageDelivery = MessageDelivery {
     write_recovery: |session, worker, row| {
@@ -107,10 +94,6 @@ fn summary_from(summary: orphan_gc::CleanupSummary) -> CleanupSummary {
 }
 
 impl FactoryOpsUiHooks for Host {
-    fn normalize_external_target_branch<'a>(&self, target: &'a str) -> &'a str {
-        ci_watch::normalize_external_target_branch(target)
-    }
-
     fn spawn_worktree_repo_root(
         &self,
         root: &Path,
@@ -130,10 +113,6 @@ impl FactoryOpsUiHooks for Host {
         factory::preflight_spawn_base(root, repo, task, branch)
     }
 
-    fn spawn_brief_note(&self, brief: &str, at: DateTime<Utc>) -> String {
-        queue_and_events::spawn_brief_note(brief, at)
-    }
-
     fn enqueue_context_resume_brief(
         &self,
         root: &Path,
@@ -142,15 +121,6 @@ impl FactoryOpsUiHooks for Host {
         worker: &str,
     ) -> anyhow::Result<Option<i64>> {
         factory::enqueue_context_resume_brief(root, supervisor, session, worker)
-    }
-
-    fn orphaned_reminder_count(
-        &self,
-        root: &Path,
-        now: DateTime<Utc>,
-        alive: &dyn Fn(&cas_types::Agent) -> bool,
-    ) -> usize {
-        external_wake::orphaned_reminder_count(root, now, alive)
     }
 
     fn kill_process_tree_fingerprinted(

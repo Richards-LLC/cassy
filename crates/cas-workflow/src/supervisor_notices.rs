@@ -156,10 +156,12 @@ pub fn enqueue_once(
 }
 
 /// cas-3e412: a merge outcome is reported once per (task, delivered tip,
-/// resulting status); a fail-then-land at one tip still reports the landing.
+/// resulting status, landed merge); a fail-then-land at one tip still reports
+/// the landing, even when a held close leaves the status unchanged.
 pub fn merge_outcome_occurrence(task: &cas_types::Task) -> Option<String> {
     let tip = task.deliverables.factory_branch_anchor.as_deref()?;
-    Some(format!("{}:{tip}:{}", task.id, task.status))
+    let landed = task.deliverables.green_merge_commit.as_deref().map(|merge| format!(":{merge}")).unwrap_or_default();
+    Some(format!("{}:{tip}:{}{landed}", task.id, task.status))
 }
 
 pub fn hold_continues_automatically(reason: &str) -> bool {

@@ -79,7 +79,9 @@ cas-cloud = { path = "../crates/cas-cloud" }
 cas-factory-ops = { path = "../crates/cas-factory-ops" }
 cas-workflow = { path = "../crates/cas-workflow" }
 cas-delivery = { path = "../crates/cas-delivery" }
+cas-notices = { path = "../crates/cas-notices" }
 cas-observe = { path = "../crates/cas-observe" }
+cas-recovery = { path = "../crates/cas-recovery" }
 cas-sessions = { path = "../crates/cas-sessions" }
 cas-factory-runtime = { path = "../crates/cas-factory-runtime" }
 cas-hooks = { path = "../crates/cas-hooks" }
@@ -274,6 +276,7 @@ cas-cloud = { path = "../crates/cas-cloud", features = ["test-support"] }
 cas-factory-ops = { path = "../crates/cas-factory-ops", features = ["test-support"] }
 cas-workflow = { path = "../crates/cas-workflow", features = ["test-support"] }
 cas-delivery = { path = "../crates/cas-delivery", features = ["test-support"] }
+cas-notices = { path = "../crates/cas-notices", features = ["test-support"] }
 cas-observe = { path = "../crates/cas-observe", features = ["test-support"] }
 cas-sessions = { path = "../crates/cas-sessions", features = ["test-support"] }
 cas-factory-runtime = { path = "../crates/cas-factory-runtime", features = ["test-support"] }

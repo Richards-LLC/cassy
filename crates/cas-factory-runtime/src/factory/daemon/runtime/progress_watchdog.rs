@@ -9,7 +9,6 @@
 //! A current gate-refused close is reported with its code and remedy instead
 //! of starting an operator-page clock, unless the gate explicitly needs the operator.
 
-use crate::factory::daemon::mcp_hooks::mcp;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
@@ -81,7 +80,7 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
             dependency_held.insert(task.id.clone());
         }
         // An unreadable receipt is uncertainty, never proof of a stall.
-        match mcp().current_close_refusal(store.as_ref(), task) {
+        match cas_landing::close_refusal::current(store.as_ref(), task) {
             Ok(Some(refusal)) => { refusals.insert(task.id.clone(), refusal); }
             Ok(None) => {}
             Err(error) => {
@@ -121,8 +120,8 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
         // Inspect only the current blocker, never historical operator waits.
         if task.status == TaskStatus::Blocked {
             if is_held(&task.notes) { return false; }
-            let reason = mcp().current_hold_reason(store.as_ref(), &task.id, &task.notes);
-            if reason.is_some_and(|reason| mcp().reason_is_operator_owned(&reason)) {
+            let reason = cas_notices::holds::current_hold_reason(store.as_ref(), &task.id, &task.notes);
+            if reason.is_some_and(|reason| cas_notices::holds::reason_is_operator_owned(&reason)) {
                 return false;
             }
         }
@@ -221,7 +220,7 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
 
 fn report_close_held(cas_dir: &Path, held: CloseHeld) {
     for (id, refusal) in held {
-        let key = format!("close-gate-held:{id}:{}", mcp().close_refusal_key(&refusal));
+        let key = format!("close-gate-held:{id}:{}", cas_landing::close_refusal::key(&refusal));
         super::lifecycle::enqueue_worker_attention_relay_detail_with_key(
             cas_dir, "progress_close_refused", "supervisor", Some(&id), None,
             |prefix| format!(

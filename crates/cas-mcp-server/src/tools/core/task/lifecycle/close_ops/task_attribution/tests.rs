@@ -260,6 +260,50 @@ fn mixed_resolution_cannot_authorize_dropped_neighbour_cas_0930() {
     );
 }
 
+/// cas-ffa990b8: a file the task split out and then moved was never delivered
+/// at its first path, even when the move rewrote it past Git's rename pairing.
+/// The same equal ends prove nothing when a lane merge lost the file, and the
+/// moved file must still reach the target.
+#[test]
+fn split_then_moved_file_is_judged_at_its_final_path_cas_ffa990b8() {
+    for (case, dropped) in [
+        ("moved", None),
+        ("target loses the moved file", Some("new.txt")),
+        ("lane merge loses the split file", Some("split.txt")),
+    ] {
+        let dir = fixture();
+        let repo = dir.path();
+        commit(repo, "split.txt", "split_body();\n", "cas-taskb: split");
+        if dropped != Some("split.txt") {
+            git(repo, &["rm", "-q", "split.txt"]);
+            commit(repo, "new.txt", "pub(crate) fn moved() {}\n", "cas-taskb: move and rewrite the split file");
+        }
+        git(repo, &["checkout", "-q", "main"]);
+        commit(repo, "copy.txt", "target\n", "target work");
+        git(repo, &["checkout", "-q", "factory/worker"]);
+        git(repo, &["merge", "--no-ff", "--no-commit", "main"]);
+        if dropped == Some("split.txt") {
+            git(repo, &["rm", "-qf", "split.txt"]);
+        }
+        git(repo, &["commit", "-qm", "sync the target"]);
+        let handoff = git(repo, &["rev-parse", "HEAD"]);
+        git(repo, &["checkout", "-q", "main"]);
+        git(repo, &["merge", "--no-ff", "--no-commit", "factory/worker"]);
+        if dropped == Some("new.txt") {
+            git(repo, &["rm", "-qf", "new.txt"]);
+        }
+        git(repo, &["commit", "-qm", "integrate"]);
+        let mut window = window();
+        window.identity.known_commits.push(handoff.clone());
+        let measured = merge_tip_content_presence(repo, "main", &handoff, Some(&window), &window.identity, None);
+        match dropped {
+            None => assert!(matches!(measured, Some(DeliveryContentPresence::Superseded { .. })), "{case}: {measured:?}"),
+            Some(path) => assert_eq!(measured,
+                Some(DeliveryContentPresence::Dropped { paths: vec![path.into()] }), "{case}"),
+        }
+    }
+}
+
 #[test]
 fn deletion_of_baseline_is_not_retired_draft_cas_0930() {
     let dir = fixture();

@@ -1,10 +1,7 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use crate::factory::daemon::FactoryDaemon;
 use crate::factory::director::AgentSummary;
-
-/// cas-cd3f: the source CAS stamps on the startup brief it queues for a
-/// freshly launched supervisor. Read only on a Daemon-stamped row.
-pub const SUPERVISOR_STARTUP_SOURCE: &str = "cas-startup";
+use cas_notices::provenance::SUPERVISOR_STARTUP_SOURCE;
+use cas_notices::timing::URGENT_TOOL_CALL_HOLD;
 
 /// The daemon's own reminder to its owner is not an inter-agent relay.
 /// Caller-written reminder text cannot use this exception.
@@ -667,14 +664,6 @@ pub const COMMANDER_PANE_HOLD: &str = "Held: your pane draft is unsent";
 pub(in super::super) const BUSY_RECIPIENT_RECHECK_INTERVAL: std::time::Duration =
     std::time::Duration::from_secs(2 * 60);
 
-/// cas-73f7: how long an urgent row waits for the recipient's in-flight tool
-/// call to end before it interrupts anyway, and what the hold and the late
-/// interrupt say.
-pub const URGENT_TOOL_CALL_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
-
-pub const URGENT_TOOL_CALL_DETAIL: &str =
-    "urgent held: recipient has a tool call in flight; surfaces when the call ends";
-
 pub(in super::super) const URGENT_TOOL_CALL_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// What an urgent row does about its recipient's in-flight tool call.
@@ -996,7 +985,7 @@ impl FactoryDaemon {
         // cas-bf20: checked before the acknowledgement filter because the
         // operator's "ok" is usually an approval, not a receipt.
         if *sender == WakeSender::Operator { return Some(SupervisorWakeClass::Operator); }
-        if crate::supervisor_message_wakes::quiet(prompt) || mcp().parse_peer_copy(prompt).is_some() { return None; }
+        if crate::supervisor_message_wakes::quiet(prompt) || cas_notices::provenance::parse_peer_copy(prompt).is_some() { return None; }
         match sender {
             // cas-f02b / cas-3dcb: a lifecycle transition, worker death, spawn
             // failure, CI red or worker-attention relay parks a lane behind
@@ -1059,13 +1048,13 @@ impl FactoryDaemon {
                 if source == SUPERVISOR_STARTUP_SOURCE {
                     return Some(SupervisorWakeClass::Startup);
                 }
-                if source.starts_with(mcp().lifecycle_source_prefix())
+                if source.starts_with(cas_notices::provenance::LIFECYCLE_SOURCE_PREFIX)
                     && let Some(event) = cas_types::parse_lifecycle_envelope(prompt)
                     && matches!(event.transition.as_deref(), Some("task_started" | "task_closed"))
                 {
                     return Some(SupervisorWakeClass::LifecycleProgress);
                 }
-                (mcp().is_lifecycle_wake_source(source)
+                (cas_notices::provenance::is_lifecycle_wake_source(source)
                     && crate::prompt_revalidation::is_supervisor_wake_envelope(prompt))
                 .then_some(SupervisorWakeClass::Lifecycle)
             }

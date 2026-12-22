@@ -342,67 +342,24 @@ mod tests {
 
 mod batch_evidence {
     use crate::mcp::tools::core::{
-        task::{
-            self, repo_context,
-            lifecycle::{
-                close_ops::{self, DeliveryContentPresence, TaskDeliveryRange},
-                merge_close::delivery_tip_belongs_to_task,
-                report_proof,
-                review_tier::{FORCE_VERIFIER_LABEL, VerificationTier, tier_for_delivery},
-            },
+        task::lifecycle::{
+            close_ops::{self, DeliveryContentPresence, TaskDeliveryRange},
+            report_proof,
+            review_tier::{VerificationTier, tier_for_delivery},
         },
-        workflow::{delivery_tip_ci_conclusion, premerge_verification as premerge},
+        workflow::premerge_verification as premerge,
     };
     use crate::ops::workflow_host::Host;
     use crate::qa_batch::integration::{
         DeliveryApproval, DeliveryContent, DeliveryEvidence, DeliveryRange, ReportVerdict,
         ReviewEvidence,
     };
-    use cas_types::{Task, WorkTarget};
+    use cas_types::Task;
     use std::path::Path;
 
     impl DeliveryEvidence for Host {
-        fn owns_task(&self, task: &Task, root: &Path, project: Option<&str>) -> bool {
-            task::task_owned_by_project(task, root, project)
-        }
-
-        fn work_target(&self, task: &Task, parent: Option<&Task>) -> Option<WorkTarget> {
-            close_ops::effective_close_work_target(task, parent)
-        }
-
-        fn parent_branch(
-            &self, worktree: Option<String>, epic: Option<String>, epic_target: Option<String>, repo: &Path,
-        ) -> Result<String, String> {
-            close_ops::resolve_close_parent_branch(worktree, epic, epic_target, repo)
-        }
-
-        fn default_branch(&self, repo: &Path) -> Result<String, String> {
-            repo_context::resolve_default_branch(repo)
-        }
-
         fn delivery_tip(&self, repo: &Path, task: &Task) -> Option<String> {
             close_ops::delivery_tip(repo, task)
-        }
-
-        fn owns_tip(&self, repo: &Path, task: &Task, branch: &str, tip: &str) -> bool {
-            delivery_tip_belongs_to_task(repo, task, branch, tip)
-        }
-
-        fn owns_range_commit(&self, repo: &Path, task: &Task, commits: &str) -> bool {
-            let identity = close_ops::task_commit_identity(task, None);
-            commits.lines().any(|commit| close_ops::commit_is_task_attributable(repo, commit, &identity))
-        }
-
-        fn approved_merge_parents(&self, task: &Task) -> Vec<String> {
-            close_ops::task_commit_identity(task, None).approved_merge_parents
-        }
-
-        fn is_integrated(&self, repo: &Path, head: &str, target: &str) -> bool {
-            close_ops::commit_is_merged_into_parent(repo, head, target)
-        }
-
-        fn squash_match(&self, repo: &Path, head: &str, target: &str) -> Option<String> {
-            close_ops::find_squash_tree_match(repo, head, target)
         }
 
         fn squash_qa_anchor(
@@ -451,10 +408,6 @@ mod batch_evidence {
             close_ops::release_dropped_path_reverted(repo, base, anchor, target, task, path)
         }
 
-        fn generated_output(&self, repo: &Path, path: &str) -> bool {
-            close_ops::release_generated_output(repo, path)
-        }
-
         fn has_delivery_source(&self, repo: &Path, base: &str, anchor: &str, task: &str) -> bool {
             close_ops::release_delivery_has_source(repo, base, anchor, task)
         }
@@ -463,10 +416,6 @@ mod batch_evidence {
             &self, repo: &Path, anchor: &str, target: &str, paths: &[String], reason: &str,
         ) -> bool {
             matches!(close_ops::validated_delivery_drop_review(repo, anchor, target, paths, Some(reason)), Ok(Some(_)))
-        }
-
-        fn is_candidate_subject(&self, subject: &str) -> bool {
-            subject.starts_with(premerge::CANDIDATE_COMMIT_PREFIX)
         }
 
         fn prepared_tree(&self, repo: &Path, base: &str, source: &str) -> Option<String> {
@@ -483,10 +432,6 @@ mod batch_evidence {
             tier_for_delivery(task, repo).is_some_and(|decision| decision.tier == VerificationTier::Mechanical)
         }
 
-        fn forces_verifier(&self, task: &Task) -> bool {
-            task.labels.iter().any(|label| label == FORCE_VERIFIER_LABEL)
-        }
-
         fn reviewed_delivery(
             &self, root: &Path, repo: &Path, task: &Task, anchor: &str, target: &str,
         ) -> Result<Option<DeliveryApproval>, String> {
@@ -501,10 +446,6 @@ mod batch_evidence {
         ) -> Result<Box<dyn ReportVerdict>, String> {
             report_proof::read_report_verdict(conn, verification_on, task, task)
                 .map(|gate| Box::new(gate) as Box<dyn ReportVerdict>)
-        }
-
-        fn green_ci(&self, repo: &Path, anchor: &str) -> bool {
-            delivery_tip_ci_conclusion(anchor, repo) == "success"
         }
     }
 }

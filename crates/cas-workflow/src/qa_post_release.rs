@@ -1,5 +1,4 @@
 //! Read-only post-release observations, persisted independently of publication.
-use crate::qa_ledger::Application;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -139,12 +138,6 @@ impl Receipt {
         }
         Verdict::Clean
     }
-}
-
-pub trait PostReleaseHooks {
-    /// The batch close rule a receipt offer quotes.
-    fn batch_close_rule(&self) -> &'static str;
-    fn refusal_key(&self, tasks: &dyn cas_store::TaskStore, task: &Task) -> Result<Option<String>>;
 }
 
 #[cfg(test)]
@@ -719,7 +712,7 @@ pub fn batch_notice_deliverable(root: &Path, queue: &dyn cas_store::PromptQueueS
         let id = payload["task_id"].as_str().context("close refusal task identity unavailable")?;
         let tasks = crate::store::open_task_store_local(root)?;
         let task = tasks.get(id)?;
-        match Application.refusal_key(tasks.as_ref(), &task)? {
+        match cas_landing::close_refusal::current(tasks.as_ref(), &task)?.as_ref().map(cas_landing::close_refusal::key) {
             Some(key) => payload["occurrence"].as_str() == Some(format!("close-gate-held:{id}:{key}").as_str()),
             None => false,
         }
@@ -727,7 +720,7 @@ pub fn batch_notice_deliverable(root: &Path, queue: &dyn cas_store::PromptQueueS
         // GH #2485: only a delivery still parked at the held tip needs recovery.
         let task = crate::store::open_task_store_local(root)?
             .get(payload["context"]["task_id"].as_str().context("recovery task identity unavailable")?)?;
-        task.status == cas_types::TaskStatus::AwaitingMerge
+        matches!(task.status, cas_types::TaskStatus::AwaitingMerge | cas_types::TaskStatus::Blocked)
             && task.deliverables.factory_branch_anchor.as_deref() == payload["context"]["delivery"].as_str()
     } else if payload["kind"] == "premerge_verification" {
         let (task, dispatch) = premerge_notice_scope(root, &payload, notice.transition_key.as_deref())?;
@@ -860,7 +853,7 @@ pub fn offer_batch_receipts(cas_root: &Path) -> Result<usize> {
             ids.join(", "),
             ids.join(","),
             covered = ids.join(","),
-            batch_close = Application.batch_close_rule(),
+            batch_close = cas_landing::close_refusal::BATCH_CLOSE_RULE,
         );
         let recipient = crate::supervisor_notices::Recipient { id, name, session };
         crate::supervisor_notices::enqueue_once(cas_root, &recipient, "batch_receipt_offer", &detail, &occurrence, Some(serde_json::json!({"task_ids": ids})))?;

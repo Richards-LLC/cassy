@@ -5,31 +5,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::{
-    AwaitingMergeDelivery, CiRun, CiTransport, CiWatchError, ci_outcome, completed_selection, listing_covers,
+    AwaitingMergeDelivery, CiCompleted, CiRun, CiTransport, CiWatchError, ci_outcome, completed_selection, listing_covers,
+    parse_ci_completed,
 };
 
-/// cas-0f05: fires once every GitHub Actions run for a commit has completed.
-pub const EXTERNAL_CI_COMPLETED_EVENT: &str = "ci_completed";
 pub const DELIVERY_MERGE_CLOSE_GRACE: Duration = Duration::from_secs(5 * 60);
-
-/// A `ci_completed` reminder filter: `{"sha":"<sha>","workflow":"CI"}`, the
-/// workflow being optional. GitHub's `head_sha` filter needs the full SHA.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CiCompleted {
-    pub sha: String,
-    pub workflow: Option<String>,
-}
-
-pub fn parse_ci_completed(filter: &serde_json::Value) -> Result<CiCompleted, String> {
-    let field = |name: &str| filter.get(name).and_then(serde_json::Value::as_str).map(str::trim);
-    let sha = field("sha")
-        .filter(|sha| sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()))
-        .ok_or("ci_completed remind_filter requires `sha`, the full 40-character commit SHA")?;
-    Ok(CiCompleted {
-        sha: sha.to_ascii_lowercase(),
-        workflow: field("workflow").filter(|w| !w.is_empty()).map(str::to_string),
-    })
-}
 
 /// cas-be96: whether the checkout defines the workflow a `ci_completed`
 /// selector names (display name, file path or file name), read from
@@ -53,18 +33,6 @@ pub fn local_workflow_defined(project: &Path, selector: &str) -> bool {
         // GitHub names a workflow without `name:` after its file path.
         selector == file || selector == path || name.as_deref().unwrap_or(&path) == selector
     })
-}
-
-impl CiCompleted {
-    pub(super) fn matches(&self, run: &CiRun) -> bool {
-        match &self.workflow {
-            Some(workflow) => match workflow.parse::<u64>() {
-                Ok(id) => run.workflow_id == Some(id),
-                Err(_) => run.name == *workflow,
-            },
-            None => run.event != "schedule",
-        }
-    }
 }
 
 pub type Rearm = (cas_types::Agent, String, serde_json::Value);

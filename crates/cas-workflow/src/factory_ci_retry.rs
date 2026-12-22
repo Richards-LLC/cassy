@@ -17,7 +17,6 @@ use crate::factory_build_routing::Application;
 pub trait CiRetryHooks {
     fn gate_released(&self, root: &Path, request: &Retry) -> bool;
     fn ci_status(&self, root: &Path, request: &Retry) -> CiStatus;
-    fn rerun(&self, cwd: &Path, repo: &str, run: &str, failed_only: bool) -> bool;
     /// Re-enter the merge handler as `supervisor`. The future owns its inputs.
     fn merge_checked(
         &self,
@@ -39,7 +38,8 @@ pub enum MergeOutcome {
     Reviewing,
     Held(String),
     Refused(String),
-    Accepted { queued: bool, close_held: bool },
+    /// `close_held` is the gate that refused the close after the landing.
+    Accepted { queued: bool, close_held: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -765,6 +765,26 @@ fn landing_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent) -
         &key, Some(&cas_store::QueueOrigin::Daemon),
     )?;
     Ok(true)
+}
+
+/// Tell the supervisor once why the close after this landing was refused. No
+/// one called this merge, so its reply reaches nobody.
+fn close_held_notice(root: &Path, request: &Retry, supervisor: &cas_types::Agent, gate: &str) -> Result<()> {
+    let task = crate::store::open_task_store(root)?.get(&request.task)?;
+    let Some(landed) = published_landing(root, request)?.or_else(|| task.deliverables.green_merge_commit.clone())
+    else { return Ok(()) };
+    let Some(recipient) = crate::supervisor_notices::delivery_recovery_recipient(
+        root, &task, supervisor.factory_session.as_deref(),
+    )? else { return Ok(()) };
+    crate::supervisor_notices::enqueue_with_context(
+        root, &recipient, "post_merge_close_recovery",
+        &format!("Delivery {} for {} is on {} at {landed}, but Cassy's close is held. The supervisor owns this gate; the delivery remains parked.\n{gate}",
+            request.sha, request.task, request.target),
+        &format!("{}:{}:{landed}", request.task, request.sha),
+        Some(serde_json::json!({"task_id": request.task, "delivery": request.sha, "merge": landed,
+            "target": request.target, "owner": "supervisor"})),
+    )?;
+    Ok(())
 }
 
 /// Ground-truth target-ancestry disposition for an abandoned merge receipt
@@ -1738,7 +1758,7 @@ fn infrastructure_failure(
         at: now, requested: false, outage: false,
     });
     persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
-    let stopped = delivery.attempt != 1 || !Application.rerun(&request.repo, repo, &run.to_string(), true);
+    let stopped = delivery.attempt != 1 || !cas_landing::branch_ci::rerun_workflow_run(&request.repo, repo, &run.to_string(), true);
     if !stopped {
         incidents.last_mut().unwrap().requested = true;
         persist_receipt_json(&path, &serde_json::to_value(&incidents)?)?;
@@ -1987,7 +2007,7 @@ async fn attempt(
                 if !mark_rerun(root, request, &checks)? {
                     return Ok(false);
                 }
-                if runs.iter().all(|run| Application.rerun(&request.repo, &repo, run, false)) {
+                if runs.iter().all(|run| cas_landing::branch_ci::rerun_workflow_run(&request.repo, &repo, run, false)) {
                     return Ok(false);
                 }
             } else if checks.iter().all(|check| request.ci_rerun.contains(check)) {
@@ -2073,6 +2093,9 @@ async fn attempt(
                 return Ok(true);
             }
             let Some(task_id) = request.task_id() else { return Ok(true) };
+            if let Some(gate) = &close_held {
+                close_held_notice(root, request, &supervisor, gate)?;
+            }
             tasks
                 .append_note(
                     task_id,
@@ -2080,7 +2103,7 @@ async fn attempt(
                         "Automatic CI merge retry completed for {} on {}.{}",
                         request.sha,
                         request.branch,
-                        if close_held {
+                        if close_held.is_some() {
                             " Merge landed; close held by the recorded task gate."
                         } else {
                             ""

@@ -17,11 +17,6 @@ use chrono::{DateTime, Utc};
 use crate::bounded_process::Command;
 pub use crate::config::FastLaneConfig;
 
-use crate::host::Application;
-
-pub trait FastLaneHooks {
-    fn adversarial_tier_reason(&self, paths: &[String]) -> Option<String>;
-}
 
 /// A task label that admits non-bug work, such as an operator's demo fix.
 pub const HOTFIX_LABEL: &str = "hotfix";
@@ -96,7 +91,7 @@ pub fn evaluate(lane: &FastLaneConfig, task: &Task, changes: &[Change]) -> Eligi
         return Eligibility::Refused(format!("{lines} changed lines exceed the {}-line cap", lane.max_lines));
     }
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
-    if let Some(reason) = Application.adversarial_tier_reason(&paths) {
+    if let Some((cas_landing::review_tier::VerificationTier::Adversarial, reason)) = cas_landing::review_tier::tier_for_paths(&paths) {
         return Eligibility::Refused(format!("Tier 2 delivery: {reason}"));
     }
     Eligibility::Eligible { files, lines }

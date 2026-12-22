@@ -1134,7 +1134,7 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
     let account_key = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| session_account::key(account.cli, home, selector));
     let usage = account.as_ref().zip(home.as_deref()).filter(|_| session.is_running)
         .and_then(|(account, home)| session_account::usage(account.cli, home, selector, account.gateway, hooks));
-    let agents = session_agent_models(session, hooks);
+    let agents = session_agent_models(session);
     let supervisor = agents.iter().find(|agent| agent.role == "supervisor" && agent.name == session.metadata.supervisor.name);
     let model = supervisor.and_then(|agent| agent.model.clone());
     let effort = supervisor.and_then(|agent| agent.effort.clone());
@@ -1199,7 +1199,7 @@ pub fn hub_session(session: &SessionInfo) -> HubSession {
     project_session(session, &HubRuntimeHooks::default())
 }
 
-pub fn session_agent_models(session: &SessionInfo, hooks: &HubRuntimeHooks) -> Vec<crate::agent_model::AgentModel> {
+pub fn session_agent_models(session: &SessionInfo) -> Vec<crate::agent_model::AgentModel> {
     let agents = session_cas_root(session)
         .and_then(|root| open_agent_store(&root).ok())
         .and_then(|store| store.list(None).ok())
@@ -1208,7 +1208,7 @@ pub fn session_agent_models(session: &SessionInfo, hooks: &HubRuntimeHooks) -> V
         .filter(|agent| agent.visible_to_factory_session(Some(&session.name))
             && crate::agent_model::metadata_prefix(agent.role).is_some())
         .collect();
-    (hooks.authoritative_agents)(agents)
+    cas_notices::supervisors::dedupe_authoritative_agents(agents).0
         .iter().map(crate::agent_model::AgentModel::from_agent).collect()
 }
 

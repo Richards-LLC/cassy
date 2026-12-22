@@ -576,39 +576,6 @@ fn codex_config_dir_preflight_rejects_nested_dot_codex_layout() {
 }
 
 #[test]
-fn worker_status_dedupe_prefers_freshest_heartbeat_across_factory_sessions() {
-    let mut parent = cas_types::Agent::new("parent-session".into(), "worker-one".into());
-    parent.role = cas_types::AgentRole::Worker;
-    parent.factory_session = Some("factory-a".into());
-    parent.registered_at = chrono::Utc::now() - chrono::Duration::minutes(2);
-    parent.last_heartbeat = chrono::Utc::now() - chrono::Duration::minutes(1);
-    parent.metadata.insert("worker_cli".into(), "codex".into());
-
-    let mut nested = parent.clone();
-    nested.id = "nested-knowledge-session".into();
-    nested.cc_session_id = Some("nested-transcript".into());
-    nested.factory_session = None;
-    nested.registered_at = chrono::Utc::now();
-    nested.last_heartbeat = chrono::Utc::now();
-    nested.metadata.insert("worker_cli".into(), "claude".into());
-
-    let mut other = cas_types::Agent::new("other-session".into(), "worker-two".into());
-    other.role = cas_types::AgentRole::Worker;
-    other.factory_session = Some("factory-a".into());
-
-    let (rows, removed) = dedupe_authoritative_agents(vec![nested, other, parent]);
-    assert_eq!(removed, 1);
-    assert_eq!(rows.len(), 2);
-    let worker_one = rows.iter().find(|row| row.name == "worker-one").unwrap();
-    assert_eq!(worker_one.id, "nested-knowledge-session");
-    assert_eq!(
-        worker_cli_from_agent(worker_one),
-        cas_mux::SupervisorCli::Claude,
-        "the fresh Claude registration must not inherit the stale Codex row's resolver"
-    );
-}
-
-#[test]
 fn worker_status_names_the_prior_session_for_a_rehomed_worker() {
     let mut worker = cas_types::Agent::new("worker-session".into(), "wild-cobra-45".into());
     worker.metadata.insert(

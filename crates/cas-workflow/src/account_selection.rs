@@ -22,6 +22,11 @@ pub fn exhausted_until(folder: &Path) -> Option<DateTime<Utc>> {
     std::fs::read_to_string(folder.join(EXHAUSTION_MARKER)).ok()?.parse().ok()
 }
 
+/// Whether a supervisor harness forgets a picked model when its session ends.
+pub fn pick_is_session_only(cli: cas_mux::SupervisorCli) -> bool {
+    cli == cas_mux::SupervisorCli::Codex
+}
+
 #[derive(Debug)]
 pub struct Recommendation<'a> {
     pub account: &'a Account,

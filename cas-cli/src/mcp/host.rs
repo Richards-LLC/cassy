@@ -9,7 +9,6 @@ use cas_mcp_server::host::{HostFuture, McpAppHost};
 use cas_types::{DeliveryMode, Scope, Task};
 
 use cas_mcp_server::server::ServerHooks;
-use super::tools::core::workflow::premerge_verification::automatic::{ANSWER_QUIET, DispatchTiming};
 #[cfg(unix)]
 use super::tools::core::workflow::premerge_verification::LaunchError;
 use super::tools::service::factory_remind::{ReminderHooks, WorkflowSelection};
@@ -17,9 +16,6 @@ use super::tools::service::factory_remind::{ReminderHooks, WorkflowSelection};
 use crate::cli::integrate::violet::load_machine_credentials_into_process_env_except;
 use crate::error::MemError;
 use crate::ops::fleet::{self, FocusEpic, OperationError};
-use crate::ui::factory::daemon::runtime::lifecycle::{
-    DISPATCH_CEILING, DISPATCH_EXTENSION, DISPATCH_EXTENSION_LEAD,
-};
 use crate::ui::factory::{SessionManager, daemon::runtime::ci_watch, process_groups};
 use crate::worktree::GitOperations;
 use crate::worktree::git::PorcelainEntry;
@@ -128,15 +124,6 @@ impl McpAppHost for Host {
         &REMINDER_HOOKS
     }
 
-    fn dispatch_timing(&self) -> DispatchTiming {
-        DispatchTiming {
-            ceiling: DISPATCH_CEILING,
-            extension: DISPATCH_EXTENSION,
-            extension_lead: DISPATCH_EXTENSION_LEAD,
-            answer_quiet: ANSWER_QUIET,
-        }
-    }
-
     #[cfg(unix)]
     fn request_verifier(&self, session: &str, dispatch: &str) -> Result<(), LaunchError> {
         super::tools::core::workflow_bindings::request_verifier(session, dispatch)
@@ -214,9 +201,6 @@ pub(super) const SERVER_HOOKS: ServerHooks = ServerHooks {
 };
 
 static REMINDER_HOOKS: ReminderHooks = ReminderHooks {
-    filter_string: ci_watch::external_filter_string,
-    normalize_target: ci_watch::normalize_external_target_branch,
-    valid_ci_filter: |filter| ci_watch::parse_ci_completed(filter).is_ok(),
     resolve_workflow,
 };
 

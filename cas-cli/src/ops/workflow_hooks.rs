@@ -3,6 +3,7 @@ use std::any::Any;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
+use cas_recovery::close_guards;
 use cas_store::{AgentStore, TaskStore};
 use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
@@ -11,9 +12,9 @@ use rmcp::ErrorData as McpError;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::{
     lifecycle::{review_tier, supervisor_push},
-    repeat_review, task_owned_by_project,
+    repeat_review,
 };
-use crate::mcp::tools::service::{close_continuation, factory_ops};
+use crate::mcp::tools::service::factory_ops;
 use crate::ops::workflow_host::Host;
 use crate::supervisor_auto_clear::AutoClearHooks;
 use crate::supervisor_continuity::ContinuityHooks;
@@ -24,15 +25,11 @@ use crate::worker_task_queue::{QueueHooks, WorkflowContext};
 
 impl WorkerHooks for Host {
     fn try_shutdown_guard(&self, root: &Path, worker: &str) -> Result<Option<File>, String> {
-        close_continuation::try_shutdown_guard(root, worker)
+        close_guards::try_shutdown_guard(root, worker)
     }
 
     fn transcript_path(&self, root: &Path, worker: &Agent) -> Option<PathBuf> {
         factory_ops::worker_transcript_path_for_agent(root, worker)
-    }
-
-    fn worker_cli(&self, worker: &Agent) -> cas_mux::SupervisorCli {
-        factory_ops::worker_cli_from_agent(worker)
     }
 
     fn context_usage(
@@ -69,14 +66,6 @@ impl QueueHooks for Host {
 
     fn lease_claim_error(&self, cause: cas_store::StoreError) -> McpError {
         repeat_review::lease_claim_error(cause, |e| McpError::invalid_params(e.to_string(), None))
-    }
-
-    fn mismatch_brief(&self, artifact: &str) -> String {
-        repeat_review::mismatch_brief(artifact)
-    }
-
-    fn is_repair_hold(&self, cause: &McpError) -> bool {
-        repeat_review::is_repair_hold(cause)
     }
 }
 
@@ -136,10 +125,6 @@ impl AutoClearHooks for Host {
 }
 
 impl ContinuityHooks for Host {
-    fn owned_by_project(&self, task: &Task, root: &Path, project: &str) -> bool {
-        task_owned_by_project(task, root, Some(project))
-    }
-
     fn merge_guard(&self, root: &Path) -> Box<dyn Fn(&dyn TaskStore, &Task) -> bool> {
         let core = CasCore::with_daemon(root.to_path_buf(), None, None);
         Box::new(move |tasks: &dyn TaskStore, task: &Task| {

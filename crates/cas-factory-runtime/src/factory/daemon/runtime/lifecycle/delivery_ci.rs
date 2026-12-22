@@ -40,7 +40,7 @@ pub(in super::super) fn enqueue_merge_queue_ejection_relay(
         occurrence: occurrence.into(), failing_job: failing_job.map(str::to_string),
     }, chrono::Utc::now());
 
-    let supervisor = mcp().resolve_notice_recipient(agent_store.as_ref(), factory_session.as_deref());
+    let supervisor = cas_notices::supervisors::resolve_notice_recipient(agent_store.as_ref(), factory_session.as_deref());
     let kind = if worker.is_empty() {
         "Epic PR"
     } else {
@@ -366,7 +366,7 @@ impl MergeQueueRepair {
                         let _ = crate::store::publish_direct_task_write(cas_dir, &task.id);
                         Some(MergeQueueRepairOutcome::Returned(brief))
                     }
-                    Err(error) if mcp().is_repair_hold(&error) => Some(MergeQueueRepairOutcome::Held(format!("\n{}", error.message))),
+                    Err(error) if cas_landing::repair_hold::is_repair_hold(&error) => Some(MergeQueueRepairOutcome::Held(format!("\n{}", error.message))),
                     Err(error) => {
                         tracing::warn!(task_id = %task.id, %error, "cas-25ce: ejected delivery not returned");
                         None
@@ -455,13 +455,13 @@ fn return_pr_lane_failure_to_worker(
         if task.status != TaskStatus::AwaitingMerge || !current_tip || head_returned {
             return PrLaneReturn::Left;
         }
-        let actor = mcp().resolve_notice_recipient(agents.as_ref(), Some(&session)).id;
+        let actor = cas_notices::supervisors::resolve_notice_recipient(agents.as_ref(), Some(&session)).id;
         match mcp().repair_parked_delivery(cas_dir, &task.id, &actor, &reason) {
             Ok((_, brief)) => {
                 let _ = crate::store::publish_direct_task_write(cas_dir, &task.id);
                 brief
             }
-            Err(error) if mcp().is_repair_hold(&error) => return PrLaneReturn::Left,
+            Err(error) if cas_landing::repair_hold::is_repair_hold(&error) => return PrLaneReturn::Left,
             Err(error) => {
                 tracing::warn!(task_id = %task.id, %error, "cas-1909: PR-lane failure did not return the delivery");
                 return PrLaneReturn::Left;
@@ -573,7 +573,7 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
         } else {
             verifications.get_latest_for_task(task_id)
         }.map_err(|error| format!("could not read merged delivery verdict: {error}"))?;
-        let verdict = mcp().close_cycle_verdict(cas_dir, dispatch.as_ref(), legacy.as_ref())
+        let verdict = cas_landing::verification_cycle::close_cycle_verdict(cas_dir, dispatch.as_ref(), legacy.as_ref())
             .map_err(|error| format!("could not resolve merged delivery verdict: {error}"))?;
         let approved = verdict.is_some_and(|verdict| {
             verdict.verification_type == mcp().required_verification_type(task.task_type)
@@ -584,7 +584,7 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
             let branch = task.deliverables.parked_branch.as_deref()
                 .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.as_str()))
                 .unwrap_or(worker);
-            let prefix = mcp().supervisor_prefix();
+            let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
             let detail = format!(
                 "PR #{pr_number} for {task_id} merged at {merge_commit}, but no reusable pre-merge verdict is recorded. Supervisor recovery: {prefix}factory action=worktree_merge id={branch} task_id={task_id} to reconcile its existing candidate and promotion. If no pre-merge dispatch exists, use {prefix}task action=request_changes id={task_id} reason=\"Prepare a reviewable correction before publication\" and review that fresh delivery before merging it. Do not ask the worker to repeat close; close cannot create approval."
             );

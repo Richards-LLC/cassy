@@ -1,6 +1,5 @@
 //! Read-only alarm eligibility, shared by the sender and supervisor alarm lanes.
 //! Acting on work retires its alarm without inventing a per-message read receipt.
-use crate::factory::daemon::mcp_hooks::mcp;
 use super::*;
 use std::collections::HashSet;
 
@@ -162,7 +161,7 @@ impl AttentionInputs {
                 event.event_type == cas_types::EventType::TaskNoteAdded
                     && event.session_id.as_deref() == Some(recipient.id.as_str())
                     && event.created_at > row.created_at
-                    && (mcp().note_notification_ids(&event.summary)
+                    && (cas_notices::holds::note_notification_ids(&event.summary)
                         .contains(&row.id)
                         || event
                             .metadata
@@ -185,7 +184,7 @@ impl AttentionInputs {
                         recipient.metadata.insert("worker_cli".into(), cli);
                     }
                     let cli =
-                        mcp().worker_cli_from_agent(&recipient);
+                        cas_factory_ops::worker_cli::worker_cli_from_agent(&recipient);
                     // cas-c1598: an eagerly registered Codex supervisor has a
                     // synthetic id until its rollout binds. Find that rollout
                     // the way the Commander mirror does, so a natively answered

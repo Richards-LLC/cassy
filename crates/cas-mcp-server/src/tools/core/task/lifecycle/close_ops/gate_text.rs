@@ -11,6 +11,7 @@
 //! - every suggested call is one the recipient can make;
 //! - free text from the caller (a close reason) is never re-fenced.
 
+use cas_notices::close_recovery::SUPERVISOR_CLOSE_RECOVERY;
 use sha2::Digest as _;
 
 /// Persist a full routine receipt under its content hash and return a compact
@@ -225,8 +226,6 @@ pub(crate) fn merge_gate_exits_paragraph(task_id: &str, supervisor_prefix: &str)
 /// contract and assignment text.
 pub(crate) const WORKER_CLOSE_OWNERSHIP: &str = "Your close parks the delivery; the merge verdict closes it. Never re-close or ask anyone to close for you.";
 
-pub(crate) const SUPERVISOR_CLOSE_RECOVERY: &str = "Cassy closes eligible merged deliveries on the verdict; the supervisor owns any remaining close recovery, including no-code deliveries, and the worker never re-closes.";
-
 /// G-70 for a merged factory delivery whose exact pre-merge review was
 /// rejected. The rejection keeps its authority, so no supervisor override is
 /// offered: the delivery is declined and its correction is reviewed again.
@@ -235,8 +234,6 @@ pub(crate) fn rejected_premerge_review(task_id: &str, dispatch_id: &str, supervi
         "PRE-MERGE APPROVAL MISSING: factory delivery {task_id} was rejected in review (dispatch {dispatch_id}) and nothing approves it. Close does not dispatch a post-merge verifier, and a rejected review keeps its authority: a supervisor override cannot recover it. A live registered supervisor declines the delivery with `{supervisor_prefix}task action=request_changes id={task_id} reason=\"state what must be corrected or reverted\"`; the correction is then delivered and reviewed before publication."
     )
 }
-
-pub const BATCH_CLOSE_RULE: &str = "In qa.mode=batch, QA receipts retry ordinary close using existing merge approvals. A QA receipt cannot replace a missing code approval; the worker does nothing.";
 
 /// cas-5597: a successful park answers the worker as done. It keeps the
 /// `MERGE REQUIRED` head that runtime detectors read, drops the merge/retry

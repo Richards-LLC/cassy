@@ -1279,59 +1279,6 @@ pub fn default_effort_for_model(cli: SupervisorCli, model: &str) -> Option<Effor
         .map(|recipe| recipe.default_effort)
 }
 
-/// Reconcile inherited model/effort values after the selected harness is
-/// known. The lane resolver may provide a Claude recipe before a CLI/config
-/// override changes the harness; inherited cross-harness values are replaced
-/// by the caller's harness recipe, while explicit cross-harness values fail
-/// closed before any pane can launch.
-pub fn normalize_spec_for_harness(
-    spec: &mut WorkerSpec,
-    default_spec: &WorkerSpec,
-    model_explicit: bool,
-    effort_explicit: bool,
-) -> Result<(), RoutingError> {
-    if spec.cli != default_spec.cli {
-        return Err(RoutingError::Policy(format!(
-            "internal routing error: default spec is for cli={}, selected cli={}",
-            default_spec.cli.backend().name(),
-            spec.cli.backend().name(),
-        )));
-    }
-
-    let mut model_repaired = false;
-    if let Some(model) = spec.model.as_deref()
-        && let Some(model_cli) = model_harness(model)
-        && model_cli != spec.cli
-    {
-        if model_explicit {
-            // Fails closed on every harness but Agy, which serves other
-            // providers' models, so an explicit model survives there.
-            validate_model_matches_cli(spec.cli, model).map_err(RoutingError::Policy)?;
-        } else {
-            spec.model = default_spec.model.clone();
-            model_repaired = true;
-        }
-    } else if !model_explicit && spec.model.is_none() && default_spec.model.is_some() {
-        spec.model = default_spec.model.clone();
-        model_repaired = true;
-    }
-
-    if !effort_explicit {
-        if model_repaired {
-            // A supervisor and a worker can share a model but use different efforts.
-            spec.effort = default_spec.effort;
-        } else if validate_explicit(spec, &CapabilitySnapshot::default()).is_err() {
-            spec.effort = spec
-                .model
-                .as_deref()
-                .and_then(|model| default_effort_for_model(spec.cli, model))
-                .or(default_spec.effort);
-        }
-    }
-
-    validate_explicit(spec, &CapabilitySnapshot::default())
-}
-
 const GENERATED_ROUTE_TABLE_START: &str =
     "<!-- BEGIN GENERATED ROUTE TABLE: cas-factory lane registry -->";
 const GENERATED_ROUTE_TABLE_END: &str = "<!-- END GENERATED ROUTE TABLE -->";
@@ -1464,63 +1411,6 @@ fn recipe_status_name(status: RecipeStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn harness_transition_repairs_inherited_model_and_effort() {
-        let mut spec = WorkerSpec {
-            name: None,
-            cli: SupervisorCli::Codex,
-            model: Some("claude-fable-5-1".to_string()),
-            effort: Some(Effort::Medium),
-            config_dir: None,
-            requester_config_dir: None,
-            requester_secure_storage_dir: None,
-            ..Default::default()
-        };
-        let default = WorkerSpec {
-            name: None,
-            cli: SupervisorCli::Codex,
-            model: Some("gpt-5.6-luna".to_string()),
-            effort: Some(Effort::XHigh),
-            config_dir: None,
-            requester_config_dir: None,
-            requester_secure_storage_dir: None,
-            ..Default::default()
-        };
-
-        normalize_spec_for_harness(&mut spec, &default, false, false)
-            .expect("inherited cross-harness values should be repaired");
-        assert_eq!(spec.model.as_deref(), Some("gpt-5.6-luna"));
-        assert_eq!(spec.effort, Some(Effort::XHigh));
-    }
-
-    #[test]
-    fn harness_transition_refuses_explicit_cross_harness_model() {
-        let mut spec = WorkerSpec {
-            name: None,
-            cli: SupervisorCli::Codex,
-            model: Some("claude-fable-5-1".to_string()),
-            effort: Some(Effort::Medium),
-            config_dir: None,
-            requester_config_dir: None,
-            requester_secure_storage_dir: None,
-            ..Default::default()
-        };
-        let default = WorkerSpec {
-            name: None,
-            cli: SupervisorCli::Codex,
-            model: Some("gpt-5.6-luna".to_string()),
-            effort: Some(Effort::XHigh),
-            config_dir: None,
-            requester_config_dir: None,
-            requester_secure_storage_dir: None,
-            ..Default::default()
-        };
-
-        let error = normalize_spec_for_harness(&mut spec, &default, true, true)
-            .expect_err("explicit cross-harness values must fail closed")
-            .to_string();
-    }
 
     fn valid_registry() -> &'static str {
         r#"

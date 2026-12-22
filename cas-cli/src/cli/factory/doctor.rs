@@ -12,7 +12,7 @@ use crate::bounded_process::Command;
 use std::time::Duration;
 
 use anyhow::Result;
-use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
+use cas_factory::spec_resolver::{ConfigSources, resolve_specs};
 use cas_factory::{CapabilityAvailability, CapabilitySnapshot, CapabilityStatus};
 use cas_mux::SupervisorCli;
 use cas_pty::{
@@ -214,15 +214,9 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
         project_config,
         ..ConfigSources::default()
     };
-    let mut supervisor = resolve_supervisor_spec(sources.clone()).map_err(|error| {
+    let supervisor = super::resolve_supervisor_launch(&sources).map_err(|error| {
         anyhow::anyhow!("failed to resolve supervisor config for factory doctor: {error}")
     })?;
-    super::normalize_supervisor_spec(&mut supervisor, &sources).map_err(|error| {
-        anyhow::anyhow!("failed to validate supervisor config for factory doctor: {error}")
-    })?;
-    cas_factory::validate_explicit(&supervisor, &CapabilitySnapshot::default()).map_err(
-        |error| anyhow::anyhow!("failed to validate supervisor config for factory doctor: {error}"),
-    )?;
 
     let mut required = Vec::new();
     for harness in worker

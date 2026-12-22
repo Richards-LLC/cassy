@@ -1,15 +1,20 @@
-//! Cascade resolver for [`WorkerSpec`].
+//! The one resolver for worker, supervisor and reviewer settings.
 //!
-//! Resolves per-worker configuration by merging six layers in order (last
-//! wins):
+//! Each of harness, model and effort is taken from the first place that sets
+//! it. This is the order `docs/guides/model-settings.md` documents:
 //!
-//! 1. **Built-in defaults** — Claude / no model / High effort.
-//! 2. **User config** — `~/.cas/config.toml` `[factory.defaults]`.
-//! 3. **Project config** — `<cwd>/.cas/config.toml` `[factory.defaults]`.
-//! 4. **Project per-worker** — `[[factory.workers]]` entries (by position).
-//! 5. **CLI flags** — `--worker-cli`, `--worker-model`, `--worker-effort`.
-//! 6. **Per-worker JSON** — `--worker-spec '{"name":"alice","cli":"codex"}'`
-//!    (repeatable; matched by name then sequential position).
+//! 1. The request: per-agent JSON, then CLI flags or spawn parameters.
+//! 2. The project's `.cas/config.toml`.
+//! 3. The user's `~/.cas/config.toml`.
+//! 4. The stock recipe in the lane registry.
+//!
+//! Within one file: `[[factory.workers]]` (project only, by position) or
+//! `[factory.supervisor]`, then `[factory.defaults]`, then `[llm.<role>]`, then
+//! `[llm]`. The reviewer reads only `[llm.reviewer]`.
+//!
+//! A configured model that cannot run on the configured harness is an error
+//! naming both settings. It is left out, for the harness's stock model, only
+//! when a higher file or the request chose the other harness.
 
 use std::io;
 use std::path::PathBuf;
@@ -19,7 +24,11 @@ use thiserror::Error;
 
 use cas_mux::{Effort, SupervisorCli, WorkerSpec};
 
-use crate::routing::{CapabilitySnapshot, resolve_lane};
+use crate::routing::{
+    CapabilitySnapshot, default_effort_for_model, default_worker_effort_for_cli,
+    default_worker_model_for_cli, model_harness, resolve_lane, validate_explicit,
+    validate_model_matches_cli,
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Error type
@@ -55,6 +64,15 @@ pub enum SpecResolverError {
     /// A CLI string was not recognised.
     #[error("invalid cli value {0:?}: expected 'claude' or 'codex'")]
     InvalidCli(String),
+
+    /// A configured model belongs to another harness than the configured one.
+    #[error("{model_key} = {model:?} cannot run on {harness_key} = {harness:?}. Change one of these settings.")]
+    ModelHarnessMismatch {
+        model_key: String,
+        model: String,
+        harness_key: String,
+        harness: &'static str,
+    },
 
     /// A spec requested Codex, Codex is unavailable on this host, and
     /// strict-CLI mode (`--strict-cli` / `[factory] strict_cli`) is set —
@@ -130,6 +148,7 @@ struct LlmToml {
     reasoning_effort: Option<String>,
     supervisor: Option<LlmRoleToml>,
     worker: Option<LlmRoleToml>,
+    reviewer: Option<LlmRoleToml>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -139,58 +158,285 @@ struct LlmRoleToml {
     reasoning_effort: Option<String>,
 }
 
-/// Configured worker-role fallbacks, without any compiled stock values.
-/// Factory recipes and explicit spawn fields take precedence over these.
-#[derive(Debug, Default)]
-pub struct WorkerLlmDefaults {
-    pub cli: Option<SupervisorCli>,
-    pub model: Option<String>,
-    pub effort: Option<Effort>,
+// ─────────────────────────────────────────────────────────────────────────────
+// Configured settings
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Worker(usize),
+    Supervisor,
+    Reviewer,
 }
 
-/// Read worker LLM overrides at request time. Project fields override user
-/// fields; role-specific fields override top-level LLM fields after merging.
-pub fn configured_worker_llm_defaults(
-    sources: &ConfigSources,
-) -> Result<WorkerLlmDefaults, SpecResolverError> {
-    let user_path = sources
-        .user_config
-        .clone()
-        .or_else(|| dirs::home_dir().map(|home| home.join(".cas/config.toml")));
-    let mut llm = LlmToml::default();
-    let mut worker = LlmRoleToml::default();
-    for path in [user_path.as_deref(), sources.project_config.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        let Some(config) = read_config_file(path)? else {
-            continue;
+/// Where a resolved field came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Explicit,
+    /// A harness named only by the requested model.
+    ExplicitModel,
+    Factory,
+    Llm,
+    Stock,
+}
+
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Explicit => "explicit",
+            Self::ExplicitModel => "explicit model",
+            Self::Factory => "factory config",
+            Self::Llm => "llm config",
+            Self::Stock => "registry",
+        })
+    }
+}
+
+/// A resolved spec and the source of each field. A worker's stock model stays
+/// `None`, for the caller to fill.
+#[derive(Debug, Clone)]
+pub struct ResolvedSpec {
+    pub spec: WorkerSpec,
+    pub cli: Source,
+    pub model: Source,
+    pub effort: Source,
+}
+
+/// One configured value, the setting it came from and its file's rank.
+struct Setting<T> {
+    value: T,
+    key: String,
+    source: Source,
+    file: usize,
+}
+
+#[derive(Default)]
+struct Configured {
+    name: Option<String>,
+    cli: Option<Setting<SupervisorCli>>,
+    model: Option<Setting<String>>,
+    effort: Option<Setting<Effort>>,
+    config_dir: Option<String>,
+}
+
+impl Configured {
+    /// Take the fields one section of a config file sets.
+    fn set(
+        &mut self,
+        file: usize,
+        path: &std::path::Path,
+        section: &str,
+        source: Source,
+        [cli, model, effort]: [Option<String>; 3],
+    ) -> Result<(), SpecResolverError> {
+        let (cli_key, effort_key) = match source {
+            Source::Llm => ("harness", "reasoning_effort"),
+            _ => ("cli", "effort"),
         };
-        let Some(next) = config.llm else { continue };
-        llm.harness = next.harness.or(llm.harness);
-        llm.model = next.model.or(llm.model);
-        llm.reasoning_effort = next.reasoning_effort.or(llm.reasoning_effort);
-        if let Some(next) = next.worker {
-            worker.harness = next.harness.or(worker.harness);
-            worker.model = next.model.or(worker.model);
-            worker.reasoning_effort = next.reasoning_effort.or(worker.reasoning_effort);
+        let given = |value: Option<String>, field: &str| {
+            let value = value?.trim().to_string();
+            let key = format!("{section}.{field} in {}", path.display());
+            (!value.is_empty()).then_some((value, key))
+        };
+        let before = (self.harness(), self.model.as_ref().map(|model| model.value.clone()));
+        if let Some((value, key)) = given(cli, cli_key) {
+            self.cli = Some(Setting { value: parse_cli(&value)?, key, source, file });
+        }
+        if let Some((value, key)) = given(model, "model") {
+            self.model = Some(Setting { value, key, source, file });
+        }
+        // An `[llm]` effort goes with its recipe, not with a factory one.
+        let changed = before.0.is_some_and(|cli| self.harness() != Some(cli))
+            || before.1.is_some_and(|model| self.model.as_ref().is_some_and(|now| now.value != model));
+        if source == Source::Factory && changed {
+            self.effort = self.effort.take().filter(|effort| effort.source != Source::Llm);
+        }
+        if let Some((value, key)) = given(effort, effort_key) {
+            self.effort = Some(Setting { value: parse_effort(&value)?, key, source, file });
+        }
+        Ok(())
+    }
+
+    /// The harness the settings name, directly or through the model.
+    fn harness(&self) -> Option<SupervisorCli> {
+        self.cli.as_ref().map(|cli| cli.value)
+            .or_else(|| self.model.as_ref().and_then(|model| model_harness(&model.value)))
+    }
+
+    /// Refuse a model its configured harness cannot run.
+    fn check(&self) -> Result<(), SpecResolverError> {
+        match (&self.cli, &self.model) {
+            (Some(cli), Some(model)) if crosses(cli.value, &model.value) => {
+                Err(SpecResolverError::ModelHarnessMismatch {
+                    model_key: model.key.clone(),
+                    model: model.value.clone(),
+                    harness_key: cli.key.clone(),
+                    harness: cli.value.backend().name(),
+                })
+            }
+            _ => Ok(()),
         }
     }
-    Ok(WorkerLlmDefaults {
-        cli: worker
-            .harness
-            .or(llm.harness)
-            .as_deref()
-            .map(parse_cli)
-            .transpose()?,
-        model: worker.model.or(llm.model),
-        effort: worker
-            .reasoning_effort
-            .or(llm.reasoning_effort)
-            .as_deref()
-            .map(parse_effort)
-            .transpose()?,
+}
+
+fn crosses(cli: SupervisorCli, model: &str) -> bool {
+    validate_model_matches_cli(cli, model).is_err()
+}
+
+/// Read a role's settings from both files. Later sections win.
+fn configured(role: Role, sources: &ConfigSources) -> Result<Configured, SpecResolverError> {
+    let mut found = Configured::default();
+    let files = [user_config_path(sources), sources.project_config.clone()];
+    for (file, path) in files.into_iter().enumerate() {
+        let Some(path) = path else { continue };
+        let Some(config) = read_config_file(&path)? else { continue };
+        let llm = config.llm.unwrap_or_default();
+        if role != Role::Reviewer {
+            found.set(file, &path, "llm", Source::Llm, [llm.harness, llm.model, llm.reasoning_effort])?;
+        }
+        let (name, section) = match role {
+            Role::Worker(_) => ("llm.worker", llm.worker),
+            Role::Supervisor => ("llm.supervisor", llm.supervisor),
+            Role::Reviewer => ("llm.reviewer", llm.reviewer),
+        };
+        if let Some(own) = section {
+            found.set(file, &path, name, Source::Llm, [own.harness, own.model, own.reasoning_effort])?;
+        }
+        if role == Role::Reviewer {
+            continue;
+        }
+        let mut factory = config.factory.unwrap_or_default();
+        if let Some(defaults) = factory.defaults {
+            found.set(file, &path, "factory.defaults", Source::Factory, [defaults.cli, defaults.model, defaults.effort])?;
+            found.config_dir = defaults.config_dir.or(found.config_dir);
+        }
+        match role {
+            Role::Worker(slot) if file == PROJECT_FILE && slot < factory.workers.len() => {
+                let own = factory.workers.swap_remove(slot);
+                found.set(file, &path, &format!("factory.workers[{slot}]"), Source::Factory, [own.cli, own.model, own.effort])?;
+                found.name = own.name;
+                found.config_dir = own.config_dir.or(found.config_dir);
+            }
+            Role::Supervisor => if let Some(own) = factory.supervisor {
+                found.set(file, &path, "factory.supervisor", Source::Factory, [own.cli, own.model, own.effort])?;
+            },
+            _ => {}
+        }
+    }
+    // A file that picks a harness does not inherit a lower file's model for
+    // another one, nor the effort chosen with it.
+    if let (Some(cli), Some(model)) = (&found.cli, &found.model)
+        && model.file < cli.file
+        && crosses(cli.value, &model.value)
+    {
+        let file = cli.file;
+        found.model = None;
+        found.effort = found.effort.filter(|effort| effort.file >= file);
+    }
+    Ok(found)
+}
+
+const PROJECT_FILE: usize = 1;
+
+fn user_config_path(sources: &ConfigSources) -> Option<PathBuf> {
+    sources
+        .user_config
+        .clone()
+        .or_else(|| dirs::home_dir().map(|home| home.join(".cas/config.toml")))
+}
+
+/// The fields a request sets itself.
+#[derive(Clone, Default)]
+struct Request {
+    cli: Option<SupervisorCli>,
+    model: Option<String>,
+    effort: Option<Effort>,
+}
+
+impl Request {
+    fn from_flags(sources: &ConfigSources) -> Self {
+        Self {
+            cli: sources.cli_flag,
+            model: sources.model_flag.clone(),
+            effort: sources.effort_flag,
+        }
+    }
+
+    fn apply_json(&mut self, json: &WorkerSpecJson) -> Result<(), SpecResolverError> {
+        if let Some(cli) = &json.cli {
+            self.cli = Some(parse_cli(cli)?);
+        }
+        if let Some(effort) = &json.effort {
+            self.effort = Some(parse_effort(effort)?);
+        }
+        self.model = json.model.clone().or(self.model.take());
+        Ok(())
+    }
+}
+
+/// Lay a request over the configured settings, and those over `stock`.
+fn settle(
+    request: Request,
+    mut configured: Configured,
+    stock: WorkerSpec,
+) -> Result<ResolvedSpec, SpecResolverError> {
+    let home = configured.harness();
+    let base = home.unwrap_or(stock.cli);
+    let (cli, cli_source) = if let Some(cli) = request.cli {
+        (cli, Source::Explicit)
+    } else if let Some(cli) = request.model.as_deref().and_then(model_harness).filter(|cli| *cli != base) {
+        (cli, Source::ExplicitModel)
+    } else {
+        (base, configured.cli.as_ref().map_or(Source::Stock, |cli| cli.source))
+    };
+    let from_llm = |effort: &Setting<Effort>| effort.source == Source::Llm;
+    if home.is_some_and(|home| home != cli) {
+        // The request chose another harness; the configured model is not for it.
+        configured.model = None;
+        configured.effort = configured.effort.filter(|effort| !from_llm(effort));
+    } else if let Some(requested) = &request.model {
+        if configured.model.as_ref().is_some_and(|model| !model.value.eq_ignore_ascii_case(requested)) {
+            configured.effort = configured.effort.filter(|effort| !from_llm(effort));
+        }
+    } else {
+        configured.check()?;
+    }
+    let (model, model_source) = match (request.model, configured.model) {
+        (Some(model), _) => (Some(model), Source::Explicit),
+        (None, Some(model)) => (Some(model.value), model.source),
+        (None, None) => (None, Source::Stock),
+    };
+    let (effort, effort_source) = match (request.effort, configured.effort) {
+        (Some(effort), _) => (Some(effort), Source::Explicit),
+        (None, Some(effort)) => (Some(effort.value), effort.source),
+        (None, None) => (stock.effort, Source::Stock),
+    };
+    Ok(ResolvedSpec {
+        spec: WorkerSpec {
+            name: configured.name,
+            cli,
+            model,
+            effort,
+            config_dir: configured.config_dir,
+            ..stock
+        },
+        cli: cli_source,
+        model: model_source,
+        effort: effort_source,
     })
+}
+
+/// The harness, model and effort `[llm.reviewer]` sets.
+pub fn configured_reviewer(
+    sources: &ConfigSources,
+) -> Result<(Option<SupervisorCli>, Option<String>, Option<Effort>), SpecResolverError> {
+    let found = configured(Role::Reviewer, sources)?;
+    found.check()?;
+    Ok((
+        found.cli.map(|cli| cli.value),
+        found.model.map(|model| model.value),
+        found.effort.map(|effort| effort.value),
+    ))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -261,24 +507,10 @@ pub struct ConfigSources {
 pub fn configured_factory_default_model(
     sources: &ConfigSources,
 ) -> Result<Option<String>, SpecResolverError> {
-    let user_path = sources
-        .user_config
-        .clone()
-        .or_else(|| dirs::home_dir().map(|h| h.join(".cas").join("config.toml")));
     let mut model = None;
-    if let Some(path) = user_path
-        && let Some((defaults, _, _)) = load_config_file(&path)?
-        && let Some(defaults) = defaults
-        && defaults.model.is_some()
-    {
-        model = defaults.model;
-    }
-    if let Some(path) = &sources.project_config
-        && let Some((defaults, _, _)) = load_config_file(path)?
-        && let Some(defaults) = defaults
-        && defaults.model.is_some()
-    {
-        model = defaults.model;
+    for path in [user_config_path(sources), sources.project_config.clone()].into_iter().flatten() {
+        let defaults = read_config_file(&path)?.and_then(|config| config.factory?.defaults);
+        model = defaults.and_then(|defaults| defaults.model).or(model);
     }
     Ok(model)
 }
@@ -300,60 +532,21 @@ pub fn resolve_specs(
     workers: usize,
     sources: ConfigSources,
 ) -> Result<Vec<WorkerSpec>, SpecResolverError> {
-    if workers == 0 {
-        return Ok(vec![]);
-    }
+    Ok(resolve_workers(workers, &sources)?.into_iter().map(|worker| worker.spec).collect())
+}
 
-    // ── Layer 1: built-in defaults ────────────────────────────────────────
-    let mut specs: Vec<WorkerSpec> = (0..workers)
-        .map(|_| WorkerSpec::builtin_default())
-        .collect();
-
-    // ── Layer 2: user config (~/.cas/config.toml [factory.defaults]) ──────
-    let user_path = sources
-        .user_config
-        .clone()
-        .or_else(|| dirs::home_dir().map(|h| h.join(".cas").join("config.toml")));
-
-    if let Some(ref path) = user_path {
-        if let Some((defaults, _per_worker, _supervisor)) = load_config_file(path)? {
-            if let Some(d) = defaults {
-                apply_defaults_to_all(&mut specs, &d)?;
-            }
-        }
-    }
-
-    // ── Layer 3 + 4: project config (.cas/config.toml) ───────────────────
-    if let Some(ref path) = sources.project_config {
-        if let Some((defaults, per_worker, _supervisor)) = load_config_file(path)? {
-            // 3. [factory.defaults]
-            if let Some(d) = defaults {
-                apply_defaults_to_all(&mut specs, &d)?;
-            }
-            // 4. [[factory.workers]] — by position
-            for (i, wt) in per_worker.iter().enumerate() {
-                if let Some(slot) = specs.get_mut(i) {
-                    apply_worker_toml(slot, wt)?;
-                }
-            }
-        }
-    }
-
-    // ── Layer 5: CLI flags (apply to every slot) ──────────────────────────
-    for spec in specs.iter_mut() {
-        if let Some(cli) = sources.cli_flag {
-            spec.cli = cli;
-        }
-        if let Some(ref model) = sources.model_flag {
-            spec.model = Some(model.clone());
-        }
-        if let Some(effort) = sources.effort_flag {
-            spec.effort = Some(effort);
-        }
-        if let Some(ref config_dir) = sources.config_dir_flag {
-            spec.config_dir = Some(config_dir.clone());
-        }
-    }
+/// [`resolve_specs`], with the source of each field.
+pub fn resolve_workers(
+    workers: usize,
+    sources: &ConfigSources,
+) -> Result<Vec<ResolvedSpec>, SpecResolverError> {
+    let mut slots = (0..workers)
+        .map(|slot| {
+            let mut found = configured(Role::Worker(slot), sources)?;
+            found.config_dir = sources.config_dir_flag.clone().or(found.config_dir);
+            Ok((Request::from_flags(sources), found))
+        })
+        .collect::<Result<Vec<_>, SpecResolverError>>()?;
 
     // ── Layer 6: --worker-spec JSON overrides ─────────────────────────────
     //
@@ -368,17 +561,20 @@ pub fn resolve_specs(
 
         let target_idx: Option<usize> = if let Some(ref name) = parsed.name {
             // Prefer an existing named slot; fall back to cursor.
-            specs
+            slots
                 .iter()
-                .position(|s| s.name.as_deref() == Some(name.as_str()))
-                .or_else(|| (cursor < specs.len()).then_some(cursor))
+                .position(|(_, found)| found.name.as_deref() == Some(name.as_str()))
+                .or_else(|| (cursor < slots.len()).then_some(cursor))
         } else {
             // No name: take the next cursor slot.
-            (cursor < specs.len()).then_some(cursor)
+            (cursor < slots.len()).then_some(cursor)
         };
 
         if let Some(i) = target_idx {
-            apply_json_spec(&mut specs[i], &parsed)?;
+            let (request, found) = &mut slots[i];
+            request.apply_json(&parsed)?;
+            found.name = parsed.name.clone().or(found.name.take());
+            found.config_dir = parsed.config_dir.clone().or(found.config_dir.take());
             // Advance cursor only when we consumed a positional (non-name-matched) slot.
             // A name-matched slot is one that already existed before cursor reached it
             // (i.e. i < cursor).  A cursor-consumed slot is i == cursor.
@@ -389,318 +585,58 @@ pub fn resolve_specs(
         }
     }
 
-    Ok(specs)
+    slots
+        .into_iter()
+        .map(|(request, found)| settle(request, found, WorkerSpec::builtin_default()))
+        .collect()
 }
 
-/// Return whether any parsed config layer explicitly sets `cli` for a worker
-/// slot.
-///
-/// This deliberately reads through the same TOML schema as the resolver instead
-/// of scanning raw text. Callers use it only to distinguish the built-in
-/// resolver default from an explicit configured `cli = "..."`
-pub fn worker_slot_cli_configured(
-    slot: usize,
-    sources: &ConfigSources,
-) -> Result<bool, SpecResolverError> {
-    worker_slot_configured(
-        slot,
-        sources,
-        |defaults| defaults.cli.is_some(),
-        |worker| worker.cli.is_some(),
-    )
-}
-
-/// Return whether any parsed config layer explicitly sets `effort` for a
-/// worker slot.
-///
-/// This deliberately reads through the same TOML schema as the resolver instead
-/// of scanning raw text. Callers use it only to distinguish a built-in default
-/// from an explicit configured `effort = "high"`.
-pub fn worker_slot_effort_configured(
-    slot: usize,
-    sources: &ConfigSources,
-) -> Result<bool, SpecResolverError> {
-    worker_slot_configured(
-        slot,
-        sources,
-        |defaults| defaults.effort.is_some(),
-        |worker| worker.effort.is_some(),
-    )
-}
-
-/// Return whether any parsed config layer explicitly sets `model` for a
-/// worker slot. The top-level LLM model is intentionally not part of this
-/// result: callers use that role-level value as inherited input that may need
-/// to be replaced when the selected harness changes.
-pub fn worker_slot_model_configured(
-    slot: usize,
-    sources: &ConfigSources,
-) -> Result<bool, SpecResolverError> {
-    worker_slot_configured(
-        slot,
-        sources,
-        |defaults| defaults.model.is_some(),
-        |worker| worker.model.is_some(),
-    )
-}
-
-/// Return whether a factory config layer explicitly sets the supervisor's
-/// model. Role-level `[llm]` values are inherited and therefore deliberately
-/// excluded; an incompatible factory recipe must fail closed instead of being
-/// silently repaired.
-pub fn supervisor_model_configured(
-    sources: &ConfigSources,
-) -> Result<bool, SpecResolverError> {
-    supervisor_slot_configured(
-        sources,
-        |llm| llm.model.as_deref().is_some_and(|s| !s.trim().is_empty()),
-        |role| role.model.as_deref().is_some_and(|s| !s.trim().is_empty()),
-        |defaults| defaults.model.is_some(),
-        |supervisor| supervisor.model.is_some(),
-    )
-}
-
-/// Return whether a factory config layer explicitly sets the supervisor's
-/// effort. Role-level `[llm]` values are inherited and may be replaced when a
-/// harness transition makes them invalid.
-pub fn supervisor_effort_configured(
-    sources: &ConfigSources,
-) -> Result<bool, SpecResolverError> {
-    supervisor_slot_configured(
-        sources,
-        |llm| {
-            llm.reasoning_effort
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-        },
-        |role| {
-            role.reasoning_effort
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-        },
-        |defaults| defaults.effort.is_some(),
-        |supervisor| supervisor.effort.is_some(),
-    )
-}
-
-fn worker_slot_configured(
-    slot: usize,
-    sources: &ConfigSources,
-    defaults_has_field: impl Fn(&FactoryDefaultsToml) -> bool,
-    worker_has_field: impl Fn(&FactoryWorkerToml) -> bool,
-) -> Result<bool, SpecResolverError> {
-    let user_path = sources
-        .user_config
-        .clone()
-        .or_else(|| dirs::home_dir().map(|h| h.join(".cas").join("config.toml")));
-
-    if let Some(ref path) = user_path
-        && let Some((defaults, _per_worker, _supervisor)) = load_config_file(path)?
-        && defaults.as_ref().is_some_and(&defaults_has_field)
-    {
-        return Ok(true);
-    }
-
-    if let Some(ref path) = sources.project_config
-        && let Some((defaults, per_worker, _supervisor)) = load_config_file(path)?
-    {
-        if defaults.as_ref().is_some_and(&defaults_has_field) {
-            return Ok(true);
-        }
-        if per_worker.get(slot).is_some_and(&worker_has_field) {
-            return Ok(true);
-        }
-    }
-
-    Ok(false)
-}
-
-fn supervisor_slot_configured(
-    sources: &ConfigSources,
-    llm_has_field: impl Fn(&LlmToml) -> bool,
-    llm_role_has_field: impl Fn(&LlmRoleToml) -> bool,
-    defaults_has_field: impl Fn(&FactoryDefaultsToml) -> bool,
-    supervisor_has_field: impl Fn(&FactorySupervisorToml) -> bool,
-) -> Result<bool, SpecResolverError> {
-    let user_path = sources
-        .user_config
-        .clone()
-        .or_else(|| dirs::home_dir().map(|h| h.join(".cas").join("config.toml")));
-
-    // Track which layer supplied the winning field value (and whether it came
-    // from an explicit `[factory.*]` table rather than inherited `[llm*]`), and
-    // which layer supplied `cli`. When a higher layer changes harness without
-    // setting this field (e.g. user `[factory.supervisor]` sets codex+model and
-    // the operator runs `cas claude` or the project sets `cli = "claude"`),
-    // the lower-layer field is inherited rather than an explicit conflict.
-    let mut cli_rank: u8 = 0;
-    let mut field_rank: u8 = 0;
-    let mut field_is_factory = false;
-
-    let mut visit = |path: &std::path::Path, base_rank: u8| -> Result<(), SpecResolverError> {
-        let Some(config) = read_config_file(path)? else {
-            return Ok(());
-        };
-        if let Some(ref llm) = config.llm {
-            if llm.harness.as_deref().is_some_and(|s| !s.trim().is_empty()) {
-                cli_rank = base_rank;
-            }
-            if llm_has_field(llm) {
-                field_rank = base_rank;
-                field_is_factory = false;
-            }
-            if let Some(ref sup) = llm.supervisor {
-                if sup.harness.as_deref().is_some_and(|s| !s.trim().is_empty()) {
-                    cli_rank = base_rank + 1;
-                }
-                if llm_role_has_field(sup) {
-                    field_rank = base_rank + 1;
-                    field_is_factory = false;
-                }
-            }
-        }
-        if let Some(ref factory) = config.factory {
-            if let Some(ref d) = factory.defaults {
-                if d.cli.is_some() {
-                    cli_rank = base_rank + 2;
-                }
-                if defaults_has_field(d) {
-                    field_rank = base_rank + 2;
-                    field_is_factory = true;
-                }
-            }
-            if let Some(ref s) = factory.supervisor {
-                if s.cli.is_some() {
-                    cli_rank = base_rank + 3;
-                }
-                if supervisor_has_field(s) {
-                    field_rank = base_rank + 3;
-                    field_is_factory = true;
-                }
-            }
-        }
-        Ok(())
-    };
-
-    if let Some(ref path) = user_path {
-        visit(path, 1)?;
-    }
-    if let Some(ref path) = sources.project_config {
-        visit(path, 5)?;
-    }
-    if sources.cli_flag.is_some() {
-        cli_rank = 9;
-    }
-    if let Some(ref json_str) = sources.supervisor_spec_json {
-        let parsed: WorkerSpecJson = serde_json::from_str(json_str)
-            .map_err(|e| SpecResolverError::InvalidWorkerSpec(e.to_string()))?;
-        if parsed.cli.as_deref().is_some_and(|s| !s.trim().is_empty()) {
-            cli_rank = 10;
-        }
-    }
-
-    Ok(field_is_factory && field_rank >= cli_rank)
-}
-
-/// Resolve a single [`WorkerSpec`] for the supervisor agent.
-///
-/// Cascade order (lowest to highest precedence):
-/// 1. Built-in supervisor lane defaults.
-/// 2. User `~/.cas/config.toml`: `[llm]` -> `[llm.supervisor]` ->
-///    `[factory.defaults]` -> `[factory.supervisor]`.
-/// 3. Project `.cas/config.toml`: `[llm]` -> `[llm.supervisor]` ->
-///    `[factory.defaults]` -> `[factory.supervisor]`.
-/// 4. Explicit CLI flags (`cli_flag`, `model_flag`, `effort_flag`).
-/// 5. `--supervisor-spec` JSON override (`sources.supervisor_spec_json`).
+/// Resolve the supervisor's launch spec, stock model and effort included.
 ///
 /// # Errors
 ///
 /// Same error kinds as [`resolve_specs`].
 pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, SpecResolverError> {
-    resolve_supervisor(sources).map(|(spec, _)| spec)
+    let mut stock = resolve_lane("supervisor", &CapabilitySnapshot::default())
+        .map_err(|error| SpecResolverError::InvalidSupervisorLane(error.to_string()))?
+        .spec;
+    let (stock_cli, stock_model) = (stock.cli, stock.model.take());
+    let mut request = Request::from_flags(&sources);
+    let mut found = configured(Role::Supervisor, &sources)?;
+    if let Some(json) = &sources.supervisor_spec_json {
+        let parsed: WorkerSpecJson = serde_json::from_str(json)
+            .map_err(|e| SpecResolverError::InvalidWorkerSpec(e.to_string()))?;
+        request.apply_json(&parsed)?;
+        found.name = parsed.name;
+        found.config_dir = parsed.config_dir.or(found.config_dir);
+    }
+    let home = found.harness();
+    let ResolvedSpec { mut spec, model, effort, .. } = settle(request, found, stock)?;
+    if model == Source::Stock {
+        if spec.cli == stock_cli {
+            spec.model = stock_model;
+        } else {
+            spec.model = Some(default_worker_model_for_cli(spec.cli).to_string());
+            if effort == Source::Stock {
+                spec.effort = Some(default_worker_effort_for_cli(spec.cli));
+            }
+        }
+    }
+    // An inherited effort the model rejects falls back to the model's own.
+    let pinned = effort == Source::Explicit
+        || effort == Source::Factory && home.is_none_or(|home| home == spec.cli);
+    if !pinned && validate_explicit(&spec, &CapabilitySnapshot::default()).is_err() {
+        spec.effort = spec.model.as_deref()
+            .and_then(|model| default_effort_for_model(spec.cli, model))
+            .or(Some(default_worker_effort_for_cli(spec.cli)));
+    }
+    Ok(spec)
 }
 
 /// The supervisor harness the settings name, directly or through a model, or
 /// `None` when nothing is configured and a caller may recommend one.
 pub fn configured_supervisor_cli(sources: ConfigSources) -> Result<Option<SupervisorCli>, SpecResolverError> {
-    resolve_supervisor(sources).map(|(spec, configured)| configured.then_some(spec.cli))
-}
-
-fn resolve_supervisor(sources: ConfigSources) -> Result<(WorkerSpec, bool), SpecResolverError> {
-    // ── Layer 1: built-in defaults ────────────────────────────────────────
-    let mut spec = resolve_lane("supervisor", &CapabilitySnapshot::default())
-        .map_err(|error| SpecResolverError::InvalidSupervisorLane(error.to_string()))?
-        .spec;
-    let stock_model = spec.model.take();
-
-    let mut cli_chosen = sources.cli_flag.is_some();
-    let mut apply_file = |spec: &mut WorkerSpec, path: &std::path::Path| -> Result<(), SpecResolverError> {
-        let Some(config) = read_config_file(path)? else {
-            return Ok(());
-        };
-        let named = |cli: &Option<String>| cli.as_deref().is_some_and(|cli| !cli.trim().is_empty());
-        cli_chosen |= config.llm.as_ref().is_some_and(|llm| {
-            named(&llm.harness) || llm.supervisor.as_ref().is_some_and(|role| named(&role.harness))
-        }) || config.factory.as_ref().is_some_and(|factory| {
-            factory.defaults.as_ref().is_some_and(|defaults| defaults.cli.is_some())
-                || factory.supervisor.as_ref().is_some_and(|role| role.cli.is_some())
-        });
-        if let Some(ref llm) = config.llm {
-            apply_supervisor_llm_toml(spec, llm)?;
-        }
-        if let Some(ref factory) = config.factory {
-            if let Some(ref d) = factory.defaults {
-                apply_defaults_to_all(std::slice::from_mut(spec), d)?;
-            }
-            if let Some(ref s) = factory.supervisor {
-                apply_supervisor_toml(spec, s)?;
-            }
-        }
-        Ok(())
-    };
-
-    // ── Layer 2: user config (~/.cas/config.toml) ─────────────────────────
-    let user_path = sources
-        .user_config
-        .clone()
-        .or_else(|| dirs::home_dir().map(|h| h.join(".cas").join("config.toml")));
-
-    if let Some(ref path) = user_path {
-        apply_file(&mut spec, path)?;
-    }
-
-    // ── Layer 3 + 4: project config (.cas/config.toml) ───────────────────
-    if let Some(ref path) = sources.project_config {
-        apply_file(&mut spec, path)?;
-    }
-
-    // ── Layer 5: CLI flags ────────────────────────────────────────────────
-    if let Some(cli) = sources.cli_flag {
-        spec.cli = cli;
-    }
-    if let Some(ref model) = sources.model_flag {
-        spec.model = Some(model.clone());
-    }
-    if let Some(effort) = sources.effort_flag {
-        spec.effort = Some(effort);
-    }
-
-    // ── Layer 6: --supervisor-spec JSON override ──────────────────────────
-    if let Some(ref json_str) = sources.supervisor_spec_json {
-        let parsed: WorkerSpecJson = serde_json::from_str(json_str)
-            .map_err(|e| SpecResolverError::InvalidWorkerSpec(e.to_string()))?;
-        cli_chosen |= parsed.cli.is_some();
-        apply_json_spec(&mut spec, &parsed)?;
-    }
-
-    // A model set without a harness names its own, as it does for workers.
-    if !cli_chosen && let Some(cli) = spec.model.as_deref().and_then(crate::routing::model_harness) {
-        spec.cli = cli;
-    }
-    let configured = cli_chosen || spec.model.is_some();
-    spec.model = spec.model.or(stock_model);
-
-    Ok((spec, configured))
+    Ok(configured(Role::Supervisor, &sources)?.harness())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -904,7 +840,7 @@ fn apply_codex_fallback_with(
             .as_deref()
             .is_some_and(model_is_claude_compatible)
         {
-            spec.model = default_model.map(str::to_string);
+            spec.model = default_model.filter(|model| model_is_claude_compatible(model)).map(str::to_string);
         }
         // effort is intentionally left untouched — shared vocabulary
         // (low/medium/high/xhigh) across harnesses per cas-a487.
@@ -929,34 +865,7 @@ fn model_is_claude_compatible(model: &str) -> bool {
 // Private helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Read and parse a TOML config file.
-///
-/// Returns `Some((defaults_section, per_worker_entries, supervisor_section))` when
-/// the file exists and parses successfully, or `None` when the file does not exist.
-///
-/// Avoids the TOCTOU race of `path.exists()` + `read_to_string` by attempting
-/// the read directly and treating `NotFound` as an absent file.
-fn load_config_file(
-    path: &std::path::Path,
-) -> Result<
-    Option<(
-        Option<FactoryDefaultsToml>,
-        Vec<FactoryWorkerToml>,
-        Option<FactorySupervisorToml>,
-    )>,
-    SpecResolverError,
-> {
-    let Some(config) = read_config_file(path)? else {
-        return Ok(None);
-    };
-    let factory = config.factory.unwrap_or_default();
-    Ok(Some((
-        factory.defaults,
-        factory.workers,
-        factory.supervisor,
-    )))
-}
-
+/// Read and parse a TOML config file; `None` when it does not exist.
 fn read_config_file(path: &std::path::Path) -> Result<Option<ConfigFileToml>, SpecResolverError> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -974,126 +883,6 @@ fn read_config_file(path: &std::path::Path) -> Result<Option<ConfigFileToml>, Sp
             source: e,
         })?;
     Ok(Some(config))
-}
-
-/// Apply a `[factory.defaults]` section to every spec in the vec.
-fn apply_defaults_to_all(
-    specs: &mut [WorkerSpec],
-    d: &FactoryDefaultsToml,
-) -> Result<(), SpecResolverError> {
-    for spec in specs.iter_mut() {
-        if let Some(ref s) = d.cli {
-            spec.cli = parse_cli(s)?;
-        }
-        if let Some(ref m) = d.model {
-            spec.model = Some(m.clone());
-        }
-        if let Some(ref s) = d.effort {
-            spec.effort = Some(parse_effort(s)?);
-        }
-        if let Some(ref config_dir) = d.config_dir {
-            spec.config_dir = Some(config_dir.clone());
-        }
-    }
-    Ok(())
-}
-
-/// Apply one `[[factory.workers]]` TOML entry to a single spec.
-fn apply_worker_toml(
-    spec: &mut WorkerSpec,
-    wt: &FactoryWorkerToml,
-) -> Result<(), SpecResolverError> {
-    if let Some(ref n) = wt.name {
-        spec.name = Some(n.clone());
-    }
-    if let Some(ref s) = wt.cli {
-        spec.cli = parse_cli(s)?;
-    }
-    if let Some(ref m) = wt.model {
-        spec.model = Some(m.clone());
-    }
-    if let Some(ref s) = wt.effort {
-        spec.effort = Some(parse_effort(s)?);
-    }
-    if let Some(ref config_dir) = wt.config_dir {
-        spec.config_dir = Some(config_dir.clone());
-    }
-    Ok(())
-}
-
-/// Apply `[llm]` and `[llm.supervisor]` TOML entries to the supervisor spec.
-fn apply_supervisor_llm_toml(
-    spec: &mut WorkerSpec,
-    llm: &LlmToml,
-) -> Result<(), SpecResolverError> {
-    let apply = |spec: &mut WorkerSpec,
-                 harness: Option<&str>,
-                 model: Option<&str>,
-                 effort: Option<&str>|
-     -> Result<(), SpecResolverError> {
-        if let Some(s) = harness.map(str::trim).filter(|s| !s.is_empty()) {
-            spec.cli = parse_cli(s)?;
-        }
-        if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
-            spec.model = Some(m.to_owned());
-        }
-        if let Some(s) = effort.map(str::trim).filter(|s| !s.is_empty()) {
-            spec.effort = Some(parse_effort(s)?);
-        }
-        Ok(())
-    };
-    apply(
-        spec,
-        llm.harness.as_deref(),
-        llm.model.as_deref(),
-        llm.reasoning_effort.as_deref(),
-    )?;
-    if let Some(ref sup) = llm.supervisor {
-        apply(
-            spec,
-            sup.harness.as_deref(),
-            sup.model.as_deref(),
-            sup.reasoning_effort.as_deref(),
-        )?;
-    }
-    Ok(())
-}
-
-/// Apply a `[factory.supervisor]` TOML entry to the supervisor spec.
-fn apply_supervisor_toml(
-    spec: &mut WorkerSpec,
-    st: &FactorySupervisorToml,
-) -> Result<(), SpecResolverError> {
-    if let Some(ref s) = st.cli {
-        spec.cli = parse_cli(s)?;
-    }
-    if let Some(ref m) = st.model {
-        spec.model = Some(m.clone());
-    }
-    if let Some(ref s) = st.effort {
-        spec.effort = Some(parse_effort(s)?);
-    }
-    Ok(())
-}
-
-/// Apply a parsed `--worker-spec` JSON override to a single spec.
-fn apply_json_spec(spec: &mut WorkerSpec, json: &WorkerSpecJson) -> Result<(), SpecResolverError> {
-    if let Some(ref n) = json.name {
-        spec.name = Some(n.clone());
-    }
-    if let Some(ref s) = json.cli {
-        spec.cli = parse_cli(s)?;
-    }
-    if let Some(ref m) = json.model {
-        spec.model = Some(m.clone());
-    }
-    if let Some(ref s) = json.effort {
-        spec.effort = Some(parse_effort(s)?);
-    }
-    if let Some(ref config_dir) = json.config_dir {
-        spec.config_dir = Some(config_dir.clone());
-    }
-    Ok(())
 }
 
 fn parse_cli(s: &str) -> Result<SupervisorCli, SpecResolverError> {

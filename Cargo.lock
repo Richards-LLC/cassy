@@ -898,7 +898,6 @@ name = "cas-diffs"
 version = "0.1.0"
 dependencies = [
  "ratatui",
- "regex",
  "serde",
  "serde_json",
  "similar",

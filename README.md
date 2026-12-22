@@ -330,7 +330,7 @@ One binary crate (`cas-cli`) plus 18 libraries under `crates/`:
 | `cas-code` | Code indexing and symbol search (tree-sitter) |
 | `cas-mcp` / `cas-mcp-proxy` | MCP protocol types/handlers and upstream proxy engine |
 | `cas-types` | Shared data types |
-| `cas-diffs` | Diff parsing, rendering, syntax highlighting |
+| `cas-diffs` | Diff rendering, syntax highlighting |
 | `cas-recording` | Terminal session recording and playback |
 | `cas-operator-crypto` | HPKE envelopes for the Commander operator inbox |
 | `cas-tui-test` | PTY-based TUI test framework |

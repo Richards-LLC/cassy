@@ -66,7 +66,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `cas-pty` | PTY management for agent terminal sessions |
 | `cas-recording` | Terminal session recording and playback |
 | `cas-code` | Code analysis via tree-sitter |
-| `cas-diffs` | Diff parsing, rendering, syntax highlighting |
+| `cas-diffs` | Diff rendering, syntax highlighting |
 | `cas-tui-test` | TUI testing framework |
 | `ghostty_vt` / `ghostty_vt_sys` | Virtual terminal parser (based on Ghostty) |
 

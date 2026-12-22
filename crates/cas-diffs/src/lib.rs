@@ -1,17 +1,16 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
-//! Diff parsing, rendering, and syntax highlighting for CAS.
+//! Diff rendering and syntax highlighting for CAS.
 //!
 //! Foundation (layer 1). No workspace dependencies are allowed.
 //!
-//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-diffs --lib -E 'test(=parser::tests::parse_new_file)'`.
+//! Run `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p cas-diffs --lib -E 'test(=tests::change_type_variants)'`.
 //!
-//! This crate provides core data types and a parser for representing
-//! unified diffs, ported from the `@pierre/diffs` TypeScript library.
-//! Types model parsed patch files at the file, hunk, and line level.
+//! This crate provides core data types for representing unified diffs,
+//! ported from the `@pierre/diffs` TypeScript library. Types model a diff
+//! at the file, hunk, and line level.
 
 pub mod highlight;
 pub mod iter;
-pub mod parser;
 
 pub mod diff_files;
 pub mod inline_diff;
@@ -200,18 +199,6 @@ pub struct FileDiffMetadata {
     /// this is the entire new file. Otherwise, only lines from context and
     /// addition regions of the patch.
     pub addition_lines: Vec<String>,
-}
-
-/// A parsed patch file, typically corresponding to a single commit.
-///
-/// Returned when parsing raw patch/diff strings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ParsedPatch {
-    /// Optional raw introductory text before the file diffs (e.g. commit
-    /// message, author, date).
-    pub patch_metadata: Option<String>,
-    /// File changes contained in the patch.
-    pub files: Vec<FileDiffMetadata>,
 }
 
 #[cfg(test)]

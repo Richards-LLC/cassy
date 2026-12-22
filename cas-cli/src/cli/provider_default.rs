@@ -6,7 +6,10 @@
 
 use clap::Args;
 
-use crate::config::{Config, LlmConfig, LlmRoleConfig};
+use crate::cli::config::operator_ops::guard_operator_config;
+use crate::cli::config::update_config_in_place;
+use crate::config::{Config, LlmRoleConfig};
+use crate::config::operator_policy::InvocationContext;
 use crate::store::known_repos::host_cas_dir;
 
 /// Arguments for `cas default`
@@ -22,17 +25,7 @@ pub struct DefaultArgs {
 pub fn execute(args: &DefaultArgs) -> anyhow::Result<()> {
     let provider = validate_provider(&args.provider)?;
 
-    let host_dir = host_cas_dir();
-    std::fs::create_dir_all(&host_dir)?;
-
-    // Config::load returns defaults only when no config exists; preserve its
-    // parse error so this mutation cannot overwrite a malformed document.
-    let mut config = Config::load(&host_dir)?;
-    set_supervisor_harness(&mut config, provider);
-    config.save(&host_dir)?;
-
-    println!("supervisor default set to {provider}");
-    Ok(())
+    persist_supervisor_harness(provider)
 }
 
 /// Validate that `s` is "claude", "codex", "grok", or "agy"; return the normalised
@@ -49,12 +42,40 @@ pub(crate) fn validate_provider(s: &str) -> anyhow::Result<&str> {
     }
 }
 
-/// Write `[llm.supervisor] harness = <provider>` into `config`, creating
-/// the `llm` / `supervisor` sections if absent.
-pub(crate) fn set_supervisor_harness(config: &mut Config, provider: &str) {
-    let llm = config.llm.get_or_insert_with(LlmConfig::default);
-    let supervisor = llm.supervisor.get_or_insert_with(LlmRoleConfig::default);
-    supervisor.harness = Some(provider.to_string());
+/// Set `llm.supervisor.harness` in `~/.cas/config.toml` and print it, dropping
+/// a saved `llm.supervisor.model` the new harness cannot run. Every other key
+/// and comment stays. A malformed file is refused, not replaced.
+pub(crate) fn persist_supervisor_harness(provider: &str) -> anyhow::Result<()> {
+    let host_dir = host_cas_dir();
+    std::fs::create_dir_all(&host_dir)?;
+    let mut config = Config::load(&host_dir)?;
+    let mut edit = |key: &str, apply: &dyn Fn(&mut LlmRoleConfig)| {
+        update_config_in_place(
+            &mut config,
+            key,
+            &host_dir,
+            |before, after| {
+                apply(after.llm.get_or_insert_default().supervisor.get_or_insert_default());
+                Ok(before.llm.as_ref().and_then(|llm| llm.supervisor.clone()))
+            },
+            |before, after| guard_operator_config(before, after, InvocationContext::from_process),
+        )
+    };
+    let saved = edit("llm.supervisor.harness", &|role| role.harness = Some(provider.to_string()))?;
+    println!("supervisor default set to {provider}");
+    if let Some(model) = saved.and_then(|supervisor| supervisor.model)
+        && cas_factory::validate_model_matches_cli(provider.parse().map_err(anyhow::Error::msg)?, &model).is_err()
+    {
+        edit("llm.supervisor.model", &|role| role.model = None)?;
+        println!("removed llm.supervisor.model = {model:?}, which {provider} cannot run");
+    }
+    if let Err(error) = cas_factory::resolve_supervisor_spec(cas_factory::ConfigSources {
+        user_config: Some(host_dir.join("config.toml")),
+        ..Default::default()
+    }) {
+        eprintln!("Warning: the next launch will be refused: {error}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -83,13 +104,21 @@ mod tests {
     }
 
     #[test]
-    fn set_supervisor_harness_writes_grok() {
-        let mut config = Config::default();
-        set_supervisor_harness(&mut config, "grok");
-        assert_eq!(
-            config.llm.as_ref().unwrap().supervisor.as_ref().unwrap().harness.as_deref(),
-            Some("grok")
+    fn execute_changes_only_the_supervisor_harness_cas_73f74() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let host_dir = host_cas_dir();
+        std::fs::create_dir_all(&host_dir).unwrap();
+        let path = host_dir.join("config.toml");
+        // Codex runs the saved model; Claude does not, so only that key goes.
+        let settings = |harness: &str, model: &str| format!(
+            "# mine\n[factory.defaults]\neffort = \"low\"\nmodel_note = 1\n\n[custom]\nkeep = 1\n\n[llm.supervisor]\nharness = \"{harness}\"\n{model}reasoning_effort = \"high\"\n"
         );
+        let model = "model = \"gpt-6.3-astra\"\n";
+        std::fs::write(&path, settings("claude", model)).unwrap();
+        for (provider, kept) in [("codex", model), ("claude", "")] {
+            execute(&DefaultArgs { provider: provider.to_string() }).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), settings(provider, kept));
+        }
     }
 
     #[test]

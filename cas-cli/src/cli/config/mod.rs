@@ -12,7 +12,7 @@ mod util;
 
 pub(super) use read_ops::{
     config_key_has_override, editor_config_values, load_editor_config, reset_config_value,
-    save_editor_changes,
+    save_editor_changes, update_config_in_place,
 };
 
 use std::path::Path;

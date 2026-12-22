@@ -39,7 +39,9 @@ use crate::worktree::GitOperations;
 use anyhow::{Result, bail};
 use cas_factory::routing::{CapabilitySnapshot, validate_lane_request};
 use cas_mux::gateway::{SUPERVISOR_MODEL_SETTING, WORKER_MODEL_SETTING};
-use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
+use cas_factory::spec_resolver::{ConfigSources, resolve_supervisor_spec};
+#[cfg(test)]
+use cas_factory::spec_resolver::resolve_specs;
 use std::io::IsTerminal;
 
 pub use args::{AttachArgs, FactoryArgs, FactoryCommands, FactoryGcCommands, KillAllArgs, KillArgs};
@@ -556,6 +558,7 @@ fn resolve_cli_lane_specs(
 /// Build the registry-backed fallback recipe for a selected harness. The
 /// supervisor keeps the dedicated supervisor lane's Claude recipe,
 /// while workers use the per-harness stock defaults.
+#[cfg(test)]
 fn default_spec_for_harness(
     cli: cas_mux::SupervisorCli,
     supervisor: bool,
@@ -578,136 +581,53 @@ fn default_spec_for_harness(
     })
 }
 
-/// Match a JSON worker override to the same slot selected by the shared
-/// resolver, including name-matched entries that consume no new cursor slot.
-fn worker_json_override_has_field(
-    worker_spec_jsons: &[String],
-    specs: &[cas_mux::WorkerSpec],
-    slot: usize,
-    field: &str,
-) -> bool {
-    let mut cursor = 0usize;
-    for json in worker_spec_jsons {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-            continue;
-        };
-        let Some(object) = value.as_object() else {
-            continue;
-        };
-        let named_target = object
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .and_then(|name| {
-                specs
-                    .iter()
-                    .position(|spec| spec.name.as_deref() == Some(name))
-            });
-        let target = named_target.or_else(|| (cursor < specs.len()).then_some(cursor));
-        let Some(target) = target else {
-            continue;
-        };
-        if target == slot
-            && object
-                .get(field)
-                .is_some_and(|value| !value.is_null())
-        {
-            return true;
-        }
-        let name_matched = object.get("name").is_some() && target < cursor;
-        if !name_matched && target == cursor {
-            cursor += 1;
-        }
-    }
-    false
-}
-
-/// Reconcile direct-CLI worker specs after the final worker harness is known.
-/// Role-level `[llm]` model/effort values are inherited; factory recipe fields
-/// and per-worker JSON fields remain explicit and fail closed when crossed.
+/// The initial workers' specs, stock model and effort filled in.
 fn resolve_initial_worker_specs(
     count: usize,
     sources: &ConfigSources,
-    llm: &crate::config::LlmConfig,
 ) -> Result<Vec<cas_mux::WorkerSpec>> {
-    let mut specs = resolve_specs(count, sources.clone())
+    use cas_factory::Source;
+    let resolved = cas_factory::resolve_workers(count, sources)
         .map_err(|e| anyhow::anyhow!("Failed to resolve worker specs: {e}"))?;
-    let worker = llm.worker.as_ref();
-    let role_cli = worker.and_then(|w| w.harness.as_deref()).or(llm.harness.as_deref())
-        .map(parse_supervisor_cli).transpose()?;
-    let role_model = worker.and_then(|w| w.model.as_deref()).or(llm.model.as_deref());
-    let role_effort = worker.and_then(|w| w.reasoning_effort.as_deref())
-        .or(llm.reasoning_effort.as_deref()).and_then(|s| s.parse().ok());
     let mut gateway_default = None;
-    for slot in 0..specs.len() {
-        let json = |field| worker_json_override_has_field(&sources.worker_spec_jsons, &specs, slot, field);
-        let cli_explicit = json("cli") || sources.cli_flag.is_some() || cas_factory::worker_slot_cli_configured(slot, sources)?;
-        let model_explicit = json("model") || cas_factory::worker_slot_model_configured(slot, sources)?;
-        let effort_explicit = json("effort") || cas_factory::worker_slot_effort_configured(slot, sources)?;
-        let spec = &mut specs[slot];
-        if !cli_explicit {
-            if let Some(cli) = spec.model.as_deref().and_then(cas_factory::model_harness)
-                .or(role_cli).or_else(|| role_model.and_then(cas_factory::model_harness))
-            {
-                spec.cli = cli;
-            } else if !model_explicit && role_model.is_none()
-                && let Some(root) = sources.project_config.as_deref().and_then(std::path::Path::parent)
-                && cas_mux::gateway::routes_worker_client(root, "claude")
-            {
-                if gateway_default.is_none() {
-                    let ctx = crate::factory_auth_health::collect_lane_capability_context(root, "standard")
-                        .map_err(anyhow::Error::msg)?;
-                    gateway_default = resolve_cli_lane_specs(root, "standard", 1, &[], false, &[], &ctx)?.0.pop();
-                }
-                if let Some(route) = &gateway_default {
-                    spec.cli = route.cli;
-                    spec.model.clone_from(&route.model);
-                }
+    let mut specs = Vec::with_capacity(count);
+    for worker in resolved {
+        let mut spec = worker.spec;
+        if worker.cli == Source::Stock && worker.model == Source::Stock
+            && let Some(root) = sources.project_config.as_deref().and_then(std::path::Path::parent)
+            && cas_mux::gateway::routes_worker_client(root, "claude")
+        {
+            if gateway_default.is_none() {
+                let ctx = crate::factory_auth_health::collect_lane_capability_context(root, "standard")
+                    .map_err(anyhow::Error::msg)?;
+                gateway_default = resolve_cli_lane_specs(root, "standard", 1, &[], false, &[], &ctx)?.0.pop();
+            }
+            if let Some(route) = &gateway_default {
+                spec.cli = route.cli;
+                spec.model.clone_from(&route.model);
             }
         }
-        let default = default_spec_for_harness(spec.cli, false)?;
-        let inherits = role_cli.is_none_or(|cli| cli == spec.cli);
-        if !model_explicit && inherits && let Some(model) = role_model {
-            spec.model = Some(model.to_owned());
+        let model = spec.model.get_or_insert_with(|| {
+            cas_factory::default_worker_model_for_cli(spec.cli).to_string()
+        });
+        if worker.effort == Source::Stock {
+            spec.effort = cas_factory::default_effort_for_model(spec.cli, model)
+                .or(Some(cas_factory::default_worker_effort_for_cli(spec.cli)));
         }
-        let inherited_effort = role_effort.filter(|_| inherits
-            && role_model.is_none_or(|model| spec.model.as_deref() == Some(model)));
-        if !effort_explicit {
-            spec.effort = inherited_effort.or_else(|| spec.model.as_deref()
-                .and_then(|model| cas_factory::default_effort_for_model(spec.cli, model)))
-                .or(default.effort);
-        }
-        cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit || inherited_effort.is_some())
-            .map_err(|error| anyhow::anyhow!(error.naming_setting(spec, WORKER_MODEL_SETTING).to_string()))?;
+        cas_factory::validate_for_role(&spec, WORKER_MODEL_SETTING)
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        specs.push(spec);
     }
     Ok(specs)
 }
 
-/// Reconcile the supervisor spec after the final supervisor harness is known.
-/// The global role model is inherited and repaired; explicit factory/JSON
-/// model values are rejected when they belong to another harness.
-fn normalize_supervisor_spec(
-    spec: &mut cas_mux::WorkerSpec,
-    sources: &ConfigSources,
-) -> Result<()> {
-    let model_explicit = cas_factory::supervisor_model_configured(sources)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?
-        || sources.supervisor_spec_json.as_deref().is_some_and(|json| {
-            serde_json::from_str::<serde_json::Value>(json)
-                .ok()
-                .and_then(|value| value.get("model").cloned())
-                .is_some_and(|value| !value.is_null())
-        });
-    let effort_explicit = cas_factory::supervisor_effort_configured(sources)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?
-        || sources.supervisor_spec_json.as_deref().is_some_and(|json| {
-            serde_json::from_str::<serde_json::Value>(json)
-                .ok()
-                .and_then(|value| value.get("effort").cloned())
-                .is_some_and(|value| !value.is_null())
-        });
-    let default = default_spec_for_harness(spec.cli, true)?;
-    cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit)
-        .map_err(|error| anyhow::anyhow!(error.naming_setting(spec, SUPERVISOR_MODEL_SETTING).to_string()))
+/// The supervisor's launch spec, refused when its harness cannot run it.
+fn resolve_supervisor_launch(sources: &ConfigSources) -> Result<cas_mux::WorkerSpec> {
+    let spec = resolve_supervisor_spec(sources.clone())
+        .map_err(|e| anyhow::anyhow!("Failed to resolve supervisor spec: {e}"))?;
+    cas_factory::validate_for_role(&spec, SUPERVISOR_MODEL_SETTING)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(spec)
 }
 
 fn apply_config_cli_defaults(
@@ -719,23 +639,28 @@ fn apply_config_cli_defaults(
     let mut effective_args = args.clone();
     // Preflight must check the harness that will start, spec override included.
     let cli_flag = args.supervisor_cli.as_deref().map(str::parse).transpose();
-    if let Ok(cli_flag) = cli_flag
-        && let Ok(spec) = resolve_supervisor_spec(ConfigSources {
+    if let Ok(cli_flag) = cli_flag {
+        let sources = ConfigSources {
             cli_flag,
             supervisor_spec_json: args.supervisor_spec.clone(),
             project_config: effective_cas_dir.map(|dir| dir.join("config.toml")),
             ..Default::default()
+        };
+        // A mismatched model is refused later; its harness is still the one set.
+        let cli = resolve_supervisor_spec(sources.clone()).map(|spec| Some(spec.cli))
+            .or_else(|_| cas_factory::configured_supervisor_cli(sources));
+        if let Ok(Some(cli)) = cli {
+            effective_args.supervisor_cli = Some(cli.backend().name().to_string());
+        }
+    }
+    if effective_args.worker_cli.is_none()
+        && let Some(cas_dir) = effective_cas_dir
+        && let Ok(workers) = cas_factory::resolve_workers(1, &ConfigSources {
+            project_config: Some(cas_dir.join("config.toml")),
+            ..Default::default()
         })
     {
-        effective_args.supervisor_cli = Some(spec.cli.backend().name().to_string());
-    }
-    if let Some(cas_dir) = effective_cas_dir {
-        if let Ok(cfg) = Config::load(cas_dir) {
-            let llm = cfg.llm();
-            if effective_args.worker_cli.is_none() {
-                effective_args.worker_cli = Some(llm.harness_for_role("worker").to_string());
-            }
-        }
+        effective_args.worker_cli = Some(workers[0].spec.cli.backend().name().to_string());
     }
     (effective_args, supervisor_cli_from_cli, worker_cli_explicit)
 }
@@ -1148,23 +1073,11 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     // cas-7f2c: persist the chosen provider to ~/.cas/config.toml when
     // --default is set.
     if effective_args.set_default {
-        use crate::cli::provider_default::set_supervisor_harness;
-        use crate::store::known_repos::host_cas_dir;
-
-        let host_dir = host_cas_dir();
-        if let Err(e) = std::fs::create_dir_all(&host_dir) {
-            eprintln!("Warning: could not create ~/.cas/: {e}");
-        } else {
-            // Do not turn a malformed host config into defaults before this
-            // mutation: saving those defaults would destroy the original.
-            let mut global_cfg = Config::load(&host_dir)?;
-            let chosen = args.supervisor_cli.as_deref().unwrap_or(effective_args.supervisor_cli_or_default()).to_string();
-            set_supervisor_harness(&mut global_cfg, &chosen);
-            if let Err(e) = global_cfg.save(&host_dir) {
-                eprintln!("Warning: could not persist supervisor default: {e}");
-            } else {
-                println!("supervisor default set to {chosen}");
-            }
+        let chosen = args.supervisor_cli.as_deref().unwrap_or(effective_args.supervisor_cli_or_default());
+        // A malformed host config stops the launch; a failed write only warns.
+        Config::load(&crate::store::known_repos::host_cas_dir())?;
+        if let Err(e) = crate::cli::provider_default::persist_supervisor_harness(chosen) {
+            eprintln!("Warning: could not persist supervisor default: {e}");
         }
     }
     let worker_host = if let Some(train) = effective_args.worker_host.as_deref() {
@@ -1184,41 +1097,33 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     } else { None };
     let args = &effective_args;
 
-    let (session_name, preflight) =
+    let (session_name, preflight, replacement) =
         match prepare_factory_session(args, &project_root, resolved_cas_root.as_deref())? {
             FactorySessionAction::Attach(name) => return attach(Some(name)),
             FactorySessionAction::Launch {
                 session_name,
                 preflight,
-            } => (session_name, preflight),
+                replacement,
+            } => (session_name, preflight, replacement),
         };
 
-    // Determine theme variant early so we can use themed names
-    let theme_variant = {
-        let cd = project_root.join(".cas");
-        let cr = resolved_cas_root.as_deref().or_else(|| {
-            if cd.exists() {
-                Some(cd.as_path())
-            } else {
-                None
-            }
-        });
-        cr.and_then(|r| Config::load(r).ok())
-            .and_then(|c| c.theme.as_ref().map(|t| t.variant))
-            .unwrap_or_default()
-    };
-    let is_minions = theme_variant == crate::ui::theme::ThemeVariant::Minions;
-
-    // cas-dc08 (N1): generated worker names skip any that would share a
-    // registered worker's or a factory branch's namespace.
-    let mut names = crate::factory_isolation::WorkerNameRegistry::load(&preflight.cas_root, &project_root)
-        .map_err(|error| anyhow::anyhow!("cannot launch: {error}"))?;
-    let (supervisor_name, mut worker_names) = initial_fleet_names(
+    // Every refusal comes before the running session is ended.
+    let LaunchPlan {
         is_minions,
-        args.workers as usize,
-        worker_host.as_ref().map(|host| host.name.as_str()),
-        &names,
-    );
+        supervisor_name,
+        worker_names,
+        resolved_worker_specs,
+        resolved_supervisor_spec,
+    } = plan_then_replace(
+        args,
+        &project_root,
+        resolved_cas_root.as_deref(),
+        &preflight,
+        worker_host.as_ref(),
+        supervisor_cli_from_cli,
+        worker_cli_explicit,
+        replacement.as_deref(),
+    )?;
     let orphans_killed = lifecycle::cleanup_orphaned_daemons(&project_root);
     if orphans_killed > 0 {
         tracing::info!("Cleaned up {} orphaned daemon(s)", orphans_killed);
@@ -1244,7 +1149,6 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
 
     let cas_config = Config::load(&preflight.cas_root).unwrap_or_default();
     let auto_prompt = cas_config.orchestration().auto_prompt;
-    let llm = cas_config.llm();
     // cas-9829: activity-based stall detection threshold, `[factory]
     // stall_threshold_secs` in `.cas/config.toml`.
     let stall_threshold_secs = cas_config.factory().stall_threshold_secs;
@@ -1258,6 +1162,142 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     // point. No-op at this site; the env is already set by the time
     // worker PTYs spawn.
 
+    // Build native Agent Teams spawn configs so agents start with Teams CLI flags.
+    let (teams_configs, lead_session_id) = if worker_host.is_some() { (Default::default(), String::new()) } else {
+        use crate::ui::factory::daemon::runtime::teams::TeamsManager;
+        TeamsManager::build_configs_for_mux(&session_name, &supervisor_name, &worker_names)
+    };
+
+    let (worker_cli, worker_model, worker_effort) = resolved_worker_specs
+        .first()
+        .map(launch_fields_from_spec)
+        .unwrap_or((preflight.worker_cli, None, None));
+    let (supervisor_cli, supervisor_model, supervisor_effort) =
+        launch_fields_from_spec(&resolved_supervisor_spec);
+
+    let config = FactoryConfig {
+        cwd: project_root.clone(),
+        workers: args.workers as usize,
+        worker_names: worker_names.clone(),
+        supervisor_name: Some(supervisor_name.clone()),
+        worker_host: args.worker_host.clone(),
+        supervisor_cli,
+        worker_cli,
+        supervisor_model,
+        worker_model,
+        supervisor_effort,
+        worker_effort,
+        resolved_worker_specs,
+        resolved_supervisor_spec: Some(resolved_supervisor_spec),
+        enable_worktrees: preflight.enable_worktrees,
+        worktree_root: args.worktree_root.clone(),
+        notify: notify_config,
+        tabbed_workers: args.tabbed,
+        auto_prompt,
+        record: args.record,
+        session_id: if args.record {
+            Some(session_name.clone())
+        } else {
+            None
+        },
+        teams_configs,
+        lead_session_id: (!lead_session_id.is_empty()).then_some(lead_session_id),
+        minions_theme: is_minions,
+        stall_threshold_secs,
+        stall_after_secs: cas_config.factory().stall_after_secs,
+        ai_enrichment: cas_config.factory().ai_enrichment,
+    };
+
+    if let Some(host) = worker_host.as_ref() {
+        crate::ui::factory::validate_daemon_start(&session_name, &project_root)?;
+        let root = crate::store::find_cas_root_from(&project_root)?;
+        // Workers need this route while registering. PID zero records a
+        // pending launch, never a claim that a daemon is already running.
+        let mut metadata = crate::ui::factory::create_metadata(&session_name, 0,
+            &supervisor_name, &worker_names, Some(&host.train), project_root.to_str(), None);
+        metadata.worker_host = Some(host.clone());
+        metadata.pinned_epic_id = Some(host.train.clone());
+        crate::ui::factory::SessionManager::new().save_daemon_metadata(metadata, &root)?;
+    }
+
+    let phone_home = !args.no_phone_home;
+
+    if args.legacy {
+        daemon::execute_legacy_daemon(session_name, config, phone_home)
+    } else {
+        daemon::run_factory_with_daemon(session_name, config, phone_home)
+    }
+}
+
+/// Who a launch starts and on which models.
+struct LaunchPlan {
+    is_minions: bool,
+    supervisor_name: String,
+    worker_names: Vec<String>,
+    resolved_worker_specs: Vec<cas_mux::WorkerSpec>,
+    resolved_supervisor_spec: cas_mux::WorkerSpec,
+}
+
+/// Plan a launch, then end the session it replaces.
+#[allow(clippy::too_many_arguments)]
+fn plan_then_replace(
+    args: &FactoryArgs,
+    project_root: &std::path::Path,
+    cas_root: Option<&std::path::Path>,
+    preflight: &FactoryPreflight,
+    worker_host: Option<&crate::factory_session_scope::WorkerHost>,
+    supervisor_cli_from_cli: bool,
+    worker_cli_explicit: bool,
+    replacement: Option<&str>,
+) -> Result<LaunchPlan> {
+    let plan = plan_factory_launch(
+        args, project_root, cas_root, preflight, worker_host, supervisor_cli_from_cli, worker_cli_explicit,
+    )?;
+    if let Some(name) = replacement {
+        lifecycle::kill_session_if_running(name)?;
+        println!("Killed. Starting new session...");
+    }
+    Ok(plan)
+}
+
+/// Resolve and check every agent of a launch, changing nothing: a refusal here
+/// leaves the session it would replace running.
+fn plan_factory_launch(
+    args: &FactoryArgs,
+    project_root: &std::path::Path,
+    cas_root: Option<&std::path::Path>,
+    preflight: &FactoryPreflight,
+    worker_host: Option<&crate::factory_session_scope::WorkerHost>,
+    supervisor_cli_from_cli: bool,
+    worker_cli_explicit: bool,
+) -> Result<LaunchPlan> {
+    let cas_config = Config::load(&preflight.cas_root).unwrap_or_default();
+    // Determine theme variant early so we can use themed names
+    let theme_variant = {
+        let cd = project_root.join(".cas");
+        let cr = cas_root.or_else(|| {
+            if cd.exists() {
+                Some(cd.as_path())
+            } else {
+                None
+            }
+        });
+        cr.and_then(|r| Config::load(r).ok())
+            .and_then(|c| c.theme.as_ref().map(|t| t.variant))
+            .unwrap_or_default()
+    };
+    let is_minions = theme_variant == crate::ui::theme::ThemeVariant::Minions;
+
+    // cas-dc08 (N1): generated worker names skip any that would share a
+    // registered worker's or a factory branch's namespace.
+    let mut names = crate::factory_isolation::WorkerNameRegistry::load(&preflight.cas_root, project_root)
+        .map_err(|error| anyhow::anyhow!("cannot launch: {error}"))?;
+    let (supervisor_name, mut worker_names) = initial_fleet_names(
+        is_minions,
+        args.workers as usize,
+        worker_host.map(|host| host.name.as_str()),
+        &names,
+    );
     // Resolve per-worker specs from the cascade (cas-2992): config files,
     // CLI flags, and per-worker JSON overrides in priority order.
     let (mut resolved_worker_specs, worker_fallback_model, lane_route_notice) = {
@@ -1285,7 +1325,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             };
             let fallback_model = cas_factory::configured_factory_default_model(&sources)
                 .map_err(|e| anyhow::anyhow!("Failed to resolve factory defaults: {e}"))?;
-            let specs = resolve_initial_worker_specs(args.workers as usize, &sources, &llm)?;
+            let specs = resolve_initial_worker_specs(args.workers as usize, &sources)?;
             apply_worker_spec_names(&mut worker_names, &specs, &supervisor_name)?;
             (specs, fallback_model, None)
         }
@@ -1380,15 +1420,13 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         };
         let fallback_model = cas_factory::configured_factory_default_model(&sources)
             .map_err(|e| anyhow::anyhow!("Failed to resolve factory defaults: {e}"))?;
-        let mut spec = resolve_supervisor_spec(sources.clone())
-            .map_err(|e| anyhow::anyhow!("Failed to resolve supervisor spec: {e}"))?;
+        let mut spec = resolve_supervisor_launch(&sources)?;
         if spec.config_dir.is_none() {
             spec.config_dir = args
                 .supervisor_config_dir
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned());
         }
-        normalize_supervisor_spec(&mut spec, &sources)?;
         (spec, fallback_model)
     };
 
@@ -1441,71 +1479,13 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         }
     }
 
-    // Build native Agent Teams spawn configs so agents start with Teams CLI flags.
-    let (teams_configs, lead_session_id) = if worker_host.is_some() { (Default::default(), String::new()) } else {
-        use crate::ui::factory::daemon::runtime::teams::TeamsManager;
-        TeamsManager::build_configs_for_mux(&session_name, &supervisor_name, &worker_names)
-    };
-
-    let (worker_cli, worker_model, worker_effort) = resolved_worker_specs
-        .first()
-        .map(launch_fields_from_spec)
-        .unwrap_or((preflight.worker_cli, None, None));
-    let (supervisor_cli, supervisor_model, supervisor_effort) =
-        launch_fields_from_spec(&resolved_supervisor_spec);
-
-    let config = FactoryConfig {
-        cwd: project_root.clone(),
-        workers: args.workers as usize,
-        worker_names: worker_names.clone(),
-        supervisor_name: Some(supervisor_name.clone()),
-        worker_host: args.worker_host.clone(),
-        supervisor_cli,
-        worker_cli,
-        supervisor_model,
-        worker_model,
-        supervisor_effort,
-        worker_effort,
+    Ok(LaunchPlan {
+        is_minions,
+        supervisor_name,
+        worker_names,
         resolved_worker_specs,
-        resolved_supervisor_spec: Some(resolved_supervisor_spec),
-        enable_worktrees: preflight.enable_worktrees,
-        worktree_root: args.worktree_root.clone(),
-        notify: notify_config,
-        tabbed_workers: args.tabbed,
-        auto_prompt,
-        record: args.record,
-        session_id: if args.record {
-            Some(session_name.clone())
-        } else {
-            None
-        },
-        teams_configs,
-        lead_session_id: (!lead_session_id.is_empty()).then_some(lead_session_id),
-        minions_theme: is_minions,
-        stall_threshold_secs,
-        stall_after_secs: cas_config.factory().stall_after_secs,
-        ai_enrichment: cas_config.factory().ai_enrichment,
-    };
-
-    if let Some(host) = worker_host.as_ref() {
-        crate::ui::factory::validate_daemon_start(&session_name, &project_root)?;
-        let root = crate::store::find_cas_root_from(&project_root)?;
-        // Workers need this route while registering. PID zero records a
-        // pending launch, never a claim that a daemon is already running.
-        let mut metadata = crate::ui::factory::create_metadata(&session_name, 0,
-            &supervisor_name, &worker_names, Some(&host.train), project_root.to_str(), None);
-        metadata.worker_host = Some(host.clone());
-        metadata.pinned_epic_id = Some(host.train.clone());
-        crate::ui::factory::SessionManager::new().save_daemon_metadata(metadata, &root)?;
-    }
-
-    let phone_home = !args.no_phone_home;
-
-    if args.legacy {
-        daemon::execute_legacy_daemon(session_name, config, phone_home)
-    } else {
-        daemon::run_factory_with_daemon(session_name, config, phone_home)
-    }
+        resolved_supervisor_spec,
+    })
 }
 
 fn execute_unified_preflight(cli: &Cli, cas_root: Option<&std::path::Path>) -> Result<()> {
@@ -1746,6 +1726,8 @@ enum FactorySessionAction {
     Launch {
         session_name: String,
         preflight: FactoryPreflight,
+        /// The running session to end once the launch is planned.
+        replacement: Option<String>,
     },
 }
 
@@ -1771,7 +1753,7 @@ fn prepare_factory_session(
     }
 
     // Choose attach before launch-only checks or diagnostics. Defer an accepted
-    // --new replacement until preflight succeeds so a refusal keeps the daemon.
+    // --new replacement until the launch is planned so a refusal keeps the daemon.
     if !args.legacy && args.name.is_none() {
         let project_dir = project_root.to_string_lossy();
         if let Ok(Some(session)) = find_session_for_project(&project_dir, None) {
@@ -1840,11 +1822,6 @@ fn prepare_factory_session(
     for note in &preflight.notices {
         fmt.info(note)?;
     }
-    if let Some(name) = replacement {
-        lifecycle::kill_session_if_running(&name)?;
-        fmt.info(&format!("Killed. Starting new session...{codex_home}"))?;
-        fmt.newline()?;
-    }
     let session_name = args
         .name
         .clone()
@@ -1857,6 +1834,7 @@ fn prepare_factory_session(
     Ok(FactorySessionAction::Launch {
         session_name,
         preflight,
+        replacement,
     })
 }
 
@@ -2651,20 +2629,21 @@ mod tests {
 
     #[test]
     fn codex_supervisor_repairs_inherited_claude_recipe_before_pane_launch() {
+        let project = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            project.path(),
+            "[llm.supervisor]\nharness = \"claude\"\nmodel = \"claude-fable-5-1\"\nreasoning_effort = \"medium\"\n",
+        )
+        .unwrap();
         let sources = ConfigSources {
             user_config: Some(std::path::PathBuf::from(
                 "/nonexistent/user/.cas/config.toml",
             )),
-            project_config: Some(std::path::PathBuf::from(
-                "/nonexistent/project/.cas/config.toml",
-            )),
+            project_config: Some(project.path().to_path_buf()),
             cli_flag: Some(cas_mux::SupervisorCli::Codex),
-            model_flag: Some("claude-fable-5-1".to_string()),
-            effort_flag: Some(cas_mux::Effort::Medium),
             ..ConfigSources::default()
         };
-        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-        normalize_supervisor_spec(&mut spec, &sources).unwrap();
+        let spec = resolve_supervisor_launch(&sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
         assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex)));
@@ -2718,8 +2697,7 @@ mod tests {
             cli_flag: Some(cas_mux::SupervisorCli::Agy),
             ..ConfigSources::default()
         };
-        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-        normalize_supervisor_spec(&mut spec, &sources).unwrap();
+        let spec = resolve_supervisor_launch(&sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy);
         let stock = default_spec_for_harness(cas_mux::SupervisorCli::Agy, true).unwrap();
@@ -2737,8 +2715,7 @@ mod tests {
             cli_flag: None,
             ..sources
         };
-        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-        normalize_supervisor_spec(&mut spec, &sources).unwrap();
+        let spec = resolve_supervisor_launch(&sources).unwrap();
         assert_eq!(spec.model.as_deref(), Some("claude-opus-5-5"));
     }
 
@@ -2757,8 +2734,7 @@ mod tests {
             project_config: Some(project.path().to_path_buf()),
             ..ConfigSources::default()
         };
-        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-        let error = normalize_supervisor_spec(&mut spec, &sources)
+        let error = resolve_supervisor_launch(&sources)
             .expect_err("explicit Claude model on Codex must be rejected")
             .to_string();
     }
@@ -3159,7 +3135,7 @@ mod tests {
             project_config: Some(root.join("config.toml")),
             ..Default::default()
         };
-        let initial = resolve_initial_worker_specs(1, &sources, &Default::default()).unwrap();
+        let initial = resolve_initial_worker_specs(1, &sources).unwrap();
         assert_eq!(initial[0].cli, cas_mux::SupervisorCli::Codex);
 
         // Negative control: explicit `--worker-cli` (including `claude` or `codex`)
@@ -3220,7 +3196,7 @@ mod tests {
             project_config: Some(root.join("config.toml")),
             ..Default::default()
         };
-        let initial = resolve_initial_worker_specs(1, &sources, &Default::default()).unwrap();
+        let initial = resolve_initial_worker_specs(1, &sources).unwrap();
         assert_eq!(initial[0].cli, cas_mux::SupervisorCli::Claude);
 
         // 2. Unreachable gateway fails closed before any worker spec resolves.

@@ -707,6 +707,17 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
     // The reported state: both pushes refused, the pull finds nothing newer.
     assert_eq!(push().pushed_entries, 0);
     assert_eq!(row(KEPT).last_reason.as_deref(), Some("revision_conflict"));
+    // cas-4b3a2: a storage fault during that recovery must not spend it. The
+    // next pull recovers again with Cloud's lower revision as the base.
+    let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER fault BEFORE UPDATE ON sync_revisions WHEN NEW.entity_id = '{KEPT}'
+           BEGIN SELECT json(NEW.entity_id || '{{'); END;"
+    )).unwrap();
+    pull();
+    assert_eq!(row(KEPT).last_reason.as_deref(), Some("revision_conflict"));
+    assert_ne!(row(KEPT).last_outcome.as_deref(), Some("reconciliation_required"));
+    db.execute_batch("DROP TRIGGER fault").unwrap();
     let pulled = pull();
 
     // Settled from Cloud's revision with the local body, not the queued bytes.
@@ -738,5 +749,5 @@ async fn a_team_entry_conflict_behind_the_cursor_reconciles_from_a_scoped_read()
             && !request.url.query_pairs().any(|(key, _)| key == "since"))
         .map(|request| request.url.query().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(scoped, [format!("project_id={PROJECT}&types=entries")], "one scoped read per rejection");
+    assert_eq!(scoped, vec![format!("project_id={PROJECT}&types=entries"); 2], "one scoped read per recovery attempt");
 }

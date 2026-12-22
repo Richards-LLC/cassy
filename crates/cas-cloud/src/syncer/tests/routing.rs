@@ -264,22 +264,43 @@ async fn team_pull_survives_a_write_lock_held_past_the_busy_wait_cas_581f() {
         "foreign row was not parked after the retry");
 }
 
-/// Fails the first proof import for `cas-good`, after its row was written.
+/// Takes a `QA-RECEIPT` note as the production hook does, and fails the first
+/// import for each task, after its row was written.
 #[derive(Default)]
-struct ProofsFailOnce(std::sync::atomic::AtomicUsize);
+struct ProofsFailOnce {
+    failed: std::sync::Mutex<Vec<String>>,
+    restored: std::sync::Mutex<Vec<String>>,
+}
 
 impl crate::syncer::pull::PullHooks for ProofsFailOnce {
+    fn take_task_proofs(&self, task: &mut crate::types::Task) -> crate::syncer::pull::TaskProofs {
+        let taken = task.notes == "QA-RECEIPT";
+        if taken {
+            task.notes.clear();
+        }
+        crate::syncer::pull::TaskProofs {
+            qa_receipts: taken.then(|| "QA-RECEIPT".to_string()).into_iter().collect(),
+            ..Default::default()
+        }
+    }
+
     fn restore_task_qa(
         &self,
         _root: Option<&std::path::Path>,
         _store: &dyn crate::store::TaskStore,
         _local: &crate::types::Task,
         remote: &crate::types::Task,
-        _receipts: &[String],
+        receipts: &[String],
     ) -> Result<(), crate::error::CasError> {
-        if remote.id == "cas-good" && self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+        if receipts.is_empty() {
+            return Ok(());
+        }
+        let mut failed = self.failed.lock().unwrap();
+        if !failed.contains(&remote.id) {
+            failed.push(remote.id.clone());
             return Err(crate::error::CasError::Other("QA snapshot import failed".into()));
         }
+        self.restored.lock().unwrap().push(remote.id.clone());
         Ok(())
     }
 }
@@ -315,20 +336,27 @@ async fn retry_after_failed_local_write(team: bool) {
         EventType::TaskCreated, EventEntityType::Task, "cas-good", "created",
     )).unwrap();
     event["project_id"] = serde_json::json!(PROJECT);
+    let with_receipt = |mut row: serde_json::Value| {
+        row["notes"] = serde_json::json!("QA-RECEIPT");
+        row
+    };
+    let mut newer = row("cas-newer", "second version");
+    newer["updated_at"] = serde_json::json!(at(10));
     let rows = vec![
-        row("cas-good", "applies"),
+        with_receipt(row("cas-good", "applies")),
+        with_receipt(row("cas-newer", "first version")),
         row("cas-from", "edge source"),
         row("cas-fault", "storage fails once"),
         row("cas-reject", "always refused"),
         row("cas-kept", "stale reopen"),
         row("cas-hidden", "quarantined"),
     ];
-    let edge = |created: &str, deleted: bool| serde_json::json!({
-        "id": "cas-from:cas-good:blocks", "from_id": "cas-from", "to_id": "cas-good",
-        "dep_type": "blocks", "created_at": created, "deleted": deleted,
+    let edge = |to: &str, deleted: bool| serde_json::json!({
+        "id": format!("cas-from:{to}:blocks"), "from_id": "cas-from", "to_id": to,
+        "dep_type": "blocks", "created_at": at(1), "deleted": deleted,
         "deleted_at": deleted.then(|| at(4)), "origin_project": PROJECT, "project_id": PROJECT,
     });
-    let deleted_edge = edge(&at(1), true);
+    let changed_edges = vec![edge("cas-good", true), edge("cas-kept", false), edge("cas-newer", false)];
     let pulls = Arc::new(AtomicUsize::new(0));
     let server = MockServer::start().await;
     let served = Arc::clone(&pulls);
@@ -339,7 +367,9 @@ async fn retry_after_failed_local_write(team: bool) {
         let query: std::collections::HashMap<_, _> = request.url.query_pairs().into_owned().collect();
         let changed = query.get("since").is_none_or(|since| since.as_str() < "2026-12-01T12:05:00Z");
         let (tasks, events, edges) = if changed {
-            (rows.clone(), vec![event.clone()], vec![deleted_edge.clone()])
+            (rows.clone(), vec![event.clone()], changed_edges.clone())
+        } else if query.get("since").is_some_and(|since| since == "2026-12-01T12:10:00Z") {
+            (vec![newer.clone()], vec![], vec![])
         } else {
             (vec![], vec![], vec![])
         };
@@ -357,7 +387,7 @@ async fn retry_after_failed_local_write(team: bool) {
     std::fs::write(root.join("config.toml"), format!("[project]\ncanonical_id = \"{PROJECT}\"\n")).unwrap();
     let key = if team { format!("last_team_pull_at_{TEAM}_{PROJECT}") } else { "last_pull_at".into() };
     let hooks: &'static ProofsFailOnce = Box::leak(Box::default());
-    let pull = || {
+    let try_pull = || {
         let queue = Arc::new(SyncQueue::open(&root).unwrap());
         queue.init().unwrap();
         let syncer = CloudSyncer::new_with_pull_hooks(Arc::clone(&queue), CloudConfig {
@@ -372,9 +402,10 @@ async fn retry_after_failed_local_write(team: bool) {
                 &*open_spec_store(&root).unwrap(), &*open_event_store(&root).unwrap(),
                 &*open_prompt_store(&root).unwrap(), &*open_file_change_store(&root).unwrap(),
                 &*open_commit_link_store(&root).unwrap())
-        }.unwrap();
-        (result, queue.get_metadata(&key).unwrap())
+        };
+        result.map(|result| (result, queue.get_metadata(&key).unwrap()))
     };
+    let pull = || try_pull().unwrap();
 
     let tasks = open_task_store_local(&root).unwrap();
     open_event_store(&root).unwrap();
@@ -408,6 +439,8 @@ async fn retry_after_failed_local_write(team: bool) {
            BEGIN SELECT json(NEW.id); END;
          CREATE TRIGGER edge_fault BEFORE DELETE ON dependencies
            BEGIN SELECT json(OLD.from_id); END;
+         CREATE TRIGGER new_edge_fault BEFORE INSERT ON dependencies WHEN NEW.to_id != 'cas-good'
+           BEGIN SELECT json(NEW.from_id); END;
          CREATE TRIGGER reject BEFORE INSERT ON tasks WHEN NEW.id = 'cas-reject'
            BEGIN SELECT json(NEW.id); END;",
     ).unwrap();
@@ -418,8 +451,13 @@ async fn retry_after_failed_local_write(team: bool) {
     assert_eq!(tasks.get_dependencies("cas-from").unwrap().len(), 1, "team={team}: the delete failed");
     assert_eq!(position.as_deref(), Some(at(10).as_str()), "team={team}: failed rows do not hold the position");
 
-    // The user recreates the edge before the failed delete is tried again.
-    db.execute_batch("DROP TRIGGER fault; DROP TRIGGER edge_fault").unwrap();
+    // Before the retry the user recreates the deleted edge, links another pair
+    // differently, and a third edge is deleted.
+    db.execute_batch("DROP TRIGGER fault; DROP TRIGGER edge_fault; DROP TRIGGER new_edge_fault").unwrap();
+    let mut relinked = Dependency::new("cas-from".into(), "cas-kept".into(), DependencyType::Related);
+    relinked.created_at = at(6).parse().unwrap();
+    tasks.add_dependency(&relinked).unwrap();
+    queue.record_dependency_tombstone("cas-from:cas-newer:blocks", "cas-from", "cas-newer", "blocks", at(6).parse().unwrap()).unwrap();
     tasks.remove_dependency("cas-from", "cas-good").unwrap();
     let mut edited = tasks.get("cas-good").unwrap();
     edited.title = "edited here".into();
@@ -429,10 +467,17 @@ async fn retry_after_failed_local_write(team: bool) {
     let (retried, _) = pull();
     assert_eq!(tasks.get("cas-fault").map(|task| task.title).ok().as_deref(),
         Some("storage fails once"), "team={team}: the failed row was skipped");
-    assert_eq!(retried.pulled_tasks, 2, "team={team}: only the two failed rows are tried again");
-    assert_eq!(hooks.0.load(Ordering::SeqCst), 2, "team={team}: the failed proofs are restored once");
+    assert_eq!(retried.pulled_tasks, 2, "team={team}: only the failed and the newer row are written");
+    assert_eq!(tasks.get("cas-newer").unwrap().title, "second version", "team={team}");
+    let mut restored = hooks.restored.lock().unwrap().clone();
+    restored.sort();
+    assert_eq!(restored, ["cas-good", "cas-newer"], "team={team}: a newer version does not drop the proofs");
     assert_eq!(tasks.get("cas-good").unwrap().title, "edited here", "team={team}: the retry kept the local edit");
-    assert_eq!(tasks.get_dependencies("cas-from").unwrap().len(), 1, "team={team}: the newer edge survives");
+    let mut edges = tasks.get_dependencies("cas-from").unwrap().into_iter()
+        .map(|edge| (edge.to_id, edge.dep_type)).collect::<Vec<_>>();
+    edges.sort_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(edges, [("cas-good".into(), DependencyType::Blocks), ("cas-kept".into(), DependencyType::Related)],
+        "team={team}: retried edges do not undo newer ones");
     let events: i64 = db.query_row(
         "SELECT COUNT(*) FROM events WHERE entity_id = 'cas-good' AND summary = 'created'", [], |row| row.get(0),
     ).unwrap();
@@ -444,11 +489,25 @@ async fn retry_after_failed_local_write(team: bool) {
         assert!(!pull().0.errors.is_empty());
     }
     assert_eq!(parked(), 0, "team={team}: four attempts so far");
+    // The fifth attempt parks the row; a parking failure keeps it and moves on.
+    db.execute_batch(
+        "CREATE TRIGGER park_fault BEFORE INSERT ON sync_conflicts WHEN NEW.entity_id = 'cas-reject'
+           BEGIN SELECT RAISE(ABORT, 'journal unavailable'); END;",
+    ).unwrap();
+    assert_eq!(pull().1.as_deref(), Some(at(14).as_str()), "team={team}");
+    assert_eq!(parked(), 0);
+    db.execute_batch("DROP TRIGGER park_fault").unwrap();
     pull();
-    assert_eq!(parked(), 1, "team={team}: parked on the fifth attempt");
+    assert_eq!(parked(), 1, "team={team}");
+    {
+        let _other = crate::sync_lease::SyncLease::acquire_pull(&root).unwrap();
+        let _budget = cas_store::wait_budget::bound_waits_for(Duration::from_millis(200));
+        let error = try_pull().unwrap_err().to_string();
+        assert!(error.contains("already pulling"), "team={team}: {error}");
+    }
     let (quiet, last) = pull();
     assert!(quiet.errors.is_empty(), "team={team}: {:?}", quiet.errors);
-    assert_eq!(last.as_deref(), Some(at(15).as_str()), "team={team}");
+    assert_eq!(last.as_deref(), Some(at(16).as_str()), "team={team}");
     assert!(tasks.get("cas-reject").is_err() && tasks.get("cas-hidden").is_err());
     assert_eq!(tasks.get("cas-kept").unwrap().status, TaskStatus::Closed);
 
@@ -456,7 +515,7 @@ async fn retry_after_failed_local_write(team: bool) {
         .filter(|request| request.url.path().ends_with("/sync/pull"))
         .map(|request| request.url.query_pairs().find(|(key, _)| key == "since").map(|(_, at)| at.into_owned()))
         .collect::<Vec<_>>();
-    assert_eq!(since, [0, 10, 11, 12, 13, 14].map(|minute| Some(at(minute))), "team={team}");
+    assert_eq!(since, [0, 10, 11, 12, 13, 14, 15].map(|minute| Some(at(minute))), "team={team}");
 }
 
 #[tokio::test]

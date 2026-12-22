@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
+use super::retry::RetryRows;
 use super::scope::{
     deserialize_pulled_entity, entity_matches_project, is_provenance_paragraph, project_ids_match,
     pull_wire_id, record_project_warning, render_task_proposal_provenance, take_rendered_provenance,
@@ -653,6 +654,74 @@ impl CloudSyncer {
             .restore_task_qa(root, store, &local, remote, &proofs.qa_receipts)
     }
 
+    /// Restore what travels beside a pulled task and settle its revision. A
+    /// failure keeps the wire row: for a task that was written, only this step
+    /// is tried again, because writing it again could undo a local edit.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_pulled_task(
+        &self,
+        store: &dyn TaskStore,
+        wire: &serde_json::Value,
+        remote: &Task,
+        outcome: Result<UpsertResult, CasError>,
+        incoming_is_owner: bool,
+        provenance: Option<&str>,
+        proofs: &TaskProofs,
+        sync_id: &str,
+        source: &str,
+        result: &mut SyncResult,
+    ) -> Result<UpsertResult, CasError> {
+        let kept = outcome?;
+        let applied = matches!(kept, UpsertResult::Created | UpsertResult::Updated);
+        let outcome = Ok(kept);
+        let restored = without_apply_clock(store, &remote.id, || {
+            if applied && let Some(block) = provenance {
+                store.append_trusted_note(&remote.id, block)?;
+            }
+            self.restore_task_proofs(
+                self.push_cas_root.as_deref(), store, remote, incoming_is_owner, proofs,
+            )
+        });
+        let failure = match restored {
+            Err(error) => format!("task {} proof restore: {error}", remote.id),
+            Ok(()) => match self.settle_task_revision(
+                store, remote, crate::wire_revision(wire), &outcome, incoming_is_owner, sync_id, source, result,
+            ) {
+                Ok(settled) => return settled.map_or(outcome, Ok),
+                Err(error) => format!("revision reconciliation task {}: {error}", remote.id),
+            },
+        };
+        result.retry_row("task", wire, applied, failure);
+        outcome
+    }
+
+    /// Retry only the proofs, provenance and revision of a task an earlier
+    /// pull wrote, even when Cloud now sends a newer version without them.
+    pub(super) fn retry_task_evidence(
+        &self,
+        store: &dyn TaskStore,
+        wire: &serde_json::Value,
+        project_id: &str,
+        sync_id: &str,
+        source: &str,
+        result: &mut SyncResult,
+    ) {
+        let mut raw = wire.clone();
+        let rendered = render_task_proposal_provenance(&mut raw);
+        let mut remote: Task = match deserialize_pulled_entity(raw, "task") {
+            Ok(task) => task,
+            Err(error) => return result.retry_row("task", wire, true, error),
+        };
+        let provenance = take_rendered_provenance(&mut remote.notes, rendered);
+        let proofs = self.pull_hooks.take_task_proofs(&mut remote);
+        let is_owner = remote.origin_project.as_deref()
+            .is_some_and(|origin| project_ids_match(origin, project_id));
+        let _ = self.finish_pulled_task(
+            store, wire, &remote, Ok(UpsertResult::Updated), is_owner, provenance.as_deref(),
+            &proofs, sync_id, source, result,
+        );
+    }
+
     pub fn pull_task_park(
         &self,
         store: &dyn TaskStore,
@@ -1091,9 +1160,13 @@ impl CloudSyncer {
         &self,
         team_id: Option<&str>,
         project_id: &str,
+        retries: &RetryRows,
         result: &mut SyncResult,
     ) -> Result<(), CasError> {
         for (id, _) in self.queue.revision_conflicts(EntityType::Task, team_id, project_id, self.config.max_retries)? {
+            if retries.will_retry(result, EntityType::Task.as_str(), &id) {
+                continue;
+            }
             self.queue.park_revision_conflicts(EntityType::Task, &id, self.config.max_retries)?;
             let diagnostic = revision_reconciliation_required(EntityType::Task.as_str(), &id);
             if !result.errors.contains(&diagnostic) { result.errors.push(diagnostic); }

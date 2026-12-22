@@ -16,6 +16,7 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use fs2::FileExt;
 
@@ -52,6 +53,26 @@ impl SyncLease {
     /// CLI knowledge maintenance may take longer than an entity-sync interval.
     pub fn try_acquire_knowledge(cas_root: &Path) -> io::Result<Option<Self>> {
         Self::try_acquire_path(cas_root.join("cloud-knowledge-sync.lock"))
+    }
+
+    /// Held inside every pull from reading the saved position to saving it, so
+    /// manual, startup and MCP pulls exclude each other too. Separate from the
+    /// entity lease, which background callers already hold when they pull.
+    pub fn acquire_pull(cas_root: &Path) -> Result<Self, crate::error::CasError> {
+        const MAX_WAIT: Duration = Duration::from_secs(10);
+        let wait = cas_store::wait_budget::clamp_wait(MAX_WAIT).unwrap_or_default();
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(lease) = Self::try_acquire_path(cas_root.join("cloud-pull.lock"))? {
+                return Ok(lease);
+            }
+            if Instant::now() >= deadline {
+                return Err(crate::error::CasError::Other(
+                    "another sync is already pulling this store; nothing was changed, try again shortly".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn try_acquire_path(path: PathBuf) -> io::Result<Option<Self>> {

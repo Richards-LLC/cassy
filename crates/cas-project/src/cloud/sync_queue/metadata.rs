@@ -38,30 +38,6 @@ impl SyncQueue {
         Ok(())
     }
 
-    /// Replace a value from its current one in a single write transaction, so
-    /// two connections cannot overwrite each other. `None` deletes the key.
-    pub fn update_metadata(
-        &self,
-        key: &str,
-        update: impl FnOnce(Option<String>) -> Result<Option<String>, CasError>,
-    ) -> Result<(), CasError> {
-        let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current = tx
-            .query_row("SELECT value FROM sync_metadata WHERE key = ?1", params![key], |row| row.get(0))
-            .optional()?;
-        match update(current)? {
-            Some(value) => tx.execute(
-                "INSERT INTO sync_metadata (key, value) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![key, value],
-            )?,
-            None => tx.execute("DELETE FROM sync_metadata WHERE key = ?1", params![key])?,
-        };
-        tx.commit()?;
-        Ok(())
-    }
-
     /// The newest pull watermark of this store: the personal pull or the
     /// team pull for `project_id`, whichever is later.
     pub fn newest_pull_at(

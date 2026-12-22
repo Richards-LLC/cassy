@@ -70,6 +70,28 @@ impl TaskDependencyRecord {
     }
 }
 
+/// Whether local state is already past a kept edge upsert: a newer edge joins
+/// the same tasks, or the edge was deleted since. Deletes check their own date.
+pub(super) fn dependency_overtaken(
+    raw: &serde_json::Value,
+    task_store: &dyn TaskStore,
+    queue: &SyncQueue,
+) -> Result<bool, CasError> {
+    let Ok(record) = serde_json::from_value::<TaskDependencyRecord>(raw.clone()) else {
+        return Ok(false);
+    };
+    if record.is_delete() {
+        return Ok(false);
+    }
+    let edge = record.dependency();
+    let deleted_since = queue
+        .dependency_tombstone(&dependency_entity_id(&edge))?
+        .is_some_and(|deleted_at| deleted_at >= edge.created_at);
+    Ok(deleted_since
+        || task_store.get_dependencies(&edge.from_id)?.iter()
+            .any(|local| local.to_id == edge.to_id && local.created_at > edge.created_at))
+}
+
 fn dependency_entity_id(dependency: &Dependency) -> String {
     format!(
         "{}:{}:{}",

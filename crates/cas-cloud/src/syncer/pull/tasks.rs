@@ -735,9 +735,11 @@ impl CloudSyncer {
     /// belongs to this project, quarantining it would hide that local task
     /// from the board and drop its queued pushes. So that row goes only to the
     /// conflict journal and the local task is left untouched: as
-    /// [`PULL_ID_COLLISION`] when the titles differ (a different task that
-    /// shares the id, which `cas doctor` reports), or under the original
-    /// strategy when they match (a stale legacy copy of the same task). Every
+    /// [`PULL_ID_COLLISION`] when it is a different task that shares the id,
+    /// which `cas doctor` reports, or under the original strategy when it is a
+    /// copy of the same task. A row of another project, or of none, is
+    /// different when its title is; a row of this project must also have been
+    /// created at another time ([`is_task_id_clash`]). Every
     /// other rejected row keeps the park-and-quarantine behaviour.
     pub(super) fn park_pulled_task_row(
         &self,
@@ -763,8 +765,21 @@ impl CloudSyncer {
                 reason,
             );
         };
-        let same_task =
-            raw.get("title").and_then(serde_json::Value::as_str) == Some(local.title.as_str());
+        let title = raw.get("title").and_then(serde_json::Value::as_str);
+        // A row of this project may be the same task retitled, so it needs the
+        // whole clash rule. An unreadable creation time proves nothing.
+        let this_project = task_wire_origin_project(raw)
+            .is_some_and(|origin| project_ids_match(origin, current_project_id));
+        let same_task = if this_project {
+            !raw.get("created_at")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                .is_some_and(|at| {
+                    is_task_id_clash((&local.title, local.created_at), (title.unwrap_or_default(), at.to_utc()))
+                })
+        } else {
+            title == Some(local.title.as_str())
+        };
         let journal_strategy = if same_task {
             strategy
         } else {

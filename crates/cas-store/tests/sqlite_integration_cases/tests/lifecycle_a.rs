@@ -179,6 +179,21 @@ fn test_sqlite_rule_generate_id_skips_existing_rules_without_sequence_seed() {
 // SqliteTaskStore Integration Tests
 // =============================================================================
 
+/// cas-b885: two machines that have not synced must not issue the same id.
+/// Four-digit ids shared 19 of 1,000. With eight digits even one shared id
+/// happens by chance about once in 4,300 runs, so one is allowed.
+#[test]
+fn two_unsynced_task_stores_do_not_issue_the_same_ids() {
+    let ids = || {
+        let temp = setup_temp_dir();
+        let store = SqliteTaskStore::open(temp.path()).unwrap();
+        store.init().unwrap();
+        (0..1000).map(|_| store.generate_id().unwrap()).collect::<std::collections::HashSet<_>>()
+    };
+    let shared = ids().intersection(&ids()).count();
+    assert!(shared <= 1, "{shared} ids shared");
+}
+
 #[test]
 fn test_sqlite_task_store_full_lifecycle() {
     let temp = setup_temp_dir();
@@ -187,8 +202,7 @@ fn test_sqlite_task_store_full_lifecycle() {
 
     // Generate ID
     let id = store.generate_id().expect("Failed to generate ID");
-    // Shorter ids repeat across machines that have not synced (cas-b885).
-    assert!(id.strip_prefix("cas-").is_some_and(|hex| hex.len() == 8), "{id}");
+    assert!(id.starts_with("cas-"));
 
     // Create and add task
     let mut task = Task::new(id.clone(), "Implement feature X".to_string());

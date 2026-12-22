@@ -190,7 +190,7 @@ impl SyncQueue {
         // original observation time rather than extending retention. The same
         // discarded state under a newer revision pair is a re-echo of one
         // conflict, not new evidence (cas-258e: 22 GB of identical rows).
-        // Lifecycle guards have a latest-state consumer: A -> B -> A must
+        // Lifecycle guards and id clashes have a latest-state consumer: A -> B -> A must
         // publish A again, while A -> A is still a duplicate.
         let conn = self.conn.lock().unwrap();
         let digest: [u8; 32] = Sha256::digest(discarded_row_json.as_bytes()).into();
@@ -201,8 +201,8 @@ impl SyncQueue {
                  WHERE entity_type=?1 AND entity_id=?2
                    AND winner_side=?4 AND strategy=?5
                    AND ((discarded_body_digest IS NULL AND discarded_row_json=?3)
-                     OR (?5 != 'task_lifecycle_guard' AND discarded_body_digest=?9))
-                   AND (?5 != 'task_lifecycle_guard' OR id = (
+                     OR (?5 NOT IN ('task_lifecycle_guard', 'pull_id_collision') AND discarded_body_digest=?9))
+                   AND (?5 NOT IN ('task_lifecycle_guard', 'pull_id_collision') OR id = (
                        SELECT MAX(id) FROM sync_conflicts
                        WHERE entity_type=?1 AND entity_id=?2 AND strategy=?5)))",
             rusqlite::params![entity_type, entity_id, discarded_row_json, winner_side, strategy, Utc::now().to_rfc3339(), local_revision, remote_revision, digest.as_slice()],

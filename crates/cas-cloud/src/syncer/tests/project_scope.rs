@@ -525,7 +525,8 @@ async fn pull_parks_only_a_task_created_apart_and_titled_differently() {
             peer.notes = "[2026-12-16 19:51] peer note".into();
             let mut row = PullRig::owned(&peer);
             row["revision"] = serde_json::json!("7");
-            rig.answer([serde_json::json!({"tasks": [row], "pulled_at": "2026-12-16T19:56:55Z"})]);
+            let first = serde_json::json!({"tasks": [row], "pulled_at": "2026-12-16T19:56:55Z"});
+            rig.answer([first.clone()]);
             rig.pull();
 
             let case = format!("days={days} title={title:?} team={team} local={status:?}");
@@ -544,11 +545,37 @@ async fn pull_parks_only_a_task_created_apart_and_titled_differently() {
                 rig.answer([serde_json::json!({"tasks": [row], "pulled_at": "2026-12-16T20:00:00Z"})]);
                 rig.pull();
                 assert!(rig.queue.pull_id_collisions(None).unwrap().is_empty(), "{case}: titles match now");
+
+                rig.answer([first]);
+                rig.pull();
+                assert_eq!(rig.queue.pull_id_collisions(None).unwrap(), reported, "{case}: the clash is back");
             } else {
                 assert_eq!((after.title.as_str(), after.description.as_str()), (title, "peer edit"), "{case}");
                 assert_eq!(revision, Some(7), "{case}");
                 assert!(reported.is_empty(), "{case}");
             }
         }
+    }
+}
+
+/// cas-b885: a row this version cannot read is parked by the same rule, so a
+/// retitle written by a newer Cassy is not reported as another task.
+#[tokio::test]
+async fn an_unreadable_row_of_this_project_is_a_clash_only_when_created_apart() {
+    let local = local_owned_task("cas-83ff", "p");
+    for (created_at, clash) in [
+        (serde_json::json!(local.created_at), false),
+        (serde_json::json!("unreadable"), false),
+        (serde_json::json!(local.created_at + chrono::Duration::days(99)), true),
+    ] {
+        let mut row = serde_json::to_value(&local).unwrap();
+        row["project_id"] = serde_json::json!("p");
+        row["title"] = serde_json::json!("Another title");
+        row["status"] = serde_json::json!(42);
+        row["created_at"] = created_at.clone();
+        let (_temp, _result, tasks, queue) =
+            pull_team_task_fixtures("p", vec![row], Some(local.clone())).await;
+        assert_local_task_untouched(&tasks, &local);
+        assert_eq!(!queue.pull_id_collisions(None).unwrap().is_empty(), clash, "{created_at}");
     }
 }

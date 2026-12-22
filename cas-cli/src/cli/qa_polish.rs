@@ -109,7 +109,7 @@ fn render(sweep: &Sweep) -> String {
 
 /// Task ids that commit subjects carry as `(cas-1234)`, the merge and commit form.
 fn tasks_in(subjects: &str) -> BTreeSet<String> {
-    let id = regex::Regex::new(r"\((cas-[0-9a-f]+)").expect("static pattern");
+    let id = regex::Regex::new(r"\((cas-[0-9a-f]+(?:-[a-z0-9]+)*)").expect("static pattern");
     id.captures_iter(subjects).map(|found| found[1].to_string()).collect()
 }
 
@@ -176,8 +176,8 @@ mod tests {
         use FindingSeverity::{Awkward, Broken, DataLoss};
         use IssueSeverity::{Blocking, Warning};
         use VerificationStatus::{Approved, Rejected};
-        let ids = tasks_in("Merge factory/jolly-kestrel-77 (cas-01b4) into main\nfix(cas-9d54): keep cas-dead out");
-        assert_eq!(ids.into_iter().collect::<Vec<_>>(), ["cas-01b4", "cas-9d54"]);
+        let ids = tasks_in("Merge factory/jolly-kestrel-77 (cas-01b4) into main\nfix(cas-9d54): keep cas-dead out\nfix(cas-575b-improvements): keep the marker");
+        assert_eq!(ids.into_iter().collect::<Vec<_>>(), ["cas-01b4", "cas-575b-improvements", "cas-9d54"]);
 
         let result = sweep(
             "v9.98.0..v9.99.0",

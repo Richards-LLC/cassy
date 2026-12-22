@@ -1,6 +1,6 @@
 ---
 name: cli-routing
-description: Use when one-shot CLI work must fall back between harnesses — Codex failed for capacity or auth, or a `claude -p` run is considered. Owns the Codex-first order and Claude account gate; not for plain read-only codex exec (cas-codex-exec).
+description: Use when one-shot CLI work must leave Codex (capacity or auth failure), a `claude -p` run is considered, or Gemini Neon gets a one-shot question (`agy -p`). Owns the Claude account gate; not for plain read-only codex exec (cas-codex-exec).
 metadata:
   managed_by: cas
 ---
@@ -26,6 +26,10 @@ subprocess, not as a replacement for a factory worker or the current agent.
    config, malformed JSON, or a failed probe is also a hard no-Claude result.
 4. If eligible Claude also fails for capacity/rate limit, preserve its evidence
    and report blocked. Never spend another Claude account to work around it.
+
+To ask Gemini Neon specifically, use the
+[Gemini Neon recipe](references/routing.md#gemini-neon-one-shot). It is not a
+step in the fallback order above.
 
 See [routing.md](references/routing.md) for runnable probes, one-shot examples,
 strict Codex output schemas, and the account-gate procedure.

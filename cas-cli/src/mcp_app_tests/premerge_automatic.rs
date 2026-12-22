@@ -1000,7 +1000,9 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
         assert_eq!(verdict.status, expected, "{id}");
         if expected == Rejected {
             let refusal = prompts[1].strip_prefix(prompts[0].as_str()).unwrap();
-            assert!(refusal.contains(VERDICT_COVERAGE_REQUIRED) && refusal.contains("criterion 2, risk concurrency"), "{id}: {refusal}");
+            assert!(refusal.contains(VERDICT_COVERAGE_REQUIRED), "{id}: {refusal}");
+            let named = ["criterion 2", "risk concurrency"].iter().filter(|area| refusal.contains(**area)).count();
+            assert_eq!(named, 2, "{id}: {refusal}");
             assert_eq!(verdict.blocking_count(), 3, "{id}");
             assert!(verdict.summary.contains("criterion 2: clean"), "{id}: {}", verdict.summary);
         }

@@ -266,7 +266,8 @@ async fn team_pull_survives_a_write_lock_held_past_the_busy_wait_cas_581f() {
 
 /// cas-4b3a2: a local write that failed during a pull was counted as an error
 /// while the saved position moved past its row, so an ordinary incremental
-/// pull never saw it again. The mock Cloud honors `since`, and each pull
+/// pull never saw it again. The next pull must ask for Cloud's current version
+/// of that row and nothing else. The mock Cloud honors `since`, and each pull
 /// reopens every store the way a restarted process does. One fault clears; the
 /// other never does and must neither stall sync nor be retried forever.
 async fn retry_after_failed_local_write(team: bool) {
@@ -301,9 +302,15 @@ async fn retry_after_failed_local_write(team: bool) {
         row("cas-good", "applies"),
         row("cas-newer", "first version"),
         row("cas-fault", "storage fails once"),
+        row("cas-gone", "deleted from Cloud before the retry"),
         row("cas-reject", "always refused"),
         row("cas-kept", "stale reopen"),
         row("cas-hidden", "quarantined"),
+    ];
+    // What Cloud holds by the time a pull asks for the failed rows again.
+    let current = vec![
+        row("cas-good", "applies"), row("cas-fault", "current version"),
+        newer.clone(), row("cas-reject", "always refused"),
     ];
     let pulls = Arc::new(AtomicUsize::new(0));
     let server = MockServer::start().await;
@@ -313,6 +320,9 @@ async fn retry_after_failed_local_write(team: bool) {
             return ResponseTemplate::new(404);
         }
         let query: std::collections::HashMap<_, _> = request.url.query_pairs().into_owned().collect();
+        if query.contains_key("types") {
+            return ResponseTemplate::new(200).set_body_json(serde_json::json!({ "tasks": current }));
+        }
         let changed = query.get("since").is_none_or(|since| since.as_str() < "2026-12-01T12:05:00Z");
         let (tasks, events) = if changed {
             (rows.clone(), vec![event.clone()])
@@ -375,7 +385,7 @@ async fn retry_after_failed_local_write(team: bool) {
     queue.enqueue(EntityType::Task, "cas-good", SyncOperation::Upsert, Some("{}")).unwrap();
     let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     db.execute_batch(
-        "CREATE TRIGGER fault BEFORE INSERT ON tasks WHEN NEW.id IN ('cas-fault', 'cas-newer')
+        "CREATE TRIGGER fault BEFORE INSERT ON tasks WHEN NEW.id IN ('cas-fault', 'cas-newer', 'cas-gone')
            BEGIN SELECT json(NEW.id); END;
          CREATE TRIGGER journal_fault BEFORE INSERT ON sync_conflicts WHEN NEW.entity_id = 'cas-good'
            BEGIN SELECT RAISE(ABORT, 'journal unavailable'); END;
@@ -396,9 +406,10 @@ async fn retry_after_failed_local_write(team: bool) {
     tasks.update(&edited).unwrap();
     let (retried, _) = pull();
     assert_eq!(tasks.get("cas-fault").map(|task| task.title).ok().as_deref(),
-        Some("storage fails once"), "team={team}: the failed row was skipped");
+        Some("current version"), "team={team}: the failed row was skipped");
     assert_eq!(retried.pulled_tasks, 2, "team={team}: only the failed and the newer row are written");
     assert_eq!(tasks.get("cas-newer").unwrap().title, "second version", "team={team}");
+    assert!(tasks.get("cas-gone").is_err(), "team={team}: an old copy was written");
     assert_eq!(tasks.get("cas-good").unwrap().title, "edited here", "team={team}: a written row was replayed");
     let events: i64 = db.query_row(
         "SELECT COUNT(*) FROM events WHERE entity_id = 'cas-good' AND summary = 'created'", [], |row| row.get(0),
@@ -421,23 +432,20 @@ async fn retry_after_failed_local_write(team: bool) {
     db.execute_batch("DROP TRIGGER park_fault").unwrap();
     pull();
     assert_eq!(parked(), 1, "team={team}");
-    {
-        let _other = crate::sync_lease::SyncLease::acquire_pull(&root).unwrap();
-        let _budget = cas_store::wait_budget::bound_waits_for(Duration::from_millis(200));
-        // The request list below shows it asked Cloud for nothing and kept the position.
-        assert!(try_pull().is_err(), "team={team}");
-    }
     let (quiet, last) = pull();
     assert!(quiet.errors.is_empty(), "team={team}: {:?}", quiet.errors);
     assert_eq!(last.as_deref(), Some(at(16).as_str()), "team={team}");
     assert!(tasks.get("cas-reject").is_err() && tasks.get("cas-hidden").is_err());
     assert_eq!(tasks.get("cas-kept").unwrap().status, TaskStatus::Closed);
 
-    let since = server.received_requests().await.unwrap().iter()
+    let requests = server.received_requests().await.unwrap();
+    let since = |types: Option<&str>| requests.iter()
         .filter(|request| request.url.path().ends_with("/sync/pull"))
-        .map(|request| request.url.query_pairs().find(|(key, _)| key == "since").map(|(_, at)| at.into_owned()))
-        .collect::<Vec<_>>();
-    assert_eq!(since, [0, 10, 11, 12, 13, 14, 15].map(|minute| Some(at(minute))), "team={team}");
+        .map(|request| request.url.query_pairs().into_owned().collect::<std::collections::HashMap<_, _>>())
+        .filter(|query| query.get("types").map(String::as_str) == types)
+        .map(|query| query["since"].clone()).collect::<Vec<_>>();
+    assert_eq!(since(None), [0, 10, 11, 12, 13, 14, 15].map(at), "team={team}");
+    assert_eq!(since(Some("tasks")), [0; 5].map(at), "team={team}: read from where the failing pull started");
 }
 
 #[tokio::test]

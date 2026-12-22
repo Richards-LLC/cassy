@@ -84,9 +84,9 @@ pub enum CasError {
     StoreErr(#[from] cas_store::StoreError),
 
     /// A pulled row's own store write failed and left nothing behind, so the
-    /// row can be written again. See [`CasError::row_write`].
+    /// next pull should ask for the row again. See [`CasError::row_write`].
     #[error("store error: {0}")]
-    RowWrite(cas_store::StoreError),
+    RowWrite(#[source] cas_store::StoreError),
 
     #[error("parse error: {0}")]
     Parse(String),

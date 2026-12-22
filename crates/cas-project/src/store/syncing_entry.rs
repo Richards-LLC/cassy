@@ -67,7 +67,13 @@ impl SyncingEntryStore {
         let persisted = self
             .inner
             .get(id)
-            .or_else(|_| self.inner.get_archived(id))?;
+            .or_else(|_| self.inner.get_archived(id))
+            .map_err(|error| cas_store::StoreError::SyncDegradedAfterCommit {
+                entity_type: "entry".into(),
+                entity_id: id.into(),
+                operation: "write".into(),
+                reason: error.to_string(),
+            })?;
         self.queue_upsert(&persisted);
         Ok(())
     }
@@ -180,8 +186,7 @@ impl Store for SyncingEntryStore {
 
     fn add(&self, entry: &Entry) -> Result<()> {
         self.inner.add(entry)?;
-        self.queue_upsert(&self.inner.get(&entry.id)?);
-        Ok(())
+        self.queue_persisted(&entry.id)
     }
 
     fn get(&self, id: &str) -> Result<Entry> {
@@ -402,6 +407,12 @@ mod tests {
         assert_eq!(pending[0].entity_type, EntityType::Entry);
         assert_eq!(pending[0].entity_id, entry.id);
         assert_eq!(pending[0].operation, SyncOperation::Upsert);
+
+        // cas-4b3a2: a committed archived entry must not look like a failed write.
+        let mut archived = Entry::new("entry-archived".to_string(), "Archived".to_string());
+        archived.archived = true;
+        store.add(&archived).unwrap();
+        assert_eq!(store.get_archived(&archived.id).unwrap().content, archived.content);
     }
 
     #[test]

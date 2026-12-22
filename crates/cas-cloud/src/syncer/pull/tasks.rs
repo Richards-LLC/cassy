@@ -1133,6 +1133,7 @@ impl CloudSyncer {
                     )?;
                     return Ok(UpsertResult::Updated);
                 }
+                Err(error @ cas_store::StoreError::Database(_)) => return Err(CasError::row_write(error)),
                 Err(error) => tracing::warn!(task_id = %local.id, %error, "Peer target correction could not be applied"),
             }
         }

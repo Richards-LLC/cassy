@@ -1,4 +1,4 @@
 ### Fixed — Cloud sync
 
-- **A pull no longer skips a row that could not be saved** — Was: when one pulled row could not be written, the saved sync position still moved past it, and later pulls never asked for it again. Now: only that row is kept and tried again on the next personal or team pull, while everything else keeps syncing. After five failed attempts it moves to `cas cloud conflicts`.
-- **Two syncs no longer pull into one store at the same time** — Was: a manual, startup or MCP sync could overlap a background one, and an older copy of a row could win. Now: the second waits up to ten seconds, then reports that another sync is running and changes nothing.
+- **A pull no longer skips a row that could not be saved** — Was: when a pulled memory, task, rule or skill could not be written, the saved sync position still moved past it, and later pulls never asked for it again. Now: the next personal or team pull asks Cloud for the current version of that row, while everything else keeps syncing. After five failed attempts it is listed in `cas cloud conflicts`.
+- **Adding an archived memory no longer reports a failure after saving it** — Was: with Cloud login on, the memory was saved but the command returned "entry not found". Now: it succeeds.

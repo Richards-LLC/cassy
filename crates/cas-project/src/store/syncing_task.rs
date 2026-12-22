@@ -500,7 +500,7 @@ fn degraded_sync_error(intent: &TaskSyncIntent, reason: String) -> StoreError {
         entity_type: "task".to_string(),
         entity_id: intent.entity_id.clone(),
         operation: intent.operation.clone(),
-        reason,
+        reason: format!("durable retry intent retained: {reason}"),
     }
 }
 

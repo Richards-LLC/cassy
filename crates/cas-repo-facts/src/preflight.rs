@@ -4,6 +4,8 @@ use std::path::Path;
 
 use crate::bounded_process::BoundedCommandError;
 
+mod repository_probe;
+
 #[derive(Debug, Clone)]
 pub struct RepositoryFacts {
     pub selector: String,

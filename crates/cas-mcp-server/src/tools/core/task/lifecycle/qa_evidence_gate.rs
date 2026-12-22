@@ -27,8 +27,7 @@ use crate::qa_pass::{
 
 use super::close_ops::resolve_branch_sha;
 
-mod evidence_dir;
-pub use evidence_dir::{FLOW_FILE_NAME, task_evidence_dir, task_qa_artifacts_dir};
+pub use cas_repo_facts::evidence_dir::{FLOW_FILE_NAME, task_evidence_dir, task_qa_artifacts_dir};
 
 pub fn delivered_head(
     task: &Task,

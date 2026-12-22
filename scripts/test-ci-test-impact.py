@@ -341,7 +341,7 @@ mod untested;
     def test_worker_command_runs_the_cas_suite_that_tests_another_crate_cas_ca385c0e(self):
         # Landing runs 51078570717 and 51088157812: a cas-cloud and a cas-mcp-server
         # delivery each broke a cas integration test the printed set left out.
-        crates = ('cas-cloud', 'cas-project', 'cas-mcp-server', 'cas-workflow')
+        crates = ('cas-cloud', 'cas-project', 'cas-mcp-server', 'cas-workflow', 'cas-repo-facts')
         self.put('Cargo.toml', '[workspace]\nmembers=["cas-cli", ' + ', '.join(f'"crates/{name}"' for name in crates) + ']\n')
         self.put('cas-cli/Cargo.toml', '[package]\nname="cas"\nversion="0.1.0"\n')
         for name in crates:
@@ -355,7 +355,8 @@ mod untested;
                                ('crates/cas-project/src/cloud/config.rs', ['integration_cloud']),
                                ('crates/cas-project/src/lib.rs', []),
                                ('crates/cas-mcp-server/src/lib.rs', ['integration_factory']),
-                               ('crates/cas-workflow/src/lib.rs', ['integration_factory'])]:
+                               ('crates/cas-workflow/src/lib.rs', ['integration_factory']),
+                               ('crates/cas-repo-facts/src/lib.rs', ['integration_factory'])]:
             with self.subTest(path=path):
                 self.base = self.git('rev-parse', 'HEAD')
                 worker = impact.lane_split(self.root, self.select(path))['worker']

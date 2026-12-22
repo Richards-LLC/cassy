@@ -11,8 +11,7 @@ use std::path::Path;
 use cas_types::{DependencyType, QaPassState, TaskType, VerificationStatus};
 use chrono::{DateTime, Utc};
 
-mod origin;
-pub use origin::{FINDING_LABEL, origin_note};
+pub use cas_repo_facts::finding_origin::{FINDING_LABEL, origin_note};
 
 /// Declares that text which looks like a finding is not one.
 const NOT_A_FINDING: &str = "none";

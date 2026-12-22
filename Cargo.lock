@@ -947,6 +947,7 @@ dependencies = [
  "cas-mux",
  "cas-project",
  "cas-pty",
+ "cas-repo-facts",
  "cas-runtime",
  "cas-search",
  "cas-store",
@@ -1199,6 +1200,7 @@ dependencies = [
  "cas-mux",
  "cas-project",
  "cas-pty",
+ "cas-repo-facts",
  "cas-runtime",
  "cas-search",
  "cas-store",
@@ -1374,6 +1376,21 @@ dependencies = [
  "tokio",
  "tracing",
  "zstd",
+]
+
+[[package]]
+name = "cas-repo-facts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-project",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "chrono",
+ "dirs",
+ "rusqlite",
+ "tempfile",
 ]
 
 [[package]]

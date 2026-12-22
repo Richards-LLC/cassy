@@ -1,0 +1,31 @@
+[package]
+name = "cas-repo-facts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Repository facts for Cassy: which repository, branch, project and evidence directory a task belongs to"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[features]
+# Test seams (`cfg(any(test, feature = "test-support"))`) for dependent crates'
+# tests; enabled only through their dev-dependencies, never in a release build.
+test-support = []
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+
+anyhow.workspace = true
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+rusqlite = { version = "0.39", features = ["bundled", "backup"] }
+
+[dev-dependencies]
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+tempfile = "3.14"

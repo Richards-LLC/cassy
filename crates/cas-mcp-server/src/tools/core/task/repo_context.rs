@@ -4,14 +4,13 @@ use crate::bounded_process::Command;
 use cas_store::{KnownRepoBinding, KnownRepoStore};
 use cas_types::WorkTarget;
 
-mod facts;
-pub use facts::{
+pub use cas_repo_facts::repo_context::{
     BoundedRepoError, BoundedRepoProbe, RepoContext, canonical_selector,
     default_child_work_target_from_epic, effective_epic_branch, git_layout,
     inherited_work_target_from_epic, repo_answers_to, resolve_path_context_bounded, resolve_repo_context,
     resolve_repo_context_bounded, validate_target_branch,
 };
-use facts::{
+use cas_repo_facts::repo_context::{
     canonical, current_epic_work_target, git_output, removed_epic_worktree_target,
     repo_identities, selector_for_repo, validate_binding,
 };

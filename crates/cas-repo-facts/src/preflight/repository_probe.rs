@@ -1,9 +1,9 @@
 //! Bind factory checks to the same repository and delivery evidence as MCP.
 use std::path::Path;
 
-use crate::tools::core::task::repo_context::{self, BoundedRepoError, BoundedRepoProbe};
+use crate::repo_context::{self, BoundedRepoError, BoundedRepoProbe};
 use crate::bounded_process::BoundedCommandError;
-use crate::factory_preflight::{RepositoryFacts, RepositoryFailure, RepositoryProbe};
+use super::{RepositoryFacts, RepositoryFailure, RepositoryProbe};
 
 impl RepositoryProbe for BoundedRepoProbe {
     fn git_output(&self, root: &Path, args: &[&str]) -> Result<String, BoundedCommandError> {

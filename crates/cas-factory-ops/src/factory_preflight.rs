@@ -20,8 +20,7 @@ use crate::bounded_process::{BoundedCommandError, Deadline, run_command};
 use crate::cloud::{QueueHealth, SyncQueue};
 use crate::config::Config;
 
-mod repository;
-pub use repository::{RepositoryFacts, RepositoryFailure, RepositoryProbe};
+pub use cas_repo_facts::preflight::{RepositoryFacts, RepositoryFailure, RepositoryProbe};
 
 const SCHEMA_VERSION: u32 = 2;
 const RUNTIME_BOUND: Duration = Duration::from_millis(6_500);

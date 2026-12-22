@@ -2,8 +2,7 @@ use std::path::Path;
 
 use cas_types::{DependencyType, Task, TaskStatus, TaskType};
 
-mod release_train;
-pub use release_train::is_release_train;
+pub use cas_repo_facts::release_train::is_release_train;
 
 fn unlanded_commit_count(root: &Path, train: &Task) -> anyhow::Result<u32> {
     use anyhow::Context;
@@ -185,7 +184,7 @@ pub fn retire(root: &Path, actor: &str) -> anyhow::Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::release_train::RELEASE_TRAIN_LABEL;
+    use cas_repo_facts::release_train::RELEASE_TRAIN_LABEL;
     use cas_types::WorkTarget;
 
     fn git(repo: &Path, args: &[&str]) -> String {

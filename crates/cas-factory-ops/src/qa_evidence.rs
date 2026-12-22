@@ -25,8 +25,7 @@ pub mod journeys;
 #[path = "qa_deployed_origins.rs"]
 pub mod deployed_origins;
 
-mod citation;
-pub use citation::{BUNDLE_CITATION, cited_bundle_path, expand_home};
+pub use cas_repo_facts::citation::{BUNDLE_CITATION, cited_bundle_path, expand_home};
 
 mod visual_qa;
 pub use visual_qa::*;

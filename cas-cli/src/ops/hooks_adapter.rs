@@ -23,7 +23,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::gate_text;
 use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
 use crate::mcp::{daemon, socket};
 use crate::ui::factory::{
-    self,
     daemon::runtime::{delivery, queue_and_events, teams},
 };
 
@@ -219,12 +218,6 @@ impl HooksHost for Host {
         teams::reap_stranded_native_inbox_copies(session, own_inbox_names)
     }
 
-    fn session_delivery_mode(&self, session: &str) -> Option<cas_types::DeliveryMode> {
-        read_session_metadata(session)
-            .ok()
-            .map(|metadata| metadata.delivery_mode)
-    }
-
     #[cfg(feature = "mcp-proxy")]
     fn cli_caller(&self, root: Option<&Path>) -> ProxyCaller {
         cli::violet_hub::cli_caller(root)
@@ -255,7 +248,3 @@ impl HooksHost for Host {
     }
 }
 
-fn read_session_metadata(session: &str) -> anyhow::Result<factory::SessionMetadata> {
-    let data = std::fs::read_to_string(factory::metadata_path(session))?;
-    Ok(serde_json::from_str(&data)?)
-}

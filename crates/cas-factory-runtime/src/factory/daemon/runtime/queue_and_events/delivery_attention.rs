@@ -452,7 +452,7 @@ impl FactoryDaemon {
         let (launch_dir, launch_session) = (self.app.cas_dir().to_path_buf(), self.session_name.clone());
         self.relay_jobs.submit_verifier_launch_retry(&mut self.queue_jobs, move || {
             let _budget = cas_store::wait_budget::bound_waits_for(
-                mcp().verifier_factory_store_budget(),
+                cas_review_facts::verdict::VERIFIER_FACTORY_STORE_BUDGET,
             );
             if let Err(error) = mcp().record_ended_reviews(&launch_dir, &launch_session) {
                 tracing::warn!(%error, "ended reviews not recorded; the next sweep retries");

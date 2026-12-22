@@ -35,7 +35,7 @@ mod epic_selfclose;
 mod epic_spec_acceptance;
 mod release_parent;
 mod scoped_proof;
-use scoped_proof::{ScopedProofTargetCache, proof_target_matches_module, proof_target_segments, required_scoped_proof_targets, scoped_proof_base_matches, scoped_proof_note_covers, scoped_proof_note_head, scoped_proof_receipt_field, suggested_scoped_proof_command, uncovered_blast_radius_scope};
+use scoped_proof::{ScopedProofTargetCache, proof_target_matches_module, proof_target_segments, required_scoped_proof_targets, scoped_proof_base_matches, scoped_proof_note_covers, scoped_proof_note_head, suggested_scoped_proof_command, uncovered_blast_radius_scope};
 pub use scoped_proof::scoped_proof_note_base;
 #[cfg(test)]
 use scoped_proof::{canonical_scoped_proof_targets, legacy_required_scoped_proof_targets, parse_scoped_proof_target_args, proof_validation_targets, proof_validation_targets_within, resolve_scoped_proof_targets_without_cache, scoped_proof_command, scoped_proof_note_receipt, scoped_proof_test_inventory, scoped_proof_test_target};

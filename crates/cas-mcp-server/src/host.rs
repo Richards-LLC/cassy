@@ -19,12 +19,10 @@ use cas_types::{DeliveryMode, Scope, Task};
 
 use crate::error::MemError;
 use crate::fleet::OperationError;
-use crate::tools::core::task::lifecycle::close_ops::gate_preflight::ReturnedDeliveryHistory;
 #[cfg(unix)]
 use crate::tools::core::workflow::premerge_verification::LaunchError;
 use crate::tools::core::workflow::premerge_verification::DispatchTiming;
 use crate::tools::service::factory_remind::ReminderHooks;
-use crate::worktree::GitOperations;
 use crate::worktree::git::PorcelainEntry;
 
 /// A boxed future the host returns for asynchronous application work.
@@ -83,9 +81,6 @@ pub trait McpAppHost: Any + Send + Sync {
 
     /// Why an epic's branch is not ready to staff, if it is not.
     fn epic_branch_readiness(&self, root: &Path, epic: &Task) -> Option<String>;
-
-    /// Delivery tips a task returned before `tip`.
-    fn returned_delivery_tips(&self, git: &GitOperations, task: &Task, tip: &str) -> Vec<String>;
 
     /// The factory daemon's reminder filters and CI workflow resolution.
     fn reminder_hooks(&self) -> &'static ReminderHooks;
@@ -156,22 +151,6 @@ pub fn host() -> &'static dyn McpAppHost {
             "cas-mcp-server host not installed; call cas_mcp_server::host::install first \
              (a unit test that reaches it belongs in cas-cli/src/mcp_app_tests)"
         ),
-    }
-}
-
-/// The installed host's delivery history.
-pub(crate) struct HostHistory;
-
-impl ReturnedDeliveryHistory for HostHistory {
-    fn returned_delivery_tips(&self, git: &GitOperations, task: &Task, tip: &str) -> Vec<String> {
-        host().returned_delivery_tips(git, task, tip)
-    }
-}
-
-impl crate::CasCore {
-    /// The close checks a task must satisfy, with the application's history.
-    pub fn close_requirements(&self, task: &Task) -> String {
-        self.close_requirements_with_history(task, &HostHistory)
     }
 }
 

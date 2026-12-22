@@ -1,5 +1,5 @@
 //! Merge idle prompts require worker completion, settled CI and live target evidence.
-use super::{DirectorData, DirectorEvent, services};
+use super::{DirectorData, DirectorEvent};
 use crate::factory::director::{
     MergeAlertEvidence, MergeAlertFreshness, check_merge_alert_freshness,
 };
@@ -761,7 +761,7 @@ fn read_active(worker: &str, task_id: &str, data: &DirectorData, repo: &Path, kn
     // cas-16e1: a refusal can also rest on state the fingerprint does not
     // watch (assignee, task type), so "not-ready" settles only for the
     // ordinary slow-retry interval, like a failed CI read.
-    if services().pushed_delivery(repo, &task, &branch, &tip).is_err()
+    if cas_review_facts::pushed_delivery::pushed_delivery_tip(repo, &task, &branch, &tip).is_err()
         || !cas_landing::commit_identity::delivery_tip_belongs_to_task(repo, &task, &branch, &tip)
     {
         *observed_ci = "not-ready";

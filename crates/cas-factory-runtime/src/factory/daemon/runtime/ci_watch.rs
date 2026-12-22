@@ -3,7 +3,6 @@
 //! Active reminders and queued PRs use the fast cadence. Branch failure
 //! monitoring continues independently after those subscriptions end.
 
-use crate::factory::daemon::mcp_hooks::mcp;
 use crate::gh_budget::{ci_cache_key, ci_host};
 use crate::factory_ci_retry::DeliveryRun;
 use std::collections::{BTreeMap, BTreeSet};
@@ -324,7 +323,7 @@ fn completed_selection(
             .into_iter()
             .filter(|check| suite_of(check).is_some_and(|suite| suites.contains(&suite)))
             .collect();
-        if mcp().check_runs_still_running(&ours) {
+        if cas_review_facts::check_runs::check_runs_still_running(&ours) {
             return Ok(None);
         }
         // Check runs gate readiness only. The workflow conclusion is GitHub's.
@@ -917,7 +916,7 @@ impl GhCiTransport {
                         && check.get("conclusion").is_some_and(serde_json::Value::is_null),
                     None => false,
                 }
-            }) && mcp().check_runs_still_running(checks)
+            }) && cas_review_facts::check_runs::check_runs_still_running(checks)
         });
     }
 
@@ -1452,7 +1451,7 @@ pub fn read_github(
                         && current.deliverables.parked_branch == task.deliverables.parked_branch
                         && current.deliverables.factory_branch_anchor == task.deliverables.factory_branch_anchor)
                 {
-                    mcp().record_failing_tests(cas_dir, &task.id, &names);
+                    cas_review_facts::failing_tests::record_failing_tests(cas_dir, &task.id, &names);
                 }
             },
             Err(error) => tracing::debug!(run = failure.run_id, %error, "lane class-audit evidence unavailable"),
@@ -1483,7 +1482,7 @@ pub fn read_github(
         .map(|mut ejection| {
             let job = lookups.failing_job(&transport, ejection.failed_run_id);
             // cas-bc25: keep the failing tests as data, so the repair verdict must name their class.
-            mcp().record_failing_tests(
+            cas_review_facts::failing_tests::record_failing_tests(
                 cas_dir, &ejection.task_id, &lookups.failing_test_names(ejection.failed_run_id));
             let group_mate = lookups.ahead_may_be_cause(&transport, ejection.failed_run_id, ejection.ahead);
             ejection.infra_cause = lookups.infra_cause(&transport, &ejection);

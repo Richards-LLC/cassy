@@ -399,7 +399,7 @@ pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
 #[cfg(unix)]
 pub use automatic::{LaunchError, Retry, retry_for_code};
-pub use cas_review_facts::verdict::{VERIFIER_FACTORY_STORE_BUDGET, direct_verdict, required_verification_type, waiting_on_exhausted_accounts};
+pub use cas_review_facts::verdict::direct_verdict;
 pub mod review_scope;
 mod test_receipts;
 pub(crate) use test_receipts::lane_command;

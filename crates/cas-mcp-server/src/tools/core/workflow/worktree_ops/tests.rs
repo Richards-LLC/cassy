@@ -1226,7 +1226,7 @@ fn cas_5132_cancelled_runs_are_superseded_and_classifier_only_is_pending() {
     assert!(matches!(state(&format!("{success},{failure},{queued}")), BranchCiState::Red { .. }));
     assert!(matches!(state(queued), BranchCiState::Pending { .. }));
     let runs: Vec<serde_json::Value> = serde_json::from_str(&format!("[{success},{queued}]")).unwrap();
-    assert!(!super::check_runs_still_running(&runs));
+    assert!(!cas_review_facts::check_runs::check_runs_still_running(&runs));
     assert!(matches!(state(classifier), BranchCiState::Pending { .. }));
     assert!(matches!(
         require_code_validation(state(classifier)),

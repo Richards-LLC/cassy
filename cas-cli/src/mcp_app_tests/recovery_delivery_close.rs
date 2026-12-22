@@ -127,7 +127,7 @@ esac
         serde_json::json!(["ui::list::sorts", "ui::list::filters"]));
     // The merge-queue producer uses this same sink. Its distinct name and a
     // repeated lane name must survive another lane poll without duplicates.
-    crate::mcp::tools::core::task::repair_class::record_failing_tests(&root, TASK,
+    cas_review_facts::failing_tests::record_failing_tests(&root, TASK,
         &["ui::grid::renders".into(), "ui::list::sorts".into()]);
     let expected = serde_json::json!(["ui::list::sorts", "ui::list::filters", "ui::grid::renders"]);
     assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap()["failing_tests"], expected);
@@ -210,7 +210,7 @@ esac
     // producer names when more than twenty distinct failures are reported.
     let mut overflow = vec!["ui::list::sorts".to_string()];
     overflow.extend((0..21).map(|index| format!("ui::grid::case_{index}")));
-    crate::mcp::tools::core::task::repair_class::record_failing_tests(&root, TASK, &overflow);
+    cas_review_facts::failing_tests::record_failing_tests(&root, TASK, &overflow);
     let mut expected = vec!["ui::list::sorts".to_string(), "ui::list::filters".into(), "ui::grid::renders".into()];
     expected.extend((0..17).map(|index| format!("ui::grid::case_{index}")));
     assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap()["failing_tests"], serde_json::json!(expected));

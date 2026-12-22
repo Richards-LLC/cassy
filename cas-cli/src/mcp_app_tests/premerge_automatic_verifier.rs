@@ -14,9 +14,9 @@ use crate::mcp::tools::core::workflow::premerge_verification::automatic::{
 };
 use crate::mcp::tools::core::workflow::premerge_verification::{
     candidate_for_dispatch, context_digest, factory_launch, git, queued_dispatch,
-    waiting_on_exhausted_accounts,
 };
 use crate::test_env_guard::TestEnvGuard;
+use cas_review_facts::verdict::waiting_on_exhausted_accounts;
 
 fn run(repo: &Path, args: &[&str]) -> String {
     git(repo, &["-c", "user.name=t", "-c", "user.email=t@example.invalid"].iter().chain(args).copied().collect::<Vec<_>>()).unwrap()

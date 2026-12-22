@@ -3,7 +3,6 @@
 //! converts its own records to them where it installs the host.
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use cas_mux::SupervisorCli;
 use cas_observe::harness_observation::HarnessObservations;
@@ -13,10 +12,9 @@ use cas_store::{
     TaskStore,
 };
 use cas_types::{
-    Agent, Task, TaskType, Verification, VerificationDispatch, VerificationType,
+    Agent, Task,
 };
 use chrono::{DateTime, Utc};
-use serde_json::Value;
 
 pub(super) use crate::factory::director::Liveness;
 
@@ -57,7 +55,6 @@ pub struct WorkerDeathCoalesceReport {
 pub trait DaemonMcpHooks: Send + Sync {
     fn expired_dispatch_escalation_window_hours(&self) -> i64;
     fn lifecycle_source_prefix(&self) -> &'static str;
-    fn verifier_factory_store_budget(&self) -> Duration;
     fn spawn_boot_verification_window_secs(&self) -> i64;
     fn worker_death_coalesce_scan_limit(&self) -> usize;
 
@@ -75,8 +72,6 @@ pub trait DaemonMcpHooks: Send + Sync {
 
     fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String>;
     fn reason_is_operator_owned(&self, reason: &str) -> bool;
-
-    fn required_verification_type(&self, task_type: TaskType) -> VerificationType;
 
     fn drain_lifecycle_outbox_with_agents(
         &self,
@@ -107,8 +102,6 @@ pub trait DaemonMcpHooks: Send + Sync {
 
     fn note_notification_ids(&self, notes: &str) -> Vec<i64>;
 
-    fn record_failing_tests(&self, root: &Path, task_id: &str, tests: &[String]);
-
     fn repair_parked_delivery(
         &self,
         root: &Path,
@@ -116,11 +109,7 @@ pub trait DaemonMcpHooks: Send + Sync {
         actor: &str,
         reason: &str,
     ) -> Result<(RequestChangesOutcome, String), rmcp::ErrorData>;
-    fn settle_repeated_rejections(&self, root: &Path, now: DateTime<Utc>) -> anyhow::Result<()>;
 
-    fn check_runs_still_running(&self, runs: &[Value]) -> bool;
-
-    fn direct_verdict(&self, dispatch: &VerificationDispatch) -> String;
     fn launch_factory_verifier(
         &self,
         root: &Path,
@@ -132,7 +121,6 @@ pub trait DaemonMcpHooks: Send + Sync {
         root: &Path,
         session: &str,
     ) -> Result<Vec<std::thread::JoinHandle<()>>, String>;
-    fn waiting_on_exhausted_accounts(&self, verification: &Verification) -> bool;
 
     fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;
     fn first_message_provenance(&self, row: &QueuedPrompt) -> String;

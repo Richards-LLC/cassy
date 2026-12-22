@@ -24,11 +24,14 @@ pub trait WorkflowContext {
     fn start_queued<'a>(&'a self, id: &'a str, principal: QueueStartPrincipal<'a>) -> QueuedStart<'a>;
 }
 
+fn lease_claim_error(cause: cas_store::StoreError) -> McpError {
+    cas_landing::repeat_review_refusal::lease_claim_error(cause, |e| McpError::invalid_params(e.to_string(), None))
+}
+
 pub trait QueueHooks {
     /// The application's workflow context for `root`, with no caller bound.
     fn queue_context(&self, root: &Path) -> Box<dyn WorkflowContext>;
     fn supervisor_id(&self, agents: &dyn cas_store::AgentStore, session: &str) -> Option<String>;
-    fn lease_claim_error(&self, cause: cas_store::StoreError) -> McpError;
 }
 
 pub fn conversation_generation(worker: &Agent) -> String {
@@ -645,7 +648,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         };
         let artifact_id = selected.as_deref()
             .map(|id| agents.preview_task_claim(id, &worker.id))
-            .transpose().map_err(|cause| Application.lease_claim_error(cause))?.flatten();
+            .transpose().map_err(lease_claim_error)?.flatten();
         if retrying {
             persist_start_review(&queues, &worker, &mut queue, artifact_id.as_deref())?;
         } else {
@@ -735,7 +738,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                     i64::from(self.0.config().lease().default_duration_mins) * 60,
                     Some("Queued task start reservation"),
                 )
-                .map_err(|cause| Application.lease_claim_error(cause))?
+                .map_err(lease_claim_error)?
             {
                 cas_types::ClaimResult::Success(lease) => reserved_epoch = Some(lease.epoch),
                 cas_types::ClaimResult::AlreadyClaimed { held_by, .. } if held_by == worker.id => {}

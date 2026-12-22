@@ -19,9 +19,9 @@ use crate::mcp::tools::core::workflow::premerge_verification::{
     inherited_supervisor_call_for_candidate, notify_if_retired, original_candidate_for_dispatch,
     premerge_verification_refusal, premerge_verification_refusal as fail, queued_merge_marker,
     record_queued_merge, refresh_review_target, review_scope, review_target,
-    waiting_on_exhausted_accounts,
 };
 use crate::test_env_guard::TestEnvGuard;
+use cas_review_facts::verdict::waiting_on_exhausted_accounts;
 
 fn inheritance_candidate(task_id: &str, source: &str, target: &str) -> Candidate {
     let repository = PathBuf::from("/repo");
@@ -349,7 +349,7 @@ async fn replay_premerge_rejection(transactional: bool) {
         // A ruling the reviewer already had does not amend anything afterwards.
         if name == "documentation" { decide("AC3 reads by its outcome").await.unwrap(); }
         if name == "failing_tests" {
-            crate::mcp::tools::core::task::repair_class::record_failing_tests(&root, &task.id, &["ui::list::sorts".into()]);
+            cas_review_facts::failing_tests::record_failing_tests(&root, &task.id, &["ui::list::sorts".into()]);
         }
         let candidate = core.build_verification_candidate_sync(&task, repo, "factory/w", "main",
             context_digest(&root, &task).unwrap(), None).unwrap();

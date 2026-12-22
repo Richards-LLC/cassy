@@ -165,7 +165,6 @@ pub trait HooksHost: Any + Send + Sync {
     fn claude_config_dir_from(&self, home: &Path, env_config_dir: Option<&str>) -> PathBuf;
     fn reap_stranded_native_inbox_copies(&self, session: &str, own_inbox_names: &[String])
     -> usize;
-    fn session_delivery_mode(&self, session: &str) -> Option<cas_types::DeliveryMode>;
 
     #[cfg(feature = "mcp-proxy")]
     fn cli_caller(&self, root: Option<&Path>) -> ProxyCaller;

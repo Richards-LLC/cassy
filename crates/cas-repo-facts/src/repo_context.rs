@@ -1162,7 +1162,7 @@ exec "$CAS_TEST_REAL_GIT" "$@"
                 Command::new(std::env::current_exe().unwrap())
                     .args([
                         "--exact",
-                        "tools::core::task::repo_context::tests::unreachable_known_roots_are_bounded_and_negatively_cached",
+                        "repo_context::tests::unreachable_known_roots_are_bounded_and_negatively_cached",
                         "--nocapture",
                     ])
                     .env(CHILD_ROOT, fixtures.path())
@@ -1182,7 +1182,10 @@ exec "$CAS_TEST_REAL_GIT" "$@"
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             );
-            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            assert!(
+                fixtures.path().join("blocked-probes").exists(),
+                "{mode}: the child test did not run"
+            );
         }
     }
 

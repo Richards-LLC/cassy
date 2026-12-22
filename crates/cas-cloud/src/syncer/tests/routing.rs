@@ -597,3 +597,45 @@ async fn personal_only_kinds_name_the_row_that_was_not_saved() {
     let event = result.errors.iter().find(|line| line.contains("90210")).unwrap();
     assert!(event.contains("second time") && event.contains("local edits"), "{event}");
 }
+
+/// cas-0b93: a pull that was already running saved its position after `--full`
+/// or purge had cleared it, so the full pull asked only for newer rows.
+#[tokio::test]
+async fn a_running_pull_does_not_restore_a_cleared_position() {
+    type Clear = fn(&SyncQueue, &str);
+    let full: Clear = |queue, key| queue.delete_metadata(key).unwrap();
+    // The call purge makes for every team scope.
+    let purge: Clear = |queue, _| {
+        assert_eq!(queue.delete_metadata_with_prefix("last_team_pull_at_").unwrap(), 1);
+    };
+    for (case, team, knowledge, clear) in [
+        ("personal --full", false, false, full),
+        ("team --full", true, false, full),
+        ("team purge", true, false, purge),
+        ("knowledge --full", false, true, full),
+    ] {
+        let rig = PullRig::new(team, &()).await;
+        let key = if knowledge { "last_knowledge_pull_at".into() } else { rig.position_key() };
+        let pages = cas_store::SqliteKnowledgeStore::open(&rig.root).unwrap();
+        let pull = || {
+            if knowledge {
+                assert!(rig.syncer.pull_knowledge_pages(&pages).unwrap().errors.is_empty(), "{case}");
+            } else {
+                assert!(rig.pull().errors.is_empty(), "{case}");
+            }
+        };
+        rig.queue.set_metadata(&key, "2026-12-01T00:00:00Z").unwrap();
+        rig.answer([serde_json::json!({"pulled_at": PULLED_AT})]);
+        let (queue, cleared) = (Arc::clone(&rig.queue), key.clone());
+        *rig.during_pull.lock().unwrap() = Some(Box::new(move || clear(&queue, &cleared)));
+        pull();
+        assert_eq!(rig.queue.get_metadata(&key).unwrap(), None, "{case}");
+        pull();
+        let sent = rig.pull_queries().await;
+        assert_eq!(
+            sent.iter().map(|query| query.contains("since=")).collect::<Vec<_>>(),
+            [true, false],
+            "{case}: {sent:?}"
+        );
+    }
+}

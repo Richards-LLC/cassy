@@ -615,8 +615,8 @@ impl CloudSyncer {
         self.refresh_project_alias_record();
 
         // Get last pull timestamp
-        let mut since = self.queue.get_metadata("last_pull_at")?;
-        let had_prior_watermark = since.is_some();
+        let started_from = self.queue.get_metadata("last_pull_at")?;
+        let mut since = started_from.clone();
         if self.queue.revision_conflicts(EntityType::Task, None, &self.personal_push_project_id()?, self.config.max_retries)?
             .iter().any(|(_, replay)| *replay)
         {
@@ -1121,12 +1121,13 @@ impl CloudSyncer {
         // fetched and rejected forever. Foreign/malformed rows never reach
         // `conflicts_resolved`, so the GH #192 empty/wrong-bucket safeguard
         // remains intact.
-        if (had_prior_watermark
+        if (started_from.is_some()
             || result.total_pulled() > 0
             || result.conflicts_resolved > 0
             || result.healed_task_dependencies_to_cloud > 0)
             && let Some(pulled_at) = body.pulled_at
-            && let Err(error) = self.queue.set_metadata("last_pull_at", &pulled_at)
+            && let Err(error) =
+                self.queue.save_pull_position("last_pull_at", started_from.as_deref(), &pulled_at)
         {
             result.errors.push(format!(
                 "Could not save the pull position: {error}. The next pull asks for these rows \
@@ -1745,7 +1746,8 @@ impl CloudSyncer {
         // leaked across projects, causing the second project to skip its
         // historical backfill.
         let since_key = team_pull_watermark_key(team_id, project_id);
-        let mut since = self.queue.get_metadata(&since_key)?;
+        let started_from = self.queue.get_metadata(&since_key)?;
+        let mut since = started_from.clone();
         if self.queue.revision_conflicts(EntityType::Task, Some(team_id), project_id, self.config.max_retries)?
             .iter().any(|(_, replay)| *replay)
         {
@@ -2086,7 +2088,7 @@ impl CloudSyncer {
         // Best-effort: a delete failure here cannot regress the pull
         // result, so we swallow the error.
         if let Some(pulled_at) = body.pulled_at {
-            match self.queue.set_metadata(&since_key, &pulled_at) {
+            match self.queue.save_pull_position(&since_key, started_from.as_deref(), &pulled_at) {
                 Ok(()) => {
                     if reconsider {
                         let _ = self.queue.set_metadata(&reconsidered_key, "1");

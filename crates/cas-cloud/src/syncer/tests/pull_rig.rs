@@ -16,6 +16,8 @@ pub struct PullRig {
     pub tasks: Arc<dyn TaskStore>,
     pub bodies: Arc<std::sync::Mutex<std::collections::VecDeque<serde_json::Value>>>,
     pub team: bool,
+    /// Runs once, while Cloud is answering the next pull.
+    pub during_pull: Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>,
 }
 
 impl PullRig {
@@ -33,11 +35,16 @@ impl PullRig {
         let bodies: Arc<std::sync::Mutex<std::collections::VecDeque<serde_json::Value>>> =
             Arc::default();
         let answers = Arc::clone(&bodies);
+        let during_pull: Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>> = Arc::default();
+        let during = Arc::clone(&during_pull);
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(move |request: &wiremock::Request| {
                 if !request.url.path().ends_with("/sync/pull") {
                     return ResponseTemplate::new(404);
+                }
+                if let Some(step) = during.lock().unwrap().take() {
+                    step();
                 }
                 let mut answers = answers.lock().unwrap();
                 let body = if answers.len() > 1 {
@@ -77,6 +84,7 @@ impl PullRig {
             tasks,
             bodies,
             team,
+            during_pull,
         }
     }
 
@@ -102,6 +110,16 @@ impl PullRig {
 
     pub fn position(&self) -> Option<String> {
         self.queue.get_metadata(&self.position_key()).unwrap()
+    }
+
+    /// The query strings of the pulls sent so far.
+    pub async fn pull_queries(&self) -> Vec<String> {
+        let requests = self._server.received_requests().await.unwrap();
+        requests
+            .iter()
+            .filter(|request| request.url.path().ends_with("/sync/pull"))
+            .map(|request| request.url.query().unwrap_or_default().to_owned())
+            .collect()
     }
 
     pub fn sql(&self, sql: &str) {

@@ -457,7 +457,8 @@ impl CloudSyncer {
             .ok_or_else(|| CasError::Other("Not logged in".to_string()))?;
 
         let mut params = vec![format!("types={KNOWLEDGE_ENTITY}")];
-        if let Some(since) = self.queue().get_metadata(LAST_PULL_KEY)? {
+        let started_from = self.queue().get_metadata(LAST_PULL_KEY)?;
+        if let Some(since) = &started_from {
             params.push(format!("since={since}"));
         }
         // Send the active team so the server can narrow to it. Without this a
@@ -613,7 +614,7 @@ impl CloudSyncer {
         // sends no `pulled_at` the mark is left alone, so the next pull
         // re-requests the same window rather than skipping it.
         if let Some(pulled_at) = body.get("pulled_at").and_then(|v| v.as_str()) {
-            let _ = self.queue().set_metadata(LAST_PULL_KEY, pulled_at);
+            let _ = self.queue().save_pull_position(LAST_PULL_KEY, started_from.as_deref(), pulled_at);
         }
 
         report.starvation_warning = self.check_pull_starvation(envelope_was_empty, &project_id);

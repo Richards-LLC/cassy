@@ -1008,12 +1008,12 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
 
         let prompts = prompts.lock().unwrap();
         assert_eq!(prompts.len(), rounds, "{id}");
-        let shared = if id == "cas-416f-codex-full" {
-            include_str!("../../../crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/full_prompt/task-verifier.body.md")
+        let (text, shared) = if id == "cas-416f-codex-full" {
+            (crate::builtins::ReviewerText::FullVerifier, include_str!("../../../crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/full_prompt/task-verifier.body.md"))
         } else {
-            include_str!("../builtins/agents/task-verifier.body.md")
+            (crate::builtins::ReviewerText::CriteriaVerifier, include_str!("../builtins/agents/task-verifier.body.md"))
         };
-        let own = if codex { crate::builtins::codex_reviewer_text(shared) } else { shared.to_owned() };
+        let own = if codex { crate::builtins::codex_reviewer_text(text, shared).unwrap() } else { shared.to_owned() };
         assert_ne!(own == shared, codex, "{id}: only Codex has its own wording");
         assert!(prompts[0].starts_with(&own), "{id}");
         let inputs = prompts[0].lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())

@@ -224,7 +224,13 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
          FRAME_REVIEW)
     };
     let (verifier, gate, coverage) = if codex {
-        (crate::builtins::codex_reviewer_text(verifier), crate::builtins::codex_reviewer_text(gate), "")
+        use crate::builtins::{ReviewerText, codex_reviewer_text};
+        let (verifier_text, gate_text) = if criteria_only {
+            (ReviewerText::CriteriaVerifier, ReviewerText::CriteriaEvidenceGate)
+        } else {
+            (ReviewerText::FullVerifier, ReviewerText::FullEvidenceGate)
+        };
+        (codex_reviewer_text(verifier_text, verifier)?, codex_reviewer_text(gate_text, gate)?, "")
     } else {
         (verifier.to_owned(), gate.to_owned(), ", coverage (JSON-encoded object giving each review_areas name clean or findings)")
     };

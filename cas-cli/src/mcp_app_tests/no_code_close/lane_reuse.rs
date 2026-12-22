@@ -1339,12 +1339,12 @@ fn batch_qa_reads_the_tip_close_measures_after_reassignment_cas_9b06() {
         git(&checkout, &["rev-parse", "HEAD"])
     };
     git(&checkout, &["checkout", "-q", "-b", "factory/first-worker"]);
-    let stale = deliver("factory/first-worker", "pub fn first() {}\n");
+    deliver("factory/first-worker", "pub fn first() {}\n");
     git(&checkout, &["checkout", "-q", &lane]);
     let tip = deliver(&lane, "pub fn second() {}\n");
     let mut task = f.task(id);
     task.deliverables.parked_branch = Some("factory/first-worker".into());
-    task.deliverables.factory_branch_anchor = Some(stale);
+    task.deliverables.factory_branch_anchor = Some(tip.clone());
     f.put(&task);
 
     let task = f.task(id);

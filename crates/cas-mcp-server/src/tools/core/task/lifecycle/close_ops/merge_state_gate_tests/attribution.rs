@@ -1434,6 +1434,7 @@ fn an_indentation_change_is_not_the_parked_patch_cas_9b06() {
     git(p, &["reset", "-q", "--hard", "HEAD~1"]);
     let reindented = commit("if ready:\n    run()\nstop()\n");
     let task = worker_task("worker");
+    use crate::tools::core::task::lifecycle::close_ops::pushed_receipt::task_tip_has_non_empty_attributed_diff;
     assert!(task_tip_has_non_empty_attributed_diff(p, &task, &rebased, Some(&parked)));
     assert!(!task_tip_has_non_empty_attributed_diff(p, &task, &reindented, Some(&parked)));
 }

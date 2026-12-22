@@ -23,6 +23,11 @@ fn last_recorded_close_blocker(cas_root: &std::path::Path, task_id: &str) -> Opt
     None
 }
 
+/// A parked branch name alone is a deleted lane: it retains no code to retire.
+fn retains_delivery_to_retire(task: &cas_types::Task) -> bool {
+    cas_types::TaskDeliverables { parked_branch: None, ..task.deliverables.clone() }.has_recorded_delivery()
+}
+
 impl CasCore {
     pub(super) fn correct_update_proof_scope(
         &self,
@@ -43,7 +48,7 @@ impl CasCore {
             && task.execution_note.as_deref() == Some("no-code")
             && task.deliverables.work_target.is_none()
             && task.deliverables.work_target_cleared
-            && task.deliverables.has_recorded_delivery();
+            && retains_delivery_to_retire(&task);
         let original_updated_at = task.updated_at;
         let reason = proof_scope_fix_reason.map(str::trim).unwrap_or_default();
         if reason.is_empty() {
@@ -335,7 +340,7 @@ impl CasCore {
         // A missing lane with no recorded delivery needs only the target
         // clear; it has no source boundary to resolve or retire.
         let artifact_scope_audit = if target_repo.is_some_and(|repo| repo.trim().is_empty())
-            && task.deliverables.has_recorded_delivery()
+            && retains_delivery_to_retire(&task)
         {
             let context = task.deliverables.work_target.as_ref()
                 .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| &start.work_target))

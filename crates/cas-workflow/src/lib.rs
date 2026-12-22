@@ -86,6 +86,7 @@ pub mod qa_walk_progress;
 pub mod quality_ledger;
 pub mod rapid_response;
 pub mod release_reconcile;
+pub mod start_advice;
 pub mod state_snapshot;
 pub mod supervisor_auto_clear;
 pub mod supervisor_continuity;

@@ -495,7 +495,28 @@ pub mod worker_attention_tests {
         set_project_cap(1);
         assert_eq!(relay(), WorkerAttentionRelayOutcome::NotApplicable);
         set_project_cap(2);
+        crate::store::open_task_store_local(&cas_dir).unwrap()
+            .add(&cas_types::Task::new("cas-ready".into(), "Ready work".into())).unwrap();
         assert!(matches!(relay(), WorkerAttentionRelayOutcome::Persisted { .. }));
+        // cas-244b8b12: the wake names what can start. On 2026-12-22 it named
+        // a focused epic whose children were all finished, three times, while
+        // ready work waited; it now names that work instead.
+        let finished_focus = crate::factory::director::DirectorEvent::SupervisorStalled {
+            next_step: crate::factory::director::SupervisorActionableState::AssembleGatePipeline { epic_id: "cas-done".into() },
+            occurrence: (chrono::Utc::now() + chrono::Duration::seconds(1)).to_rfc3339(),
+            actionable_idle_secs: 600,
+            operator_page_episode: None,
+        };
+        assert!(matches!(
+            enqueue_worker_attention_relay_for_episode(&cas_dir, &finished_focus, Some(chrono::Utc::now())),
+            WorkerAttentionRelayOutcome::Persisted { .. }
+        ));
+        let wakes = crate::store::open_prompt_queue_store(&cas_dir).unwrap().peek_all(10).unwrap();
+        assert_eq!(wakes.len(), 2);
+        for wake in &wakes {
+            assert!(wake.prompt.contains("Can start now, side by side: cas-ready (files unknown)."), "{}", wake.prompt);
+            assert!(!wake.prompt.contains("cas-done"), "{}", wake.prompt);
+        }
 
         // cas-979c: the store-worker relay is the last place a wake can drop.
         // A dropped one raises the flag the loop drains to release the key the

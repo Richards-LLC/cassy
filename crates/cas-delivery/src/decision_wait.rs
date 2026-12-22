@@ -13,16 +13,9 @@ use std::path::Path;
 use cas_factory::DirectorData;
 use cas_types::{Task, TaskStatus, TaskType};
 
-use crate::account_registry::RootAccountHost;
-
 /// `container` is the task's parent epic, when it has one. The crown holder's
-/// idle-peer notice shares this test (cas-2f10).
-pub fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
-    RootAccountHost.notes_await_decision(&task.notes)
-        || container.is_some_and(|epic| {
-            epic.status == TaskStatus::Blocked || epic.labels.iter().any(|label| label == "backlog")
-        })
-}
+/// idle-peer notice (cas-2f10) and the start advice share this test.
+pub use cas_workflow::start_advice::awaits_decision;
 
 /// Add the ready tasks that await a decision to `data.start_gated_task_ids`.
 pub fn gate_awaiting_decision(cas_root: &Path, data: &mut DirectorData) {

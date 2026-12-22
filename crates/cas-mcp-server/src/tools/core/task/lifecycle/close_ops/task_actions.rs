@@ -754,6 +754,9 @@ impl CasCore {
                 ).map_err(|error| super::super::super::repeat_review::transition_error(&self.cas_root, &task.id, error))
             },
         )?;
+        if let Err(error) = super::super::super::repeat_review::record_return(&self.cas_root, &task, &supervisor_id, req.reason.trim()) {
+            tracing::warn!(task_id = %task.id, %error, "returned delivery not counted as a rejection");
+        }
         let sync = crate::store::publish_direct_task_write(&self.cas_root, &task.id)
             .err()
             .map(|error| format!(" Cloud sync of this verdict failed ({error}); peer machines will not see it until the task's next write."))

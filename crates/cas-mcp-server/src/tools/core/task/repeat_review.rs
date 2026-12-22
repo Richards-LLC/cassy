@@ -190,6 +190,29 @@ fn latest_repeated_rejection(root: &Path, task_id: &str) -> anyhow::Result<Optio
     Ok(SqliteVerificationStore::open(root)?.latest_repeated_rejection(task_id)?)
 }
 
+/// Whether an earlier round than `dispatch` already rejected this task: a
+/// recorded verdict, or a delivery the supervisor returned without one.
+pub(crate) fn rejected_before(root: &Path, task_id: &str, dispatch: &str) -> anyhow::Result<bool> {
+    Ok(SqliteVerificationStore::open(root)?.get_for_task(task_id)?.iter()
+        .any(|verdict| verdict.is_rejected() && verdict.dispatch_id.as_deref() != Some(dispatch))
+        || !supervisor_returns(root, task_id)?.is_empty())
+}
+
+/// Record a supervisor's own `request_changes`. Outside reviews reject this way
+/// without a verdict, and cas-4b3a2 took seven that nothing counted.
+pub(crate) fn record_return(root: &Path, task: &cas_types::Task, supervisor_id: &str, reason: &str) -> anyhow::Result<()> {
+    crate::store::open_event_store(root)?.record(&Event::new(
+        EventType::TaskNoteAdded, EventEntityType::Task, &task.id, format!("Delivery returned by the supervisor: {}", task.id),
+    ).with_session(supervisor_id).with_metadata(serde_json::json!({
+        "supervisor_return":{"reason":reason, "head":task.deliverables.factory_branch_anchor}})))?;
+    Ok(())
+}
+
+pub(crate) fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, serde_json::Value)>> {
+    Ok(task_events(root, task_id)?.into_iter()
+        .filter_map(|event| Some((event.created_at, event.metadata?.get("supervisor_return")?.clone()))).collect())
+}
+
 // gate[G-172 repair]: Advisory whole-flow review after repeated verifier rejections
 fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Option<u64>) -> McpError {
     let count = count.map_or_else(|| "at least 2".into(), |count| count.to_string());

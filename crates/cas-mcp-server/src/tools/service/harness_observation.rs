@@ -35,69 +35,10 @@
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::io::BufRead;
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactObservation {
-    pub at: DateTime<Utc>,
-    pub evidence: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HarnessObservations {
-    pub wake: Option<ArtifactObservation>,
-    pub reaction: Option<ArtifactObservation>,
-    pub completion: Option<ArtifactObservation>,
-}
-
-/// Observe the first concrete wake/reaction records at or after delivery.
-pub fn observations_after_delivery(
-    artifact_path: &Path,
-    cli: cas_mux::SupervisorCli,
-    delivered_at: DateTime<Utc>,
-    prompt: &str,
-) -> HarnessObservations {
-    match cli {
-        cas_mux::SupervisorCli::Claude => {
-            scan_claude_message(artifact_path, delivered_at, prompt, None)
-        }
-        cas_mux::SupervisorCli::Codex => {
-            scan_codex_message(artifact_path, delivered_at, prompt, None)
-        }
-        cas_mux::SupervisorCli::Grok => scan_grok_completion(artifact_path, delivered_at),
-        // OpenCode has no artifact transcript. Its mapped session observation
-        // is resolved by factory_ops/message.rs with the CAS projection.
-        cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
-        // agy steps carry no message correlation (cas-ef31 owns delivery), so
-        // a per-message observation stays unknown rather than implying a turn.
-        cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
-    }
-}
-
-/// Correlate a concrete queued message, including the daemon's provenance
-/// frame, with its recipient's transcript. Both the id and the complete body
-/// must match; a pointer, quoted fragment or same-body sibling is insufficient.
-/// Unsupported wire shapes remain unknown rather than implying consumption.
-pub fn observations_for_queued_message(
-    artifact_path: &Path,
-    cli: cas_mux::SupervisorCli,
-    created_at: DateTime<Utc>,
-    notification_id: i64,
-    prompt: &str,
-) -> HarnessObservations {
-    match cli {
-        cas_mux::SupervisorCli::Claude => {
-            scan_claude_message(artifact_path, created_at, prompt, Some(notification_id))
-        }
-        cas_mux::SupervisorCli::Codex => {
-            scan_codex_message(artifact_path, created_at, prompt, Some(notification_id))
-        }
-        _ => HarnessObservations::default(),
-    }
-}
+pub use crate::tools::service::observe::harness_observation::*;
 
 /// Observe the latest concrete turn records for `worker_status`.
 pub fn latest_turn_observations(
@@ -113,22 +54,6 @@ pub fn latest_turn_observations(
         cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
         cas_mux::SupervisorCli::Agy => scan_agy_turns(artifact_path),
     }
-}
-
-/// Whether a Claude transcript's bounded tail holds a turn record written at or
-/// after `since`: a turn start, assistant output or a turn end. A first turn
-/// that is still running has no end, and a long one (large attachments and
-/// request shapes) pushes its turn-start record out of the tail window, so
-/// `latest_turn_observations` loses the wake and with it the reaction.
-/// Assistant output from this launch proves its first prompt ran (GH #2338).
-pub fn claude_turn_activity_since(artifact_path: &Path, since: DateTime<Utc>) -> bool {
-    let mut seen = false;
-    super::worker_liveness::tail_records(artifact_path, |value| {
-        seen = seen
-            || json_timestamp(value).is_some_and(|at| at >= since)
-                && (claude_user_text(value).is_some() || claude_is_assistant(value) || claude_is_turn_end(value));
-    });
-    seen
 }
 
 /// Return whether the harness recorded a turn completion after `after`.
@@ -159,69 +84,6 @@ pub fn turn_completion_after(
         .completion
         .filter(|completion| completion.at > after)
         .map(|completion| completion.at)
-}
-
-fn scan_claude_message(
-    path: &Path,
-    delivered_at: DateTime<Utc>,
-    prompt: &str,
-    notification_id: Option<i64>,
-) -> HarnessObservations {
-    if prompt.is_empty() {
-        return HarnessObservations::default();
-    }
-
-    let mut matched_wake = None;
-    let mut observations = HarnessObservations::default();
-    for_each_jsonl(path, |value| {
-        let Some(at) = json_timestamp(value) else {
-            return;
-        };
-        if at < delivered_at {
-            return;
-        }
-
-        if matched_wake.is_none()
-            && claude_user_text(value)
-                .is_some_and(|text| text_matches_queued_prompt(text, prompt, notification_id))
-        {
-            matched_wake = Some(at);
-            observations.wake = Some(ArtifactObservation {
-                at,
-                evidence: format!(
-                    "Claude transcript {} contains a top-level textual user record matching the queued prompt",
-                    path.display()
-                ),
-            });
-            return;
-        }
-
-        let Some(wake_at) = matched_wake else {
-            return;
-        };
-        if at < wake_at {
-            return;
-        }
-        if observations.reaction.is_none() && claude_is_assistant(value) {
-            observations.reaction = Some(ArtifactObservation {
-                at,
-                evidence: format!(
-                    "Claude transcript {} contains an assistant record after the matched queued prompt",
-                    path.display()
-                ),
-            });
-        }
-        if observations.completion.is_none() && claude_is_turn_end(value) {
-            observations.completion = Some(ArtifactObservation {
-                at,
-                evidence: format!(
-                    "Claude transcript {} contains an end_turn/turn_duration record after the matched queued prompt",
-                    path.display()
-                ),
-            });
-        }
-    });
-    observations
 }
 
 fn scan_claude_turns(
@@ -284,75 +146,6 @@ fn scan_claude_turns(
     discard_reaction_before_wake(&mut observations);
     discard_completion_before_wake(&mut observations);
     observations
-}
-
-fn scan_codex_message(
-    path: &Path,
-    delivered_at: DateTime<Utc>,
-    prompt: &str,
-    notification_id: Option<i64>,
-) -> HarnessObservations {
-    if prompt.is_empty() {
-        return HarnessObservations::default();
-    }
-
-    let mut starts = HashMap::<String, DateTime<Utc>>::new();
-    let mut matched_inputs = Vec::<(DateTime<Utc>, String)>::new();
-    let mut reactions = Vec::<(DateTime<Utc>, String)>::new();
-    for_each_jsonl(path, |value| {
-        let Some(at) = json_timestamp(value) else {
-            return;
-        };
-        if let Some(turn_id) = codex_turn_start_id(value) {
-            starts.insert(turn_id.to_string(), at);
-        }
-        if at >= delivered_at {
-            if let Some(turn_id) = codex_matching_user_turn(value, prompt, notification_id) {
-                matched_inputs.push((at, turn_id.to_string()));
-            }
-            if let Some(turn_id) = codex_assistant_turn(value) {
-                reactions.push((at, turn_id.to_string()));
-            }
-        }
-    });
-
-    let Some((input_at, turn_id)) = matched_inputs.into_iter().min_by_key(|(at, _)| *at) else {
-        return HarnessObservations::default();
-    };
-    let (wake_at, wake_shape) = match starts.get(&turn_id).copied() {
-        Some(start_at) if start_at >= delivered_at && start_at <= input_at => (
-            start_at,
-            "matching user response_item plus task_started/turn_started",
-        ),
-        _ => (
-            input_at,
-            "matching user response_item consumed in an active turn",
-        ),
-    };
-
-    let reaction = reactions
-        .into_iter()
-        .filter(|(at, candidate_turn)| *at >= input_at && candidate_turn == &turn_id)
-        .min_by_key(|(at, _)| *at)
-        .map(|(at, _)| ArtifactObservation {
-            at,
-            evidence: format!(
-                "Codex rollout {} contains an assistant response_item after the matched queued prompt in turn_id={turn_id}",
-                path.display()
-            ),
-        });
-
-    HarnessObservations {
-        wake: Some(ArtifactObservation {
-            at: wake_at,
-            evidence: format!(
-                "Codex rollout {} contains {wake_shape} for the exact queued prompt in turn_id={turn_id}",
-                path.display()
-            ),
-        }),
-        reaction,
-        completion: None,
-    }
 }
 
 const CODEX_TURN_RECORD_MARKERS: &[&str] = &[
@@ -432,48 +225,6 @@ fn scan_codex_turns(path: &Path) -> HarnessObservations {
     observations
 }
 
-pub fn codex_turn_end_kind(value: &Value) -> Option<&str> {
-    if value.get("type").and_then(Value::as_str) != Some("event_msg") {
-        return None;
-    }
-    value
-        .pointer("/payload/type")
-        .and_then(Value::as_str)
-        .filter(|kind| match *kind {
-            "turn_completed" | "turn_complete" | "task_complete" | "turn_aborted" => true,
-            "error" => super::worker_liveness::codex_error_is_terminal(value),
-            _ => false,
-        })
-}
-
-fn scan_grok_completion(path: &Path, delivered_at: DateTime<Utc>) -> HarnessObservations {
-    let events_path = grok_events_path(path);
-    let mut observations = HarnessObservations::default();
-    for_each_jsonl(&events_path, |value| {
-        if value.get("type").and_then(Value::as_str) != Some("turn_ended") {
-            return;
-        }
-        let Some(at) = json_timestamp(value) else {
-            return;
-        };
-        if at < delivered_at {
-            return;
-        }
-        record(
-            &mut observations.completion,
-            ArtifactObservation {
-                at,
-                evidence: format!(
-                    "Grok events artifact {} contains turn_ended; this is completion only, not message-correlated wake evidence",
-                    events_path.display()
-                ),
-            },
-            false,
-        );
-    });
-    observations
-}
-
 fn scan_grok(path: &Path, after: Option<DateTime<Utc>>, latest: bool) -> HarnessObservations {
     let mut observations = HarnessObservations::default();
     for_each_turn_jsonl(path, latest, |value| {
@@ -541,48 +292,6 @@ fn scan_grok(path: &Path, after: Option<DateTime<Utc>>, latest: bool) -> Harness
     observations
 }
 
-/// What one agy `transcript.jsonl` step does to the turn. A step is one record:
-/// `USER_INPUT` is a prompt, `SYSTEM_MESSAGE` a system notice that re-invokes
-/// the model (a finished background task), `PLANNER_RESPONSE` the model's output
-/// (it lists the tool calls it makes, and ends the turn when it makes none) and
-/// `GENERIC` one finished tool call. Steps carry no call ids, and a timestamp
-/// only as `created_at` in whole seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgyStep {
-    TurnStart,
-    ToolCalls(usize),
-    ToolResult,
-    TurnEnd,
-    Other,
-}
-
-pub fn agy_step(value: &Value) -> AgyStep {
-    match value.get("type").and_then(Value::as_str) {
-        Some("USER_INPUT" | "SYSTEM_MESSAGE") => AgyStep::TurnStart,
-        Some("GENERIC") => AgyStep::ToolResult,
-        Some("PLANNER_RESPONSE") => {
-            let calls = value
-                .get("tool_calls")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            if calls > 0 {
-                AgyStep::ToolCalls(calls)
-            } else if value.get("status").and_then(Value::as_str) == Some("DONE") {
-                AgyStep::TurnEnd
-            } else {
-                AgyStep::Other
-            }
-        }
-        _ => AgyStep::Other,
-    }
-}
-
-pub fn agy_step_time(value: &Value) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value.get("created_at")?.as_str()?)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
-}
-
 /// The latest turn of an agy transcript. Steps are read in file order, so a
 /// new turn start drops the previous turn's reaction and completion even when
 /// both fall in the same second.
@@ -640,17 +349,6 @@ fn discard_completion_before_wake(observations: &mut HarnessObservations) {
     }
 }
 
-fn record(slot: &mut Option<ArtifactObservation>, candidate: ArtifactObservation, latest: bool) {
-    let replace = match slot {
-        None => true,
-        Some(existing) if latest => candidate.at >= existing.at,
-        Some(existing) => candidate.at < existing.at,
-    };
-    if replace {
-        *slot = Some(candidate);
-    }
-}
-
 fn for_each_turn_jsonl(path: &Path, latest: bool, visit: impl FnMut(&Value)) {
     if latest {
         super::worker_liveness::tail_records(path, visit);
@@ -659,196 +357,12 @@ fn for_each_turn_jsonl(path: &Path, latest: bool, visit: impl FnMut(&Value)) {
     }
 }
 
-fn for_each_jsonl(path: &Path, mut visit: impl FnMut(&Value)) {
-    let Ok(file) = std::fs::File::open(path) else {
-        return;
-    };
-    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
-        let Ok(value) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        visit(&value);
-    }
-}
-
-fn json_timestamp(value: &Value) -> Option<DateTime<Utc>> {
-    value
-        .get("timestamp")
-        .or_else(|| value.get("ts"))
-        .and_then(Value::as_str)
-        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
-        .map(|timestamp| timestamp.with_timezone(&Utc))
-}
-
-/// A top-level textual user record: the Claude turn-start boundary. Local
-/// commands and bash-mode (`!`) input and output never reach the model, and an
-/// interrupt record ends a turn.
-pub fn claude_user_text(value: &Value) -> Option<&str> {
-    claude_text(value).filter(|text| !text.trim_start().starts_with(CLAUDE_INTERRUPT))
-}
-
-/// Claude records Esc as this user text and writes no turn_duration after it.
-const CLAUDE_INTERRUPT: &str = "[Request interrupted by user";
-
-fn claude_text(value: &Value) -> Option<&str> {
-    if value.get("type").and_then(Value::as_str) != Some("user")
-        || value.pointer("/message/role").and_then(Value::as_str) != Some("user")
-        || value.get("isSidechain").and_then(Value::as_bool) == Some(true)
-    {
-        return None;
-    }
-    let content = value.pointer("/message/content")?;
-    let local_command = |text: &str| ["<command-name>", "<local-command-stdout>", "<local-command-caveat>", "<bash-input>", "<bash-stdout>"]
-        .iter().any(|prefix| text.trim_start().starts_with(prefix));
-    if let Some(text) = content.as_str() {
-        return (!text.trim().is_empty() && !local_command(text)).then_some(text);
-    }
-    content.as_array()?.iter().find_map(|part| {
-        (part.get("type").and_then(Value::as_str) == Some("text"))
-            .then(|| part.get("text").and_then(Value::as_str))
-            .flatten()
-            .filter(|text| !text.trim().is_empty() && !local_command(text))
-    })
-}
-
-fn claude_is_assistant(value: &Value) -> bool {
-    value.get("type").and_then(Value::as_str) == Some("assistant")
-        && value.pointer("/message/role").and_then(Value::as_str) == Some("assistant")
-        && value.get("isSidechain").and_then(Value::as_bool) != Some(true)
-}
-
-pub fn claude_is_turn_end(value: &Value) -> bool {
-    (value.get("type").and_then(Value::as_str) == Some("system")
-        && value.get("subtype").and_then(Value::as_str) == Some("turn_duration"))
-        || claude_text(value).is_some_and(|text| text.trim_start().starts_with(CLAUDE_INTERRUPT))
-        || context_limit_exceeded(value, cas_mux::SupervisorCli::Claude)
-        || (claude_is_assistant(value)
-            && value
-                .pointer("/message/stop_reason")
-                .and_then(Value::as_str)
-                == Some("end_turn"))
-}
-
-pub fn context_limit_exceeded(value: &Value, cli: cas_mux::SupervisorCli) -> bool {
-    match cli {
-        cas_mux::SupervisorCli::Claude => value["type"] == "assistant"
-            && value["isApiErrorMessage"] == true
-            && value["isSidechain"] != true
-            && value.pointer("/message/content").and_then(Value::as_array).is_some_and(|parts| {
-                parts.iter().any(|part| part["type"] == "text"
-                    && part["text"].as_str().is_some_and(|text| text.starts_with("Prompt is too long")))
-            }),
-        cas_mux::SupervisorCli::Codex => value["type"] == "event_msg"
-            && matches!(value["payload"]["type"].as_str(),
-                Some("task_complete" | "turn_complete" | "turn_completed" | "turn_aborted"))
-            && value["payload"]["error"]["codex_error_info"] == "context_window_exceeded",
-        _ => false,
-    }
-}
-
-fn codex_turn_start_id(value: &Value) -> Option<&str> {
-    let payload = value.get("payload")?;
-    (value.get("type").and_then(Value::as_str) == Some("event_msg")
-        && payload
-            .get("type")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| matches!(kind, "task_started" | "turn_started")))
-    .then(|| payload.get("turn_id").and_then(Value::as_str))
-    .flatten()
-}
-
-fn codex_matching_user_turn<'a>(
-    value: &'a Value,
-    prompt: &str,
-    notification_id: Option<i64>,
-) -> Option<&'a str> {
-    let payload = value.get("payload")?;
-    if value.get("type").and_then(Value::as_str) != Some("response_item")
-        || payload.get("type").and_then(Value::as_str) != Some("message")
-        || payload.get("role").and_then(Value::as_str) != Some("user")
-    {
-        return None;
-    }
-    let matches = payload
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("input_text"))
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
-        .any(|text| text_matches_queued_prompt(text, prompt, notification_id));
-    matches.then(|| codex_response_turn_id(payload)).flatten()
-}
-
-fn text_matches_queued_prompt(text: &str, prompt: &str, notification_id: Option<i64>) -> bool {
-    let mut text = text.trim();
-    // Native pasted-content records may repeat the id attribute on the
-    // closing tag (see ambient-supervisor-replay.json). Keep the entire body
-    // intact and reject an incomplete wrapper rather than matching a fragment.
-    if text.starts_with("<pasted_content ") {
-        let Some((opening, body)) = text.split_once('>') else {
-            return false;
-        };
-        let closing = format!("</{}>", &opening[1..]);
-        let Some(body) = body
-            .strip_suffix(&closing)
-            .or_else(|| body.strip_suffix("</pasted_content>"))
-        else {
-            return false;
-        };
-        text = body.trim();
-    }
-    if text.starts_with("Message from ") {
-        let Some((_, body)) = text.split_once(": ") else {
-            return false;
-        };
-        text = body.trim();
-    }
-    if text.starts_with("<teammate-message ") {
-        let Some((_, body)) = text.split_once('>') else {
-            return false;
-        };
-        let Some(body) = body.strip_suffix("</teammate-message>") else {
-            return false;
-        };
-        text = body.trim();
-    }
-    if let Some(id) = notification_id {
-        let Some(frame) = text.strip_prefix(&format!("[cas #{id} ")) else {
-            return false;
-        };
-        let Some((_, body)) = frame.split_once("]\n") else {
-            return false;
-        };
-        // A machine frame alone is never consumption: the entire stored body
-        // must be present. In particular, a pointer is not the queued message.
-        text = body.trim();
-    }
-    text == prompt.trim()
-}
-
-fn codex_assistant_turn(value: &Value) -> Option<&str> {
-    let payload = value.get("payload")?;
-    (value.get("type").and_then(Value::as_str) == Some("response_item")
-        && payload.get("type").and_then(Value::as_str) == Some("message")
-        && payload.get("role").and_then(Value::as_str) == Some("assistant"))
-    .then(|| codex_response_turn_id(payload))
-    .flatten()
-}
-
 fn explicit_codex_turn_id(value: &Value) -> Option<&str> {
     let payload = value.get("payload")?;
     payload
         .get("turn_id")
         .and_then(Value::as_str)
         .or_else(|| codex_response_turn_id(payload))
-}
-
-fn codex_response_turn_id(payload: &Value) -> Option<&str> {
-    payload
-        .get("internal_chat_message_metadata_passthrough")
-        .and_then(|metadata| metadata.get("turn_id"))
-        .and_then(Value::as_str)
 }
 
 fn codex_is_assistant_reaction(value: &Value) -> bool {
@@ -870,93 +384,11 @@ fn codex_is_assistant_reaction(value: &Value) -> bool {
                 == Some("agent_message"))
 }
 
-fn grok_events_path(updates_path: &Path) -> PathBuf {
-    updates_path.with_file_name("events.jsonl")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::service::observe::test_support::{ts, write_lines};
     use std::io::Write;
-
-    fn write_lines(path: &Path, lines: &[&str]) {
-        let mut file = std::fs::File::create(path).unwrap();
-        for line in lines {
-            writeln!(file, "{line}").unwrap();
-        }
-    }
-
-    fn ts(raw: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(raw)
-            .unwrap()
-            .with_timezone(&Utc)
-    }
-
-    #[test]
-    fn codex_observes_artifact_records_after_delivery() {
-        let temp = tempfile::tempdir().unwrap();
-        let rollout = temp.path().join("rollout.jsonl");
-        write_lines(
-            &rollout,
-            &[
-                r#"{"timestamp":"2026-07-31T20:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"old"}}"#,
-                r#"{"timestamp":"2026-07-31T20:00:10Z","type":"event_msg","payload":{"type":"task_complete"}}"#,
-                r#"{"timestamp":"2026-07-31T20:01:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"wanted"}}"#,
-                r#"{"timestamp":"2026-07-31T20:01:02.500Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Message from supervisor: act"}],"internal_chat_message_metadata_passthrough":{"turn_id":"wanted"}}}"#,
-                r#"{"timestamp":"2026-07-31T20:01:03Z","type":"response_item","payload":{"type":"message","role":"assistant","internal_chat_message_metadata_passthrough":{"turn_id":"wanted"}}}"#,
-            ],
-        );
-
-        let got = observations_after_delivery(
-            &rollout,
-            cas_mux::SupervisorCli::Codex,
-            ts("2026-07-31T20:01:00Z"),
-            "act",
-        );
-        assert_eq!(got.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
-        assert_eq!(got.reaction.unwrap().at, ts("2026-07-31T20:01:03Z"));
-    }
-
-    #[test]
-    fn elapsed_time_never_turns_an_unobserved_message_into_observed() {
-        let temp = tempfile::tempdir().unwrap();
-        let rollout = temp.path().join("rollout.jsonl");
-        write_lines(
-            &rollout,
-            &[
-                r#"{"timestamp":"2026-07-31T20:00:00Z","type":"event_msg","payload":{"type":"task_complete"}}"#,
-                r#"{"timestamp":"2026-07-31T20:02:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"unrelated"}}"#,
-                r#"{"timestamp":"2026-07-31T20:02:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Message from supervisor: a different prompt"}],"internal_chat_message_metadata_passthrough":{"turn_id":"unrelated"}}}"#,
-                r#"{"timestamp":"2026-07-31T20:02:02Z","type":"response_item","payload":{"type":"message","role":"assistant","internal_chat_message_metadata_passthrough":{"turn_id":"unrelated"}}}"#,
-            ],
-        );
-
-        let got = observations_after_delivery(
-            &rollout,
-            cas_mux::SupervisorCli::Codex,
-            ts("2020-01-01T00:00:00Z"),
-            "the prompt that never woke",
-        );
-        assert!(got.wake.is_none());
-        assert!(got.reaction.is_none());
-    }
-
-    #[test]
-    fn claude_transport_only_record_is_not_promoted_to_wake_evidence() {
-        let temp = tempfile::tempdir().unwrap();
-        let transcript = temp.path().join("claude.jsonl");
-        write_lines(
-            &transcript,
-            &[r#"{"timestamp":"2026-07-31T20:01:02Z","type":"user","message":"inbox persisted"}"#],
-        );
-        let got = observations_after_delivery(
-            &transcript,
-            cas_mux::SupervisorCli::Claude,
-            ts("2026-07-31T20:01:00Z"),
-            "inbox persisted",
-        );
-        assert_eq!(got, HarnessObservations::default());
-    }
 
     #[test]
     fn claude_teammate_transcript_records_turn_boundaries_and_reaction() {
@@ -1079,49 +511,6 @@ mod tests {
             observe(background, 8),
             (Some(resumed), Some(resumed), Some(resumed))
         );
-    }
-
-    #[test]
-    fn grok_turn_end_is_completion_not_invented_wake() {
-        let temp = tempfile::tempdir().unwrap();
-        let updates = temp.path().join("updates.jsonl");
-        let events = temp.path().join("events.jsonl");
-        write_lines(&updates, &[]);
-        write_lines(
-            &events,
-            &[r#"{"ts":"2026-07-31T20:01:05Z","type":"turn_ended","outcome":"completed"}"#],
-        );
-        let got = observations_after_delivery(
-            &updates,
-            cas_mux::SupervisorCli::Grok,
-            ts("2026-07-31T20:01:00Z"),
-            "act",
-        );
-        assert!(got.wake.is_none());
-        assert_eq!(got.completion.unwrap().at, ts("2026-07-31T20:01:05Z"));
-    }
-
-    #[test]
-    fn codex_steering_into_active_turn_is_concrete_consumption_evidence() {
-        let temp = tempfile::tempdir().unwrap();
-        let rollout = temp.path().join("rollout.jsonl");
-        write_lines(
-            &rollout,
-            &[
-                r#"{"timestamp":"2026-07-31T20:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"active"}}"#,
-                r#"{"timestamp":"2026-07-31T20:01:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Message from supervisor: steer"}],"internal_chat_message_metadata_passthrough":{"turn_id":"active"}}}"#,
-                r#"{"timestamp":"2026-07-31T20:01:03Z","type":"response_item","payload":{"type":"message","role":"assistant","internal_chat_message_metadata_passthrough":{"turn_id":"active"}}}"#,
-            ],
-        );
-
-        let got = observations_after_delivery(
-            &rollout,
-            cas_mux::SupervisorCli::Codex,
-            ts("2026-07-31T20:01:00Z"),
-            "steer",
-        );
-        assert_eq!(got.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
-        assert_eq!(got.reaction.unwrap().at, ts("2026-07-31T20:01:03Z"));
     }
 
     #[test]

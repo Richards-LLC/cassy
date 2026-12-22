@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use super::transcript_evidence::transcript_mtime_age;
+pub use crate::tools::service::observe::worker_git::*;
 use super::*;
 
 /// Age since the most recently modified path in the worker's scope — the "is
@@ -454,17 +455,6 @@ pub(crate) fn shared_checkout_parked_warning(
          `{switch}`, and give the worker `{add}` instead of a branch \
          created in place."
     ))
-}
-
-/// Truncate a stored full-width SHA to a human-readable prefix for display.
-///
-/// cas-ea51: `WorkerGitStatus.head_sha` is stored full-width (40 chars) so it
-/// is an exact join key, but a 40-char SHA in a status line is noise. This
-/// keeps the pre-existing 8-char visual width. Length-safe by construction, so
-/// the `"?"` error sentinel passes through unchanged rather than panicking on a
-/// slice out of bounds.
-pub fn head_sha_for_display(sha: &str) -> &str {
-    &sha[..sha.len().min(8)]
 }
 
 /// Render a `WorkerGitStatus` as a multi-line block for injection into the

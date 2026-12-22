@@ -22,6 +22,7 @@ use std::path::Path;
 use super::TaskLifecycleGateError;
 use crate::server::CasCore;
 use crate::store::{open_prompt_queue_store, open_supervisor_queue_store};
+pub use crate::tools::service::observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX;
 
 /// Named lifecycle transitions that must push to the owning supervisor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,15 +79,6 @@ impl LifecycleTransition {
         }
     }
 }
-
-/// Marker prefix on a `prompt_queue.source` whose row may wake an idle
-/// supervisor pane (cas-f02b).
-///
-/// The delivery lane needs to tell "a worker sent the supervisor a message"
-/// (inbox-only — see cas-dab2) from "the factory is stalled behind the
-/// supervisor" (wake-eligible). Rather than have the daemon sniff prompt text,
-/// the emitting side states the intent in the one field it already synthesizes.
-pub const LIFECYCLE_WAKE_SOURCE_PREFIX: &str = "lifecycle-wake:";
 
 /// Non-waking counterpart of [`LIFECYCLE_WAKE_SOURCE_PREFIX`].
 pub const LIFECYCLE_SOURCE_PREFIX: &str = "lifecycle:";

@@ -25,6 +25,7 @@ mod session_tests;
 // resolve_worker/transcript_mtime_age directly — the same transcript-mtime
 // liveness signal `cas factory is-wedged` reads (cas-4513).
 pub(crate) mod wedged;
+pub(crate) mod workers;
 mod worktree_ops;
 
 use crate::cli::Cli;

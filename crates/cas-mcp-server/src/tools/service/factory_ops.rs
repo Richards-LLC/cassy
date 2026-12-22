@@ -1,4 +1,4 @@
-pub mod usage_limits;
+pub use crate::tools::service::observe::usage_limits;
 mod spawn_names;
 pub mod ui_hooks;
 use ui_hooks::{Application, OrphanReport, SessionMetadata, TrackedProcessGroup};
@@ -60,8 +60,6 @@ pub(crate) use cas_runtime::agent_liveness::{WORKER_DEAD_SECS, WORKER_STALE_SECS
 // Process-alive probes live in `agent_liveness` (cas-e98e). Re-export so
 // existing call sites and tests keep compiling.
 pub(crate) use cas_runtime::agent_liveness::agent_process_is_alive;
-
-use crate::factory_context_reset::claude_project_slug as escaped_project_slug;
 
 fn read_session_metadata(session: &str) -> Option<SessionMetadata> {
     let raw = std::fs::read_to_string(Application::metadata_path(session)).ok()?;
@@ -2276,6 +2274,7 @@ pub mod test_fixtures {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::service::observe::test_support::{fake_codex_sessions_dir, fake_codex_sessions_dir_with_metadata};
     mod lifecycle_tests;
     mod spawn_spec_tests;
     mod status_tests;
@@ -2314,24 +2313,6 @@ mod tests {
 
     fn decoded_spawn_spec(json: &str) -> cas_mux::WorkerSpec {
         serde_json::from_str(json).expect("valid WorkerSpec JSON")
-    }
-
-    /// Create a fake `~/.claude/projects/` layout in a tempdir and return
-    /// the `projects` subdir path. `projects` is populated with `dirs`
-    /// entries, each containing a `<session_id>.jsonl` for sessions in
-    /// that dir's `contains_sessions` list.
-    fn fake_projects_dir(dirs: &[(&str, &[&str])]) -> (tempfile::TempDir, std::path::PathBuf) {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let projects = tmp.path().join("projects");
-        std::fs::create_dir_all(&projects).unwrap();
-        for (dir_name, sessions) in dirs {
-            let d = projects.join(dir_name);
-            std::fs::create_dir_all(&d).unwrap();
-            for s in *sessions {
-                std::fs::write(d.join(format!("{s}.jsonl")), b"").unwrap();
-            }
-        }
-        (tmp, projects)
     }
 
     // --- cas-e728 (GH #105): STALLED is only honest when silence is evidence.
@@ -2385,115 +2366,6 @@ mod tests {
         // Back-date `created_at` by `age_secs` seconds to simulate historical events.
         e.created_at = chrono::Utc::now() - chrono::Duration::seconds(age_secs);
         e
-    }
-
-    // --- cas-058f (EPIC cas-8888 Phase 4): Grok transcript resolution --------
-
-    /// Build `<tmp>/sessions/<cwd-dir-name>/<session-uuid>/{updates.jsonl,
-    /// chat_history.jsonl, signals.json}` — Grok's directory-per-session
-    /// layout, structurally different from `fake_projects_dir`'s flat
-    /// `<dir>/<session>.jsonl`. `cwd_dir_name` is whatever the caller wants
-    /// on disk (tests pin exact encoding separately); `sessions` is a list
-    /// of session-uuid directories to create under it, each populated with
-    /// all three Grok files (empty).
-    fn fake_grok_sessions_dir(dirs: &[(&str, &[&str])]) -> (tempfile::TempDir, std::path::PathBuf) {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let sessions = tmp.path().join("sessions");
-        std::fs::create_dir_all(&sessions).unwrap();
-        for (cwd_dir_name, session_uuids) in dirs {
-            let cwd_dir = sessions.join(cwd_dir_name);
-            for uuid in *session_uuids {
-                let session_dir = cwd_dir.join(uuid);
-                std::fs::create_dir_all(&session_dir).unwrap();
-                std::fs::write(session_dir.join("updates.jsonl"), b"").unwrap();
-                std::fs::write(session_dir.join("chat_history.jsonl"), b"").unwrap();
-                std::fs::write(session_dir.join("signals.json"), b"{}").unwrap();
-            }
-        }
-        (tmp, sessions)
-    }
-
-    #[test]
-    fn resolve_grok_transcript_returns_resolved_on_unique_match() {
-        let session = "grok-session-0000-0000-000000000000";
-        let (_tmp, sessions) =
-            fake_grok_sessions_dir(&[("%2Fhome%2Falice%2Fworkspace", &[session])]);
-        let got = resolve_transcript(
-            Some(&sessions),
-            Some("/home/alice/workspace"),
-            session,
-            cas_mux::SupervisorCli::Grok,
-        );
-        let expected_path = sessions
-            .join("%2Fhome%2Falice%2Fworkspace")
-            .join(session)
-            .join("updates.jsonl");
-        assert_eq!(got, TranscriptResolution::Resolved(expected_path));
-    }
-
-    // --- cas-c655: Codex rollout resolution ---------------------------------
-
-    /// Build `sessions/YYYY/MM/DD/rollout-...jsonl` with a `session_meta`
-    /// first line carrying `cwd` — matches Codex CLI's on-disk layout.
-    fn fake_codex_sessions_dir(
-        rollouts: &[(
-            &str, /* relative path under sessions */
-            &str, /* cwd */
-        )],
-    ) -> (tempfile::TempDir, std::path::PathBuf) {
-        let rollouts = rollouts
-            .iter()
-            .map(|(rel, cwd)| (*rel, *cwd, "codex-tui", "cli"))
-            .collect::<Vec<_>>();
-        fake_codex_sessions_dir_with_metadata(&rollouts)
-    }
-
-    fn fake_codex_sessions_dir_with_metadata(
-        rollouts: &[(
-            &str, /* relative path under sessions */
-            &str, /* cwd */
-            &str, /* originator */
-            &str, /* source */
-        )],
-    ) -> (tempfile::TempDir, std::path::PathBuf) {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let sessions = tmp.path().join("sessions");
-        for (rel, cwd, originator, source) in rollouts {
-            let path = sessions.join(rel);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).unwrap();
-            }
-            let meta = serde_json::json!({
-                "timestamp": "2026-07-21T12:00:00.000Z",
-                "type": "session_meta",
-                "payload": {
-                    "session_id": "019f84af-3121-7950-ba14-b01db2dad6c7",
-                    "cwd": cwd,
-                    "originator": originator,
-                    "source": source
-                }
-            });
-            std::fs::write(&path, format!("{meta}\n")).unwrap();
-        }
-        (tmp, sessions)
-    }
-
-    #[test]
-    fn resolve_codex_transcript_matches_by_cwd() {
-        let clone = "/home/pippenz/Petrastella/ozer/.cas/worktrees/worker-android";
-        let rel =
-            "2026/07/21/rollout-2026-07-21T08-38-21-019f84af-3121-7950-ba14-b01db2dad6c7.jsonl";
-        let (_tmp, sessions) = fake_codex_sessions_dir(&[(rel, clone)]);
-        // Cassy session id is NOT the rollout UUID — resolution must use cwd.
-        let cas_session = "codex-worker-android-2f828ac6-deadbeefcafe";
-        let got = resolve_transcript(
-            Some(&sessions),
-            Some(clone),
-            cas_session,
-            cas_mux::SupervisorCli::Codex,
-        );
-        let expected = sessions.join(rel);
-        assert_eq!(got, TranscriptResolution::Resolved(expected));
     }
 
     // ---- cas-844bf: worker_status git introspection -------------------------

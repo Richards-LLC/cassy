@@ -1923,6 +1923,7 @@ pub mod factory_remind;
 mod fixy_ops;
 pub mod harness_observation;
 pub mod mutation_receipt;
+pub mod observe;
 pub mod opencode_liveness;
 pub mod orphan_recovery;
 pub mod panic_catch;

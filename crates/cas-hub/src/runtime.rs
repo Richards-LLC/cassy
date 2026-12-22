@@ -23,6 +23,10 @@ pub struct HubProcessRecord {
     pub pgid: Option<u32>,
     pub bind: String,
     pub port: u16,
+    /// The kernel chose `port` (`--port 0`), so a replacement hub may take
+    /// another. Older records omit it and keep their exact port.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kernel_assigned_port: bool,
     pub version: String,
     pub started_at: String,
     /// The cgroup scope that contains the hub when it was launched from a

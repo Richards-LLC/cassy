@@ -324,7 +324,8 @@ it("inspects only the turn's images with zoom, pan, gallery, failure and restore
     const canvas = dialog.querySelector<HTMLElement>(".image-viewer-canvas")!;
     const image = () => dialog.querySelector<HTMLImageElement>("img")!;
     vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({ width: 200, height: 200, left: 0, top: 0, right: 200, bottom: 200, x: 0, y: 0, toJSON: () => ({}) });
-    Object.defineProperties(image(), { naturalWidth: { value: 800 }, naturalHeight: { value: 800 } });
+    // An SVG without a pixel size: drawn across the canvas, reported smaller.
+    Object.defineProperties(image(), { naturalWidth: { value: 100 }, naturalHeight: { value: 100 }, clientWidth: { value: 200 }, clientHeight: { value: 200 } });
     image().dispatchEvent(new Event("load"));
     expect(document.activeElement).toBe(dialog.querySelector("header > button"));
     dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));

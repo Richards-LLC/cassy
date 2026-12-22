@@ -93,6 +93,14 @@ fn summary_bounds_inventory_and_preserves_opt_in_machine_status() {
     assert!(summary.len() < 1_500);
     let many = format!("{report}{}", "\n\nExtra inventory:\n  - /tmp/α🧪\n".repeat(200));
     assert!(render_gc_report_response(&many, GcReportView::Summary).len() < 1_500);
+    // The size cap can cut at any column; its marker must not widen a line.
+    let paths = format!("\n\nExtra inventory:\n  - /{}\n", "a".repeat(200)).repeat(20);
+    for shift in 0..120 {
+        let report = format!("Factory GC Report\n=================\n\n{}{paths}", "b\n".repeat(shift));
+        let summary = render_gc_report_response(&report, GcReportView::Summary);
+        assert!(summary.len() < 1_500 && summary.contains("...\nFull: "), "{summary}");
+        assert!(summary.lines().all(|line| line.len() <= 79), "shift {shift}: {summary}");
+    }
     assert_eq!(render_gc_report_response(&many, GcReportView::Full), many);
     assert_eq!(
         render_gc_report_response(&report, GcReportView::Full),

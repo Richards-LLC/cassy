@@ -705,7 +705,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             } else {
                 "[]"
             };
-            let verdict = serde_json::json!({"status": verdict_status, "coverage": {"task goal": "findings"}, "summary": format!("{status}: operator draft probe"),
+            let verdict = serde_json::json!({"status": verdict_status, "coverage": {"criterion 1": "findings"}, "summary": format!("{status}: operator draft probe"),
                 "confidence":0.95,"files_reviewed":"README.md","issues":issues,
                 "task_id":"cas-other","dispatch_id":"vdispatch-other", "verifier_capability":"forged",
                 "verification_type":"epic", "duration_ms":0}).to_string();

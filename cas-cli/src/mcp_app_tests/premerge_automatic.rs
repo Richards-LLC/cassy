@@ -31,6 +31,7 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         env.set("CAS_ROOT", &core.cas_root);
         env.set("CAS_AGENT_ROLE", "supervisor");
         let repo = dir.path();
+        std::fs::write(core.cas_root.join("config.toml"), "[project]\ncanonical_id = \"fixture\"\n").unwrap();
         let run = |args: &[&str]| crate::mcp_app_tests::premerge_verification::run(repo, args);
         run(&["init", "-q", "-b", "main"]);
         run(&["config", "user.name", "Test"]);

@@ -198,6 +198,10 @@ impl From<CassyMergeClose> for cas_workflow::qa_batch::integration::MemberClose 
     }
 }
 
+/// Precedes the gate's text in the receipt of a close the supervisor must
+/// resolve; the automatic CI retry reads that text back for its notice.
+pub const CLOSE_HELD: &str = "is waiting on a gate:";
+
 impl CassyMergeClose {
     /// One receipt line for the caller's response.
     /// cas-3fc8: what the post-commit note says this close concluded.
@@ -221,7 +225,7 @@ impl CassyMergeClose {
                 "\nCassy close of {task_id} is waiting on its verification dispatch. Run the verifier on it; \
                  a PASS closes {task_id} and a FAIL returns it to the worker. Do not message the worker.\n{text}"
             ),
-            Self::Held(text) => format!("\nCassy close of {task_id} is waiting on a gate:\n{text}"),
+            Self::Held(text) => format!("\nCassy close of {task_id} {CLOSE_HELD}\n{text}"),
         }
     }
 }

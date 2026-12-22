@@ -982,6 +982,7 @@ dependencies = [
  "toml",
  "tracing",
  "tree-sitter",
+ "tree-sitter-rust",
  "tree-sitter-typescript",
  "ureq",
  "url",

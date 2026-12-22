@@ -296,7 +296,7 @@ fn lint_parent_resolves(project_root: &std::path::Path, parent: &str) -> bool {
 
 /// The branch a scoped lint falls back to when its parent is gone (GH #1171):
 /// the remote's default branch, then a local or remote `main` or `master`.
-fn default_branch_lint_fallback(project_root: &std::path::Path) -> Option<String> {
+pub(super) fn default_branch_lint_fallback(project_root: &std::path::Path) -> Option<String> {
     let remote_head = crate::bounded_process::Command::new("git")
         .args(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
         .current_dir(project_root)

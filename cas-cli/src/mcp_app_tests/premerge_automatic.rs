@@ -1159,6 +1159,7 @@ fn verifier_dispatch_references_flow_md_and_invalidates_digest_cas_60ea() {
     let next = commit("src/flow.rs", "pub fn step() -> bool { !false }\n");
     let mut task = core.open_task_store().unwrap().get(&task.id).unwrap();
     task.deliverables.factory_branch_anchor = Some(next.clone());
+    task.notes.push_str("\n\n[2026-12-22 08:00] Fixed waits kept in tests\n- a.spec.ts:5 waitForTimeout: wall time\n\n[G-180]");
     core.open_task_store().unwrap().update(&task).unwrap();
     let mut proof = dispatch.repository.clone().unwrap();
     proof.head_commit = next.clone();
@@ -1176,6 +1177,7 @@ fn verifier_dispatch_references_flow_md_and_invalidates_digest_cas_60ea() {
     let delta_inputs = parse_inputs(&delta_prompt);
     assert_eq!(delta_inputs["review"]["mode"], "delta");
     assert_eq!(delta_inputs["flow_evidence"]["name"], "FLOW.md");
+    assert!(delta_inputs["task"]["test_smells"].as_str().unwrap().contains("a.spec.ts:5 waitForTimeout: wall time"), "{delta_inputs}");
     assert_eq!(delta_inputs["flow_evidence"]["path"], flow_path.to_string_lossy().as_ref());
     assert!(delta_prompt.contains("FLOW.md"), "{delta_prompt}");
 }

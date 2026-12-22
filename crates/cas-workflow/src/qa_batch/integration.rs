@@ -1,6 +1,6 @@
 //! Ports for delivery and review evidence owned by the application.
 
-use cas_types::{Agent, Task, WorkTarget};
+use cas_types::{Task, WorkTarget};
 use std::path::{Path, PathBuf};
 
 pub use crate::host::Application;
@@ -82,7 +82,6 @@ pub enum DeliveryApproval {
 }
 
 pub trait ReviewEvidence {
-    fn resolve_agent(&self, agents: &dyn cas_store::AgentStore, token: &str) -> Option<Agent>;
     fn mechanical(&self, task: &Task, repo: &Path) -> bool;
     fn forces_verifier(&self, task: &Task) -> bool;
     fn reviewed_delivery(

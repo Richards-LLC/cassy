@@ -25,11 +25,6 @@ pub use crate::host::Application;
 
 pub trait WorkerCheckHooks {
     fn cli_core(&self, cas_root: &Path) -> Box<dyn std::any::Any>;
-    fn resolve_agent_identity(
-        &self,
-        agents: &dyn cas_store::AgentStore,
-        assignee: &str,
-    ) -> Option<cas_types::Agent>;
     fn seed_worker_target_from_baseline(&self, cas_root: &Path, repo: &Path) -> Result<()>;
 }
 
@@ -650,7 +645,7 @@ pub fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) -> Resu
     let worker = task
         .assignee
         .as_deref()
-        .and_then(|assignee| WorkerCheckHooks::resolve_agent_identity(&*Application, agents.as_ref(), assignee))
+        .and_then(|assignee| cas_store::resolve_agent_identity(agents.as_ref(), assignee))
         .filter(|agent| agent.role == cas_types::AgentRole::Worker)
         .context("task must be assigned to a registered worker")?;
     // Same metadata/convention precedence as the factory worker roster.

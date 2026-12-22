@@ -183,12 +183,6 @@ pub trait HooksHost: Any + Send + Sync {
         prefix: &str,
     ) -> String;
     fn repo_answers_to(&self, root: &Path, selector: &str) -> bool;
-    fn has_live_agent_named<'a>(
-        &self,
-        agents: &mut dyn Iterator<Item = &'a Agent>,
-        name: &str,
-    ) -> bool;
-    fn verifier_is_running(&self, agent: &Agent) -> bool;
     fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;
     fn first_message_provenance(&self, row: &QueuedPrompt) -> String;
     fn collect_worker_git_status(&self, worktree: &Path) -> WorkerGitStatus;
@@ -292,17 +286,6 @@ pub(super) fn verifier_spawn_denial(
 
 pub(super) fn repo_answers_to(root: &Path, selector: &str) -> bool {
     host().repo_answers_to(root, selector)
-}
-
-pub(super) fn has_live_agent_named<'a>(
-    agents: impl IntoIterator<Item = &'a Agent>,
-    name: &str,
-) -> bool {
-    host().has_live_agent_named(&mut agents.into_iter(), name)
-}
-
-pub(super) fn verifier_is_running(agent: &Agent) -> bool {
-    host().verifier_is_running(agent)
 }
 
 pub(super) fn commander_reply_framing(root: Option<&Path>, row: &QueuedPrompt) -> Option<String> {

@@ -593,7 +593,7 @@ impl ReleaseClose {
             let author = receipt.ledger_author_id.as_deref().ok_or("RELEASE_REVIEW_AUTHOR_MISSING")?;
             let agents = crate::store::open_agent_store(&self.root).map_err(|e| e.to_string())?;
             for member in std::iter::once(task).chain(descendants.iter()) {
-                if in_lineage(evidence, agents.as_ref(), &implementation_lineage(&self.root, member, &self.repo)?, author) {
+                if in_lineage(agents.as_ref(), &implementation_lineage(&self.root, member, &self.repo)?, author) {
                     return Err(format!("RELEASE_EPIC_REVIEW_NOT_INDEPENDENT: {}", member.id));
                 }
             }

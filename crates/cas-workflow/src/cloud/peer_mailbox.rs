@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use cas_store::{EnqueueIdempotentResult, NotificationPriority, QueueOrigin};
 
 use super::{Application, CloudWorkflowHooks};
+use cas_runtime::agent_liveness::{agent_process_is_alive, evaluate_supervision_liveness_with};
 use crate::cloud::peers::Peer;
 use crate::store::{AgentStore, PromptQueueStore};
 use crate::types::{AgentRole, AgentStatus};
@@ -66,7 +67,9 @@ impl MailboxHooks {
     /// The installed application's mailbox services.
     pub const APPLICATION: Self = Self {
         legacy_approval: |message| Application.peer_legacy_approval(message),
-        is_live: |agent, stale_secs| Application.peer_supervisor_is_live(agent, stale_secs),
+        is_live: |agent, stale_secs| {
+            evaluate_supervision_liveness_with(agent, agent_process_is_alive(agent), stale_secs).is_live()
+        },
         message_committed: |reference| Application.peer_message_committed(reference),
         transcript: |agent, session| Application.peer_transcript(agent, session),
         redact_secrets: |text| Application.peer_redact_secrets(text),

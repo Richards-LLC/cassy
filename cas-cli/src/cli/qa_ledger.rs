@@ -358,7 +358,7 @@ mod batch_evidence {
         DeliveryApproval, DeliveryContent, DeliveryEvidence, DeliveryRange, ReportVerdict,
         ReviewEvidence,
     };
-    use cas_types::{Agent, Task, WorkTarget};
+    use cas_types::{Task, WorkTarget};
     use std::path::{Path, PathBuf};
 
     impl DeliveryEvidence for Host {
@@ -488,10 +488,6 @@ mod batch_evidence {
     }
 
     impl ReviewEvidence for Host {
-        fn resolve_agent(&self, agents: &dyn cas_store::AgentStore, token: &str) -> Option<Agent> {
-            task::resolve_agent_identity(agents, token)
-        }
-
         fn mechanical(&self, task: &Task, repo: &Path) -> bool {
             tier_for_delivery(task, repo).is_some_and(|decision| decision.tier == VerificationTier::Mechanical)
         }

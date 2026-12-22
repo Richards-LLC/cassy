@@ -929,14 +929,14 @@ fn branch_contributed(repo: &Path, branch: &str, anchors: &[String], task: &Task
 }
 
 /// Whether the identity `token` (agent id or name) is one of `actors`.
-fn in_lineage<E: ReviewEvidence + ?Sized>(evidence: &E, agents: &dyn cas_store::AgentStore, actors: &[String], token: &str) -> bool {
-    let agent = evidence.resolve_agent(agents, token);
+fn in_lineage(agents: &dyn cas_store::AgentStore, actors: &[String], token: &str) -> bool {
+    let agent = cas_store::resolve_agent_identity(agents, token);
     actors.iter().any(|actor| {
         actor == token
             || agent.as_ref().is_some_and(|agent| {
                 actor == &agent.id
                     || actor == &agent.name
-                    || evidence.resolve_agent(agents, actor)
+                    || cas_store::resolve_agent_identity(agents, actor)
                         .is_some_and(|other| other.id == agent.id)
             })
     })
@@ -960,7 +960,7 @@ pub fn author_is_independent(
         return Ok(true);
     }
     let agents = crate::store::open_agent_store(root).map_err(|e| e.to_string())?;
-    Ok(!in_lineage(&*Application, agents.as_ref(), &implementation_lineage(root, task, repo)?, author))
+    Ok(!in_lineage(agents.as_ref(), &implementation_lineage(root, task, repo)?, author))
 }
 
 pub fn author_refusal(task: &str, author: &str) -> String {
@@ -1119,7 +1119,7 @@ fn prepare_receipt_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>(
     let agents = crate::store::open_agent_store(root).map_err(|e| e.to_string())?;
     // A peer on another machine need not be registered here; record it as external.
     let (author_id, author_role) =
-        match evidence.resolve_agent(agents.as_ref(), author) {
+        match cas_store::resolve_agent_identity(agents.as_ref(), author) {
             Some(agent) => (agent.id, agent.role.to_string()),
             None => (author.to_owned(), "external".to_owned()),
         };
@@ -1139,12 +1139,12 @@ fn prepare_receipt_with<E: DeliveryEvidence + ReviewEvidence + ?Sized>(
         if actors.is_empty() {
             return Err(format!("task {id} has no implementer"));
         }
-        if in_lineage(evidence, agents.as_ref(), &actors, &recorder.id) {
+        if in_lineage(agents.as_ref(), &actors, &recorder.id) {
             return Err(format!("no self-review: recorder implemented {id}"));
         }
         let anchor = resolved_delivery_anchor_with(evidence, &repo, &task, &target)
             .ok_or_else(|| format!("task {id} has no resolvable delivery anchor"))?;
-        if author_gated(evidence, &task, &repo) && in_lineage(evidence, agents.as_ref(), &actors, &author_id) {
+        if author_gated(evidence, &task, &repo) && in_lineage(agents.as_ref(), &actors, &author_id) {
             match author_override(root, &task) {
                 Some(words) => {
                     overrides.insert(id.clone(), words);

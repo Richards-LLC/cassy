@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use cas_store::AgentStore;
-use cas_types::{Agent, WorkTarget};
+use cas_types::WorkTarget;
 
 use crate::ops::workflow_host::Host;
 use crate::{factory_capacity_wait, factory_review_scratch, factory_worker_check};
@@ -23,10 +23,6 @@ impl factory_review_scratch::ReviewScratchHooks for Host {
             .map_err(anyhow::Error::msg)
     }
 
-    fn resolve_agent_identity(&self, agents: &dyn AgentStore, assignee: &str) -> Option<Agent> {
-        crate::mcp::tools::core::task::resolve_agent_identity(agents, assignee)
-    }
-
     fn seed_review_target_from_worker(
         &self,
         cas: &Path,
@@ -41,10 +37,6 @@ impl factory_review_scratch::ReviewScratchHooks for Host {
 impl factory_worker_check::WorkerCheckHooks for Host {
     fn cli_core(&self, cas_root: &Path) -> Box<dyn std::any::Any> {
         Box::new(crate::mcp::CasCore::for_cli(cas_root.to_path_buf()))
-    }
-
-    fn resolve_agent_identity(&self, agents: &dyn AgentStore, assignee: &str) -> Option<Agent> {
-        crate::mcp::tools::core::task::resolve_agent_identity(agents, assignee)
     }
 
     fn seed_worker_target_from_baseline(&self, cas_root: &Path, repo: &Path) -> anyhow::Result<()> {

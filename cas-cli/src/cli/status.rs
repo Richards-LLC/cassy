@@ -245,26 +245,11 @@ mod workflow_hooks {
 
     use crate::mcp::tools::core::task::{
         lifecycle::{merge_close, review_loop, review_tier},
-        repo_context, resolve_agent_identity,
+        repo_context,
     };
     use crate::ops::workflow_host::Host;
     use crate::ui::factory::{OperatorReplyPayload, OperatorTurnKind};
-    use crate::{finding_triage, github_issue_attach, issue_reconcile};
-
-    impl cas_delivery::peer_ask_gate::PeerAskHooks for crate::ops::delivery_host::Host {
-        fn is_local_agent(&self, store: &dyn cas_store::AgentStore, token: &str) -> bool {
-            resolve_agent_identity(store, token).is_some()
-        }
-    }
-
-    impl issue_reconcile::IssueReconcileHooks for Host {
-        fn blocks_issue_close(&self, close: &issue_reconcile::DeliveryClose) -> bool {
-            matches!(
-                close,
-                issue_reconcile::DeliveryClose::Held(_) | issue_reconcile::DeliveryClose::NotEligible
-            )
-        }
-    }
+    use crate::{finding_triage, github_issue_attach};
 
     impl cas_delivery::fast_lane::FastLaneHooks for crate::ops::delivery_host::Host {
         fn finding_label(&self) -> &'static str {

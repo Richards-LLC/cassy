@@ -21,7 +21,6 @@ pub trait DeliveryHost:
     + crate::factory_standby::StandbyResumer
     + crate::fast_lane::FastLaneHooks
     + crate::fast_lane_walk::FastLaneWalkHooks
-    + crate::peer_ask_gate::PeerAskHooks
     + crate::pending_delivery::DeliveryHooks
     + crate::pinned_lane::LaneRepository
     + crate::retrieval_eval::RetrievalHooks

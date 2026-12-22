@@ -195,7 +195,6 @@ pub trait FactoryOpsHost: Send + Sync {
         head: &str,
     ) -> Result<(BTreeMap<String, JourneySelection>, Option<Safety>), String>;
     /// The registered agent an assignee names, by ID or name.
-    fn resolve_agent_identity(&self, agents: &dyn AgentStore, assignee: &str) -> Option<Agent>;
     /// The repository root a work target resolves to.
     fn repo_root(&self, cas_root: &Path, target: &WorkTarget) -> Result<PathBuf, String>;
     /// The work target a child inherits from its epic, unless pinned.
@@ -396,9 +395,6 @@ impl FactoryOpsHost for UnitTestHost {
         _: &str,
     ) -> Result<(BTreeMap<String, JourneySelection>, Option<Safety>), String> {
         needs_application("impact_selection")
-    }
-    fn resolve_agent_identity(&self, _: &dyn AgentStore, _: &str) -> Option<Agent> {
-        needs_application("resolve_agent_identity")
     }
     fn repo_root(&self, _: &Path, _: &WorkTarget) -> Result<PathBuf, String> {
         needs_application("repo_root")

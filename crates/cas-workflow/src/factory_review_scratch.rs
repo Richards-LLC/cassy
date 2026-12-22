@@ -14,11 +14,6 @@ pub use crate::host::Application;
 
 pub trait ReviewScratchHooks {
     fn repo_root(&self, cas: &Path, target: &cas_types::WorkTarget) -> Result<PathBuf>;
-    fn resolve_agent_identity(
-        &self,
-        agents: &dyn cas_store::AgentStore,
-        assignee: &str,
-    ) -> Option<cas_types::Agent>;
     fn seed_review_target_from_worker(
         &self,
         cas: &Path,
@@ -538,7 +533,7 @@ pub fn seed_target_from_worker(cas: &Path, checkout: &Path) -> Result<()> {
     let worker = task
         .assignee
         .as_deref()
-        .and_then(|assignee| ReviewScratchHooks::resolve_agent_identity(&*Application, agents.as_ref(), assignee))
+        .and_then(|assignee| cas_store::resolve_agent_identity(agents.as_ref(), assignee))
         .filter(|agent| agent.role == cas_types::AgentRole::Worker);
     if let Some(worker) = worker {
         let source = worker

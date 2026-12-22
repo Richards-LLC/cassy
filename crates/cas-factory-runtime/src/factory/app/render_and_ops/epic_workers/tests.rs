@@ -1999,6 +1999,28 @@ pub fn preassign_refuses_live_display_name_holder() {
     let unchanged = store.get("cas-live-holder").unwrap();
     assert_eq!(unchanged.assignee.as_deref(), Some(holder));
     assert_eq!(unchanged.status, TaskStatus::InProgress);
+
+    // cas-7f48: a stored id is held by a live respawn in its own session, but
+    // not by a live worker that shares the name in another session.
+    for (task_id, dead_id, live_session, restaffed) in [
+        ("cas-other-session", "x1", "session-b", true),
+        ("cas-respawned", "x2", "session-a", false),
+    ] {
+        let name = format!("worker-{dead_id}");
+        let mut dead = cas_types::Agent::new(dead_id.into(), name.clone());
+        dead.role = cas_types::AgentRole::Worker;
+        dead.factory_session = Some("session-a".into());
+        agents.register(&dead).unwrap();
+        dead.status = cas_types::AgentStatus::Shutdown;
+        dead.last_heartbeat = chrono::Utc::now() - chrono::Duration::hours(1);
+        agents.update(&dead).unwrap();
+        let mut live = cas_types::Agent::new(format!("live-{dead_id}"), name);
+        live.role = cas_types::AgentRole::Worker;
+        live.factory_session = Some(live_session.into());
+        agents.register(&live).unwrap();
+        store.add(&task_with(task_id, Some(dead_id), TaskStatus::InProgress)).unwrap();
+        assert_eq!(assign_task_to_new_worker(&cas_dir, task_id, "replacement-worker"), restaffed, "{task_id}");
+    }
 }
 
 /// A worker's block belongs to that worker. Retiring it and pre-assigning a

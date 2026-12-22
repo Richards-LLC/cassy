@@ -750,17 +750,43 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(earlier[0]["repair"].as_str().unwrap().contains("retry only the failed rows"), "{earlier:?}");
     assert!(prompt.contains(crate::mcp::tools::core::workflow::premerge_verification::automatic::APPROACH_REVIEW));
 
-    // Once recorded, that rejection holds the worker's next version as well.
+    // Once recorded, that rejection holds the next version whoever moves it:
+    // the daemon following the push, the supervisor's merge or the worker's close.
     reject_repeat_review_gh2373(&f, id, "The kept row overwrites a newer one").await;
-    env.set("CAS_AGENT_ROLE", "worker");
+    for mut agent in agents.list(None).unwrap() {
+        agent.factory_session = Some("approach-fixture".into());
+        agents.update(&agent).unwrap();
+    }
     push("a third version");
-    let parked = f.task(id).deliverables.factory_branch_anchor;
+    let third = git(&checkout, &["rev-parse", "HEAD"]);
+    let follow = || crate::factory_delivery_wake::follow_parked_pushes(&f.cas_dir(), "approach-fixture").unwrap();
+    let state = || (f.task(id).deliverables.factory_branch_anchor,
+        cas_store::get_latest_verification_dispatch(&f.cas_dir(), id).unwrap().map(|dispatch| (dispatch.id, dispatch.state)));
+    let held = state();
+    follow();
+    follow();
+    assert_eq!(state(), held);
+    let told = crate::store::open_prompt_queue_store(&f.cas_dir()).unwrap().peek_all(50).unwrap().into_iter()
+        .filter(|row| row.target == WORKER && row.summary.as_deref().is_some_and(|summary| summary.contains("ruling"))).count();
+    assert_eq!(told, 1, "the worker hears once that its push waits");
+    let supervisor = CasCore::with_daemon(f.cas_dir(), None, None);
+    supervisor.set_agent_id_for_testing("nocode-supervisor-session".into());
+    let unmerged = supervisor.worktree_merge(&format!("{LANE}-{id}"), false, Some(id), false, Some(false), false, None).await.unwrap_err();
+    assert_eq!(crate::gates::codes_in(&unmerged.message), ["G-172"], "{unmerged}");
+    assert_eq!(state(), held);
+    env.set("CAS_AGENT_ROLE", "worker");
     let refused = close().await;
     assert_eq!(crate::gates::codes_in(&refused), ["G-172"], "{refused}");
-    assert_eq!(f.task(id).deliverables.factory_branch_anchor, parked);
+    assert_eq!(state(), held);
+
+    // The ruling releases the same push, and nothing announces a hold again.
     env.set("CAS_AGENT_ROLE", "supervisor");
-    request(format!("approach: simplify\n{second}")).await.unwrap();
-    assert_eq!(f.task(id).status, TaskStatus::Open);
+    supervisor.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
+        id: id.into(), note_type: "decision".into(), note: "approach: simplify".into(), reason: None, supervisor_override: None,
+    })).await.unwrap();
+    assert!(crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_none());
+    follow();
+    assert_eq!(state().0, Some(third));
 }
 
 /// Ordinary parks must make all close-reason proof portable before handing

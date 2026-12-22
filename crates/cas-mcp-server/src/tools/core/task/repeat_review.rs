@@ -213,7 +213,8 @@ fn rejected_verdicts(root: &Path, task_id: &str) -> anyhow::Result<Vec<cas_types
     Ok(verdicts)
 }
 
-/// The recorded rejection of the delivery parked now, if it has one.
+/// The recorded rejection of the delivery parked now, if it has one. A return
+/// that passes it on is not a second rejection.
 fn parked_rejection(root: &Path, task_id: &str) -> anyhow::Result<Option<String>> {
     let Some(dispatch) = cas_store::get_latest_verification_dispatch(root, task_id)?
         .filter(|dispatch| dispatch.state != cas_types::VerificationDispatchState::Invalidated) else { return Ok(None) };
@@ -241,21 +242,42 @@ fn rules_on_approach(text: &str) -> bool {
 }
 
 /// From the second rejection the supervisor rules on the approach before anyone
-/// builds a third version. `returning` is the reason of the supervisor's own
-/// request_changes, itself a rejection when it cites a review nobody recorded.
+/// builds a third version. The debt comes from the task's history: a pushed
+/// version replaces the latest dispatch, never the rejections. `returning` is the
+/// reason of the supervisor's own request_changes, itself a rejection when it
+/// cites a review nobody recorded.
 pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>) -> anyhow::Result<Option<McpError>> {
-    let rejected = rejected_verdicts(root, task_id)?;
+    if returning.is_some_and(rules_on_approach) { return Ok(None); }
+    let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
+    let rejected: Vec<_> = verdicts.iter().filter(|verdict| verdict.is_rejected()).collect();
     let returns = supervisor_returns(root, task_id)?;
-    // A return invalidates its dispatch, so a parked rejection is one nobody has answered.
-    let unanswered = parked_rejection(root, task_id)?;
-    let unrecorded = unanswered.is_none() && returning.is_some_and(cites_review);
-    let count = rejected.len() + unrecorded_rejections(root, task_id)? + usize::from(unrecorded);
-    if count < 2 || returning.is_some_and(rules_on_approach) || unanswered.is_none() && !unrecorded { return Ok(None); }
-    let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
-    let since = verdict.map(|verdict| verdict.created_at).max(returns.iter().map(|(at, _)| *at).max());
-    let ruled = task_events(root, task_id)?.iter().any(|event| Some(event.created_at) >= since
+    let unrecorded = returns.iter().filter(|(_, returned)| returned["rejection"] == true).map(|(at, _)| *at);
+    let newest = rejected.iter().map(|verdict| verdict.created_at).chain(unrecorded.clone()).max();
+    let returned = returns.iter().map(|(at, _)| *at).max();
+    let another = returning.is_some_and(cites_review) && parked_rejection(root, task_id)?.is_none();
+    let count = rejected.len() + unrecorded.count() + usize::from(another);
+    if count < 2 { return Ok(None); }
+    // A return goes through only when nothing is owed, so one settles every
+    // rejection up to it. So does an approval. Neither answers `another`.
+    let approved = verdicts.iter().filter(|verdict| verdict.status == cas_types::VerificationStatus::Approved)
+        .map(|verdict| verdict.created_at).max();
+    let settled = !another && returned.max(approved) >= newest;
+    let since = if another { newest.max(returned) } else { newest };
+    let ruled = settled || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
         && supervisor_decisions(std::slice::from_ref(event)).any(rules_on_approach));
+    let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
     Ok((!ruled).then(|| repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64))))
+}
+
+/// Whether a version pushed to a parked delivery stays on its branch until the
+/// supervisor rules. The worker hears it once per rejection, not on every poll.
+pub(crate) fn holds_pushed_version(root: &Path, task: &cas_types::Task) -> anyhow::Result<bool> {
+    let Some(owed) = approach_ruling_owed(root, &task.id, None)? else { return Ok(false) };
+    let count = owed.data.as_ref().map(|data| data["count"].to_string()).unwrap_or_default();
+    if let Err(error) = super::lifecycle::supervisor_push::queue_approach_wait_notice(root, task, &count) {
+        tracing::warn!(task_id = %task.id, %error, "worker not told that its push waits for a ruling");
+    }
+    Ok(true)
 }
 
 /// Whether an earlier round than `dispatch` already rejected this task: a
@@ -284,17 +306,17 @@ pub(crate) fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<V
 
 // gate[G-172 repair]: Repeated rejections hold for the supervisor's ruling on the approach
 fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Option<u64>) -> McpError {
-    let count = count.map_or_else(|| "at least 2".into(), |count| count.to_string());
+    let rejections = count.map_or_else(|| "at least 2".into(), |count| count.to_string());
     McpError {
         code: ErrorCode::INVALID_PARAMS,
         message: crate::gates::tag("G-172", format!(
-            "SUPERVISOR DECISION: {task_id} has {count} rejections. No repair goes out and no new version parks until you rule on the approach. \
+            "SUPERVISOR DECISION: {task_id} has {rejections} rejections. No repair goes out and no new version parks until you rule on the approach. \
              Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. \
              Then put one line in the request_changes reason or in a decision note: `approach: keep <why the simplest safe version is not enough>`, \
              `approach: simplify` (build the simplest safe version) or `approach: drop`. If you keep it, fix every finding in one repair. \
              No review named a simplest version? Run verification action=review_prompt task_id={task_id}."
         )).into(),
-        data: Some(serde_json::json!({"rule_id":REPEAT_REVIEW_RULE_ID, "task_id":task_id, "rejection_id":rejection_id})),
+        data: Some(serde_json::json!({"rule_id":REPEAT_REVIEW_RULE_ID, "task_id":task_id, "rejection_id":rejection_id, "count":count})),
     }
 }
 
@@ -438,6 +460,7 @@ fn transition_key(task_id: &str, rejection: &str) -> String {
 }
 
 pub fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<RepeatHold>> {
+    if approach_ruling_owed(root, task_id, None)?.is_none() { return Ok(None); }
     let Some((rejection, _, count)) = latest_repeated_rejection(root, task_id)? else {
         return Ok(None);
     };

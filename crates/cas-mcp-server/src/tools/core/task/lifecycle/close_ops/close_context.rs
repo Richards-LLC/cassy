@@ -32,6 +32,9 @@ pub(super) fn request_close_verification_dispatch(
     no_code_close: Option<(&Task, &Task)>,
     reviewed_proof: Option<&str>,
 ) -> Result<CloseVerificationDispatch, McpError> {
+    if let Some(owed) = crate::tools::core::task::repeat_review::approach_ruling_owed(cas_root, task_id, None)
+        .map_err(|error| McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the rejections of {task_id}: {error}"), None))?
+    { return Err(owed); }
     let prerequisite = boundary.repository.as_ref().and_then(|proof| {
         crate::store::open_task_store(cas_root).map_err(|e| e.to_string())
             .and_then(|tasks| {

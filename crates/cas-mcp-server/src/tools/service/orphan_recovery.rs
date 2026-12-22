@@ -250,9 +250,7 @@ pub fn format_recently_died_while_leased(
 #[cfg(test)]
 mod cas_3dcb_death_relay_tests {
     use super::*;
-    use crate::store::{open_prompt_queue_store, open_task_store};
     use cas_observe::test_support::Fixture;
-    use cas_store::NotificationPriority;
     use cas_types::{AgentRole, Event, EventEntityType, Task};
 
     #[test]

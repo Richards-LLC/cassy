@@ -187,7 +187,8 @@ fn test_sqlite_task_store_full_lifecycle() {
 
     // Generate ID
     let id = store.generate_id().expect("Failed to generate ID");
-    assert!(id.starts_with("cas-"));
+    // Shorter ids repeat across machines that have not synced (cas-b885).
+    assert!(id.strip_prefix("cas-").is_some_and(|hex| hex.len() == 8), "{id}");
 
     // Create and add task
     let mut task = Task::new(id.clone(), "Implement feature X".to_string());

@@ -140,7 +140,7 @@ export interface SessionState {
   rows: number;
 }
 
-export type OperatorTurnKind = "answer" | "status" | "receipt" | "ask" | "blocker" | "secret";
+export type OperatorTurnKind = "answer" | "status" | "receipt" | "ask" | "blocker" | "secret" | "progress";
 
 export interface ArtifactRef {
   artifact_id: string;

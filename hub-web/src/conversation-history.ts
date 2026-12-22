@@ -841,13 +841,14 @@ export class ConversationHistory {
    * its receipt (journey F10): the send most likely arrived, so its card
    * settles instead of inviting a blind resend. A turn that arrived before
    * the give-up does not count: it is the crossing turn that made the
-   * receipt overdue in the first place (cas-1185).
+   * receipt overdue in the first place (cas-1185). Nor does a progress note,
+   * which answers nothing.
    */
   repliedSince(send: ConversationSend): boolean {
     const index = this.events.findIndex((event) => event.kind === "send" && event.value === send);
     if (index < 0) return false;
     const since = send.unconfirmedAt;
-    return this.events.slice(index + 1).some((event) => event.kind === "reply" && (since === undefined || (event.arrivedAt ?? event.at ?? 0) > since));
+    return this.events.slice(index + 1).some((event) => event.kind === "reply" && event.value.kind !== "progress" && (since === undefined || (event.arrivedAt ?? event.at ?? 0) > since));
   }
   /** Queue acceptance and proven transport delivery remain visible across devices/reloads until a linked reply. */
   showsDeliveryStatus(send: ConversationSend): boolean {

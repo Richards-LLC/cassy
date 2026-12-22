@@ -326,7 +326,9 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
     // start a new group. (Splitting on the mark alone would regroup a thread
     // on reload, where a first live turn's mark is settled differently.)
     const apart = group !== undefined && at !== undefined && groupLastAt !== undefined && at - groupLastAt >= GROUP_SPLIT_MS;
-    if (!group || group.side !== turn.side || apart || group.turns.length >= (options.groupSize ?? Infinity)) {
+    // Progress notes and answers are drawn differently, so they never share a group.
+    const mixed = group !== undefined && (group.turns[0]!.kind === "progress") !== (turn.kind === "progress");
+    if (!group || group.side !== turn.side || apart || mixed || group.turns.length >= (options.groupSize ?? Infinity)) {
       closeGroup();
       group = { type: "group", key: `group:${turn.key}`, side: turn.side, turns: [], time: undefined };
       items.push(group);

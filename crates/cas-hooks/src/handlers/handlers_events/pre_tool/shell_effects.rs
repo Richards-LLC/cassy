@@ -2294,14 +2294,14 @@ fn collect_script(
                 } else {
                     env_split_string_payload(&words)
                 };
-                if let Some(payload) = &payload {
+                if let Some(payload) = payload.as_deref().and_then(|payload| payload.strip_prefix("env ")) {
                     let candidates: Vec<bool> = words
                         .iter()
                         .zip(&word_literals)
                         .filter(|(word, _)| {
                             *word == payload
-                                || word.strip_prefix("-S") == Some(payload.as_str())
-                                || word.strip_prefix("--split-string=") == Some(payload.as_str())
+                                || word.strip_prefix("-S") == Some(payload)
+                                || word.strip_prefix("--split-string=") == Some(payload)
                         })
                         .map(|(_, literal)| *literal)
                         .collect();

@@ -1399,6 +1399,20 @@ pub fn cas_9efb_docs_only_and_cancelled_ci_have_terminal_decisions() {
     assert!(f.relay().is_empty());
     f.app.merge_alert_retries.now = Some(docs_now + chrono::Duration::minutes(10));
     assert!(f.relay().is_empty(), "docs-only work has no missing-CI decision");
+    // cas-0f70: Markdown compiled into the binary is code, so its missing CI is.
+    let docs_tip = git(f.repo.path(), &["rev-parse", "HEAD"]);
+    let skill = f.repo.path().join("cas-cli/src/builtins/skills/guide.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(skill, "embedded\n").unwrap();
+    git(f.repo.path(), &["add", "cas-cli"]);
+    git(f.repo.path(), &["commit", "-qm", "embedded skill"]);
+    git(f.repo.path(), &["push", "-q", "origin", "factory/merge-w"]);
+    f.app.merge_alert_retries.now = Some(docs_now + chrono::Duration::minutes(11));
+    f.relay();
+    f.app.merge_alert_retries.now = Some(docs_now + chrono::Duration::minutes(22));
+    assert_eq!(f.relay().len(), 1, "an embedded skill with no CI needs a decision");
+    git(f.repo.path(), &["reset", "-q", "--hard", &docs_tip]);
+    git(f.repo.path(), &["push", "-q", "--force", "origin", "factory/merge-w"]);
     std::fs::write(
         f.app.cas_dir.join("ci.json"),
         serde_json::json!({"check_runs": [{

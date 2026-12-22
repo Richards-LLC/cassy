@@ -655,7 +655,9 @@ pub(super) const SUDO_VALUE_OPTIONS: &[&str] = &[
 ];
 
 /// The command string an `env -S STRING` / `--split-string[=]STRING` runs,
-/// for statements whose executable position is `env` (cas-cfd6).
+/// for statements whose executable position is `env` (cas-cfd6). It keeps an
+/// `env ` prefix: the string's words are `env` operands, so a leading
+/// `NAME=value` follows `env`'s rule, not the shell's (cas-d6ae).
 pub(super) fn env_split_string_payload(words: &[String]) -> Option<String> {
     // Only an `env` in command position: after leading assignments and the
     // wrappers the build guard already unwraps, never a quoted argument.
@@ -677,16 +679,18 @@ pub(super) fn env_split_string_payload(words: &[String]) -> Option<String> {
     while index < words.len() {
         let word = words[index].as_str();
         if let Some(value) = word.strip_prefix("--split-string=") {
-            return Some(value.to_string());
+            return Some(format!("env {value}"));
         }
         if word == "-S" || word == "--split-string" {
-            return words.get(index + 1).cloned();
+            return words.get(index + 1).map(|value| format!("env {value}"));
         }
         if let Some(value) = word.strip_prefix("-S").filter(|value| !value.is_empty()) {
-            return Some(value.to_string());
+            return Some(format!("env {value}"));
         }
         if word == "--" || !(word.starts_with('-') || word.contains('=')) {
-            return None;
+            // The program may be another `env`, directly or behind a wrapper.
+            let program = words[index..].iter().position(|word| word != "--" && !word.contains('='))?;
+            return env_split_string_payload(&words[index + program..]);
         }
         index += if ENV_VALUE_OPTIONS.contains(&word) { 2 } else { 1 };
     }
@@ -731,15 +735,17 @@ pub(super) fn executable_word_index_with_alternatives(
                 while index < words.len() {
                     let word = words[index].as_str();
                     if word == "--" {
+                        // Ends the options; `NAME=value` operands may follow.
                         index += 1;
+                        while words.get(index).is_some_and(|word| word.contains('=')) {
+                            index += 1;
+                        }
                         break;
                     } else if ENV_VALUE_OPTIONS.contains(&word) {
                         index += 2;
-                    } else if word.starts_with('-')
-                        || word
-                            .split_once('=')
-                            .is_some_and(|(name, _)| is_shell_variable_name(name))
-                    {
+                    } else if word.starts_with('-') || word.contains('=') {
+                        // `env` takes any `NAME=value`, not only shell
+                        // identifiers (cas-d6ae).
                         index += 1;
                     } else {
                         break;

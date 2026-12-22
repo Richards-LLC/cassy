@@ -9,9 +9,9 @@
 //! proof by tree hash.
 //!
 //! No timer batches work: a candidate is built only when none is in flight,
-//! from deliveries whose required reviews stand. Displaced approvals go
-//! first. A moved target or a changed member spends the proof and the
-//! candidate is rebuilt. A red batch drops the one member whose
+//! from deliveries whose required reviews stand. A group holding a P0 goes
+//! first, then displaced approvals. A moved target or a changed member spends
+//! the proof and the candidate is rebuilt. A red batch drops the one member whose
 //! own tip run is red and proves the reduced batch once; with no single
 //! culprit, or a red re-proof, a multi-member batch bisects into halves until a
 //! failing member is isolated. Surviving deliveries re-batch ahead of fresh
@@ -174,6 +174,25 @@ impl State {
             .chain(self.candidate.iter().flat_map(|candidate| &candidate.members))
             .chain(self.red.iter().map(|red| &red.member))
             .chain(self.unbuilt.iter().map(|unbuilt| &unbuilt.member))
+    }
+
+    /// The trunk authorization of `member`'s revision after another call for
+    /// it: both must grant it, so no call widens what is queued. Its place and
+    /// its proof do not depend on the flag.
+    fn narrow_trunk(&mut self, member: &Member) -> Member {
+        let allow_trunk = member.allow_trunk
+            && self.members().filter(|own| own.same_revision(member)).all(|own| own.allow_trunk);
+        self.waiting.iter_mut()
+            .chain(&mut self.singles)
+            .chain(self.pending_batches.iter_mut().flatten())
+            .chain(self.bisections.iter_mut().flatten())
+            .chain(&mut self.reproof)
+            .chain(self.candidate.iter_mut().flat_map(|candidate| &mut candidate.members))
+            .chain(self.red.iter_mut().map(|red| &mut red.member))
+            .chain(self.unbuilt.iter_mut().map(|unbuilt| &mut unbuilt.member))
+            .filter(|own| own.same_revision(member))
+            .for_each(|own| own.allow_trunk = allow_trunk);
+        Member { allow_trunk, ..member.clone() }
     }
 
     fn passive_member(&self, member: &Member) -> Member {
@@ -545,12 +564,26 @@ impl Engine<'_> {
 
     /// Select only between proofs. A review may resolve while a peer runs.
     /// Leave the rest in their own group for the next selection, even when
-    /// that peer's landing moves the target.
+    /// that peer's landing moves the target. The group of a P0 goes first,
+    /// with the P0 at its front, where no peer's conflict can leave it out.
     fn next_group(&self, state: &mut State, tip: &str) -> Vec<Member> {
         let ready = |member: &Member| self.review_stands(member, tip, None);
+        let tasks = crate::store::open_task_store(self.root).ok();
+        let urgent = |member: &Member| tasks.as_ref().and_then(|tasks| tasks.get(&member.task).ok())
+            .is_some_and(|task| task.priority == cas_types::Priority::CRITICAL);
+        let first = |member: &Member| urgent(member) && ready(member);
+        if let Some(index) = state.pending_batches.iter().position(|batch| batch.iter().any(first)) {
+            state.pending_batches[..=index].rotate_right(1);
+        } else if let Some(index) = state.singles.iter().position(first) {
+            return vec![state.singles.remove(index)];
+        } else if state.waiting.iter().any(first) {
+            state.waiting.sort_by_key(|member| !urgent(member));
+            return std::mem::take(&mut state.waiting);
+        }
         for batch in &mut state.pending_batches {
-            let eligible: Vec<_> = batch.extract_if(.., |member| ready(member)).collect();
+            let mut eligible: Vec<_> = batch.extract_if(.., |member| ready(member)).collect();
             if !eligible.is_empty() {
+                eligible.sort_by_key(|member| !urgent(member));
                 // A deferred review is no longer part of the red split.
                 for family in &mut state.bisections {
                     family.retain(|member| !batch.contains(member));
@@ -845,11 +878,13 @@ impl Engine<'_> {
         Ok(())
     }
 
-    fn enqueue(&self, state: &mut State, member: &Member) {
-        let keep = |own: &Member| own.task != member.task || own == member;
-        if let Some(old) = state.candidate.as_ref().and_then(|candidate| candidate.members.iter().find(|own| !keep(own))) {
-            let loss = (!old.same_revision(member)).then_some("was replaced");
-            let spent = state.dissolve(&member.task, loss);
+    /// Queue `member`, and return it as the queue holds it. Only another
+    /// revision of its task spends a proof.
+    fn enqueue(&self, state: &mut State, member: &Member) -> Member {
+        let member = state.narrow_trunk(member);
+        let keep = |own: &Member| own.task != member.task || *own == member;
+        if state.candidate.as_ref().is_some_and(|candidate| !candidate.members.iter().all(keep)) {
+            let spent = state.dissolve(&member.task, Some("was replaced"));
             self.retire(state, &spent);
         }
         state.waiting.retain(keep);
@@ -857,9 +892,10 @@ impl Engine<'_> {
         state.red.retain(|red| keep(&red.member));
         state.unbuilt.retain(|unbuilt| keep(&unbuilt.member));
         state.retain_pending(keep);
-        if !state.members().any(|own| own == member) {
+        if !state.members().any(|own| *own == member) {
             state.waiting.push(member.clone());
         }
+        member
     }
 
     pub(super) fn stage(&self, tip: &str, members: &[Member], passive: bool) -> Result<(), String> {
@@ -936,7 +972,7 @@ impl Engine<'_> {
     }
 
     fn admit_in(&self, state: &mut State, tip: &str, member: &Member) -> Result<Proven, Hold> {
-        self.enqueue(state, member);
+        let member = &self.enqueue(state, member);
         let own = |queued: &Member| queued == member;
         if let Some(red) = state.red.iter().find(|red| own(&red.member)) {
             let refusal = match &red.job {
@@ -1057,7 +1093,7 @@ impl Engine<'_> {
         let head = proven.receipt.head.as_str();
         if proven.batch() && let Err(error) = covers {
             let spent = state.dissolve(&member.task, None);
-            state.singles.push(member.clone());
+            state.singles.extend(spent.members.iter().filter(|own| own.task == member.task).cloned());
             self.retire(state, &spent);
             return Err(pending(&member.sha, None, format!(
                 "Landing candidate {head}: this delivery cannot land behind its batch ({error}). It is proven alone.\n\n",
@@ -2195,6 +2231,45 @@ mod tests {
         wt.status = cas_types::WorktreeStatus::Removed;
         worktrees.update(&wt).unwrap();
         assert_eq!(standing(&member), Some(false));
+    }
+
+    /// cas-0d5d: the poll staged a delivery without allow_trunk and its armed
+    /// retry carried it. Either order keeps the place and the proof, and
+    /// neither leaves the queue holding an authorization one call lacked.
+    #[test]
+    fn retry_with_another_allow_trunk_lands_on_the_same_proof() {
+        for (queued, retried) in [(false, true), (true, false)] {
+            let fixture = Fixture::new();
+            let a = Member { allow_trunk: queued, ..fixture.delivery("a") };
+            stage_delivery(fixture.root(), &fixture.repo, "main", &a);
+            let proven = fixture.candidate();
+            fixture.checks(proven.head(), &complete());
+
+            let retry = Member { allow_trunk: retried, ..a.clone() };
+            stage_delivery(fixture.root(), &fixture.repo, "main", &retry);
+            let kept = fixture.candidate();
+            assert_eq!(kept.head(), proven.head(), "queued {queued}, retried {retried}");
+            assert_eq!(kept.members, [Member { allow_trunk: false, ..a }], "no call widens the queued authorization");
+            assert_eq!(fixture.merge(&retry).unwrap(), proven.head());
+        }
+    }
+
+    /// cas-0d5d: a P0 is proven next, ahead of a displaced group that would
+    /// otherwise go first.
+    #[test]
+    fn waiting_p0_goes_into_the_next_candidate() {
+        let fixture = Fixture::new();
+        let (a, b, c) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"));
+        let urgent = fixture.delivery("urgent");
+        let mut task = fixture.task(&urgent);
+        task.priority = cas_types::Priority::CRITICAL;
+        crate::store::open_task_store(fixture.root()).unwrap().update(&task).unwrap();
+        fixture.stage(&[a.clone(), b.clone(), c.clone()]);
+        fixture.stage(&[urgent.clone()]);
+        fixture.withdraw(&a);
+        fixture.stage(&[]);
+        assert_eq!(fixture.candidate().members, [urgent]);
+        assert_eq!(fixture.state().pending_batches, [vec![b, c]], "the displaced group keeps its place behind it");
     }
 
     /// cas-8ac3: a delivery the queue cannot build is refused with what

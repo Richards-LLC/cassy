@@ -4,19 +4,20 @@ A living, **newest-first** ledger of Google Antigravity CLI (`agy`) releases and
 should respond to each. Sibling to `claude-code-changelog-diary.md`,
 `codex-changelog-diary.md` and `grok-changelog-diary.md`.
 
-**Antigravity is not a Cassy harness yet.** There is no `cli=` value, no `PtyConfig`, no
-spawn args and no conformance receipt for it (a repo search on 2026-12-07 finds no Antigravity
-code outside one ideation note). EPIC cas-df8e adds install, `update-ai` and subscription usage
-(cas-14cc). So this diary differs from its siblings in one way: a verdict here is a **design
-input** for that integration, not a response to a shipped Cassy change. 👀 means "the
-integration must account for this", not "verify on upgrade".
+**Antigravity is a Cassy harness.** `cli=agy` launches supervisors and workers in the `agy` TUI
+(`crates/cas-mux/src/backend/agy.rs:17`), one-shot `agy -p` runs do pre-merge reviews
+(`crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/automatic.rs:544`), and
+`agy usage` feeds the account screens (`cas-cli/src/cli/limits/antigravity.rs:176`). A verdict
+here is a response to that shipped code. Entries for 1.5.25 and older were written on
+2026-12-07, before the integration; where it settled one of their open points, the entry says
+**Settled**.
 
-The CLI (`agy`) is the only surface Cassy would drive. The Antigravity App (2.x), IDE
-(standalone 2.x plus editor extensions) and Python SDK ship on their own versions, listed under
-[Version status](#version-status) and not tracked per release.
+Cassy drives the TUI and `-p`. It does not use `agy acp`, `agy server`, `--hub` or Remote
+Control. The Antigravity App (2.x), IDE and Python SDK ship on their own versions and are not
+tracked here.
 
-CLI release notes live on the GitHub **releases page** of `google-antigravity/antigravity-cli`.
-Every tag is a plain `X.Y.Z` stable; there are no pre-releases and no `CHANGELOG.md`.
+CLI release notes live on the GitHub **releases page** of `google-antigravity/antigravity-cli`;
+`agy changelog` prints the same notes offline. Every tag is a plain `X.Y.Z` stable.
 
 ## How to update
 
@@ -24,228 +25,168 @@ When a new `agy` ships (about one release every day or two):
 
 1. Pull releases: `gh release list -R google-antigravity/antigravity-cli --limit 15`.
 2. Read notes: `gh release view <X.Y.Z> -R google-antigravity/antigravity-cli --json body --jq .body`
-3. Verdict only the items that touch the **touchpoints** below. Most items (Remote Control
-   browser view, voice, themes, plugins marketplace, swarm UI, Windows, enterprise gateway) are
-   orthogonal. Give an unremarkable release no entry; fold it into a range row.
-4. Add a newest-first entry + index row. File a Cassy task only when work is actually required.
-5. **Version gap matters:** keep **validated pin** vs **locally installed** vs **latest** honest.
-   The pin is "none" until a typed conformance receipt exists.
-6. After the diary update merges, the shared **#cas-internal** harness thread follows
-   [the release Slack rubric](../RELEASE_SLACK_RUBRIC.md). That rubric names the Claude, Codex
-   and Grok diaries only, so an Antigravity reply is a rubric change, not a diary edit.
+3. Check the installed binary: `agy --version`, `agy --help`, `agy help <subcommand>`.
+4. Verdict only the items that touch the **touchpoints** below. Most items (ACP, Remote Control
+   browser view, remote agents, voice, themes, plugin marketplace, swarm UI, Windows, enterprise
+   sign-in) are orthogonal. Fold an unremarkable release into a range row.
+5. Add a newest-first entry + index row. File a Cassy task only when work is actually required.
+6. **Version gap matters:** keep **validated receipt** vs **locally installed** vs **latest**
+   honest.
+7. After the diary update merges, the shared **#cas-internal** harness thread follows
+   [the release Slack rubric](../RELEASE_SLACK_RUBRIC.md).
 
-**Verdict legend:** ✅ no action · 🟢 already covered · 👀 watch (design input for the
-Antigravity integration) · 🔧 fix shipped · 🏗 EPIC · ⏭ n/a
+**Verdict legend:** ✅ no action · 🟢 already covered or settled by Cassy's code · 👀 watch
+(touches a Cassy dependency) · 🔧 work needed or fix shipped · 🏗 EPIC · ⏭ n/a
 
 ## Version status
 
-- **Cassy validated against:** **none.** No launch config, receipt or live run exists.
-- **Locally installed:** **none.** `agy` is not on `PATH` and `~/.gemini/antigravity-cli` does
-  not exist on this host (checked 2026-12-07). Every claim in this diary is therefore from
-  release notes and official docs; nothing was run live.
-- **Latest stable:** **1.5.25** (2026-12-05, GitHub "Latest"). The GitHub page lists **106**
-  releases, **1.0.4** (2026-06-01) through 1.5.25; 1.0.4 is the oldest tag on it, so it is
-  this diary's **seed floor**. The official
-  [download page](https://antigravity.google/download/) still advertises CLI **1.5.16**, nine
-  releases behind GitHub; trust GitHub.
-- **Other surfaces (2026-12-07):** Antigravity App **2.38.0** (2026-12-03), Antigravity IDE
-  **2.10.0**, Python SDK **0.1.24**, VS Code extension 1.14.0, JetBrains/Zed/Xcode 1.5.0.
-- **Method and gaps:** every one of the 106 release bodies was fetched and swept by keyword
-  (hooks, ACP, MCP, rules/AGENTS.md, update, usage/quota, headless/print mode, permissions,
-  sessions/paths, env vars, TUI input); the matching lines were read, not every line of every
-  note. The
-  [docs changelog](https://antigravity.google/docs/changelog/) comes back from Exa capped at
-  15 000 characters, so only App **2.36.0–2.38.0** were readable; its CLI, IDE and SDK sections
-  were not read. Field names of `agy usage --json` are not documented on the pages read.
+- **Cassy validated against:** **1.5.26**, typed receipt
+  `crates/cas-pty/conformance/antigravity-cli-1.5.26-2026-12-08.json`
+  (`crates/cas-pty/src/conformance.rs:171`). One line of it, the factory-daemon spawn, ran on
+  1.5.28. The live contract test pins 1.5.26
+  (`crates/cas-mux/tests/agy_factory_contract_runtime.rs:29`), so it needs a new pin before it
+  can run on 1.6.2. The receipt's `liveness_from_agy_transcript` row still says
+  "not covered"; that reader has shipped since (see Sessions below).
+- **Locally installed (soundwave):** **1.6.2** (checked 2026-12-22).
+- **Latest stable:** **1.6.2** (2026-12-22, GitHub "Latest"). The GitHub page lists **116**
+  releases back to **1.0.4** (2026-06-01), this diary's **seed floor**.
+- **Newer than the receipt:** preflight reports version drift and still allows the launch
+  (`crates/cas-factory-ops/src/factory_preflight.rs:1420`).
+- **Method for 1.5.26–1.6.2 (2026-12-22):** release bodies fetched and filtered for the
+  touchpoints; claims checked against Cassy's code and `agy` 1.6.2 `--help`; one live
+  `agy -p` run in an empty folder (the reviewer finding below). Anything else about runtime
+  behavior is from the notes, not from a run.
 
 ## Cassy ↔ Antigravity touchpoints (what a release can break)
 
-Nothing below is wired yet; this is the surface an `agy` harness would have to hold. Items marked
-*(docs)* come from official docs or the reference page, *(notes)* from release notes. Re-verify
-on a live `agy` before any of it becomes code.
+### Launch and permissions
 
-### Headless and structured drivers
+- **Pane launch:** `PtyConfig::agy` (`crates/cas-pty/src/pty.rs:1983`) passes
+  `--dangerously-skip-permissions` (line 2030), then `--model` and sometimes `--effort`. A model
+  that names its tier (`gemini-4-neon-xhigh`) goes alone, and an effort is folded into the model
+  name (`pty.rs:2052`). The default is `gemini-4-neon-xhigh`
+  (`crates/cas-factory/policy/lane-registry.toml:292`).
+- **No human at the pane:** onboarding flags and workspace trust are written before launch
+  (`crates/cas-pty/src/agy_config.rs:259`). A failed write refuses the launch
+  (`crates/cas-mux/src/backend/agy.rs:84`).
+- **`--dangerously-skip-permissions` turns plan mode off.** Never pair it with `--mode plan` for
+  a read-only run. Upstream narrows the flag over time: `/plan` plans are no longer
+  auto-approved (1.3.2) and denylisted commands are blocked (1.5.2).
+- **`--mode plan` also does nothing with `--disable-slash-commands`**, because it works by
+  prefixing `/plan`; `agy` prints a warning (seen live 2026-12-22, cas-a6e3fbf9).
+- **`--sandbox` is not read-only.** Google's
+  [sandbox page](https://antigravity.google/docs/sandbox/) says workspace folders are mounted
+  read-write and an allowed `command` may run outside the sandbox. `--add-dir` folders were
+  writable too in the live run below.
+- **Home Gateway:** routed launches get `AGY_LLM_GATEWAY_URL`, a key and a pinned model list
+  (`crates/cas-mux/src/gateway.rs:282`, `:293`; key added at `crates/cas-pty/src/pty.rs:2924`).
 
-- **`agy -p "<prompt>"`** (aliases `--print`, `--prompt`) with
-  **`--output-format stream-json`** and **`--input-format stream-json`** *(docs; 1.1.8, 1.1.15)*.
-  Stream = one `init` event (`cwd`, `tools`, `permission_mode`), `step_update` events
-  (`step_type`: `user_input`, `agent_response`, `tool`, `checkpoint`; `tool_info`,
-  `subagent_info`, per-step `usage`) and one `result` event per turn (`conversation_id`,
-  `status`, `usage`, and since 1.4.11 `finished_reason`). Response on stdout, diagnostics on
-  stderr. `--json-schema` constrains the `result`.
-- **Exit codes and errors** *(notes)*: a failed request exits non-zero (1.1.1); partial response
-  then model error, or `--print-timeout` expiry, exits **3** with an `AGY_ERROR: {...}` JSON
-  line on stderr (1.2.6, 1.2.10, 1.5.0); a bad `--json-schema` (1.2.14), an unknown `--agent` (1.3.4)
-  and, since 1.5.20, an unknown `--conversation` ID now fail instead of falling back to a
-  default or a new conversation with exit 0; `/usage` and the remote flags under `GEMINI_API_KEY` exit **2** (1.5.11, 1.5.12). Default
-  print timeout is unlimited since 1.2.6.
-- **`agy acp`** (1.5.0): Agent Client Protocol server over stdio, an alternative to scraping the
-  TUI. Modes `default`, `accept-edits`, `plan`, `auto` (1.5.4); `session/cancel`,
-  `session/resume`, `session/fork` (1.5.23); `autoReview` metadata on permission requests
-  (1.5.25); unknown sessions return `-32002`. Whether Cassy drives a PTY, `-p` or ACP is an
-  open integration decision, not settled here.
-- **Resume:** `--conversation <id>` / `-r` / `--resume <id>` (1.5.16), `-c` / `--continue`
-  (falls back to the newest non-empty conversation in the workspace since 1.2.1). There is
-  **no `--session-id`** in the flag table: `agy` mints the conversation UUID itself, so Cassy
-  must read it back from `init`/`result`, hook input (`conversationId`) or MCP metadata
-  (below) rather than inject it as it does for Claude and Grok.
+### One-shot runs (`agy -p`)
 
-### Permissions and launch flags
+- **A refused command can end the run with exit 0 and no answer.** Headless mode cannot ask for
+  permission. Treat empty output or `jetski: no output produced` as a failure. The working
+  read-only recipe (`--mode plan --sandbox` plus a short list of allowed commands) is in
+  `cas-cli/src/builtins/skills/cli-routing/references/routing.md` under "Gemini Neon one-shot".
+- **Pre-merge reviewer:** arguments at `automatic.rs:544`, settings at `:364`. It passes
+  `--sandbox`, `--disable-slash-commands`, `--output-format stream-json` and allows every shell
+  command. It reads the last `result` event (`:1905`) and treats a stream without one as no
+  verdict (`:1787`).
+- **The reviewer is not read-only (cas-5d7d39e6).** Live on 1.6.2, 2026-12-22, with the
+  reviewer's `--sandbox`, `--disable-slash-commands` and `command(*)`, plus an added
+  `"deny":["write_file(*)"]`: shell `echo > file` **succeeded** in the working folder and in an
+  `--add-dir` folder; the file-writing tool was **refused** by the deny rule. So the deny rule is
+  worth adding but does not cover the shell. Whether the file tool writes without that rule was
+  not run; the docs say workspace writes are auto-allowed.
+- **1.6.x offers no read-only switch.** Nothing in `--help`, the notes or the sandbox page mounts
+  the workspace read-only. What is left: the short command list from the recipe (redirects into a
+  file under those commands are untested), or giving the reviewer a throwaway copy and no
+  writable `--add-dir` (`automatic.rs:417`).
+- **Exit codes** *(notes)*: model error after partial output or a `--print-timeout` cut exits 3
+  with `AGY_ERROR` on stderr (1.5.0); an unknown `--conversation` fails (1.5.20). Print mode has
+  no time limit unless `--print-timeout` is passed (1.2.6).
 
-- **`--dangerously-skip-permissions`** *(docs)* is the bypass analogue (`permission_mode`
-  `always-proceed`), and its meaning keeps narrowing: it stopped auto-approving `/plan` plans
-  (1.3.2), blocks system-denylist commands, and in `-p` denies actions an enterprise admin
-  requires reviewed (both 1.5.2). Treat any "permission" line as 👀.
-- **`--mode default|accept-edits|plan|auto`**. `auto` needs the terminal sandbox and is not
-  offered to business or enterprise accounts. Since **1.5.7 the default `Agent Mode` is Auto**,
-  including headless `-p`, wherever Auto is available.
-- Without a bypass flag, `-p` soft-denies tools needing approval and reports `denied_actions`
-  (1.1.3, 1.1.27) instead of hanging.
-- **`--model`**, **`--effort`** (`low` through `max`, per model), **`--agent`**, **`--add-dir`**,
-  **`--sandbox`**, **`--settings`** *(notes only; absent from the flag table)*. `--model` and
-  `--effort` were silently ignored until **1.1.10**.
-- **Terminal sandbox:** on Linux it needs unprivileged user namespaces (an AppArmor restriction
-  disables it, 1.5.19); it makes `.git` read-only (1.1.10) and blocks `~/.config` (1.5.10).
-  Keep workers off `--sandbox` and `--mode auto` until a live run proves commits and Cassy config
-  reads still work.
+### Instructions and skills
 
-### Instructions, rules and skills
-
-- **No per-launch system-prompt or rules flag** is in the flag table (the Codex
-  `developer_instructions` and Grok `--rules` analogues). Role priming would ride one of:
-  `AGENTS.md` / `GEMINI.md` in the worktree, rule files under `.agents/`, a markdown custom agent
-  chosen with `--agent`, a `SessionStart` hook, or the `-p` prompt itself.
-- **`AGENTS.md` and `GEMINI.md`** *(notes)*: workspace files and global
-  `~/.gemini/{GEMINI,AGENTS}.md` (also under `~/.gemini/config/`); they explicitly override
-  earlier built-in instructions since 1.4.4. Standalone files read optional YAML frontmatter
-  `description`/`summary` (1.5.23) so large rule sets list as pointers.
-- **Rule budget:** user and workspace rules get a dedicated 20 000-token budget; over-budget
-  rules are cut or listed by path (1.2.7). Truncation evicts global `~/.gemini` entries before
-  workspace ones (1.5.24), so a worktree `AGENTS.md` outranks global rules.
-- **Manifests and skills:** `rules.json`, `skills.json`, `agents.json`, `plugins.json` in every
-  `.agents/` directory between the working directory and the project root (1.2.16);
-  `.agents/skills/`, `.agents/agents/`; user-global skills in `~/.agents/skills` (1.5.16).
-  Directory entries load one level deep only (1.2.10). Cassy's `.claude/` skill mirror would
-  need an `.agents/` equivalent.
-- **Workspace trust:** `<workspace>/.agents/hooks.json` loads only after the folder is trusted
-  (1.1.1), and `.agents/plugins.json` / `skills.json` may only load from inside the workspace
-  (1.5.2). A fresh worktree is an untrusted folder; how an unattended worker pre-trusts it is
-  **unverified**.
+- **Role contract:** `agy` has no system-prompt flag, so the contract travels in the `-i` launch
+  prompt (`crates/cas-pty/src/pty.rs:1194`). A new worker's assignment waits until its Cassy
+  tools exist (`crates/cas-factory-runtime/src/factory/app/render_and_ops/epic_workers/task_assignments.rs:551`).
+- **`AGENTS.md` / `GEMINI.md`** load from the workspace and from `~/.gemini`, in `-p` runs too,
+  and override built-in instructions (1.4.4). Rules share a 20 000-token budget (1.2.7) and
+  global ones are dropped first (1.5.24).
+- **Skills:** project skills go to `.agents/skills` (`crates/cas-runtime/src/builtins.rs:4485`),
+  global ones to `~/.gemini/config/skills` (`builtins.rs:4405`).
 
 ### MCP
 
-- **Config:** global `~/.gemini/config/mcp_config.json`, workspace `<ws>/.agents/mcp_config.json`
-  *(docs)*; on a name collision the already-running server keeps the name. `agy mcp add|remove|
-  list|enable|disable` edits the global file (1.1.16). Comments and trailing commas parse
-  (1.1.24); `serverUrl`/`url` for Streamable HTTP, legacy SSE is unsupported. **No per-launch
-  override flag** (compare Codex `-c mcp_servers.*`); Cassy must write the config file or use
-  `agy mcp add`.
-- **Tool naming and loading:** MCP tools are lazy by default, reached through a
-  `call_mcp_tool` meta-tool; eager tools (`"eager": true` in config, or a server marking a tool
-  `_meta: {"antigravity/alwaysLoad": true}` since 1.3.3) appear directly as
-  `mcp_<server>_<tool>` (the docs print the pattern with the placeholders stripped; confirm on a
-  live `agy`). Worker prompts must keep that prefix honest, and `cas serve` can opt its own tools
-  in with `alwaysLoad`. Plugin tool names, prefix included, are capped at 64 characters
-  (1.5.25 validation).
-- **Identity:** `tools/call` carries `_meta["antigravity.google/root_conversation_id"]` since
-  1.4.4, even from nested subagents. That is a server-side channel for the agent's conversation
-  ID; whether `agy` also passes the parent environment to stdio servers (the Claude/Grok
-  pattern) is **unverified**.
-- **Strict arguments:** calls with arguments the server's schema never declared are rejected
-  (1.1.27), so every Cassy tool parameter must be declared. Permission rules use
-  `mcp(server/tool)` and now apply to eager tools too (1.5.8). `always-proceed` auto-approves MCP
-  calls (1.1.21).
+- **Config:** Cassy writes one `cas` server into `~/.gemini/config/mcp_config.json`, marked
+  `eager` so tools appear as `mcp_cas_<tool>` (`crates/cas-pty/src/agy_config.rs:144`, `:225`).
+- **Comments break it.** `agy` accepts comments, trailing commas and a byte order mark in this
+  file; Cassy reads it as strict JSON and refuses to launch (`agy_config.rs:148`).
+- **Identity** travels in the pane's environment (`CAS_SESSION_ID`, `pty.rs:1983`), which `cas
+  serve` and the hooks inherit from `agy`. Cassy does not read the `root_conversation_id` that
+  `agy` attaches to tool calls (1.4.4).
+- **Reload:** Cassy drives the `/mcp` panel by its on-screen text
+  (`crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands/reload_menu.rs:118`),
+  so a change to that panel can break it.
 
-### Hooks (`hooks.json`)
+### Hooks (`~/.gemini/config/hooks.json`)
 
-- **Locations** *(docs)*: `<ws>/.agents/hooks.json`, `~/.gemini/config/hooks.json`, and plugin
-  hooks. Hooks written into `~/.gemini/antigravity-cli/settings.json` are never loaded.
-- **Events:** `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`,
-  `Stop`. Unlike Grok, a `SessionStart` hook can return `injectSteps` with a `systemMessage`,
-  so it is a real context channel. `Stop` hooks can force continuation, capped at 10 in a row
-  (1.1.9, 1.5.22); `PreInvocation` can return `terminationBehavior: "terminate"` (1.4.11).
-- **Input** is camelCase JSON on stdin: `conversationId`, `workspacePaths`, `transcriptPath`,
-  `lastUserInput` (1.4.7), `hookEventName`, `cwd`, `toolCall.id` (1.5.4), `rootConversationId`
-  and `PostToolUse` result (1.5.22). Matchers are regexes on current tool names (`run_command`,
-  `write_file`, `edit_file`, `read_file`, `call_mcp_tool|mcp_.*`); retired legacy names are not
-  rewritten.
-- **PreToolUse output:** `decision` is `allow`, `auto_approve`, `deny`, `ask`, `force_ask` or
-  `deny_unless_prior_grant`, plus `reason`, `overwrite` (argument patch) and
-  `permissionOverrides`. **Since 1.5.25 a user or workspace `PreToolUse` hook fails open**:
-  a missing binary, timeout (default 30 s), invalid JSON or unknown decision allows the call.
-  A Cassy gate must exit `0` and print `{"decision":"deny"}`; Claude's exit-2 convention does
-  nothing here, and no gate may depend on its own process surviving. Only explicit policy
-  decisions and org-required hooks stay fail-closed.
-- **PostToolUse** can replace tool output with `overwriteResult` (1.5.21), and a failing
-  PostToolUse hook no longer marks the tool call failed (1.4.3).
+- **Installed group:** PreToolUse, PostToolUse, SessionStart, Stop and PreInvocation
+  (`crates/cas-pty/src/agy_config.rs:132`). Payloads are translated in
+  `cas-cli/src/cli/hook/agy_adapter.rs:92`, replies at `:163`.
+- **PreToolUse fails closed.** `agy` runs the call when a hook crashes, times out or prints
+  nonsense (1.5.25), so a shell wrapper prints the denial itself unless `cas` gives a whole
+  answer within 90 seconds (`agy_config.rs:91`). It cannot help if `hooks.json` is not loaded.
+- **Messages** are delivered at the first model call of a turn only (`agy_adapter.rs:78`);
+  `agy` ignores text injected after a tool result.
 
-### Settings, sessions and transcripts
+### Sessions, transcripts and usage
 
-- **`~/.gemini/antigravity-cli/settings.json`** *(docs)*: sparse JSON (only non-default keys),
-  normalised on start, tolerates a UTF-8 BOM since 1.5.8; `keybindings.json` beside it. Shared
-  config (`hooks.json`, `mcp_config.json`, `config.json`, `plugins/`, `projects/`) sits in
-  `~/.gemini/config/`. The workspace-to-project map is
-  `~/.gemini/antigravity-cli/cache/projects.json` (1.0.4); project permission config in
-  `~/.gemini/config/projects/` outranks global settings (1.0.12).
-- **Conversations** are SQLite (`.db` plus `-wal`) under `~/.gemini/antigravity-cli/conversations`
-  (1.0.4, 1.5.15). Since 1.5.15 they are **no longer pruned** at 500; `agy conversations
-  list|clean|compact` (1.5.19, 1.5.20) manages disk, a natural `update-ai` housekeeping hook.
-  Conversation logs are `transcript.jsonl` and `transcript_full.jsonl` under
-  `<app_data_dir>/brain/<conversation-id>/.system_generated/logs/`, with `<app_data_dir>` being
-  `~/.gemini/antigravity-cli` for the CLI *(docs; the docs' own example shows the App path)*.
-  Harness-aware liveness and transcript resolution (the Grok `~/.grok/sessions` problem) need
-  this path confirmed live.
-- **Auth:** OAuth sign-in cached in the OS keyring, bypassed when no D-Bus session bus exists
-  (1.1.3); a headless run that is not signed in exits with `authentication required` rather than
-  hanging. `GEMINI_API_KEY` (with `modelProvider: "gemini"`) and Application Default
-  Credentials (`AGY_ADC_AUTH`) are alternatives.
+- **`agy` mints its own conversation ID.** The hook records which one belongs to a Cassy session
+  (`agy_adapter.rs:51`), and readers resolve
+  `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`
+  (`agy_config.rs:331`).
+- **Turn state** comes from the step types `USER_INPUT`, `SYSTEM_MESSAGE`, `PLANNER_RESPONSE` and
+  `GENERIC` (`crates/cas-mcp-server/src/tools/service/harness_observation.rs:559`). Usage-limit
+  and sign-in errors are matched by wording
+  (`crates/cas-mcp-server/src/tools/service/factory_ops/transcripts.rs:777`,
+  `crates/cas-delivery/src/factory_auth_health.rs:851`).
+- **Context window:** Gemini 4 models are taken as 512 000 tokens, the compaction ceiling
+  (`crates/cas-mcp-server/src/tools/service/factory_ops/context_tracking.rs:315`).
+- **Usage:** `agy usage --json`, cached five minutes (`cas-cli/src/cli/limits/antigravity.rs:176`).
+  Fields read: `status`, `command.data.groups[].name`, `buckets[].window`,
+  `remaining_fraction`, `reset_time`. API-key sign-ins have no subscription usage (1.5.11).
+- **Sign-in check:** `agy usage --json` in a throwaway home
+  (`crates/cas-delivery/src/capability.rs:711`).
+- **Model list:** `agy models` (`crates/cas-factory-runtime/src/factory/model_catalog.rs:103`).
+- **Disk:** nothing prunes conversations (1.5.15) and Cassy never runs `agy conversations clean`.
+  soundwave holds 4.5 GB after 15 days: `brain` 2.4 GB, `conversations` 2.0 GB.
 
-### Usage and quota
+### TUI input and updates
 
-- **`agy usage [--json | --output-format text|json|stream-json]`** (1.5.22) prints one row per
-  quota limit (model group, limit, remaining as percent or count, reset time) without starting
-  a conversation; it equals `agy -p "/usage"` (1.1.11, which spends no quota). Groups share a
-  weekly and a five-hour limit. Piped and `--json` output use UTC; a terminal shows local time
-  (1.2.15). **It does not work with a `GEMINI_API_KEY`** (exit 2, 1.5.11), so subscription
-  usage exists only for signed-in accounts. The JSON field names are a **source gap**; capture
-  them from a live run before building cas-14cc.
-- **Rate limits:** the CLI now waits out server retry-after delays up to 4 minutes (1.5.10), so
-  a worker can sit silent without being wedged; spend-cap, prepaid-balance and weekly-quota
-  errors stop the turn at once (1.2.12, 1.5.10).
-
-### Install and update
-
-- **Install:** `curl -fsSL https://antigravity.google/cli/install.sh | bash` puts `agy` in
-  `~/.local/bin`; `agy install` configures PATH and shell settings *(docs)*.
-- **`agy update`** updates in place (fixes in 1.5.13 and 1.5.17 only touch Termux and output
-  formatting). A native **background auto-updater** also runs, debounced by a 15-minute marker
-  (`last_check.timestamp`) and an advisory lock (`update.lock`) in
-  `~/.gemini/antigravity-cli/updater/` *(docs)*; 1.1.6 fixed a double-spawn race. Opt out with
-  `AGY_CLI_DISABLE_AUTO_UPDATE=true`: upstream issue #1046 reports that `=1` does **not**
-  disable it, only the literal `true`. A factory should disable auto-update so workers do not
-  swap the binary mid-run, and let `update-ai` own versions.
-
-### Interactive PTY (only if Cassy drives the TUI)
-
-- **Message delivery while busy:** the `Queued Messages` setting defaults to `Queue` (held until
-  the turn ends); `"queuedMessages": "send-immediately"` interrupts the agent instead (1.2.14),
-  and `alt+m` sends the opposite way (1.4.0). This decides what Cassy's PTY message and urgent
-  interrupt paths mean for `agy`.
-- **Input:** multi-line paste on a terminal without bracketed paste submits one prompt per line
-  (1.1.14), and large pastes collapse to `[Pasted text #N]` placeholders (1.0.8). `Ctrl+C`
-  interrupts and exits on a second press (1.0.11); `Esc` stops the stream (1.0.6, 1.2.10).
-- **Rendering:** full-screen ("altscreen") versus inline mode, and `AGY_CLI_*` env knobs. The
-  graphics variable was renamed `CLI_GRAPHICS` → `AGY_CLI_GRAPHICS` in 1.5.25 and the old name
-  is no longer read; `AGY_CLI_OSC7501` (1.4.0) emits tab status escapes.
+- **Input:** bracketed paste plus Enter (`crates/cas-mux/src/backend/agy.rs:32`). `Esc` cancels a
+  turn (`:100`); a second `Ctrl+C` exits `agy`.
+- **Updates:** `agy` updates itself in the background. Panes and reviewers set
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true` (`pty.rs:2012`, `automatic.rs:525`).
 
 ## Index
 
 | Antigravity CLI version | Headline | Cassy verdict | Pointer |
 | --- | --- | --- | --- |
-| 1.5.25 | **PreToolUse hooks fail open** · ACP `autoReview` · `AGY_CLI_GRAPHICS` rename | 👀 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25) |
+| 1.6.2 | **Global MCP tools vanished with many global skills: fixed** · `ask` beats `allow` · 16 tool calls at once · `-p` hang fixed | 🔧 / 👀 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2) |
+| 1.6.1 | Quota menus in the TUI · `read_file` drops line numbers · `-p` stops holding pipes open | 👀 / ✅ | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.1) |
+| 1.6.0 | **Shared local server (`agy server`, `--no-server`)** · Agent View · subagents non-interactive | 🔧 / ✅ | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0) |
+| 1.5.32 | `-i` prompt waits for trust and sign-in · `settings.json` kept as written · rule includes stay in the workspace | ✅ | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32) |
+| 1.5.31 | Default effort per model family · stricter saved wildcard rules | 🟢 / ✅ | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.31) |
+| 1.5.30 | **PreToolUse without a `decision` now allows** · context percent follows the compaction ceiling | 🟢 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30) |
+| 1.5.29 | File deny rules hold through symlinks · `mcp_config.json` becomes owner-only | 👀 / 🟢 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.29) |
+| 1.5.28 | **`agy login --status`** · missing quota no longer reads as 0 · CPU cap | 👀 / 🟢 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.28) |
+| 1.5.27 | PreToolUse `deny`/`ask` now hold on every tool · conversations over 64 steps no longer stick | 🟢 / ✅ | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27) |
+| 1.5.26 | **Cassy's validated version** · transcript writes survive a full disk · ACP MCP loading | 🟢 / ✅ | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26) |
+| 1.5.25 | **PreToolUse hooks fail open** · ACP `autoReview` · `AGY_CLI_GRAPHICS` rename | 🟢 settled | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25) |
 | 1.5.24 | Sensitive-path, `Ask` and `force_ask` protections hold in `default`/`accept-edits`/`auto` | 👀 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.24) |
 | 1.5.23 | ACP `session/fork` · AGENTS.md frontmatter summaries · single-use `Ask` approvals | 👀 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.23) |
-| 1.5.22 | **`agy usage` subcommand** · hook input `rootConversationId` and tool result | 👀 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.22) |
+| 1.5.22 | **`agy usage` subcommand** · hook input `rootConversationId` and tool result | 🟢 settled | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.22) |
 | 1.5.21 | `PostToolUse` `overwriteResult` | 👀 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.21) |
 | 1.5.17–1.5.20 | `agy conversations` list/clean/compact · unknown `--conversation` now errors · `file://` permission rules | 👀 / ⏭ | this doc |
 | 1.5.16 | `-r`/`--resume` · `~/.agents/skills` · Auto mode writes in VCS repos · live quota refresh | 👀 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.16) |
@@ -273,13 +214,190 @@ on a live `agy` before any of it becomes code.
 
 ## Entries
 
-All entries reviewed 2026-12-07 against the GitHub release bodies (dates are UTC publication
-dates). Nothing was run live.
+Entries for 1.5.26–1.6.2 were reviewed 2026-12-22 against the release bodies and Cassy's code;
+1.5.25 and older on 2026-12-07 from the release bodies alone. Dates are UTC publication dates.
+
+### 1.6.2 — MCP tools with many skills · `ask` beats `allow` · parallel tool calls
+
+Source: [`1.6.2`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2)
+(2026-12-22, latest and installed).
+
+- **Global MCP tools no longer disappear when many global skills are installed.** → 🔧 Cassy
+  creates exactly that setup: a global `cas` server (`crates/cas-pty/src/agy_config.rs:144`) and
+  its skill set in `~/.gemini/config/skills` (`crates/cas-runtime/src/builtins.rs:4405`; 58
+  entries on soundwave). An older `agy` can lose the Cassy tools, and preflight
+  calls 1.5.26 the validated version. The note gives no skill count and this was not reproduced.
+  Renew the receipt on 1.6.2 and warn below it.
+- **`agy mcp` accepts an `mcp_config.json` with comments, trailing commas or a byte order mark.**
+  → 🔧 Cassy still refuses such a file and the launch with it (`agy_config.rs:148`).
+- **Up to 16 parallel-safe tool calls run at once.** → 👀 each call starts Cassy's PreToolUse hook
+  (`agy_config.rs:91`), so up to 16 `cas` processes may start together. A slow one is denied after
+  90 seconds, not let through.
+- **A saved `allow` rule no longer beats an `ask` rule.** → ✅ Cassy writes no `ask` rules; panes
+  skip permissions and the reviewer passes only `allow` (`automatic.rs:364`). A user's own `ask`
+  rule for a command could now stop a reviewer, which cannot answer.
+- **`-p` no longer hangs when a run ends in an error with a tool still marked running.** → ✅
+  helps the reviewer; no change needed.
+- **An MCP call made while its server is loading no longer freezes the session.** → 🟢 Cassy
+  already holds a worker's first assignment until its tools exist (`task_assignments.rs:551`).
+- **Changing a setting no longer drops valid permission rules**, and auto-update no longer deletes
+  a binary other sessions still run. → ✅ upstream fixes; Cassy turns auto-update off
+  (`pty.rs:2012`).
+- **`AGY_CLI_DISABLE_AUTO_UPDATE` accepts `1` and `on`.** → 🟢 Cassy sets `true`, which always worked.
+- `transcript_path` fix is for status-line scripts, not hooks. → ✅ Cassy uses the hook payload.
+- `/rewind` for remote agents, plugin review, Agent View, ACP and voice changes → ⏭ n/a.
+
+### 1.6.1 — quota menus · `read_file` output · print-mode cleanup
+
+Source: [`1.6.1`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.1)
+(2026-12-18).
+
+- **Consumer accounts get interactive menus at a limit** ("Quota limit reached", "Out of AI
+  credits", "Upgrade to keep going"). → 👀 Cassy recognises a limit from transcript wording
+  (`transcripts.rs:777`), not from the screen. Whether the menu swallows a delivered message, or
+  the Enter that follows it opens an upgrade link, is **unverified**; check it when the receipt is
+  renewed. Hidden for API-key and business accounts.
+- **`read_file` omits line numbers by default.** → ✅ Cassy records the requested line range from
+  the tool's input (`crates/cas-hooks/src/handlers/handlers_middle/post_tool.rs:382`).
+- **Print mode no longer leaves background tasks holding the parent's pipes after a cancel or
+  stream error.** → ✅ helps the reviewer.
+- **`agy usage` and `agy models` stop opening `/dev/tty` and spawning `tmux`.** → ✅ Cassy polls
+  both (`antigravity.rs:176`, `model_catalog.rs:103`); less work per poll.
+- **`settings.json` is no longer replaced with defaults after a read error.** → ✅ protects the
+  trust list Cassy writes (`agy_config.rs:259`).
+- **`--add-dir` resolves relative paths and warns about missing folders.** → ✅ the reviewer
+  passes full paths (`automatic.rs:417`).
+- **Symlinked global skills and rules are no longer blocked.** → ✅ upstream fix, no Cassy change.
+- Agent Plugins 1.1.0 hooks, progress-bar escapes, plan upgrades, ACP and voice → ⏭ n/a.
+
+### 1.6.0 — shared local server · Agent View
+
+Source: [`1.6.0`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0)
+(2026-12-17).
+
+- **`agy server` lets terminals share one local server**, controlled by the `Shared Server`
+  setting (`off` by default) or `--server` / `--no-server`. → 🔧 A Cassy pane carries its identity
+  in its own environment (`pty.rs:1983`). If a user turns the setting on, hooks and `cas serve`
+  would likely start from the shared server and carry the wrong identity or none. That is inferred
+  from the design, not run. Panes and the reviewer do not pass `--no-server`, which would rule it
+  out; older `agy` versions do not know the flag.
+- **Auto mode approves MCP tools marked read-only.** → ✅ panes skip permissions, so Auto mode
+  does not decide there.
+- **Subagents no longer inherit tools that ask the user, and time out after 60 seconds on an
+  unanswered permission prompt.** → ✅ fewer stuck panes; Cassy relies on neither.
+- **`-p` runs are left out of conversation search but stay in Agent View.** → ✅ display only.
+- **Agent file tools can never read Antigravity's own credential files.** → ✅ Cassy's sign-in
+  check copies the token itself, outside `agy` (`capability.rs:767`).
+- Agent View, URL-rule and Remote Control changes → ⏭ n/a.
+
+### 1.5.32 — startup order · settings preserved
+
+Source: [`1.5.32`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32)
+(2026-12-16).
+
+- **`-i` waits for sign-in, onboarding and workspace trust before sending its prompt.** → ✅
+  Cassy's contract rides on `-i` (`pty.rs:1194`) and both prompts are settled before launch
+  (`agy_config.rs:259`).
+- **Startup keeps `settings.json` as written, and saving follows symlinks.** → ✅ Cassy also writes
+  through symlinks (`agy_config.rs:202`).
+- **`--add-dir` can no longer displace the launch folder as the main workspace.** → ✅ helps the
+  reviewer, which adds folders (`automatic.rs:417`).
+- **Rule files can no longer include files from outside the workspace.** → ✅ Cassy's contract is
+  in the launch prompt, not an include.
+- **`Esc` leaves shell mode or a focused item before it cancels a turn.** → 👀 Cassy sends one
+  `Esc` to interrupt (`crates/cas-mux/src/backend/agy.rs:100`); if a person left the pane in
+  either state, that `Esc` would not stop the turn.
+- Third-party quota errors count as exhausted, not as a brief limit. → ✅ fails faster.
+- Admin controls, Remote Control and media handling → ⏭ n/a.
+
+### 1.5.31 — default effort · saved rules
+
+Source: [`1.5.31`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.31)
+(2026-12-15).
+
+- **`--model` without an effort uses the model family's own default, not `medium`.** → 🟢 Cassy
+  names the tier in the model (`pty.rs:2052`).
+- **Broad wildcard rules can no longer be saved from some approval prompts.** → ✅ the reviewer
+  passes `command(*)` through `--settings` for one run; it still worked on 1.6.2.
+- `/usage` in ACP, account-switch fixes and Remote Control → ⏭ n/a.
+
+### 1.5.30 — hook default · context percentage
+
+Source: [`1.5.30`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30)
+(2026-12-12).
+
+- **A PreToolUse hook that exits 0 without a `decision` now allows the call; it used to deny.** →
+  🟢 Cassy's wrapper turns any reply without a decision into a denial (`agy_config.rs:91`), and
+  the adapter always sends one (`agy_adapter.rs:163`).
+- **Context percentages follow the compaction ceiling, not raw capacity.** → 🟢 Cassy uses the
+  same 512 000 ceiling for Gemini 4 (`context_tracking.rs:315`).
+- **Built-in skills no longer use up the user's 20 000-token budget.** → ✅ more room for Cassy's.
+- **Prefix rules stop matching commands that set variables such as `PATH` or `GIT_CONFIG*`.** →
+  👀 a one-shot run with a short allow list must not prefix its commands with them; the
+  recipe does not.
+- ACP permission rules, browser policy and Jujutsu → ⏭ n/a.
+
+### 1.5.29 — file rules through symlinks · config permissions
+
+Source: [`1.5.29`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.29)
+(2026-12-11).
+
+- **File `deny` and `ask` rules can no longer be bypassed through symlinks.** → 👀 makes a
+  `write_file(*)` deny rule worth adding to the reviewer (`automatic.rs:364`). It covers the
+  file tools only, not the shell.
+- **`mcp_config.json` is written owner-only.** → 🟢 Cassy's writer already produces an owner-only
+  file (`agy_config.rs:202`).
+- **`-p` streaming no longer drops text after a split `<thought>` tag.** → ✅ helps the reviewer.
+- **`--json-schema` blocks external references.** → ✅ Cassy does not pass the flag.
+- `/usage` panel wording, workflow and enterprise browser rules → ⏭ n/a.
+
+### 1.5.28 — `agy login` · quota with missing data
+
+Source: [`1.5.28`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.28)
+(2026-12-10).
+
+- **`agy login --status` exits 0 when signed in, 1 when not.** → 👀 Cassy's sign-in check says no
+  such command exists and calls `agy usage --json` instead (`capability.rs:707`). It could be
+  simpler; whether the new command also writes state into the home folder was not measured.
+- **`agy usage` leaves out `remaining_fraction` when unknown, instead of reporting 0.** → 🟢 the
+  field is optional in Cassy's reader and shows as unknown (`antigravity.rs:53`).
+- **The CLI uses at most 4 CPU threads of its own**; commands it starts are unaffected. → ✅ good
+  for a host with many panes.
+- **Queued prompts no longer get stuck after a cancelled turn with background work.** → ✅ this is
+  Cassy's interrupt-then-message path (`backend/agy.rs:100`).
+- **Hard quota errors stop at once instead of retrying.** → ✅ Cassy sees the limit sooner.
+- Usage indicators, ACP and swarm changes → ⏭ n/a.
+
+### 1.5.27 — hook decisions hold · long conversations
+
+Source: [`1.5.27`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27)
+(2026-12-09).
+
+- **PreToolUse `deny` and `ask` were silently ignored on tools with no permission target; they now
+  hold.** → 🟢 closes a gap below Cassy's guard, with no code change. On 1.5.26, the validated
+  version, a Cassy denial of such a tool may not have held.
+- **Conversations over 64 steps no longer stick on `tool call id ... not found`.** → ✅ long
+  worker sessions benefit.
+- **`agy usage` no longer crashes when a quota has no reset time.** → 🟢 `reset_time` is optional
+  in Cassy's reader (`antigravity.rs:54`).
+- ACP media, `/plugin`, `/resume` and enterprise fixes → ⏭ n/a.
+
+### 1.5.26 — Cassy's validated version
+
+Source: [`1.5.26`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26)
+(2026-12-08).
+
+- **The typed receipt was recorded on this version** (`conformance.rs:171`). → 🟢
+- **A full disk no longer leaves broken lines in `transcript.jsonl`.** → ✅ Cassy reads that file
+  for turn state (`harness_observation.rs:559`).
+- **MCP servers supplied by an ACP client load lazily.** → ✅ Cassy's server is in
+  `mcp_config.json` and marked eager (`agy_config.rs:144`).
+- Remote agents, plugins and rendering fixes → ⏭ n/a.
 
 ### 1.5.25 — PreToolUse hooks fail open · ACP `autoReview` · graphics env rename
 
 Source: [`1.5.25`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25)
-(2026-12-05, latest).
+(2026-12-05).
 
 - **User and workspace `PreToolUse` hooks fail open** on execution errors (missing binary,
   timeout, invalid JSON, unrecognized decision) instead of blocking every matching call; safety
@@ -288,10 +406,12 @@ Source: [`1.5.25`](https://github.com/google-antigravity/antigravity-cli/release
   changes how Cassy would write a gate: exit-code blocking is gone, and a crashed `cas` hook now
   silently allows the call. Use `deny` JSON plus the permission `Deny` rules and sandbox as
   second layers.
+  **Settled:** the hook runs in a wrapper that denies when `cas` cannot answer
+  (`crates/cas-pty/src/agy_config.rs:91`).
 - **`PreToolUse` hooks that overwrite arguments** no longer round integers above 2^53 or
   mishandle JSON `null`. → ✅ no action.
 - **`agy acp` advertises `autoReview` metadata** and attaches it to permission requests in
-  `auto` and `accept-edits` modes. → 👀 if ACP is chosen as the driver.
+  `auto` and `accept-edits` modes. → ⏭ **Settled:** Cassy does not use ACP.
 - **`CLI_GRAPHICS` is replaced by `AGY_CLI_GRAPHICS`** (`kitty`, `iterm2`, `off`); the old name
   is no longer read. → ✅ unless Cassy sets it for panes.
 - Keyring refresh no longer deletes the fallback OAuth token file (fixes background
@@ -309,6 +429,8 @@ Source: [`1.5.24`](https://github.com/google-antigravity/antigravity-cli/release
   or `force_ask` hooks during file reads and writes. → 👀 **watch — permissions.** A worker
   that edits `.git` or `~/.gemini` will now be asked, which an unattended pane cannot answer;
   `--dangerously-skip-permissions` is the only mode this note does not describe.
+  **Settled:** panes launch with `--dangerously-skip-permissions`
+  (`crates/cas-pty/src/pty.rs:2030`), and a live worker committed and pushed.
 - Customization-budget truncation evicts global `~/.gemini` entries before workspace ones.
   → 👀 positive for a worktree `AGENTS.md`. Concurrent permission-rule edits no longer drop
   changes across projects. Remote-agent slash routing, `/theme`, voice and Rex terminal
@@ -322,7 +444,7 @@ Source: [`1.5.23`](https://github.com/google-antigravity/antigravity-cli/release
 - **Standalone `AGENTS.md` / `GEMINI.md` files read optional YAML frontmatter `description` or
   `summary`**, shown as pointers when rules overflow the budget. → 👀 **watch — rules.** A
   Cassy-generated `AGENTS.md` should carry a `description` so it is never reduced to a bare path.
-- **ACP gains `session/fork`**, and unknown session IDs now return `-32002`. → 👀 ACP only.
+- **ACP gains `session/fork`**, and unknown session IDs now return `-32002`. → ⏭ ACP, unused.
 - **Approvals raised by a user `Ask` rule or a `force_ask` hook apply to that single call**;
   compound commands enforce the `Ask` rule of any protected subcommand. → 👀 permissions.
 - `agy plugin validate` supports Agent Plugins 1.1.0 manifests. → ⏭ n/a.
@@ -336,11 +458,16 @@ Source: [`1.5.22`](https://github.com/google-antigravity/antigravity-cli/release
   `agy -p "/usage"` across `text`, `json` and `stream-json`. → 👀 **watch — usage.** This is
   the supported route for subscription usage in Cassy (cas-14cc). It needs a signed-in account,
   not an API key, and its JSON schema is not documented; capture a real run first.
+  **Settled:** Cassy reads `agy usage --json` (`cas-cli/src/cli/limits/antigravity.rs:176`).
 - **Custom `hooks.json` command hooks now receive `rootConversationId` (also inside subagents)
   and the `PostToolUse` result.** → 👀 hooks: a hook can attribute work to the top-level
   conversation. Dynamically defined subagents now honour the stop-hook continuation limit.
+  **Settled:** the hook records it for the session
+  (`cas-cli/src/cli/hook/agy_adapter.rs:51`).
 - **`transcript.jsonl` and `transcript_full.jsonl` now include canceled and interrupted
   steps.** → 👀 for any transcript-based liveness or recap.
+  **Settled:** turn state is read from `transcript.jsonl`
+  (`crates/cas-mcp-server/src/tools/service/harness_observation.rs:559`).
 - `edit_file` applies several non-overlapping edits atomically, and ACP permission prompts show
   one diff per hunk. → ✅ no action.
 
@@ -363,11 +490,12 @@ Sources: GitHub releases 1.5.17 (2026-11-25), 1.5.18 (11-26), 1.5.19 (11-28), 1.
 - **`agy conversations list|clean` (1.5.19) and `compact` (1.5.20)** report disk use and prune or
   deduplicate saved conversations. → 👀 pairs with the 1.5.15 no-pruning change; an `update-ai`
   or maintenance step may want `clean --older-than`.
+  **Still open:** Cassy has no cleanup step; see the backlog.
 - **Headless runs (`-p`, `--input-format stream-json`) given an unknown `--conversation` ID now
   fail** instead of silently starting a new conversation with exit 0 (1.5.20). → 👀 positive:
   a resume that loses its session is now loud.
 - **`agy acp` hides conversations saved by the Antigravity desktop app** from `session/list`
-  and rejects them on load (1.5.20). → 👀 ACP only.
+  and rejects them on load (1.5.20). → ⏭ ACP, unused.
 - **File permission rules now apply to `file:///` URIs** (1.5.18) and enterprise sessions no
   longer bypass protections on `.git`, `.env`, `hooks.json`, `mcp_config.json` (1.5.17).
   → ✅ no action.
@@ -385,11 +513,13 @@ Source: [`1.5.16`](https://github.com/google-antigravity/antigravity-cli/release
 - **User-global skills in `~/.agents/skills` are discovered**, with `~/.gemini` winning name
   clashes. → 👀 **watch — skills.** Cassy already syncs skills for other harnesses; this is the
   cross-tool location an `agy` mirror could target.
+  **Settled:** Cassy installs to `~/.gemini/config/skills` and the project's
+  `.agents/skills` (`crates/cas-runtime/src/builtins.rs:4405`, `:4485`).
 - **Auto mode may create or edit files outside the workspace inside a VCS repository, or add new
   content without replacing any.** → 👀 permissions; relevant only if workers ever use `auto`.
 - **Quota is refreshed periodically while the agent streams**, keeping `/usage`, `/quota` and
   custom `statusLine` commands current within long turns. → 👀 usage freshness.
-- ACP no longer stalls 60 seconds when a subagent asks for approval. → 👀 ACP only.
+- ACP no longer stalls 60 seconds when a subagent asks for approval. → ⏭ ACP, unused.
 
 ### 1.5.15 — conversations kept · compaction override
 
@@ -402,7 +532,7 @@ Source: [`1.5.15`](https://github.com/google-antigravity/antigravity-cli/release
 - **`AGY_CLI_AUTO_COMPACT_OVERRIDE`** takes a token count, `K`/`M` shorthand or a percentage.
   → 👀 the one env knob for compaction timing, if workers need it.
 - ACP fixes: `session/load` waits for replay, leading slash commands survive attachments, turns
-  stay open across background wake-ups, in-progress tool calls close on cancel. → 👀 ACP only.
+  stay open across background wake-ups, in-progress tool calls close on cancel. → ⏭ ACP, unused.
 
 ### 1.5.14 — hook process groups · Auto mode reads
 
@@ -423,9 +553,11 @@ Sources: GitHub releases 1.5.11 (2026-11-18), 1.5.12 (11-19), 1.5.13 (11-19).
 - **`/usage`, `/quota`, `/credits` explain themselves under `GEMINI_API_KEY` and exit 2 in
   `-p`**; `--remote-control` and `--remote-agent` also exit 2 (1.5.11, 1.5.12). → 👀 **usage:**
   an API-key `agy` has no subscription quota to report, so Cassy usage must skip it cleanly.
+  **Settled:** such an account shows "no subscription usage"
+  (`cas-cli/src/cli/limits/antigravity.rs:62`).
 - **`agy update` no longer fails on Android (Termux)** (1.5.13). → ✅ n/a to Linux/macOS.
 - **`agy acp` runs shell commands in the session's project folder**, not the editor's launch
-  directory, and uses the editor's unsaved file contents (1.5.13). → 👀 ACP only.
+  directory, and uses the editor's unsaved file contents (1.5.13). → ⏭ ACP, unused.
 - Agents no longer start swarms on their own (1.5.13), which could burn quota. → ✅.
 
 ### 1.5.8–1.5.10 — MCP rules and headers · sandbox config block · rate-limit waits
@@ -458,6 +590,8 @@ Source: [`1.5.7`](https://github.com/google-antigravity/antigravity-cli/releases
   behavior. A `Tool Permission` of `strict` now outranks Auto and accept-edits. → 👀 **watch —
   launch.** A worker launched without an explicit mode flag now depends on whether the sandbox
   is available on the host, so the spawn args must pin the mode.
+  **Settled:** panes pass the bypass flag. The reviewer passes no mode; its runs report
+  `permission_mode: request-review`.
 - **A `PreToolUse` hook returning `auto_approve`, or a wildcard `command(*)` allow rule, can no
   longer bypass an organization's admin-enforced review.** → 👀 hooks: a Cassy auto-approve hook
   is subordinate to admin policy.
@@ -486,13 +620,16 @@ Sources: GitHub releases 1.5.2 (2026-11-06), 1.5.3 (11-07), 1.5.4 (11-10).
   `-p --dangerously-skip-permissions` denies actions an enterprise admin requires reviewed
   (1.5.2). → 👀 **watch — bypass flag.** The flag is no longer a total bypass; do not assume
   `--yolo` semantics.
+  **Settled:** Cassy's own hook is the guard; it does not rely on this flag.
 - **Plugins and skills named in a workspace's `.agents/plugins.json` / `skills.json` load only
   from inside the workspace or repository root** (1.5.2). → 👀 a worktree-relative skill mirror
   works; an absolute path to Cassy's shared tree does not.
 - **Hook input gains `hookEventName`, `cwd` and `toolCall.id`** (1.5.4), plus plugin
   `PLUGIN_ROOT`/`PLUGIN_DATA` env and the real model name for custom models (1.5.3).
   → 👀 hooks: one script can serve every event and pair Pre/Post calls.
-- **ACP Auto mode** and session-mode persistence across reload (1.5.4). → 👀 ACP only.
+  **Settled:** the adapter reads all three
+  (`cas-cli/src/cli/hook/agy_adapter.rs:92`).
+- **ACP Auto mode** and session-mode persistence across reload (1.5.4). → ⏭ ACP, unused.
 - Subagent file-permission stalls under skip-permissions fixed (1.5.2); `http2: timeout
   awaiting response headers` is now retried (1.5.3). → ✅.
 
@@ -504,11 +641,12 @@ Sources: GitHub releases 1.5.0 (2026-11-04), 1.5.1 (11-05).
   prompt steering, `default`/`accept-edits`/`plan` modes and `session/resume` without replay.
   → 👀 **watch — driver choice.** The first release where a structured, non-TUI driver
   other than `-p` exists.
+  **Settled:** Cassy drives the TUI and `-p`.
 - **Headless `-p` without `--print-timeout` waits for background tasks** instead of stopping
   them after a hidden 30 minutes; a `--print-timeout` cut now exits **3** with an `AGY_ERROR`
   line naming terminated tasks. → 👀 exit-code handling.
 - Missing stdio-MCP commands now say `"<cmd>" is not installed or not on PATH`. → ✅.
-- `agy acp` offers every account model to every client (1.5.1). → 👀 ACP only.
+- `agy acp` offers every account model to every client (1.5.1). → ⏭ ACP, unused.
 
 ### 1.4.8–1.4.12 — `finished_reason` · PreInvocation terminate
 
@@ -531,8 +669,12 @@ Sources: GitHub releases 1.4.4 (2026-10-21) through 1.4.7 (10-24).
 - **MCP `tools/call` requests carry `_meta["antigravity.google/root_conversation_id"]`**
   (1.4.4). → 👀 **watch — identity.** The cleanest `agy` channel for a Cassy MCP server to learn
   which conversation is calling, including from a nested subagent.
+  **Settled:** Cassy identifies a pane by its environment instead
+  (`crates/cas-pty/src/pty.rs:1983`).
 - **`GEMINI.md` and `AGENTS.md` rules now explicitly override earlier built-in instructions**
   (1.4.4). → 👀 **rules:** the strength Cassy's role priming needs, in the worktree file.
+  **Settled:** the role contract goes in the launch prompt
+  (`crates/cas-pty/src/pty.rs:1194`).
 - **Hook input gains `lastUserInput`** (1.4.7); skills, rules, agents, plugin MCP servers and
   hooks load again under Application Default Credentials (1.4.7). → 👀 hooks.
 - Headless `-p` uses much less CPU and skips the conversation search index and status-line
@@ -559,8 +701,10 @@ Sources: GitHub releases 1.3.0 (2026-10-06) through 1.3.6 (10-15).
 - **MCP servers may mark a tool always loaded via `_meta: {"antigravity/alwaysLoad": true}`**
   (1.3.3). → 👀 **MCP:** lets `cas serve` surface `task`/`memory`/`coordination` without
   `call_mcp_tool` discovery.
+  **Settled:** Cassy sets `eager` in the config instead (`crates/cas-pty/src/agy_config.rs:144`).
 - **`--dangerously-skip-permissions` stops auto-approving `/plan` implementation plans**
   (1.3.2). → 👀 a worker in plan mode would wait for a human.
+  **Settled:** panes are never launched in plan mode.
 - **`--agent <unknown>` exits 1 in `-p` and lists agents** (1.3.4); `--model` without `--effort`
   picks the model's default thinking level (1.3.4). → 👀 launch args.
 - `/btw` no longer runs user hooks (1.3.3); markdown custom agents resolve relative `skills:`,
@@ -613,6 +757,8 @@ Sources: GitHub releases 1.1.20 (2026-08-25) through 1.1.28 (09-09).
 - **Benign tool errors and permission denials no longer make `-p` exit non-zero** (1.1.20);
   actions a headless run was not permitted to take are reported as `denied_actions` in JSON
   output (1.1.27). → 👀 **headless:** exit 0 does not mean every action ran.
+  **Settled:** the one-shot recipe treats an empty answer as a failure
+  (`cli-routing/references/routing.md`).
 - **`-p` runs wait for background tasks and timers bounded by `--print-timeout`, and proceed
   through implementation-plan approval automatically** (1.1.28). A timeout then returned partial
   output with exit 0 (1.1.28), reversed to exit 3 in 1.5.0. → 👀 headless; note the reversal.
@@ -632,6 +778,7 @@ Sources: GitHub releases 1.1.13 (2026-08-14) through 1.1.19 (08-22).
   single conversation** (1.1.15). → 👀 **headless:** the persistent-driver mode.
 - **`agy mcp add|remove|list|enable|disable`** edits the global `mcp_config.json` (1.1.16).
   → 👀 **MCP:** the supported way to register `cas serve`, since no launch flag exists.
+  **Settled:** Cassy writes the file directly (`crates/cas-pty/src/agy_config.rs:225`).
 - **Markdown agents accept a `rules:` key** and plugins a top-level `rules.json` (1.1.15);
   `inheritCustomizations` unifies what an agent inherits (1.1.14). → 👀 role-priming route.
 - `AGY_CLI_HIDE_LOGO` and `AGY_CLI_DISABLE_ESCAPE_SEQUENCE_OPTIMIZATIONS` (1.1.19) → ⏭ n/a.
@@ -672,6 +819,7 @@ Sources: GitHub releases 1.1.0 (2026-07-08) through 1.1.7 (07-26).
 - **Linux keyring is bypassed when no D-Bus session bus exists (1.1.3).** → 👀 auth on
   headless hosts.
 - **A background auto-updater double-spawn race is fixed (1.1.6).** → 👀 **update.**
+  **Settled:** Cassy turns the updater off (`crates/cas-pty/src/pty.rs:2012`).
 
 ### 1.0.4–1.0.16 — seed floor
 
@@ -697,12 +845,13 @@ Sources: GitHub releases 1.0.4 (2026-06-01) through 1.0.16 (07-02), thirteen rel
 
 ## Backlog of opportunities (not required, tracked)
 
-- **Subscription usage:** build on `agy usage --json`, and run it once on a signed-in host first
-  to record the real field names (cas-14cc).
-- **Gate shape:** if Cassy adds an `agy` PreToolUse gate, write it to the 1.5.25 contract
-  (exit 0, `deny` JSON) and prove it with a live deny, not only a unit test.
-- **Driver choice:** decide between PTY, `-p --input-format stream-json` and `agy acp` after a
-  live run; the 1.5.0 ACP release is the first structured alternative.
-- **Version pin:** none exists. The first live matrix should record the exact `agy --version`,
-  spawn flags, MCP prefix, identity channel, transcript path and a live hook deny as a typed
-  receipt.
+- **Reviewer:** make it unable to change the project checkout or artifacts folder (cas-5d7d39e6).
+- **Disk:** prune old conversations. `agy conversations clean` exists (1.5.19), but
+  `peer_transcript` reads the same history, so keep recent sessions.
+- **Receipt:** renew it on 1.6.2, including a pane that reaches its quota (1.6.1 menus).
+- **Config files:** accept comments and a byte order mark in `mcp_config.json`.
+- **Shared server:** pass `--no-server` where the installed `agy` supports it (1.6.0).
+- **Sign-in check:** try `agy login --status` (1.5.28).
+
+The 2026-12-07 backlog is settled: usage reads `agy usage --json`, the PreToolUse gate was proven
+with a live denial, Cassy drives the TUI and `-p` rather than ACP, and the receipt exists.

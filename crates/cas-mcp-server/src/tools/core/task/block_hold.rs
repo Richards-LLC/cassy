@@ -187,7 +187,6 @@ pub(crate) fn record_auto_unblock_skipped(task: &mut Task, reason: &str) {
 
 #[cfg(test)]
 mod tests {
-    use cas_store::TaskStore;
     use cas_types::{Agent, AgentRole, TaskStatus};
 
     /// cas-16e1: only the exact wait sentence, read across the whole note,

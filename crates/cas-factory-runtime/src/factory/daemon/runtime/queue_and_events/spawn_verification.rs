@@ -1,4 +1,3 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use cas_observe::orphan_recovery::DeathRelay;
 use super::CLAUDE_FIRST_PROMPT_GRACE;
 use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};

@@ -118,7 +118,6 @@ pub async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
 /// that brief, so the worker has it before it can start the task.
 // app-test #[tokio::test]
 pub async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
-    use crate::factory::daemon::mcp_hooks::mcp;
     use super::super::lifecycle::worker_attention_tests::record_bound_rejection;
 
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

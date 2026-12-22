@@ -1,4 +1,3 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use super::commander::read_operator_replies;
 use super::delivery_attention::{
     prompt_poison_sweep_targets,

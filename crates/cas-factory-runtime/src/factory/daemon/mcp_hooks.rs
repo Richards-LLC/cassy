@@ -1,15 +1,14 @@
 //! Operations supplied by the application to the daemon and its background jobs.
 //! The daemon owns the records that cross this boundary; the application
 //! converts its own records to them where it installs the host.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use cas_mux::SupervisorCli;
 use cas_observe::harness_observation::HarnessObservations;
 use cas_store::{
-    AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
-    TaskStore,
+    AgentStore, PromptQueueStore, RequestChangesOutcome, SupervisorQueueStore,
 };
 use cas_types::{
     Agent, Task, TaskType, Verification, VerificationDispatch, VerificationType,

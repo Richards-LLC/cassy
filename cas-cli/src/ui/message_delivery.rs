@@ -4,7 +4,7 @@
 //! before any test thread, so no MCP caller sees the services without it.
 
 use super::factory::daemon::runtime::{
-    ci_watch, external_wake, queue_and_events, teams::TeamsManager,
+    queue_and_events, teams::TeamsManager,
 };
 use super::factory::{
     self, orphan_gc, process_groups, server_registry,
@@ -15,7 +15,6 @@ use crate::mcp::tools::service::factory_ops::ui_hooks::{
 };
 use cas_sessions::{orphan_gc::OrphanReport, process_groups::TrackedProcessGroup};
 use crate::mcp::tools::service::{ServiceUiHooks, install_service_ui_hooks};
-use chrono::{DateTime, Utc};
 use std::io;
 use std::path::{Path, PathBuf};
 

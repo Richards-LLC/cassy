@@ -9,7 +9,6 @@
 //! A current gate-refused close is reported with its code and remedy instead
 //! of starting an operator-page clock, unless the gate explicitly needs the operator.
 
-use crate::factory::daemon::mcp_hooks::mcp;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;

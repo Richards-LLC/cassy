@@ -2,13 +2,12 @@
 //!
 //! The host installs itself when this library loads, before `main` and
 //! before any test thread, so the daemon never runs without it.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use cas_mux::SupervisorCli;
 use cas_observe::harness_observation::HarnessObservations;
 use cas_store::{
-    AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
-    TaskStore,
+    AgentStore, PromptQueueStore, RequestChangesOutcome, SupervisorQueueStore,
 };
 use cas_types::{
     Agent, Task, TaskType, Verification, VerificationDispatch, VerificationType,
@@ -18,7 +17,6 @@ use serde_json::Value;
 
 use super::tools::core::{
     task::{
-        self, block_hold,
         lifecycle::{close_ops, supervisor_push},
         repair_class, repeat_review,
     },
@@ -26,7 +24,6 @@ use super::tools::core::{
 };
 use super::tools::service::{
     self,
-    agent_search_system::message,
     factory_ops,
     harness_observation,
 };
@@ -218,7 +215,7 @@ mod test_bindings {
     use crate::hooks::handlers::{self, handlers_middle::factory_inbox};
     use crate::mcp::tools::core::task::{block_hold, lifecycle::supervisor_push};
     use crate::mcp::tools::core::workflow::premerge_verification;
-    use crate::mcp::tools::service::{self, agent_search_system::message, factory_ops};
+    use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
     use crate::mcp::{CasCore, CasService};
     use cas_observe::context_usage::ContextUsage;
     use crate::ui::factory::daemon::reexec::ReexecReceipt;

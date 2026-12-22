@@ -1,14 +1,14 @@
 //! Bind hooks to the CLI, MCP and factory services.
 
-use cas_store::{AgentStore, QueuedPrompt};
-use cas_types::{Agent, AgentRole};
+use cas_store::AgentStore;
+use cas_types::Agent;
 use chrono::{DateTime, Utc};
 #[cfg(feature = "mcp-proxy")]
 use cmcp_core::{ProxyCaller, ProxyEngine, config::Config as ProxyConfig};
 #[cfg(feature = "mcp-proxy")]
 use serde_json::Value;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 #[cfg(feature = "mcp-proxy")]
 use std::{future::Future, pin::Pin};
 
@@ -20,12 +20,9 @@ use cas_hooks::integration::{
 #[cfg(feature = "mcp-proxy")]
 use crate::mcp;
 use crate::mcp::tools::core::task::lifecycle::close_ops::gate_text;
-use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
+use crate::mcp::tools::service::factory_ops;
 use crate::mcp::{daemon, socket};
-use crate::ui::factory::{
-    self,
-    daemon::runtime::{delivery, queue_and_events, teams},
-};
+use crate::ui::factory;
 
 struct Host;
 

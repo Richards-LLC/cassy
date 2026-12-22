@@ -460,6 +460,10 @@ pub fn arm(root: &Path, request: &Retry) -> Result<()> {
 pub enum CiStatus {
     Green { sha: String },
     Red { sha: String, detail: Option<String> },
+    /// A landing candidate with this delivery alone is red: the request ends.
+    RedAlone { sha: String, detail: String },
+    /// No landing candidate could be built yet: the request stays, told once.
+    Held(String),
     Infrastructure { sha: String, delivery: DeliveryRun, detail: String },
     Pending,
     /// Cancelled with no replacement run: the cancelled workflow `runs` in
@@ -673,8 +677,18 @@ fn notice(root: &Path, request: &Retry, session: &str, detail: &str, red: Option
         // must not produce a second red-CI supervisor turn for the same lane SHA.
         format!("ci-red-run:{}:{}", request.branch, request.sha)
     } else {
-        format!("merge-ci-retry:{}:{}", request.task, request.sha)
+        ended_key(request)
     };
+    notice_keyed(root, request, session, detail, &key)
+}
+
+/// One request ends once. Another request for the same commit has its own notice.
+fn ended_key(request: &Retry) -> String {
+    let armed = request.armed_at.map_or(0, |at| at.timestamp_micros());
+    format!("merge-ci-retry:{}:{}:{armed}", request.task, request.sha)
+}
+
+fn notice_keyed(root: &Path, request: &Retry, session: &str, detail: &str, key: &str) -> Result<()> {
     // cas-dc08: name the branch's registered owner; the raw branch remainder
     // (`<worker>-<task>`) is not a worker.
     let registered = crate::factory_isolation::registered_factory_names(root);
@@ -698,7 +712,7 @@ fn notice(root: &Path, request: &Retry, session: &str, detail: &str, red: Option
         Some(session),
         Some("Parked merge requires attention"),
         Some(cas_store::NotificationPriority::High),
-        &key,
+        key,
         Some(&cas_store::QueueOrigin::Daemon),
     )?;
     Ok(())
@@ -1873,13 +1887,12 @@ fn expired(request: &Retry) -> bool {
     request.armed_at.is_none_or(|start| chrono::Utc::now() - start >= chrono::Duration::hours(2))
 }
 
-/// GH #2833: one notice when a CI-green retry joins its target's gate-run queue.
-fn hold_notice(root: &Path, request: &Retry, session: &str, detail: &str) -> Result<()> {
-    let key = format!("merge-gate-hold:{}:{}", request.task, request.sha);
+/// One notice for a request that stays and has to wait.
+fn hold_notice(root: &Path, session: &str, key: &str, summary: &str, detail: &str) -> Result<()> {
     crate::store::open_prompt_queue_store(root)?.enqueue_idempotent(
-        &key, "supervisor", detail, Some(session),
-        Some("Merge queued behind a gate run"), Some(cas_store::NotificationPriority::Normal),
-        &key, Some(&cas_store::QueueOrigin::Daemon),
+        key, "supervisor", detail, Some(session),
+        Some(summary), Some(cas_store::NotificationPriority::Normal),
+        key, Some(&cas_store::QueueOrigin::Daemon),
     )?;
     Ok(())
 }
@@ -2031,6 +2044,18 @@ async fn attempt(
             notice(detail.as_deref().unwrap_or("CI completed red"), Some(sha.as_str()))?;
             return Ok(true);
         }
+        CiStatus::RedAlone { sha, detail } => {
+            if let Some(task) = request.task_id() {
+                cas_store::note_delivery_reason(root, task, &cas_store::DeliveryReason::CiRed, Some(&sha), &request.supervisor);
+            }
+            notice_keyed(root, request, session, &detail, &ended_key(request))?;
+            return Ok(true);
+        }
+        CiStatus::Held(detail) => {
+            hold_notice(root, session, &format!("landing-not-built:{}", ended_key(request)),
+                "Landing candidate not built", &detail)?;
+            return Ok(false);
+        }
         CiStatus::Green { sha } => {
             if let Some(task) = request.task_id() {
                 cas_store::note_delivery_reason(
@@ -2050,7 +2075,9 @@ async fn attempt(
         MergeOutcome::Pending => Ok(false),
         MergeOutcome::Reviewing => Ok(true),
         MergeOutcome::Held(message) => {
-            hold_notice(root, request, session, &message)?;
+            // GH #2833: a CI-green retry joins its target's gate-run queue.
+            hold_notice(root, session, &format!("merge-gate-hold:{}:{}", request.task, request.sha),
+                "Merge queued behind a gate run", &message)?;
             Ok(false)
         }
         MergeOutcome::Refused(message) => {

@@ -26,7 +26,7 @@
 
 use cas_workflow::landing_line::ProvenCandidate;
 use super::*;
-use crate::factory_ci_retry::CiStatus;
+use crate::factory_ci_retry::{CiStatus, Retry};
 use crate::worktree::GitOperations;
 use landing_receipt::{Jobs, Policy, Refusal};
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,11 @@ use serde::{Deserialize, Serialize};
 /// A candidate with no required job running and no receipt is unproven once
 /// this old: its CI never started, or it skipped the suite.
 const START_GRACE_MINUTES: i64 = 10;
+/// A red run's log can take this long to appear before the notice goes without it.
+const FAILED_LOG_WAIT_MINUTES: i64 = 5;
+const FAILED_LOG_TIMEOUT: Duration = Duration::from_secs(30);
+/// Tests one job names in a red notice.
+const MAX_NAMED_TESTS: usize = 10;
 const MAX_RETIRED_COMMITS: usize = 64;
 /// The daemon passes over the queue every ten seconds and each pass reads the
 /// candidate's CI again, so a finished run is seen by the next one.
@@ -105,12 +110,16 @@ struct Admitted {
     review: Option<(String, String)>,
 }
 
-/// A red proof holds only for the delivery and target tip it tested.
+/// A delivery proven red alone. The merge request it was proven for ends, even
+/// when the target has moved since. Only a new request proves it again, and
+/// only on another target tip.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Red {
     member: Member,
-    #[serde(default)] // Older queues have no known base, so prove them again.
+    #[serde(default)] // Older queues recorded no base: any tip is another one.
     base: String,
+    #[serde(default)]
+    at: Option<chrono::DateTime<chrono::Utc>>,
     head: String,
     job: Option<String>,
     url: Option<String>,
@@ -136,6 +145,20 @@ struct Unbuilt {
     base: String,
     cause: Cause,
     reason: String,
+}
+
+impl Unbuilt {
+    fn explain(&self, target: &str) -> String {
+        let next = match self.cause {
+            Cause::Conflict => "",
+            Cause::Generation => " Its merge request stays, and it is built again when the target moves.",
+            Cause::Publication => " Its merge request stays, and the next pass publishes it again.",
+        };
+        format!(
+            "LANDING CANDIDATE NOT BUILT: {} at {} has no candidate on {target} at {}: {}.{next}",
+            self.member.task, self.member.sha, self.base, self.reason,
+        )
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -204,6 +227,20 @@ impl State {
     fn passive_member(&self, member: &Member) -> Member {
         self.members().find(|own| own.allow_trunk && own.same_revision(member))
             .unwrap_or(member).clone()
+    }
+
+    /// Someone asked again to merge `member`: what it was refused for on
+    /// another tip, or could not be built for, is measured anew.
+    fn ask_again(&mut self, member: &Member, tip: &str) {
+        let red: Vec<Red> = self.red.extract_if(.., |red| red.member == *member && red.base != tip).collect();
+        let unbuilt = self.unbuilt
+            .extract_if(.., |unbuilt| unbuilt.member == *member && unbuilt.cause != Cause::Publication).count();
+        for red in &red {
+            self.remember_retired(std::slice::from_ref(&red.head));
+        }
+        if !red.is_empty() || unbuilt > 0 {
+            self.waiting.push(member.clone());
+        }
     }
 
     fn prepend(&mut self, batch: Vec<Member>) {
@@ -743,72 +780,74 @@ impl Engine<'_> {
         }
         state.prepend(retry);
         state.unbuilt.retain(|unbuilt| standing(&unbuilt.member));
-        // Enqueue already counted these deliveries as queued. Give them a
-        // fresh proof on the new base without consulting the old head's CI.
-        let stale_red: Vec<Red> = state.red.extract_if(.., |red| red.base != tip).collect();
-        for red in stale_red {
-            state.remember_retired(std::slice::from_ref(&red.head));
-            state.waiting.push(red.member);
-        }
         // Fresh work re-enters through review. Displaced deliveries keep
         // their group while they stand, but still need review at selection.
         state.waiting.retain(|member| standing(member) && (self.requested)(member) && self.review_stands(member, tip, None));
         state.singles.retain(&standing);
         state.retain_pending(&standing);
         // A red run that was rerun is red no longer: the delivery is forgiven
-        // and proven again from the queue.
-        state.red.retain(|red| standing(&red.member) && !self.runs(&red.head).is_some_and(|runs| {
-            matches!(landing_receipt::judge(self.policy, &runs), Jobs::Pending { .. } | Jobs::Complete { .. })
-        }));
+        // and proven again from the queue once its merge is requested.
+        state.red.retain(|red| standing(&red.member) && !((self.requested)(&red.member)
+            && self.runs(&red.head).is_some_and(|runs| {
+                matches!(landing_receipt::judge(self.policy, &runs), Jobs::Pending { .. } | Jobs::Complete { .. })
+            })));
         // The members, `reproof` and `republished` of a candidate this pass owes.
         let mut next = None;
         if let Some(candidate) = state.candidate.take() {
             let head = candidate.head().to_string();
             let live: Vec<_> = candidate.members.iter().filter(|member| standing(member)).cloned().collect();
-            if candidate.base == tip {
-                state.record_loss(&candidate, &live, "left the batch");
-            }
-            let (ready, reviewing): (Vec<_>, Vec<_>) = live.into_iter().partition(|member| self.review_stands(member, tip, None));
-            if ready.len() != candidate.members.len() || candidate.base != tip {
-                // A member left, the target moved or the candidate landed: the
-                // proof is spent. What still stands is proven again, first.
-                if !git.is_ancestor(&head, tip) {
-                    self.retire(state, &candidate);
-                }
-                state.protect(&candidate, ready);
-                if !reviewing.is_empty() {
-                    state.pending_batches.push(reviewing);
-                }
+            let read = || self.runs(&head).map(|runs| proof(self.policy, &runs, candidate.published_at));
+            let alone = candidate.members.len() == 1 && live.len() == 1;
+            let verdict = if alone { read() } else { None };
+            if alone && let Some(Proof::Red { job, url, reason }) = verdict {
+                // Red alone is final, also when the target moved before this
+                // pass saw it: the outcome never depends on which came first.
+                self.retire(state, &candidate);
+                state.rejoin(&candidate, Vec::new());
+                state.red.extend(live.into_iter().map(|member| Red {
+                    member, base: candidate.base.clone(), at: Some(chrono::Utc::now()), head: head.clone(),
+                    job: job.clone(), url: url.clone(), reason: reason.clone(),
+                }));
             } else {
-                match self.runs(&head).map(|runs| proof(self.policy, &runs, candidate.published_at)) {
-                    Some(Proof::Cancelled { .. }) if !candidate.republished => {
+                if candidate.base == tip {
+                    state.record_loss(&candidate, &live, "left the batch");
+                }
+                let (ready, reviewing): (Vec<_>, Vec<_>) = live.into_iter().partition(|member| self.review_stands(member, tip, None));
+                if ready.len() != candidate.members.len() || candidate.base != tip {
+                    // A member left, the target moved or the candidate landed: the
+                    // proof is spent. What still stands is proven again, first.
+                    if !git.is_ancestor(&head, tip) {
                         self.retire(state, &candidate);
-                        next = Some((candidate.members, candidate.reproof, true));
                     }
-                    Some(Proof::Red { job, url, reason }) => {
-                        self.retire(state, &candidate);
-                        let red = |member: &Member| Red {
-                            member: member.clone(), base: candidate.base.clone(), head: head.clone(),
-                            job: job.clone(), url: url.clone(), reason: reason.clone(),
-                        };
-                        // A red batch gets one re-proof, without its culprit.
-                        let culprit = if candidate.reproof { None } else { self.culprit(&candidate) };
-                        if candidate.members.len() <= 1 {
-                            state.red.extend(candidate.members.iter().map(red));
-                            state.rejoin(&candidate, Vec::new());
-                        } else if let Some(culprit) = culprit {
-                            let mut reduced = candidate.members.clone();
-                            state.red.push(red(&reduced.remove(culprit)));
-                            state.rejoin(&candidate, Vec::new());
-                            state.record_loss(&candidate, &reduced, "failed CI");
-                            state.reproof.extend_from_slice(&reduced);
-                            state.prepend(reduced);
-                        } else {
-                            state.bisect(candidate.members);
+                    state.protect(&candidate, ready);
+                    if !reviewing.is_empty() {
+                        state.pending_batches.push(reviewing);
+                    }
+                } else {
+                    match verdict.or_else(read) {
+                        Some(Proof::Cancelled { .. }) if !candidate.republished => {
+                            self.retire(state, &candidate);
+                            next = Some((candidate.members, candidate.reproof, true));
                         }
+                        Some(Proof::Red { .. }) => {
+                            self.retire(state, &candidate);
+                            // A red batch gets one re-proof, without its culprit,
+                            // which is then proven alone.
+                            let culprit = if candidate.reproof { None } else { self.culprit(&candidate) };
+                            if let Some(culprit) = culprit {
+                                let mut reduced = candidate.members.clone();
+                                state.singles.push(reduced.remove(culprit));
+                                state.rejoin(&candidate, Vec::new());
+                                state.record_loss(&candidate, &reduced, "failed CI");
+                                state.reproof.extend_from_slice(&reduced);
+                                state.prepend(reduced);
+                            } else {
+                                state.bisect(candidate.members);
+                            }
+                        }
+                        // Unreadable CI is no answer; a running or complete proof stands.
+                        _ => state.candidate = Some(candidate),
                     }
-                    // Unreadable CI is no answer; a running or complete proof stands.
-                    _ => state.candidate = Some(candidate),
                 }
             }
         }
@@ -929,7 +968,10 @@ impl Engine<'_> {
         };
         for member in members {
             let observed = if passive { queue.state.passive_member(member) } else { member.clone() };
-            self.enqueue(&mut queue.state, &observed);
+            let own = self.enqueue(&mut queue.state, &observed);
+            if !passive {
+                queue.state.ask_again(&own, tip);
+            }
         }
         let ready = self.proven(&queue.state).filter(|proven| !tried.contains(&proven.head)
             && queue.state.candidate.as_ref().is_some_and(|candidate| candidate.base == tip
@@ -1023,26 +1065,21 @@ impl Engine<'_> {
                 None => landing_receipt::no_receipt(&red.head, &red.reason),
             };
             return Err(Hold { refusal, code: None, note: format!(
-                "Landing candidate {} proved red for this delivery ({}). A red proof lands nothing: fix the delivery and park its new commit.\n\n",
+                "Landing candidate {} proved red for this delivery ({}). A red proof lands nothing: fix the delivery and park its new commit, or rerun that CI run and request the merge again.\n\n",
                 red.head, red.reason,
             ) });
         }
-        if let Some(index) = state.unbuilt.iter().position(|unbuilt| own(&unbuilt.member)) {
-            let unbuilt = &state.unbuilt[index];
+        if let Some(unbuilt) = state.unbuilt.iter().find(|unbuilt| own(&unbuilt.member)) {
             let code = match unbuilt.cause {
-                Cause::Conflict => code::CONFLICT,
+                // Only the delivery's own worker can resolve it.
+                Cause::Conflict => return Err(refused(code::CONFLICT, format!(
+                    "{} No merge was attempted. Fix that, then retry worktree_merge, which builds the candidate again.",
+                    unbuilt.explain(self.target),
+                ))),
                 Cause::Generation => code::NOT_GENERATED,
                 Cause::Publication => code::NOT_PUBLISHED,
             };
-            let hold = refused(code, format!(
-                "LANDING CANDIDATE NOT BUILT: {} at {} has no candidate on {} at {}: {}. No merge was attempted. Fix that, then retry worktree_merge, which builds the candidate again.",
-                member.task, member.sha, self.target, unbuilt.base, unbuilt.reason,
-            ));
-            // A failed publication retries as a group on the next pass.
-            if unbuilt.cause != Cause::Publication {
-                state.waiting.push(state.unbuilt.remove(index).member);
-            }
-            return Err(hold);
+            return Err(Hold { code: Some(code), ..pending(&member.sha, None, format!("{}\n\n", unbuilt.explain(self.target))) });
         }
         if !state.candidate.as_ref().is_some_and(|candidate| candidate.base == tip && candidate.position(member).is_some()) {
             let note = match state.candidate.as_ref() {
@@ -1073,12 +1110,11 @@ impl Engine<'_> {
                 note: format!("Landing candidate {head} ({reference}): a required job was cancelled.\n\n"),
                 code: None,
             }),
-            Proof::Red { job: Some(job), url, reason } => return Err(Hold {
-                refusal: Refusal::Ci(BranchCiState::Red { sha: head.clone(), url, job: Some(job) }),
-                note: format!("Landing candidate {head} ({reference}) is red: {reason}. A red proof lands nothing.\n\n"),
-                code: None,
-            }),
-            Proof::Red { job: None, reason, .. } => return Err(landing_receipt::no_receipt(&head, reason).into()),
+            // The next staging pass proves the deliveries of a red batch
+            // alone, or records the one that already was.
+            Proof::Red { url, reason, .. } => return Err(pending(&head, url, format!(
+                "Landing candidate {head} ({reference}) is red: {reason}. A red proof lands nothing; the next pass settles it.\n\n",
+            ))),
             Proof::Complete => {}
         }
         let receipt = landing_receipt::gate(self.policy, self.repo, &head, tip, Some(&runs), self.slug)?;
@@ -1337,14 +1373,75 @@ pub fn stage_parked(
     branch_ci::standing_ci_reads_within(CANDIDATE_CI_TTL, || engine.stage(&tip, &members, true, tried))
 }
 
-/// What an armed merge retry of `task` waits on when `target` takes landing
+/// The log of the failed jobs of the run at `url`; `None` until GitHub has it.
+fn failed_log(repo: &Path, url: &str) -> Option<String> {
+    let (slug, run) = url.strip_prefix("https://github.com/")?.split_once("/actions/runs/")?;
+    let mut command = crate::bounded_process::Command::new(crate::github_repo::gh_binary());
+    command.current_dir(repo).env("GH_HOST", branch_ci::BRANCH_CI_HOST)
+        .args(["run", "view", run, "--repo", slug, "--log-failed"]);
+    let output = crate::bounded_process::run_command(
+        &mut command, crate::bounded_process::Deadline::after(FAILED_LOG_TIMEOUT), FAILED_LOG_TIMEOUT,
+    ).ok().filter(|output| output.status.success() && !output.stdout.is_empty())?;
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The failing tests of each job in a `gh run view --log-failed` log, whose
+/// lines start with their job's name and a tab.
+fn failed_jobs(log: &str, failing_tests: impl Fn(&str) -> Vec<String>) -> String {
+    let mut jobs = Vec::<(&str, String)>::new();
+    for line in log.lines() {
+        let job = line.split_once('\t').map_or("", |(job, _)| job);
+        let index = jobs.iter().position(|(own, _)| *own == job).unwrap_or_else(|| {
+            jobs.push((job, String::new()));
+            jobs.len() - 1
+        });
+        jobs[index].1.push_str(line);
+        jobs[index].1.push('\n');
+    }
+    jobs.iter().filter_map(|(job, log)| {
+        let tests = failing_tests(log);
+        let shown = tests.iter().take(MAX_NAMED_TESTS).map(|test| format!("`{test}`")).collect::<Vec<_>>().join(", ");
+        let more = tests.len().saturating_sub(MAX_NAMED_TESTS);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        (!tests.is_empty()).then(|| format!("job `{job}` failed {shown}{more}"))
+    }).collect::<Vec<_>>().join("; ")
+}
+
+/// What an armed merge `request` waits on when its target takes landing
 /// receipts: the candidate that holds it, whichever head that is by now.
 /// Green re-enters `worktree_merge`, whose gate decides; `None` leaves other
-/// targets to lane CI.
-pub fn candidate_ci_status(root: &Path, repo: &Path, target: &str, task: &str, ci_sha: &str) -> Option<CiStatus> {
+/// targets to lane CI. A red proof ends the request only once staging has
+/// recorded it for this delivery alone, so the passes may run in any order.
+pub fn candidate_ci_status(root: &Path, request: &Retry, failing_tests: impl Fn(&str) -> Vec<String>) -> Option<CiStatus> {
+    let (repo, target, task) = (request.repo.as_path(), request.target.as_str(), request.task.as_str());
     let tip = GitOperations::new(repo.to_path_buf()).resolve_commit(&format!("refs/remotes/origin/{target}"))?;
     let policy = landing_receipt::policy_for(repo, target, &tip).ok().flatten()?;
     let state = read_state(&queue_path(root, repo, target));
+    let own = |member: &Member| member.task == task && member.sha == request.sha;
+    // A request made after the proof asks for another one.
+    let ended = |red: &&Red| own(&red.member)
+        && red.at.is_none_or(|at| request.armed_at.is_none_or(|armed| armed <= at));
+    if let Some(red) = state.red.iter().find(ended) {
+        let log = red.url.as_deref().and_then(|url| failed_log(repo, url));
+        // GitHub serves a run's log once the retired run has stopped.
+        if log.is_none() && red.url.is_some()
+            && red.at.is_some_and(|at| chrono::Utc::now() - at < chrono::Duration::minutes(FAILED_LOG_WAIT_MINUTES))
+        {
+            return Some(CiStatus::Pending);
+        }
+        let tests = log.map(|log| failed_jobs(&log, failing_tests)).unwrap_or_default();
+        let tests = if tests.is_empty() { "its log names no failing test".to_string() } else { tests };
+        let run = red.url.as_deref().map(|url| format!(" ({url})")).unwrap_or_default();
+        return Some(CiStatus::RedAlone { sha: red.head.clone(), detail: format!(
+            "Landing candidate {:.12} proved this delivery red alone: {}; {tests}{run}. Fix it and park the new commit. \
+             To prove the same commit again, rerun that CI run or wait for the target to move, then request worktree_merge",
+
+            red.head, red.reason,
+        ) });
+    }
+    if let Some(unbuilt) = state.unbuilt.iter().find(|unbuilt| own(&unbuilt.member) && unbuilt.cause != Cause::Conflict) {
+        return Some(CiStatus::Held(unbuilt.explain(target)));
+    }
     let holds = |members: &[Member]| members.iter().any(|member| member.task == task);
     let Some(candidate) = state.candidate.as_ref().filter(|candidate| holds(&candidate.members)) else {
         // Behind a candidate in flight it waits for that one to finish.
@@ -1353,7 +1450,7 @@ pub fn candidate_ci_status(root: &Path, repo: &Path, target: &str, task: &str, c
             || holds(&state.singles)
             || state.pending_batches.iter().any(|batch| holds(batch));
         return Some(if state.candidate.is_some() && queued { CiStatus::Pending } else {
-            CiStatus::Green { sha: ci_sha.to_string() }
+            CiStatus::Green { sha: request.ci_sha.clone() }
         });
     };
     let reenter = Some(CiStatus::Green { sha: candidate.head().to_string() });
@@ -1362,12 +1459,13 @@ pub fn candidate_ci_status(root: &Path, repo: &Path, target: &str, task: &str, c
     };
     let admitted = candidate.admitted.iter().any(|own| own.task == task);
     match proof(&policy, &runs, candidate.published_at) {
-        Proof::Running { .. } => Some(CiStatus::Pending),
+        // A red batch is split, and a red delivery recorded, by the next staging pass.
+        Proof::Running { .. } | Proof::Red { .. } => Some(CiStatus::Pending),
         // Through its own gates, and waiting for the rest of its batch.
         Proof::Complete if admitted && candidate.admitted.len() < candidate.members.len() => Some(CiStatus::Pending),
         Proof::Cancelled { .. } if candidate.republished => Some(CiStatus::Stopped(crate::factory_ci_retry::CI_CANCELLED_STOP.into())),
         Proof::Cancelled { .. } => Some(CiStatus::Pending),
-        Proof::Complete | Proof::Red { .. } => reenter,
+        Proof::Complete => reenter,
     }
 }
 
@@ -1380,6 +1478,9 @@ mod tests {
     /// The repository's own regeneration step: an index of its sources.
     const REGENERATE: &str = "set -e\nmkdir -p cas-cli/src/builtins\nls *.rs > cas-cli/src/builtins/reference-history.json\n\
         git add cas-cli\ngit diff --cached --quiet || git commit -qm regenerate\n";
+    /// `gh run view --log-failed`: the job, the step and the line.
+    const FAILED_LOG: &str = "Fast Validation — suite shard 2/3\tTests\tFAILED gear::turns\n\
+        Fast Validation\tFan in\tshard 2/3 failed\n";
     const GENERATED: &str = "cas-cli/src/builtins/reference-history.json";
     /// The origin as the checkout names it; Git reaches the bare fixture behind it.
     const ORIGIN: &str = "https://github.com/acme/cas.git";
@@ -1404,10 +1505,12 @@ mod tests {
             let gh = dir.path().join("gh");
             crate::test_paths::warm_stub(&gh, &format!(
                 "#!/bin/sh\n[ \"$1 $2\" = 'repo view' ] && echo '{{\"nameWithOwner\":\"acme/cas\"}}' && exit 0\n\
+                 [ \"$1 $2\" = 'run view' ] && {{ cat '{}'; exit; }}\n\
                  case \"$4\" in\n*/check-runs) sha=${{4%/check-runs}}\n\
                  cat '{}'/\"${{sha##*/}}.json\" 2>/dev/null || echo '{{\"check_runs\":[]}}' ;;\n*) exit 97 ;;\nesac\n",
-                dir.path().join("checks").display(),
+                dir.path().join("failed.log").display(), dir.path().join("checks").display(),
             ));
+            std::fs::write(dir.path().join("failed.log"), FAILED_LOG).unwrap();
             env.set(crate::github_issue_attach::GH_BIN_ENV, gh);
             let mut fixture = Self { dir, root: repo.join(".cas"), repo, policy: serde_json::from_str(SHIPPED_POLICY).unwrap(), base: String::new(), _env: env };
             let origin = fixture.dir.path().join("origin.git");
@@ -1547,7 +1650,24 @@ mod tests {
 
         /// What an armed merge retry of `member` is told.
         fn retry(&self, member: &Member) -> CiStatus {
-            candidate_ci_status(self.root(), &self.repo, "main", &member.task, &member.sha).expect("main takes receipts")
+            self.retry_armed(member, Some(chrono::DateTime::UNIX_EPOCH))
+        }
+
+        fn retry_armed(&self, member: &Member, armed_at: Option<chrono::DateTime<chrono::Utc>>) -> CiStatus {
+            let request = Retry { armed_at, ..self.request(member) };
+            candidate_ci_status(self.root(), &request, |log| {
+                log.lines().filter_map(|line| line.split_once("FAILED ")).map(|(_, test)| test.to_string()).collect()
+            }).expect("main takes receipts")
+        }
+
+        fn request(&self, member: &Member) -> Retry {
+            Retry {
+                task: member.task.clone(), worktree: member.branch.clone(), branch: member.branch.clone(),
+                sha: member.sha.clone(), ci_sha: member.sha.clone(), target: "main".into(), repo: self.repo.clone(),
+                supervisor: "supervisor".into(), session: "landing".into(), force: false, allow_trunk: false,
+                cleanup: None, armed_at: Some(chrono::Utc::now()), delivery: None, ci_rerun: Vec::new(),
+                fast_lane: false, gate_hold: None, unparked: None,
+            }
         }
 
         /// `worktree_merge`'s landing gate for `member` on the fetched target.
@@ -1567,7 +1687,8 @@ mod tests {
         }
 
         fn merge_reviewed(&self, member: &Member, review: Option<(String, String)>) -> Result<String, Hold> {
-            self.stage(std::slice::from_ref(member));
+            let tip = self.tip();
+            self.engine(|engine| engine.stage(&tip, std::slice::from_ref(member), false, &[])).unwrap();
             let landing = self.admit(member)?;
             landing.confirm(self.root(), &self.repo, "main", review, Ok(()))?;
             landing.intend_others(self.root(), "main", "supervisor").unwrap();
@@ -1721,16 +1842,16 @@ mod tests {
 
         let hold = fixture.merge(&a).unwrap_err();
         assert_eq!(waits_on(&hold), reduced.head());
-        let refused = fixture.merge(&b).unwrap_err();
-        assert!(matches!(&refused.refusal, Refusal::Ci(BranchCiState::Red { sha, .. }) if sha == batch.head()), "{refused:?}");
+        let queued = fixture.merge(&b).unwrap_err();
+        assert_eq!(waits_on(&queued), reduced.head(), "red in a batch ends no request: b is proven alone next");
+        assert_eq!(fixture.retry(&b), CiStatus::Pending);
         assert_eq!(fixture.tip(), fixture.base, "a red proof lands nothing");
 
         fixture.checks(reduced.head(), &complete());
         assert_eq!(fixture.merge(&a).unwrap(), reduced.head());
         assert_eq!(fixture.generated(&fixture.tip()), "a.rs\nbase.rs");
 
-        // Landing a moves main. The same b that was refused on the old
-        // base gets a fresh candidate on the first retry, without re-parking.
+        // Landing a moves main, and b gets its own candidate there.
         let hold = fixture.merge(&b).unwrap_err();
         let rebuilt = fixture.candidate();
         assert_eq!(rebuilt.base, reduced.head());
@@ -1775,7 +1896,8 @@ mod tests {
 
         fixture.checks(batch12.head(), &red);
         let refused = fixture.admit(&members[0]).unwrap_err();
-        assert!(matches!(&refused.refusal, Refusal::Ci(BranchCiState::Red { sha, .. }) if sha == batch12.head()), "{refused:?}");
+        assert_eq!(waits_on(&refused), batch12.head(), "a red batch refuses nobody");
+        assert_eq!(fixture.retry(&members[0]), CiStatus::Pending);
         assert_eq!(fixture.tip(), fixture.base, "red candidate must never land");
 
         fixture.stage(&[]);
@@ -2353,9 +2475,49 @@ mod tests {
         assert_eq!(fixture.state().pending_batches, [vec![b, c]], "the displaced group keeps its place behind it");
     }
 
-    /// cas-8ac3: a delivery the queue cannot build is refused with what
-    /// failed, and nothing waits on it. A measured conflict names its paths;
-    /// a failed regeneration is reported as that.
+    /// The answer to a delivery proven red alone is the same whether main moves
+    /// before staging sees the red run, before the request is visited, or not
+    /// at all. Only a new request on the moved main proves it again.
+    #[test]
+    fn red_alone_ends_the_request_in_any_order_cas_01b4() {
+        for (before_staging, before_visit) in [(false, false), (false, true), (true, false)] {
+            let fixture = Fixture::new();
+            let solo = fixture.delivery("solo");
+            fixture.stage(std::slice::from_ref(&solo));
+            let run = fixture.candidate();
+            fixture.checks(run.head(), &complete_except("suite shard 2/3", Some("failure")));
+            assert_eq!(fixture.retry(&solo), CiStatus::Pending, "staging records the answer first");
+            if before_staging {
+                fixture.move_main("other");
+            }
+            fixture.stage(std::slice::from_ref(&solo));
+            if before_visit {
+                fixture.move_main("other");
+                fixture.stage(std::slice::from_ref(&solo));
+            }
+            let log = fixture.dir.path().join("failed.log");
+            std::fs::remove_file(&log).unwrap();
+            assert_eq!(fixture.retry(&solo), CiStatus::Pending, "GitHub has no log yet");
+            std::fs::write(&log, FAILED_LOG).unwrap();
+            let status = fixture.retry(&solo);
+            assert!(matches!(&status, CiStatus::RedAlone { sha, detail } if sha == run.head()
+                && detail.contains("job `Fast Validation — suite shard 2/3` failed `gear::turns`")), "{status:?}");
+            fixture.stage(std::slice::from_ref(&solo));
+            assert!(fixture.state().candidate.is_none(), "nothing proves it again on its own");
+            let again = Some(chrono::Utc::now());
+            assert_eq!(fixture.retry_armed(&solo, again), CiStatus::Green { sha: solo.sha.clone() }, "a newer request is not answered by it");
+            let asked = fixture.merge(&solo).unwrap_err();
+            if before_staging || before_visit {
+                assert_eq!(waits_on(&asked), fixture.candidate().head());
+            } else {
+                assert!(matches!(&asked.refusal, Refusal::Ci(BranchCiState::Red { sha, .. }) if sha == run.head()), "{asked:?}");
+            }
+        }
+    }
+
+    /// cas-8ac3: a delivery the queue cannot build is told what failed. A
+    /// measured conflict names its paths and goes back to its worker; a failed
+    /// regeneration is reported as that and waits.
     #[test]
     fn unbuilt_delivery_is_refused_with_what_failed() {
         let fixture = Fixture::new();
@@ -2368,11 +2530,22 @@ mod tests {
         let broken = fixture.delivery_of("broken", crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT, "exit 3\n");
         let failed = fixture.merge(&broken).unwrap_err();
         assert_eq!(failed.code, Some(code::NOT_GENERATED), "{failed:?}");
-        assert!(landing_message(&failed).contains(crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT), "{failed:?}");
-        let state = fixture.state();
-        assert!(state.candidate.is_none(), "{state:?}");
-        assert_eq!(state.waiting, [broken.clone()], "reported once, it is built again by the next pass");
-        assert_eq!(fixture.retry(&broken), CiStatus::Green { sha: broken.sha.clone() }, "an armed retry re-enters the merge; it never waits on nothing");
+        assert_eq!(waits_on(&failed), broken.sha);
+        assert!(failed.note.contains(crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT), "{failed:?}");
+        // Its request stays, and only a moved target or a new request tries again.
+        let unbuilt = |base: &str| {
+            let state = fixture.state();
+            assert!(state.candidate.is_none(), "{state:?}");
+            assert!(state.unbuilt.iter().any(|own| own.member == broken && own.base == base), "{state:?}");
+            let held = fixture.retry(&broken);
+            assert!(matches!(&held, CiStatus::Held(why) if why.contains("built again when the target moves")), "{held:?}");
+        };
+        let tip = fixture.tip();
+        fixture.stage(&[]);
+        unbuilt(&tip);
+        let moved = fixture.move_main("elsewhere");
+        fixture.stage(&[]);
+        unbuilt(&moved);
     }
 
     /// A proven candidate only waits to land; once its landing was tried,
@@ -2419,12 +2592,8 @@ mod tests {
         stage_parked(fixture.root(), &fixture.repo, "main", std::slice::from_ref(&parked), &[]).unwrap();
         assert!(!fixture.on_origin(&own.reference));
         assert!(fixture.state().candidate.is_none(), "nobody asked to merge the new tip");
-        crate::factory_ci_retry::arm(fixture.root(), &crate::factory_ci_retry::Retry {
-            task: b.task.clone(), worktree: b.branch.clone(), branch: b.branch.clone(), sha: sha.clone(), ci_sha: sha.clone(),
-            target: "main".into(), repo: fixture.repo.clone(), supervisor: "supervisor".into(), session: "landing".into(),
-            force: false, allow_trunk: false, cleanup: None, armed_at: Some(chrono::Utc::now()), delivery: None,
-            ci_rerun: Vec::new(), fast_lane: false, gate_hold: None, unparked: None,
-        }).unwrap();
+        let moved = Member { sha: sha.clone(), ..b.clone() };
+        crate::factory_ci_retry::arm(fixture.root(), &fixture.request(&moved)).unwrap();
         stage_parked(fixture.root(), &fixture.repo, "main", &[parked], &[]).unwrap();
         assert_eq!(fixture.candidate().members, [Member { sha, allow_trunk: false, ..b }]);
     }

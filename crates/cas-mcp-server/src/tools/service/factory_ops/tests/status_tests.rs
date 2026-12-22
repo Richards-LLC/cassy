@@ -1336,7 +1336,7 @@ fn context_usage_display_reports_actual_headroom() {
     assert!(display.contains("context: ok"), "{display}");
     assert!(display.contains("~40k / 1000k tk"), "{display}");
     assert!(display.contains("~96% headroom"), "{display}");
-    assert!(display.contains("~800k tk"), "{display}");
+    assert!(display.contains("~320k tk"), "a Claude worker checkpoints before Claude compacts: {display}");
 }
 
 #[test]

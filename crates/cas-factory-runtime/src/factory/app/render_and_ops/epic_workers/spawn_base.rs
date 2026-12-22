@@ -4,11 +4,14 @@ use super::*;
 /// active epic branch when pinned, else the configured epic base
 /// (`.cas/config.toml` `[factory] epic_base_branch`, cas-b082), else the
 /// repo's detected default branch.
-pub(super) fn worker_base_for_spawn(epic_branch: Option<&str>, manager: &WorktreeManager) -> String {
-    epic_branch.map(ToOwned::to_owned).unwrap_or_else(|| {
-        Config::configured_epic_base_branch(manager.repo_root())
-            .unwrap_or_else(|| manager.git().detect_default_branch())
-    })
+pub(super) fn worker_base_for_spawn(
+    epic_branch: Option<&str>,
+    manager: &WorktreeManager,
+) -> Result<String, crate::worktree::GitError> {
+    epic_branch
+        .map(ToOwned::to_owned)
+        .or_else(|| Config::configured_epic_base_branch(manager.repo_root()))
+        .map_or_else(|| manager.git().default_branch(), Ok)
 }
 
 /// cas-d897 (GH #146): what the task store could tell us about the base for a
@@ -692,7 +695,8 @@ pub fn preflight_spawn_base(
         return Err("Repository has no commits. Make an initial commit before spawning workers; nothing was queued.".into());
     }
     let configured_trunk = Config::configured_epic_base_branch(&repo)
-        .unwrap_or_else(|| git.detect_default_branch());
+        .map_or_else(|| git.default_branch(), Ok)
+        .map_err(|error| format!("spawn refused: {error} Nothing was queued."))?;
     let trunk = task_base.target_branch().unwrap_or(&configured_trunk);
     let (base, _) = resolve_spawn_base(&task_base, focused_epic_branch, trunk);
     let recorded_epic = open_task_store_cached(cas_dir)
@@ -770,7 +774,8 @@ pub fn settle_pinned_target(
     let (repo, _) = spawn_target_repo(cas_dir, session_repo_root, task_base.work_target())
         .map_err(|error| error.to_string())?;
     let trunk = Config::configured_epic_base_branch(&repo)
-        .unwrap_or_else(|| crate::worktree::GitOperations::new(repo.clone()).detect_default_branch());
+        .map_or_else(|| crate::worktree::GitOperations::new(repo.clone()).default_branch(), Ok)
+        .map_err(|error| error.to_string())?;
     let refusal = |lane: &str, reason: &str| {
         let prefix = services().supervisor_prefix();
         format!("SPAWN_TARGET_STALE: task {id} targets '{lane}', which {reason}; retarget before retrying: {prefix}task action=update id={id} target_branch={trunk}")
@@ -1129,7 +1134,7 @@ fn epic_unique_work_is_in_trunk(
         .args(["rev-list", "--max-count=1", epic, "--not", parent])
         .current_dir(repo);
     // A legacy branch merely named main/master/trunk is not trunk authority.
-    let branch = git.detect_default_branch();
+    let Ok(branch) = git.default_branch() else { return Ok(false) };
     if branch.starts_with("epic/") || branch.starts_with("factory/") {
         return Ok(false);
     }

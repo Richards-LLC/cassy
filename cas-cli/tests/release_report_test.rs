@@ -227,6 +227,8 @@ fn cli_release_report_renders_fixture_html_and_preserves_source() {
     for args in [
         vec!["init", "-q", "-b", "feature/report"],
         vec!["remote", "add", "origin", "git@github.com:example/project.git"],
+        vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"],
+        vec!["update-ref", "refs/remotes/origin/master", "HEAD"],
         vec!["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master"],
     ] {
         assert!(ProcessCommand::new("git")

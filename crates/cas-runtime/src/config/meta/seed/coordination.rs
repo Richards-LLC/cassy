@@ -633,7 +633,7 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
         key: "factory.epic_base_branch",
         section: "factory",
         name: "Epic Base Branch",
-        description: "Integration branch epics and workers are cut from, and the work target a task without one defaults to. Empty uses the repository's detected default branch (origin/HEAD, then init.defaultBranch).",
+        description: "Integration branch epics and workers are cut from, and the work target a task without one defaults to. Empty uses the repository's detected default branch (origin/HEAD, then an existing main, master, develop or trunk, then init.defaultBranch).",
         value_type: ConfigType::String,
         default: "",
         constraint: Constraint::None,

@@ -22,7 +22,7 @@ impl WorktreeManager {
         let slug = slugify_title(epic_title);
         let branch_name = format!("epic/{slug}");
         let trunk = Config::configured_epic_base_branch(&self.repo_root)
-            .unwrap_or_else(|| self.git.detect_default_branch());
+            .map_or_else(|| self.git.default_branch(), Ok)?;
         let resolved = self
             .git
             .resolve_fresh_base(&trunk)

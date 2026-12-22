@@ -462,3 +462,28 @@ fn queued_run_keeps_its_isolated_test_environment() {
          > target/worker-check.log 2>&1"
     );
 }
+
+#[test]
+fn slow_and_leaky_tests_count_as_passes() {
+    // cas-389d's run, refused after 80 seconds of passing tests.
+    let real = "     Summary [  80.469s] 118 tests run: 118 passed (1 slow), 507 skipped\n";
+    assert_eq!(passing_summary_count(real).unwrap(), 118);
+
+    let proves = |second: &str, summary: &str| {
+        let log = format!("        PASS [   0.010s] (1/2) cas gates::one\n        {second} [   3.651s] (2/2) cas gates::two\n     Summary [   3.700s] {summary}\n");
+        assert!(unmatched_filter_terms("test(gates::one) | test(gates::two)", &log).is_empty(), "{log}");
+        passing_run_proves((Path::new(""), ""), &passing_run_lines(&log), "cas", None, "test(gates::)", 2, None)
+    };
+    proves("LEAK", "2 tests run: 2 passed (1 leaky), 5 skipped").unwrap();
+    proves("LEAK", "2 tests run: 2 passed (1 slow, 1 leaky), 5 skipped").unwrap();
+
+    for refused in [
+        "2 tests run: 1 passed (1 slow), 1 failed, 5 skipped",
+        "2 tests run: 1 passed, 1 timed out, 5 skipped",
+        "2 tests run: 2 passed (1 timed out), 5 skipped",
+        "1/2 tests run: 1 passed, 5 skipped",
+    ] {
+        let error = proves("PASS", refused).unwrap_err().to_string();
+        assert!(error.contains(refused), "{error}");
+    }
+}

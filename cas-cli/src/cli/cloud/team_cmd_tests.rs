@@ -179,6 +179,76 @@ async fn sync_reports_a_held_knowledge_round_as_deferred_cas_2c75() {
     assert_eq!(json["pull"]["quality_deferred"], true, "{json}");
 }
 
+/// cas-a272: a knowledge page that failed to save reached only the log. The
+/// sync summary names it, and the command it gives brings the page back.
+#[tokio::test]
+async fn sync_names_an_unsaved_knowledge_page_and_full_brings_it_back_cas_a272() {
+    use cas_store::{KnowledgeStore, SqliteKnowledgeStore};
+    let server = MockServer::start().await;
+    let team = "550e8400-e29b-41d4-a716-446655440000";
+    Mock::given(method("GET"))
+        .and(path(format!("/api/teams/{team}/sync/pull")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "entries": [], "tasks": [], "rules": [], "skills": [],
+            "task_dependencies": [], "pulled_at": "2026-12-21T12:00:00Z",
+        })))
+        .mount(&server)
+        .await;
+    // `--full` confirms the team registration again.
+    Mock::given(method("GET")).and(path(format!("/api/teams/{team}/projects")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"projects": [{
+            "id": "project-uuid-1", "canonical_id": "cli-unsaved", "name": "Unsaved",
+            "contributor_count": 1, "memory_count": 0,
+        }]}))).mount(&server).await;
+    // Cloud sends the page to a pull without `since`, and nothing after that.
+    let page = cas_store::KnowledgePage::new("cas-kn900", "architecture", "Lost Page");
+    let record = crate::cloud::KnowledgePageRecord::from_page_for_project(
+        &page, "remote body".into(), cas_types::ShareScope::Team, Some("cli-unsaved".into()));
+    let knowledge = |pages: serde_json::Value| ResponseTemplate::new(200).set_body_json(
+        serde_json::json!({"knowledge_pages": pages, "pulled_at": "2026-12-21T12:00:00Z"}));
+    Mock::given(method("GET")).and(path("/api/sync/pull")).and(query_param_is_missing("since"))
+        .respond_with(knowledge(serde_json::json!([record]))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/sync/pull")).and(query_param("since", "2026-12-21T12:00:00Z"))
+        .respond_with(knowledge(serde_json::json!([]))).mount(&server).await;
+
+    let temp = TempDir::new().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    crate::cloud::set_canonical_id_in_config_toml(&root, "cli-unsaved").unwrap();
+    let mut cloud = CloudConfig::default();
+    cloud.endpoint = server.uri();
+    cloud.token = Some("synthetic-test-token".into());
+    cloud.set_team(team, "fixture-team");
+    cloud.save_to_cas_dir(&root).unwrap();
+    let queue = SyncQueue::open(&root).unwrap();
+    queue.init().unwrap();
+    queue.set_metadata(&team_registration_metadata_key(team, "cli-unsaved"), "1").unwrap();
+
+    tokio::task::spawn_blocking(move || {
+        let cli = crate::cli::try_parse_from_with_wordmark(["cas", "cloud", "sync"]).unwrap();
+        let sync = |args: &[&str]| {
+            let args = CloudSyncArgs::try_parse_from(args).unwrap();
+            let summaries = execute_sync_with_summaries(&args, &cli, &root).unwrap();
+            summaries.into_iter().find(SyncSummary::is_pull).expect("a pull summary").errors
+        };
+        let store = SqliteKnowledgeStore::open(&root).unwrap();
+        let faults = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        faults.execute_batch(
+            "CREATE TRIGGER fault BEFORE INSERT ON knowledge_pages BEGIN SELECT RAISE(ABORT, 'fault'); END;",
+        ).unwrap();
+        let errors = sync(&["sync"]);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("architecture/lost-page.md") && errors[0].contains("`cas cloud sync --full`"), "{errors:?}");
+
+        faults.execute_batch("DROP TRIGGER fault;").unwrap();
+        assert_eq!(sync(&["sync"]), Vec::<String>::new());
+        assert!(store.get_page("cas-kn900").is_err(), "an ordinary sync does not retry the page");
+        assert_eq!(sync(&["sync", "--full"]), Vec::<String>::new());
+        assert!(store.get_page("cas-kn900").is_ok());
+    })
+    .await
+    .unwrap();
+}
+
 #[test]
 fn cas_cb74_retry_queue_ids_preserves_neighbors_and_diagnostics() {
     use clap::Parser;

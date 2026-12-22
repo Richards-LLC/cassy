@@ -66,9 +66,8 @@ impl Measurement {
         };
         let target = task_target(&root, &store)
             .or_else(|| crate::config::Config::configured_epic_base_branch(store.parent()?))
-            .unwrap_or_else(|| {
-                crate::worktree::git::GitOperations::new(root.clone()).detect_default_branch()
-            });
+            .or_else(|| crate::worktree::git::GitOperations::new(root.clone()).default_branch().ok())
+            .unwrap_or_else(|| "main".into());
         let target = target.strip_prefix("origin/").unwrap_or(&target);
         let remote = format!("origin/{target}");
         let exists = |reference: &str| {

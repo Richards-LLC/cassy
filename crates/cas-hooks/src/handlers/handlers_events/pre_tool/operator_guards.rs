@@ -24,8 +24,13 @@ pub(super) fn cas_config_file_write_denial(input: &HookInput) -> Option<String> 
             .unwrap_or_default(),
         "Bash" => {
             let command = tool_input.get("command").and_then(|value| value.as_str())?;
+            let resolved = shell_effects::resolved_writes(command, Path::new(&input.cwd));
             bash_write_targets(command)
                 .into_iter()
+                .chain(resolved.writes.into_iter().map(|(path, _)| path))
+                .chain(resolved.edits)
+                .chain(resolved.deletes.into_iter().map(|(path, _)| path))
+                .chain(resolved.links.into_iter().map(|(link, base)| base.join(link.link).display().to_string()))
                 .chain(bash_in_place_edit_targets(command))
                 .chain(bash_delete_targets(command).into_iter().map(|(path, _)| path))
                 // cas-7d68: `ln -sf forged.toml .cas/config.toml` replaces it.

@@ -22,7 +22,7 @@ pub struct InFlight {
 /// run or QA walk in flight. An unreadable forge never holds: an outage must
 /// not stop every merge into a branch.
 pub fn in_flight(cas_root: &Path, repo: &Path, target: &str) -> Option<InFlight> {
-    let trunk = crate::worktree::GitOperations::new(repo.to_path_buf()).detect_default_branch();
+    let trunk = crate::worktree::GitOperations::new(repo.to_path_buf()).default_branch().ok()?;
     if target == trunk {
         return None;
     }

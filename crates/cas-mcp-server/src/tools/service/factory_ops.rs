@@ -208,11 +208,10 @@ fn resolve_sync_all_workers_target(
     // merges worker branches into the local default branch, so workers should
     // rebase onto it directly.
     use crate::worktree::GitOperations;
-    Ok(GitOperations::detect_repo_root(cas_root)
-        .ok()
-        .map(GitOperations::new)
-        .map(|git| git.detect_default_branch())
-        .unwrap_or_else(|| "main".to_string()))
+    match GitOperations::detect_repo_root(cas_root) {
+        Ok(root) => GitOperations::new(root).default_branch().map_err(|error| format!("sync_all_workers: {error}")),
+        Err(_) => Ok("main".to_string()),
+    }
 }
 
 impl CasService {

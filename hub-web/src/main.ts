@@ -4916,8 +4916,6 @@ async function submitSupervisorMessage(quick?: { text: string; replyTo?: number;
 }
 
 function capturePairingDraft(): void {
-  const email = document.querySelector<HTMLInputElement>("#pair-email");
-  if (email) pairingDraft.email = email.value;
   const technical = document.querySelector<HTMLDetailsElement>("#pair-dialog details.pair-technical");
   if (technical) pairingDraft.technicalOpen = technical.open ? technical.dataset.step as PairingStep : undefined;
   const form = document.querySelector<HTMLFormElement>("#pair-form");
@@ -5169,8 +5167,8 @@ function render(captureDraft = true, stoppedSelection = false): void {
     const palette = document.querySelector<HTMLDialogElement>("#command-palette");
     // A rebuilt palette keeps its opener; a first open brings the one openCommandPalette recorded.
     if (palette) {
-      bindCommandPalette(palette);
       openModal(palette, { replaces: paletteWasOpen ? priorPalette : undefined, opener: paletteWasOpen ? undefined : commandPaletteOpener ?? null, fallbackOpener: "#command-palette-toggle", focus: "#command-palette-query" });
+      bindCommandPalette(palette);
     }
   }
   if (pairDialogAutoOpen) {
@@ -6050,6 +6048,7 @@ function fleetOpsContext(status: Record<string, unknown>): FleetOpsViewContext |
         rerender(fleetHeaderPanel === "focus" ? phoneLayout() ? "header:search" : menuFocus("header", "header:focus", true, enter) : fleetHeaderPanel === "add" ? "header:add-go" : fleetHeaderPanel === "grant" ? "header:grant-task" : `header:${panel}`);
       },
       undo: () => { const run = fleetOps.takeUndo(Date.now()); if (run) void runFleetAction(run.request.op.kind === "assign_task" ? `task:${String(run.request.op.task_id)}` : run.request.op.kind === "focus_epic" ? "header" : `agent:${String(run.request.op.worker)}`, run); },
+      openPairedMachines: openMachineRegister,
       dismissNotice: () => rerender(progressSheetOpen() ? "header:add" : "phone-notice-dismiss"),
     },
     writeAccess: {
@@ -6546,10 +6545,10 @@ function openCommandPalette(event?: MouseEvent): void {
   if (!wasOpen) {
     document.querySelector("#command-palette")?.remove();
     const palette = appendDialog(currentCommandPaletteMarkup());
-    bindCommandPalette(palette);
     openModal(palette, { opener: commandPaletteOpener ?? null, fallbackOpener: "#command-palette-toggle", focus: "#command-palette-query" });
+    bindCommandPalette(palette);
   }
-  // A fresh palette is bound and focused by openModal. Keep the filter if
+  // A fresh palette is focused by openModal. Keep the filter if
   // Ctrl+K brings focus back to a palette that's already open.
   if (wasOpen) document.querySelector<HTMLInputElement>("#command-palette-query")?.focus();
 }
@@ -6739,6 +6738,7 @@ function bindEvents(): void {
   bindSpeechComposer();
 }
 
+/** Bind an open palette: its Tab stop is the first command on screen, and a closed dialog shows none (cas-a103). */
 function bindCommandPalette(palette: HTMLDialogElement): void {
   const closePalette = () => {
     commandPaletteOpen = false;
@@ -6956,6 +6956,8 @@ function bindPairDialog(): void {
   const pairCleanupRetry = document.querySelector<HTMLButtonElement>("#pair-cleanup-retry");
   if (pairCleanupRetry) pairCleanupRetry.onclick = () => { void retryPairingCleanup(); };
   if (pairEmail?.form) {
+    // A closed dialog is rebuilt from the draft when it reopens (cas-a103).
+    pairEmail.oninput = () => { pairingDraft.email = pairEmail.value; };
     const feedback = fieldFeedback(pairEmail);
     const pairCreate = pairEmail.form.querySelector<HTMLButtonElement>("#pair-create");
     bindForm(pairEmail.form, () => {

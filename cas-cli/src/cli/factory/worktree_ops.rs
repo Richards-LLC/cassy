@@ -396,7 +396,7 @@ fn detect_target_branch(cwd: &std::path::Path) -> Result<String> {
 
     let repo_root = GitOperations::detect_repo_root(cwd)?;
     let git = GitOperations::new(repo_root);
-    Ok(git.detect_default_branch())
+    Ok(git.default_branch()?)
 }
 
 fn resolve_sync_ref(cwd: &std::path::Path, branch: Option<&str>) -> Result<String> {

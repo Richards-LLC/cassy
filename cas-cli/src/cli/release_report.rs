@@ -313,7 +313,8 @@ pub fn execute(args: &ReleaseReportArgs, cli: &Cli) -> anyhow::Result<()> {
             .replace('\\', "/")
     };
     let default_branch = crate::worktree::GitOperations::new(project_root.clone())
-        .detect_default_branch();
+        .default_branch()
+        .unwrap_or_else(|_| "main".to_string());
     let links = report_link_hrefs(
         project_config.issue_repo_registry_for_project(&project_root).project.as_deref(),
         &default_branch,

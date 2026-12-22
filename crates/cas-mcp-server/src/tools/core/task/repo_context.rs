@@ -468,34 +468,7 @@ fn bounded_repo_identities(
 }
 
 pub fn resolve_default_branch(repo_root: &Path) -> Result<String, String> {
-    if let Ok(reference) = git_output(repo_root, &["symbolic-ref", "refs/remotes/origin/HEAD"])
-        && let Some(branch) = reference.strip_prefix("refs/remotes/origin/")
-        && !branch.is_empty()
-        && let Ok(branch) = validate_target_branch(repo_root, branch)
-    {
-        return Ok(branch);
-    }
-    for candidate in ["main", "master"] {
-        if Command::new("git")
-            .arg("-C")
-            .arg(repo_root)
-            .args([
-                "show-ref",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{candidate}"),
-            ])
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
-        {
-            return Ok(candidate.to_string());
-        }
-    }
-    Err(format!(
-        "cannot resolve a default branch for {} (origin/HEAD, main, and master are absent)",
-        repo_root.display()
-    ))
+    crate::worktree::GitOperations::new(repo_root.to_path_buf()).default_branch().map_err(|error| error.to_string())
 }
 
 /// Validate and normalize a branch name using Git's own branch grammar.

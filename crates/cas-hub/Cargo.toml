@@ -22,6 +22,7 @@ cas-mux = { path = "../cas-mux" }
 cas-pty = { path = "../cas-pty" }
 cas-runtime = { path = "../cas-runtime" }
 cas-project = { path = "../cas-project" }
+cas-factory = { path = "../cas-factory" }
 cas-factory-ops = { path = "../cas-factory-ops" }
 cas-workflow = { path = "../cas-workflow" }
 cas-delivery = { path = "../cas-delivery" }
@@ -60,7 +61,6 @@ urlencoding = "2.1"
 uuid = { version = "1.11", features = ["v4"] }
 
 [dev-dependencies]
-cas-factory = { path = "../cas-factory" }
 cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
 cas-project = { path = "../cas-project", features = ["test-support"] }
 cas-cloud = { path = "../cas-cloud", features = ["test-support"] }

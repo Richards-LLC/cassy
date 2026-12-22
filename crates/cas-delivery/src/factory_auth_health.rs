@@ -1335,25 +1335,21 @@ mod tests {
         let registry = cas_factory::registry().unwrap();
         let now_ms = cas_factory::CapabilitySnapshot::now_ms();
         let mut snapshot = cas_factory::CapabilitySnapshot::default();
-        for id in [
-            "claude_opus_5_6",
-            "claude_fable_5_2_high",
-            "claude_opus_5_6_max",
-            "codex_astra_6_3_high",
-            "codex_sol_6_2",
-            "codex_astra_6_3_max",
-            "codex_sol_6_2_medium",
-            "agy_default",
-        ] {
+        for recipe in registry.recipes.values() {
             snapshot.record(
-                cas_factory::recipe_route_identity(&registry.recipes[id], "default"),
+                cas_factory::recipe_route_identity(recipe, "default"),
                 cas_factory::CapabilityEvidence::new(cas_factory::CapabilityAvailability::Available, now_ms),
             );
         }
-        let hub_models: Vec<String> = ["claude-opus-5-6", "claude-fable-5-2", "gpt-6.3-astra", "gpt-6.2-sol", "gemini-4-neon-xhigh"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let hub_models: Vec<String> = registry.recipes.values().map(|recipe| recipe.model.clone()).collect();
+        // The lane's nth recipe on a harness, as (id, model).
+        let nth = |lane: &str, cli, n| {
+            let lane = &registry.lanes[lane];
+            let id = lane.candidates.iter().chain(&lane.fallbacks)
+                .filter(|id| registry.recipes[*id].harness == cli).nth(n).unwrap();
+            (id.as_str(), registry.recipes[id].model.as_str())
+        };
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex};
 
         // Agy has most headroom (80% left), but only heavy prefers it.
         let agy_wins = score_hub_accounts(
@@ -1365,10 +1361,11 @@ mod tests {
             90,
             now,
         );
-        for (lane, expected, cli, model) in [
-            ("standard", "claude_opus_5_6", cas_mux::SupervisorCli::Claude, "claude-opus-5-6"),
-            ("heavy", "agy_default", cas_mux::SupervisorCli::Agy, "gemini-4-neon-xhigh"),
+        for (lane, cli) in [
+            ("standard", Claude),
+            ("heavy", Agy),
         ] {
+            let (expected, model) = nth(lane, cli, 0);
             let mut specs = vec![cas_mux::WorkerSpec::builtin_default()];
             let (recipe, _) = resolve_lane_account_models_with_quota(
                 lane,
@@ -1398,7 +1395,7 @@ mod tests {
             now,
         )
         .unwrap();
-        assert_eq!(light_recipe, "codex_sol_6_2_medium");
+        assert_eq!(light_recipe, nth("light", Codex, 0).0);
 
         // Claude exhausted (95%) + Agy in cooldown -> Codex wins standard & heavy.
         let codex_wins = score_hub_accounts(
@@ -1420,17 +1417,16 @@ mod tests {
             now,
         )
         .unwrap();
-        assert_eq!(std_recipe, "codex_astra_6_3_high");
+        assert_eq!(std_recipe, nth("standard", Codex, 0).0);
         assert_eq!(std_specs[0].cli, cas_mux::SupervisorCli::Codex);
 
         // Model-scoped cooldown on a multi-recipe harness's primary recipe must
         // keep intra-harness fallbacks eligible: heavy falls back from
-        // claude-fable-5-2 to claude_opus_5_6_max, and standard falls back from
-        // gpt-6.3-astra to codex_sol_6_2.
+        // its first Claude recipe to its second, and standard does the same on Codex.
         let mut claude_fable_cooled = account(QuotaProvider::Claude, 20.0, None);
         claude_fable_cooled
             .model_cooldowns
-            .push(("claude-fable-5-2".into(), now + chrono::Duration::minutes(15)));
+            .push((nth("heavy", Claude, 0).1.into(), now + chrono::Duration::minutes(15)));
         let heavy_fallback_quota = score_hub_accounts(
             &[
                 claude_fable_cooled,
@@ -1450,13 +1446,13 @@ mod tests {
             now,
         )
         .unwrap();
-        assert_eq!(heavy_recipe, "claude_opus_5_6_max");
+        assert_eq!(heavy_recipe, nth("heavy", Claude, 1).0);
         assert_eq!(heavy_specs[0].cli, cas_mux::SupervisorCli::Claude);
 
         let mut codex_astra_cooled = account(QuotaProvider::Codex, 30.0, None);
         codex_astra_cooled
             .model_cooldowns
-            .push(("gpt-6.3-astra".into(), now + chrono::Duration::minutes(15)));
+            .push((nth("standard", Codex, 0).1.into(), now + chrono::Duration::minutes(15)));
         let std_fallback_quota = score_hub_accounts(
             &[
                 account(QuotaProvider::Claude, 95.0, None),
@@ -1476,7 +1472,7 @@ mod tests {
             now,
         )
         .unwrap();
-        assert_eq!(std_fallback_recipe, "codex_sol_6_2");
+        assert_eq!(std_fallback_recipe, nth("standard", Codex, 1).0);
         assert_eq!(std_fallback_specs[0].cli, cas_mux::SupervisorCli::Codex);
 
         // When EVERY Claude recipe in heavy is model-cooled-down, Claude is
@@ -1484,10 +1480,10 @@ mod tests {
         let mut claude_all_cooled = account(QuotaProvider::Claude, 10.0, None);
         claude_all_cooled
             .model_cooldowns
-            .push(("claude-fable-5-2".into(), now + chrono::Duration::minutes(15)));
+            .push((nth("heavy", Claude, 0).1.into(), now + chrono::Duration::minutes(15)));
         claude_all_cooled
             .model_cooldowns
-            .push(("claude-opus-5-6".into(), now + chrono::Duration::minutes(15)));
+            .push((nth("heavy", Claude, 1).1.into(), now + chrono::Duration::minutes(15)));
         let heavy_all_claude_cooled = score_hub_accounts(
             &[
                 claude_all_cooled,
@@ -1507,7 +1503,7 @@ mod tests {
             now,
         )
         .unwrap();
-        assert_eq!(heavy_shifted_recipe, "codex_astra_6_3_max");
+        assert_eq!(heavy_shifted_recipe, nth("heavy", Codex, 0).0);
         assert_eq!(heavy_shifted_specs[0].cli, cas_mux::SupervisorCli::Codex);
 
         // All three exhausted/cooldown -> fails closed before queueing.

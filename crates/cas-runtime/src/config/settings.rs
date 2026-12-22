@@ -2027,8 +2027,6 @@ pub struct TelemetryConfig {
 
 /// Unconfigured workers use the same recipe under every supervisor.
 pub const STOCK_WORKER_HARNESS: &str = "claude";
-pub const STOCK_WORKER_MODEL: &str = "claude-opus-5-6";
-pub const STOCK_WORKER_REASONING_EFFORT: &str = "medium";
 
 /// LLM configuration for harness and model selection
 ///
@@ -2066,9 +2064,14 @@ pub struct LlmConfig {
     /// Override configuration for worker agents
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<LlmRoleConfig>,
+
+    /// The automatic pre-merge reviewer. Never inherits the top-level fields:
+    /// unset, each harness runs its registry reviewer recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<LlmRoleConfig>,
 }
 
-/// Per-role LLM overrides (supervisor or worker)
+/// Per-role LLM overrides (supervisor, worker or reviewer)
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LlmRoleConfig {
     /// Override harness for this role
@@ -2092,11 +2095,64 @@ impl Default for LlmConfig {
             reasoning_effort: None,
             supervisor: None,
             worker: None,
+            reviewer: None,
         }
     }
 }
 
 impl LlmConfig {
+    /// Every per-role key, for get, set and list alike.
+    pub(crate) const ROLE_KEYS: [&str; 9] = [
+        "llm.supervisor.harness",
+        "llm.supervisor.model",
+        "llm.supervisor.reasoning_effort",
+        "llm.worker.harness",
+        "llm.worker.model",
+        "llm.worker.reasoning_effort",
+        "llm.reviewer.harness",
+        "llm.reviewer.model",
+        "llm.reviewer.reasoning_effort",
+    ];
+
+    /// How an unset per-role key reads.
+    pub(crate) const INHERIT: &str = "(inherit)";
+
+    /// The value stored under a per-role config key such as `llm.worker.model`.
+    pub(crate) fn role_field(&self, key: &str) -> Option<String> {
+        let (role, field) = key.strip_prefix("llm.")?.split_once('.')?;
+        let role = match role {
+            "supervisor" => self.supervisor.as_ref(),
+            "worker" => self.worker.as_ref(),
+            "reviewer" => self.reviewer.as_ref(),
+            _ => None,
+        }?;
+        match field {
+            "harness" => role.harness.clone(),
+            "model" => role.model.clone(),
+            "reasoning_effort" => role.reasoning_effort.clone(),
+            _ => None,
+        }
+    }
+
+    /// Store a per-role config key; an empty value clears it.
+    pub(crate) fn set_role_field(&mut self, key: &str, value: &str) {
+        let Some((role, field)) = key.strip_prefix("llm.").and_then(|key| key.split_once('.')) else { return };
+        let role = match role {
+            "supervisor" => &mut self.supervisor,
+            "worker" => &mut self.worker,
+            "reviewer" => &mut self.reviewer,
+            _ => return,
+        }
+        .get_or_insert_default();
+        let slot = match field {
+            "harness" => &mut role.harness,
+            "model" => &mut role.model,
+            "reasoning_effort" => &mut role.reasoning_effort,
+            _ => return,
+        };
+        *slot = (!value.is_empty()).then(|| value.to_string());
+    }
+
     /// Resolve the harness for a given role.
     ///
     /// Role and top-level harness pins win. An unambiguous worker model
@@ -2135,9 +2191,9 @@ impl LlmConfig {
         let resolved = role_override.or(self.model.as_deref());
         match (resolved, role) {
             (Some(_), _) => resolved,
-            (None, "worker") => Some(self.harness_for_role(role).parse()
-                .map(cas_factory::default_worker_model_for_cli)
-                .unwrap_or(STOCK_WORKER_MODEL)),
+            (None, "worker") => Some(cas_factory::default_worker_model_for_cli(
+                self.harness_for_role(role).parse().unwrap_or(SupervisorCli::Claude),
+            )),
             (None, _) => None,
         }
     }

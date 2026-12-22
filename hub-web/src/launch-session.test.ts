@@ -771,6 +771,39 @@ describe("accounts (cas-9666)", () => {
     expect(launchRefusal({ status: 422, code: "gateway_unavailable" }, { cli: "claude", machine: "Atlas", gatewayEnforced: true }).actions).not.toContain("use-direct");
     directOptIn.sheet.close();
     document.body.innerHTML = "";
+
+    // Each project preselects its own harness, else the machine's default; it never keeps the last project's.
+    const failing = new Set(["p-broken"]);
+    const switching = sheet({
+      machines: [{ ...ATLAS, defaultCli: "codex" }],
+      catalog: { ...CATALOG, projects: ["configured", "unset", "broken"].map((name) => project(name, "2026-09-27T00:00:00Z")) },
+      profiles: async (target) => {
+        const id = target?.kind === "project" ? target.id : "";
+        if (failing.has(id)) throw new Error("offline");
+        return { ...ACCOUNTS, ...(id === "p-configured" ? { recommended_cli: "grok" } : {}) };
+      },
+    });
+    switching.sheet.open();
+    await flush();
+    const harnessFor = async (name: string) => {
+      pick(switching.dialog(), `input[name="launch-project"][value="p-${name}"]`);
+      await flush();
+      return q<HTMLInputElement>(switching.dialog(), 'input[name="launch-cli"]:checked').value;
+    };
+    for (const [name, harness] of [["configured", "grok"], ["unset", "codex"], ["configured", "grok"], ["broken", "codex"], ["configured", "grok"]]) {
+      expect(await harnessFor(name!), name).toBe(harness);
+    }
+    // A failed re-read of the same project keeps its answer.
+    failing.add("p-configured");
+    switching.sheet.accountsChanged("atlas");
+    await flush();
+    expect(q<HTMLInputElement>(switching.dialog(), 'input[name="launch-cli"]:checked').value).toBe("grok");
+    // The operator's own choice outlives every switch.
+    failing.delete("p-configured");
+    pick(switching.dialog(), 'input[name="launch-cli"][value="claude"]');
+    for (const name of ["unset", "configured", "broken"]) expect(await harnessFor(name), name).toBe("claude");
+    switching.sheet.close();
+    document.body.innerHTML = "";
   });
 
   it("binds Start to the clicked project with its own route, starts nothing before that route is read, keeps it through a failed refresh, and says why a start stopped before it came up", async () => {

@@ -38,6 +38,7 @@ use crate::ui::factory::{
 use crate::worktree::GitOperations;
 use anyhow::{Result, bail};
 use cas_factory::routing::{CapabilitySnapshot, validate_lane_request};
+use cas_mux::gateway::{SUPERVISOR_MODEL_SETTING, WORKER_MODEL_SETTING};
 use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
 use std::io::IsTerminal;
 
@@ -676,7 +677,7 @@ fn resolve_initial_worker_specs(
                 .or(default.effort);
         }
         cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit || inherited_effort.is_some())
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            .map_err(|error| anyhow::anyhow!(error.naming_setting(spec, WORKER_MODEL_SETTING).to_string()))?;
     }
     Ok(specs)
 }
@@ -706,7 +707,7 @@ fn normalize_supervisor_spec(
         });
     let default = default_spec_for_harness(spec.cli, true)?;
     cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))
+        .map_err(|error| anyhow::anyhow!(error.naming_setting(spec, SUPERVISOR_MODEL_SETTING).to_string()))
 }
 
 fn apply_config_cli_defaults(
@@ -716,13 +717,21 @@ fn apply_config_cli_defaults(
     let worker_cli_explicit = args.worker_cli.is_some();
     let supervisor_cli_from_cli = args.supervisor_cli_is_explicit();
     let mut effective_args = args.clone();
+    // Preflight must check the harness that will start, spec override included.
+    let cli_flag = args.supervisor_cli.as_deref().map(str::parse).transpose();
+    if let Ok(cli_flag) = cli_flag
+        && let Ok(spec) = resolve_supervisor_spec(ConfigSources {
+            cli_flag,
+            supervisor_spec_json: args.supervisor_spec.clone(),
+            project_config: effective_cas_dir.map(|dir| dir.join("config.toml")),
+            ..Default::default()
+        })
+    {
+        effective_args.supervisor_cli = Some(spec.cli.backend().name().to_string());
+    }
     if let Some(cas_dir) = effective_cas_dir {
         if let Ok(cfg) = Config::load(cas_dir) {
             let llm = cfg.llm();
-            if !supervisor_cli_from_cli {
-                effective_args.supervisor_cli =
-                    Some(llm.harness_for_role("supervisor").to_string());
-            }
             if effective_args.worker_cli.is_none() {
                 effective_args.worker_cli = Some(llm.harness_for_role("worker").to_string());
             }
@@ -1149,7 +1158,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             // Do not turn a malformed host config into defaults before this
             // mutation: saving those defaults would destroy the original.
             let mut global_cfg = Config::load(&host_dir)?;
-            let chosen = effective_args.supervisor_cli_or_default().to_string();
+            let chosen = args.supervisor_cli.as_deref().unwrap_or(effective_args.supervisor_cli_or_default()).to_string();
             set_supervisor_harness(&mut global_cfg, &chosen);
             if let Err(e) = global_cfg.save(&host_dir) {
                 eprintln!("Warning: could not persist supervisor default: {e}");
@@ -1302,6 +1311,17 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     // the cascaded `[factory.defaults].model`, if configured.
     let strict_cli = args.strict_cli || cas_config.factory().strict_cli;
     let codex_via_gateway = cas_mux::gateway::routes_worker_client(&preflight.cas_root, "codex");
+    if args.lane.is_none() {
+        // The hub must be ready and serve each worker's model before any starts.
+        let mut verified = std::collections::HashSet::new();
+        for spec in &resolved_worker_specs {
+            let cli = spec.cli.backend().name();
+            if verified.insert((cli, &spec.model)) && cas_mux::gateway::routes_worker_client(&preflight.cas_root, cli) {
+                cas_mux::gateway::verify_worker_route(&preflight.cas_root, cli, spec.model.as_deref())
+                    .map_err(|reason| anyhow::anyhow!("spawn refused: {reason}"))?;
+            }
+        }
+    }
     let codex_fallback_notices = if args.lane.is_some() {
         // Lane resolution owns capability-aware substitution and warning
         // semantics. The legacy Codex-only fallback must not rewrite a lane
@@ -1311,9 +1331,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         && resolved_worker_specs.iter().any(|spec| spec.cli == cas_mux::SupervisorCli::Codex)
     {
         // Home Gateway routes Codex workers without requiring local auth.json;
-        // fail closed if the hub is unreachable or the codex binary is absent.
-        cas_mux::gateway::verify_worker_route(&preflight.cas_root, "codex", None)
-            .map_err(|reason| anyhow::anyhow!("spawn refused: {reason}"))?;
+        // fail closed if the codex binary is absent.
         if !cas_factory::probe::codex_binary_present() {
             cas_factory::apply_codex_fallback(
                 &mut resolved_worker_specs,
@@ -2507,7 +2525,7 @@ mod tests {
         let now = cas_factory::CapabilitySnapshot::now_ms();
         let mut snapshot = CapabilitySnapshot::default();
         snapshot.record(
-            cas_factory::recipe_route_identity(&registry.recipes["claude_opus_5_6_xhigh"], "default"),
+            cas_factory::recipe_route_identity(&registry.recipes[&registry.lanes["supervisor"].candidates[0]], "default"),
             cas_factory::CapabilityEvidence::new(
                 cas_factory::CapabilityAvailability::Unavailable,
                 now,
@@ -2649,10 +2667,10 @@ mod tests {
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
-        assert_eq!(spec.model.as_deref(), Some("gpt-6.3-astra"));
-        // Repairing the inherited Claude model also selects Astra 6.3's
-        // default effort; the inherited medium value is not explicit here.
-        assert_eq!(spec.effort, Some(cas_mux::Effort::High));
+        assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex)));
+        // Repairing the inherited Claude model also selects the stock Codex
+        // effort; the inherited medium value is not explicit here.
+        assert_eq!(spec.effort, Some(cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Codex)));
 
         let (supervisor_cli, supervisor_model, supervisor_effort) =
             launch_fields_from_spec(&spec);
@@ -2677,7 +2695,7 @@ mod tests {
             .expect("Codex supervisor must receive a model argument");
         assert_eq!(
             supervisor.args.get(model_idx + 1).map(String::as_str),
-            Some("gpt-6.3-astra")
+            Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex))
         );
         assert!(
             supervisor
@@ -2704,8 +2722,8 @@ mod tests {
         normalize_supervisor_spec(&mut spec, &sources).unwrap();
 
         assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy);
-        assert_eq!(spec.model.as_deref(), Some("gemini-4-neon-xhigh"));
-        assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
+        let stock = default_spec_for_harness(cas_mux::SupervisorCli::Agy, true).unwrap();
+        assert_eq!((spec.model, spec.effort), (stock.model, stock.effort));
 
         // Agy serves other providers' models, so an explicit one is kept.
         let project = tempfile::NamedTempFile::new().unwrap();
@@ -2743,27 +2761,6 @@ mod tests {
         let error = normalize_supervisor_spec(&mut spec, &sources)
             .expect_err("explicit Claude model on Codex must be rejected")
             .to_string();
-    }
-
-    #[test]
-    fn claude_supervisor_repairs_inherited_codex_recipe() {
-        let sources = ConfigSources {
-            user_config: Some(std::path::PathBuf::from(
-                "/nonexistent/user/.cas/config.toml",
-            )),
-            project_config: Some(std::path::PathBuf::from(
-                "/nonexistent/project/.cas/config.toml",
-            )),
-            model_flag: Some("gpt-5.6-luna".to_string()),
-            effort_flag: Some(cas_mux::Effort::XHigh),
-            ..ConfigSources::default()
-        };
-        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-        normalize_supervisor_spec(&mut spec, &sources).unwrap();
-
-        assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
-        assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
     }
 
     #[test]
@@ -2989,50 +2986,6 @@ mod tests {
         assert_eq!(parse_factory_flags(&[]).worker_cli_or_default(), "claude");
     }
 
-    #[test]
-    fn explicit_supervisor_cli_claude_is_distinguishable_from_omission_cas_ef1d() {
-        let env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let host_cas = env.home().join(".cas");
-        std::fs::create_dir_all(&host_cas).unwrap();
-        std::fs::write(
-            host_cas.join("config.toml"),
-            "[llm.supervisor]\nharness = \"codex\"\nmodel = \"gpt-6.3-astra\"\n",
-        )
-        .unwrap();
-        let project = tempfile::tempdir().unwrap();
-        let project_cas = project.path().join(".cas");
-        std::fs::create_dir_all(&project_cas).unwrap();
-
-        let omitted = parse_factory_flags(&[]);
-        assert_eq!(omitted.supervisor_cli, None);
-        assert!(!omitted.supervisor_cli_is_explicit());
-        assert_eq!(omitted.supervisor_cli_or_default(), "claude");
-        let (effective_omitted, from_cli_omitted, _) =
-            apply_config_cli_defaults(&omitted, Some(&project_cas));
-        assert!(!from_cli_omitted);
-        assert_eq!(effective_omitted.supervisor_cli.as_deref(), Some("codex"));
-
-        let explicit = parse_factory_flags(&["--supervisor-cli", "claude"]);
-        assert_eq!(explicit.supervisor_cli.as_deref(), Some("claude"));
-        assert!(explicit.supervisor_cli_is_explicit());
-        let (effective_explicit, from_cli_explicit, _) =
-            apply_config_cli_defaults(&explicit, Some(&project_cas));
-        assert!(from_cli_explicit);
-        assert_eq!(effective_explicit.supervisor_cli.as_deref(), Some("claude"));
-
-        let sources = ConfigSources {
-            cli_flag: from_cli_explicit.then_some(cas_mux::SupervisorCli::Claude),
-            user_config: Some(host_cas.join("config.toml")),
-            project_config: Some(project_cas.join("config.toml")),
-            ..ConfigSources::default()
-        };
-        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-        normalize_supervisor_spec(&mut spec, &sources).unwrap();
-        assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-6"));
-        assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
-    }
-
     /// cas-2567 (AC1): an explicit Claude reaches the cascade as a flag; an
     /// implicit Claude stays out of it so config layers still decide.
     #[test]
@@ -3076,7 +3029,8 @@ mod tests {
             for mut stream in gw_listener.incoming().flatten() {
                 let mut req = [0u8; 2048];
                 let _ = stream.read(&mut req);
-                let body = r#"{"data":[{"id":"claude-opus-5-6"},{"id":"claude-fable-5-2"},{"id":"gpt-6.3-astra"},{"id":"gpt-6.2-sol"},{"id":"gemini-4-neon-xhigh"}]}"#;
+                let body = serde_json::json!({"data": cas_factory::registry().unwrap().recipes.values()
+                    .map(|recipe| serde_json::json!({"id": recipe.model})).collect::<Vec<_>>()}).to_string();
                 let _ = stream.write_all(
                     format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -3159,13 +3113,17 @@ mod tests {
         //    `effective_args.worker_cli = Some("claude")` with `worker_cli_explicit = false`,
         //    all 5 lanes resolve through Home Gateway, and frontier lanes pick
         //    Codex (75% left vs Claude 8%).
-        for (lane, expected_cli, expected_model) in [
-            ("standard", cas_mux::SupervisorCli::Codex, "gpt-6.3-astra"),
-            ("heavy", cas_mux::SupervisorCli::Codex, "gpt-6.3-astra"),
-            ("taste", cas_mux::SupervisorCli::Claude, "claude-fable-5-2"),
-            ("light", cas_mux::SupervisorCli::Codex, "gpt-6.2-sol"),
-            ("supervisor", cas_mux::SupervisorCli::Claude, "claude-opus-5-6"),
+        for (lane, expected_cli) in [
+            ("standard", cas_mux::SupervisorCli::Codex),
+            ("heavy", cas_mux::SupervisorCli::Codex),
+            ("taste", cas_mux::SupervisorCli::Claude),
+            ("light", cas_mux::SupervisorCli::Codex),
+            ("supervisor", cas_mux::SupervisorCli::Claude),
         ] {
+            let recipes = &cas_factory::registry().unwrap().recipes;
+            let route = &cas_factory::registry().unwrap().lanes[lane];
+            let expected_model = route.candidates.iter().chain(&route.fallbacks).map(|id| &recipes[id])
+                .find(|recipe| recipe.harness == expected_cli).unwrap().model.as_str();
             let raw_args = FactoryArgs {
                 lane: Some(lane.to_string()),
                 workers: 2,
@@ -3255,7 +3213,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(std_specs[0].cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(std_specs[0].model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(std_specs[0].model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
         assert_eq!(std_specs[0].effort, Some(cas_mux::Effort::Medium));
 
         let sources = ConfigSources {

@@ -25,6 +25,13 @@ effort = "medium"
 model = "gemini-4-neon-xhigh"
 effort = "xhigh"
 
+# The recipe the automatic reviewer runs on each harness (operator decision
+# #597615). `[llm.reviewer]` in config overrides it.
+[reviewers]
+claude = "claude_opus_5_6_xhigh"
+codex = "codex_astra_6_3_high"
+agy = "agy_default"
+
 # Model ids: `gpt-6.2-sol` is the slug the OpenAI Responses API accepted (HTTP 200,
 # artifact cas-ae4e judging/gpt-01-response-1.json, 2026-11-19); the Codex 0.169.0
 # bundled catalogue (`codex debug models`) on this Mac lists gpt-6.1-sol and gpt-6-sol but not
@@ -232,8 +239,6 @@ allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "codex-account"
 
-# The automatic verifier runs codex_astra_6_3_high on Codex deliveries and
-# claude_opus_5_6_xhigh on Claude deliveries (operator decision #597615).
 [recipes.codex_astra_6_3_high]
 harness = "codex"
 provider = "openai"

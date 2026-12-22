@@ -204,7 +204,7 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
         })?
     };
     for spec in &worker {
-        cas_factory::validate_explicit(spec, &CapabilitySnapshot::default()).map_err(|error| {
+        cas_factory::validate_for_role(spec, cas_mux::gateway::WORKER_MODEL_SETTING).map_err(|error| {
             anyhow::anyhow!("failed to validate worker config for factory doctor: {error}")
         })?;
     }
@@ -890,10 +890,10 @@ mod tests {
         for (harness, model, availability) in [
             (
                 Harness::ClaudeCode,
-                "claude-opus-5-6",
+                cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude),
                 CapabilityAvailability::Available,
             ),
-            (Harness::CodexCli, "gpt-6.3-astra", codex),
+            (Harness::CodexCli, cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Codex), codex),
             (
                 Harness::GrokBuild,
                 "grok-4.5",
@@ -1117,7 +1117,7 @@ mod tests {
         capability.record(
             crate::capability::harness_route_identity(
                 Harness::ClaudeCode,
-                "claude-opus-5-6",
+                cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude),
                 &account_profile,
             ),
             cas_factory::CapabilityEvidence::new(

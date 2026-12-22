@@ -45,11 +45,11 @@ Score each task while breaking down the EPIC:
 
 Why: Oct 24 to Nov 24, 183 of 563 spawns were Opus 5.5 high, and about 20% of those were QA passes, release mechanics or docs.
 
-Every supervisor defaults to Claude Opus 5.6 workers at `medium`, at launch and on later spawns. Claude supervisors, the taste fallback and the Claude verifier use `xhigh`. Choose `claude-sonnet-5-6` only on explicit request. No lane routes to Sonnet.
+Under every supervisor, unpinned workers run the primary `standard` recipe above, at launch and on later spawns, unless `llm.worker.model` names another model. `lane=` spawns always run the registry recipe. Claude supervisors, the taste fallback and the Claude verifier use `xhigh`. Choose `claude-sonnet-5-6` only on explicit request. No lane routes to Sonnet.
 
 Use at most `high` outside the registry’s `xhigh` recipes and heavy lane’s `max` fallbacks. An operator may explicitly request `max` on a recipe that lists it after a task has failed at `high` or `xhigh`. If a route is unavailable, report it and choose another active registry lane deliberately.
 
-Unpinned workers and the `standard` lane prefer healthy Opus even when another provider has more quota. Home Gateway quota ranks eligible fallbacks and the `heavy` lane. Exhausted providers and models in cooldown are skipped. Explicit worker choices still apply. The automatic pre-merge verifier likewise orders `claude_opus_5_6_xhigh`, `codex_astra_6_3_high`, and `agy_default` by live quota headroom when gateway quota is available, falling back to the delivery's own provider first when gateway quota is off or unreachable.
+Unpinned workers and the `standard` lane prefer their healthy primary recipe even when another provider has more quota. Home Gateway quota ranks eligible fallbacks and the `heavy` lane. Exhausted providers and models in cooldown are skipped. Explicit worker choices still apply. The automatic pre-merge verifier likewise orders its Claude, Codex and Antigravity recipes by live quota headroom, after any harness `llm.reviewer` names, when gateway quota is available, falling back to the delivery's own provider first when gateway quota is off or unreachable.
 
 ## Workflow
 
@@ -59,10 +59,8 @@ Unpinned workers and the `standard` lane prefer healthy Opus even when another p
 4. **De-escalate the tail:** shut down only workers on a heavier lane than the remaining work needs; let the light lane sweep the tail.
 
 ```text
-# Explicit Codex worker
-factory action=spawn_workers count=1 isolate=true cli=codex model=gpt-6.3-astra effort=high
-# Default worker
-factory action=spawn_workers count=1 isolate=true cli=claude model=claude-opus-5-6 effort=medium
+# Default worker: omit cli, model and effort. Explicit worker: copy all three from one table row
+factory action=spawn_workers count=1 isolate=true cli=<cli> model=<model> effort=<effort>
 ```
 
 ### OpenCode lane (route-specific conformance)

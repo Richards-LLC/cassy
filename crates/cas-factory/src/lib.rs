@@ -57,19 +57,19 @@ pub use routing::{
     CapabilityAvailability, CapabilityEvidence, CapabilitySnapshot, CapabilityStatus, Lane,
     LaneDefinition, LaneRegistry, Recipe, RecipeStatus, RouteIdentity, RouteRecipe,
     RoutingDecision, RoutingError, default_worker_effort_for_cli, default_worker_fallback_models, default_worker_model_for_cli,
-    default_effort_for_model, embedded_registry, is_frontier_balanced_lane,
+    default_effort_for_model, embedded_registry, reviewer_recipe_for_cli, is_frontier_balanced_lane,
     lane_candidate_harnesses, model_harness, parse_registry,
     recipe_route_identity, registered_harnesses, registry, render_route_table,
     render_spawn_recipes, resolve_lane, resolve_lane_from_registry,
     resolve_lane_from_registry_with_preference, resolve_lane_specs,
-    resolve_lane_with_preference, validate_explicit, validate_lane_request,
+    resolve_lane_with_preference, validate_explicit, validate_for_role, validate_lane_request,
     validate_model_matches_cli, is_claude_model_slug, validate_model_is_active,
     validate_model_slug, validate_model_slug_with, normalize_spec_for_harness,
 };
 pub use session::state::{AgentState, SessionId, SessionState, SessionSummary, SessionType};
 pub use spec_resolver::{
     ConfigSources, SpecResolverError, apply_codex_fallback, apply_codex_fallback_for_supervisor,
-    configured_factory_default_model, configured_worker_llm_defaults, resolve_specs,
+    configured_factory_default_model, configured_supervisor_cli, configured_worker_llm_defaults, resolve_specs,
     resolve_supervisor_spec, supervisor_effort_configured, supervisor_model_configured,
     worker_slot_cli_configured, worker_slot_effort_configured, worker_slot_model_configured,
 };

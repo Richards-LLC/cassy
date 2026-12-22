@@ -1134,6 +1134,11 @@ async fn launch_profiles_and_sessions_enforce_gateway_skip_local_probes_and_bala
         serde_json::json!(["claude", "codex", "agy", "grok"])
     );
     assert_eq!(body["recommended_cli"], "codex");
+    for (model, cli) in [("claude-nova-7", "claude"), ("gemini-9-nova", "agy")] {
+        std::fs::write(repo.join(".cas/config.toml"), format!("[llm.supervisor]\nmodel = \"{model}\"\n")).unwrap();
+        let (_, configured) = fixture.call("GET", &format!("/v1/launch/profiles?{query}"), None).await;
+        assert_eq!(configured["recommended_cli"], cli, "the project's {model} beats the quota pick");
+    }
 
     let (direct_status, direct_body) = fixture
         .call(

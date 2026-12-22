@@ -258,7 +258,7 @@ fn test_plain_factory_picks_up_persisted_default() {
             model: None,
             reasoning_effort: None,
         }),
-        worker: None,
+        ..LlmConfig::default()
     });
     project_cfg.save(cas_dir.path()).unwrap();
 

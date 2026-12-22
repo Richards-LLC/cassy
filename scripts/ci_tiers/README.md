@@ -22,7 +22,7 @@ The parser requires `pyyaml==6.0.3` from `requirements.txt`. Missing PyYAML is a
 hard failure, with an installation message. The CI tiers job reuses importable
 YAML; otherwise it creates a venv under `RUNNER_TEMP`, installs the pinned
 dependency there and puts that venv first on `PATH` before
-`ci-script-tests-for-diff.py --all --scope-base <comparison-base>`. This runs
+`ci-script-tests-for-diff.py --all --compare --scope-base <comparison-base>`. This runs
 the Makefile's other commands and scopes visual-QA tool fixtures to their
 registered tool, test, package and fixture inputs. Provisioning uses the same
 selection. An unknown base keeps every fixture; plain `--all` and
@@ -30,6 +30,17 @@ selection. An unknown base keeps every fixture; plain `--all` and
 It runs `npm ci` at the repository root for the
 pinned markdownlint-cli2 that `scripts/markdownlint.py` resolves. System Python
 packages are never modified.
+
+A failed script test stops a landing only when the change caused it. `--compare`
+checks out the comparison base separately and reruns the failed cases there, with
+that commit's own scripts and tests. A case that fails there too is named in a
+warning. A case that passes there or doesn't exist there fails the job, and so
+does a comparison that can't run or takes over 50 seconds. Slim lanes pass
+`--compare` in the `ci-script-tests-changed` fast row, and the shared
+script-suite action always does, so lanes, candidates and main name a failure in
+the same words. The lane row runs `test-policy.py` through the same comparison.
+Suites that don't name their failed cases
+are compared whole.
 
 The shared `.github/actions/run-script-suite-tests` action also provisions the
 16 registered script/visual QA suites. PRs and candidate pushes select each suite

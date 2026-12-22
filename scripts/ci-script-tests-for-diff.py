@@ -22,6 +22,12 @@ running visual-QA tool fixtures only for their registered inputs. Plain --all
 and the Makefile assembly target remain exhaustive; an unknown scope base
 retains every fixture.
 
+With --compare, each failed case is rerun on the base commit (--base or
+--scope-base) in its own checkout, with that commit's scripts. A case that
+fails there too is reported by name and holds nothing. A case that passes
+there, or doesn't exist there, fails the run, and so does a comparison that
+can't run (cas-5642).
+
 Exit 0 when every selected test passes, 1 when one fails, 2 when the tier
 list or the diff cannot be read.
 """
@@ -30,12 +36,14 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import os
 from fnmatch import fnmatchcase
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -44,6 +52,11 @@ import time
 MAKEFILE = "cas-cli/Makefile"
 # Lines of a failing suite's output repeated after the summary (cas-5365).
 FAILURE_TAIL_LINES = 60
+# A failed case by its unittest name, with any subtest parameters.
+FAILED_CASE = re.compile(r"(?:FAIL|ERROR): (\w+) \(__main__\.([\w.]+)\)(.*)")
+WHOLE_SUITE = "(whole suite)"
+# Failed cases may rerun on the base for this long; a landing may grow by a minute at most.
+COMPARE_SECONDS = 50
 TARGET = "test-ci-tiers:"
 CRATE_GUARD = "scripts/check-crate-architecture.py"
 # Measured on the factory host (2026-10-10, idle): each takes over 20 s alone,
@@ -79,6 +92,7 @@ SCRIPT_INPUTS = {
         "scripts/crate-architecture-policy.toml", "scripts/rust_test_source.py"),
     "scripts/test-ci-archive-measure.py": (".github/workflows/ci.yml",),
 }
+POLICY_TEST = "scripts/ci_tiers/test-policy.py"
 TERMINAL_QA_TEST = "scripts/terminal-qa.test.mjs"
 TERMINAL_QA_BUILTIN = "cas-cli/src/builtins/skills/cas-cli-craft/scripts/terminal-qa.mjs"
 
@@ -242,6 +256,9 @@ def main() -> int:
     comparison.add_argument("--base")
     comparison.add_argument("--all", action="store_true", help="select the exhaustive assembly tier")
     parser.add_argument("--scope-base", help="with --all, scope visual-QA tool fixtures to changed inputs; unknown bases retain all")
+    parser.add_argument("--compare", action="store_true",
+                        help="fail only for cases that don't already fail on the base commit")
+    parser.add_argument("--policy", action="store_true", help=f"also run {POLICY_TEST}")
     parser.add_argument("--repo", default=".")
     parser.add_argument("--only", help="restrict changed-input selection to one tier test path")
     parser.add_argument("--dry-run", action="store_true", help="print the selection only")
@@ -271,6 +288,8 @@ def main() -> int:
             selected = [(test, command) for test, command in selected if test in PROVISIONED_INPUTS]
         if args.only:
             selected = [(test, command) for test, command in selected if test == args.only]
+        if args.policy:
+            selected.append((POLICY_TEST, f"python3 {POLICY_TEST}"))
     except (OSError, ValueError) as error:
         print(f"ci-script-tests-changed: {error}", file=sys.stderr)
         return 2
@@ -302,23 +321,141 @@ def main() -> int:
     if failed:
         # cas-5365: later suites push a failure's output out of the gate's row
         # tail, so repeat each failing suite's last lines after the summary.
-        print(f"ci-script-tests-changed: failed: {', '.join(test for test, _ in failed)}")
-        for test, tail in failed:
+        print(f"ci-script-tests-changed: failed: {', '.join(test for test, *_ in failed)}")
+        for test, _, tail, _ in failed:
             print(f"ci-script-tests-changed: last {len(tail)} output lines of {test}:")
             sys.stdout.writelines(tail)
         sys.stdout.flush()
+        if args.compare:
+            return compare_with_base(failed, repo, env, args.base or args.scope_base, args.jobs)
         return 1
     return 0
 
 
-def run_logged(command, repo, env, log):
+def compare_with_base(failed, repo, env, base, jobs) -> int:
+    """0 when every failed case already fails on the base commit, else 1."""
+    label = base[:10] if base else "commit"
+    deadline = time.monotonic() + COMPARE_SECONDS
+    try:
+        with base_checkout(repo, base, deadline) as checkout, ThreadPoolExecutor(max_workers=jobs) as pool:
+            # The base's tests must not read this change's files.
+            base_env = {key: value.replace(str(repo), str(checkout)) for key, value in env.items()}
+            on_base = list(pool.map(lambda item: base_failures(item, checkout, base_env, deadline), failed))
+    except (OSError, subprocess.SubprocessError) as error:
+        detail = str(getattr(error, "stderr", None) or error).strip()
+        on_base = [detail or type(error).__name__] * len(failed)
+    held = False
+    for (test, _, _, cases), known in zip(failed, on_base):
+        if isinstance(known, str):
+            held = True
+            report("error", f"{test} failed, and the comparison with the base {label} did not run: {known}")
+            continue
+        for case in cases:
+            if case in known:
+                report("warning", f"{test} {case} already fails on the base {label}, so it doesn't hold this change")
+            else:
+                held = True
+                report("error", f"{test} {case} fails here and not on the base {label}")
+    return int(held)
+
+
+def report(level, text):
+    # release-gate.sh shows a passing row's NOTICE lines, so a lane names these too.
+    print(f"{'NOTICE' if level == 'warning' else 'ci-script-tests-changed'}: {text}")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::{level} title=Script test::{text}")
+    sys.stdout.flush()
+
+
+@contextlib.contextmanager
+def base_checkout(repo, base, deadline):
+    def git(*args):
+        return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    if not base:
+        raise OSError("this run has no base commit")
+    commit = git("rev-parse", "--verify", f"{base}^{{commit}}")
+    if commit == git("rev-parse", "HEAD"):
+        raise OSError("the base is the tested commit itself")
+    with tempfile.TemporaryDirectory(prefix="ci-script-base-",
+                                     dir=os.environ.get("RUNNER_TEMP") or None) as scratch:
+        checkout = Path(scratch).resolve() / "base"
+        try:
+            git("worktree", "add", "--quiet", "--detach", str(checkout), commit)
+            for package in (".", "hub-web"):
+                install_modules(repo / package, checkout / package, deadline)
+            yield checkout
+        finally:
+            subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(checkout)],
+                           capture_output=True)
+
+
+def install_modules(source, target, deadline):
+    """Give the base this job's npm packages, or its own when its lockfile differs."""
+    if not (source / "node_modules").is_dir() or not (target / "package-lock.json").is_file():
+        return
+    if (source / "package-lock.json").read_bytes() != (target / "package-lock.json").read_bytes():
+        subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=target, check=True,
+                       capture_output=True, text=True, timeout=max(0, deadline - time.monotonic()))
+        return
+    # A real directory of links: .gitignore's `node_modules/` skips no symlink.
+    (target / "node_modules").mkdir()
+    for entry in (source / "node_modules").iterdir():
+        (target / "node_modules" / entry.name).symlink_to(entry)
+
+
+def base_failures(failure, checkout, env, deadline):
+    """The cases that fail on the base, or a string saying why that is unknown."""
+    test, command, _, cases = failure
+    script = checkout / (test_script(command) or test)
+    if not script.is_file():
+        return set()
+    # Name the failed cases where the suite is a plain unittest program; other
+    # suites take no case names, so they run whole.
+    targets = {case.split(" ", 1)[0] for case in cases}
+    if (WHOLE_SUITE not in cases and command == f"python3 {script.relative_to(checkout)}"
+            and re.search(r"^\s+unittest\.main\((?:verbosity=\d)?\)$", script.read_text(), re.M)):
+        command = shlex.join(["python3", str(script.relative_to(checkout)), *sorted(targets)])
+    log = checkout.parent / f"{script.name}.log"
+    returncode, _ = run_logged(command, checkout, env, log,
+                               timeout=max(0, deadline - time.monotonic()))
+    if returncode is None:
+        return f"the base rerun passed its {COMPARE_SECONDS} s limit"
+    if returncode < 0 or returncode in (126, 127):
+        return f"exit {returncode}"
+    with log.open(errors="replace") as output:
+        return set(failed_cases(output)) if returncode else set()
+
+
+def failed_cases(lines):
+    """Failed unittest cases as `Class.test (subtest)`, or the whole suite when it names none."""
+    cases = {}
+    for line in lines:
+        if match := FAILED_CASE.match(line):
+            name, path, subtest = match.groups()
+            # Before Python 3.11 the parentheses hold only the class.
+            if name.startswith("test") and not path.endswith(f".{name}"):
+                path = f"{path}.{name}"
+            cases[path + subtest.rstrip()] = None
+    return list(cases) or [WHOLE_SUITE]
+
+
+def run_logged(command, repo, env, log, timeout=None):
     """Keep output on disk, and give fixed temporary filenames a suite-local root."""
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="ci-script-suite-") as scratch, log.open("w") as output:
-        result = subprocess.run(command, shell=True, cwd=repo,
-                                env={**env, "TMPDIR": scratch, "TMP": scratch, "TEMP": scratch},
-                                stdout=output, stderr=subprocess.STDOUT)
-    return result.returncode, time.monotonic() - started
+        suite = subprocess.Popen(command, shell=True, cwd=repo,
+                                 env={**env, "TMPDIR": scratch, "TMP": scratch, "TEMP": scratch},
+                                 stdout=output, stderr=subprocess.STDOUT, start_new_session=timeout is not None)
+        try:
+            returncode = suite.wait(timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(suite.pid, signal.SIGKILL)
+            suite.wait()
+            returncode = None
+    return returncode, time.monotonic() - started
 
 
 def run_suites(selected, repo, env, jobs):
@@ -366,8 +503,9 @@ def _run_suites(selected, repo, env, jobs, logs):
                 status = "PASS" if returncode == 0 else f"FAIL (exit {returncode})"
                 print(f"ci-script-tests-changed: {status} {command} ({took:.1f}s)", flush=True)
                 if returncode:
-                    failed[test] = list(tail)
-    return [(test, failed[test]) for test, _ in selected if test in failed]
+                    with log.open(errors="replace") as output:
+                        failed[test] = (test, command, list(tail), failed_cases(output))
+    return [failed[test] for test, _ in selected if test in failed]
 
 
 if __name__ == "__main__":

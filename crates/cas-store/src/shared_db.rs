@@ -595,6 +595,7 @@ pub fn dedicated_connection(db_path: &Path) -> crate::Result<Arc<Mutex<Connectio
 
 /// Open a writable database whose caller sets its own PRAGMAs. Like the shared
 /// open, it skips forced disk writes in tests.
+// gate-audit[skip_forced_writes_in_tests]: selector Test builds only; chooses when SQLite flushes, not factory work admission.
 pub fn open_writable(db_path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(db_path)?;
     #[cfg(all(any(test, feature = "test-support"), debug_assertions))]

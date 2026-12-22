@@ -7,7 +7,6 @@
 
 mod args;
 mod ci_watch_dry_run;
-mod cloud_attach;
 mod daemon;
 mod doctor;
 mod gc;
@@ -1510,14 +1509,7 @@ fn execute_unified_preflight(cli: &Cli, cas_root: Option<&std::path::Path>) -> R
 /// Attach to an existing factory session (local or remote via SSH)
 pub fn execute_attach(args: &AttachArgs) -> Result<()> {
     if let Some(ref remote_target) = args.remote {
-        {
-            // If target contains ':', use SSH mode (device:factory-id)
-            if remote_target.contains(':') {
-                return remote_attach::execute_remote_attach(remote_target, args.worker.as_deref());
-            }
-            // Otherwise use cloud relay (just factory-id)
-            return cloud_attach::execute_cloud_attach(remote_target);
-        }
+        return remote_attach::execute_remote_attach(remote_target, args.worker.as_deref());
     }
 
     // If no name given and multiple sessions exist, show interactive picker

@@ -98,11 +98,7 @@ pub fn execute_remote_attach(target: &str, worker: Option<&str>) -> Result<()> {
             resolve_ssh_host(&cloud_config, name)?
         }
         None => {
-            bail!(
-                "Device name required for remote attach.\n\
-                 Usage: cas attach --remote <device>:<factory-id>\n\n\
-                 Run `cas device list` to see registered devices."
-            );
+            bail!("Name the device too: cas attach --remote <device>:<factory-id>");
         }
     };
 
@@ -203,6 +199,17 @@ mod tests {
         let (device, factory_id) = parse_remote_target("f-abc123");
         assert_eq!(device, None);
         assert_eq!(factory_id, "f-abc123");
+    }
+
+    #[test]
+    fn a_bare_factory_id_fails_with_one_line_naming_the_working_form() {
+        let args = super::super::AttachArgs {
+            name: None,
+            remote: Some("f-abc123".into()),
+            worker: None,
+        };
+        let error = super::super::execute_attach(&args).unwrap_err().to_string();
+        assert_eq!(error, "Name the device too: cas attach --remote <device>:<factory-id>");
     }
 
     #[test]

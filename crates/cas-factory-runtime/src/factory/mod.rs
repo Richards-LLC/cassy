@@ -86,7 +86,6 @@ pub mod layout;
 pub mod model_catalog;
 pub mod notification;
 pub mod orphan_gc;
-pub mod phoenix;
 pub mod process_groups;
 use cas_delivery::factory_wire::protocol;
 pub mod supervisor_commands;

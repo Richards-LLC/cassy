@@ -205,7 +205,7 @@ pub struct AttachArgs {
     /// Session name to attach to (default: most recent)
     pub name: Option<String>,
 
-    /// Remote target: `device:factory-id` (SSH) or `factory-id` (cloud relay)
+    /// Remote target over SSH: `device:factory-id`
     #[arg(long)]
     pub remote: Option<String>,
 

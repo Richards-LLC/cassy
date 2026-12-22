@@ -1887,20 +1887,24 @@ mod tests {
         assert!(loaded.is_logged_in());
     }
 
-    /// The daemon's cloud stream is gone; a cloud.json that still turns it on
-    /// loads, and the login in it survives.
+    /// The daemon's cloud stream is gone; a cloud.json that still has its
+    /// setting, on or off, loads and saves with the login intact.
     #[test]
-    fn a_cloud_json_with_the_removed_stream_setting_still_loads() {
+    fn a_cloud_json_with_the_removed_stream_setting_still_loads_and_saves() {
         let guard = TestEnvGuard::temp_home();
         let path = guard.home().join("cloud.json");
-        std::fs::write(
-            &path,
-            r#"{"endpoint":"https://cas.dev","token":"t","factory_cloud_client_enabled":true}"#,
-        )
-        .unwrap();
+        for value in [true, false] {
+            let old = serde_json::json!({
+                "endpoint": "https://cas.dev",
+                "token": "t",
+                "factory_cloud_client_enabled": value,
+            });
+            std::fs::write(&path, old.to_string()).unwrap();
 
-        let loaded = CloudConfig::load_from(&path).unwrap();
-        assert_eq!(loaded.token.as_deref(), Some("t"));
+            CloudConfig::load_from(&path).unwrap().save_to(&path).unwrap();
+            let saved = CloudConfig::load_from(&path).unwrap();
+            assert_eq!(saved.token.as_deref(), Some("t"));
+        }
     }
 
     /// cas-c738: the host-wide update refreshes several projects at once and

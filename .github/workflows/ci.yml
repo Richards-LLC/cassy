@@ -1209,7 +1209,9 @@ jobs:
           fi
           mkdir -p target/suite-build
           set -o pipefail
-          cargo nextest archive --workspace --archive-file fast-validation-suite.tar.zst 2>&1 | tee target/suite-build/build.log
+          # Test builds enable cas-hub's test-support feature, which exposes
+          # private modules, so also check the binary as shipped (cas-62bb).
+          { time cargo check -p cas && cargo nextest archive --workspace --archive-file fast-validation-suite.tar.zst; } 2>&1 | tee target/suite-build/build.log
 
       # The archive carries test executables, but integration tests that spawn
       # `cas` resolve it from target/debug/. Package that runner separately:

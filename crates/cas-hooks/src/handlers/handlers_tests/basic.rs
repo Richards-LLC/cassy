@@ -32,6 +32,7 @@ fn test_format_file_change() {
         message_is_final: None,
         index: None,
         stop_hook_active: None,
+        duration_ms: None,
     };
 
     let observation = format_observation(&input, None);
@@ -70,6 +71,7 @@ fn test_format_bash_skips_simple() {
         message_is_final: None,
         index: None,
         stop_hook_active: None,
+        duration_ms: None,
     };
 
     let observation = format_observation(&input, None);
@@ -108,6 +110,7 @@ fn test_format_bash_captures_cargo() {
         message_is_final: None,
         index: None,
         stop_hook_active: None,
+        duration_ms: None,
     };
 
     let observation = format_observation(&input, None);
@@ -222,6 +225,7 @@ fn make_hook_input(
         message_is_final: None,
         index: None,
         stop_hook_active: None,
+        duration_ms: None,
     }
 }
 
@@ -240,7 +244,7 @@ fn test_should_buffer_bash_success_build() {
     let input = make_hook_input(
         "Bash",
         serde_json::json!({"command": "cargo build"}),
-        Some(serde_json::json!({"exitCode": 0})),
+        Some(serde_json::json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false})),
     );
     assert!(should_buffer_observation(&input, "Bash"));
 }
@@ -250,7 +254,7 @@ fn test_should_buffer_bash_success_test() {
     let input = make_hook_input(
         "Bash",
         serde_json::json!({"command": "cargo test"}),
-        Some(serde_json::json!({"exitCode": 0})),
+        Some(serde_json::json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false})),
     );
     assert!(should_buffer_observation(&input, "Bash"));
 }
@@ -260,7 +264,7 @@ fn test_should_not_buffer_bash_simple_cmd() {
     let input = make_hook_input(
         "Bash",
         serde_json::json!({"command": "echo hello"}),
-        Some(serde_json::json!({"exitCode": 0})),
+        Some(serde_json::json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false})),
     );
     assert!(!should_buffer_observation(&input, "Bash"));
 }
@@ -314,7 +318,7 @@ fn test_should_buffer_git_commit() {
     let input = make_hook_input(
         "Bash",
         serde_json::json!({"command": "git commit -m 'fix: bug'"}),
-        Some(serde_json::json!({"exitCode": 0})),
+        Some(serde_json::json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false})),
     );
     assert!(should_buffer_observation(&input, "Bash"));
 }
@@ -324,7 +328,7 @@ fn test_should_buffer_npm_test() {
     let input = make_hook_input(
         "Bash",
         serde_json::json!({"command": "npm test"}),
-        Some(serde_json::json!({"exitCode": 0})),
+        Some(serde_json::json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false})),
     );
     assert!(should_buffer_observation(&input, "Bash"));
 }
@@ -334,7 +338,7 @@ fn test_should_buffer_mix_test() {
     let input = make_hook_input(
         "Bash",
         serde_json::json!({"command": "mix test"}),
-        Some(serde_json::json!({"exitCode": 0})),
+        Some(serde_json::json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false})),
     );
     assert!(should_buffer_observation(&input, "Bash"));
 }
@@ -657,6 +661,7 @@ fn test_format_observation_no_tool_input() {
         message_is_final: None,
         index: None,
         stop_hook_active: None,
+        duration_ms: None,
     };
     let obs = format_observation(&input, None);
     assert!(obs.is_empty());

@@ -1,4 +1,5 @@
 use crate::handlers::handlers_middle::tmpfs_guardrail::maybe_tmpfs_guardrail_warning;
+use crate::handlers::handlers_events::{CommitOutcome, commit_outcome};
 use crate::handlers::*;
 use crate::integration;
 use crate::HookSpecificOutput;
@@ -176,8 +177,9 @@ fn handle_post_tool_use_with_guardrail(
         crate::handlers::handlers_events::detect_codemap_structural_changes(cas_root, input);
 
         // Project-overview pending-file update. Only fires on successful git commits
-        // so detect_structural_changes (which always diffs HEAD~1..HEAD) sees a
-        // fresh commit, not the same previous one on every Bash.
+        // so detect_structural_changes sees a fresh commit, not the same previous
+        // one on every Bash. A worker commits in its own worktree, so the commit
+        // Claude made is passed along; the main checkout's HEAD is not it.
         //
         // Advisory flock on a sentinel file serializes concurrent hook processes
         // so the JSONL append in detect_structural_changes cannot interleave
@@ -185,11 +187,11 @@ fn handle_post_tool_use_with_guardrail(
         // cas-dcba review. Best-effort: if the lock fails (FS without lock
         // support, e.g. NTFS3 — see MEMORY.md), we fall through and accept the
         // pre-existing race rather than dropping the pending write entirely.
-        if is_successful_git_commit(input) {
+        if let Some(commit) = new_git_commit(input) {
             if let Some(repo_root) = cas_root.parent() {
                 with_pending_file_lock(cas_root, || {
                     if let Err(e) = crate::handlers::handlers_events::project_overview::detect_structural_changes(
-                        repo_root,
+                        repo_root, commit,
                     ) {
                         eprintln!("cas: project-overview detect error: {e}");
                     }
@@ -1334,33 +1336,27 @@ fn with_pending_file_lock(cas_root: &Path, f: impl FnOnce()) {
     f();
 }
 
-/// True when the PostToolUse input represents a successful `git commit` Bash
-/// call that creates a new commit.
+/// `Some` when the PostToolUse input is a `git commit` Bash call that created a
+/// new commit, holding its SHA when the harness reports one.
 ///
 /// `--dry-run` is excluded (mirrors `attribution::is_git_commit_command`).
 /// `--amend` is excluded because it rewrites HEAD in place — firing
 /// `detect_structural_changes` on an amended commit would re-record the same
 /// logical change set and inflate pending-file totals past threshold.
-fn is_successful_git_commit(input: &HookInput) -> bool {
-    let Some(tool_input) = input.tool_input.as_ref() else {
-        return false;
-    };
-    let Some(command) = tool_input.get("command").and_then(|v| v.as_str()) else {
-        return false;
-    };
+fn new_git_commit(input: &HookInput) -> Option<Option<String>> {
+    let command = input.tool_input.as_ref()?.get("command")?.as_str()?;
     let cmd_lower = command.to_lowercase();
     if !cmd_lower.contains("git commit")
         || cmd_lower.contains("--dry-run")
         || cmd_lower.contains("--amend")
     {
-        return false;
+        return None;
     }
-    let exit_code = input
-        .tool_response
-        .as_ref()
-        .and_then(|r| r.get("exitCode").and_then(|v| v.as_i64()))
-        .unwrap_or(1);
-    exit_code == 0
+    match commit_outcome(input) {
+        CommitOutcome::Created(sha) => Some(Some(sha)),
+        CommitOutcome::Succeeded => Some(None),
+        CommitOutcome::NotCreated | CommitOutcome::Unreported => None,
+    }
 }
 
 /// Check if a spec's text fields reference a given file path.
@@ -1398,7 +1394,8 @@ mod post_tool_wiring_tests {
     use crate::test_env_guard::TestEnvGuard;
     use serde_json::json;
 
-    fn bash_input(command: &str, exit_code: i64) -> HookInput {
+    /// Grok reports an exit code; Claude and Codex do not.
+    fn grok_bash_input(command: &str, exit_code: i64) -> HookInput {
         HookInput {
             session_id: "post-tool-test".to_string(),
             cwd: "/tmp".to_string(),
@@ -1487,63 +1484,63 @@ mod post_tool_wiring_tests {
     }
 
     #[test]
-    fn is_successful_git_commit_matches_git_commit_exit_0() {
-        assert!(is_successful_git_commit(&bash_input(
+    fn new_git_commit_matches_git_commit_exit_0() {
+        assert!(new_git_commit(&grok_bash_input(
             "git commit -m 'test'",
             0
-        )));
+        )).is_some());
     }
 
     #[test]
-    fn is_successful_git_commit_rejects_non_zero_exit() {
-        assert!(!is_successful_git_commit(&bash_input(
+    fn new_git_commit_rejects_non_zero_exit() {
+        assert!(new_git_commit(&grok_bash_input(
             "git commit -m 'test'",
             1
-        )));
+        )).is_none());
     }
 
     #[test]
-    fn is_successful_git_commit_rejects_non_commit_commands() {
-        assert!(!is_successful_git_commit(&bash_input("git status", 0)));
-        assert!(!is_successful_git_commit(&bash_input("ls -la", 0)));
+    fn new_git_commit_rejects_non_commit_commands() {
+        assert!(new_git_commit(&grok_bash_input("git status", 0)).is_none());
+        assert!(new_git_commit(&grok_bash_input("ls -la", 0)).is_none());
     }
 
     #[test]
-    fn is_successful_git_commit_rejects_missing_tool_response() {
+    fn new_git_commit_rejects_missing_tool_response() {
         let input = HookInput {
             tool_name: Some("Bash".to_string()),
             tool_input: Some(json!({ "command": "git commit" })),
             tool_response: None,
             ..Default::default()
         };
-        assert!(!is_successful_git_commit(&input));
+        assert!(new_git_commit(&input).is_none());
     }
 
     #[test]
-    fn is_successful_git_commit_rejects_amend() {
-        assert!(!is_successful_git_commit(&bash_input(
+    fn new_git_commit_rejects_amend() {
+        assert!(new_git_commit(&grok_bash_input(
             "git commit --amend -m x",
             0
-        )));
+        )).is_none());
     }
 
     #[test]
-    fn is_successful_git_commit_rejects_dry_run() {
-        assert!(!is_successful_git_commit(&bash_input(
+    fn new_git_commit_rejects_dry_run() {
+        assert!(new_git_commit(&grok_bash_input(
             "git commit --dry-run",
             0
-        )));
+        )).is_none());
     }
 
     #[test]
-    fn is_successful_git_commit_rejects_missing_exitcode_key() {
+    fn new_git_commit_rejects_missing_exitcode_key() {
         let input = HookInput {
             tool_name: Some("Bash".to_string()),
             tool_input: Some(json!({ "command": "git commit" })),
             tool_response: Some(json!({})),
             ..Default::default()
         };
-        assert!(!is_successful_git_commit(&input));
+        assert!(new_git_commit(&input).is_none());
     }
 
     #[test]

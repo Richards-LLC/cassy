@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use super::attribution::CommitOutcome;
 use crate::handlers::*;
 
 /// Represents a structural file change detected from a git commit
@@ -28,7 +29,7 @@ const CODEMAP_PENDING_FILE: &str = "codemap-pending.json";
 
 /// Detect structural file changes (add/delete/rename) from a successful git commit.
 ///
-/// Called from PostToolUse for Bash commands containing "git commit" that exit 0.
+/// Called from PostToolUse for Bash commands containing "git commit" that made a commit.
 /// Writes changes to `.cas/codemap-pending.json` in JSONL format (append-safe).
 ///
 /// Pattern follows `detect_and_link_git_commit` in attribution.rs: same trigger,
@@ -50,32 +51,23 @@ pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
         return;
     }
 
-    // Check for successful exit
-    let tool_response = match &input.tool_response {
-        Some(tr) => tr,
-        None => return,
-    };
-
-    let exit_code = tool_response
-        .get("exitCode")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(1);
-    if exit_code != 0 {
-        return;
-    }
-
-    // Get the commit hash from stdout
-    let stdout = tool_response
-        .get("stdout")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let commit_hash = match super::attribution::extract_commit_hash(stdout) {
-        Some(hash) => hash,
-        None => return,
+    let commit_hash = match super::attribution::commit_outcome(input) {
+        CommitOutcome::Created(sha) => sha,
+        CommitOutcome::Succeeded => {
+            let stdout = input.tool_response.as_ref()
+                .and_then(|response| response.get("stdout"))
+                .and_then(|stdout| stdout.as_str())
+                .unwrap_or("");
+            match super::attribution::extract_commit_hash(stdout) {
+                Some(hash) => hash,
+                None => return,
+            }
+        }
+        CommitOutcome::NotCreated | CommitOutcome::Unreported => return,
     };
 
     // Run git diff-tree to find structural changes (A/D/R only)
-    let changes = match get_structural_changes(&commit_hash) {
+    let changes = match get_structural_changes(&input.cwd, &commit_hash) {
         Some(c) if !c.is_empty() => c,
         _ => return, // No structural changes or error
     };
@@ -114,33 +106,21 @@ pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
 ///
 /// Only returns Added (A), Deleted (D), and Renamed (R) entries.
 /// Returns None on git command failure.
-fn get_structural_changes(commit_hash: &str) -> Option<Vec<CodemapChange>> {
+fn get_structural_changes(cwd: &str, commit_hash: &str) -> Option<Vec<CodemapChange>> {
+    let diff_tree = |range: &[&str]| {
+        let mut command = crate::bounded_process::Command::new("git");
+        command.args(["diff-tree", "--name-status", "-r", "--no-commit-id"]).args(range);
+        if !cwd.trim().is_empty() {
+            command.current_dir(cwd);
+        }
+        command.output().ok()
+    };
     // Use the specific commit to diff against its parent
-    let output = crate::bounded_process::Command::new("git")
-        .args([
-            "diff-tree",
-            "--name-status",
-            "-r",
-            "--no-commit-id",
-            &format!("{commit_hash}~1"),
-            commit_hash,
-        ])
-        .output()
-        .ok()?;
+    let output = diff_tree(&[&format!("{commit_hash}~1"), commit_hash])?;
 
     if !output.status.success() {
         // Fallback for initial commit (no parent)
-        let output = crate::bounded_process::Command::new("git")
-            .args([
-                "diff-tree",
-                "--name-status",
-                "-r",
-                "--no-commit-id",
-                "--root",
-                commit_hash,
-            ])
-            .output()
-            .ok()?;
+        let output = diff_tree(&["--root", commit_hash])?;
 
         if !output.status.success() {
             return None;

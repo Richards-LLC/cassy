@@ -16,6 +16,13 @@ teeing stdin. No prompt, model turn or tool call was submitted. Only session ids
 and paths were sanitized. It preserves the differing snake_case/camelCase event
 values; the snake_case value is authoritative when both spellings occur.
 
+`claude-2.1.355-git-commit.jsonl` holds four Bash calls captured from one live
+Claude Code 2.1.355 session: a commit, a commit with nothing to commit (a
+`PostToolUseFailure`), the same failure swallowed by `|| true`, and a quiet
+commit with nothing to commit followed by `git log`. Only the two paths were
+sanitized to `/fixture/...`. Claude sends no exit code. Tests replace the SHA,
+the branch and the paths with those of their own repository.
+
 For a changed HookInput alias or rename, retain an independently captured raw
 payload here and add its wire-key/consumed-field pair to `wire_contract.rs`.
 The contract parses the same bytes through serde and checks the decoded value

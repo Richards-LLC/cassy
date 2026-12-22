@@ -431,7 +431,19 @@ def committed_callbacks(root, limit):
         return callbacks(base, workspace_packages(base))
 
 
-def callback_violations(root, found, limit):
+def callback_violations(root, packages, policy):
+    """The callback rule. It never stops the other rules from reporting.
+
+    A release head cut before the limit existed, or a workspace without cas-cli, has nothing to check.
+    """
+    if "callbacks" not in policy or "cas" not in {package for package, _ in packages.values()}:
+        return
+    try:
+        limit = policy["callbacks"][CALLBACK_KEY]
+        found = callbacks(root, packages)
+    except (OSError, ValueError, LookupError) as error:
+        yield f"{POLICY_PATH}: [cas-cli-callbacks] could not count the functions: {error!r}"
+        return
     total = callback_total(found)
     if total < limit:
         yield (
@@ -440,7 +452,10 @@ def callback_violations(root, found, limit):
         )
     if total <= limit:
         return
-    before = committed_callbacks(root, limit)
+    try:
+        before = committed_callbacks(root, limit)
+    except (OSError, ValueError, LookupError, subprocess.CalledProcessError, tarfile.TarError):
+        before = {}
     gains = []
     for name, functions in sorted(found.items()):
         moved = [old for old in before if old not in found and old.split()[0] == name.split()[0]]
@@ -448,7 +463,7 @@ def callback_violations(root, found, limit):
         gained = functions - before.get(source, set())
         if gained:
             gains.append(f"{name} gained {', '.join(sorted(gained))}")
-    grown = "; ".join(gains)
+    grown = "; ".join(gains) if before else "No earlier count to compare; list them with --callbacks"
     yield (
         f"{POLICY_PATH}: [cas-cli-callbacks] cas-cli fills in {total} functions for the lower "
         f"crates, above the committed {limit}. {grown}. Move the code the callback reaches into "
@@ -467,8 +482,8 @@ def main():
     try:
         policy = read_toml(root / POLICY_PATH)
         packages = workspace_packages(root)
-        found = callbacks(root, packages)
         if arguments.callbacks:
+            found = callbacks(root, packages)
             for name, functions in sorted(found.items(), key=lambda item: (-len(item[1]), item[0])):
                 print(f"{len(functions):4} {name}")
             print(f"{callback_total(found)} functions in {len(found)} interfaces")
@@ -478,7 +493,7 @@ def main():
             *flat_file_violations(root, set(policy["flat-file"]["stems"])),
             *dependency_violations(root, packages, policy["dependency-direction"]),
             *source_violations(root, paths, packages, policy["rust-source"]),
-            *callback_violations(root, found, policy["callbacks"][CALLBACK_KEY]),
+            *callback_violations(root, packages, policy),
         ]
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"crate architecture: {error}", file=sys.stderr)

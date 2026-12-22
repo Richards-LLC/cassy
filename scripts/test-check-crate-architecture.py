@@ -188,6 +188,16 @@ fn clock() -> Clock { match () { _ => Clock { now: || 0, zone: String::new() } }
         self.assertNotRegex(growth, r"\bland\b")
         self.assertNotIn("Evidence", growth)
 
+    def test_the_callback_rule_never_hides_the_other_rules(self):
+        self.fixture()
+        self.write("cas-cli/src/extra.rs", "")
+        self.write("cas-cli/src/lib.rs", "fn broken( {")
+        flat = "cas-cli/src/extra.rs: [flat-file-freeze]"
+        self.require_violations([flat, f"{POLICY_PATH}: [cas-cli-callbacks]"])
+        policy = (self.fixture_root / POLICY_PATH).read_text(encoding="utf-8")
+        self.write(POLICY_PATH, re.sub(r"(?m)^\[callbacks\]\ncas-cli-functions = 0\n", "", policy))
+        self.require_violations([flat])
+
     def set_callback_limit(self, limit):
         policy = (self.fixture_root / POLICY_PATH).read_text(encoding="utf-8")
         self.write(POLICY_PATH, re.sub(r"(?m)^cas-cli-functions = \d+", f"cas-cli-functions = {limit}", policy))

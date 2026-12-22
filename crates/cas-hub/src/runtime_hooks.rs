@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use anyhow::Result;
-use cas_types::Agent;
 use chrono::{DateTime, Utc};
 
 use crate::account_registry::usage::AccountUsage;
@@ -30,7 +29,6 @@ impl From<AccountUsage> for UsageReading {
 
 #[derive(Clone, Copy)]
 pub struct HubRuntimeHooks {
-    pub authoritative_agents: fn(Vec<Agent>) -> Vec<Agent>,
     pub worker_stale_secs: i64,
     pub quality_reports: fn(&Path, usize) -> Result<serde_json::Value>,
     pub end_session: fn(&super::factory_wire::SessionMetadata) -> Result<Option<super::EndSessionReceiptOutcome>>,

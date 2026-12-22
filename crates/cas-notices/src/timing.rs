@@ -22,6 +22,16 @@ pub const DISPATCH_EXTENSION: chrono::Duration = chrono::Duration::minutes(10);
 pub const DISPATCH_CEILING: chrono::Duration =
     chrono::Duration::minutes(cas_store::VERIFIER_CAPABILITY_TTL_MINUTES);
 
+impl DispatchTiming {
+    /// The deadlines the factory daemon and its verifier harness share.
+    pub const FACTORY: Self = Self {
+        ceiling: DISPATCH_CEILING,
+        extension: DISPATCH_EXTENSION,
+        extension_lead: DISPATCH_EXTENSION_LEAD,
+        answer_quiet: ANSWER_QUIET,
+    };
+}
+
 /// How long a reviewer that has printed its verdict must write nothing before
 /// it counts as finished.
 pub const ANSWER_QUIET: chrono::Duration = chrono::Duration::seconds(30);

@@ -1467,6 +1467,9 @@ const GATE_PATHS: &[(&str, &str)] = &[
     (".claude/rules/", "rule"),
     ("crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops.rs", "close gate"),
     ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close.rs", "merge gate"),
+    // Verification and decision holds, and the no-delivery close hold.
+    ("crates/cas-notices/src/close_recovery.rs", "close gate"),
+    ("crates/cas-notices/src/holds.rs", "close gate"),
     ("cas-cli/src/mcp/tools/core/workflow_bindings.rs", "merge gate"),
     ("crates/cas-mcp-server/src/tools/core/workflow_bindings.rs", "merge gate"),
     ("cas-cli/src/mcp/host.rs", "guard"),

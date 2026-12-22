@@ -115,7 +115,7 @@ pub(in super::super) fn escalate_expired_verification_dispatches(
     }
     extend_progressing_verification_dispatches(cas_dir, now);
     let since = now - chrono::Duration::hours(
-        mcp().expired_dispatch_escalation_window_hours(),
+        cas_notices::timing::EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS,
     );
     let mut expired = match cas_store::expired_verification_dispatches(cas_dir, since, now, 1000) {
         Ok(expired) => expired,

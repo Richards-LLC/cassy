@@ -10,7 +10,7 @@ use super::{
     HubState, authorize, generic_not_found, internal_error, launch_error, unauthorized,
     unauthorized_for, valid_session_name, verified_attribution, with_cors,
 };
-use crate::hub::factory_hooks::{FleetOperation, FleetOperationError, factory_host, ops_host};
+use crate::hub::factory_hooks::{FleetOperation, FleetOperationError, ops_host};
 use crate::hub::factory_wire::MessageAttribution;
 use crate::hub::{HubAction, Scope, SessionReadModel};
 
@@ -562,7 +562,7 @@ pub(super) async fn session_write_grant<R: SessionReadModel>(
             &attribution,
         ) && matches!(outcome, cas_store::EnqueueOutcome::Created(_))
         {
-            factory_host().wake_daemon_after_enqueue(&cas_dir);
+            cas_runtime::factory_session::wake_daemon_after_enqueue(&cas_dir);
         }
         Ok(body)
     })

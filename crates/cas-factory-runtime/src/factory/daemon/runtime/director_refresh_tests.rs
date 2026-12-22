@@ -218,7 +218,7 @@ pub fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
         if owns_wait {
             let completed = rows.iter().find(|row| row.prompt.contains(&dependency.id)
                 && row.prompt.contains(&terminal.to_string())).unwrap();
-            assert!(mcp().is_lifecycle_wake_source(&completed.source), "{case}");
+            assert!(cas_notices::provenance::is_lifecycle_wake_source(&completed.source), "{case}");
             assert!(!cas_factory_ops::answered_blocker::answered_blocker_alert(&root, completed), "{case}: a linked answer cannot withdraw completion at delivery");
         }
         assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::Blocked, "{case}: preserve the explicit hold");
@@ -498,7 +498,7 @@ pub async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
         let owned = matches!(cause, "owned" | "expired" | "timed-out");
         // pin: owned dispatches use their handoff/expiry relay instead of a generic blocker wake.
         assert_eq!(
-            mcp().is_lifecycle_wake_source(&rows[0].source),
+            cas_notices::provenance::is_lifecycle_wake_source(&rows[0].source),
             !owned,
             "{cause}: lifecycle routing must use the same sole-blocker classification"
         );
@@ -569,7 +569,7 @@ pub async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e(
         let queue = crate::store::open_prompt_queue_store(&root).unwrap();
         mcp().reconcile_blocked_task_alert(&root, &task.id, start).unwrap();
         let initial = queue.peek_all(30).unwrap().into_iter()
-            .find(|row| mcp().is_lifecycle_wake_source(&row.source)).unwrap();
+            .find(|row| cas_notices::provenance::is_lifecycle_wake_source(&row.source)).unwrap();
         let worker_note = worker_service.task(Parameters(serde_json::from_value(serde_json::json!({
             "action": "notes", "id": task.id, "note_type": "decision",
             "notes": "The worker has picked a recovery approach."
@@ -653,7 +653,7 @@ pub async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
     core.push_task_lifecycle(&task.id, &task.title, TaskStatus::InProgress, TaskStatus::Blocked,
         "merge-w", None, LifecycleTransition::Blocked, &chrono::Utc::now().to_rfc3339()).unwrap();
-    assert!(queue.peek_all(20).unwrap().iter().any(|row| mcp().is_lifecycle_wake_source(&row.source)),
+    assert!(queue.peek_all(20).unwrap().iter().any(|row| cas_notices::provenance::is_lifecycle_wake_source(&row.source)),
         "an unanswered blocker must still wake its supervisor");
     let service = core.service();
     let worker_service = test_hooks().service_for(&root, "merge-w".into());
@@ -691,7 +691,7 @@ pub async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas
     })).unwrap())).await.unwrap();
     assert!(!answered.is_error.unwrap_or(false), "{answered:?}");
     let before_answer = queue.peek_all(20).unwrap().into_iter()
-        .find(|row| mcp().is_lifecycle_wake_source(&row.source)).unwrap();
+        .find(|row| cas_notices::provenance::is_lifecycle_wake_source(&row.source)).unwrap();
     assert!(super::super::queue_and_events::read_row_facts(
         &root, queue.as_ref(), Some(tasks.as_ref()), &agents.list(None).unwrap(), &before_answer,
     ).answered_blocker, "already-queued blocker wake must also be withdrawn after the answer");
@@ -776,7 +776,7 @@ pub async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas
             "merge-w", None, LifecycleTransition::Blocked, &chrono::Utc::now().to_rfc3339()).unwrap();
         let rows = queue.peek_all(30).unwrap();
         assert_eq!(rows.len(), 1);
-        assert!(mcp().is_lifecycle_wake_source(&rows[0].source));
+        assert!(cas_notices::provenance::is_lifecycle_wake_source(&rows[0].source));
         assert!(super::super::queue_and_events::read_row_facts(
             &root, queue.as_ref(), Some(tasks.as_ref()), &agents.list(None).unwrap(), &rows[0],
         ).answered_blocker);

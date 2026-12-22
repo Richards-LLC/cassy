@@ -1,4 +1,3 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use super::super::{delivery, queue_and_events};
 use super::{attention_episode_key, page_operator_for_idle_supervisor};
 
@@ -140,7 +139,7 @@ pub(super) fn enqueue_worker_attention_relay_for_episode(
         _ => return WorkerAttentionRelayOutcome::NotApplicable,
     };
     if let Some(task_id) = task_id {
-        match mcp().route_held_no_delivery_close(cas_dir, task_id) {
+        match cas_notices::close_recovery::route_held_no_delivery_close(cas_dir, task_id) {
             Ok(true) => return WorkerAttentionRelayOutcome::NotApplicable,
             Ok(false) => {}
             Err(error) => {
@@ -693,7 +692,7 @@ fn enqueue_worker_attention_relay_inner(
     } else {
         std::env::var("CAS_FACTORY_SESSION").ok()
     };
-    let supervisor = mcp().resolve_notice_recipient(agent_store.as_ref(), factory_session.as_deref());
+    let supervisor = cas_notices::supervisors::resolve_notice_recipient(agent_store.as_ref(), factory_session.as_deref());
     let Ok(supervisor_queue) = crate::store::open_supervisor_queue_store(cas_dir) else {
         tracing::warn!(worker = %worker, kind, "worker attention relay skipped: supervisor queue unavailable");
         return (WorkerAttentionRelayOutcome::Pending, false, false, Some(supervisor.id.clone()));

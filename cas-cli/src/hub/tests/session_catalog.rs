@@ -345,8 +345,6 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
     );
     assert_eq!(mapped.supervisor, "supervisor-agent");
     assert!(!mapped.agents.is_empty());
-    let hooks = HubRuntimeHooks { authoritative_agents: |_| Vec::new(), ..Default::default() };
-    assert!(project_session(&session, &hooks).agents.is_empty());
     assert!(
         !mapped.dormant,
         "a fresh registered supervisor keeps the row live"

@@ -1,4 +1,3 @@
-use crate::tools::service::receipt_policy;
 
 /// Whether an operator turn is waiting for a Commander client to reconnect.
 /// This is receipt text only: the durable operator thread must record the
@@ -142,7 +141,7 @@ pub fn recipient_verdict(
             report.target, report.stage
         );
     }
-    let threshold = (receipt_policy().stalled_threshold)(escalate_after_secs);
+    let threshold = cas_notices::timing::delivery_stalled_threshold_before_abandonment(escalate_after_secs);
     let escalation = if let Some(notice) = report.channel_stalled_notice_id {
         format!("sender alert: notice {notice} recorded; further notices paused until the recipient reads or acknowledges a message")
     } else if let Some(at) = report.delivery_stalled_notified_at {

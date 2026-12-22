@@ -62,20 +62,8 @@ mod load_time_install {
 }
 
 impl DaemonMcpHooks for McpHost {
-    fn expired_dispatch_escalation_window_hours(&self) -> i64 {
-        supervisor_push::EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS
-    }
-
-    fn lifecycle_source_prefix(&self) -> &'static str {
-        supervisor_push::LIFECYCLE_SOURCE_PREFIX
-    }
-
     fn verifier_factory_store_budget(&self) -> std::time::Duration {
         premerge_verification::VERIFIER_FACTORY_STORE_BUDGET
-    }
-
-    fn spawn_boot_verification_window_secs(&self) -> i64 {
-        factory_ops::SPAWN_BOOT_VERIFICATION_WINDOW_SECS
     }
 
     fn worker_death_coalesce_scan_limit(&self) -> usize {
@@ -97,14 +85,6 @@ impl DaemonMcpHooks for McpHost {
         config: &'a cmcp_core::config::Config,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(super::install_proxy_policy(engine, config))
-    }
-
-    fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String> {
-        block_hold::current_hold_reason(store, id, who)
-    }
-
-    fn reason_is_operator_owned(&self, reason: &str) -> bool {
-        block_hold::reason_is_operator_owned(reason)
     }
 
     fn current_close_refusal(
@@ -154,10 +134,6 @@ impl DaemonMcpHooks for McpHost {
         })
     }
 
-    fn is_lifecycle_wake_source(&self, source: &str) -> bool {
-        supervisor_push::is_lifecycle_wake_source(source)
-    }
-
     fn reconcile_blocked_task_alert(
         &self,
         root: &Path,
@@ -169,35 +145,6 @@ impl DaemonMcpHooks for McpHost {
 
     fn relaunch_dead_task_owner(&self, root: &Path, task: &Task) -> Result<bool, String> {
         supervisor_push::relaunch_dead_task_owner(root, task)
-    }
-
-    fn resolve_notice_recipient(
-        &self,
-        agents: &dyn AgentStore,
-        session: Option<&str>,
-    ) -> crate::supervisor_notices::Recipient {
-        supervisor_push::resolve_notice_recipient(agents, session)
-    }
-
-    fn resolve_owning_supervisor(
-        &self,
-        agents: &dyn AgentStore,
-        session: Option<&str>,
-    ) -> Option<hooks::OwningSupervisor> {
-        supervisor_push::resolve_owning_supervisor(agents, session).map(|supervisor| {
-            hooks::OwningSupervisor {
-                agent_id: supervisor.agent_id,
-                name: supervisor.name,
-            }
-        })
-    }
-
-    fn route_held_no_delivery_close(&self, root: &Path, task_id: &str) -> anyhow::Result<bool> {
-        supervisor_push::route_held_no_delivery_close(root, task_id)
-    }
-
-    fn note_notification_ids(&self, notes: &str) -> Vec<i64> {
-        task::note_notification_ids(notes)
     }
 
     fn record_failing_tests(&self, root: &Path, task_id: &str, tests: &[String]) {
@@ -259,26 +206,6 @@ impl DaemonMcpHooks for McpHost {
 
     fn waiting_on_exhausted_accounts(&self, verification: &Verification) -> bool {
         premerge_verification::waiting_on_exhausted_accounts(verification)
-    }
-
-    fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String> {
-        message::commander_reply_framing(root, row)
-    }
-
-    fn first_message_provenance(&self, row: &QueuedPrompt) -> String {
-        message::first_message_provenance(row)
-    }
-
-    fn operator_clock_at(&self, at: DateTime<Utc>) -> String {
-        message::operator_clock_at(at)
-    }
-
-    fn parse_peer_copy<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str, &'a str)> {
-        message::parse_peer_copy(text)
-    }
-
-    fn dedupe_authoritative_agents(&self, agents: Vec<Agent>) -> (Vec<Agent>, usize) {
-        factory_ops::dedupe_authoritative_agents(agents)
     }
 
     fn worker_auth_failure_evidence(

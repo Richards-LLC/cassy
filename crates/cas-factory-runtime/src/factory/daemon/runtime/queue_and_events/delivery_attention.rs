@@ -34,8 +34,8 @@ pub fn teams_body_fallback_text(root: Option<&std::path::Path>, queued: &cas_sto
     }
     format!(
         "{}\n{}\n{}",
-        mcp().first_message_provenance(queued),
-        mcp().commander_reply_framing(root, queued).unwrap_or_default().trim_end(),
+        cas_notices::provenance::first_message_provenance(queued),
+        cas_notices::provenance::commander_reply_framing(root, queued).unwrap_or_default().trim_end(),
         queued.prompt,
     )
 }
@@ -660,7 +660,7 @@ impl FactoryDaemon {
         self.queue_jobs.poison_jobs.prune_epochs(&names);
         let supervisor = self.app.supervisor_name().to_string();
         let unread: Vec<_> = rows.iter().filter(|candidate| !candidate.consumed && candidate.row.target.eq_ignore_ascii_case(&supervisor)
-            && !mcp().is_lifecycle_wake_source(&candidate.row.source))
+            && !cas_notices::provenance::is_lifecycle_wake_source(&candidate.row.source))
             .map(|candidate| candidate.row.clone()).collect();
         // gate[W-32 watchdog]: Supervisor unread backlog (supervisor_unread)
         if !unread.is_empty() {

@@ -603,6 +603,6 @@ fn coalesce_worker_deaths(
 /// Shared by the inline budget preview and the admitted transport payload.
 pub(super) fn batch_member_body(member: &cas_store::QueuedPrompt) -> String {
     format!("\n\n{}\nFrom: {}\n{}",
-        mcp().first_message_provenance(member),
+        cas_notices::provenance::first_message_provenance(member),
         member.source, member.prompt)
 }

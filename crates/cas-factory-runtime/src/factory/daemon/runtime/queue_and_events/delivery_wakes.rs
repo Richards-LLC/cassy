@@ -1,4 +1,3 @@
-use crate::factory::daemon::mcp_hooks::mcp;
 use crate::factory::daemon::FactoryDaemon;
 use crate::factory::director::AgentSummary;
 use cas_notices::provenance::SUPERVISOR_STARTUP_SOURCE;
@@ -986,7 +985,7 @@ impl FactoryDaemon {
         // cas-bf20: checked before the acknowledgement filter because the
         // operator's "ok" is usually an approval, not a receipt.
         if *sender == WakeSender::Operator { return Some(SupervisorWakeClass::Operator); }
-        if crate::supervisor_message_wakes::quiet(prompt) || mcp().parse_peer_copy(prompt).is_some() { return None; }
+        if crate::supervisor_message_wakes::quiet(prompt) || cas_notices::provenance::parse_peer_copy(prompt).is_some() { return None; }
         match sender {
             // cas-f02b / cas-3dcb: a lifecycle transition, worker death, spawn
             // failure, CI red or worker-attention relay parks a lane behind
@@ -1049,13 +1048,13 @@ impl FactoryDaemon {
                 if source == SUPERVISOR_STARTUP_SOURCE {
                     return Some(SupervisorWakeClass::Startup);
                 }
-                if source.starts_with(mcp().lifecycle_source_prefix())
+                if source.starts_with(cas_notices::provenance::LIFECYCLE_SOURCE_PREFIX)
                     && let Some(event) = cas_types::parse_lifecycle_envelope(prompt)
                     && matches!(event.transition.as_deref(), Some("task_started" | "task_closed"))
                 {
                     return Some(SupervisorWakeClass::LifecycleProgress);
                 }
-                (mcp().is_lifecycle_wake_source(source)
+                (cas_notices::provenance::is_lifecycle_wake_source(source)
                     && crate::prompt_revalidation::is_supervisor_wake_envelope(prompt))
                 .then_some(SupervisorWakeClass::Lifecycle)
             }

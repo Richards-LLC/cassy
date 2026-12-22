@@ -3,11 +3,10 @@ use axum::response::IntoResponse;
 
 use crate::cli::{factory, ledger, limits};
 use crate::hub::{EndSessionReceiptOutcome, HubRuntimeHooks};
-use crate::mcp::tools::service::{agent_liveness, factory_ops};
+use crate::mcp::tools::service::agent_liveness;
 
 pub(super) fn application_hooks() -> HubRuntimeHooks {
     HubRuntimeHooks {
-        authoritative_agents: |agents| factory_ops::dedupe_authoritative_agents(agents).0,
         worker_stale_secs: agent_liveness::WORKER_STALE_SECS,
         quality_reports: ledger::quality_reports,
         end_session: |birth| {

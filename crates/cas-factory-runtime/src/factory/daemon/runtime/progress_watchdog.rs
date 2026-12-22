@@ -121,8 +121,8 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
         // Inspect only the current blocker, never historical operator waits.
         if task.status == TaskStatus::Blocked {
             if is_held(&task.notes) { return false; }
-            let reason = mcp().current_hold_reason(store.as_ref(), &task.id, &task.notes);
-            if reason.is_some_and(|reason| mcp().reason_is_operator_owned(&reason)) {
+            let reason = cas_notices::holds::current_hold_reason(store.as_ref(), &task.id, &task.notes);
+            if reason.is_some_and(|reason| cas_notices::holds::reason_is_operator_owned(&reason)) {
                 return false;
             }
         }

@@ -226,7 +226,6 @@ mod tests {
 
     fn test_hooks() -> HubRuntimeHooks {
         HubRuntimeHooks {
-            authoritative_agents: |agents| agents,
             worker_stale_secs: 30,
             quality_reports: |_, _| Ok(serde_json::Value::Null),
             end_session: |_| Ok(None),

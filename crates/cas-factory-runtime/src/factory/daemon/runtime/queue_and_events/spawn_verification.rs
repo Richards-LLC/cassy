@@ -16,7 +16,7 @@ const SPAWN_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
 /// after registration so a boot-time model rejection cannot remain a false
 /// `registered` lifecycle result.
 fn spawn_boot_verification_window() -> Duration {
-    Duration::from_secs(mcp().spawn_boot_verification_window_secs() as u64)
+    Duration::from_secs(cas_notices::timing::SPAWN_BOOT_VERIFICATION_WINDOW_SECS as u64)
 }
 
 /// Operator-facing detail for a worker that launched but never registered.
@@ -878,7 +878,7 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
     let prefix = crate::store::open_agent_store(cas_dir)
         .ok()
         .and_then(|agents| {
-            let supervisor = mcp().resolve_owning_supervisor(agents.as_ref(), Some(factory_session))?;
+            let supervisor = cas_notices::supervisors::resolve_owning_supervisor(agents.as_ref(), Some(factory_session))?;
             if supervisor_name != crate::harness_policy::SUPERVISOR_ALIAS
                 && supervisor_name != supervisor.name
             {

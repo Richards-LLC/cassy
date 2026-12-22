@@ -4861,6 +4861,7 @@ journeys:
   - crates/cas-factory-ops/src/artifacts/retention.rs
   - crates/cas-factory-ops/src/artifacts/retention/**
   - cas-cli/src/mcp/daemon_hooks.rs
+  - crates/cas-notices/src/**
   - crates/cas-observe/src/**
   - cas-cli/src/ops/delivery_provenance.rs
   - crates/cas-hooks/src/delivery_provenance.rs
@@ -5047,6 +5048,7 @@ journeys:
   - crates/cas-mcp-server/src/tools/service/coordination_external_work.rs
   - crates/cas-mcp-server/src/tools/service/factory_ops.rs
   - crates/cas-mcp-server/src/tools/service/factory_ops/**
+  - crates/cas-notices/src/**
   - crates/cas-observe/src/**
   - crates/cas-delivery/src/factory_auth_health.rs
   - crates/cas-workflow/src/finding_triage.rs
@@ -5482,6 +5484,7 @@ journeys:
   - crates/cas-workflow/src/supervisor_notices.rs
   - crates/cas-hooks/src/handlers/handlers_events/message_display.rs
   - crates/cas-mcp-server/src/tools/core/task/block_hold.rs
+  - crates/cas-notices/src/**
   - crates/cas-factory-ops/src/answered_blocker.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/supervisor_push.rs
   - crates/cas-mcp-server/src/tools/core/task/lifecycle/supervisor_push/**

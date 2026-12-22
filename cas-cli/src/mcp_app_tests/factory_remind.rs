@@ -14,7 +14,6 @@ fn validate_external_reminder(
         filter,
         cross_session,
         ttl_secs,
-        cas_mcp_server::host::host().reminder_hooks(),
     )
 }
 

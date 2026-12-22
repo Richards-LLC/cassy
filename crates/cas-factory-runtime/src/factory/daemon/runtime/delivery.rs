@@ -16,7 +16,6 @@
 //! only viable channel — was never taken. This module centralises the routing
 //! decision so it can no longer drift per call site.
 
-use crate::factory::daemon::mcp_hooks::mcp;
 use cas_mux::{InjectOutcome, SupervisorCli};
 use cas_store::{PromptQueueStore, WakeAttempt};
 use std::path::Path;
@@ -581,7 +580,7 @@ pub fn compact_routine_supervisor_body(queued: &cas_store::QueuedPrompt) -> Opti
         format!("  no action · {what}: inbox_poll notification_id={}", queued.id)
     };
     let card = match queued.origin.as_ref()? {
-        cas_store::QueueOrigin::Daemon if queued.source.starts_with(mcp().lifecycle_source_prefix()) => {
+        cas_store::QueueOrigin::Daemon if queued.source.starts_with(cas_notices::provenance::LIFECYCLE_SOURCE_PREFIX) => {
             let (task_id, verb, actor, headline) = routine_lifecycle_parts(&queued.prompt)?;
             format!(
                 "◦ {task_id} {verb} by {actor}\n  {}\n{}",
@@ -591,7 +590,7 @@ pub fn compact_routine_supervisor_body(queued: &cas_store::QueuedPrompt) -> Opti
         }
         cas_store::QueueOrigin::RegisteredAgent { .. } if peer_copy => {
             let (from, to, body) =
-                mcp().parse_peer_copy(
+                cas_notices::provenance::parse_peer_copy(
                     &queued.prompt,
                 )?;
             if from != queued.source {
@@ -697,7 +696,7 @@ pub fn pointer_wake_payload_at(
     notification_id: Option<i64>,
     observed_at: chrono::DateTime<chrono::Utc>,
 ) -> String {
-    let clock = mcp().operator_clock_at(observed_at);
+    let clock = cas_notices::provenance::operator_clock_at(observed_at);
     match notification_id {
         Some(id) => format!(
             "CAS wake: message {id} from {source}. CAS shows its body once, in an \

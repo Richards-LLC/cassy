@@ -91,7 +91,7 @@ fn post_tool_guardrail_warning_returns_after_normal_bash_side_effects() {
         hook_event_name: "PostToolUse".to_string(),
         tool_name: Some("Bash".to_string()),
         tool_input: Some(json!({ "command": "dd if=/dev/zero of=/tmp/blob" })),
-        tool_response: Some(json!({ "exitCode": 0 })),
+        tool_response: Some(json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false})),
         ..Default::default()
     };
 

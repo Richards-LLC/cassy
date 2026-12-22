@@ -166,6 +166,17 @@ def version_invocation_lines(source):
             yield source.count("\n", 0, token.start) + 1
 
 
+def test_cfg_lines(source):
+    """Lines asking cfg!(test), which is false while another crate's tests run this one."""
+    rust = tokens(source)
+    closes = pairs(rust)
+    for index, token in enumerate(rust[:-3]):
+        if token.string or token.value != "cfg" or rust[index + 1].value != "!":
+            continue
+        if any(part.value == "test" and not part.string for part in rust[index + 2:closes[index + 2]]):
+            yield source.count("\n", 0, token.start) + 1
+
+
 def source_violations(root, paths, packages, policy):
     members = {path.relative_to(root): package for path, (package, _) in packages.items()}
     for path in paths:
@@ -180,9 +191,15 @@ def source_violations(root, paths, packages, policy):
                 f"{path}: [rust-file-size] {lines} lines exceeds its {limit}-line ceiling. "
                 f"Extract at least {lines - limit} lines into smaller Rust files."
             )
+        package = next((members[parent] for parent in path.parents if parent in members), None)
+        if package not in (None, "cas") and b"cfg!" in contents:
+            for line in test_cfg_lines(contents.decode("utf-8")):
+                yield (
+                    f"{path}:{line}: [library-cfg-test] cfg!(test) is false when another crate's tests "
+                    "use this library. Ask cas_types::in_unit_test_process() instead."
+                )
         if VERSION_KEY.encode() not in contents:
             continue
-        package = next((members[parent] for parent in path.parents if parent in members), None)
         if package in policy["version-packages"]:
             continue
         approved = policy["legacy-version-sites"].get(path.as_posix(), {})

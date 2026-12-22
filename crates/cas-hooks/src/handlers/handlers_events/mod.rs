@@ -19,6 +19,7 @@ mod publication_gate;
 pub mod project_overview;
 
 pub use attribution::{capture_file_change_for_attribution, detect_and_link_git_commit};
+pub(crate) use attribution::{CommitOutcome, commit_outcome};
 #[cfg(test)]
 pub(crate) use attribution::{
     compute_content_hash, extract_commit_hash, extract_commit_message, generate_file_change_id,

@@ -157,6 +157,11 @@ pub struct HookInput {
     #[serde(default, alias = "toolUseId")]
     pub tool_use_id: Option<String>,
 
+    /// How long the tool ran (Claude PostToolUse). Dates a commit the output
+    /// does not name; absent on older Claude and on other harnesses.
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+
     /// Whether Grok Build truncated `toolInput` before dispatching the hook.
     /// Presence (including `false`) is a payload-shape marker; the value is
     /// otherwise informational for CAS today.

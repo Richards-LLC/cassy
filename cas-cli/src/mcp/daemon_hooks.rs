@@ -663,7 +663,7 @@ mod test_bindings {
     use crate::ui::factory::daemon::mcp_hooks::ContextUsage;
     use crate::ui::factory::daemon::reexec::ReexecReceipt;
     use crate::ui::factory::daemon::runtime::test_mcp_hooks::{
-        self, ClaudeCodeInput, DaemonTestMcpHooks, LifecyclePushResult, LifecycleTransition,
+        self, DaemonTestMcpHooks, LifecyclePushResult, LifecycleTransition,
         TestCore, TestService, ToolFuture,
     };
 
@@ -865,13 +865,6 @@ mod test_bindings {
 
         fn reexec(&self, session: &str, binary: &Path) -> anyhow::Result<ReexecReceipt> {
             crate::cli::factory::reexec::request(session, binary)
-        }
-
-        fn parse_claude_code_input(&self, input: &str) -> Option<ClaudeCodeInput> {
-            crate::cli::statusline::parse_claude_code_input(input).map(|info| ClaudeCodeInput {
-                session_id: info.session_id,
-                context_window_size: info.context_window_size,
-            })
         }
 
         fn idle_hub(

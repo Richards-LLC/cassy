@@ -1383,6 +1383,9 @@ impl PtyConfig {
         if claude_supports_flag("--name") {
             args.extend(["--name".into(), name.into()]);
         }
+        if claude_supports_flag("--autocompact") {
+            args.extend(["--autocompact".into(), crate::CLAUDE_AUTOCOMPACT_WINDOW.to_string()]);
+        }
         if claude_supports_chrome_flag() {
             args.push("--chrome".to_string());
         } else {

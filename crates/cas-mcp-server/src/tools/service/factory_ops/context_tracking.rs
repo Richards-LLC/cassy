@@ -260,13 +260,13 @@ pub(super) fn transcript_path_fast_in(
     if real.exists() { Some(real) } else { None }
 }
 
-/// Read the last ≤ 8 KB of a JSONL session transcript and return the total
+/// Read the bounded tail of a JSONL session transcript and return the total
 /// input-token count from the most recent assistant message that carries usage.
 ///
 /// **Why tail-only?** Session transcripts grow throughout a session and can
 /// reach tens of MB. Reading the full file on every `worker_status` poll
 /// would violate the latency AC (cas-573c). The tail approach reads a
-/// bounded slice (~8 KB, one `read(2)` after a `lseek(2)`) and scans it
+/// bounded slice (`read_transcript_tail`, 256 KB) and scans it
 /// backward for the latest assistant entry — the freshest usage snapshot.
 ///
 /// Returns `None` when the file can't be opened, the tail has no parseable
@@ -285,9 +285,7 @@ pub(crate) fn read_context_usage_from_tail_for_cli(
     path: &std::path::Path,
     cli: cas_mux::SupervisorCli,
 ) -> Option<ContextUsage> {
-    // cas-189b: the shared bounded reader drops the line the seek cut, so a
-    // split code point there cannot hide usage.
-    let (_, buf) = super::super::worker_liveness::read_jsonl_tail(path, 8192)?;
+    let buf = super::transcripts::read_transcript_tail(path)?;
 
     for line in buf.lines().rev() {
         if let Ok(value) = serde_json::from_str(line)

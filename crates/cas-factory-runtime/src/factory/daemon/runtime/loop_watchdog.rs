@@ -531,28 +531,24 @@ fn attached() -> Option<Arc<LoopProgress>> {
     ATTACHED.with(|attached| attached.borrow().clone())
 }
 
-/// A test lane in enforce mode, with this test process's enforced
-/// violations set to panic (the explicit test-harness switch, factory loop
-/// v2 C6). Tests of passes proven clean enter their lane this way; the
+/// A test lane in enforce mode, where violations panic because this is a
+/// unit-test process (factory loop v2 C6). Tests of passes proven clean enter their lane this way; the
 /// daemon itself never calls it.
 #[cfg(any(test, feature = "test-support"))]
 pub fn enforce_test_lane(
     lane: cas_store::lane_guard::Lane,
 ) -> cas_store::lane_guard::LaneGuard {
-    cas_store::lane_guard::panic_on_enforced_violations_for_tests();
     cas_store::lane_guard::enforce_lane(lane)
 }
 
 /// The daemon loop's lane as `FactoryDaemon::run` holds it: attached to
 /// `progress` in report mode, then the enforced scope `run` opens around a
-/// proven-clean step (`lane_guard::enforce_here`), with this test process's
-/// enforced violations set to panic. Hold both until the step ends.
+/// proven-clean step (`lane_guard::enforce_here`). Hold both until the step ends.
 #[cfg(any(test, feature = "test-support"))]
 pub fn enforced_daemon_step(
     progress: &Arc<LoopProgress>,
     phase: LoopPhase,
 ) -> (LaneAttachment, cas_store::lane_guard::ModeGuard) {
-    cas_store::lane_guard::panic_on_enforced_violations_for_tests();
     let attachment = progress.attach(Lane::Control);
     progress.enter(phase);
     (attachment, cas_store::lane_guard::enforce_here())

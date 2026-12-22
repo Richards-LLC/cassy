@@ -142,6 +142,7 @@ impl CasCore {
                         message_is_final: None,
                         index: None,
                         stop_hook_active: None,
+                        duration_ms: None,
                     },
                     limit,
                     &self.cas_root,

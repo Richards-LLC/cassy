@@ -149,6 +149,14 @@ const BAD: &str = env /* comment */ ! (
             "crates/cas-runtime/src/lib.rs:3: [package-version]",
         ])
 
+    def test_rejects_cfg_test_reads_in_library_crates(self):
+        self.fixture()
+        source = '// cfg!(test)\nconst ROOM: u64 = if cfg!(test) { 120 } else { 1 };\n#[cfg(test)]\nmod tests {}\n'
+        self.write("crates/cas-project/Cargo.toml", '[package]\nname = "cas-project"\n')
+        self.write("crates/cas-project/src/lib.rs", source)
+        self.write("cas-cli/src/lib.rs", source)
+        self.require_violations(["crates/cas-project/src/lib.rs:2: [library-cfg-test]"])
+
     def test_counts_the_functions_cas_cli_fills_in_and_names_the_growth(self):
         self.fixture()
         self.write("crates/cas-workflow/Cargo.toml", '[package]\nname = "cas-workflow"\n')

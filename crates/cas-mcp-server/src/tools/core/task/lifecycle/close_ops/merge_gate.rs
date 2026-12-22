@@ -1378,14 +1378,18 @@ pub(crate) fn parked_delivery_head(
     Ok(None)
 }
 
-/// `task`'s delivery tip: the live tip of its first
-/// [`task_delivery_branch_candidates`] lane that holds a delivery. A lane still
-/// at the task's start base holds none, and one only named for the assignee
-/// may be reused, so its tip must belong to this task.
+/// `task`'s delivery tip: the live tip of the branch close measures, else of
+/// the first [`task_delivery_branch_candidates`] lane, that holds its delivery.
+/// A lane still at the task's start base holds none. One only named for the
+/// assignee may be reused, so its tip must belong to this delivery cycle.
 pub fn delivery_tip(repo: &std::path::Path, task: &Task) -> Option<String> {
     let start_base = task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
-    task_delivery_branch_candidates(task).into_iter().find_map(|branch| {
-        let recorded = crate::factory_isolation::is_recorded_delivery_branch(task, &branch);
+    let mut cycle = task.clone();
+    cycle.deliverables.historical_factory_branch_anchors.clear();
+    let measured = task.assignee.as_deref()
+        .map(|assignee| close_measured_factory_branch(repo, task, assignee));
+    measured.into_iter().chain(task_delivery_branch_candidates(task)).find_map(|branch| {
+        let recorded = crate::factory_isolation::is_recorded_delivery_branch(task, remote_branch_name(&branch));
         if !recorded && ![branch.clone(), format!("origin/{branch}")].iter()
             .any(|reference| git_ref_exists(repo, reference))
         {
@@ -1393,7 +1397,7 @@ pub fn delivery_tip(repo: &std::path::Path, task: &Task) -> Option<String> {
         }
         delivery_branch_tip(repo, task, &branch).filter(|tip| {
             (recorded && start_base != Some(tip.as_str()))
-                || super::super::merge_close::delivery_tip_belongs_to_task(repo, task, &branch, tip)
+                || super::super::merge_close::delivery_tip_belongs_to_task(repo, &cycle, &branch, tip)
         })
     })
 }

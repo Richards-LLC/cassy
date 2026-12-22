@@ -442,6 +442,7 @@ pub(crate) fn retire_no_code_delivery_scope(
 pub(super) fn has_delivery_to_measure(task: &Task) -> bool {
     task.assignee.is_some()
         || task.deliverables.has_recorded_delivery()
+        || task.deliverables.parked_branch.is_some()
         || !task.deliverables.handoff_branches.is_empty()
 }
 

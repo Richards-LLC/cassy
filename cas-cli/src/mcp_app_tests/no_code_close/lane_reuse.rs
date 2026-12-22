@@ -1347,8 +1347,13 @@ fn batch_qa_reads_the_tip_close_measures_after_reassignment_cas_9b06() {
     task.deliverables.factory_branch_anchor = Some(tip.clone());
     f.put(&task);
 
-    let task = f.task(id);
-    assert_eq!(resolve_close_delivery_branch(f.dir.path(), &task, WORKER).unwrap(), lane);
+    // Whether or not the first worker's start is still recorded, QA and close agree.
+    for start in [task.deliverables.factory_branch_start.take(), None] {
+        task.deliverables.factory_branch_start = start;
+        let measured = resolve_close_delivery_branch(f.dir.path(), &task, WORKER).unwrap();
+        assert_eq!(crate::qa_batch::delivery_anchor(f.dir.path(), &task),
+            Some(git(f.dir.path(), &["rev-parse", &format!("origin/{}", measured.trim_start_matches("origin/"))])));
+    }
     assert_eq!(crate::qa_batch::delivery_anchor(f.dir.path(), &task), Some(tip));
 }
 

@@ -1543,8 +1543,9 @@ impl TaskDeliverables {
             .unwrap_or(&self.historical_factory_branch_anchors)
     }
 
-    /// Whether a delivery is recorded: code, a commit, a merge, a parked
-    /// branch or an integration batch. It survives a deleted lane.
+    /// Whether a delivery is recorded: changed files, a commit, a merge, an
+    /// anchor or an integration batch. It survives a deleted lane. A
+    /// `parked_branch` alone only names a lane; it records no delivery.
     pub fn has_recorded_delivery(&self) -> bool {
         !self.files_changed.is_empty()
             || self.commit_hash.is_some()
@@ -1552,7 +1553,6 @@ impl TaskDeliverables {
             || self.delivery_pr_merge_commit.is_some()
             || self.factory_branch_anchor.is_some()
             || !self.historical_factory_branch_anchors.is_empty()
-            || self.parked_branch.is_some()
             || self.integration_batch.is_some()
     }
 

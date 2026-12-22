@@ -1108,6 +1108,7 @@ pub(super) fn epic_has_no_task_deliveries(
         let d = &task.deliverables;
         belongs
             && (d.has_recorded_delivery()
+                || d.parked_branch.is_some()
                 || d.delivery_pr_number.is_some()
                 || !d.handoff_branches.is_empty()
                 || d.green_merge_commit.is_some())

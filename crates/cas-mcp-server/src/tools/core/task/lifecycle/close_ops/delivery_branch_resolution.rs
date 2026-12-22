@@ -757,6 +757,7 @@ pub(super) fn recorded_no_delivery_state(task: &Task, receipt: Option<&str>, pri
         || receipt.is_some()
         || !handoff_prior_holders(&task.notes).is_empty()
         || (!prior_cycle && (task.deliverables.has_recorded_delivery()
+            || delivery.parked_branch.is_some()
             || delivery.review_envelope.is_some()
             || delivery.green_merge_commit.is_some()))
         || delivery.factory_branch_anchor.is_some()

@@ -10,9 +10,7 @@ use cas_store::{
     AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
     TaskStore,
 };
-use cas_types::{
-    Agent, Task,
-};
+use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
 
 pub(super) use crate::factory::director::Liveness;

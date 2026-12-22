@@ -5,12 +5,12 @@
 use std::path::Path;
 
 use cas_landing::repair_hold::mismatch_brief;
+use cas_landing::repeat_review_refusal::repeat_review_refusal;
 use cas_store::{AgentStore, SqliteVerificationStore, VerificationStore, resolve_agent_identity};
 use cas_types::{Event, EventEntityType, EventType};
 use rmcp::ErrorData as McpError;
 use rmcp::model::ErrorCode;
 
-use super::repeat_review_refusal::repeat_review_refusal;
 
 #[cfg(test)]
 mod tests;
@@ -205,7 +205,7 @@ fn operator_keeps(root: &Path, ruling: &str, since: Option<chrono::DateTime<chro
     ruling.rsplit_once("operator #").is_some_and(|(why, id)| {
         let id = id.split(|c: char| !c.is_ascii_digit()).next().and_then(|id| id.parse().ok());
         why.chars().any(char::is_alphanumeric) && id.is_some_and(|id| matches!(
-            crate::tools::core::rules::operator_message(root, id), Ok(Some(message)) if Some(message.created_at) > since))
+            crate::operator_message::operator_message(root, id), Ok(Some(message)) if Some(message.created_at) > since))
     })
 }
 

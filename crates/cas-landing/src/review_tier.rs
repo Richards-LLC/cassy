@@ -70,6 +70,7 @@ const ENFORCEMENT_MODULES: &[&str] = &[
     "cas-cli/src/mcp/tools/core/workflow_bindings",
     "crates/cas-repo-facts/src",
     "crates/cas-landing/src",
+    "crates/cas-review-facts/src",
     "crates/cas-factory-ops/src/gates",
     "crates/cas-factory-ops/src/worktree/git/branch_ops",
     "crates/cas-factory-ops/src/worktree/git/porcelain",

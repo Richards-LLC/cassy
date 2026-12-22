@@ -7,9 +7,8 @@ use std::path::Path;
 use cas_store::TaskStore;
 use serde_json::json;
 
-mod failing_tests;
-pub use failing_tests::record_failing_tests;
-use failing_tests::state_list;
+pub use cas_review_facts::failing_tests::record_failing_tests;
+use cas_review_facts::failing_tests::state_list;
 
 use crate::factory_worker_check::{named_filter, stability::rust::filter_matches};
 

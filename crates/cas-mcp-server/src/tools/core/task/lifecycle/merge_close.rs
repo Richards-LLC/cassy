@@ -11,9 +11,7 @@ use crate::tools::core::imports::*;
 
 use super::close_ops::{ALREADY_CLOSED_PREFIX, as_cassy_merge_close};
 pub use super::close_ops::commit_identity::delivery_tip_belongs_to_task;
-
-mod pushed_delivery;
-pub use pushed_delivery::pushed_delivery_tip;
+pub use cas_review_facts::pushed_delivery::pushed_delivery_tip;
 
 /// GH #2383: task-note marker for the gate holding Cassy's no-delivery close.
 const NO_DELIVERY_CLOSE_HELD: &str = "CASSY NO-DELIVERY CLOSE HELD on dispatch";

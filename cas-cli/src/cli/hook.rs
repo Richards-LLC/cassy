@@ -20,8 +20,7 @@ use crate::cli::hook::config_gen::{
 pub(crate) mod config_gen;
 mod agy_adapter;
 mod native_pre_tool;
-mod returned_delivery;
-pub(crate) use returned_delivery::returned_delivery_tips;
+pub(crate) use cas_review_facts::returned_delivery::returned_delivery_tips;
 pub use native_pre_tool::{execute_native_pre_tool_use, is_native_codex_pre_tool};
 pub use crate::cli::hook::config_gen::{
     configure_mcp_server, global_has_cas_hooks, provision_codex_project,

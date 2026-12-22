@@ -1,5 +1,6 @@
 //! What a verifier dispatch and its recorded verdict say to the daemon.
 
+use cas_factory_ops::tool_prefix;
 use cas_types::{TaskType, Verification, VerificationDispatch, VerificationStatus, VerificationType};
 
 pub const VERIFIER_FACTORY_STORE_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
@@ -22,7 +23,7 @@ pub fn refusal_code(message: &str) -> &str {
 pub fn direct_verdict(dispatch: &VerificationDispatch) -> String {
     format!(
         "For mechanical evidence only, the registered supervisor may record it directly: {}verification action=add task_id={} dispatch_id={} status=approved|rejected summary=\"<review and verdict>\" (a rejection also needs coverage). Do not spawn a native Task/Agent verifier; it shares your MCP caller and cannot record.",
-        crate::tools::core::guidance::supervisor_prefix(),
+        tool_prefix::supervisor_prefix(),
         dispatch.task_id,
         dispatch.id,
     )

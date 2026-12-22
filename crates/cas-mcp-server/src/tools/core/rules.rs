@@ -1,6 +1,4 @@
-mod operator_message;
-pub(crate) use operator_message::operator_message;
-
+use cas_review_facts::operator_message::operator_message;
 use super::rule_drift::describe_deletions;
 use crate::config::{Config, parse_promotion_evidence};
 use crate::tools::core::imports::*;

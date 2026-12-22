@@ -13,7 +13,7 @@ use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_APPROACH_REQUIRED, VERDICT_COVERAGE_REQUIRED};
 
-use super::verdict::{ACCOUNTS_EXHAUSTED_CODE, refusal_code};
+use cas_review_facts::verdict::{ACCOUNTS_EXHAUSTED_CODE, refusal_code};
 
 mod prompt;
 mod rejection;

@@ -666,6 +666,7 @@ dependencies = [
  "cas-project",
  "cas-pty",
  "cas-recording",
+ "cas-review-facts",
  "cas-runtime",
  "cas-search",
  "cas-sessions",
@@ -1022,6 +1023,7 @@ dependencies = [
  "cas-pty",
  "cas-recording",
  "cas-repo-facts",
+ "cas-review-facts",
  "cas-runtime",
  "cas-sessions",
  "cas-store",
@@ -1222,6 +1224,7 @@ dependencies = [
  "cas-project",
  "cas-pty",
  "cas-repo-facts",
+ "cas-review-facts",
  "cas-runtime",
  "cas-search",
  "cas-sessions",
@@ -1436,6 +1439,26 @@ dependencies = [
  "dirs",
  "rusqlite",
  "tempfile",
+]
+
+[[package]]
+name = "cas-review-facts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cas-factory-ops",
+ "cas-landing",
+ "cas-project",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "chrono",
+ "pulldown-cmark",
+ "rmcp",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

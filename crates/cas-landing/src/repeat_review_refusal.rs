@@ -1,5 +1,6 @@
 //! The refusal that holds a repeatedly rejected task until the approach is ruled on.
 
+use cas_factory_ops::tool_prefix;
 use cas_store::{REPEAT_REVIEW_RULE_ID, StoreError};
 use rmcp::ErrorData as McpError;
 use rmcp::model::ErrorCode;
@@ -10,7 +11,7 @@ use rmcp::model::ErrorCode;
 pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: Option<u64>, keep: bool, solo: bool) -> McpError {
     let rejections = count.map_or_else(|| "at least 2".into(), |count| count.to_string());
     let choices = if solo {
-        let task = format!("{}task action", crate::tools::core::guidance::caller_prefix());
+        let task = format!("{}task action", tool_prefix::caller_prefix());
         let note = |ruling: &str| format!("`{task}=notes id={task_id} note_type=decision notes=\"approach: {ruling}\"`");
         let keep = if keep {
             format!("{} (build the same approach, with every finding fixed)", note("keep <why the simplest safe version is not enough>"))

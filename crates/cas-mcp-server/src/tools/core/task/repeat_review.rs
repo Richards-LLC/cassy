@@ -12,20 +12,17 @@ use rmcp::model::ErrorCode;
 use crate::error::CasError;
 use crate::store::{AgentStore, detect::open_sqlite_agent_store};
 
-mod rejections;
-mod repeat_review_refusal;
-
 pub use cas_landing::repair_hold::{is_repair_hold, mismatch_brief};
-pub use rejections::{require_review, settle, settle_repeated_rejections};
-pub(crate) use rejections::{RepairAdmission, admit_repair, approach_ruling_owed, recurring_blocking_files, supervisor_returns};
-use rejections::{
+pub use cas_review_facts::rejections::{require_review, settle, settle_repeated_rejections};
+pub(crate) use cas_review_facts::rejections::{RepairAdmission, admit_repair, approach_ruling_owed, recurring_blocking_files, supervisor_returns};
+use cas_review_facts::rejections::{
     APPROACH_ANSWERS, cites_review, latest_repeated_rejection, markdown_tables, outside_factory,
     parked_rejection, solo_session, unrecorded_rejections, verified_review_artifact,
 };
 #[cfg(any(test, feature = "test-support"))]
-use rejections::REVIEW_NOTE;
-pub use repeat_review_refusal::lease_claim_error;
-use repeat_review_refusal::repeat_review_refusal;
+use cas_review_facts::rejections::REVIEW_NOTE;
+pub use cas_landing::repeat_review_refusal::lease_claim_error;
+use cas_landing::repeat_review_refusal::repeat_review_refusal;
 
 /// Supply optional whole-flow review evidence to MCP lease previews.
 pub(crate) fn open_agent_store_with_review(

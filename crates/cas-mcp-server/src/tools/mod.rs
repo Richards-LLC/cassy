@@ -18,8 +18,7 @@ use crate::types::{
     VerificationStatus, VerificationType, WorktreeStatus,
 };
 
-mod epic_branch;
-pub use epic_branch::epic_branch_name;
+pub use cas_review_facts::epic_branch::epic_branch_name;
 
 // Include all request types
 pub mod types;

@@ -17,8 +17,8 @@
 //!   loop I/O has moved to the jobs lane (factory loop v2 C2c, cas-4491f).
 //! - **Enforce** ([`enforce_lane`], or [`enforce_here`] for a scope of the
 //!   current lane; factory loop v2 C6, cas-9db0b): the call is recorded the
-//!   same way. Under a test harness (cas-store's own `cfg(test)`, or a
-//!   process that called [`panic_on_enforced_violations_for_tests`]) it then panics,
+//!   same way. In a unit-test process
+//!   ([`cas_types::in_unit_test_process`]) it then panics,
 //!   naming the call, lane, step and site. Anywhere else, debug builds
 //!   included, it logs one error per site with the step and runs: a debug
 //!   daemon that supervisors and QA run for real must never lose its worker
@@ -139,18 +139,6 @@ static TOTAL_VIOLATIONS: AtomicU64 = AtomicU64::new(0);
 static OVERFLOWED: AtomicU64 = AtomicU64::new(0);
 static OVERFLOW_LOGGED: AtomicBool = AtomicBool::new(false);
 
-/// Whether an enforced violation panics: cas-store's own tests, or a test
-/// harness that asked for it ([`panic_on_enforced_violations_for_tests`]).
-static PANIC_ON_ENFORCED: AtomicBool = AtomicBool::new(cfg!(test));
-
-/// The explicit test-harness switch: from now on an enforced violation in
-/// this process panics instead of logging. Test code calls this (cas-cli
-/// through `loop_watchdog::enforce_test_lane`); production code never does.
-#[doc(hidden)]
-pub fn panic_on_enforced_violations_for_tests() {
-    PANIC_ON_ENFORCED.store(true, Ordering::Relaxed);
-}
-
 #[cfg(test)]
 thread_local! {
     /// This crate's tests of the non-test path: enforce without panicking.
@@ -163,7 +151,7 @@ pub fn enforced_violations_panic() -> bool {
     if TEST_LOG_ONLY.with(Cell::get) {
         return false;
     }
-    PANIC_ON_ENFORCED.load(Ordering::Relaxed)
+    cas_types::in_unit_test_process()
 }
 
 /// A site is a call site on a lane in a step: the same call from another

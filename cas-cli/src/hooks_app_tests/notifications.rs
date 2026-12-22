@@ -28,6 +28,10 @@ fn test_handle_pre_compact_inject_direction_preserved() {
     env.set("CAS_AGENT_NAME", "native-supervisor");
     env.set("CAS_AGENT_ROLE", "supervisor");
     let cas = setup_cas();
+    let mut supervisor = crate::types::Agent::new_with_role(
+        "inject-test-session".into(), "native-supervisor".into(), crate::types::AgentRole::Supervisor);
+    supervisor.factory_session = Some("native-phase".into());
+    crate::store::open_agent_store(&cas.root).unwrap().register(&supervisor).unwrap();
 
     // Minimal HookInput — no transcript, so flush short-circuits gracefully
     let input = HookInput {
@@ -51,11 +55,23 @@ fn test_handle_pre_compact_inject_direction_preserved() {
         "PreCompact must not set hookSpecificOutput (schema forbids it)"
     );
     let log = cas.root.join("logs").join(format!("factory-session-{}.log", chrono::Utc::now().date_naive()));
-    let text = std::fs::read_to_string(log).expect("native PreCompact leaves a lifecycle fact even without a transcript");
+    let text = std::fs::read_to_string(&log).expect("native PreCompact leaves a lifecycle fact even without a transcript");
     let record: serde_json::Value = text.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|row| row["event"] == "pre_compact_fired").unwrap();
     assert_eq!(record["session_id"], "inject-test-session");
     assert_eq!(record["agent"], "native-supervisor");
+    // cas-36ded6aa: the supervisor's handoff is saved before Claude compacts.
+    let entries = crate::store::open_store(&cas.root).unwrap().list().unwrap();
+    let lineage = cas_core::memory::handoff::HandoffLineage::for_agent(&supervisor);
+    let handoff = cas_core::memory::handoff::current_handoff(&entries, "supervisor", Some(&lineage)).unwrap();
+    assert!(handoff.title.as_deref().unwrap().starts_with("Supervisor handoff before compaction"), "{handoff:?}");
+
+    // A save that cannot be written is logged and never blocks compaction.
+    let handoffs = cas.root.join("supervisor-handoffs");
+    std::fs::remove_dir_all(&handoffs).unwrap();
+    std::fs::write(&handoffs, "").unwrap();
+    handle_pre_compact(&input, Some(&cas.root)).unwrap();
+    assert!(std::fs::read_to_string(&log).unwrap().contains("pre_compact_handoff_failed"));
 }
 
 #[test]

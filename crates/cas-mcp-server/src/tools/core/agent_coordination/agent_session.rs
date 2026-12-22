@@ -191,6 +191,7 @@ impl CasCore {
             message_is_final: None,
             index: None,
             stop_hook_active: None,
+            duration_ms: None,
         };
 
         // Use hook handler for session start side effects
@@ -386,6 +387,7 @@ impl CasCore {
             message_is_final: None,
             index: None,
             stop_hook_active: None,
+            duration_ms: None,
         };
 
         // Session-end hooks predate MCP dispatch and include synchronous AI

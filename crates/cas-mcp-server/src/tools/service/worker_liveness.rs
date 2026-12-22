@@ -72,7 +72,8 @@ struct TurnEvent {
 }
 
 /// Native background tools outlive their foreground turn. Only a launch
-/// result bound to this transcript's tool call owns a job; a completion for
+/// result bound to this transcript's tool call, or one naming its
+/// `backgroundTaskId`, owns a job; a completion for
 /// another job cannot clear it. The bounded tail never guesses missing launches.
 #[derive(Default)]
 struct BackgroundJobs {
@@ -107,6 +108,16 @@ impl BackgroundJobs {
                     && let Some(id) = part.get("id").and_then(Value::as_str)
                 {
                     self.tools.insert(id.into());
+                }
+                // A foreground command Claude moved to the background by itself
+                // was never asked to run there; only the structured result says so.
+                if part.get("type").and_then(Value::as_str) == Some("tool_result")
+                    && let Some(id) = value
+                        .pointer("/toolUseResult/backgroundTaskId")
+                        .and_then(Value::as_str)
+                    && let Some(at) = record_timestamp(value)
+                {
+                    self.running.insert(id.into(), at);
                 }
                 if part.get("type").and_then(Value::as_str) == Some("tool_result")
                     && part

@@ -183,61 +183,22 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
         return;
     }
 
-    // Get tool response to extract commit hash
-    let tool_response = match &input.tool_response {
-        Some(tr) => tr,
-        None => return,
-    };
-
-    // Claude reports a structured response with `exitCode` and `stdout`.
-    // Codex PostToolUse reports the real unified-exec response as a JSON
-    // string instead. The latter has no exit-code field, so commit-time
-    // validation is deferred to the active task lease below.
-    let codex_response = tool_response.is_string();
-    if !codex_response {
-        let exit_code = tool_response
-            .get("exitCode")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(1);
-        if exit_code != 0 {
-            return; // Commit failed
-        }
-    }
-
-    // Git's commit output identifies the object the invocation created even
-    // when a later command moves HEAD. Resolve that object to a full SHA.
-    // Quiet commits carry no hash, so HEAD remains the fallback proxy.
-    let stdout = tool_response
-        .get("stdout")
-        .and_then(|v| v.as_str())
-        .or_else(|| tool_response.as_str())
-        .unwrap_or("");
-    // HookInput.cwd describes where the shell tool started, not necessarily
-    // where a compound command ran Git. A hash printed by `git commit` is
-    // authoritative only when that commit object resolves in HookInput.cwd's
-    // repository. Quiet commits print no hash, so their HEAD fallback first
-    // compares the effective Git cwd with HookInput.cwd's repository.
-    let resolved_commit = match extract_commit_hash(stdout) {
-        Some(hash) => {
-            let resolved = resolve_git_revision(input, &hash);
-            if resolved.is_none() {
-                eprintln!(
-                    "cas: skipped commit anchor: output commit {hash} is not in HookInput.cwd"
-                );
+    // Codex reports no outcome, so commit-time validation is deferred to the
+    // active task lease below.
+    let outcome = commit_outcome(input);
+    let codex_response = outcome == CommitOutcome::Unreported;
+    // Claude records no task anchor, on purpose: close, spawn and transfer rules
+    // read one as a delivery and would refuse work they accept today (cas-02fd1144).
+    let records_anchor = !matches!(outcome, CommitOutcome::Created(_));
+    let commit_hash = match outcome {
+        CommitOutcome::NotCreated => return,
+        CommitOutcome::Created(sha) => sha,
+        CommitOutcome::Succeeded | CommitOutcome::Unreported => {
+            match commit_from_output(command, input) {
+                Some(sha) => sha,
+                None => return, // Couldn't find commit hash
             }
-            resolved
         }
-        None if quiet_commit_targets_input_repo(command, input) => resolve_commit_head(input),
-        None => {
-            eprintln!(
-                "cas: skipped commit anchor: quiet commit does not target HookInput.cwd repository"
-            );
-            None
-        }
-    };
-    let commit_hash = match resolved_commit {
-        Some(hash) => hash,
-        None => return, // Couldn't find commit hash
     };
 
     // cas-3d37: snapshot the active factory task's latest committed tip at
@@ -245,8 +206,8 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
     // merge-before-first-close order-independent: once that SHA is an
     // ancestor of the epic branch, the zero-commit gate can prove real work
     // existed even though the live worker branch is now 0 commits ahead.
-    let anchored =
-        persist_active_task_factory_anchor(cas_root, input, &commit_hash, codex_response);
+    let anchored = records_anchor
+        && persist_active_task_factory_anchor(cas_root, input, &commit_hash, codex_response);
     if codex_response && !anchored {
         return;
     }
@@ -303,6 +264,128 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
     // Link file changes to the commit
     let change_ids: Vec<String> = uncommitted.iter().map(|c| c.id.clone()).collect();
     let _ = file_change_store.link_to_commit(&change_ids, &commit_hash);
+}
+
+/// What a harness's PostToolUse payload says about the `git commit` it ran.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CommitOutcome {
+    /// The command failed, or no commit was made.
+    NotCreated,
+    /// Claude: this commit was created, as a full SHA.
+    Created(String),
+    /// Grok: `exitCode` 0. The commit is read from the output.
+    Succeeded,
+    /// Codex: a bare output string with no outcome.
+    Unreported,
+}
+
+/// The one reader of a commit command's outcome, told apart by payload shape.
+///
+/// Claude sends no exit code. A failing command arrives as PostToolUseFailure
+/// and never reaches here, but `git commit ... || true` and
+/// `git commit -q ...; git log` arrive as a success whether or not a commit was
+/// made. So a Claude commit counts only when the payload or Git names it.
+pub(crate) fn commit_outcome(input: &HookInput) -> CommitOutcome {
+    let Some(response) = input.tool_response.as_ref() else {
+        return CommitOutcome::NotCreated;
+    };
+    if response.is_string() {
+        return CommitOutcome::Unreported;
+    }
+    if let Some(exit_code) = response.get("exitCode").and_then(|v| v.as_i64()) {
+        return if exit_code == 0 { CommitOutcome::Succeeded } else { CommitOutcome::NotCreated };
+    }
+    // `interrupted` marks Claude's Bash response. Any other shape is unknown.
+    if response.get("interrupted").and_then(|v| v.as_bool()) != Some(false) {
+        return CommitOutcome::NotCreated;
+    }
+    // Git goes first: `gitOperation` names only the first commit of a call, so
+    // commit-then-amend would name a replaced one, and `git commit -q` gets no
+    // `gitOperation` at all. Older Claude never sends it; Git's own status line
+    // names the commit there. A bare SHA does not: `git commit -q ...;
+    // git rev-parse HEAD` prints the old HEAD when the commit failed.
+    commit_made_during_call(input)
+        .or_else(|| {
+            let sha = response
+                .pointer("/gitOperation/commit/sha")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| {
+                    let stdout = response.get("stdout")?.as_str()?;
+                    stdout.lines().rev().filter(|line| line.starts_with('[')).find_map(extract_commit_hash)
+                })?;
+            resolve_git_revision(input, &sha)
+        })
+        .map_or(CommitOutcome::NotCreated, CommitOutcome::Created)
+}
+
+/// The newest commit this call's `git commit` made, from the checkout's own
+/// reflog. Without `duration_ms` (older Claude) the call cannot be dated, so
+/// only a commit the output names is recorded.
+///
+/// Another process can commit in the same checkout, so time alone proves
+/// nothing: the commit's subject must appear in the command. `--amend` may
+/// reuse a subject the command lacks, so there an amended entry is enough. A
+/// message read from a file matches neither, and nothing is recorded.
+fn commit_made_during_call(input: &HookInput) -> Option<String> {
+    /// How long after the tool ended this hook may start on a loaded host.
+    const HOOK_START_MS: i64 = 10_000;
+    let command_line = input.tool_input.as_ref()?.get("command")?.as_str()?;
+    let ran_for = i64::try_from(input.duration_ms?).ok()?;
+    let started = (chrono::Utc::now().timestamp_millis() - ran_for - HOOK_START_MS) / 1000;
+    let mut command = crate::bounded_process::Command::new("git");
+    command.args(["log", "-g", "-20", "--date=unix", "--format=%H %gd %gs", "HEAD"]);
+    if !input.cwd.trim().is_empty() {
+        command.current_dir(&input.cwd);
+    }
+    let output = command.output().ok().filter(|output| output.status.success())?;
+    String::from_utf8_lossy(&output.stdout).lines().find_map(|entry| {
+        // `<sha> HEAD@{<unix time>} commit (amend): <subject>`
+        let mut fields = entry.splitn(3, ' ');
+        let sha = fields.next()?;
+        let at: i64 = fields.next()?.strip_prefix("HEAD@{")?.strip_suffix('}')?.parse().ok()?;
+        let (action, subject) = fields.next()?.split_once(": ")?;
+        let ours = command_line.contains(subject)
+            || (action == "commit (amend)" && command_line.contains("--amend"));
+        (at >= started && action.starts_with("commit") && ours).then(|| sha.to_string())
+    })
+}
+
+/// The commit a Grok or Codex call made, read from its output.
+///
+/// Git's commit output identifies the object the invocation created even
+/// when a later command moves HEAD. Resolve that object to a full SHA.
+/// Quiet commits carry no hash, so HEAD remains the fallback proxy.
+fn commit_from_output(command: &str, input: &HookInput) -> Option<String> {
+    let response = input.tool_response.as_ref()?;
+    let stdout = response
+        .get("stdout")
+        .and_then(|v| v.as_str())
+        .or_else(|| response.as_str())
+        .unwrap_or("");
+    // HookInput.cwd describes where the shell tool started, not necessarily
+    // where a compound command ran Git. A hash printed by `git commit` is
+    // authoritative only when that commit object resolves in HookInput.cwd's
+    // repository. Quiet commits print no hash, so their HEAD fallback first
+    // compares the effective Git cwd with HookInput.cwd's repository.
+    match extract_commit_hash(stdout) {
+        Some(hash) => {
+            let resolved = resolve_git_revision(input, &hash);
+            if resolved.is_none() {
+                eprintln!(
+                    "cas: skipped commit anchor: output commit {hash} is not in HookInput.cwd"
+                );
+            }
+            resolved
+        }
+        None if quiet_commit_targets_input_repo(command, input) => resolve_commit_head(input),
+        None => {
+            eprintln!(
+                "cas: skipped commit anchor: quiet commit does not target HookInput.cwd repository"
+            );
+            None
+        }
+    }
 }
 
 /// Resolve a revision to its full SHA in the tool invocation's working
@@ -804,6 +887,20 @@ mod commit_anchor_tests {
         String::from_utf8(output.stdout).expect("git stdout")
     }
 
+    /// A Grok terminal call that exited 0 with `stdout`.
+    fn grok_post_tool_use(session: &str, repo: &std::path::Path, command: &str, stdout: &str) -> HookInput {
+        serde_json::from_value(serde_json::json!({
+            "hookEventName": "post_tool_use",
+            "sessionId": session,
+            "cwd": repo,
+            "workspaceRoot": repo,
+            "toolName": "run_terminal_command",
+            "toolInput": {"command": command},
+            "toolResult": {"exitCode": 0, "stdout": stdout},
+        }))
+        .unwrap()
+    }
+
     fn worker_task_fixture() -> (
         TestEnvGuard,
         tempfile::TempDir,
@@ -873,21 +970,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &HookInput {
-                session_id: agent.id,
-                cwd: repo.display().to_string(),
-                hook_event_name: "PostToolUse".to_string(),
-                tool_name: Some("Bash".to_string()),
-                tool_input: Some(serde_json::json!({
-                    "command": "git commit -m 'fix: task work' && git reset --hard HEAD~1"
-                })),
-                tool_response: Some(serde_json::json!({
-                    "exitCode": 0,
-                    "stdout": stdout
-                })),
-                agent_role: Some("worker".to_string()),
-                ..Default::default()
-            },
+            &grok_post_tool_use(&agent.id, repo, "git commit -m 'fix: task work' && git reset --hard HEAD~1", &stdout),
         );
 
         let anchored = task_store.get(&task.id).expect("anchored task");
@@ -932,22 +1015,8 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &HookInput {
-                session_id: agent.id,
-                cwd: repo.display().to_string(),
-                hook_event_name: "PostToolUse".to_string(),
-                tool_name: Some("Bash".to_string()),
-                tool_input: Some(serde_json::json!({
-                    "command": "git commit -m 'work v1' && printf '\\n// amended\\n' >> work.rs \
-                                && git add work.rs && git commit --amend -m 'work v2'"
-                })),
-                tool_response: Some(serde_json::json!({
-                    "exitCode": 0,
-                    "stdout": stdout
-                })),
-                agent_role: Some("worker".to_string()),
-                ..Default::default()
-            },
+            &grok_post_tool_use(&agent.id, repo, "git commit -m 'work v1' && printf '\\n// amended\\n' >> work.rs \
+                                && git add work.rs && git commit --amend -m 'work v2'", &stdout),
         );
 
         let anchored = task_store.get(&task.id).expect("anchored task");
@@ -1048,16 +1117,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &HookInput {
-                session_id: agent.id,
-                cwd: repo.display().to_string(),
-                hook_event_name: "PostToolUse".to_string(),
-                tool_name: Some("Bash".to_string()),
-                tool_input: Some(serde_json::json!({"command": shell_command})),
-                tool_response: Some(serde_json::json!({"exitCode": 0, "stdout": ""})),
-                agent_role: Some("worker".to_string()),
-                ..Default::default()
-            },
+            &grok_post_tool_use(&agent.id, repo, &shell_command, ""),
         );
 
         let anchored = task_store.get(&task.id).expect("anchored task");
@@ -1106,21 +1166,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &HookInput {
-                session_id: agent.id,
-                cwd: hook_repo.display().to_string(),
-                hook_event_name: "PostToolUse".to_string(),
-                tool_name: Some("Bash".to_string()),
-                tool_input: Some(serde_json::json!({
-                    "command": shell_command
-                })),
-                tool_response: Some(serde_json::json!({
-                    "exitCode": 0,
-                    "stdout": ""
-                })),
-                agent_role: Some("worker".to_string()),
-                ..Default::default()
-            },
+            &grok_post_tool_use(&agent.id, hook_repo, &shell_command, ""),
         );
 
         let anchored = task_store.get(&task.id).expect("task after hook");
@@ -1166,19 +1212,7 @@ mod commit_anchor_tests {
         );
         detect_and_link_git_commit(
             &cas_root,
-            &HookInput {
-                session_id: agent.id.clone(),
-                cwd: hook_repo.display().to_string(),
-                hook_event_name: "PostToolUse".to_string(),
-                tool_name: Some("Bash".to_string()),
-                tool_input: Some(serde_json::json!({"command": env_command})),
-                tool_response: Some(serde_json::json!({
-                    "exitCode": 0,
-                    "stdout": env_stdout
-                })),
-                agent_role: Some("worker".to_string()),
-                ..Default::default()
-            },
+            &grok_post_tool_use(&agent.id, hook_repo, &env_command, &env_stdout),
         );
         assert!(
             task_store
@@ -1192,18 +1226,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &HookInput {
-                session_id: agent.id.clone(),
-                cwd: hook_repo.display().to_string(),
-                hook_event_name: "PostToolUse".to_string(),
-                tool_name: Some("Bash".to_string()),
-                tool_input: Some(serde_json::json!({
-                    "command": "cd /tmp/other && GIT commit -q -m work"
-                })),
-                tool_response: Some(serde_json::json!({"exitCode": 0, "stdout": ""})),
-                agent_role: Some("worker".to_string()),
-                ..Default::default()
-            },
+            &grok_post_tool_use(&agent.id, hook_repo, "cd /tmp/other && GIT commit -q -m work", ""),
         );
         assert!(
             task_store
@@ -1245,16 +1268,7 @@ mod commit_anchor_tests {
             .to_string();
         detect_and_link_git_commit(
             &cas_root,
-            &HookInput {
-                session_id: agent.id,
-                cwd: hook_repo.display().to_string(),
-                hook_event_name: "PostToolUse".to_string(),
-                tool_name: Some("Bash".to_string()),
-                tool_input: Some(serde_json::json!({"command": statement_command})),
-                tool_response: Some(serde_json::json!({"exitCode": 0, "stdout": ""})),
-                agent_role: Some("worker".to_string()),
-                ..Default::default()
-            },
+            &grok_post_tool_use(&agent.id, hook_repo, &statement_command, ""),
         );
         assert_eq!(
             task_store
@@ -1316,21 +1330,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &HookInput {
-                session_id: bob.id,
-                cwd: repo.display().to_string(),
-                hook_event_name: "PostToolUse".to_string(),
-                tool_name: Some("Bash".to_string()),
-                tool_input: Some(serde_json::json!({
-                    "command": "git commit -m 'fix: bob work'"
-                })),
-                tool_response: Some(serde_json::json!({
-                    "exitCode": 0,
-                    "stdout": stdout
-                })),
-                agent_role: Some("worker".to_string()),
-                ..Default::default()
-            },
+            &grok_post_tool_use(&bob.id, repo, "git commit -m 'fix: bob work'", &stdout),
         );
 
         let after = task_store.get(&task.id).expect("task after bob commit");
@@ -1387,21 +1387,7 @@ mod commit_anchor_tests {
 
         detect_and_link_git_commit(
             &cas_root,
-            &HookInput {
-                session_id: agent.id,
-                cwd: repo.display().to_string(),
-                hook_event_name: "PostToolUse".to_string(),
-                tool_name: Some("Bash".to_string()),
-                tool_input: Some(serde_json::json!({
-                    "command": "git commit -q -m 'fix: task work'"
-                })),
-                tool_response: Some(serde_json::json!({
-                    "exitCode": 0,
-                    "stdout": ""
-                })),
-                agent_role: Some("worker".to_string()),
-                ..Default::default()
-            },
+            &grok_post_tool_use(&agent.id, repo, "git commit -q -m 'fix: task work'", ""),
         );
 
         let anchored = task_store.get(&task.id).expect("anchored task");

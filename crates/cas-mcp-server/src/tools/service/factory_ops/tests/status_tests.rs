@@ -1336,7 +1336,7 @@ fn context_usage_display_reports_actual_headroom() {
     assert!(display.contains("context: ok"), "{display}");
     assert!(display.contains("~40k / 1000k tk"), "{display}");
     assert!(display.contains("~96% headroom"), "{display}");
-    assert!(display.contains("~800k tk"), "{display}");
+    assert!(display.contains("~320k tk"), "a Claude worker checkpoints before Claude compacts: {display}");
 }
 
 #[test]
@@ -1377,6 +1377,7 @@ fn context_band_follows_configured_checkpoint_and_rearm_cas_8832() {
     );
     worker.factory_session = Some("sess-k4".into());
     worker.metadata.insert("worker_task_id".into(), "cas-t1".into());
+    worker.metadata.insert("worker_cli".into(), "codex".into());
 
     for (threshold, input, expected_band, expected_limit_k) in [
         (60, 350_000, "ok", 600),
@@ -1634,6 +1635,9 @@ fn read_context_usage_from_tail_takes_last_entry() {
         r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":3000,"cache_creation_input_tokens":4000,"cache_read_input_tokens":2000,"output_tokens":20}}}}}}"#
     )
     .unwrap();
+
+    // cas-36ded6aa: one large tool result after the usage record hid it from an 8 KB read.
+    writeln!(tmp.as_file(), r#"{{"type":"user","message":{{"content":"{}"}}}}"#, "x".repeat(100_000)).unwrap();
 
     let total = read_context_usage_from_tail(path).expect("should parse usage");
     assert_eq!(total, 9_000, "last entry's total should win");

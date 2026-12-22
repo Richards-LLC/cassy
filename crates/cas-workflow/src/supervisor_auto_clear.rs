@@ -1,4 +1,6 @@
-//! Clear a supervisor at an idle boundary under live context pressure.
+//! Clear a supervisor at an idle boundary under live context pressure. Claude
+//! compacts by itself, so its supervisors clear only on a hard context-limit
+//! error; [`save_handoff_before_compaction`] saves the same handoff first.
 //! GH #1665: cumulative cached re-reads are billing, not prompt occupancy.
 //! The latest call's input is compared with `factory.supervisor_context_budget_percent`
 //! (default 80) of the model window (Codex rollouts, Grok's `signals.json`, agy's declared
@@ -357,7 +359,7 @@ fn annotate_liveness(root: &Path, agent: &Agent, snapshot: &mut cas_store::Super
 
 /// Render the lane snapshot. Open operator asks and approvals come first so a
 /// truncated injection keeps them.
-fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: &Path, stale_notices: usize) -> String {
+fn render(snapshot: &cas_store::SupervisorLaneSnapshot, at: DateTime<Utc>, pressure: &str, receipt: &Path, stale_notices: usize) -> String {
     let field = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
     let unanswered_asks: Vec<String> = snapshot
         .operator_asks
@@ -420,11 +422,9 @@ fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: 
         })
         .collect();
     let mut out = format!(
-        "Lane snapshot at {}. Last observed input: {}; budget: {}.\n\
+        "Lane snapshot at {}. {pressure}\n\
          Snapshot: {}\nHandoff receipt: {}\n",
-        cas_runtime::fs_stamp::eastern_time(state.triggered_at),
-        tokens(state.trigger_tokens),
-        tokens(state.budget),
+        cas_runtime::fs_stamp::eastern_time(at),
         snapshot.reason,
         receipt.display(),
     );
@@ -460,29 +460,44 @@ fn add_handoff(root: &Path, title: &str, content: String, agent: &Agent) -> anyh
 fn save_handoff(
     root: &Path,
     agent: &Agent,
-    state: &State,
-    now: DateTime<Utc>,
+    event: &str,
+    at: DateTime<Utc>,
+    pressure: &str,
     snapshot: Option<cas_store::SupervisorLaneSnapshot>,
 ) -> anyhow::Result<()> {
     let mut snapshot = match snapshot {
         Some(snapshot) => snapshot,
         None => cas_store::SqliteAgentStore::open(root)?
-            .supervisor_lane_snapshot(&agent.id, "automatic context clear")?
+            .supervisor_lane_snapshot(&agent.id, event)?
             .context("supervisor row missing")?,
     };
-    let stale_notices = compact_snapshot(&mut snapshot, now);
+    let stale_notices = compact_snapshot(&mut snapshot, Utc::now());
     annotate_liveness(root, agent, &mut snapshot);
     let dir = root.join("supervisor-handoffs");
     std::fs::create_dir_all(&dir)?;
-    let receipt = dir.join(format!("auto-clear-{}-{}.json", agent.name, state.triggered_at.timestamp()));
+    let receipt = dir.join(format!("auto-clear-{}-{}.json", agent.name, at.timestamp()));
     let encoded = encode_bounded_receipt(&mut snapshot)?;
     std::fs::write(&receipt, encoded)?;
     let title = format!(
-        "Supervisor handoff before automatic context clear ({}, {})",
+        "Supervisor handoff before {event} ({}, {})",
         agent.name,
-        cas_runtime::fs_stamp::eastern_time(state.triggered_at)
+        cas_runtime::fs_stamp::eastern_time(at)
     );
-    add_handoff(root, &title, render(&snapshot, state, &receipt, stale_notices), agent)
+    add_handoff(root, &title, render(&snapshot, at, pressure, &receipt, stale_notices), agent)
+}
+
+/// cas-36ded6aa: the PreCompact hook saves a supervisor's handoff before Claude
+/// replaces its context. Other roles have none.
+pub fn save_handoff_before_compaction(root: &Path, harness_session: &str) -> anyhow::Result<()> {
+    let agents = crate::store::open_agent_store(root)?;
+    let agent = match agents.get(harness_session) {
+        Ok(agent) => Some(agent),
+        Err(_) => agents.get_by_cc_session_id(harness_session)?,
+    };
+    match agent.filter(|agent| agent.role == cas_types::AgentRole::Supervisor) {
+        Some(agent) => save_handoff(root, &agent, "compaction", Utc::now(), "Claude is compacting this session.", None),
+        None => Ok(()),
+    }
 }
 
 /// Advance the state machine for one newly recorded supervisor turn.
@@ -522,7 +537,9 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
             let window = window.filter(|window| *window > 0)
                 .or_else(|| harness_window(root, turn.harness_session));
             let budget = context_budget(cap, factory.supervisor_context_budget_percent(), window);
-            if !turn.hard_limit && trigger_tokens < clear_floor(budget) {
+            if !turn.hard_limit
+                && (turn.cli == cas_mux::SupervisorCli::Claude || trigger_tokens < clear_floor(budget))
+            {
                 return Ok(false);
             }
             State {
@@ -579,7 +596,8 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
         );
     }
     if matches!(state.phase, Phase::Deferred) {
-        save_handoff(root, turn.agent, &state, now, blockers.snapshot)?;
+        let pressure = format!("Last observed input: {}; budget: {}.", tokens(state.trigger_tokens), tokens(state.budget));
+        save_handoff(root, turn.agent, "automatic context clear", state.triggered_at, &pressure, blockers.snapshot)?;
         state.phase = Phase::HandoffSaved;
         save(root, &state)?;
     }
@@ -593,7 +611,7 @@ pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>
 
 #[cfg(test)]
 mod tests {
-    use super::{Phase, State, compact_snapshot, context_budget, render};
+    use super::{compact_snapshot, context_budget, render};
     use chrono::Utc;
     use serde_json::json;
     use std::path::Path;
@@ -632,12 +650,7 @@ mod tests {
         let kept = [notes[0], notes[3], notes[4], notes[5]];
         assert_eq!(snapshot.tasks[0]["notes"].as_str(), Some(kept.join("\n").as_str()));
 
-        let state = State {
-            agent_id: "sup".into(), harness_session: "s".into(), trigger_tokens: 1, latest_call: true,
-            budget: 1, triggered_at: Utc::now(), ask_deferred_since: None, hard_limit: false,
-            blockers: Vec::new(), phase: Phase::Deferred,
-        };
-        let content = render(&snapshot, &state, Path::new("receipt.json"), 0);
+        let content = render(&snapshot, Utc::now(), "", Path::new("receipt.json"), 0);
         let listed: Vec<&str> = content.lines().filter_map(|line| line.strip_prefix("- cas-respawned: ")).collect();
         assert_eq!(listed, [notes[0], notes[5], notes[3], notes[4]], "{content}");
     }

@@ -14,7 +14,7 @@ pub(crate) struct KnowledgeCounts {
     pub pending_embedding: usize,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct KnowledgeSyncSummary {
     pub(super) pushed: usize,
     pub(super) pulled: usize,
@@ -23,6 +23,8 @@ pub(super) struct KnowledgeSyncSummary {
     pub(super) knowledge_deferred: bool,
     /// Another round held the quality lock (or the knowledge lock it rides in).
     pub(super) quality_deferred: bool,
+    /// Problems the pull had with single pages or deletions, by name.
+    pub(super) errors: Vec<String>,
 }
 
 /// Count local knowledge pages, or `None` when this project has no knowledge
@@ -249,5 +251,6 @@ pub(super) fn sync_project_knowledge_with_output(
         embedded,
         knowledge_deferred: false,
         quality_deferred,
+        errors: pulled.errors.iter().map(|(page, error)| format!("Knowledge page {page}: {error}")).collect(),
     })
 }

@@ -329,6 +329,35 @@ fn a_field_both_sides_changed_refuses_the_later_save_by_name_cas_d209() {
     assert_eq!(json!(store.get(&task.id).unwrap()), saved);
 }
 
+/// cas-0b93 with cas-d209: what a handle's step writes and the merged row are
+/// saved together, for a new row and a changed one, or neither is.
+#[test]
+fn a_commit_step_and_the_merged_row_are_saved_together_cas_d209() {
+    let (temp, store) = create_test_store();
+    let db = temp.path().join("cas.db");
+    let noted = store.with_commit_step(&db, SqliteTaskStore::synced_note_step("marked".into())).unwrap();
+    let failing = store
+        .with_commit_step(&db, Arc::new(|_, id| Err(crate::StoreError::TaskNotFound(id.into()))))
+        .unwrap();
+    let mut task = Task::new("cas-d209-step".into(), "Old title".into());
+    failing.add(&task).unwrap_err();
+    store.get(&task.id).unwrap_err();
+    noted.add(&task).unwrap();
+    assert_eq!(store.get(&task.id).unwrap().notes, "marked");
+
+    let mut edit = store.get(&task.id).unwrap();
+    edit.title = "New title".into();
+    edit.notes = String::new();
+    store.update(&edit).unwrap();
+    let before = json!(store.get(&task.id).unwrap());
+    task.priority = Priority::HIGH;
+    failing.update(&task).unwrap_err();
+    assert_eq!(json!(store.get(&task.id).unwrap()), before);
+    noted.update(&task).unwrap();
+    let stored = store.get(&task.id).unwrap();
+    assert_eq!((&*stored.title, stored.priority, &*stored.notes), ("New title", Priority::HIGH, "marked"));
+}
+
 /// cas-d209: a holder that saves the same copy again, here from its creation
 /// through close and reopen, is not in conflict with its own earlier saves,
 /// and still keeps what others wrote in between.

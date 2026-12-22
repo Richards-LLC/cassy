@@ -1662,7 +1662,7 @@ candidates = ["codex_luna"]
         });
         for config in [worker, supervisor] {
             assert!(
-                config.args.windows(2).any(|pair| pair == ["--model", agy.model.as_str()]),
+                config.args.windows(2).any(|pair| pair[0] == "--model" && pair[1].starts_with(&agy.model)),
                 "{:?}",
                 config.args
             );

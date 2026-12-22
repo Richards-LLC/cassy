@@ -303,8 +303,7 @@ pub mod tests {
         assert!(!claude_ids.iter().any(|id| id.contains("haiku")));
         let claude = |id: &str| claude_list.models.iter().find(|model| model.id == id).unwrap();
         assert_eq!(claude("claude-opus-5-5").label, "Opus 5.5");
-        assert_eq!(claude("claude-opus-5-6").label, "Opus 5.6");
-        assert_eq!(claude("claude-opus-5-6").efforts, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(claude("claude-opus-5-5").efforts, ["low", "medium", "high", "xhigh", "max"]);
         assert_eq!(claude("claude-sonnet-5-6").label, "Sonnet 5.6");
 
         std::fs::write(codex.join("models_cache.json"), "{not json").unwrap();

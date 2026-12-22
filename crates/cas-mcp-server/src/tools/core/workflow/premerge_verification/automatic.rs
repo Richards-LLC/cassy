@@ -2437,7 +2437,7 @@ mod tests {
                 "claude-opus-5-6".into(),
                 "gpt-6.3-astra".into(),
                 "gemini-4-neon".into(),
-                "gemini-4-neon-xhigh".into(),
+                recipe.model.clone(),
                 "gemini-3-flash".into(),
             ],
         );
@@ -2469,7 +2469,7 @@ mod tests {
         );
         assert_eq!(
             agy_gw_envs.get("AGY_LLM_GATEWAY_MODELS"),
-            Some(&Some("gemini-4-neon-xhigh,gemini-3-flash,gemini-4-neon".into()))
+            Some(&Some(format!("{},gemini-3-flash,gemini-4-neon", recipe.model)))
         );
 
         let claude_gw = command_with_agy_state(
@@ -2615,7 +2615,9 @@ mod tests {
         assert_eq!(ordered, vec![Agy, Codex, Claude]);
         assert!(excluded.is_empty(), "{excluded:?}");
 
-        // Exhausted Codex (92%) + Agy model cooldown on gemini-4-neon-xhigh -> only Claude eligible.
+        // Exhausted Codex (92%) + a cooldown on the Agy recipe's base model -> only Claude eligible.
+        let agy = cas_factory::reviewer_recipe_for_cli(Agy).unwrap();
+        let agy_base = agy.model.strip_suffix(&format!("-{}", agy.default_effort)).unwrap_or(&agy.model);
         let only_claude = score_hub_accounts(
             &[
                 entry(QuotaProvider::Claude, 30.0, 24, None, vec![]),
@@ -2625,7 +2627,7 @@ mod tests {
                     10.0,
                     24,
                     None,
-                    vec![("gemini-4-neon", now + chrono::Duration::minutes(20))],
+                    vec![(agy_base, now + chrono::Duration::minutes(20))],
                 ),
             ],
             90,

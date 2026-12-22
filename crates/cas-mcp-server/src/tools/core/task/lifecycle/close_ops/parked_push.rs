@@ -40,7 +40,8 @@ impl CasCore {
     /// naming the new tip; then, when a review already exists, `supervisor`
     /// puts that tip through the pre-merge pipeline (patch-id carry keeps an
     /// approval for an equivalent change). `false` when the push is not
-    /// provably this task's own continuation, or the advance did not land.
+    /// provably this task's own continuation, the supervisor owes a ruling on
+    /// its approach, or the advance did not land.
     pub(crate) fn follow_parked_push(
         &self,
         supervisor: &CasCore,
@@ -69,6 +70,14 @@ impl CasCore {
             )
         {
             return false;
+        }
+        match crate::tools::core::task::repeat_review::holds_pushed_version(&self.cas_root, task) {
+            Ok(false) => {}
+            Ok(true) => return false,
+            Err(error) => {
+                tracing::warn!(task_id = %task.id, %error, "parked push not followed: rejections unreadable");
+                return false;
+            }
         }
         if let Err(error) = self.advance_awaiting_merge_anchor(tasks, task, repo, target, Some(tip)) {
             tracing::warn!(task_id = %task.id, %error, "parked push not followed");

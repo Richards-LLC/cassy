@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub const APPROACH_REVIEW: &str = include_str!("approach_review.md");
+
 pub fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> Result<String, String> {
     compose(core, task, dispatch, false, false)
 }
@@ -162,14 +164,22 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
     // The delta task input drops notes, and a verifier trusts only authenticated
     // sources, so a supervisor's ruling on a criterion would never reach it.
     let supervisor_decisions = crate::tools::core::task::supervisor_decisions(&core.cas_root, &task.id);
-    let review = if independent { super::super::review_scope::independent(core, task)? }
+    let mut review = if independent { super::super::review_scope::independent(core, task)? }
         else { super::super::review_scope::inputs(core, task, parent.as_ref(), dispatch)? };
+    // From the second round a review also judges the approach, over every earlier rejection.
+    let rejected_before = crate::tools::core::task::repeat_review::rejected_before(&core.cas_root, &task.id, &dispatch.id)
+        .map_err(|error| error.to_string())?;
+    if independent || rejected_before {
+        if let Some(proof) = &dispatch.repository { review["repository"] = serde_json::json!(proof.repository_root); }
+        review["earlier_reviews"] = super::super::review_scope::earlier_reviews(core, task, &dispatch.id, &review)?.into();
+    }
+    let approach_review = if rejected_before { APPROACH_REVIEW } else { "" };
     let review_areas: Vec<_> = super::super::review_scope::review_areas(task).into_iter()
         .map(|(area, check)| serde_json::json!({"area":area, "check":check})).collect();
     let mut task_input = serde_json::to_value(task).map_err(|e| e.to_string())?;
     let mut parent_input = serde_json::to_value(&parent).map_err(|e| e.to_string())?;
     if review["mode"] == "delta" {
-        task_input = serde_json::json!({"id":task.id, "title":task.title, "acceptance_criteria":task.acceptance_criteria,
+        task_input = serde_json::json!({"id":task.id, "title":task.title, "description":task.description, "acceptance_criteria":task.acceptance_criteria,
             "close_reason":task.close_reason, "deliverables":task.deliverables});
         parent_input = serde_json::Value::Null;
     }
@@ -243,7 +253,7 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         evidence_dir.display(),
         input,
     );
-    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently. A decision is binding: never re-litigate it or reject for what it rules.\n{frames}{}\n", walk_review()))
+    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently. A decision is binding: never re-litigate it or reject for what it rules.\n{frames}{}\n{approach_review}", walk_review()))
 }
 
 /// The full prompt's design/UX frame review; the criteria-only prompt leaves it to the release batch.

@@ -120,11 +120,6 @@ fn idle_factory_wake_waits_for_a_free_worker_slot_cas_47d4() {
     real::idle_factory_wake_waits_for_a_free_worker_slot_cas_47d4();
 }
 
-#[tokio::test]
-async fn late_listed_merge_queue_run_still_returns_task_for_repair_cas_738f() {
-    real::late_listed_merge_queue_run_still_returns_task_for_repair_cas_738f().await;
-}
-
 #[test]
 fn lifecycle_recovery_missing_and_shutdown_recipient_route_to_operator() {
     real::lifecycle_recovery_missing_and_shutdown_recipient_route_to_operator();
@@ -138,11 +133,6 @@ fn lifecycle_recovery_stalled_close_uses_registered_recipient_harness() {
 #[test]
 fn manual_repair_old_run_is_seen_and_the_next_failure_is_cycle_one_cas_f2ea() {
     real::manual_repair_old_run_is_seen_and_the_next_failure_is_cycle_one_cas_f2ea();
-}
-
-#[test]
-fn merge_queue_ejection_after_repeat_rejection_returns_worker_cas_09b9() {
-    real::merge_queue_ejection_after_repeat_rejection_returns_worker_cas_09b9();
 }
 
 #[test]

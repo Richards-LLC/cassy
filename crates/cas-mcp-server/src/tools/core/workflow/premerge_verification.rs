@@ -2065,6 +2065,10 @@ impl CasCore {
             crate::cloud::peer_mailbox::train_parks::authorize(&self.cas_root,&current,&actor).map_err(fail)?;
         }
         crate::cloud::peer_mailbox::train_parks::require_admitted(&self.cas_root,&current).map_err(fail)?;
+        // Every pre-merge review starts here, whoever moved the delivery.
+        if let Some(owed) = crate::tools::core::task::repeat_review::approach_ruling_owed(&self.cas_root, &task.id, None).map_err(fail)? {
+            return Err(owed);
+        }
         if let Some(receipt) = &current.deliverables.premerge_repair
             && receipt.repair_cycle == current.deliverables.delivery_cycle
             && git(repo, &["rev-parse", source]).map_err(fail)? == receipt.rejected_anchor

@@ -55,6 +55,13 @@ impl ReviewPrompt {
     pub(super) fn correct(&mut self, correction: String) { self.correction = correction; }
 }
 
+/// [`ReviewPrompt::asks_coverage`] for an attempt whose launcher is gone. Only
+/// a prompt that asks for coverage names the review areas.
+#[cfg(unix)]
+pub(super) fn asked_coverage(output: &Path) -> bool {
+    std::fs::read_to_string(output.with_file_name("prompt.txt")).is_ok_and(|text| text.contains("review_areas"))
+}
+
 fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, independent: bool, codex: bool) -> Result<String, String> {
     let store = core.open_task_store().map_err(|e| e.to_string())?;
     let parent = store.get_parent_epic(&task.id).map_err(|e| e.to_string())?;

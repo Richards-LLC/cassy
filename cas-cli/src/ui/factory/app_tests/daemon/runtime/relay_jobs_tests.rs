@@ -233,3 +233,8 @@ async fn external_work_reconcile_job_runs_due_row_without_turn_or_hook() {
 async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
     real::verifier_launch_survives_its_requester_exiting_cas_5f88().await;
 }
+
+#[tokio::test]
+async fn review_outliving_its_daemon_image_is_recorded_once_cas_0e5bcabf() {
+    real::review_outliving_its_daemon_image_is_recorded_once_cas_0e5bcabf().await;
+}

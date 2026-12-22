@@ -68,8 +68,30 @@ pub fn agent_process_is_alive(agent: &Agent) -> bool {
 /// A registered verifier keeps its dispatch until it exits. Native children
 /// without a recorded PID retain status-based protection; a recorded process
 /// must still exist with its original fingerprint, independent of heartbeats.
+/// An automatic verifier whose reviewer process has ended is not running.
 pub fn verifier_is_running(agent: &Agent) -> bool {
-    agent_registration_is_live(agent)
+    agent_registration_is_live(agent) && verifier_harness(agent).is_none_or(|harness| harness.running)
+}
+
+/// The reviewer process an automatic verifier is waiting on, as
+/// `pid:starttime:output path`. The registration's own pid is the server that
+/// waits, and a server that re-executes itself keeps its pid and start time
+/// while losing the wait, so that pair cannot show the review ended.
+pub const VERIFIER_HARNESS_KEY: &str = "automatic_verifier_harness";
+
+pub struct VerifierHarness {
+    pub pid: u32,
+    pub running: bool,
+    /// Where the reviewer writes its output.
+    pub output: std::path::PathBuf,
+}
+
+pub fn verifier_harness(agent: &Agent) -> Option<VerifierHarness> {
+    let mut fields = agent.metadata.get(VERIFIER_HARNESS_KEY)?.splitn(3, ':');
+    let pid = fields.next()?.parse().ok()?;
+    let starttime = fields.next()?.parse().ok()?;
+    let output = fields.next()?.into();
+    Some(VerifierHarness { pid, running: pid_matches_fingerprint(pid, starttime), output })
 }
 
 /// A registered row proves its agent alive only while its recorded process

@@ -1,7 +1,7 @@
 //! cas-4491f (factory loop v2 C2c): the relays and the director-prompt
 //! inject read and write nothing on the loop.
 use super::test_mcp_hooks::test_hooks;
-use super::super::mcp_hooks::{DeathRelay, UsageLimitEvidence};
+use super::super::mcp_hooks::{DeathRelay, UsageLimitEvidence, mcp};
 use super::super::imports::*;
 use super::director_refresh::DirectorRefresh;
 use cas_store::{lane_guard, wait_budget};
@@ -1833,26 +1833,31 @@ pub async fn e1d3_finished_work_event_answer_without_a_client_is_dropped() {
     assert_eq!(daemon.work_events.in_flight(), 0, "no answer waits for a reconnect");
 }
 
-/// cas-5f88: kill the real launch retry owner after observing its second
-/// request. Only the daemon's scheduled pass can then start the verifier.
-// app-test #[tokio::test]
-pub async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
-    use cas_store::AgentStore;
-    use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    // Re-enter this test binary as the requester process. This is the real
-    // production retry owner, with no injected retry closure or readiness flag.
-    if let Some(root) = std::env::var_os("CAS_5F88_REQUESTER_ROOT") {
-        let root = std::path::PathBuf::from(root);
-        let core = test_hooks().core(root.clone());
-        let task = core.open_task_store().unwrap().get("cas-5f88-close").unwrap();
-        let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
-        core.launch_automatic_verifier(
-            &task, &dispatch,
-        ).unwrap().expect("factory launch retry owner").join().unwrap();
-        panic!("the requester must be killed during its retry");
+// O_RDWR lets setup open the gate before the provider arrives. Release on
+// assertion failure too, so no subprocess survives a failed test.
+struct FinishVerifier(std::fs::File);
+impl Drop for FinishVerifier {
+    fn drop(&mut self) {
+        let _ = std::io::Write::write_all(&mut self.0, b"finish\n");
     }
+}
+
+/// An unlaunched review of `task_id`, and a real Claude provider script that
+/// answers it once `finish` is written.
+struct ReviewFixture {
+    finish: FinishVerifier,
+    starts: std::path::PathBuf,
+    prompt: std::path::PathBuf,
+    dispatch: cas_types::VerificationDispatch,
+    cas_dir: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+    _socket_home: tempfile::TempDir,
+    _env: crate::test_env_guard::TestEnvGuard,
+}
+
+fn review_fixture(task_id: &str) -> ReviewFixture {
+    use cas_store::AgentStore;
+    use std::os::unix::fs::PermissionsExt;
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     // The production GUI socket lives under HOME. Keep its spelling within
@@ -1861,7 +1866,7 @@ pub async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
     let home_alias = socket_home.path().join("h");
     std::os::unix::fs::symlink(env.home(), &home_alias).unwrap();
     env.set("HOME", &home_alias);
-    let (_dir, cas_dir) = project_with_worker();
+    let (dir, cas_dir) = project_with_worker();
     env.set("CAS_ROOT", &cas_dir);
     let bin = env.home().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -1905,15 +1910,7 @@ esac
     let finish_path = std::ffi::CString::new(finish.as_os_str().as_encoded_bytes()).unwrap();
     // SAFETY: a valid, NUL-terminated path in this disposable fixture.
     assert_eq!(unsafe { libc::mkfifo(finish_path.as_ptr(), 0o600) }, 0);
-    // O_RDWR lets setup open the gate before the provider arrives. Release on
-    // assertion failure too, so no subprocess survives a failed test.
-    struct FinishVerifier(std::fs::File);
-    impl Drop for FinishVerifier {
-        fn drop(&mut self) {
-            let _ = std::io::Write::write_all(&mut self.0, b"finish\n");
-        }
-    }
-    let mut finish = FinishVerifier(std::fs::OpenOptions::new().read(true).write(true).open(finish).unwrap());
+    let finish = FinishVerifier(std::fs::OpenOptions::new().read(true).write(true).open(finish).unwrap());
 
     let mut owner = cas_types::Agent::new_with_role(
         "relay-owner".into(), "relay-supervisor".into(), cas_types::AgentRole::Supervisor,
@@ -1922,7 +1919,7 @@ esac
     owner.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
     owner.factory_session = Some("provision-test".into());
     cas_store::SqliteAgentStore::open(&cas_dir).unwrap().register(&owner).unwrap();
-    let mut task = cas_types::Task::new("cas-5f88-close".into(), "Requester exits".into());
+    let mut task = cas_types::Task::new(task_id.into(), "Requester exits".into());
     task.status = cas_types::TaskStatus::AwaitingMerge;
     task.pending_verification = true;
     crate::store::open_task_store(&cas_dir).unwrap().add(&task).unwrap();
@@ -1936,19 +1933,59 @@ esac
         "UPDATE verification_dispatches SET requested_at = ?1 WHERE id = ?2",
         rusqlite::params![(chrono::Utc::now() - chrono::Duration::minutes(2)).to_rfc3339(), dispatch.id],
     ).unwrap();
+    ReviewFixture { finish, starts, prompt, dispatch, cas_dir, _dir: dir, _socket_home: socket_home, _env: env }
+}
+
+/// One run of the daemon's minute sweep. A queue pass whose background read has
+/// not arrived returns before the sweep, so repeat it until the sweep ran.
+async fn scheduled_pass(daemon: &mut FactoryDaemon) {
+    let due = Instant::now() - Duration::from_secs(61);
+    daemon.last_prompt_poison_sweep = Some(due);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while daemon.last_prompt_poison_sweep == Some(due) {
+        assert!(Instant::now() < deadline, "the scheduled sweep never ran");
+        daemon.process_prompt_queue().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    settle_relays(daemon).await;
+}
+
+struct ChildProcess(std::process::Child);
+impl Drop for ChildProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// cas-5f88: kill the real launch retry owner after observing its second
+/// request. Only the daemon's scheduled pass can then start the verifier.
+// app-test #[tokio::test]
+pub async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
+    use std::os::unix::process::ExitStatusExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    // Re-enter this test binary as the requester process. This is the real
+    // production retry owner, with no injected retry closure or readiness flag.
+    if let Some(root) = std::env::var_os("CAS_5F88_REQUESTER_ROOT") {
+        let root = std::path::PathBuf::from(root);
+        let core = test_hooks().core(root.clone());
+        let task = core.open_task_store().unwrap().get("cas-5f88-close").unwrap();
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
+        core.launch_automatic_verifier(
+            &task, &dispatch,
+        ).unwrap().expect("factory launch retry owner").join().unwrap();
+        panic!("the requester must be killed during its retry");
+    }
+
+    let ReviewFixture { mut finish, starts, prompt, dispatch, cas_dir, _dir, _socket_home, _env } =
+        review_fixture("cas-5f88-close");
     let socket = crate::factory::gui_socket_path("provision-test");
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    struct Requester(std::process::Child);
-    impl Drop for Requester {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
     let exact = format!("ui::{}::verifier_launch_survives_its_requester_exiting_cas_5f88",
         module_path!().split_once("::").unwrap().1);
-    let mut requester = Requester(crate::bounded_process::Command::new(std::env::current_exe().unwrap())
+    let mut requester = ChildProcess(crate::bounded_process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &exact, "--nocapture", "--test-threads=1"])
         .env("CAS_5F88_REQUESTER_ROOT", &cas_dir)
         .spawn().unwrap());
@@ -2000,11 +2037,6 @@ esac
         cas_types::VerificationDispatchState::Pending);
 
     let mut daemon = daemon_on_lanes(&cas_dir);
-    async fn scheduled_pass(daemon: &mut FactoryDaemon) {
-        daemon.last_prompt_poison_sweep = Some(Instant::now() - Duration::from_secs(61));
-        daemon.process_prompt_queue().await.unwrap();
-        settle_relays(daemon).await;
-    }
     let deadline = Instant::now() + Duration::from_secs(60);
     while !starts.exists() && Instant::now() < deadline {
         scheduled_pass(&mut daemon).await;
@@ -2036,6 +2068,102 @@ esac
     assert_eq!(verdict.provenance, cas_types::VerificationProvenance::TaskVerifier);
     scheduled_pass(&mut daemon).await;
     assert_eq!(std::fs::read_to_string(starts).unwrap(), pids);
+}
+
+/// cas-0e5bcabf: at 7:24 AM on Dec 22 the daemon re-executed itself for 5.18.0
+/// while a reviewer ran. The reviewer finished two minutes later and nothing
+/// read its verdict, because the daemon's pid and start time never changed.
+/// The new image waits for a reviewer still running, until its deadline.
+// app-test #[tokio::test]
+pub async fn review_outliving_its_daemon_image_is_recorded_once_cas_0e5bcabf() {
+    use cas_runtime::agent_liveness::{VERIFIER_HARNESS_KEY, verifier_harness, verifier_is_running};
+    const SESSION: &str = "provision-test";
+
+    // Re-enter this test binary as the daemon image that launches the review
+    // and is then replaced in place, losing the thread that waits on it.
+    if let Some(root) = std::env::var_os("CAS_0E5B_DAEMON_ROOT") {
+        let root = std::path::PathBuf::from(root);
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, "cas-0e5b-restart").unwrap().unwrap();
+        mcp().launch_factory_verifier(&root, SESSION, &dispatch.id).unwrap().expect("the review starts");
+        let verifier = cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().verifier_agent_id.unwrap();
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        while !root.join("verifier-starts").exists()
+            || !agents.get(&verifier).unwrap().metadata.contains_key(VERIFIER_HARNESS_KEY)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("{}", crate::bounded_process::Command::new("sh")
+            .args(["-c", ": > \"$0\"; exec sleep 300"]).arg(root.join("restarted")).exec());
+    }
+
+    async fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    for past_deadline in [false, true] {
+        let mut review = review_fixture("cas-0e5b-restart");
+        let (cas_dir, id) = (review.cas_dir.clone(), review.dispatch.id.clone());
+        let exact = format!("ui::{}::review_outliving_its_daemon_image_is_recorded_once_cas_0e5bcabf",
+            module_path!().split_once("::").unwrap().1);
+        let _old_daemon = ChildProcess(crate::bounded_process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &exact, "--nocapture", "--test-threads=1"])
+            .env("CAS_0E5B_DAEMON_ROOT", &cas_dir)
+            .spawn().unwrap());
+        until("the daemon image is replaced mid-review", || cas_dir.join("restarted").exists()).await;
+        let held = || cas_store::get_verification_dispatch(&cas_dir, &id).unwrap();
+        let agents = crate::store::open_agent_store(&cas_dir).unwrap();
+        let verifier = || agents.get(held().verifier_agent_id.as_deref().unwrap()).unwrap();
+        let recorded = || rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap()
+            .query_row("SELECT COUNT(*) FROM verifications WHERE dispatch_id = ?1", [&id], |row| row.get::<_, i64>(0)).unwrap();
+
+        let mut daemon = daemon_on_lanes(&cas_dir);
+        scheduled_pass(&mut daemon).await;
+        assert!(verifier_is_running(&verifier()), "the reviewer still runs");
+        assert_eq!(recorded(), 0);
+
+        if past_deadline {
+            // Past the heartbeat window too, or the sweep extends the deadline.
+            let conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
+            let silent_since = (chrono::Utc::now() - chrono::Duration::minutes(4)).to_rfc3339();
+            conn.execute("UPDATE agents SET last_heartbeat = ?2 WHERE id = ?1", [&verifier().id, &silent_since]).unwrap();
+            conn.execute("UPDATE verification_dispatches SET deadline_at = ?2 WHERE id = ?1",
+                [&id, &chrono::Utc::now().to_rfc3339()]).unwrap();
+            scheduled_pass(&mut daemon).await;
+            until("the reviewer is stopped at its deadline", || !verifier_is_running(&verifier())).await;
+            assert_eq!(recorded(), 0);
+            continue;
+        }
+
+        std::io::Write::write_all(&mut review.finish.0, b"finish\n").unwrap();
+        until("a finished reviewer is not running", || !verifier_is_running(&verifier())).await;
+        let server = verifier();
+        assert!(cas_runtime::process_liveness::pid_matches_fingerprint(server.pid.unwrap(), server.pid_starttime.unwrap()),
+            "the replaced image keeps the recorded server's pid and start time");
+
+        // Half a verdict is not one: the claim stays for expiry to recover.
+        let stdout = verifier_harness(&server).unwrap().output.with_file_name("harness.stdout");
+        let verdict = std::fs::read(&stdout).unwrap();
+        std::fs::write(&stdout, &verdict[..verdict.len() / 2]).unwrap();
+        let sweep = || mcp().record_ended_reviews(&cas_dir, SESSION).unwrap();
+        let partial = sweep();
+        assert_eq!(partial.len(), 1);
+        partial.into_iter().for_each(|submission| submission.join().unwrap());
+        assert_eq!((recorded(), held().state), (0, cas_types::VerificationDispatchState::Claimed));
+
+        // The daemon's own sweep and another see the same finished review.
+        std::fs::write(&stdout, &verdict).unwrap();
+        scheduled_pass(&mut daemon).await;
+        sweep().into_iter().for_each(|submission| submission.join().unwrap());
+        until("the finished verdict is recorded", || recorded() > 0).await;
+        scheduled_pass(&mut daemon).await;
+        let verdict = cas_store::get_verification_for_dispatch(&cas_dir, &id).unwrap().unwrap();
+        assert_eq!((recorded(), verdict.status, verdict.provenance),
+            (1, cas_types::VerificationStatus::Rejected, cas_types::VerificationProvenance::TaskVerifier));
+        assert_eq!(std::fs::read_to_string(&review.starts).unwrap().lines().count(), 1, "the review ran once");
+    }
 }
 
 /// cas-1be6: every refresh tick queued a reconcile, about 48 ms warm on the

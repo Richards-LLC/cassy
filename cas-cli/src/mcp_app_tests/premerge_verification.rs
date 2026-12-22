@@ -1621,7 +1621,8 @@ fn reuse_owner_id(root: &Path, session: &str) -> cas_types::Agent {
 
 /// AC4: the owner respawns between dispatch and approval. The merge runs as
 /// the live supervisor of the factory session recorded on the dispatch, even
-/// when the owner's ID is live again in another factory session.
+/// when the owner's ID is live again in another factory session. A close that a
+/// gate holds after the landing names that gate in the one landing notice.
 #[test]
 fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
     for (unregister, reused) in [(true, false), (false, false), (true, true)] {
@@ -1633,6 +1634,12 @@ fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
                 if reused {
                     reuse_owner_id(root, "other-factory");
                 }
+                if !unregister {
+                    let tasks = crate::store::open_task_store(root).unwrap();
+                    let mut task = tasks.get("cas-f638").unwrap();
+                    task.deliverables.parked_close_reason = Some("CI passed".into());
+                    tasks.update(&task).unwrap();
+                }
                 Some(live.id)
             });
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -1641,6 +1648,11 @@ fn approved_merge_runs_as_the_respawned_supervisor_cas_89f0() {
         let payload = approval_receipt(&root, "approved", &dispatch).unwrap();
         assert_eq!((&payload["requested_by"], &payload["executed_by"]),
             (&serde_json::json!("owner"), &serde_json::json!("owner-respawned")), "{case}: {payload}");
+        let notices: Vec<String> = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
+            .into_iter().map(|row| row.prompt).filter(|prompt| prompt.contains("landed automatically")).collect();
+        assert!(matches!(&notices[..], [notice] if notice.contains("Its close is held")
+            == crate::gates::codes_in(notice).contains(&"G-31") && notice.contains("Its close is held") != unregister),
+            "{case}: {notices:?}");
     }
 }
 

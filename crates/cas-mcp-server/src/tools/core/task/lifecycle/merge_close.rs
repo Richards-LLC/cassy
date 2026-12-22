@@ -198,9 +198,15 @@ impl From<CassyMergeClose> for cas_workflow::qa_batch::integration::MemberClose 
     }
 }
 
-/// Precedes the gate's text in the receipt of a close the supervisor must
-/// resolve; the automatic CI retry reads that text back for its notice.
-pub const CLOSE_HELD: &str = "is waiting on a gate:";
+/// Precedes the gate's text in the receipt of a close the supervisor must resolve.
+const CLOSE_HELD: &str = "is waiting on a gate:";
+
+/// The gate an automatic landing reports to the supervisor, read from the
+/// close receipt. A pending fast-lane receipt retries its own close.
+pub fn held_gate(receipt: &str) -> Option<&str> {
+    receipt.split_once(CLOSE_HELD).map(|(_, gate)| gate.trim())
+        .filter(|gate| !gate.contains("FAST LANE RECEIPT PENDING"))
+}
 
 impl CassyMergeClose {
     /// One receipt line for the caller's response.

@@ -6,5 +6,6 @@
   at its final path. Work missing from the target, or lost by a merge in the
   worker's own branch, is still refused by name.
 - **A refused close after an automatic landing reaches the supervisor** — Was:
-  the CI retry landed the merge and said nothing about the refused close. Now:
-  the supervisor gets one notice with the gate's reason.
+  the CI retry, and a review approved after the landing, said nothing about the
+  refused close; a merge continued by an approved review reported only the task's
+  status. Now: in each case the supervisor gets one notice with the gate's reason.

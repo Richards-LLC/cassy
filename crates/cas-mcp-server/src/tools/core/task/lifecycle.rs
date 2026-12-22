@@ -772,11 +772,8 @@ impl CasCore {
                     let (resolved, trunk) = match base {
                         Ok(base) => base,
                         Err(error) => {
-                            serve_stderr!(
-                                "Warning: Failed to resolve a fresh epic base: {error}"
-                            );
                             return Ok(Self::success(format!(
-                                "Created task: {} - {} (P{}){}{}{}{}",
+                                "Created task: {} - {} (P{}){}{}{}{}\n\n⚠️ No epic branch was created: {error}",
                                 id,
                                 task.title,
                                 task.priority.0,
@@ -926,9 +923,8 @@ impl CasCore {
                             ))
                         }
                         Err(e) => {
-                            // Log but continue - branch creation is optional enhancement
-                            serve_stderr!("Warning: Failed to create epic branch: {e}");
-                            None
+                            // The epic stands without a branch; say so.
+                            Some(format!("\n\n⚠️ No epic branch was created: {e}"))
                         }
                     }
                 } else {

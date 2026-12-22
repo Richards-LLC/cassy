@@ -227,7 +227,7 @@ esac
         self.assertIn("test-env", (row_dir / "plan.txt").read_text().splitlines())
         self.assertNotIn("test-shape", (row_dir / "plan.txt").read_text().splitlines())
 
-    def test_gate_audit_reports_checker_skew_only_on_failure(self):
+    def test_gate_audit_refuses_gaps_unless_ci_audits_a_skewed_checker_cas_47b6(self):
         engine = "cas-cli/gate_audit_refusals.rs"
         self.write(engine, "// normalize relocated sites\n")
         self.commit()
@@ -240,15 +240,40 @@ esac
                          "gates audit --root . --base " + self.base)
         site = "crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs:902"
         flag = "CAS_SKIP_FACTORY_TOOLING"
-        self.write(".git/gap", f"{site} cas_verification_add: uncoded authority refusal\n"
-                   f"scripts/example.sh:1 unclassified {flag}\n")
-        refused = self.fast_from(self.base, **env)
+        gaps = (f"[ERROR] mechanical gate audit gaps:\n{site} cas_verification_add: uncoded authority refusal\n"
+                f"scripts/example.sh:1 unclassified {flag}\n")
+        self.write(".git/gap", gaps)
+        head = command(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        for ref in ("factory/lane", "epic/lane"):
+            with self.subTest(ref=ref):
+                # The clean run above left a reusable same-tip receipt.
+                self.receipt()[1].unlink()
+                pushed = command(self.repo, "bash", "scripts/fast-rows-pre-push.sh", "origin", "unused",
+                                 input=f"refs/heads/target {head} refs/heads/{ref} {self.base}\n",
+                                 env=dict(os.environ, CARGO=str(self.repo / "cargo-tripwire"), **env))
+                self.assertEqual(pushed.returncode, 0, pushed.stderr)
+                for shown in ("NOTICE", site, engine, "scripts/example.sh:1"):
+                    self.assertIn(shown, pushed.stderr)
+        checker = self.repo / ".git/audit-bin/cas"
+        skewed = checker.read_text()
+        for reason, build, output in (("same sources", head[:9], gaps), ("unverifiable build", "unknown", gaps),
+                                      ("no gap report", self.base[:9], "[ERROR] scan crashed\n")):
+            with self.subTest(reason=reason):
+                checker.write_text(skewed.replace(self.base[:9], build))
+                self.write(".git/gap", output)
+                self.assertIn("FAIL gate-audit", self.fast_from(self.base, **env).stdout)
+        checker.write_text(skewed)
+        self.write(".git/gap", gaps)
+        # Lane CI does not audit a change without Rust outside tests/.
+        self.write("scripts/example.sh", "true\n")
+        self.write("cas-cli/src/cli/tests/example.rs", "// test only\n")
+        self.commit()
+        refused = self.fast_from(head, **env)
         self.assertNotEqual(refused.returncode, 0, refused.stdout)
         receipt = self.receipt()[1].read_text()
         for detail in (site, engine, "CAS_BIN", "scripts/example.sh:1",
                        "gates record-override", f"gate-audit[{flag}]:"):
             self.assertIn(detail, receipt)
-        checker = self.repo / ".git/audit-bin/cas"
         unchanged = "echo gate audit: nothing the scan audits changed since"
         checker.write_text(f"#!/bin/sh\n{unchanged} {self.base}\n")
         unaffected = self.fast_from(self.base, **env)

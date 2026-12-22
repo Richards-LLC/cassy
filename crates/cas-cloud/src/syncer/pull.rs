@@ -176,11 +176,12 @@ impl<S: ?Sized> Saving<'_, S> {
 /// at [`stop_if_busy`]. No step in between has to recognize or pass on the
 /// busy error (cas-0b93).
 ///
-/// A repeat asks for what the first pass asked for. The first pass decides
-/// whether to ask for everything, and then clears the saved position, so the
-/// next pull still asks for it if every repeat fails. A pull that starts
-/// incremental stays so: a team pull that asks for everything can put an old
-/// Cloud row over a newer local one.
+/// A repeat asks for what the first pass asked for. Only the first pass decides
+/// whether to ask for everything. The saved position is cleared just before the
+/// first task is applied: that can settle the reason, and the next pull must
+/// still ask for everything if every repeat fails. A pull that ends earlier
+/// keeps its position. A pull that starts incremental stays so: a team pull
+/// that asks for everything can put an old Cloud row over a newer local one.
 fn retry_busy(
     mut pull: impl FnMut() -> Result<SyncResult, CasError>,
 ) -> Result<SyncResult, CasError> {
@@ -717,7 +718,7 @@ impl CloudSyncer {
                 skill_store,
             );
         }
-        let mut decided = false;
+        let mut decided = None;
         retry_busy(|| {
             self.pull_once(
                 store, task_store, rule_store, skill_store, spec_store, event_store,
@@ -738,7 +739,7 @@ impl CloudSyncer {
         prompt_store: &dyn PromptStore,
         file_change_store: &dyn FileChangeStore,
         commit_link_store: &dyn CommitLinkStore,
-        decided: &mut bool,
+        decided: &mut Option<(bool, bool)>,
     ) -> Result<SyncResult, CasError> {
         self.clear_conflict_log();
         self.clear_incoming_revisions();
@@ -756,17 +757,16 @@ impl CloudSyncer {
         // identity endpoint must not fail a pull.
         self.refresh_project_alias_record();
 
-        if !*decided {
+        if decided.is_none() {
             let replays = self.queue.revision_conflicts(
                 EntityType::Task, None, &self.personal_push_project_id()?, self.config.max_retries,
             )?;
-            if replays.iter().any(|(_, replay)| *replay) {
-                self.queue.delete_metadata("last_pull_at")?;
-            }
-            *decided = true;
+            let had_position = self.queue.get_metadata("last_pull_at")?.is_some();
+            *decided = Some((replays.iter().any(|(_, replay)| *replay), had_position));
         }
+        let (everything, had_position) = decided.unwrap_or_default();
         // Get last pull timestamp
-        let since = self.queue.get_metadata("last_pull_at")?;
+        let since = if everything { None } else { self.queue.get_metadata("last_pull_at")? };
 
         let mut params = Vec::new();
         if let Some(since) = &since {
@@ -807,6 +807,9 @@ impl CloudSyncer {
             sync_id: &task_sync_id,
             source: "personal_pull",
         };
+        if everything && body.pulled_at.is_some() {
+            self.queue.delete_metadata("last_pull_at")?;
+        }
         for raw_task in body.tasks.unwrap_or_default() {
             if !quarantined_task_ids.contains(&*pull_wire_id(&raw_task)) {
                 self.apply_pulled_task(raw_task, task_store, &task_pull, &mut result);
@@ -995,7 +998,7 @@ impl CloudSyncer {
         // fetched and rejected forever. Foreign/malformed rows never reach
         // `conflicts_resolved`, so the GH #192 empty/wrong-bucket safeguard
         // remains intact.
-        if (since.is_some()
+        if (had_position
             || result.total_pulled() > 0
             || result.conflicts_resolved > 0
             || result.healed_task_dependencies_to_cloud > 0)
@@ -1651,15 +1654,16 @@ impl CloudSyncer {
         rule_store: &dyn RuleStore,
         skill_store: &dyn SkillStore,
     ) -> Result<SyncResult, CasError> {
-        let mut reconsider = None;
+        let mut decided = None;
         retry_busy(|| {
             self.pull_team_once(
-                team_id, project_id, store, task_store, rule_store, skill_store, &mut reconsider,
+                team_id, project_id, store, task_store, rule_store, skill_store, &mut decided,
             )
         })
     }
 
-    /// `reconsider` is `None` until the first pass has decided what to ask for.
+    /// `decided` is `None` until the first pass has decided whether to ask for
+    /// everything, and whether that is the one-time quarantine recheck.
     #[allow(clippy::too_many_arguments)]
     fn pull_team_once(
         &self,
@@ -1669,7 +1673,7 @@ impl CloudSyncer {
         task_store: &dyn TaskStore,
         rule_store: &dyn RuleStore,
         skill_store: &dyn SkillStore,
-        reconsider: &mut Option<bool>,
+        decided: &mut Option<(bool, bool)>,
     ) -> Result<SyncResult, CasError> {
         crate::store::detect::guard_implicit_worktree_write(
             self.queue.cas_dir(),
@@ -1720,18 +1724,16 @@ impl CloudSyncer {
         // with task quarantine entries pay for it.
         let reconsidered_key =
             format!("team_pull_quarantine_reconsidered_v1_{team_id}_{project_id}");
-        if reconsider.is_none() {
+        if decided.is_none() {
             let hidden = self.queue.get_metadata(&reconsidered_key)?.is_none()
                 && self.queue.quarantined_count(EntityType::Task.as_str())? > 0;
             let replays = self.queue.revision_conflicts(
                 EntityType::Task, Some(team_id), project_id, self.config.max_retries,
             )?;
-            if hidden || replays.iter().any(|(_, replay)| *replay) {
-                self.queue.delete_metadata(&since_key)?;
-            }
-            *reconsider = Some(hidden);
+            *decided = Some((hidden || replays.iter().any(|(_, replay)| *replay), hidden));
         }
-        let since = self.queue.get_metadata(&since_key)?;
+        let (everything, reconsider) = decided.unwrap_or_default();
+        let since = if everything { None } else { self.queue.get_metadata(&since_key)? };
 
         let mut pull_url = format!(
             "{}/api/teams/{}/sync/pull",
@@ -1815,6 +1817,9 @@ impl CloudSyncer {
             sync_id: &task_sync_id,
             source: "team_pull",
         };
+        if everything && body.pulled_at.is_some() {
+            self.queue.delete_metadata(&since_key)?;
+        }
         for raw_task in raw_tasks {
             self.apply_pulled_task(raw_task, task_store, &task_pull, &mut result);
         }
@@ -1863,7 +1868,7 @@ impl CloudSyncer {
         if let Some(pulled_at) = body.pulled_at {
             match self.queue.save_pull_position(&since_key, since.as_deref(), &pulled_at) {
                 Ok(()) => {
-                    if *reconsider == Some(true) {
+                    if reconsider {
                         let _ = self.queue.set_metadata(&reconsidered_key, "1");
                     }
                     let legacy_key = format!("last_team_pull_at_{team_id}");

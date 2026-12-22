@@ -1297,7 +1297,7 @@ fn run_with_failover(
             gateway.as_ref(),
         )?;
         // Codex streams its transcript to stderr; Claude prints nothing until
-        // it exits, so its session transcript is the progress signal.
+        // a turn ends, so its session transcript is the progress signal.
         let claude_dir = match (&cli, &target) {
             (cas_mux::SupervisorCli::Claude, LaunchTarget::Account(account)) => Some(account.folder.clone()),
             (cas_mux::SupervisorCli::Claude, LaunchTarget::Gateway(_)) => Some(output.with_file_name("claude-home")),
@@ -1509,6 +1509,41 @@ pub struct DispatchTiming {
     pub ceiling: chrono::Duration,
     pub extension: chrono::Duration,
     pub extension_lead: chrono::Duration,
+    pub answer_quiet: chrono::Duration,
+}
+
+/// How long a reviewer that has printed its verdict must write nothing before
+/// it counts as finished.
+pub const ANSWER_QUIET: chrono::Duration = chrono::Duration::seconds(30);
+/// This close to the deadline a printed verdict is taken without the quiet: a
+/// close review's verdict is refused once the deadline passes.
+const ANSWER_LEAD: chrono::Duration = chrono::Duration::seconds(5);
+
+/// What a reviewer nobody saw exit has printed so far. Its exit code is
+/// unknown; a complete verdict stands for it.
+fn left_output(output: &Path) -> Result<std::process::Output, String> {
+    let read = |name: &str| std::fs::read(output.with_file_name(name)).map_err(|e| e.to_string());
+    Ok(std::process::Output {
+        status: std::process::ExitStatus::default(),
+        stdout: read("harness.stdout")?,
+        stderr: read("harness.log")?,
+    })
+}
+
+/// Whether the last thing printed is one whole verdict, bare or in a code
+/// fence. A cut-off verdict yields only an inner object, without a status.
+fn ends_in_verdict(stdout: &[u8]) -> bool {
+    stdout.iter().rfind(|byte| !byte.is_ascii_whitespace() && **byte != b'`') == Some(&b'}')
+        && final_json_object(stdout).is_some_and(|verdict| verdict.contains_key("status"))
+}
+
+/// Stop a reviewer and every command it started. Claude gives each background
+/// command its own session, which stopping the reviewer's group would miss.
+fn stop_tree(pid: u32) {
+    let starttime = crate::daemon::read_pid_starttime(pid);
+    if let Err(error) = crate::tools::service::factory_ops::ui_hooks::Application::kill_process_tree_fingerprinted(pid, starttime) {
+        tracing::warn!(pid, %error, "A reviewer's leftover commands may still run");
+    }
 }
 
 /// cas-aeda (cas-bf95, Dec 4 3:48 PM ET): the review was killed at the deadline
@@ -1517,6 +1552,8 @@ pub struct DispatchTiming {
 /// that deadline like the daemon sweep does, never past the one ceiling; a
 /// silent harness is still stopped at the deadline, and the sweep's one
 /// expiry relay names why.
+/// cas-0b5b298b: a harness that printed its verdict and went quiet, or that has
+/// one at the deadline, is finished even if a command it started keeps it alive.
 pub fn run_harness_with_timing(
     root: &Path,
     dispatch: &VerificationDispatch,
@@ -1550,12 +1587,16 @@ pub fn run_harness_with_timing(
         .filter_map(|path| std::fs::metadata(path).ok()).map(|metadata| metadata.len()).sum::<u64>();
     let (mut seen, mut progressed) = (0, None);
     let mut deadline = dispatch.deadline_at;
+    let stop = |child: &mut std::process::Child| {
+        stop_tree(child.id());
+        crate::bounded_process::terminate_process_group(child);
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                crate::bounded_process::terminate_process_group(&mut child);
+                stop(&mut child);
                 return Err(format!("harness wait failed: {error}"));
             }
         }
@@ -1566,7 +1607,7 @@ pub fn run_harness_with_timing(
         }
         if let Ok(live) = cas_store::get_verification_dispatch(root, &dispatch.id) {
             if let Some(error) = revoked(&live) {
-                crate::bounded_process::terminate_process_group(&mut child);
+                stop(&mut child);
                 return Err(error);
             }
             deadline = live.deadline_at;
@@ -1578,13 +1619,21 @@ pub fn run_harness_with_timing(
             )
         {
             if let Some(error) = revoked(&extended) {
-                crate::bounded_process::terminate_process_group(&mut child);
+                stop(&mut child);
                 return Err(error);
             }
             deadline = extended.deadline_at;
         }
+        if (progressed.is_some_and(|at| now - at >= timing.answer_quiet) || deadline - now <= ANSWER_LEAD)
+            && let Ok(answer) = left_output(output)
+            && ends_in_verdict(&answer.stdout)
+        {
+            stop(&mut child);
+            record_harness(root, dispatch, None);
+            return Ok(answer);
+        }
         if now >= deadline {
-            crate::bounded_process::terminate_process_group(&mut child);
+            stop(&mut child);
             return Err(format!("harness stopped at its deadline {}", deadline.to_rfc3339()));
         }
         std::thread::sleep(HARNESS_POLL);
@@ -1640,6 +1689,7 @@ pub fn record_ended_reviews(root: &Path, session: &str) -> Result<Vec<std::threa
         if harness.running {
             if dispatch.deadline_at <= now {
                 // The reviewer leads its own process group; its wait would have stopped it here.
+                stop_tree(harness.pid);
                 unsafe { libc::kill(-(harness.pid as i32), libc::SIGKILL); }
             }
             continue;
@@ -1656,13 +1706,7 @@ pub fn record_ended_reviews(root: &Path, session: &str) -> Result<Vec<std::threa
                 if !child.is_alive() { agents.revive(&child.id).map_err(|e| store_refusal(&e))?; }
                 let task = core.open_task_store().map_err(|e| e.to_string())?
                     .get(&dispatch.task_id).map_err(|e| store_refusal(&e))?;
-                let read = |name: &str| std::fs::read(output.with_file_name(name)).map_err(|e| e.to_string());
-                let result = std::process::Output {
-                    // Only the lost wait knew the exit code; a complete verdict stands for it.
-                    status: std::process::ExitStatus::default(),
-                    stdout: read("harness.stdout")?, stderr: read("harness.log")?,
-                };
-                review(&core, &task, &dispatch, &child.id, HarnessRun::Exited(result), &output,
+                review(&core, &task, &dispatch, &child.id, HarnessRun::Exited(left_output(&output)?), &output,
                     prompt::asked_coverage(&output))
             })();
             notify_retired(&core, &dispatch);

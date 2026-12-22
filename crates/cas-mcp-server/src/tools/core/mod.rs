@@ -13,6 +13,7 @@ mod search;
 mod skills;
 mod system;
 pub mod task;
+mod tool_prefix;
 mod task_extensions;
 pub mod workflow;
 pub mod workflow_bindings;

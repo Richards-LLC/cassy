@@ -90,6 +90,7 @@ pub(crate) mod project_files;
 pub mod integrate;
 pub mod interactive;
 pub(crate) mod limits;
+pub(crate) mod login_prompt;
 pub(crate) mod accounts;
 mod list;
 pub(crate) mod mcp_cmd;

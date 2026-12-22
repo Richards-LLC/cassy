@@ -29,6 +29,7 @@ use crate::account_registry::usage::{
 };
 use crate::cli::Cli;
 
+mod agy_cli;
 mod antigravity;
 mod grok;
 pub(crate) use antigravity::{models_text as agy_models_text, state as antigravity_state, usage as antigravity_usage};

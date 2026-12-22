@@ -538,12 +538,9 @@ pub fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bo
 }
 
 /// The landing queue retires a spent proof under its lock. Only the caller
-/// that deleted the pinned ref can cancel its run, outside the queue lock.
-pub fn retire_candidate_ci(repo: &Path, reference: &str, sha: &str) {
-    drop(retire_candidate(repo, reference, sha));
-}
-
-fn retire_candidate(repo: &Path, reference: &str, sha: &str) -> Option<std::thread::JoinHandle<()>> {
+/// that deleted the pinned ref can cancel its run, on the returned thread and
+/// outside the queue lock.
+pub fn retire_candidate_ci(repo: &Path, reference: &str, sha: &str) -> Option<std::thread::JoinHandle<()>> {
     let (prefix, suffix) = reference.rsplit_once('/')?;
     let worker = prefix.strip_prefix("factory/candidate/")?;
     if suffix != sha || !crate::factory_delivery_wake::full_sha(sha)
@@ -2137,17 +2134,17 @@ esac
     let respond = |rows: &[serde_json::Value]| fs::write(repo.join("runs.json"),
         json!({"total_count": rows.len(), "workflow_runs": rows}).to_string()).unwrap();
     respond(&runs);
-    let retire = || retire_candidate(repo, &reference, &sha).unwrap().join().unwrap();
+    let retire = || retire_candidate_ci(repo, &reference, &sha).unwrap().join().unwrap();
     let calls = || fs::read_to_string(repo.join("requests")).unwrap();
     publish(&sha);
     // The lookup cannot complete until retirement gives the queue control back.
     assert!(Command::new("mkfifo").current_dir(repo).arg("release").status().unwrap().success());
     let mut release = fs::OpenOptions::new().read(true).write(true).open(repo.join("release")).unwrap();
-    let lookup = retire_candidate(repo, &reference, &sha).unwrap();
+    let lookup = retire_candidate_ci(repo, &reference, &sha).unwrap();
     writeln!(release, "continue").unwrap();
     lookup.join().unwrap();
     fs::remove_file(repo.join("release")).unwrap();
-    assert!(retire_candidate(repo, &reference, &sha).is_none(), "lease already spent");
+    assert!(retire_candidate_ci(repo, &reference, &sha).is_none(), "lease already spent");
     assert!(git_origin_lacks_branch(repo, &reference));
     let first = calls();
     let requests: Vec<_> = first.lines().map(|line| line.split_once(' ').unwrap()).collect();
@@ -2188,7 +2185,7 @@ esac
     runs.pop();
     respond(&runs);
     publish(&next);
-    assert!(retire_candidate(repo, &reference, &sha).is_none(), "changed lease");
+    assert!(retire_candidate_ci(repo, &reference, &sha).is_none(), "changed lease");
     assert!(run(&["ls-remote", "origin", &reference]).starts_with(&next));
     run(&["push", "origin", &format!("+{sha}:refs/heads/{reference}")]);
     run(&["update-ref", "refs/heads/main", &sha]);

@@ -385,6 +385,7 @@ impl FactoryDaemon {
             >,
         > = None;
         let mut ci_watch_unavailable_reported = false;
+        let mut merge_line = runtime::merge_line::MergeLine::default();
         // cas-0f05: poll faster while a `ci_completed` reminder is pending.
         let mut ci_wake_pending = false;
         // Queue membership is intentionally process-local: the durable relay
@@ -649,14 +650,16 @@ impl FactoryDaemon {
                 || std::mem::take(&mut self.operator_refresh_requested);
             if refresh_due || director_refresh.has_finished(&mut self.queue_jobs) {
                 // Collect a completed GitHub Actions snapshot in the background.
+                let ci_interval = runtime::ci_watch::ci_watch_interval(
+                    ci_wake_pending,
+                    !last_merge_queue_membership.is_empty(),
+                );
+                merge_line.tick(self.app.cas_dir(), &self.session_name, ci_interval).await;
+
                 // No supervisor action is required to notice a red run: the
                 // completed result below becomes a lifecycle-wake relay.
                 if ci_watch_task.is_none()
-                    && last_ci_watch.elapsed()
-                        >= runtime::ci_watch::ci_watch_interval(
-                            ci_wake_pending,
-                            !last_merge_queue_membership.is_empty(),
-                        )
+                    && last_ci_watch.elapsed() >= ci_interval
                 {
                     let session_name = self.session_name.clone();
                     let project = self.app.project_path().to_path_buf();
@@ -681,22 +684,7 @@ impl FactoryDaemon {
                     {
                         watched_branches.insert(branch);
                     }
-                    let retry_runtime = tokio::runtime::Handle::current();
                     ci_watch_task = Some(tokio::task::spawn_blocking(move || {
-                        // GH #2282: parked deliveries already on their target close here.
-                        if let Err(error) = retry_runtime.block_on(
-                            crate::factory_delivery_wake::reconcile_contained(&watch_cas_dir, &session_name)
-                        ) {
-                            tracing::warn!(%error, "contained delivery reconcile deferred");
-                        }
-                        // cas-30c2: a worker's push to a parked delivery's branch.
-                        if let Err(error) = crate::factory_delivery_wake::follow_parked_pushes(&watch_cas_dir, &session_name) {
-                            tracing::warn!(%error, "parked push follow deferred");
-                        }
-                        // cas-8ac3: parked deliveries join their target's landing candidate.
-                        if let Err(error) = crate::factory_delivery_wake::stage_landing_candidates(&watch_cas_dir, &session_name) {
-                            tracing::warn!(%error, "landing candidate pass deferred");
-                        }
                         // cas-c24e: the poll's GitHub reads, shared with
                         // `cas factory ci-watch-dry-run` so their cost is measurable.
                         let runtime::ci_watch::GithubPoll {
@@ -708,18 +696,16 @@ impl FactoryDaemon {
                             ci_rearms,
                             retry_flakes,
                             completed_runs,
-                        } = retry_runtime.block_on(runtime::ci_watch::poll_and_retry(
-                            &watch_cas_dir, &session_name, || runtime::ci_watch::read_github(
-                                &watch_cas_dir,
-                                &project,
-                                &session_name,
-                                &watched_branches,
-                                &previously_queued,
-                                &previously_armed,
-                                &previously_held,
-                                &failed_run_lookups,
-                            ),
-                        ))?;
+                        } = runtime::ci_watch::read_github(
+                            &watch_cas_dir,
+                            &project,
+                            &session_name,
+                            &watched_branches,
+                            &previously_queued,
+                            &previously_armed,
+                            &previously_held,
+                            &failed_run_lookups,
+                        )?;
                         // cas-dab7: runner-caused queue exits go back in the queue.
                         let mut requeue_transport = None;
                         let ejections = runtime::merge_queue_ejection::requeue_infra_exits(&watch_cas_dir, ejections, |pr, head| {

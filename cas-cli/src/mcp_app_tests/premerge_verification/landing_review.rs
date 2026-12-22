@@ -41,18 +41,28 @@ esac
 case "$4" in
   */commits/*/check-runs)
     head=${4%/check-runs}
-    if test -f "$CAS_ROOT/${head##*/}.green"; then
+    if test -f "$CAS_ROOT/${head##*/}.red"; then
+      echo '{"check_runs":[{"name":"Archive","status":"completed","conclusion":"success"},{"name":"Validation","status":"completed","conclusion":"failure"}]}'
+    elif test -f "$CAS_ROOT/${head##*/}.green"; then
       echo '{"check_runs":[{"name":"Archive","status":"completed","conclusion":"success"},{"name":"Validation","status":"completed","conclusion":"success"}]}'
     else
       echo '{"check_runs":[{"name":"Archive","status":"completed","conclusion":"success"},{"name":"Validation","status":"in_progress"}]}'
     fi ;;
+  */candidate.yml/runs*)
+    head=${4#*head_sha=}; head=${head%%&*}
+    repo='{"full_name":"org/landing"}'
+    echo '{"total_count":1,"workflow_runs":[{"id":7,"path":".github/workflows/candidate.yml","event":"push","status":"in_progress","conclusion":null,"head_sha":"'$head'","head_branch":"'${4#*branch=}'","repository":'$repo',"head_repository":'$repo'}]}' ;;
+  */runs/7/cancel) echo cancelled >> "$CAS_ROOT/cancelled" ;;
   *) exit 1 ;;
 esac
 "#);
     env.set(crate::github_issue_attach::GH_BIN_ENV, gh);
     crate::test_paths::warm_stub(&f._origin.path().join("hooks/post-receive"), r#"#!/bin/sh
 while read old new ref; do
-  case "$ref" in refs/heads/factory/candidate/*) test "$new" != 0000000000000000000000000000000000000000 && echo "$new" >> publications ;; esac
+  case "$ref" in
+    refs/heads/factory/candidate/*) test "$new" != 0000000000000000000000000000000000000000 && echo "$new" >> publications ;;
+    refs/heads/main) while test -f hold-closeout; do sleep 0.1; done ;;
+  esac
 done
 "#);
     core.open_worktree_store().unwrap().add(&Worktree::new(
@@ -268,4 +278,101 @@ async fn resumed_code_cannot_inherit_docs_review_cas_1cd6() {
     let dispatch = cas_store::get_latest_verification_dispatch(&root, ID).unwrap().unwrap();
     assert_eq!(held.data.as_ref().unwrap()["dispatch_id"], dispatch.id, "{held}");
     assert!(!pushes.exists(), "{held}");
+}
+
+/// Replays the gaps of Dec 21, 2026 with the daemon's own merge line: another
+/// approved delivery waits while a run ends returned, red and green.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_next_candidate_follows_a_finished_run_within_a_minute_cas_01b4() {
+    use cas_factory_runtime::factory::daemon::runtime::merge_line::MergeLine;
+    use std::time::{Duration, Instant};
+
+    let mut env = TestEnvGuard::temp_home();
+    let (f, core) = landing_fixture(&mut env);
+    let (repo, root) = (f.dir.path(), f.cas_dir());
+    let tasks = core.open_task_store().unwrap();
+    env.set("CAS_AGENT_ROLE", "worker");
+    let lane_sha = run(repo, &["rev-parse", LANE]);
+    crate::factory_worker_check::record_passing_test_for_tests(&root, &f.worker_path, &lane_sha, "widget", "test(gear)");
+    call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    for (id, name) in [("cas-br02", "red"), ("cas-br03", "green")] {
+        let (branch, lane) = (format!("factory/{name}"), root.join("worktrees").join(name));
+        run(repo, &["worktree", "add", "-q", "-b", &branch, lane.to_str().unwrap(), "main"]);
+        core.open_worktree_store().unwrap().add(&Worktree::new(branch.clone(), branch.clone(), "main".into(), lane.clone())).unwrap();
+        let sha = commit_file(&lane, &format!("{name}.rs"), "fn peer() {}\n", &format!("feat({id}): {name}"));
+        run(&lane, &["push", "-q", "origin", &branch]);
+        let mut task = Task::new(id.into(), name.into());
+        task.status = TaskStatus::AwaitingMerge;
+        task.deliverables.work_target = f.task().deliverables.work_target;
+        task.deliverables.factory_branch_anchor = Some(sha);
+        task.deliverables.parked_branch = Some(branch);
+        tasks.add(&task).unwrap();
+    }
+    let approve = |id: &str| {
+        let task = tasks.get(id).unwrap();
+        core.prepare_premerge_verification(&task, repo, task.deliverables.parked_branch.as_deref().unwrap(), "main").unwrap_err();
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
+        record_approval(&root, &dispatch, &dispatch.owner_agent_id);
+        dispatch
+    };
+    let pushes = f._origin.path().join("publications");
+    let publications = || fs::read_to_string(&pushes).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    let merged = |head: &str| [ID, "cas-br02", "cas-br03"].into_iter()
+        .filter(|id| run(repo, &["log", "--format=%s", &format!("origin/main..{head}")]).contains(&format!("({id})")))
+        .collect::<Vec<_>>();
+    let publication = async |line: &mut MergeLine, count: usize| {
+        let start = Instant::now();
+        while publications().len() < count {
+            assert!(start.elapsed() < Duration::from_secs(60), "no candidate {count} within a minute");
+            line.tick(&root, SESSION, Duration::from_secs(30)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        (publications()[count - 1].clone(), start.elapsed())
+    };
+    let mut line = MergeLine::default();
+
+    approve(ID);
+    approve("cas-br02");
+    let (batch, _) = publication(&mut line, 1).await;
+    assert_eq!(merged(&batch), [ID, "cas-br02"]);
+    core.worktree_merge("factory/green", false, Some("cas-br03"), false, Some(false), false, None).await.unwrap_err();
+    let review = cas_store::get_latest_verification_dispatch(&root, "cas-br03").unwrap().unwrap();
+    assert!(record_queued_merge(&root, &review.id));
+    record_approval(&root, &review, &review.owner_agent_id);
+    core.continue_premerge_after_verdict(&review, VerificationStatus::Approved).await.unwrap();
+
+    let returned = call(&f.supervisor, serde_json::json!({"action":"request_changes","id":ID,"reason":"turn it back"})).await;
+    assert_eq!(f.task().status, TaskStatus::Open, "{returned}");
+    assert_eq!(fs::read_to_string(root.join("cancelled")).unwrap(), "cancelled\n", "the call itself cancels the run");
+    let (alone, after_return) = publication(&mut line, 2).await;
+    assert_eq!(merged(&alone), ["cas-br02"]);
+
+    fs::write(root.join(format!("{alone}.red")), "").unwrap();
+    let (green, after_red) = publication(&mut line, 3).await;
+    assert_eq!(merged(&green), ["cas-br03"]);
+
+    // main has the delivery and its merge call has yet to finish or close it.
+    let hold = f._origin.path().join("hold-closeout");
+    fs::write(&hold, "").unwrap();
+    fs::write(root.join(format!("{green}.green")), "").unwrap();
+    let (last, after_green) = publication(&mut line, 4).await;
+    eprintln!("next candidate after: returned {after_return:?}, red {after_red:?}, green {after_green:?}");
+    assert_eq!(run(repo, &["ls-remote", "origin", "refs/heads/main"]).split_whitespace().next(), Some(green.as_str()));
+    assert_eq!(tasks.get("cas-br03").unwrap().status, TaskStatus::AwaitingMerge);
+    assert!(crate::factory_ci_retry::is_armed(&root, "cas-br03"), "the closeout is still running");
+    assert_eq!(merged(&last), ["cas-br02"], "proven again on the new base, without the landed delivery");
+
+    // A restarted daemon finishes the closeout and builds nothing twice.
+    line = MergeLine::default();
+    fs::remove_file(&hold).unwrap();
+    let start = Instant::now();
+    while crate::factory_ci_retry::is_armed(&root, "cas-br03") || start.elapsed() < Duration::from_secs(11) {
+        assert!(start.elapsed() < Duration::from_secs(60), "{}", tasks.get("cas-br03").unwrap().notes);
+        line.tick(&root, SESSION, Duration::from_secs(1)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(publications().len(), 4);
+    assert_eq!(run(repo, &["rev-parse", "origin/main"]), green);
+    assert_eq!(tasks.get("cas-br03").unwrap().deliverables.green_merge_commit, Some(green));
 }

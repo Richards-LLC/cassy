@@ -71,6 +71,18 @@ fn only_standing_polls_may_read_a_shared_check_runs_answer_cas_0bc1() {
         "the scope ended: the next admission read is fresh again",
     );
     assert_eq!(calls(), 4);
+
+    let key = crate::gh_budget::check_runs_key("org/repo", &sha, super::branch_ci::BRANCH_CI_HOST);
+    crate::gh_budget::remember(&key, br#"{"check_runs":[{"status":"in_progress"}]}"#);
+    let aged = std::time::SystemTime::now() - std::time::Duration::from_secs(9);
+    for entry in std::fs::read_dir(env.home().join(".cas/gh-cache")).unwrap().flatten() {
+        std::fs::File::options().write(true).open(entry.path()).and_then(|file| file.set_modified(aged)).unwrap();
+    }
+    publish("completed");
+    let read = || super::fetch_branch_ci(&sha, &dir, "org/repo", &gh);
+    assert_eq!(status(super::standing_ci_reads(read)), "in_progress");
+    let candidate = super::branch_ci::standing_ci_reads_within(super::landing_candidate::CANDIDATE_CI_TTL, read);
+    assert_eq!(status(candidate), "completed", "the queue sees a finished candidate run on its next pass");
 }
 
 /// cas-cf7d: a parked candidate commit GitHub does not have answered 422

@@ -23,7 +23,7 @@ struct FakeTransport {
 
 /// Exercise the daemon's listing, shared check cache, retry and both failure relays.
 pub async fn relay_failed_run(root: &Path, session: &str, request: &crate::factory_ci_retry::Retry) {
-    let poll = poll_and_retry(root, session, || {
+    let read = || {
         let transport = GhCiTransport::from_project(&request.repo)?;
         // Each fixture update represents the next poll. Refresh only the listing.
         let runs = &transport.page(SystemTime::now())?.runs;
@@ -34,8 +34,10 @@ pub async fn relay_failed_run(root: &Path, session: &str, request: &crate::facto
         let mut poll = GithubPoll::default();
         poll.failures = collect_failures(&transport, &BTreeSet::from([request.branch.clone()]))?;
         poll.queue_poll.pr_lane_failures = collect_pr_lane_failures(&transport, &[delivery], &[pull], runs)?;
-        Ok(poll)
-    }).await.unwrap();
+        Ok::<_, CiWatchError>(poll)
+    };
+    let poll = read().unwrap();
+    crate::factory_ci_retry::retry_pending(root, session).await.unwrap();
     assert_eq!(poll.failures.len(), 1);
     assert_eq!(poll.queue_poll.pr_lane_failures.len(), usize::from(poll.failures[0].failing_job == REQUIRED_PR_LANE_CHECK));
     super::super::lifecycle::persist_ci_watch_results(

@@ -34,6 +34,11 @@ use serde::{Deserialize, Serialize};
 /// this old: its CI never started, or it skipped the suite.
 const START_GRACE_MINUTES: i64 = 10;
 const MAX_RETIRED_COMMITS: usize = 64;
+/// The daemon passes over the queue every ten seconds and each pass reads the
+/// candidate's CI again, so a finished run is seen by the next one.
+pub(super) const CANDIDATE_CI_TTL: Duration = Duration::from_secs(8);
+/// A pass that only settles the queue holds its lock about a second.
+const QUEUE_WAIT: Duration = Duration::from_secs(3);
 
 /// `worktree_merge` refusals that hold a merge on the delivery's own review.
 pub const REVIEW_HOLD_REASONS: [&str; 5] = [
@@ -336,6 +341,18 @@ impl Queue {
         Ok(lock.map(|lock| Self { state: read_state(&path), path, _lock: lock }))
     }
 
+    /// [`Queue::open`] that outwaits a pass settling the queue. `None` is a build.
+    fn open_settled(root: &Path, repo: &Path, target: &str) -> Result<Option<Self>, String> {
+        let deadline = std::time::Instant::now() + QUEUE_WAIT;
+        loop {
+            let queue = Self::open(root, repo, target)?;
+            if queue.is_some() || std::time::Instant::now() >= deadline {
+                return Ok(queue);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn save(&self) -> Result<(), String> {
         let failed = |error: std::io::Error| format!("landing queue {} could not be saved: {error}", self.path.display());
         let directory = self.path.parent().unwrap_or(Path::new("."));
@@ -551,7 +568,7 @@ impl Engine<'_> {
 
     fn retire(&self, state: &mut State, candidate: &Candidate) {
         state.remember_retired(&candidate.commits);
-        crate::factory_ci_retry::retire_candidate_ci(self.repo, &candidate.reference, candidate.head());
+        drop(crate::factory_ci_retry::retire_candidate_ci(self.repo, &candidate.reference, candidate.head()));
     }
 
     /// The one member of a red batch whose own tip run is red under the same policy.
@@ -899,20 +916,24 @@ impl Engine<'_> {
         member
     }
 
-    pub(super) fn stage(&self, tip: &str, members: &[Member], passive: bool) -> Result<(), String> {
+    /// Returns the head of a candidate whose proof is complete.
+    pub(super) fn stage(&self, tip: &str, members: &[Member], passive: bool) -> Result<Option<String>, String> {
         let Some(mut queue) = Queue::open(self.root, self.repo, self.target)? else {
-            return Ok(());
+            return Ok(None);
         };
         for member in members {
             let observed = if passive { queue.state.passive_member(member) } else { member.clone() };
             self.enqueue(&mut queue.state, &observed);
         }
         self.advance(&mut queue.state, tip);
-        queue.save()
+        queue.save()?;
+        Ok(queue.state.candidate.as_ref().filter(|candidate| self.runs(candidate.head())
+            .is_some_and(|runs| matches!(proof(self.policy, &runs, candidate.published_at), Proof::Complete)))
+            .map(|candidate| candidate.head().to_string()))
     }
 
     fn open(&self, member: &Member) -> Result<Queue, Hold> {
-        match Queue::open(self.root, self.repo, self.target) {
+        match Queue::open_settled(self.root, self.repo, self.target) {
             Ok(Some(queue)) => Ok(queue),
             Ok(None) => Err(pending(&member.sha, None,
                 "Landing candidate: the queue is building a candidate; this delivery is proven by it or the next one.\n\n".into())),
@@ -1241,10 +1262,38 @@ impl Landing {
     }
 }
 
-/// The daemon batches eligible parked deliveries without starting reviews.
-pub fn stage_parked(root: &Path, repo: &Path, target: &str, parked: &[crate::factory_delivery_wake::Parked]) -> Result<(), String> {
-    let Some(measured) = receipt_target(repo, target) else {
+/// `task` was returned to its worker: dissolve the candidate that holds it and
+/// cancel that candidate's run now. The next pass proves the other deliveries
+/// without it. While another pass builds a candidate there is no run to
+/// cancel, and that build measures its deliveries again before it publishes.
+pub fn withdraw(root: &Path, repo: &Path, target: &str, task: &str) -> Result<(), String> {
+    if !queue_path(root, repo, target).exists() {
         return Ok(());
+    }
+    let Some(mut queue) = Queue::open_settled(root, repo, target)? else { return Ok(()) };
+    let git = GitOperations::new(repo.to_path_buf());
+    let landed = format!("refs/remotes/origin/{target}");
+    if !queue.state.candidate.as_ref().is_some_and(|candidate| {
+        candidate.members.iter().any(|member| member.task == task) && !git.is_ancestor(candidate.head(), &landed)
+    }) {
+        return Ok(());
+    }
+    let spent = queue.state.dissolve(task, Some("was returned"));
+    queue.state.remember_retired(&spent.commits);
+    let cancel = crate::factory_ci_retry::retire_candidate_ci(repo, &spent.reference, spent.head());
+    queue.save()?;
+    drop(queue);
+    if let Some(cancel) = cancel {
+        let _ = cancel.join();
+    }
+    Ok(())
+}
+
+/// The daemon batches eligible parked deliveries without starting reviews.
+/// Returns the head of a candidate that is proven and waits to land.
+pub fn stage_parked(root: &Path, repo: &Path, target: &str, parked: &[crate::factory_delivery_wake::Parked]) -> Result<Option<String>, String> {
+    let Some(measured) = receipt_target(repo, target) else {
+        return Ok(None);
     };
     let (tip, policy, slug) = measured?;
     let members: Vec<Member> = parked.iter().map(|parked| Member {
@@ -1254,7 +1303,7 @@ pub fn stage_parked(root: &Path, repo: &Path, target: &str, parked: &[crate::fac
     let standing = standing_in(root, repo, target);
     let engine = Engine { root, repo, target, policy: &policy, slug: slug.as_deref(), standing: &standing };
     // A background poll: its GitHub reads are shared, not fresh per pass.
-    standing_ci_reads(|| engine.stage(&tip, &members, true))
+    branch_ci::standing_ci_reads_within(CANDIDATE_CI_TTL, || engine.stage(&tip, &members, true))
 }
 
 /// What an armed merge retry of `task` waits on when `target` takes landing

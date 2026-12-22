@@ -3427,7 +3427,7 @@ mod workflow_bindings {
             project: &Path,
             target: &str,
             parked: &[crate::factory_delivery_wake::Parked],
-        ) -> Result<(), String> {
+        ) -> Result<Option<String>, String> {
             crate::mcp::tools::core::workflow::stage_parked(root, project, target, parked)
         }
 

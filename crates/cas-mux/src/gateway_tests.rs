@@ -106,12 +106,12 @@ fn codex_hub_models_are_offered_only_when_a_codex_worker_would_route_through_the
     // Pre-enqueue verification and one-shot resolution fail closed when enabled
     // and return Ok(None) when disabled or when the client is not routed.
     assert_eq!(
-        verify_worker_route_with(&settings(true, &good, None), "codex", None, models),
+        verify_worker_route_with(&settings(true, &good, None), "codex", None, WORKER_MODEL_SETTING, models),
         Ok(Some(vec!["gpt-6.1-sol".to_string()]))
     );
-    assert_eq!(verify_worker_route_with(&settings(false, &good, None), "codex", None, models), Ok(None));
-    assert_eq!(verify_worker_route_with(&settings(true, &good, Some("claude")), "codex", None, models), Ok(None));
-    let refused = verify_worker_route_with(&settings(true, &wrong, None), "codex", None, models).unwrap_err();
+    assert_eq!(verify_worker_route_with(&settings(false, &good, None), "codex", None, WORKER_MODEL_SETTING, models), Ok(None));
+    assert_eq!(verify_worker_route_with(&settings(true, &good, Some("claude")), "codex", None, WORKER_MODEL_SETTING, models), Ok(None));
+    let refused = verify_worker_route_with(&settings(true, &wrong, None), "codex", None, WORKER_MODEL_SETTING, models).unwrap_err();
     assert!(refused.contains("401"), "{refused}");
 
     let oneshot = resolve_oneshot_with(&settings(true, &good, None), "codex", models).unwrap().unwrap();
@@ -426,16 +426,13 @@ fn agy_routes_through_the_hub_on_a_gemini_model_and_refuses_when_the_hub_has_non
     assert_eq!(refusal(&routed), None);
 
     let unserved = route(hub_serving(gemini), Some("gemini-4-neon-xhigh"));
-    assert_eq!(refusal(&unserved), Some("hub does not serve agy model gemini-4-neon; it serves gemini-3-flash"));
+    assert_eq!(refusal(&unserved), Some("hub does not serve agy model gemini-4-neon; it serves gemini-3-flash. Set llm.worker.model (or factory.defaults.model), or the model you asked for, to one it serves"));
     assert!(!unserved.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL"));
     let supervisor = Pane::build_supervisor_config(
         "gw-probe", temp.path().to_path_buf(), Some(&cas_root), SupervisorCli::Agy, SupervisorCli::Agy, &[], Some("gemini-4-neon-xhigh"), None, None,
     );
-    assert_eq!(refusal(&supervisor), refusal(&unserved));
-    assert_eq!(
-        refusal(&route(hub(), Some("gemini-4-neon-xhigh"))),
-        Some("hub does not serve agy model gemini-4-neon; it serves no Gemini model")
-    );
+    assert!(refusal(&supervisor).is_some_and(|why| why.contains("gemini-4-neon;") && why.contains("llm.supervisor.model")));
+    assert!(refusal(&route(hub(), Some("gemini-4-neon-xhigh"))).is_some_and(|why| why.contains("it serves no Gemini model")));
 
     let no_gemini = route(hub(), None);
     assert!(refusal(&no_gemini).is_some(), "agy with gateway enabled and no Gemini model must fail closed");
@@ -603,4 +600,27 @@ fn a_cli_started_daemon_keeps_its_startup_route_after_the_project_setting_flips(
         assert_eq!(routed, start == "true", "{cli:?}: startup route must hold after the flip");
     }
     std::fs::write(std::env::var(RAN).unwrap(), "").unwrap();
+}
+
+/// An id the hub does not list is refused by name with the setting to change;
+/// an unknown id it does list passes.
+#[test]
+fn an_unserved_model_is_refused_naming_its_setting_cas_010f0() {
+    let listed = ["claude-nova-7", "claude-opus-4-5-20251101", "gpt-9-nova"].map(String::from);
+    for (cli, model) in [
+        ("claude", "claude-nova-7"), ("claude", "claude-nova-7[1m]"), ("claude", "claude-opus-4-5"),
+        ("claude", "opus"), ("codex", "gpt-9-nova"),
+    ] {
+        assert_eq!(unserved_model(cli, model, &listed), None, "{model}");
+    }
+    assert_eq!(unserved_model("claude", "claude-nova-8", &[]), None, "an empty listing proves nothing");
+    let temp = tempfile::tempdir().unwrap();
+    let settings = FactoryGatewayConfig {
+        enabled: true,
+        endpoint: Some(hub()),
+        key_file: Some(key_file(temp.path(), "client.key", KEY, 0o600).to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let refused = verify_worker_route_with(&settings, "codex", Some("gpt-9-nova"), WORKER_MODEL_SETTING, models).unwrap_err();
+    assert!(refused.contains("codex model gpt-9-nova; it serves gpt-6.1-sol. Set llm.worker.model"), "{refused}");
 }

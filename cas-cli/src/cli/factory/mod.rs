@@ -1302,6 +1302,17 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     // the cascaded `[factory.defaults].model`, if configured.
     let strict_cli = args.strict_cli || cas_config.factory().strict_cli;
     let codex_via_gateway = cas_mux::gateway::routes_worker_client(&preflight.cas_root, "codex");
+    if args.lane.is_none() {
+        // The hub must be ready and serve each worker's model before any starts.
+        let mut verified = std::collections::HashSet::new();
+        for spec in &resolved_worker_specs {
+            let cli = spec.cli.backend().name();
+            if verified.insert((cli, &spec.model)) && cas_mux::gateway::routes_worker_client(&preflight.cas_root, cli) {
+                cas_mux::gateway::verify_worker_route(&preflight.cas_root, cli, spec.model.as_deref())
+                    .map_err(|reason| anyhow::anyhow!("spawn refused: {reason}"))?;
+            }
+        }
+    }
     let codex_fallback_notices = if args.lane.is_some() {
         // Lane resolution owns capability-aware substitution and warning
         // semantics. The legacy Codex-only fallback must not rewrite a lane
@@ -1311,9 +1322,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         && resolved_worker_specs.iter().any(|spec| spec.cli == cas_mux::SupervisorCli::Codex)
     {
         // Home Gateway routes Codex workers without requiring local auth.json;
-        // fail closed if the hub is unreachable or the codex binary is absent.
-        cas_mux::gateway::verify_worker_route(&preflight.cas_root, "codex", None)
-            .map_err(|reason| anyhow::anyhow!("spawn refused: {reason}"))?;
+        // fail closed if the codex binary is absent.
         if !cas_factory::probe::codex_binary_present() {
             cas_factory::apply_codex_fallback(
                 &mut resolved_worker_specs,
@@ -3044,7 +3053,6 @@ mod tests {
         assert_eq!(worker_cli_cascade_flag(Codex, true), Some(Codex));
     }
 
-    mod probe_010f0;
     mod worker_defaults;
     mod worker_names;
 

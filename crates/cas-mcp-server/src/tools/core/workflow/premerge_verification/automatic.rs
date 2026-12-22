@@ -4,6 +4,7 @@ use super::*;
 use std::process::Stdio;
 
 use crate::accounts::FinalRootCleanupHooks as _;
+use crate::config::LlmRoleConfig;
 use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
@@ -273,14 +274,18 @@ struct Launch {
 }
 
 pub fn codex_verifier_model(
+    reviewer: &LlmRoleConfig,
     account: &crate::account_registry::Account,
     installed: &dyn Fn() -> Option<String>,
 ) -> Result<(String, Option<String>), String> {
     use crate::factory_auth_health::{CodexModelSupport, codex_account_model_support, codex_model_for_account};
-    let recipe = verifier_recipe(cas_mux::SupervisorCli::Codex)?;
+    let recipe = verifier_recipe(reviewer, cas_mux::SupervisorCli::Codex)?;
     let now = chrono::Utc::now();
     if !matches!(codex_account_model_support(&account.folder, &recipe.model, now, installed), CodexModelSupport::Unsupported { .. }) {
         return Ok((recipe.model.clone(), None));
+    }
+    if reviewer.model.as_ref() == Some(&recipe.model) {
+        return Err(format!("codex account {} does not list {}, set by llm.reviewer.model", account.name, recipe.model));
     }
     // A catalogue without the verifier's model runs the stock Codex spawn's
     // catalogue-safe chain: the stock model, then its registry fallbacks.
@@ -313,6 +318,7 @@ pub fn verifier_order(delivery: cas_mux::SupervisorCli) -> [cas_mux::SupervisorC
 /// [`verifier_order`] as the deterministic tie-breaker and fallback when live
 /// gateway quota is off or unreachable.
 pub fn quota_aware_verifier_order(
+    reviewer: &LlmRoleConfig,
     delivery: cas_mux::SupervisorCli,
     quota: Option<&crate::provider_quota::ProviderQuotaSnapshot>,
     now: chrono::DateTime<chrono::Utc>,
@@ -323,7 +329,7 @@ pub fn quota_aware_verifier_order(
     };
     let models: Vec<(cas_mux::SupervisorCli, Option<String>)> = base
         .into_iter()
-        .map(|cli| (cli, verifier_recipe(cli).ok().map(|recipe| recipe.model.clone())))
+        .map(|cli| (cli, verifier_recipe(reviewer, cli).ok().map(|recipe| recipe.model.clone())))
         .collect();
     let refs: Vec<(cas_mux::SupervisorCli, Option<&str>)> = models
         .iter()
@@ -349,6 +355,7 @@ pub fn delivery_harness(core: &CasCore, task: &Task) -> cas_mux::SupervisorCli {
 }
 
 fn launch_accounts(
+    reviewer: &LlmRoleConfig,
     root: &Path,
     worktree: &Path,
     delivery: cas_mux::SupervisorCli,
@@ -358,7 +365,8 @@ fn launch_accounts(
     use cas_mux::SupervisorCli;
     let mut refusals = Vec::new();
     let mut exhausted = false;
-    for cli in verifier_order(delivery) {
+    let configured = reviewer_cli(reviewer).map_err(LaunchFailure::Environment)?;
+    for cli in reviewer_first(configured, verifier_order(delivery).to_vec()) {
         if cli == SupervisorCli::Agy {
             if let Some((reason, spent)) = agy_refusal {
                 refusals.push(format!("agy: {reason}"));
@@ -407,6 +415,9 @@ fn launch_accounts(
         loop {
             let account = match launch_account(provider, root, &accounts) {
                 Ok(account) => account,
+                Err(_) if catalogue_refused && reviewer.model.is_some() && configured == Some(cli) => {
+                    return Err(LaunchFailure::Environment(refusals.join("; ")));
+                }
                 Err(_) if catalogue_refused => break,
                 Err((refusal, spent)) => {
                     refusals.push(refusal);
@@ -424,7 +435,7 @@ fn launch_accounts(
                         crate::bounded_process::Deadline::after(std::time::Duration::from_secs(3)),
                     )).clone()
                 };
-                match codex_verifier_model(&account, &installed) {
+                match codex_verifier_model(reviewer, &account, &installed) {
                     Ok((model, replaced)) => (Some(model), replaced),
                     Err(refusal) => {
                         refusals.push(refusal);
@@ -453,6 +464,7 @@ fn launch_accounts(
 }
 
 fn launch_gateway(
+    reviewer: &LlmRoleConfig,
     delivery: cas_mux::SupervisorCli,
     gateway: &cas_mux::gateway::VerifierTransport,
     gateway_refusals: &HashMap<cas_mux::SupervisorCli, (String, bool)>,
@@ -461,12 +473,13 @@ fn launch_gateway(
     use cas_mux::SupervisorCli;
     let mut refusals = Vec::new();
     let mut exhausted = false;
-    let (ordered, quota_excluded) = quota_aware_verifier_order(delivery, quota, chrono::Utc::now());
+    let (ordered, quota_excluded) = quota_aware_verifier_order(reviewer, delivery, quota, chrono::Utc::now());
     for (_, reason) in quota_excluded {
         refusals.push(reason);
         exhausted = true;
     }
-    for cli in ordered {
+    let configured = reviewer_cli(reviewer).map_err(LaunchFailure::Environment)?;
+    for cli in reviewer_first(configured, ordered) {
         let label = match cli {
             SupervisorCli::Agy => "Antigravity (agy)",
             SupervisorCli::Codex => "Codex",
@@ -477,16 +490,20 @@ fn launch_gateway(
             exhausted |= *spent;
             continue;
         }
-        let recipe = match verifier_recipe(cli) {
+        let recipe = match verifier_recipe(reviewer, cli) {
             Ok(recipe) => recipe,
             Err(error) => {
                 refusals.push(format!("{label}: {error}"));
                 continue;
             }
         };
-        if cli == SupervisorCli::Agy
-            && let Some(reason) = gateway.unserved_agy_model(&recipe.model)
+        let named = reviewer.model.is_some() && configured == Some(cli);
+        if (named || cli == SupervisorCli::Agy)
+            && let Some(reason) = gateway.unserved_model(cli.backend().name(), &recipe.model)
         {
+            if named {
+                return Err(LaunchFailure::Environment(format!("{reason}. Set llm.reviewer.model to one it serves")));
+            }
             refusals.push(format!("agy: {reason}"));
             continue;
         }
@@ -514,18 +531,54 @@ fn launch_gateway(
     })
 }
 
-fn verifier_recipe(cli: cas_mux::SupervisorCli) -> Result<&'static cas_factory::RouteRecipe, String> {
-    let recipe_name = match cli {
-        cas_mux::SupervisorCli::Codex => "codex_astra_6_3_high",
-        cas_mux::SupervisorCli::Claude => "claude_opus_5_6_xhigh",
-        cas_mux::SupervisorCli::Agy => "agy_default",
-        other => return Err(format!("unsupported verifier harness: {other:?}")),
+/// `[llm.reviewer]` as it is on disk now, so a change reaches the next review.
+fn reviewer_settings(root: &Path) -> Result<LlmRoleConfig, String> {
+    let config = crate::config::Config::load(root).map_err(|error| error.to_string())?;
+    Ok(config.llm().reviewer.unwrap_or_default())
+}
+
+/// The harness `[llm.reviewer]` names, directly or through its model.
+fn reviewer_cli(reviewer: &LlmRoleConfig) -> Result<Option<cas_mux::SupervisorCli>, String> {
+    let cli = match (reviewer.harness.as_deref(), reviewer.model.as_deref()) {
+        (Some(harness), _) => harness.parse()
+            .map_err(|_| format!("llm.reviewer.harness {harness:?} is not a harness"))?,
+        (None, Some(model)) => cas_factory::model_harness(model)
+            .ok_or_else(|| format!("llm.reviewer.model {model:?} names no known provider; set llm.reviewer.harness too"))?,
+        (None, None) => return Ok(None),
     };
-    cas_factory::registry()
-        .map_err(|e| e.to_string())?
-        .recipes
-        .get(recipe_name)
-        .ok_or_else(|| format!("verifier recipe {recipe_name} missing"))
+    cas_factory::reviewer_recipe_for_cli(cli).map_err(|error| format!("llm.reviewer: {error}"))?;
+    Ok(Some(cli))
+}
+
+/// The configured reviewer harness goes first; the rest stay as failover.
+fn reviewer_first(
+    configured: Option<cas_mux::SupervisorCli>,
+    mut order: Vec<cas_mux::SupervisorCli>,
+) -> Vec<cas_mux::SupervisorCli> {
+    order.sort_by_key(|cli| Some(*cli) != configured);
+    order
+}
+
+/// The registry's reviewer recipe with `[llm.reviewer]` applied on its harness.
+fn verifier_recipe(
+    reviewer: &LlmRoleConfig,
+    cli: cas_mux::SupervisorCli,
+) -> Result<cas_factory::RouteRecipe, String> {
+    let mut recipe = cas_factory::reviewer_recipe_for_cli(cli)?.clone();
+    if reviewer_cli(reviewer)?.is_none_or(|configured| configured == cli) {
+        if let Some(model) = &reviewer.model {
+            recipe.model.clone_from(model);
+        }
+        if let Some(effort) = &reviewer.reasoning_effort {
+            recipe.default_effort = effort.parse().map_err(|error| format!("llm.reviewer.reasoning_effort: {error}"))?;
+        }
+        let spec = cas_mux::WorkerSpec {
+            cli, model: Some(recipe.model.clone()), effort: Some(recipe.default_effort), ..Default::default()
+        };
+        cas_factory::validate_explicit(&spec, &cas_factory::CapabilitySnapshot::default())
+            .map_err(|error| format!("llm.reviewer: {error}"))?;
+    }
+    Ok(recipe)
 }
 
 fn verifier_process(environment: &LaunchEnvironment, worktree: &Path) -> Command {
@@ -646,7 +699,7 @@ fn command_with_agy_state(
     gateway: Option<&cas_mux::gateway::VerifierTransport>,
     agy_state: Option<&Path>,
 ) -> Result<Command, String> {
-    let recipe = verifier_recipe(cli)?;
+    let recipe = verifier_recipe(&reviewer_settings(root)?, cli)?;
     let model = model.unwrap_or(&recipe.model);
     let effort = recipe.default_effort;
     let mut command = verifier_process(environment, worktree);
@@ -1420,6 +1473,7 @@ fn run_with_failover(
     input: &Path,
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
+    let reviewer = reviewer_settings(root)?;
     let gateway = cas_mux::gateway::resolve_for_verifier(root)?;
     let live_quota = verifier_live_quota_with(gateway.as_ref(), || {
         crate::provider_quota::read_for_root(Some(root), false)
@@ -1429,8 +1483,9 @@ fn run_with_failover(
     let mut gateway_refusals: HashMap<cas_mux::SupervisorCli, (String, bool)> = HashMap::new();
     loop {
         let launch = match gateway.as_ref() {
-            Some(gateway) => launch_gateway(delivery, gateway, &gateway_refusals, live_quota.as_ref()),
+            Some(gateway) => launch_gateway(&reviewer, delivery, gateway, &gateway_refusals, live_quota.as_ref()),
             None => launch_accounts(
+                &reviewer,
                 root,
                 worktree,
                 delivery,
@@ -2332,6 +2387,42 @@ mod tests {
     }
 
     #[test]
+    fn a_reviewer_model_in_settings_runs_the_next_review_cas_010f0() {
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("config.toml"),
+            "[llm]\nmodel = \"claude-opus-5\"\n[llm.reviewer]\nmodel = \"claude-nova-7\"\nreasoning_effort = \"low\"\n",
+        )
+        .unwrap();
+        let reviewer = reviewer_settings(root).unwrap();
+        assert_eq!(
+            reviewer_first(reviewer_cli(&reviewer).unwrap(), verifier_order(Codex).to_vec()),
+            [Claude, Codex, Agy],
+            "the configured reviewer goes first even on a Codex delivery"
+        );
+        let stock = cas_factory::reviewer_recipe_for_cli(Codex).unwrap();
+        assert_eq!(verifier_recipe(&reviewer, Codex).unwrap(), *stock);
+
+        let env = LaunchEnvironment { executable: "claude".into(), set: Vec::new(), remove: Vec::new() };
+        let prompt = root.join("prompt.txt");
+        let output = root.join("verdict.json");
+        let dispatch = fixture_dispatch("vdispatch-nova", "cas-010f0");
+        let built = command(root, &dispatch, &env, root, &prompt, &output, Claude, None, None).unwrap();
+        let args: Vec<_> = built.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[..5], ["-p", "--model", "claude-nova-7", "--effort", "low"]);
+
+        let gateway = cas_mux::gateway::VerifierTransport::new_for_test(
+            "http://127.0.0.1:8317".into(), "k".into(), vec![stock.model.clone()],
+        );
+        let Err(LaunchFailure::Environment(refused)) = launch_gateway(&reviewer, Codex, &gateway, &HashMap::new(), None) else {
+            panic!("an unserved reviewer model must refuse, not fall back");
+        };
+        assert!(refused.contains("claude-nova-7") && refused.contains("llm.reviewer.model"), "{refused}");
+    }
+
+    #[test]
     fn agy_verifier_order_recipe_and_command_contract_cas_3c8b() {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
         assert_eq!(verifier_order(Agy), [Agy, Claude, Codex]);
@@ -2340,7 +2431,7 @@ mod tests {
         assert_eq!(verifier_order(Grok), [Claude, Codex, Agy]);
         assert_eq!(verifier_order(OpenCode), [Claude, Codex, Agy]);
 
-        let recipe = verifier_recipe(Agy).expect("agy_default recipe");
+        let recipe = verifier_recipe(&LlmRoleConfig::default(), Agy).expect("agy_default recipe");
         assert_eq!(recipe.model, "gemini-4-neon-xhigh");
 
         let dir = tempfile::tempdir().unwrap();
@@ -2617,7 +2708,7 @@ mod tests {
             90,
             now,
         );
-        let (ordered, excluded) = quota_aware_verifier_order(Claude, Some(&agy_best), now);
+        let (ordered, excluded) = quota_aware_verifier_order(&LlmRoleConfig::default(), Claude, Some(&agy_best), now);
         assert_eq!(ordered, vec![Agy, Codex, Claude]);
         assert!(excluded.is_empty(), "{excluded:?}");
 
@@ -2637,7 +2728,7 @@ mod tests {
             90,
             now,
         );
-        let (ordered, excluded) = quota_aware_verifier_order(Codex, Some(&only_claude), now);
+        let (ordered, excluded) = quota_aware_verifier_order(&LlmRoleConfig::default(), Codex, Some(&only_claude), now);
         assert_eq!(ordered, vec![Claude]);
         assert_eq!(excluded.len(), 2, "{excluded:?}");
         assert!(excluded.iter().any(|(cli, _)| *cli == Codex));
@@ -2653,7 +2744,7 @@ mod tests {
             90,
             now,
         );
-        let (ordered, _) = quota_aware_verifier_order(Claude, Some(&tie_reset), now);
+        let (ordered, _) = quota_aware_verifier_order(&LlmRoleConfig::default(), Claude, Some(&tie_reset), now);
         assert_eq!(ordered, vec![Codex, Claude, Agy]);
 
         // Strict weak ordering: 50.00%, 50.04%, 50.08% with increasing resets
@@ -2669,7 +2760,7 @@ mod tests {
             now,
         );
         for delivery in [Claude, Codex, Agy] {
-            let (ordered, _) = quota_aware_verifier_order(delivery, Some(&transitive), now);
+            let (ordered, _) = quota_aware_verifier_order(&LlmRoleConfig::default(), delivery, Some(&transitive), now);
             assert_eq!(ordered, vec![Agy, Claude, Codex], "{delivery:?}");
         }
 
@@ -2683,7 +2774,7 @@ mod tests {
             90,
             now,
         );
-        let (ordered, excluded) = quota_aware_verifier_order(Claude, Some(&all_spent), now);
+        let (ordered, excluded) = quota_aware_verifier_order(&LlmRoleConfig::default(), Claude, Some(&all_spent), now);
         assert!(ordered.is_empty());
         assert_eq!(excluded.len(), 3);
         let gateway = cas_mux::gateway::VerifierTransport::new_for_test(
@@ -2691,7 +2782,7 @@ mod tests {
             "k".into(),
             vec!["claude-opus-5-6".into(), "gpt-6.3-astra".into(), "gemini-4-neon-xhigh".into()],
         );
-        let err = launch_gateway(Claude, &gateway, &HashMap::new(), Some(&all_spent))
+        let err = launch_gateway(&LlmRoleConfig::default(), Claude, &gateway, &HashMap::new(), Some(&all_spent))
             .err()
             .expect("all-exhausted gateway verifier must fail");
         assert!(matches!(err, LaunchFailure::Accounts { exhausted: true, .. }));
@@ -2702,7 +2793,7 @@ mod tests {
             Some(ProviderQuotaSnapshot::off(90)),
             Some(ProviderQuotaSnapshot::unreachable(90, "down".into(), None)),
         ] {
-            let (ordered, excluded) = quota_aware_verifier_order(Codex, fallback.as_ref(), now);
+            let (ordered, excluded) = quota_aware_verifier_order(&LlmRoleConfig::default(), Codex, fallback.as_ref(), now);
             assert_eq!(ordered, vec![Codex, Claude, Agy]);
             assert!(excluded.is_empty());
         }

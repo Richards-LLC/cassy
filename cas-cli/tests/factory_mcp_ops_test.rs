@@ -1813,8 +1813,8 @@ async fn test_spawn_workers_isolate_flag_in_isolated_child() {
     assert!(
         text.contains(&format!(
             "resolved to claude/{}/{}",
-            cas::config::STOCK_WORKER_MODEL,
-            cas::config::STOCK_WORKER_REASONING_EFFORT
+            cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude),
+            cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Claude)
         )),
         "caller-facing response must name the resolved fallback: {text}"
     );
@@ -2702,10 +2702,10 @@ async fn test_spawn_workers_no_cli_override_queues_safe_worker_spec_in_isolated_
         .expect("no cli/model/effort should still queue a resolved worker_spec");
     let spec: cas_mux::WorkerSpec = serde_json::from_str(spec_json).expect("valid WorkerSpec");
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-    assert_eq!(spec.model.as_deref(), Some(cas::config::STOCK_WORKER_MODEL));
+    assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
     assert_eq!(
         spec.effort,
-        Some(cas::config::STOCK_WORKER_REASONING_EFFORT.parse().unwrap())
+        Some(cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Claude))
     );
 }
 
@@ -10670,10 +10670,10 @@ async fn test_efc4_heterogeneous_codex_then_claude_spawn_queued_correctly_in_iso
         .expect("cas-23dc: omitted overrides must still queue a resolved worker_spec");
     let spec: cas_mux::WorkerSpec = serde_json::from_str(spec_json).expect("valid WorkerSpec");
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-    assert_eq!(spec.model.as_deref(), Some(cas::config::STOCK_WORKER_MODEL));
+    assert_eq!(spec.model.as_deref(), Some(cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude)));
     assert_eq!(
         spec.effort,
-        Some(cas::config::STOCK_WORKER_REASONING_EFFORT.parse().unwrap())
+        Some(cas_factory::default_worker_effort_for_cli(cas_mux::SupervisorCli::Claude))
     );
 }
 

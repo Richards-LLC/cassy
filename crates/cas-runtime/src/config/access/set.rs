@@ -1718,83 +1718,16 @@ impl Config {
                     Some(value.to_string())
                 };
             }
-            "llm.supervisor.harness" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let sup = llm.supervisor.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                sup.harness = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.supervisor.model" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let sup = llm.supervisor.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                sup.model = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.supervisor.reasoning_effort" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let sup = llm.supervisor.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                sup.reasoning_effort = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.worker.harness" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let worker = llm.worker.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                worker.harness = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.worker.model" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let worker = llm.worker.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                worker.model = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
-            }
-            "llm.worker.reasoning_effort" => {
-                let llm = self.llm.get_or_insert_with(LlmConfig::default);
-                let worker = llm.worker.get_or_insert(LlmRoleConfig {
-                    harness: None,
-                    model: None,
-                    reasoning_effort: None,
-                });
-                worker.reasoning_effort = if value.is_empty() {
-                    None
-                } else {
-                    Some(value.to_string())
-                };
+            "llm.supervisor.harness"
+            | "llm.supervisor.model"
+            | "llm.supervisor.reasoning_effort"
+            | "llm.worker.harness"
+            | "llm.worker.model"
+            | "llm.worker.reasoning_effort"
+            | "llm.reviewer.harness"
+            | "llm.reviewer.model"
+            | "llm.reviewer.reasoning_effort" => {
+                self.llm.get_or_insert_with(LlmConfig::default).set_role_field(key, value);
             }
             "project.canonical_id" => {
                 return Err(MemError::Other(

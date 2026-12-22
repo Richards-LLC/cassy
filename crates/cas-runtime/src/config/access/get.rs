@@ -599,47 +599,16 @@ impl Config {
                     .clone()
                     .unwrap_or_else(|| "(default)".to_string()),
             ),
-            "llm.supervisor.harness" => Some(
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.harness.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.supervisor.model" => Some(
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.model.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.supervisor.reasoning_effort" => Some(
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.reasoning_effort.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.worker.harness" => Some(
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.harness.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.worker.model" => Some(
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.model.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            "llm.worker.reasoning_effort" => Some(
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.reasoning_effort.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
+            "llm.supervisor.harness"
+            | "llm.supervisor.model"
+            | "llm.supervisor.reasoning_effort"
+            | "llm.worker.harness"
+            | "llm.worker.model"
+            | "llm.worker.reasoning_effort"
+            | "llm.reviewer.harness"
+            | "llm.reviewer.model"
+            | "llm.reviewer.reasoning_effort" => Some(
+                self.llm().role_field(key).unwrap_or_else(|| "(inherit)".to_string()),
             ),
             _ => None,
         }

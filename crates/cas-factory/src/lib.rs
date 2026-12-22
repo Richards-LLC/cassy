@@ -57,7 +57,7 @@ pub use routing::{
     CapabilityAvailability, CapabilityEvidence, CapabilitySnapshot, CapabilityStatus, Lane,
     LaneDefinition, LaneRegistry, Recipe, RecipeStatus, RouteIdentity, RouteRecipe,
     RoutingDecision, RoutingError, default_worker_effort_for_cli, default_worker_fallback_models, default_worker_model_for_cli,
-    default_effort_for_model, embedded_registry, is_frontier_balanced_lane,
+    default_effort_for_model, embedded_registry, reviewer_recipe_for_cli, is_frontier_balanced_lane,
     lane_candidate_harnesses, model_harness, parse_registry,
     recipe_route_identity, registered_harnesses, registry, render_route_table,
     render_spawn_recipes, resolve_lane, resolve_lane_from_registry,

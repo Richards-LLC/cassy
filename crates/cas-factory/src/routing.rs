@@ -290,6 +290,9 @@ pub struct LaneRegistry {
     pub schema_version: u32,
     #[serde(default)]
     pub defaults: BTreeMap<String, WorkerDefaults>,
+    /// Harness to the recipe its automatic reviewer runs.
+    #[serde(default)]
+    pub reviewers: BTreeMap<String, String>,
     pub recipes: BTreeMap<String, RouteRecipe>,
     pub lanes: BTreeMap<String, Lane>,
 }
@@ -1000,11 +1003,9 @@ fn is_haiku_model(model: &str) -> bool {
 
 /// Return whether a model uses a Claude Code-recognized model shape.
 ///
-/// Claude Code accepts the short family aliases and canonical IDs whose
-/// family is followed by one or more numeric version components, optionally
-/// followed by its `[1m]` context suffix. Keep this shape-based check open to
-/// new releases instead of enumerating today's IDs in a list that will go
-/// stale on the next Claude Code release.
+/// Claude Code accepts the short family aliases and canonical IDs: any family,
+/// a version that starts with a digit, and optionally its `[1m]` context
+/// suffix. The family is not enumerated, so a new one needs no Cassy release.
 pub fn is_claude_model_slug(model: &str) -> bool {
     let normalized = model.trim().to_ascii_lowercase();
     if matches!(normalized.as_str(), "opus" | "sonnet") {
@@ -1015,18 +1016,14 @@ pub fn is_claude_model_slug(model: &str) -> bool {
     let Some(versioned) = canonical.strip_prefix("claude-") else {
         return false;
     };
-    let mut components = versioned.split('-');
-    let Some(family) = components.next() else {
+    let Some((family, version)) = versioned.split_once('-') else {
         return false;
     };
-    if !matches!(family, "opus" | "sonnet" | "fable" | "mythos") {
-        return false;
-    }
-
-    let version_components: Vec<_> = components.collect();
-    !version_components.is_empty()
-        && version_components.iter().all(|component| {
-            !component.is_empty() && component.bytes().all(|byte| byte.is_ascii_digit())
+    !family.is_empty()
+        && family.bytes().all(|byte| byte.is_ascii_lowercase())
+        && version.starts_with(|first: char| first.is_ascii_digit())
+        && version.split('-').all(|component| {
+            !component.is_empty() && component.bytes().all(|byte| byte.is_ascii_alphanumeric())
         })
 }
 
@@ -1134,20 +1131,7 @@ pub fn validate_model_is_active(model: &str) -> Result<(), String> {
 
 /// Return the registry's stock model for a harness.
 pub fn default_worker_model_for_cli(cli: SupervisorCli) -> &'static str {
-    registry()
-        .expect("embedded lane registry must be valid")
-        .defaults
-        .get(cli_key(cli))
-        .map_or_else(
-            || match cli {
-                SupervisorCli::Claude => "claude-opus-5-6",
-                SupervisorCli::Codex => "gpt-6.3-astra",
-                SupervisorCli::Grok => "grok-4.5",
-                SupervisorCli::OpenCode => "qwencloud/qwen3.8-max",
-                SupervisorCli::Agy => "gemini-4-neon-xhigh",
-            },
-            |defaults| defaults.model.as_str(),
-        )
+    &stock_defaults(cli).model
 }
 
 /// Models of the registry's fallback recipes for a harness's stock model, in
@@ -1166,18 +1150,25 @@ pub fn default_worker_fallback_models(cli: SupervisorCli) -> Vec<&'static str> {
 
 /// Return the registry's stock effort for a harness.
 pub fn default_worker_effort_for_cli(cli: SupervisorCli) -> Effort {
+    stock_defaults(cli).effort
+}
+
+fn stock_defaults(cli: SupervisorCli) -> &'static WorkerDefaults {
     registry()
         .expect("embedded lane registry must be valid")
         .defaults
         .get(cli_key(cli))
-        .map_or_else(
-            || match cli {
-                SupervisorCli::Codex | SupervisorCli::Grok => Effort::High,
-                SupervisorCli::Agy => Effort::XHigh,
-                SupervisorCli::Claude | SupervisorCli::OpenCode => Effort::Medium,
-            },
-            |defaults| defaults.effort,
-        )
+        .expect("embedded lane registry must declare defaults for every harness")
+}
+
+/// The registry recipe the automatic reviewer runs on a harness.
+pub fn reviewer_recipe_for_cli(cli: SupervisorCli) -> Result<&'static RouteRecipe, String> {
+    let registry = registry().map_err(|error| error.to_string())?;
+    registry
+        .reviewers
+        .get(cli_key(cli))
+        .and_then(|id| registry.recipes.get(id))
+        .ok_or_else(|| format!("unsupported verifier harness: {cli:?}"))
 }
 
 /// Return the backend that a recognizable model slug belongs to.
@@ -2046,6 +2037,8 @@ candidates = ["first"]
             "claude-opus-4-8",
             "claude-fable-5",
             "claude-opus-5[1m]",
+            "claude-nova-7",
+            "claude-opus-9-9-preview",
             "opus",
             "sonnet",
         ] {
@@ -2069,7 +2062,6 @@ candidates = ["first"]
             "fable-5",
             "mythos-5",
             "claude-opus",
-            "claude-unknown-5",
             "claude-opus-4.5",
             "claude-opus-5[2m]",
         ] {

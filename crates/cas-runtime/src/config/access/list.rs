@@ -904,6 +904,12 @@ impl Config {
                     .and_then(|s| s.model.clone())
                     .unwrap_or_else(|| "(inherit)".to_string()),
             ),
+            (
+                "llm.reviewer.model".to_string(),
+                self.llm()
+                    .role_field("llm.reviewer.model")
+                    .unwrap_or_else(|| "(inherit)".to_string()),
+            ),
         ]
     }
 
@@ -1100,6 +1106,12 @@ impl Config {
                 };
             merged.supervisor = merge_role(merged.supervisor, user.supervisor.as_ref());
             merged.worker = merge_role(merged.worker, user.worker.as_ref());
+            if let Some(user) = &user.reviewer {
+                let role = merged.reviewer.get_or_insert_default();
+                role.harness = role.harness.take().or_else(|| user.harness.clone());
+                role.model = role.model.take().or_else(|| user.model.clone());
+                role.reasoning_effort = role.reasoning_effort.take().or_else(|| user.reasoning_effort.clone());
+            }
             merged.harness = merged.harness.or_else(|| user.harness.clone());
             merged.model = merged.model.or_else(|| user.model.clone());
             merged.reasoning_effort = merged

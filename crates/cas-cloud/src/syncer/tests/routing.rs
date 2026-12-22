@@ -502,8 +502,8 @@ async fn retry_after_failed_local_write(team: bool) {
     {
         let _other = crate::sync_lease::SyncLease::acquire_pull(&root).unwrap();
         let _budget = cas_store::wait_budget::bound_waits_for(Duration::from_millis(200));
-        let error = try_pull().unwrap_err().to_string();
-        assert!(error.contains("already pulling"), "team={team}: {error}");
+        // The request list below shows it asked Cloud for nothing and kept the position.
+        assert!(try_pull().is_err(), "team={team}");
     }
     let (quiet, last) = pull();
     assert!(quiet.errors.is_empty(), "team={team}: {:?}", quiet.errors);

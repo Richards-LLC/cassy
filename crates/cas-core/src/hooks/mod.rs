@@ -18,7 +18,7 @@
 //!
 //! // Create stores and config
 //! let stores = ContextStores { ... };
-//! let config = DefaultHooksConfig::new().with_mcp();
+//! let config = DefaultHooksConfig::new();
 //!
 //! // Build context — `tool_prefix` is the reader's own MCP tool prefix
 //! // (`mcp__cas__` / `mcp__cs__` / `cas__`; see `harness_policy::own_tool_prefix`

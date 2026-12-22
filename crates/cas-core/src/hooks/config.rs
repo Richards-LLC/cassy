@@ -130,12 +130,6 @@ impl DefaultHooksConfig {
         }
     }
 
-    /// Create config with MCP mode enabled
-    pub fn with_mcp(mut self) -> Self {
-        self.mcp_enabled = true;
-        self
-    }
-
     /// Create config with specified token budget
     pub fn with_token_budget(mut self, budget: usize) -> Self {
         self.token_budget = budget;

@@ -186,27 +186,6 @@ impl Syncer {
     pub fn target_dir(&self) -> &Path {
         &self.target_dir
     }
-
-    /// List all synced rule files
-    pub fn list_synced(&self) -> Result<Vec<String>, CoreError> {
-        let mut ids = Vec::new();
-
-        if self.target_dir.exists() {
-            for entry in fs::read_dir(&self.target_dir)? {
-                let entry = entry?;
-                let path = entry.path();
-
-                if path.extension().map(|e| e == "md").unwrap_or(false) {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        ids.push(stem.to_string());
-                    }
-                }
-            }
-        }
-
-        ids.sort();
-        Ok(ids)
-    }
 }
 
 #[cfg(test)]

@@ -36,7 +36,6 @@ use scope::{
 };
 use tasks::{
     is_web_close_tombstone, reconcile_web_close, select_owner_task_rows, task_wire_is_owner,
-    without_apply_clock,
 };
 
 #[derive(Default)]

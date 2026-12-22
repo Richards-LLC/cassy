@@ -133,7 +133,7 @@ pub(super) fn reconcile_web_close(
             merged.updated_at = task.updated_at;
             merged.assignee = None;
             append_sync_status_provenance(&mut merged, &local, sync_id, source);
-            store.update(&merged).map_err(CasError::row_write)?;
+            store.update(&merged)?;
             tracing::info!(
                 task_id = %task.id,
                 "cas-fc52: reconciled web-initiated close from cloud pull"
@@ -145,7 +145,7 @@ pub(super) fn reconcile_web_close(
             // (no local content to preserve).
             let mut tombstone = task;
             tombstone.assignee = None;
-            store.add(&tombstone).map_err(CasError::row_write)?;
+            store.add(&tombstone)?;
             Ok(UpsertResult::Created)
         }
         Err(e) => Err(e.into()),
@@ -877,7 +877,7 @@ impl CloudSyncer {
             Err(cas_store::StoreError::TaskNotFound(_)) => {
                 let mut task = task;
                 append_imported_park_provenance(&mut task, sync_id, source);
-                store.add(&task).map_err(CasError::row_write)?;
+                store.add(&task)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1133,7 +1133,6 @@ impl CloudSyncer {
                     )?;
                     return Ok(UpsertResult::Updated);
                 }
-                Err(error @ cas_store::StoreError::Database(_)) => return Err(CasError::row_write(error)),
                 Err(error) => tracing::warn!(task_id = %local.id, %error, "Peer target correction could not be applied"),
             }
         }
@@ -1150,7 +1149,7 @@ impl CloudSyncer {
         winner_side: &str,
         strategy: &str,
     ) -> Result<UpsertResult, CasError> {
-        if store.update_from_sync(remote, expected).map_err(CasError::row_write)?.is_some() {
+        if store.update_from_sync(remote, expected)?.is_some() {
             self.journal_local_overwrite(
                 EntityType::Task,
                 &remote.id,
@@ -1421,7 +1420,7 @@ impl CloudSyncer {
             Err(cas_store::StoreError::TaskNotFound(_)) => {
                 let mut task = task;
                 append_imported_park_provenance(&mut task, sync_id, source);
-                store.add(&task).map_err(CasError::row_write)?;
+                store.add(&task)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),
@@ -1483,7 +1482,7 @@ impl CloudSyncer {
             Err(cas_store::StoreError::TaskNotFound(_)) => {
                 let mut task = task;
                 append_imported_park_provenance(&mut task, sync_id, source);
-                store.add(&task).map_err(CasError::row_write)?;
+                store.add(&task)?;
                 Ok(UpsertResult::Created)
             }
             Err(e) => Err(e.into()),

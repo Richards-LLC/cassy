@@ -256,20 +256,7 @@ impl SyncingRuleStore {
         Ok(!Self::live(&before) && self.receipt(id).is_none())
     }
 
-    /// The rule is committed by now, so a failure here must say so: a caller
-    /// that takes it for a failed write would write the rule again.
     fn after_write(&self, id: &str, new_projection: bool) -> Result<()> {
-        self.project_and_queue(id, new_projection).map_err(|error| {
-            cas_store::StoreError::SyncDegradedAfterCommit {
-                entity_type: "rule".into(),
-                entity_id: id.into(),
-                operation: "write".into(),
-                reason: error.to_string(),
-            }
-        })
-    }
-
-    fn project_and_queue(&self, id: &str, new_projection: bool) -> Result<()> {
         let stored = self.inner.get(id)?;
         let stored = if new_projection { stored } else { self.reconcile(stored)? };
         self.try_sync(&stored)?;
@@ -575,28 +562,6 @@ mod tests {
         assert!(target.join("rule-deleted.md").is_file());
         assert!(target.join("rule-hard-deleted.md").is_file());
         assert_eq!(store.list_proven().unwrap().len(), 1);
-    }
-
-    /// cas-4b3a2: a pull asks Cloud again for a rule whose write failed, so a
-    /// rule that was committed must never look like one.
-    #[test]
-    fn a_failure_after_the_commit_says_the_rule_was_written_cas_4b3a2() {
-        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let temp = TempDir::new().unwrap();
-        let root = temp.path().join(".cas");
-        std::fs::create_dir(&root).unwrap();
-        let inner = Arc::new(SqliteRuleStore::open(&root).unwrap());
-        inner.init().unwrap();
-        let store = SyncingRuleStore::new(inner.clone(), temp.path().join("rules"), 1)
-            .with_project_root(temp.path().to_path_buf());
-        // A file where the receipt directory belongs makes the receipt fail.
-        std::fs::write(root.join("rule-projections"), "").unwrap();
-        let mut rule = make_rule("rule-committed", Scope::Project);
-        rule.status = RuleStatus::Proven;
-        rule.helpful_count = 1;
-        let result = store.add(&rule);
-        assert!(matches!(result, Err(cas_store::StoreError::SyncDegradedAfterCommit { .. })), "{result:?}");
-        assert_eq!(inner.get(&rule.id).unwrap().content, rule.content);
     }
 
     /// A live rule that predates receipts is re-projected when its file is

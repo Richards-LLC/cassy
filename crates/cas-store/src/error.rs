@@ -89,7 +89,7 @@ pub enum StoreError {
     VerifierHandoffPending,
 
     #[error(
-        "local {entity_type} {operation} committed, but its sync is degraded for {entity_id}: {reason}"
+        "local {entity_type} {operation} committed, but cloud sync is degraded; durable retry intent retained for {entity_id}: {reason}"
     )]
     SyncDegradedAfterCommit {
         entity_type: String,

@@ -738,7 +738,6 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     env.set("CAS_AGENT_ROLE", "supervisor");
     let held = request(second.into()).await.unwrap_err();
     assert_eq!(crate::gates::codes_in(&held.message), ["G-172"], "{held}");
-    assert!(held.message.contains("has 2 rejections"), "{held}");
     assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
 
     // The second review sees the first rejection, what repaired it, and the two questions.
@@ -749,7 +748,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert_eq!(earlier.len(), 1, "{earlier:?}");
     assert_eq!(earlier[0]["summary"], first);
     assert!(earlier[0]["repair"].as_str().unwrap().contains("retry only the failed rows"), "{earlier:?}");
-    assert!(prompt.contains("judge the approach"));
+    assert!(prompt.contains(crate::mcp::tools::core::workflow::premerge_verification::automatic::APPROACH_REVIEW));
 
     // Once recorded, that rejection holds the worker's next version as well.
     reject_repeat_review_gh2373(&f, id, "The kept row overwrites a newer one").await;

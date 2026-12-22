@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub const APPROACH_REVIEW: &str = include_str!("approach_review.md");
+
 pub fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> Result<String, String> {
     compose(core, task, dispatch, false)
 }
@@ -137,7 +139,7 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         if let Some(proof) = &dispatch.repository { review["repository"] = serde_json::json!(proof.repository_root); }
         review["earlier_reviews"] = super::super::review_scope::earlier_reviews(core, task, &dispatch.id, &review)?.into();
     }
-    let approach_review = if rejected_before { include_str!("approach_review.md") } else { "" };
+    let approach_review = if rejected_before { APPROACH_REVIEW } else { "" };
     let review_areas: Vec<_> = super::super::review_scope::review_areas(task).into_iter()
         .map(|(area, check)| serde_json::json!({"area":area, "check":check})).collect();
     let mut task_input = serde_json::to_value(task).map_err(|e| e.to_string())?;

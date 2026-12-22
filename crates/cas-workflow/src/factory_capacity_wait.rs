@@ -13,18 +13,11 @@ use sha2::{Digest, Sha256};
 
 use crate::store::{open_agent_store, open_task_store};
 use cas_store::AgentStore;
-use cas_types::{Agent, AgentRole, TaskStatus};
+use cas_types::{AgentRole, TaskStatus};
 
 pub use crate::host::Application;
 
 pub trait FactoryCapacityHooks {
-    fn task_assignee_matches_agent(
-        &self,
-        agents: &dyn AgentStore,
-        assignee: Option<&str>,
-        worker: &Agent,
-    ) -> bool;
-
     fn supervisor_name(&self, agents: &dyn AgentStore, session: &str) -> Option<String>;
 }
 
@@ -223,7 +216,7 @@ fn current(root: &Path, wait: &CapacityWait, now: DateTime<Utc>) -> Result<bool>
         return Ok(false);
     };
     if task.status != TaskStatus::InProgress
-        || !Application.task_assignee_matches_agent(
+        || !cas_store::task_assignee_matches_agent(
             agents.as_ref(),
             task.assignee.as_deref(),
             &worker,
@@ -277,7 +270,7 @@ fn binding(root: &Path, repo: &Path, now: DateTime<Utc>) -> Result<Option<Capaci
             };
             if task.status != TaskStatus::InProgress
                 || lease.expires_at <= now
-                || !Application.task_assignee_matches_agent(
+                || !cas_store::task_assignee_matches_agent(
                     agents.as_ref(),
                     task.assignee.as_deref(),
                     &worker,

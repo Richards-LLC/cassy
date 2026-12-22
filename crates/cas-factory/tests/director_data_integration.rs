@@ -262,6 +262,19 @@ fn test_director_data_active_lease_resolves_awaiting_merge_via_assignee_after_le
     );
     assert_eq!(lease.task_id, "cas-0001");
     assert_eq!(lease.task_status, TaskStatus::AwaitingMerge);
+
+    // cas-7f48: the current task resolves by id as well as by name.
+    for assignee in ["worker-1", "swift-fox"] {
+        let mut current = create_test_task(
+            &format!("cas-{assignee}"), "Current Task", TaskStatus::InProgress, TaskType::Task, Priority::HIGH, Some(assignee),
+        );
+        task_store.add(&current).unwrap();
+        let data = DirectorData::load_fast(cas_dir).unwrap();
+        let agent = data.agents.iter().find(|a| a.name == "swift-fox").unwrap();
+        assert_eq!(agent.current_task.as_deref(), Some(current.id.as_str()));
+        current.status = TaskStatus::Closed;
+        task_store.update(&current).unwrap();
+    }
 }
 
 #[test]

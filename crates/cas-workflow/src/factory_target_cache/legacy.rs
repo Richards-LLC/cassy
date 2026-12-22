@@ -232,9 +232,7 @@ fn registry(cas_root: &Path, worktree: &Path) -> io::Result<bool> {
         let owned: Vec<_> = tasks
             .iter()
             .filter(|task| {
-                task.assignee
-                    .as_deref()
-                    .is_some_and(|name| name == owner.id || name == owner.name)
+                cas_types::task_assignee_matches(task.assignee.as_deref(), &owner.id, &owner.name)
             })
             .collect();
         !owned.is_empty() && owned.iter().all(|task| task.is_terminal())
@@ -280,9 +278,7 @@ pub(super) fn terminal_dead_owner(cas_root: &Path, worktree: &Path) -> bool {
             let mut owned = tasks
                 .iter()
                 .filter(|task| {
-                    task.assignee
-                        .as_deref()
-                        .is_some_and(|name| name == owner.id || name == owner.name)
+                    cas_types::task_assignee_matches(task.assignee.as_deref(), &owner.id, &owner.name)
                 })
                 .peekable();
             owned.peek().is_some() && owned.all(|task| task.is_terminal())

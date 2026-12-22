@@ -428,12 +428,9 @@ impl CasService {
                 .into_iter()
                 .filter(|task| {
                     task.status == cas_types::TaskStatus::InProgress
-                        && task.assignee.as_deref().is_some_and(|assignee| {
-                            assignee.eq_ignore_ascii_case(&owner_id)
-                                || agent_name
-                                    .as_deref()
-                                    .is_some_and(|name| assignee.eq_ignore_ascii_case(name))
-                        })
+                        && cas_types::task_assignee_matches(
+                            task.assignee.as_deref(), &owner_id, agent_name.as_deref().unwrap_or_default(),
+                        )
                 })
                 .collect();
             (active.len() == 1).then(|| active[0].id.clone())

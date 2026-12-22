@@ -511,6 +511,7 @@ pub(crate) fn resolve_worker(cas_root: &Path, worker_name: &str) -> Result<Resol
         agent.metadata.get("worker_account_dir").map(String::as_str),
     );
     Ok(ResolvedWorker {
+        agent_id: agent.id.clone(),
         name: worker_name.to_string(),
         pid,
         registered_at: agent.registered_at,
@@ -541,6 +542,7 @@ pub(crate) fn resolve_worker(cas_root: &Path, worker_name: &str) -> Result<Resol
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedWorker {
+    pub agent_id: String,
     pub name: String,
     pub pid: Option<u32>,
     pub registered_at: chrono::DateTime<chrono::Utc>,

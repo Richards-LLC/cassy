@@ -43,7 +43,7 @@ pub(super) fn identity_belongs_to_worker(
     // (rare; worker is almost always a display name).
     if let Ok(agents) = agent_store.list(None) {
         return agents.iter().any(|a| {
-            (a.name == token || a.id == token)
+            cas_types::task_assignee_matches(Some(token), &a.id, &a.name)
                 && (worker_name_token_matches(&a.name, worker) || a.id == worker)
         });
     }

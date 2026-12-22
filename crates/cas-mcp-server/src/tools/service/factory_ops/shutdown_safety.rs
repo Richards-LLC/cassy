@@ -129,9 +129,7 @@ pub(super) fn shutdown_worker_snapshot(
     let assigned: Vec<&cas_types::Task> = tasks
         .iter()
         .filter(|task| {
-            task.assignee
-                .as_deref()
-                .is_some_and(|assignee| assignee == worker.name || assignee == worker.id)
+            cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                 && !task.is_terminal()
         })
         .collect();

@@ -129,10 +129,7 @@ impl CasCore {
 
         let assignee_matches_caller = |assignee: &str| {
             agent.as_ref().map_or_else(
-                || {
-                    assignee.eq_ignore_ascii_case(agent_id.trim())
-                        || assignee.eq_ignore_ascii_case(agent_name.trim())
-                },
+                || cas_types::task_assignee_matches(Some(assignee), &agent_id, &agent_name),
                 |caller| {
                     super::super::task::task_assignee_matches_agent(
                         agent_store.as_ref(),
@@ -774,7 +771,7 @@ impl CasCore {
                 .iter()
                 .filter(|worker| {
                     worker.role == cas_types::AgentRole::Worker
-                        && (worker.id == assignee || worker.name.eq_ignore_ascii_case(assignee))
+                        && cas_types::task_assignee_matches(Some(assignee), &worker.id, &worker.name)
                 })
                 .max_by_key(|worker| {
                     (
@@ -1301,6 +1298,7 @@ impl CasCore {
         // cas-e33f (GH #1004): the task's commits stay on the handing-off
         // agent's factory branch. Record it so a close by the new assignee
         // measures that branch instead of a non-existent factory/<to_agent>.
+        // not ownership: the stored form names the handoff branch
         if let Some(prior) = task.assignee.clone().filter(|prior| *prior != target_name) {
             task.deliverables
                 .record_handoff_branch(&format!("factory/{prior}"));
@@ -1475,13 +1473,7 @@ impl CasCore {
                 if t.is_terminal() {
                     return false;
                 }
-                match t.assignee.as_deref() {
-                    Some(a) => {
-                        let a_trim = a.trim();
-                        identities.iter().any(|id| id.eq_ignore_ascii_case(a_trim))
-                    }
-                    None => false,
-                }
+                identities.iter().any(|id| cas_types::task_assignee_matches(t.assignee.as_deref(), id, ""))
             })
             .collect();
 
@@ -1521,11 +1513,13 @@ impl CasCore {
                 task.depth,
                 task.title,
                 lease_info,
+                // not ownership: shows which form is stored
                 if task.assignee.as_deref() == Some(agent_id.as_str()) {
                     " (assignee=agent_id)"
                 } else if task
                     .assignee
                     .as_deref()
+                    // not ownership: shows which form is stored
                     .map(|a| !a.eq_ignore_ascii_case(agent_name.as_str()))
                     .unwrap_or(false)
                 {

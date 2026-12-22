@@ -22,7 +22,7 @@ pub use task_assignments::{assign_task_to_new_worker, settle_retired_worker_bind
 pub use task_assignments::{
     INTERRUPTED_HOLD_WHO, Interruption, StartupHandoff, WorkerRetirement,
     assign_task_to_new_worker_with_review, enqueue_context_resume_brief,
-    enqueue_recycle_resume_brief, recycle_resume_brief, release_preassign_if_bound,
+    enqueue_recycle_resume_brief, held_by_worker, recycle_resume_brief, registered_worker_ids, release_preassign_if_bound,
     release_worker_task_bindings, settle_interrupted_worker_tasks,
     settle_retired_worker_bindings_reporting, startup_handoff,
 };

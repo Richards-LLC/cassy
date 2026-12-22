@@ -660,10 +660,7 @@ fn render_snapshot(
             stalled += 1;
         } else if all_tasks.iter().any(|task| {
             task.status == TaskStatus::Blocked
-                && task
-                    .assignee
-                    .as_deref()
-                    .is_some_and(|owner| owner == agent.name || owner == agent.id)
+                && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
         }) {
             blocked += 1;
         } else if agent.active_tasks > 0 {

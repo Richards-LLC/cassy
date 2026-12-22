@@ -441,7 +441,7 @@ pub(super) fn preassign_failure_reason(
             ))
         }
         Ok(task) => match task.assignee.as_deref() {
-            Some(assignee) if assignee == worker_name => None,
+            Some(assignee) if cas_types::task_assignee_matches(Some(assignee), "", worker_name) => None,
             Some(assignee) => Some(format!(
                 "task {task_id} is assigned to '{assignee}', not '{worker_name}'"
             )),
@@ -836,8 +836,10 @@ pub(super) fn enqueue_spawn_outcome_notice(
             let task = crate::store::open_task_store_local(cas_dir)?.get(&task_id)?;
             if task.is_terminal() || task.status == cas_types::TaskStatus::AwaitingMerge
                 || (task.status == cas_types::TaskStatus::InProgress
-                    && task.assignee.as_deref().is_some_and(|owner| owner != worker_name
-                        && !agents.iter().any(|agent| agent.name == worker_name && agent.id == owner)))
+                    && task.assignee.is_some()
+                    && !cas_types::task_assignee_matches(task.assignee.as_deref(), "", worker_name)
+                    && !agents.iter().any(|agent| agent.name == worker_name
+                        && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, "")))
             { return Ok(None); }
         }
     }

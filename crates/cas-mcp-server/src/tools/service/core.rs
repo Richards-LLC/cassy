@@ -400,7 +400,7 @@ impl CasService {
             .into_iter()
             .find(|task| {
                 task.labels.iter().any(|label| label == crate::qa_pass::QA_PASS_LABEL)
-                    && task.assignee.as_deref().is_some_and(|assignee| assignee == agent.id || assignee == agent.name)
+                    && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
             })
             .map(|task| format!("qa:{}", task.id))
     }

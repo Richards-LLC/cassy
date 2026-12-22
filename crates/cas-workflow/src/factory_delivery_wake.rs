@@ -119,7 +119,7 @@ fn local_assignee<'a>(registered: &'a [Agent], task: &Task, fallback: Option<&st
     let assignee = task.assignee.as_deref().or(fallback)?;
     let machine = Agent::get_or_generate_machine_id();
     if park_origin_machine(task).is_some_and(|host| host != machine) { return None; }
-    registered.iter().find(|agent| (agent.id == assignee || agent.name == assignee)
+    registered.iter().find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name)
         && agent.machine_id.as_ref().is_none_or(|id| id == &machine))
 }
 
@@ -692,7 +692,7 @@ pub fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
         // The push is the worker's act; the advance is made as the worker so
         // its lifecycle wake reaches the supervisor.
         let Some(worker) = task.assignee.as_deref().and_then(|assignee|
-            agents.iter().find(|agent| agent.id == assignee || agent.name == assignee)) else { continue };
+            agents.iter().find(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name))) else { continue };
         let core = match &core {
             Some(core) => core,
             None => core.insert(Application.reconciler(root, &supervisor)?),

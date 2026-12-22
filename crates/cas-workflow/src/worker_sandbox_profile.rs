@@ -114,7 +114,7 @@ pub fn worker_tasks(cas_root: &Path, session: Option<&str>, worker: &str) -> any
                 .into_iter()
                 .filter(|task| {
                     !matches!(task.task_type, TaskType::Epic | TaskType::Gate)
-                        && task.assignee.as_deref().is_some_and(|assignee| owners.iter().any(|owner| owner == assignee))
+                        && owners.iter().any(|owner| cas_types::task_assignee_matches(task.assignee.as_deref(), owner, ""))
                 })
                 .map(|task| task.id),
         );

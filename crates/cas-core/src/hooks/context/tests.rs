@@ -193,14 +193,14 @@ fn task_titles_prefer_the_reading_agent_over_the_whole_project() {
     // With an identity, only the reader's own in-progress work seeds the query:
     // four concurrent factory lanes must not soup each other's titles together.
     assert_eq!(
-        select_task_titles(&tasks, Some("agent-me")),
+        select_task_titles(&tasks, Some("agent-me"), None),
         vec!["Fix the retrieval scorer".to_string()]
     );
 
     // No task of one's own → project-wide titles remain the fallback rather
     // than leaving the query empty.
-    assert_eq!(select_task_titles(&tasks, Some("agent-nobody")).len(), 3);
-    assert_eq!(select_task_titles(&tasks, None).len(), 3);
+    assert_eq!(select_task_titles(&tasks, Some("agent-nobody"), None).len(), 3);
+    assert_eq!(select_task_titles(&tasks, None, None).len(), 3);
 }
 
 #[test]

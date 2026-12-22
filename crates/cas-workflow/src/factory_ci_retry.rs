@@ -1221,7 +1221,7 @@ fn belongs_to_other_live_session(
     };
     let Some(other_session) = agents
         .iter()
-        .find(|agent| agent.id == worker_name || agent.name == worker_name)
+        .find(|agent| cas_types::task_assignee_matches(Some(worker_name), &agent.id, &agent.name))
         .and_then(|agent| agent.factory_session.as_deref())
         .filter(|owner_session| !owner_session.trim().is_empty() && *owner_session != session)
     else {

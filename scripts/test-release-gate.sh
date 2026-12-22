@@ -167,7 +167,7 @@ EOF_OPERATOR_LAUNCH
     # Real defects in the new rows are covered by test-fast-release-rows.py.
     for helper in cas-test-targets gen-factory-app-tests check-changed-markdown check-test-shape check-test-env check-builtin-doc-hygiene check-design-paths check-doc-identifiers \
         journeys-for-diff doc-fragments check-builtin-skill-limits check-migration-registry ci-script-tests-for-diff \
-        check-call-shapes check-removed-terms; do
+        check-call-shapes check-assignee-matching check-removed-terms; do
         printf '#!/usr/bin/env python3\n' >"$repo/scripts/$helper.py"
     done
     cat >"$repo/cas-cli/Makefile" <<'EOF'

@@ -4236,6 +4236,7 @@
     ],
     "skills/cas-walkthrough-video/SKILL.md": [
       "6259cb08fc9455801212389b26feffc30cd7b9556a5460e3a913576f3c6ca112",
+      "75bcdcc0213cc28da981e0a6fbd12101660c8bb32ed71dbbad34f54aaba217de",
       "93d43efb7e0320b18baf0ec1e4537228c387396807aabf3b9598d79f4808ec9b",
       "c8f0f68f2fbea2e9b807a61dc115908f2d868489f6cc38a77b4c0f94022777e0"
     ],
@@ -4246,11 +4247,13 @@
       "42065fed62ba365a5d775e8f8672031bbe3ea27148004653087f64b0b28faceb"
     ],
     "skills/cas-walkthrough-video/scripts/capture.cjs": [
+      "2d98b5089b8e80f5f42379d5f1b6c0961a54cc7e85c600317f4f6515f76cecaf",
       "34ed7e243d3ea0ef3e4e641f39ca09599802f2875d116c74b443c9bd74d9d68e",
       "5d87b38339e859c71689fbb74e0c3e73464c9645ea66a84b465d5380cd1e5bb5",
       "7765d453750c5bd910c5751f28094dfccf888447a3c13d59c6e8c556f952bbcc"
     ],
     "skills/cas-walkthrough-video/scripts/render.py": [
+      "15cf2b903b41638ee04e95892dbb14d42084a701e87e4e49f7f7b2fcb76e7f05",
       "6c0c31199e4980c54f16f6ff9acac94a8b08e69b6b5cbd465683574c1ca63463",
       "b3f3fa84dc315d252b171859d69414235a418b0f4c7af09e1499bdc5ede854e0"
     ],

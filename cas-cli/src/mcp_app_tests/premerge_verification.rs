@@ -2648,8 +2648,9 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
     let stop_flag = stop.clone();
     listener.set_nonblocking(true).unwrap();
     let server = std::thread::spawn(move || {
-        let body = serde_json::json!({"data": [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Agy]
-            .map(|cli| serde_json::json!({"id": cas_factory::reviewer_recipe_for_cli(cli).unwrap().model}))}).to_string();
+        let served = [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Agy]
+            .map(|cli| serde_json::json!({"id": cas_factory::reviewer_recipe_for_cli(cli).unwrap().model}));
+        let body = serde_json::json!({"data": served}).to_string();
         while !stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {

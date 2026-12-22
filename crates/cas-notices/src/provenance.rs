@@ -5,6 +5,10 @@ use cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX;
 #[cfg(test)]
 mod tests;
 
+/// cas-cd3f: the source CAS stamps on the startup brief it queues for a
+/// freshly launched supervisor. Read only on a Daemon-stamped row.
+pub const SUPERVISOR_STARTUP_SOURCE: &str = "cas-startup";
+
 /// Fixed sender namespace the Commander daemon path writes (cas-7f81). The
 /// label after it is what the client sent; identity comes from the stamp.
 pub const COMMANDER_SOURCE_PREFIX: &str = "commander:";

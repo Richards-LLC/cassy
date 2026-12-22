@@ -1,8 +1,8 @@
 //! Worker launch specs recovered from agent metadata, spawn flag parsing and OpenCode effort policy.
 
 use super::*;
-pub use crate::tools::notices::supervisors::dedupe_authoritative_agents;
-pub use crate::tools::notices::timing::SPAWN_BOOT_VERIFICATION_WINDOW_SECS;
+pub use cas_notices::supervisors::dedupe_authoritative_agents;
+pub use cas_notices::timing::SPAWN_BOOT_VERIFICATION_WINDOW_SECS;
 pub use cas_factory_ops::worker_cli::worker_cli_from_agent;
 
 /// Shared event-store freshness window for the supervisor's worker views.

@@ -26,8 +26,8 @@ use super::super::FactoryDaemon;
 
 mod provenance;
 
-use crate::factory::notices::director_prompt::DirectorPromptContext;
-pub use crate::factory::notices::director_prompt::parse_director_prompt;
+use cas_notices::director_prompt::DirectorPromptContext;
+pub use cas_notices::director_prompt::parse_director_prompt;
 pub use cas_runtime::factory_session::wake_daemon_after_enqueue;
 
 pub use provenance::{prepare_pty_machine_delivery, register_pty_machine_payload};

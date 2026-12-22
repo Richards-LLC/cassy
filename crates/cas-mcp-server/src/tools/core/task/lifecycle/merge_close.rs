@@ -8,8 +8,8 @@
 //! supervisor's verification skip is withheld (see `as_cassy_merge_close`).
 
 use crate::tools::core::imports::*;
-use crate::tools::notices::holds::NO_DELIVERY_CLOSE_HELD;
-pub use crate::tools::notices::holds::no_delivery_close_hold;
+use cas_notices::holds::NO_DELIVERY_CLOSE_HELD;
+pub use cas_notices::holds::no_delivery_close_hold;
 
 use super::close_ops::{ALREADY_CLOSED_PREFIX, as_cassy_merge_close};
 

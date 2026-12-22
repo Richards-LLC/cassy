@@ -26,15 +26,6 @@ pub use types::*;
 pub mod service;
 pub use service::CasService;
 
-/// Messages, wakes and holds.
-pub mod notices {
-    pub mod close_recovery;
-    pub mod holds;
-    pub mod provenance;
-    pub mod supervisors;
-    pub mod timing;
-}
-
 /// Application bindings supplied by the factory host.
 pub struct Application;
 

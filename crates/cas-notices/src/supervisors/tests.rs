@@ -1,5 +1,5 @@
 use super::*;
-use crate::tools::core::task::lifecycle::supervisor_push::agent_in_session;
+use crate::test_support::agent_in_session;
 use cas_store::SqliteAgentStore;
 use cas_types::AgentStatus;
 use tempfile::TempDir;

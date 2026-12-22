@@ -22,13 +22,13 @@ use std::path::Path;
 use super::TaskLifecycleGateError;
 use crate::server::CasCore;
 use crate::store::{open_prompt_queue_store, open_supervisor_queue_store};
-pub use crate::tools::notices::close_recovery::{
+pub use cas_notices::close_recovery::{
     ApprovedCloseRecovery, queue_approved_verification_close_recovery, route_held_no_delivery_close,
 };
-pub use crate::tools::notices::provenance::{LIFECYCLE_SOURCE_PREFIX, is_lifecycle_wake_source};
-pub use crate::tools::notices::supervisors::{OwningSupervisor, resolve_notice_recipient, resolve_owning_supervisor};
-use crate::tools::notices::supervisors::{best_supervisor, session_metadata_supervisor_name};
-pub use crate::tools::notices::timing::EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS;
+pub use cas_notices::provenance::{LIFECYCLE_SOURCE_PREFIX, is_lifecycle_wake_source};
+pub use cas_notices::supervisors::{OwningSupervisor, resolve_notice_recipient, resolve_owning_supervisor};
+use cas_notices::supervisors::{best_supervisor, session_metadata_supervisor_name};
+pub use cas_notices::timing::EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS;
 pub use cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX;
 
 /// Named lifecycle transitions that must push to the owning supervisor.
@@ -2046,16 +2046,6 @@ impl CasCore {
             .map_err(|e| format!("agent registry open: {e}"))?;
         drain_lifecycle_outbox_with_agents(sq.as_ref(), pq.as_ref(), agents.as_ref(), 100)
     }
-}
-
-/// An active agent registered in `session`, for this module's tests and the application's.
-#[cfg(any(test, feature = "test-support"))]
-pub fn agent_in_session(id: &str, name: &str, role: AgentRole, session: &str) -> cas_types::Agent {
-    let mut a = cas_types::Agent::new(id.to_string(), name.to_string());
-    a.role = role;
-    a.status = cas_types::AgentStatus::Active;
-    a.factory_session = Some(session.to_string());
-    a
 }
 
 #[cfg(test)]

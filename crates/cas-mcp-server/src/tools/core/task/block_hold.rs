@@ -4,8 +4,8 @@ use cas_types::{Task, TaskAnsweredBlocker as AnsweredBlocker, TaskBlockedHold};
 
 pub(crate) use cas_factory_ops::answered_blocker::{answered_blocker_wait, recorded_dependency_wait};
 pub use cas_factory_ops::answered_blocker::{answered_blocker_alert, read, worker_has_answered_blocker};
-pub(crate) use crate::tools::notices::holds::blocked_only_by_verification_wait;
-pub use crate::tools::notices::holds::{current_hold_reason, reason_is_operator_owned, verification_wait_note};
+pub(crate) use cas_notices::holds::blocked_only_by_verification_wait;
+pub use cas_notices::holds::{current_hold_reason, reason_is_operator_owned, verification_wait_note};
 
 /// Bind the active worker question without copying its prose into resume state.
 pub fn record_blocker_ask(

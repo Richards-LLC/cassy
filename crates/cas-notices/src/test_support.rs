@@ -1,4 +1,4 @@
-//! Inbox fixtures shared by these tests and the daemon's.
+//! Fixtures shared by this crate's tests and its callers' tests.
 
 /// Write one native `SendMessage` inbox file under `team_dir`.
 pub fn write_native_rows(team_dir: &std::path::Path, inbox: &str, rows: serde_json::Value) {
@@ -30,4 +30,13 @@ pub fn native_row(from: &str, text: &str, read: bool) -> serde_json::Value {
         "type": "message",
         "read": read,
     })
+}
+
+/// An active agent registered in `session`, for supervisor and close-recovery tests.
+pub fn agent_in_session(id: &str, name: &str, role: cas_types::AgentRole, session: &str) -> cas_types::Agent {
+    let mut a = cas_types::Agent::new(id.to_string(), name.to_string());
+    a.role = role;
+    a.status = cas_types::AgentStatus::Active;
+    a.factory_session = Some(session.to_string());
+    a
 }

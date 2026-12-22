@@ -11,7 +11,7 @@
 //! - every suggested call is one the recipient can make;
 //! - free text from the caller (a close reason) is never re-fenced.
 
-use crate::tools::notices::close_recovery::SUPERVISOR_CLOSE_RECOVERY;
+use cas_notices::close_recovery::SUPERVISOR_CLOSE_RECOVERY;
 use sha2::Digest as _;
 
 /// Persist a full routine receipt under its content hash and return a compact

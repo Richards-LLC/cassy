@@ -20,8 +20,8 @@ mod git_wake;
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;
 
-pub use crate::factory::notices::ci_run::{CiCompleted, CiRun, parse_ci_completed};
-pub use crate::factory::notices::reminders::{
+pub use cas_notices::ci_run::{CiCompleted, CiRun, parse_ci_completed};
+pub use cas_notices::reminders::{
     EXTERNAL_BRANCH_CONTAINED_EVENT, EXTERNAL_CI_COMPLETED_EVENT, EXTERNAL_TAG_EXISTS_EVENT,
     external_filter_string,
 };

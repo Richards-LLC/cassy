@@ -3,6 +3,9 @@
 use cas_types::TaskStatus;
 use std::path::Path;
 
+#[cfg(test)]
+mod tests;
+
 pub const SUPERVISOR_CLOSE_RECOVERY: &str = "Cassy closes eligible merged deliveries on the verdict; the supervisor owns any remaining close recovery, including no-code deliveries, and the worker never re-closes.";
 
 /// The exact verdict is durable before this is called. Any remaining ordinary

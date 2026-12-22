@@ -285,7 +285,7 @@ pub(super) use delivery_ci::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use delivery_ci::{enqueue_delivery_pr_merged_wake, relay_delivery_pr_merge_timeouts};
-pub use verification_dispatches::{
+pub use cas_notices::timing::{
     DISPATCH_CEILING, DISPATCH_EXTENSION, DISPATCH_EXTENSION_LEAD,
 };
 pub(super) use verification_dispatches::{

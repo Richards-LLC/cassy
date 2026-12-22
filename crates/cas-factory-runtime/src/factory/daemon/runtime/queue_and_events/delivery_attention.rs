@@ -411,24 +411,6 @@ pub(in super::super) fn record_undelivered_relay_alerts(
     alerts
 }
 
-pub(super) fn delivery_stalled_threshold_i64(configured_secs: u64) -> i64 {
-    i64::try_from(configured_secs).unwrap_or(i64::MAX)
-}
-
-/// cas-b5ad: how long before the delivery deadline a stalled message's
-/// sender is told at the latest.
-const DELIVERY_STALLED_DEADLINE_MARGIN_SECS: i64 = 3 * 60;
-
-/// cas-b5ad: a configured stall threshold, capped so the sender hears of an
-/// unread message before the queue abandons it. The default normal threshold
-/// (30 minutes) outlasted the 15-minute abandonment deadline, so a
-/// supervisor's decision to a busy worker could be dropped without its
-/// sender ever being told.
-pub fn delivery_stalled_threshold_before_abandonment(configured_secs: u64) -> i64 {
-    delivery_stalled_threshold_i64(configured_secs)
-        .min(cas_store::PROMPT_RETRY_MAX_AGE_SECS - DELIVERY_STALLED_DEADLINE_MARGIN_SECS)
-}
-
 impl FactoryDaemon {
     /// The complete poison-sweep step; cadence is owned by queue delivery.
     pub(super) async fn run_prompt_poison_sweep(

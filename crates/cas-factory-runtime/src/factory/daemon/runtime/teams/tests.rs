@@ -1,5 +1,5 @@
 use super::*;
-use crate::factory::notices::test_support::{native_row, read_rows, write_native_rows};
+use cas_notices::test_support::{native_row, read_rows, write_native_rows};
 use crate::test_env_guard::TestEnvGuard;
 
 /// Point the manager at a temp directory instead of `~/.claude/teams/...`

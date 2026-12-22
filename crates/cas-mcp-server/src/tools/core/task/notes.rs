@@ -1,5 +1,5 @@
 use crate::tools::core::imports::*;
-pub use crate::tools::notices::holds::note_notification_ids;
+pub use cas_notices::holds::note_notification_ids;
 
 /// Decision notes a live supervisor recorded on this task, oldest first. The
 /// notes tool stamps their body on the event, so a worker cannot author one.

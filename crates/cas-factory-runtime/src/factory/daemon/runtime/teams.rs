@@ -13,12 +13,12 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub use crate::factory::notices::teams_inbox::{
+pub use cas_notices::teams_inbox::{
     DIRECTOR_AGENT_NAME, claude_config_dir_from, inbox_lock_path, open_locked_inbox,
     reap_stranded_native_inbox_copies, reap_stranded_native_inbox_copies_in, replace_inbox_file,
     teams_root_dir,
 };
-use crate::factory::notices::teams_inbox::{InboxFileLock, mark_inbox_rows_inert};
+use cas_notices::teams_inbox::{InboxFileLock, mark_inbox_rows_inert};
 
 /// Colors assigned to team members (matches Claude Code's palette).
 const AGENT_COLORS: &[&str] = &["green", "blue", "yellow", "cyan", "magenta", "red", "white"];

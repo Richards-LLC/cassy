@@ -1,5 +1,5 @@
 use super::*;
-use crate::factory::notices::test_support::{native_row, read_rows, write_native_rows};
+use crate::test_support::{native_row, read_rows, write_native_rows};
 
 // ---- cas-7aa2 (GH #176): the cross-config-dir dual-write shape ----
 //

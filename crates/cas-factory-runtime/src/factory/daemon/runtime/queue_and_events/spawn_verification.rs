@@ -4,7 +4,7 @@ use super::CLAUDE_FIRST_PROMPT_GRACE;
 use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};
 use crate::store::{open_agent_store, open_prompt_queue_store};
 use crate::factory::daemon::{FactoryDaemon, hooks, PendingSpawn, SpawnVerification};
-pub use crate::factory::notices::spawn_brief::{latest_spawn_brief, spawn_brief_note};
+pub use cas_notices::spawn_brief::{latest_spawn_brief, spawn_brief_note};
 use crate::factory::session::{daemon_log_path, daemon_trace_log_path};
 use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
 use std::time::{Duration, Instant};

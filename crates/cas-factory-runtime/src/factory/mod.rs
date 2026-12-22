@@ -84,16 +84,6 @@ pub mod cgroup;
 pub mod input;
 pub mod layout;
 pub mod model_catalog;
-/// Messages, wakes and holds.
-pub mod notices {
-    pub mod ci_run;
-    pub mod director_prompt;
-    pub mod reminders;
-    pub mod spawn_brief;
-    pub mod teams_inbox;
-    #[cfg(any(test, feature = "test-support"))]
-    pub mod test_support;
-}
 pub mod notification;
 pub mod orphan_gc;
 pub mod process_groups;

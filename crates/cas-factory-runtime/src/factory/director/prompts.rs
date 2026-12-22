@@ -16,7 +16,7 @@ use crate::factory::director::events::DirectorEvent;
 pub mod merge_alerts;
 mod templates;
 
-pub use crate::factory::notices::director_prompt::{MergeAlertEvidence, Prompt};
+pub use cas_notices::director_prompt::{MergeAlertEvidence, Prompt};
 use merge_alerts::is_merge_required_idle;
 pub use merge_alerts::{
     fresh_merge_alert_tip_evidence, merge_pipeline_action_guidance, pr_publication_guidance,

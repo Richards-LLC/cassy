@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_env_guard::TestEnvGuard;
+use cas_notices::test_support::agent_in_session;
 use cas_store::{
     PromptQueueStore, SpawnQueueStore, SqliteAgentStore, SqlitePromptQueueStore,
     SqliteSpawnQueueStore, SqliteSupervisorQueueStore, SupervisorQueueStore, TaskStore,

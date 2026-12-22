@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-pub use crate::factory::notices::reminders::orphaned_reminder_count;
-use crate::factory::notices::reminders::orphaned_reminders;
+pub use cas_notices::reminders::orphaned_reminder_count;
+use cas_notices::reminders::orphaned_reminders;
 use super::ci_watch::{
     CiWatchError, EXTERNAL_BRANCH_CONTAINED_EVENT, EXTERNAL_CI_COMPLETED_EVENT,
     EXTERNAL_TAG_EXISTS_EVENT, EXTERNAL_WAKE_INTERVAL, ExternalGitOutput, ExternalProbeKey,

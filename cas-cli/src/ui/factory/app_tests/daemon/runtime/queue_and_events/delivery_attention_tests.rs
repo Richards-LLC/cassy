@@ -11,16 +11,6 @@ fn an_undelivered_supervisor_relay_alerts_the_operator_once_within_ten_minutes()
 }
 
 #[test]
-fn casb123_delivery_stalled_threshold_clamps_before_i64_store_boundary() {
-    real::casb123_delivery_stalled_threshold_clamps_before_i64_store_boundary();
-}
-
-#[test]
 fn operator_stall_notice_never_claims_a_worker_harness_cas_8422() {
     real::operator_stall_notice_never_claims_a_worker_harness_cas_8422();
-}
-
-#[test]
-fn stall_notice_always_precedes_abandonment_cas_b5ad() {
-    real::stall_notice_always_precedes_abandonment_cas_b5ad();
 }

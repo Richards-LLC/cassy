@@ -8,12 +8,12 @@ mod routing;
 
 pub use formatting::wake_attempt_narrative;
 pub(crate) use formatting::{operator_turn_waiting_for_commander, recipient_receipt_narrative, recipient_transport_warning, recipient_verdict};
-pub use crate::tools::notices::provenance::{
+pub use cas_notices::provenance::{
     COMMANDER_REPLY_CONTRACT_POINTER, commander_reply_framing, first_message_provenance,
     operator_clock_at, parse_peer_copy, peer_copy_text, queued_message_provenance,
     queued_message_provenance_at,
 };
-pub(crate) use crate::tools::notices::provenance::{COMMANDER_SOURCE_PREFIX, OperatorClass, operator_class};
+pub(crate) use cas_notices::provenance::{COMMANDER_SOURCE_PREFIX, OperatorClass, operator_class};
 pub(crate) use routing::{resolve_worker_supervisor_target, target_is_reserved_source};
 
 /// Message `kind`s a worker may send (cas-e06d). `message_send` refuses any

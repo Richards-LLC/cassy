@@ -9,7 +9,7 @@ use cas_runtime::agent_liveness::verifier_harness;
 
 use crate::accounts::FinalRootCleanupHooks as _;
 use crate::config::LlmRoleConfig;
-pub use crate::tools::notices::timing::{ANSWER_QUIET, DispatchTiming};
+pub use cas_notices::timing::{ANSWER_QUIET, DispatchTiming};
 use crate::tools::core::workflow_bindings::run_harness;
 
 use super::super::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_APPROACH_REQUIRED, VERDICT_COVERAGE_REQUIRED};

@@ -709,6 +709,35 @@ pub fn git_text(repo: &std::path::Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Budget for classifying one delivery with [`docs_only_diff`].
+pub const CI_CLASS_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Whether `base..head` changes only documentation, by the classifier CI runs
+/// (`scripts/classify-ci-diff.sh`). An empty diff counts. The scripts are
+/// embedded so every project gets the same answer without a Cassy checkout.
+/// An error is an unknown diff: callers must not read it as documentation.
+pub fn docs_only_diff(repo: &Path, base: &str, head: &str, deadline: Deadline) -> Result<bool, String> {
+    let failed = |cause: &dyn std::fmt::Display| format!("CI diff classifier failed for {base}..{head}: {cause}");
+    let scripts = tempfile::tempdir().map_err(|error| failed(&error))?;
+    let classifier = scripts.path().join("classify-ci-diff.sh");
+    for (path, content) in [
+        (classifier.clone(), include_str!("../../../../scripts/classify-ci-diff.sh")),
+        (scripts.path().join("ci_rust_inputs.py"), include_str!("../../../../scripts/ci_rust_inputs.py")),
+    ] {
+        std::fs::write(path, content).map_err(|error| failed(&error))?;
+    }
+    let mut command = Command::new("bash");
+    command.current_dir(repo).arg(&classifier).args([base, head]);
+    let output = run_command(&mut command, deadline, CI_CLASS_TIMEOUT).map_err(|error| failed(&match error {
+        BoundedCommandError::TimedOut => "timed out",
+        BoundedCommandError::Io => "could not start or complete",
+    }))?;
+    if !output.status.success() {
+        return Err(failed(&String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(matches!(String::from_utf8_lossy(&output.stdout).trim(), "docs-only" | "empty"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

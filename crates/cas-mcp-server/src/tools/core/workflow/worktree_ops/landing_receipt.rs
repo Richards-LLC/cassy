@@ -257,8 +257,8 @@ fn judge_docs(
 ) -> Option<Jobs> {
     let pattern = policy.landing_proof.as_deref()?;
     let prefix = pattern.strip_suffix('*')?;
-    let changed = git_line(cwd, &["diff", "--name-only", target, tip]).ok()?;
-    if !changed.lines().all(super::branch_ci::ci_docs_path) { return None; }
+    let deadline = crate::bounded_process::Deadline::after(crate::git_evidence::CI_CLASS_TIMEOUT);
+    if !crate::git_evidence::docs_only_diff(cwd, target, tip, deadline).ok()? { return None; }
     let base = git_line(cwd, &["merge-base", tip, target]).ok()?;
     let output = super::branch_ci::gh_api_get(
         &format!("repos/{}/actions/runs?head_sha={tip}", repo?), cwd, &crate::github_repo::gh_binary(),

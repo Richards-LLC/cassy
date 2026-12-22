@@ -3,13 +3,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cas_mux::SupervisorCli;
-use cas_store::{AgentStore, TaskStore};
-use cas_types::{Agent, Task, TaskBlockedHold, WorkTarget};
+use cas_store::AgentStore;
+use cas_types::{Agent, Task, WorkTarget};
 use chrono::{DateTime, Utc};
 
 use super::app::services::{self, Host, SpawnAdoption};
 use super::director::{self, DirectorHost, Liveness, Observation, StallEvidence};
-use super::model_catalog::{self, ModelSource};
 use crate::cli::factory::wedged;
 use crate::hooks::{self, handlers::session_budget::SessionContextAssembler};
 use crate::mcp::tools::{
@@ -32,7 +31,6 @@ static HOST: CliHost = CliHost;
 
 pub(crate) fn ensure_app_host_installed() {
     services::install(&HOST);
-    model_catalog::install(&HOST);
     director::install(&HOST);
 }
 
@@ -47,12 +45,6 @@ mod load_time_install {
 
     extern "C" fn install() {
         super::ensure_app_host_installed();
-    }
-}
-
-impl ModelSource for CliHost {
-    fn agy_models_text(&self) -> Option<String> {
-        crate::cli::limits::agy_models_text()
     }
 }
 
@@ -158,10 +150,6 @@ impl Host for CliHost {
         assembler.render()
     }
 
-    fn supervisor_prefix(&self) -> &'static str {
-        core::guidance::supervisor_prefix()
-    }
-
     fn epic_branch_name(&self, title: &str, epic_id: &str) -> String {
         tools::epic_branch_name(title, epic_id)
     }
@@ -220,18 +208,6 @@ impl Host for CliHost {
 
     fn require_review(&self, root: &Path, id: &str) -> Result<Option<String>, String> {
         task::repeat_review::require_review(root, id).map_err(|error| error.message.into_owned())
-    }
-
-    fn block_hold(
-        &self,
-        store: &dyn TaskStore,
-        id: &str,
-    ) -> Result<Option<TaskBlockedHold>, String> {
-        task::block_hold::read(store, id)
-    }
-
-    fn answered_blocker(&self, root: &Path, worker: &str, recipient: &str) -> bool {
-        task::block_hold::worker_has_answered_blocker(root, worker, recipient)
     }
 
     fn retire_dead_worker(

@@ -27,7 +27,7 @@ use cas_factory::SourceChangesInfo;
 
 use super::delivery_evidence::{CiStatusRequest, StallExternalEvidence, ParkedFactsMap, StallEvidenceRequest};
 use super::{
-    CasDbFingerprint, FactoryApp, Observation, PhantomWorkerTarget, services, SessionEpicFocus, SessionProgressRead,
+    CasDbFingerprint, FactoryApp, Observation, PhantomWorkerTarget, SessionEpicFocus, SessionProgressRead,
     merge_director_data_preserving_git, preferred_epic_focus_from_session_metadata_named,
     stall_session_progress_named, unfiltered_snapshot_from,
 };
@@ -441,7 +441,7 @@ impl DeliveryRequest {
                 .filter(|agent| self.idle_workers.contains(&agent.name) || self.blocked_tasks.iter().any(|id|
                     fresh.ready_tasks.iter().any(|task| task.id == *id
                         && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name))))
-                .filter(|agent| services().answered_blocker(
+                .filter(|agent| cas_factory_ops::answered_blocker::worker_has_answered_blocker(
                     &self.cas_dir, &agent.id, &self.supervisor,
                 )).map(|agent| agent.name.clone()).collect()).unwrap_or_default(),
             recycling_workers: (!self.recycle_candidates.is_empty())

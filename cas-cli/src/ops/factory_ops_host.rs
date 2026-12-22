@@ -280,10 +280,6 @@ impl FactoryOpsHost for CasCliFactoryOpsHost {
         }
     }
 
-    fn supervisor_prefix(&self) -> &'static str {
-        crate::mcp::tools::core::guidance::supervisor_prefix()
-    }
-
     fn tool_succeeded(
         &self,
         cas_root: &Path,

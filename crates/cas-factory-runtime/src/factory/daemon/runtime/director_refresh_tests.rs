@@ -219,7 +219,7 @@ pub fn recorded_dependency_owns_blocker_deadline_until_closed_cas_f8c7() {
             let completed = rows.iter().find(|row| row.prompt.contains(&dependency.id)
                 && row.prompt.contains(&terminal.to_string())).unwrap();
             assert!(mcp().is_lifecycle_wake_source(&completed.source), "{case}");
-            assert!(!mcp().answered_blocker_alert(&root, completed), "{case}: a linked answer cannot withdraw completion at delivery");
+            assert!(!cas_factory_ops::answered_blocker::answered_blocker_alert(&root, completed), "{case}: a linked answer cannot withdraw completion at delivery");
         }
         assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::Blocked, "{case}: preserve the explicit hold");
     }
@@ -575,7 +575,7 @@ pub async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e(
             "notes": "The worker has picked a recovery approach."
         })).unwrap())).await.unwrap();
         assert!(!worker_note.is_error.unwrap_or(false), "{worker_note:?}");
-        assert!(!mcp().answered_blocker_alert(&root, &initial), "a worker decision is not a supervisor answer");
+        assert!(!cas_factory_ops::answered_blocker::answered_blocker_alert(&root, &initial), "a worker decision is not a supervisor answer");
         // Same recipient, wrong task: neither kind of answer may swallow this blocker.
         for id in [&other.id, &task.id] {
             let request = if decision {
@@ -591,7 +591,7 @@ pub async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e(
                 service.coordination(Parameters(serde_json::from_value(request).unwrap())).await.unwrap()
             };
             assert!(!result.is_error.unwrap_or(false), "{result:?}");
-            assert_eq!(mcp().answered_blocker_alert(&root, &initial), id == &task.id,
+            assert_eq!(cas_factory_ops::answered_blocker::answered_blocker_alert(&root, &initial), id == &task.id,
                 "only an answer to this task retires its queued wake (decision={decision})");
         }
         let count = queue.peek_all(100).unwrap().len();
@@ -605,7 +605,7 @@ pub async fn answered_blocker_episode_retires_legacy_reply_or_decision_cas_9e1e(
             "summary": "New blocker", "message": "A new credential is required."
         })).unwrap())).await.unwrap();
         assert!(!question.is_error.unwrap_or(false), "{question:?}");
-        assert!(!mcp().answered_blocker_alert(&root, &initial));
+        assert!(!cas_factory_ops::answered_blocker::answered_blocker_alert(&root, &initial));
         let before = queue.peek_all(100).unwrap().len();
         let next_start = test_hooks().read_hold(tasks.as_ref(), &task.id).unwrap().unwrap().when;
         for minutes in [0, 4] {

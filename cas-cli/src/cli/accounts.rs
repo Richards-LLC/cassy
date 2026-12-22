@@ -17,27 +17,6 @@ use crate::ops::workflow_host::Host;
 use crate::ui::factory::daemon::runtime::ci_watch;
 
 impl AccountWorkflowHooks for Host {
-    fn validate_new_profile_name(&self, name: &str, main_name: &str) -> Result<(), String> {
-        super::account_picker::validate_new_profile_name(name, main_name)
-    }
-
-    fn take_typeahead_line(&self) -> Option<String> {
-        super::account_picker::take_typeahead_line()
-    }
-
-    fn read_answer(&self, mut input: &mut dyn std::io::BufRead, terminal: bool) -> std::io::Result<Option<String>> {
-        super::account_picker::read_answer(&mut input, terminal)
-    }
-
-    fn quota_on(&self, home: &Path) -> bool {
-        crate::hub::quota_on(home)
-    }
-
-    fn gateway_enabled(&self, home: &Path) -> bool {
-        let project_root = current_project_cas_root(home);
-        crate::hub::effective_gateway_settings(home, project_root.as_deref()).enabled
-    }
-
     fn shared_quota(&self, home: &Path) -> Box<dyn QuotaReading + Send> {
         Box::new(crate::hub::shared_quota(home))
     }
@@ -247,7 +226,7 @@ pub fn execute(args: &AccountsArgs, cli: &Cli) -> Result<()> {
             )
         }
         AccountsCommand::List => {
-            let project_root = current_project_cas_root(&home);
+            let project_root = cas_workflow::gateway_settings::current_project_cas_root(&home);
             let (settings, gateway) = crate::hub::inventory_for_cli(
                 &home,
                 project_root.as_deref(),
@@ -366,19 +345,6 @@ pub fn execute(args: &AccountsArgs, cli: &Cli) -> Result<()> {
             Ok(())
         }
     }
-}
-
-pub(super) fn current_project_cas_root(home: &Path) -> Option<std::path::PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
-    let root = crate::store::find_cas_root_ignoring_env(&cwd).ok()?;
-    let user_cas = home.join(".cas");
-    let is_user = root == user_cas
-        || root
-            .canonicalize()
-            .ok()
-            .zip(user_cas.canonicalize().ok())
-            .is_some_and(|(a, b)| a == b);
-    (!is_user).then_some(root)
 }
 
 #[cfg(test)]

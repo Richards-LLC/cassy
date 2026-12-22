@@ -1404,7 +1404,7 @@ fn notify_claim_lost(
         .as_ref()
         .map(|holder| holder.machine.as_str())
         .unwrap_or("an unknown machine");
-    let prefix = crate::cloud::CloudWorkflowHooks::caller_prefix(&*Application);
+    let prefix = cas_factory_ops::tool_prefix::caller_prefix();
     let prompt = format!(
         "⚠️  PEER CLAIM LOST — claim on {task_id} lost to {peer}@{machine}; stop work or coordinate. \
          {holder} holds the Cassy Cloud claim until {until}, so {mine}'s local lease no longer keeps \

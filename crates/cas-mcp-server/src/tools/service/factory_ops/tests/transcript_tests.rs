@@ -354,15 +354,6 @@ fn registered_agy_worker_transcript_scans_usage_limit_auth_failure_and_recovery_
     );
 }
 
-#[test]
-fn worker_cli_from_agent_parses_grok_metadata() {
-    let mut agent = cas_types::Agent::new("sess-1".to_string(), "grok-worker".to_string());
-    agent
-        .metadata
-        .insert("worker_cli".to_string(), "grok".to_string());
-    assert_eq!(worker_cli_from_agent(&agent), cas_mux::SupervisorCli::Grok);
-}
-
 /// cas-033a AC3: each harness's worker recipe round-trips from the env
 /// its own MCP server sees, through the registry row, into the recycle
 /// spec, and the routing policy accepts it.
@@ -540,26 +531,6 @@ fn codex_worker_recycled_twice_keeps_its_harness_model_and_effort_cas_9153() {
             });
     }
 }
-#[test]
-fn worker_cli_from_agent_defaults_to_claude_when_missing_or_invalid() {
-    let agent = cas_types::Agent::new("sess-1".to_string(), "legacy-worker".to_string());
-    assert_eq!(
-        worker_cli_from_agent(&agent),
-        cas_mux::SupervisorCli::Claude,
-        "no worker_cli metadata (legacy agent) must default to Claude"
-    );
-
-    let mut bad_agent = cas_types::Agent::new("sess-2".to_string(), "bad-worker".to_string());
-    bad_agent
-        .metadata
-        .insert("worker_cli".to_string(), "not-a-real-cli".to_string());
-    assert_eq!(
-        worker_cli_from_agent(&bad_agent),
-        cas_mux::SupervisorCli::Claude,
-        "an unparseable worker_cli value must default to Claude, not panic"
-    );
-}
-
 #[test]
 fn render_transcript_block_resolved_contains_session_and_path() {
     let path = std::path::PathBuf::from("/home/u/.claude/projects/x/ses.jsonl");

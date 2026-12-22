@@ -715,21 +715,6 @@ mod tests {
     }
 
     impl AccountWorkflowHooks for ProjectDashboardHost {
-        fn validate_new_profile_name(&self, _: &str, _: &str) -> Result<(), String> {
-            unimplemented!()
-        }
-        fn take_typeahead_line(&self) -> Option<String> {
-            unimplemented!()
-        }
-        fn read_answer(&self, _: &mut dyn std::io::BufRead, _: bool) -> std::io::Result<Option<String>> {
-            unimplemented!()
-        }
-        fn quota_on(&self, _home: &Path) -> bool {
-            panic!("read_for_root must not gate on user-only quota_on(&home)")
-        }
-        fn gateway_enabled(&self, _: &Path) -> bool {
-            unimplemented!()
-        }
         fn shared_quota(&self, _: &Path) -> Box<dyn QuotaReading + Send> {
             unimplemented!()
         }

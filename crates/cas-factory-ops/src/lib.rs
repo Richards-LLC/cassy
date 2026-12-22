@@ -51,6 +51,7 @@ mod unit_test_process {
 pub mod host;
 
 pub mod agent_model;
+pub mod answered_blocker;
 pub mod artifacts;
 pub mod consolidation;
 pub mod coordination;
@@ -68,5 +69,8 @@ pub mod qa_ledger;
 pub mod qa_pass;
 pub mod qa_registry;
 pub mod test_smells;
+pub mod tool_prefix;
 pub mod worker_cli;
+#[cfg(test)]
+mod worker_cli_tests;
 pub mod worktree;

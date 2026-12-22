@@ -264,10 +264,6 @@ impl super::init::StyledColors for crate::test_env_guard::TestEnvGuard {
 }
 
 impl cas_workflow::accounts::FinalRootCleanupHooks for crate::ops::workflow_host::Host {
-    fn is_account_profile_name(&self, name: &str) -> bool {
-        super::account_picker::is_account_profile_name(name)
-    }
-
     fn claude_login_state(&self, profile: &str, folder: &Path) -> crate::account_registry::LoginState {
         super::claude::probe_login_state(profile, folder)
     }
@@ -332,7 +328,6 @@ mod snapshot {
     use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
     use crate::supervisor_message_wakes;
     use crate::ui::factory::daemon::runtime::{progress_watchdog, prompt_queue_jobs};
-    use cas_store::QueuedPrompt;
     use std::sync::{Arc, Mutex};
 
     impl crate::state_snapshot::host::SnapshotHooks for crate::ops::workflow_host::Host {
@@ -349,10 +344,6 @@ mod snapshot {
 
         fn startup_source(&self) -> &'static str {
             queue_and_events::SUPERVISOR_STARTUP_SOURCE
-        }
-
-        fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool {
-            task::block_hold::answered_blocker_alert(root, row)
         }
 
         fn operator_clock(&self) -> String {

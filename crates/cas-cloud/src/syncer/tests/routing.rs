@@ -695,3 +695,97 @@ async fn a_row_without_an_origin_is_created_only_with_its_marker() {
         assert_eq!(rig.queue.drop_queued_pushes_for_unauthored_pulls().unwrap(), 1);
     }
 }
+
+/// cas-575b: a save whose push could not be queued succeeded with an empty
+/// queue, and the next full pull replaced the edit without a journal row. The
+/// push now commits with its row, so the save fails and changes nothing.
+#[tokio::test]
+async fn a_save_and_its_queued_push_commit_together() {
+    use crate::store::{open_rule_store_local, open_skill_store_local, open_store_local};
+    use crate::store::{RuleStore, SkillStore, Store, SyncingEntryStore, SyncingRuleStore, SyncingSkillStore};
+    use crate::types::{Entry, Rule, Skill};
+    type Write<'a> = (&'a str, Box<dyn Fn() -> cas_store::Result<()> + 'a>);
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        // Rows a pull writes go through the same stores and never queue.
+        rig.answer([serde_json::json!({
+            "entries": [PullRig::owned(Entry::new("mem-1".into(), "cloud".into())),
+                PullRig::owned(Entry::new("mem-2".into(), "cloud".into()))],
+            "rules": [PullRig::owned(Rule::new("rule-1".into(), "cloud".into()))],
+            "skills": [PullRig::owned(Skill::new("skill-1".into(), "cloud".into()))],
+            "pulled_at": PULLED_AT,
+        })]);
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        assert_eq!(rig.queue.list_all(20).unwrap().len(), 0, "team={team}");
+
+        let entries = SyncingEntryStore::new(open_store_local(&rig.root).unwrap(), rig.queue.clone())
+            .with_cloud_config(rig.cloud_config());
+        let rules = SyncingRuleStore::with_cloud_queue(
+            open_rule_store_local(&rig.root).unwrap(), rig.root.join("rules-out"), 1, rig.queue.clone(),
+        ).with_cloud_config(rig.cloud_config());
+        let skills = SyncingSkillStore::new(open_skill_store_local(&rig.root).unwrap(), rig.queue.clone())
+            .with_cloud_config(rig.cloud_config());
+        let mut entry = entries.get("mem-1").unwrap();
+        entry.content = "LOCAL EDIT".into();
+        entry.pending_extraction = true;
+        let read_at = entries.recent_timestamp(&entries.get("mem-2").unwrap()).unwrap();
+        let mut merged = entries.get("mem-2").unwrap();
+        merged.content = "LOCAL EDIT".into();
+        let mut rule = rules.get("rule-1").unwrap();
+        rule.content = "LOCAL EDIT".into();
+        let mut skill = skills.get("skill-1").unwrap();
+        skill.description = "LOCAL EDIT".into();
+        let writes: Vec<Write> = vec![
+            ("mem-new", Box::new(|| entries.add(&Entry::new("mem-new".into(), "new".into())))),
+            ("mem-1", Box::new(|| entries.update(&entry))),
+            ("mem-2", Box::new(|| entries.update_if_unmodified(&merged, read_at).map(|saved| assert!(saved.is_some())))),
+            ("mem-1", Box::new(|| entries.mark_extracted("mem-1"))),
+            ("mem-1", Box::new(|| entries.mark_reviewed("mem-1"))),
+            ("mem-1", Box::new(|| entries.archive("mem-1"))),
+            ("mem-1", Box::new(|| entries.unarchive("mem-1"))),
+            ("mem-1", Box::new(|| entries.delete("mem-1"))),
+            ("rule-new", Box::new(|| rules.add(&Rule::new("rule-new".into(), "new".into())))),
+            ("rule-1", Box::new(|| rules.update(&rule))),
+            ("rule-1", Box::new(|| rules.delete("rule-1"))),
+            ("rule-1", Box::new(|| rules.restore_version("rule-1", None, None, None))),
+            ("skill-new", Box::new(|| skills.add(&Skill::new("skill-new".into(), "new".into())))),
+            ("skill-1", Box::new(|| skills.update(&skill))),
+            ("skill-1", Box::new(|| skills.delete("skill-1"))),
+            ("skill-1", Box::new(|| skills.restore_version("skill-1", None, None, None))),
+        ];
+        let rows = || {
+            let conn = rusqlite::Connection::open(rig.root.join("cas.db")).unwrap();
+            ["entries", "rules", "skills", "rule_versions", "skill_versions"].map(|table| {
+                let mut rows = conn.prepare(&format!("SELECT * FROM {table} ORDER BY id")).unwrap();
+                let columns = rows.column_count();
+                rows.query_map([], |row| (0..columns).map(|i| row.get::<_, rusqlite::types::Value>(i))
+                    .collect::<rusqlite::Result<Vec<_>>>()).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            })
+        };
+        for (step, (id, write)) in writes.into_iter().enumerate() {
+            rig.queue.clear().unwrap();
+            let before = rows();
+            rig.fail("INSERT ON sync_queue");
+            let error = write().unwrap_err();
+            assert!(matches!(&error, cas_store::StoreError::PushNotQueued { entity_id, .. } if entity_id == id), "{error}");
+            assert_eq!(rows(), before, "team={team} step={step} {id}");
+            rig.sql("DROP TRIGGER \"INSERT ON sync_queue\";");
+
+            write().unwrap();
+            assert_ne!(rows(), before, "team={team} step={step} {id}");
+            let queued = rig.queue.list_all(20).unwrap();
+            assert_eq!(queued.iter().map(|row| row.entity_id.as_str()).collect::<Vec<_>>(), [id], "team={team} step={step}");
+        }
+
+        // An entry that stays local drops its queued push, or is not saved.
+        merged.content = "EDITED AGAIN".into();
+        entries.update(&merged).unwrap();
+        merged.tags = vec!["user-prompt".into()];
+        rig.fail("DELETE ON sync_queue");
+        entries.update(&merged).unwrap_err();
+        assert!(entries.get("mem-2").unwrap().tags.is_empty(), "team={team}");
+        rig.sql("DROP TRIGGER \"DELETE ON sync_queue\";");
+        entries.update(&merged).unwrap();
+        assert!(rig.queue.list_all(20).unwrap().iter().all(|row| row.entity_id != "mem-2"), "team={team}");
+    }
+}

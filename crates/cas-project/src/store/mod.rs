@@ -150,6 +150,7 @@ mod quarantine_task;
 // is how the retroactive backfill CLI and the auto-promote write path
 // stay in lockstep.
 pub mod share_policy;
+mod queued_save;
 mod syncing;
 mod syncing_entry;
 mod syncing_skill;

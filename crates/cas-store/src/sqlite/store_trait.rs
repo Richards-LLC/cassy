@@ -150,8 +150,15 @@ impl Store for SqliteStore {
         self.store_cas_dir()
     }
 
-    fn entries_in_cas_db(&self) -> bool {
-        true
+    fn with_commit_step(&self, db: &Path, step: crate::CommitStep) -> Option<Box<dyn Store>> {
+        crate::shared_db::is_open_on(&self.conn, db).then(|| {
+            Box::new(Self {
+                conn: std::sync::Arc::clone(&self.conn),
+                cas_dir: self.cas_dir.clone(),
+                origin_project: self.origin_project.clone(),
+                commit_step: Some(step),
+            }) as Box<dyn Store>
+        })
     }
 
     fn close(&self) -> Result<()> {

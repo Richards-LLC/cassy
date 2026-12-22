@@ -876,6 +876,7 @@ pub fn install<H: DeliveryHost + 'static>(host: &'static H) {
     crate::host_slot::install(&HOST, host as &'static dyn DeliveryHost, std::any::TypeId::of::<H>());
 }
 
+#[track_caller]
 pub fn delivery_host() -> &'static dyn DeliveryHost {
     crate::host_slot::get(&HOST).expect("Cassy delivery host is not installed")
 }

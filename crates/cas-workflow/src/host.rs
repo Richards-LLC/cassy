@@ -58,6 +58,7 @@ pub struct Application;
 impl std::ops::Deref for Application {
     type Target = dyn WorkflowHost;
 
+    #[track_caller]
     fn deref(&self) -> &Self::Target {
         host()
     }
@@ -82,6 +83,7 @@ pub(crate) fn try_host() -> Option<&'static dyn WorkflowHost> {
 ///
 /// When no host is installed: a `cas_workflow` unit test reached an
 /// application service.
+#[track_caller]
 pub fn host() -> &'static dyn WorkflowHost {
     match HOST.get() {
         Some(host) => *host,

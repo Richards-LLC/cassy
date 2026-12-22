@@ -13,6 +13,7 @@ pub fn install<H: Host + 'static>(host: &'static H) {
     crate::host_slot::install(&HOST, host as &'static dyn Host, std::any::TypeId::of::<H>());
 }
 
+#[track_caller]
 pub fn hooks() -> &'static dyn Host {
     crate::host_slot::get(&HOST).expect("Cassy daemon runtime host is not installed")
 }

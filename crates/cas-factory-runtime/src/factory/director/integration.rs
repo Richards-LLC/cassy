@@ -18,6 +18,7 @@ pub fn install<H: DirectorHost + 'static>(host: &'static H) {
     crate::host_slot::install(&HOST, host as &'static dyn DirectorHost, std::any::TypeId::of::<H>());
 }
 
+#[track_caller]
 pub(super) fn host() -> &'static dyn DirectorHost {
     crate::host_slot::get(&HOST).expect("Cassy director host is not installed")
 }

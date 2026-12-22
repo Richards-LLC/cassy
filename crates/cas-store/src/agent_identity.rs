@@ -16,11 +16,15 @@ pub fn resolve_agent_identity(agent_store: &dyn AgentStore, token: &str) -> Opti
         return None;
     }
     let agents = agent_store.list(None).ok()?;
-    agents
-        .iter()
-        .find(|agent| agent.id.eq_ignore_ascii_case(token))
-        .or_else(|| agents.iter().find(|agent| agent.name.eq_ignore_ascii_case(token)))
-        .cloned()
+    resolve_token(&agents, token, |agent| (&agent.id, &agent.name)).cloned()
+}
+
+/// The row an assignee names, from rows ordered newest first: an id wins over
+/// a name, and a shared name means its newest registration.
+pub(crate) fn resolve_token<'a, T>(rows: &'a [T], token: &str, identity: impl Fn(&T) -> (&str, &str)) -> Option<&'a T> {
+    rows.iter()
+        .find(|row| task_assignee_matches(Some(token), identity(row).0, ""))
+        .or_else(|| rows.iter().find(|row| task_assignee_matches(Some(token), "", identity(row).1)))
 }
 
 /// Whether a task's assignee belongs to the supplied registered caller.

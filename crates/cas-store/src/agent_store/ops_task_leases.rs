@@ -45,21 +45,7 @@ impl SqliteAgentStore {
             .into_iter()
             .filter(|(lease, _)| lease.expires_at > now)
             .filter_map(|(lease, assignee)| {
-                let token = assignee.as_deref()?.trim();
-                if token.is_empty() {
-                    return None;
-                }
-                // Match task lifecycle's identity resolution: ids take precedence
-                // over names; a reused display name resolves to the newest session.
-                let assigned = identities
-                    .iter()
-                    .find(|(id, _)| id.eq_ignore_ascii_case(token))
-                    .or_else(|| {
-                        identities
-                            .iter()
-                            .find(|(_, name)| name.eq_ignore_ascii_case(token))
-                    });
-                assigned
+                crate::agent_identity::resolve_token(&identities, assignee.as_deref()?, |(id, name)| (id, name))
                     .filter(|(id, _)| id.eq_ignore_ascii_case(agent_id))
                     .map(|_| lease)
             })

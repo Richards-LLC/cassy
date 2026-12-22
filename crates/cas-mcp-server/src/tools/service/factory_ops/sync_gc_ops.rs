@@ -235,7 +235,10 @@ impl CasService {
             .unwrap_or_else(|| "main".to_string());
 
         for worker in workers {
-            let binding = bindings.get(&worker.name);
+            let binding = bindings
+                .iter()
+                .find(|(assignee, _)| cas_types::task_assignee_matches(Some(assignee), &worker.id, &worker.name))
+                .map(|(_, binding)| binding);
 
             // cas-6cdc (GH #884/#885): `sync_worker_clone` runs `git rebase`
             // in the registered worker path. Git temporarily detaches HEAD

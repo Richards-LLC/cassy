@@ -604,12 +604,12 @@ pub(super) fn awaiting_merge_delivery_is_already_integrated(
 /// (cas-5884).
 pub(super) fn worker_task_bindings(
     cas_root: &std::path::Path,
-) -> std::collections::HashMap<String, WorkerTaskBinding> {
+) -> Vec<(String, WorkerTaskBinding)> {
     use cas_types::TaskStatus;
 
-    let mut map = std::collections::HashMap::new();
+    let mut bindings = Vec::new();
     let Ok(store) = crate::store::open_task_store_local(cas_root) else {
-        return map;
+        return bindings;
     };
     for status in [
         TaskStatus::InProgress,
@@ -629,14 +629,14 @@ pub(super) fn worker_task_bindings(
                 format!("{} [{}]", task.id, status)
             };
             let affinity = task_branch_affinity(store.as_ref(), &task);
-            map.entry(assignee).or_insert(WorkerTaskBinding {
+            bindings.push((assignee, WorkerTaskBinding {
                 label,
                 blocks_rebase: status != TaskStatus::Open,
                 affinity,
-            });
+            }));
         }
     }
-    map
+    bindings
 }
 
 /// Why `sync_all_workers` must not touch a given worktree (cas-0a6f / GH #103,

@@ -423,7 +423,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
             .list(None)
             .map_err(error)?
             .into_iter()
-            .filter(|a| a.role == AgentRole::Worker && (a.name == worker || a.id == worker))
+            .filter(|a| a.role == AgentRole::Worker && cas_types::task_assignee_matches(Some(worker), &a.id, &a.name))
             .max_by_key(|a| a.registered_at)
         else {
             return Ok(None);

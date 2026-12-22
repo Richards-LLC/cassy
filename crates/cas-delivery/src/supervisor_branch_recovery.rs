@@ -123,7 +123,7 @@ fn ensure_dead(core: &dyn WorkflowContext, prior: &str) -> Result<()> {
     let rows = agents.list(None)?;
     let matching: Vec<_> = rows
         .iter()
-        .filter(|a| a.name == prior || a.id == prior)
+        .filter(|a| cas_types::task_assignee_matches(Some(prior), &a.id, &a.name))
         .collect();
     for agent in &matching {
         if agent.role != AgentRole::Worker {
@@ -300,7 +300,7 @@ pub fn recover(core: &dyn Any, task_id: &str, payload: &str) -> Result<Receipt> 
         // Only its exact, locally observable dead registration may surrender
         // a lease. A different holder or unknown harness must stay protected.
         if holder.role != AgentRole::Worker
-            || (holder.name != prior && holder.id != prior)
+            || !cas_types::task_assignee_matches(Some(prior), &holder.id, &holder.name)
             || holder.machine_id.as_deref() != Some(Agent::get_or_generate_machine_id().as_str())
             || holder.pid.is_none()
             || (holder.ppid.is_some_and(|pid| pid > 1)

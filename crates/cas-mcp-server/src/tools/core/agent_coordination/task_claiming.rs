@@ -1473,13 +1473,7 @@ impl CasCore {
                 if t.is_terminal() {
                     return false;
                 }
-                match t.assignee.as_deref() {
-                    Some(a) => {
-                        let a_trim = a.trim();
-                        identities.iter().any(|id| id.eq_ignore_ascii_case(a_trim))
-                    }
-                    None => false,
-                }
+                identities.iter().any(|id| cas_types::task_assignee_matches(t.assignee.as_deref(), id, ""))
             })
             .collect();
 

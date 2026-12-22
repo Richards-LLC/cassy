@@ -154,11 +154,7 @@ fn reset_stale_preassign_holder(
     let registered_agents = agents
         .list(None)
         .map_err(|e| format!("could not list current assignee '{holder}': {e}"))?;
-    let holder_name = registered_agents
-        .iter()
-        .find(|agent| cas_types::task_assignee_matches(Some(holder), &agent.id, ""))
-        .map_or(holder, |agent| agent.name.as_str());
-    if cas_runtime::agent_liveness::has_live_agent_named(&registered_agents, holder_name) {
+    if cas_runtime::agent_liveness::has_live_assignee(&registered_agents, holder) {
         return Err(format!("task is still held by live worker '{holder}'"));
     }
     let tasks = open_task_store_cached(cas_dir)

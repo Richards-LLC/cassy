@@ -453,15 +453,6 @@ impl DirectorData {
         }
         let blocks_dependencies = task_store.list_dependencies(Some(DependencyType::Blocks))?;
 
-        // Build assignee to task map for looking up current tasks
-        let mut assignee_tasks: HashMap<String, String> = HashMap::new();
-        for task in &tasks {
-            if task.status == TaskStatus::InProgress
-                && let Some(ref assignee) = task.assignee
-            {
-                assignee_tasks.insert(assignee.clone(), task.id.clone());
-            }
-        }
         let task_by_id: HashMap<String, &Task> =
             tasks.iter().map(|task| (task.id.clone(), task)).collect();
 
@@ -714,8 +705,14 @@ impl DirectorData {
             })
             .map(|a| {
                 agent_id_to_name.insert(a.id.clone(), a.name.clone());
-                // Task assignees store agent names (not IDs), so look up by name
-                let current_task = assignee_tasks.get(&a.name).cloned();
+                let current_task = tasks
+                    .iter()
+                    .rev()
+                    .find(|task| {
+                        task.status == TaskStatus::InProgress
+                            && cas_types::task_assignee_matches(task.assignee.as_deref(), &a.id, &a.name)
+                    })
+                    .map(|task| task.id.clone());
                 let latest_activity = agent_latest_activity.get(&a.id).cloned();
                 let pending_messages = pending_counts.get(&a.name).copied().unwrap_or(0);
                 let pending_supervisor_messages =

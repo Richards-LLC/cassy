@@ -311,8 +311,7 @@ pub fn epic_completion_context(
 
     let owner_live_in_this_session = owner
         .as_deref()
-        .map(|o| session_agent_keys.contains(o))
-        .unwrap_or(false);
+        .is_some_and(|o| session_agent_keys.iter().any(|key| cas_types::task_assignee_matches(Some(o), key, "")));
 
     let supervisor_id = data
         .agents

@@ -98,7 +98,7 @@ fn argue(
         "id": (index + 1).to_string(), "file": issue.file, "line": issue.line, "problem": issue.problem, "steps": issue.triage.repro,
     })).collect();
     let json = |value: serde_json::Value| serde_json::to_string_pretty(&value).map_err(|e| e.to_string());
-    let text = format!("{}## The task\n\n```json\n{}\n```\n\n## The findings\n\n```json\n{}\n```\n",
+    let text = format!("{}\n## The task\n\n```json\n{}\n```\n\n## The findings\n\n```json\n{}\n```\n",
         PROMPT.replace("{base}", &candidate.target_sha), json(about)?, json(findings.into())?);
 
     let mut prompt = ReviewPrompt::second_pass(core, task, dispatch, text, stop);

@@ -12,4 +12,3 @@ Name the line, or the output of what you ran, that decides your answer. If you c
 End with exactly one JSON object and nothing after it:
 
 {"checks":[{"id":"...","outcome":"not_worth_stopping|already_there|false|stands","file":"path","line":1,"why":"one or two sentences: what decides it, and who would meet the problem"}]}
-

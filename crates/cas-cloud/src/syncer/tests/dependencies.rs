@@ -1149,3 +1149,63 @@ async fn cas_fd42_repaired_backlog_pushes_tasks_before_dependency() {
             .is_some()
     );
 }
+
+/// cas-625f: a peer deleted an edge, then this machine recreated it. The late
+/// tombstone removed the new edge and its queued push. Equal times still delete.
+/// The response also carries a stale copy of the edge, and both rows may spell
+/// the project differently.
+#[tokio::test]
+async fn an_older_delete_keeps_a_newer_local_edge_and_its_push() {
+    use super::pull_rig::PullRig;
+    use crate::types::{Dependency, DependencyType};
+
+    let deleted_at = "2026-12-01T02:00:00Z";
+    for team in [false, true] {
+        for (created_at, origin, survives) in [
+            ("2026-12-01T02:00:00.001Z", PullRig::PROJECT.to_string(), true),
+            ("2026-12-01T02:00:00.001Z", format!("github.com/org/{}", PullRig::PROJECT), true),
+            (deleted_at, PullRig::PROJECT.to_string(), false),
+        ] {
+            let rig = PullRig::new(team, &()).await;
+            for id in ["cas-a", "cas-b"] {
+                let mut task = Task::new(id.into(), id.into());
+                task.origin_project = Some(PullRig::PROJECT.into());
+                rig.tasks.add(&task).unwrap();
+            }
+            rig.queue.set_metadata(&rig.position_key(), "2026-12-01T01:00:00Z").unwrap();
+            let scope = if team { format!("{}_", PullRig::TEAM) } else { "personal_".into() };
+            rig.queue.set_metadata(
+                &format!("last_dependency_reconcile_at_{scope}{}", PullRig::PROJECT),
+                &chrono::Utc::now().to_rfc3339(),
+            ).unwrap();
+            let writer = crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+                .with_cloud_config(Arc::new(crate::CloudConfig {
+                    team_id: team.then(|| PullRig::TEAM.into()), team_only: team, ..Default::default()
+                }));
+            let mut edge = Dependency::new("cas-a".into(), "cas-b".into(), DependencyType::Blocks);
+            edge.created_at = created_at.parse().unwrap();
+            writer.add_dependency(&edge).unwrap();
+            let queued = || rig.queue.list_all(10).unwrap().into_iter()
+                .filter(|row| row.entity_type == crate::EntityType::TaskDependency).count();
+            assert_eq!(queued(), 1);
+
+            edge.created_at = "2026-12-01T01:00:00Z".parse().unwrap();
+            let mut stale = team_dependency_fixture(&edge, PullRig::PROJECT, None);
+            let mut delete = team_dependency_fixture(&edge, PullRig::PROJECT, Some("delete"));
+            stale["origin_project"] = serde_json::json!(origin);
+            delete["origin_project"] = serde_json::json!(origin);
+            delete["deleted_at"] = serde_json::json!(deleted_at);
+            rig.answer([serde_json::json!({
+                "task_dependencies": [stale, delete], "pulled_at": "2026-12-01T03:00:00Z",
+            })]);
+            let result = rig.pull();
+
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            let edges = rig.tasks.get_dependencies("cas-a").unwrap().len();
+            assert_eq!((edges, queued()), (survives as usize, survives as usize), "team={team} {created_at} {origin}");
+            assert_eq!(result.deleted_task_dependencies, !survives as usize);
+            let tombstone = rig.queue.dependency_tombstone("cas-a:cas-b:blocks").unwrap();
+            assert_eq!(tombstone.is_some(), !survives);
+        }
+    }
+}

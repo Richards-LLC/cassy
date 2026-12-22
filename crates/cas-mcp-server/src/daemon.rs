@@ -845,6 +845,7 @@ impl EmbeddedDaemon {
                     status.cloud_items_pushed += pushed;
                     status.cloud_items_pulled += pulled;
                     status.last_cloud_sync = Some(Utc::now());
+                    if result.has_errors() { status.last_error = result.errors.first().cloned(); }
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, "Initial cloud sync failed — will retry on next interval");

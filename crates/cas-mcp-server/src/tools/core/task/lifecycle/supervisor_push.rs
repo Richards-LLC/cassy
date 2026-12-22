@@ -726,6 +726,25 @@ pub fn queue_request_changes_notice(
     })
 }
 
+/// cas-1182: tell the assignee once per rejection that its push to a parked
+/// delivery stays unparked until the supervisor rules on the approach.
+pub(crate) fn queue_approach_wait_notice(
+    cas_root: &Path,
+    task: &cas_types::Task,
+    rejections: &str,
+) -> Result<Option<i64>, String> {
+    queue_assignee_notice(cas_root, task, |worker_name| {
+        (
+            format!("approach-ruling-wait:{}:{rejections}:worker:{worker_name}", task.id),
+            format!(
+                "Your push to {} is on its branch, but it is not parked: the delivery has {rejections} rejections, and the supervisor rules on the approach before another version is reviewed. Stop building and wait for that ruling.",
+                task.id
+            ),
+            format!("Wait for the ruling on the approach: {}", task.id),
+        )
+    })
+}
+
 /// cas-46ea: one supervisor receipt when Cassy's verdict close overrode a
 /// worker hold that was not waiting on the verification.
 pub(crate) fn queue_cassy_close_over_hold_receipt(

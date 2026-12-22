@@ -165,6 +165,9 @@ fn ensure_dead(core: &dyn WorkflowContext, prior: &str) -> Result<()> {
 struct RecoveryLease {
     store: std::sync::Arc<dyn cas_store::AgentStore>,
     lease: TaskLease,
+    /// Release reason. `cas_store::branch_recovery` reads it as the durable
+    /// record of who recovered the branch and at which head.
+    outcome: String,
 }
 impl Drop for RecoveryLease {
     fn drop(&mut self) {
@@ -172,7 +175,7 @@ impl Drop for RecoveryLease {
             &self.lease.task_id,
             &self.lease.agent_id,
             self.lease.epoch,
-            "bounded supervisor branch recovery ended",
+            &self.outcome,
         ) {
             tracing::warn!(%error, task_id=%self.lease.task_id, "recovery lease release failed; inspect the recorded recovery intent");
         }
@@ -327,9 +330,10 @@ pub fn recover(core: &dyn Any, task_id: &str, payload: &str) -> Result<Receipt> 
         ClaimResult::Success(lease) => lease,
         _ => bail!("task lease changed before recovery; leave the new holder alone"),
     };
-    let recovery_lease = RecoveryLease {
+    let mut recovery_lease = RecoveryLease {
         store: agents,
         lease,
+        outcome: cas_store::BRANCH_RECOVERY_INCOMPLETE.into(),
     };
 
     // Serialize recoveries in this repository without mutating the source's
@@ -430,6 +434,9 @@ pub fn recover(core: &dyn Any, task_id: &str, payload: &str) -> Result<Receipt> 
         tasks.update_if_current(&next, &before).context("push completed; task changed concurrently, so reload its recorded recovery intent before rebinding")?;
         Ok(())
     })();
+    if recovered.is_ok() {
+        recovery_lease.outcome = format!("{}{}", cas_store::BRANCH_RECOVERY_COMPLETED, request.head);
+    }
     let cleanup = git.run(&[
         "worktree",
         "remove",

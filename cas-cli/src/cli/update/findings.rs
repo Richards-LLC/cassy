@@ -229,7 +229,11 @@ fn push(findings: &mut Vec<Finding>, finding: Finding) {
 
 /// A phase detail in reading order: its cause, then the one remedy it names.
 pub(super) fn cause_and_remedy(detail: &str, output: &str) -> (String, Option<String>) {
-    if let Some(found) = cloud_cause(output) {
+    // An incomplete pull's detail names the first unsaved row; the printed
+    // summary line only counts them, and a rerun cannot show the row again.
+    if !detail.starts_with("cloud sync: Pull incomplete: ")
+        && let Some(found) = cloud_cause(output)
+    {
         return found;
     }
     let mut detail = detail.trim();

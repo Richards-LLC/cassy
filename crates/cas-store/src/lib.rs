@@ -191,6 +191,7 @@ pub use external_verification_gate::{
     assessment_for_outcome, authorize_request, record_assessment,
 };
 pub use qa_batch_store::{
+    BRANCH_RECOVERY_COMPLETED, BRANCH_RECOVERY_INCOMPLETE, BranchRecovery, branch_recovery,
     ProductionCandidate, ProductionCarry, QA_BATCH_RECEIPT_SCHEMA, QA_BATCH_SCHEMA_STATEMENTS, QaBatchReceipt,
     RELEASE_TAG_VERDICT_SCHEMA, RELEASE_VERDICT_SCHEMA,
     defer_qa_batch_evidence, get_qa_batch_receipt,
@@ -719,6 +720,15 @@ pub trait RuleStore: Send + Sync {
 /// A check run on a write transaction's connection; `Err` carries the refusal.
 pub type WriteGuard<'a> = dyn Fn(&rusqlite::Connection) -> std::result::Result<(), String> + 'a;
 
+/// What [`TaskStore::remove_dependency_deleted_at`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyRemoval {
+    Removed,
+    Absent,
+    /// The local edge was created after the deletion, so it stays.
+    KeptNewer,
+}
+
 /// Trait for task storage operations
 pub trait TaskStore: Send + Sync {
     /// Initialize the store (create tables, etc.)
@@ -1156,6 +1166,28 @@ pub trait TaskStore: Send + Sync {
         to_id: &str,
         dep_type: DependencyType,
     ) -> Result<bool>;
+
+    /// Apply a deletion recorded elsewhere at `deleted_at`: remove the edge
+    /// only when it was created at or before then. SQLite compares and deletes
+    /// in one write transaction, so an edge recreated meanwhile survives.
+    fn remove_dependency_deleted_at(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        dep_type: DependencyType,
+        deleted_at: DateTime<Utc>,
+    ) -> Result<DependencyRemoval> {
+        let newer = self.get_dependencies(from_id)?.iter().any(|dep| {
+            dep.to_id == to_id && dep.dep_type == dep_type && dep.created_at > deleted_at
+        });
+        if newer {
+            return Ok(DependencyRemoval::KeptNewer);
+        }
+        Ok(match self.remove_dependency_of_type(from_id, to_id, dep_type)? {
+            true => DependencyRemoval::Removed,
+            false => DependencyRemoval::Absent,
+        })
+    }
 
     /// Get dependencies of a task (what it depends on)
     fn get_dependencies(&self, task_id: &str) -> Result<Vec<Dependency>>;

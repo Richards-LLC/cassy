@@ -7,7 +7,7 @@ use crate::accounts::FinalRootCleanupHooks as _;
 use crate::config::LlmRoleConfig;
 use crate::tools::core::workflow_bindings::run_harness;
 
-use super::super::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_COVERAGE_REQUIRED};
+use super::super::verification_tools::{INVALID_VERIFICATION_ISSUES, VERDICT_APPROACH_REQUIRED, VERDICT_COVERAGE_REQUIRED};
 
 mod prompt;
 mod rejection;
@@ -15,6 +15,7 @@ mod reviewer;
 pub use reviewer::codex_verifier_model;
 use reviewer::{reviewer_cli, reviewer_first, reviewer_settings, verifier_recipe};
 pub use prompt::{independent_prompt, prompt};
+pub use prompt::APPROACH_REVIEW;
 
 pub const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
 const PROOF_DRIFT_CODE: &str = "verifier_dispatch_proof_drift";
@@ -1003,7 +1004,7 @@ pub fn launch_with_runner(
             }
             match review(&worker, &task, &live, &child.id, result, &output, prompt.asks_coverage()) {
                 // One correction round on this dispatch; nothing was recorded.
-                Err(refusal) if [INVALID_VERIFICATION_ISSUES, VERDICT_COVERAGE_REQUIRED, INVALID_VERDICT_FIELDS].iter().any(|code| refusal.contains(code)) => {
+                Err(refusal) if [INVALID_VERIFICATION_ISSUES, VERDICT_COVERAGE_REQUIRED, VERDICT_APPROACH_REQUIRED, INVALID_VERDICT_FIELDS].iter().any(|code| refusal.contains(code)) => {
                     let previous = std::fs::read(&output).unwrap_or_default();
                     let previous: String = String::from_utf8_lossy(&previous).chars().take(CORRECTION_ECHO_CHARS).collect();
                     prompt.correct(format!(
@@ -1663,8 +1664,10 @@ fn review(
     arguments.insert("dispatch_id".into(), serde_json::json!(dispatch.id));
     arguments.insert("verifier_capability".into(), serde_json::Value::Null);
     arguments.insert("duration_ms".into(), serde_json::Value::Null);
-    if let Some(coverage) = arguments.get_mut("coverage").filter(|coverage| coverage.is_object()) {
-        *coverage = coverage.to_string().into();
+    for field in ["coverage", "approach"] {
+        if let Some(value) = arguments.get_mut(field).filter(|value| value.is_object()) {
+            *value = value.to_string().into();
+        }
     }
     let verification_type =
         crate::tools::core::task::lifecycle::close_ops::required_verification_type(task.task_type);

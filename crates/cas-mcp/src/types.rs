@@ -1292,6 +1292,13 @@ pub struct VerificationAddRequest {
     #[serde(default)]
     pub coverage: Option<String>,
 
+    /// Whether the approach stands, and the simplest safe version.
+    #[schemars(
+        description = "JSON object {\"stands\":true|false,\"why\":\"...\",\"simplest\":\"...\"}. Required to reject a task that was rejected before."
+    )]
+    #[serde(default)]
+    pub approach: Option<String>,
+
     /// Files that were reviewed
     #[schemars(description = "Comma-separated list of files that were reviewed")]
     #[serde(default)]

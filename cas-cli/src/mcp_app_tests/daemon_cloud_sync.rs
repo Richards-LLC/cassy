@@ -127,3 +127,51 @@ async fn shutdown_mid_sync_still_runs_the_final_sync_cas_2c75() {
     tokio::time::timeout(Duration::from_secs(30), run).await.unwrap().unwrap().unwrap();
     assert_eq!(pulls.load(Ordering::SeqCst), 3, "the final sync found the store lease still held");
 }
+
+/// cas-625f: the startup sync recorded a completed sync and no error although
+/// a pulled row was not saved.
+#[tokio::test]
+async fn startup_sync_records_a_row_that_was_not_saved_cas_625f() {
+    let team = "550e8400-e29b-41d4-a716-446655440000";
+    for team in [None, Some(team)] {
+        let env = TestEnvGuard::temp_home();
+        let root = init_cas_dir(&env.home().join("project")).unwrap();
+        crate::cloud::set_canonical_id_in_config_toml(&root, "lost-row").unwrap();
+        let server = MockServer::start().await;
+        let mut cloud = CloudConfig::default();
+        cloud.endpoint = server.uri();
+        cloud.token = Some("synthetic-token".into());
+        if let Some(team) = team {
+            cloud.set_team(team, "fixture-team");
+        }
+        cloud.save_to_cas_dir(&root).unwrap();
+        let mut row = serde_json::to_value(crate::types::Entry::new("mem-lost".into(), "cloud".into())).unwrap();
+        row["project_id"] = serde_json::json!("lost-row");
+        let route = team.map_or("/api/sync/pull".into(), |team| format!("/api/teams/{team}/sync/pull"));
+        Mock::given(method("GET")).and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "entries": [row], "pulled_at": "2026-12-01T01:00:00Z",
+            }))).mount(&server).await;
+        rusqlite::Connection::open(root.join("cas.db")).unwrap().execute_batch(
+            "CREATE TRIGGER fault BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        ).unwrap();
+        let daemon = Arc::new(EmbeddedDaemon::new(EmbeddedDaemonConfig {
+            cas_root: root, index_code: false, min_idle_secs: 0, code_index_interval_secs: 1000,
+            cloud_sync_interval_secs: 2000, maintenance_interval_secs: 10000,
+            index_history: false, index_history_docs: false, embed_drain: false,
+            ..Default::default()
+        }));
+        let worker = daemon.clone();
+        let run = tokio::spawn(async move { worker.run().await });
+        let status = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let status = daemon.status().await;
+                if status.last_cloud_sync.is_some() { break status; }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await.unwrap();
+        daemon.shutdown();
+        tokio::time::timeout(Duration::from_secs(30), run).await.unwrap().unwrap().unwrap();
+        assert!(status.last_error.is_some_and(|error| error.contains("mem-lost")), "team={team:?}");
+    }
+}

@@ -2135,7 +2135,7 @@ impl LlmConfig {
         }
     }
 
-    /// Store a per-role config key; an empty or [`Self::INHERIT`] value clears it.
+    /// Store a per-role config key; an empty value clears it.
     pub(crate) fn set_role_field(&mut self, key: &str, value: &str) {
         let Some((role, field)) = key.strip_prefix("llm.").and_then(|key| key.split_once('.')) else { return };
         let role = match role {
@@ -2151,7 +2151,7 @@ impl LlmConfig {
             "reasoning_effort" => &mut role.reasoning_effort,
             _ => return,
         };
-        *slot = (!value.is_empty() && value != Self::INHERIT).then(|| value.to_string());
+        *slot = (!value.is_empty()).then(|| value.to_string());
     }
 
     /// Resolve the harness for a given role.

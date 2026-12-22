@@ -1294,17 +1294,18 @@ mod tests {
         let keys: Vec<String> = ["supervisor", "worker", "reviewer"].iter()
             .flat_map(|role| ["harness", "model", "reasoning_effort"].map(|field| format!("llm.{role}.{field}")))
             .collect();
-        for values in [["codex", "o4-mini", "high"], ["", "", ""]] {
+        for values in [["codex", "o4-mini", "high"], ["(inherit)"; 3]] {
             let original = Config::load(&root).unwrap();
             let mut edited = original.clone();
             for (key, value) in keys.iter().zip(values.iter().cycle()) {
                 edited.set(key, value).unwrap();
             }
-            save_editor_changes(&original, &edited, &HashSet::new(), &root).unwrap();
+            // The editor's reset sets the default and marks the key.
+            let resets = keys.iter().filter(|_| values[0] == "(inherit)").cloned().collect();
+            save_editor_changes(&original, &edited, &resets, &root).unwrap();
             let saved = Config::load(&root).unwrap();
             for (key, value) in keys.iter().zip(values.iter().cycle()) {
-                let expected = if value.is_empty() { "(inherit)" } else { value };
-                assert_eq!(saved.get(key).as_deref(), Some(expected), "{key}");
+                assert_eq!(saved.get(key).as_deref(), Some(*value), "{key}");
             }
             let on_disk = std::fs::read_to_string(root.join("config.toml")).unwrap();
             assert!(!on_disk.contains("(inherit)"), "{on_disk}");

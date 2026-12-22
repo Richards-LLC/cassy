@@ -71,14 +71,14 @@ impl Config {
         // into a hard error the moment llm.harness's seed default stopped
         // being the literal "claude", and left plain `set(key, "")` with no
         // way to reach the clear branch at all (cas-fbac). Scoped to fields
-        // whose `default` is literally "(default)" — every other field's
+        // whose `default` is literally "(default)" or "(inherit)" — every other field's
         // constraints (e.g. `NotEmpty`) still apply to "" unchanged. Every
         // match arm below already treats an empty string as "clear this
         // field to None", so routing both spellings to "" here reuses that
         // existing clear-path instead of adding a second one.
         let value = if let Some(meta) = meta::registry().get(key) {
-            let is_default_shaped = meta.default == "(default)";
-            if is_default_shaped && (value == "(default)" || value.is_empty()) {
+            let is_default_shaped = matches!(meta.default, "(default)" | LlmConfig::INHERIT);
+            if is_default_shaped && (value == meta.default || value.is_empty()) {
                 ""
             } else {
                 meta.validate(value).map_err(MemError::Parse)?;

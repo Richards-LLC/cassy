@@ -1003,14 +1003,12 @@ check_next_version_literals() {
 readonly src_runtime_manifest_dir_pattern='Path::new\(env!\("CARGO_MANIFEST_DIR"\)\)|PathBuf::from\(env!\("CARGO_MANIFEST_DIR"\)\)|env!\("CARGO_MANIFEST_DIR"\)\)\.(join|parent)\(|(fs::[a-z_]+|File::open)\(\s*&?\s*(concat!\(\s*)?env!\("CARGO_MANIFEST_DIR"\)|format!\([^;]*env!\("CARGO_MANIFEST_DIR"\)|=\s*env!\("CARGO_MANIFEST_DIR"\)\s*;|(^|[^(]|[^!]\()concat!\(\s*env!\("CARGO_MANIFEST_DIR"\)'
 readonly -a src_runtime_manifest_dir_roots=(cas-cli/src crates/*/src crates/*/tests)
 # cas::test_paths::workspace_root() is the one sanctioned runtime probe; its
-# callers guard it with an explicit SKIP when the checkout is absent. The two
-# crate tests are reviewed: an #[ignore]d live-traffic contract test, and a
-# fallback reached only when no test_tui binary sits beside the test binary.
+# callers guard it with an explicit SKIP when the checkout is absent. The
+# crate test is reviewed: an #[ignore]d live-traffic contract test.
 readonly -a src_runtime_manifest_dir_reviewed=(
     cas-cli/src/test_paths.rs
     crates/cas-runtime/src/test_paths.rs
     crates/cas-mux/tests/claude_factory_contract_runtime.rs
-    crates/cas-tui-test/tests/tui_e2e_test.rs
 )
 
 # Runtime manifest-dir reads in the given files, minus the reviewed ones.

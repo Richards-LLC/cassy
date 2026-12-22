@@ -42,9 +42,6 @@ pub const MAGIC: [u8; 8] = [b'C', b'A', b'S', b'R', b'E', b'C', 0x00, 0x01];
 /// Current format version
 pub const FORMAT_VERSION: u16 = 1;
 
-/// Default keyframe interval in milliseconds (30 seconds)
-pub const DEFAULT_KEYFRAME_INTERVAL_MS: u64 = 30_000;
-
 /// Recording file header containing metadata about the recording.
 ///
 /// This is written at the start of every `.rec` file and contains
@@ -220,45 +217,6 @@ impl KeyframeIndex {
         self.entries.push(entry);
     }
 
-    fn partition_point_at(
-        &self,
-        target_timestamp_ms: u64,
-        mut inspected: impl FnMut(),
-    ) -> usize {
-        self.entries.partition_point(|entry| {
-            inspected();
-            entry.timestamp_ms <= target_timestamp_ms
-        })
-    }
-
-    /// Find the keyframe entry for seeking to the given timestamp.
-    ///
-    /// Returns the keyframe with the largest timestamp <= target,
-    /// or None if the recording has no keyframes.
-    pub fn find_keyframe(&self, target_timestamp_ms: u64) -> Option<&KeyframeEntry> {
-        if self.entries.is_empty() {
-            return None;
-        }
-
-        // Binary search for the largest timestamp <= target
-        let idx = self.partition_point_at(target_timestamp_ms, || {});
-
-        if idx == 0 {
-            // Target is before first keyframe, return first
-            Some(&self.entries[0])
-        } else {
-            // Return the keyframe just before or at the target
-            Some(&self.entries[idx - 1])
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn find_keyframe_comparison_count(&self, target_timestamp_ms: u64) -> usize {
-        let mut comparisons = 0;
-        self.partition_point_at(target_timestamp_ms, || comparisons += 1);
-        comparisons
-    }
-
     /// Get the number of keyframes in the index.
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -331,49 +289,6 @@ mod tests {
 
         let keyframe = RecordingEvent::keyframe(300, 1024, 512);
         assert_eq!(keyframe.timestamp_ms(), 300);
-    }
-
-    #[test]
-    fn test_keyframe_index_find() {
-        let mut index = KeyframeIndex::new();
-        index.add_keyframe(KeyframeEntry {
-            timestamp_ms: 0,
-            event_offset: 100,
-            snapshot_offset: 200,
-        });
-        index.add_keyframe(KeyframeEntry {
-            timestamp_ms: 30_000,
-            event_offset: 5000,
-            snapshot_offset: 6000,
-        });
-        index.add_keyframe(KeyframeEntry {
-            timestamp_ms: 60_000,
-            event_offset: 10000,
-            snapshot_offset: 12000,
-        });
-
-        // Before first keyframe - returns first
-        let kf = index.find_keyframe(0).unwrap();
-        assert_eq!(kf.timestamp_ms, 0);
-
-        // Exactly at keyframe
-        let kf = index.find_keyframe(30_000).unwrap();
-        assert_eq!(kf.timestamp_ms, 30_000);
-
-        // Between keyframes - returns earlier one
-        let kf = index.find_keyframe(45_000).unwrap();
-        assert_eq!(kf.timestamp_ms, 30_000);
-
-        // After last keyframe
-        let kf = index.find_keyframe(90_000).unwrap();
-        assert_eq!(kf.timestamp_ms, 60_000);
-    }
-
-    #[test]
-    fn test_keyframe_index_empty() {
-        let index = KeyframeIndex::new();
-        assert!(index.find_keyframe(1000).is_none());
-        assert!(index.is_empty());
     }
 
     #[test]

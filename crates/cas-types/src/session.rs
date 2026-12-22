@@ -145,68 +145,6 @@ impl Session {
     pub fn is_active(&self) -> bool {
         self.ended_at.is_none()
     }
-
-    /// Increment entries created counter
-    pub fn increment_entries(&mut self) {
-        self.entries_created += 1;
-    }
-
-    /// Increment tasks closed counter
-    pub fn increment_tasks(&mut self) {
-        self.tasks_closed += 1;
-    }
-
-    /// Increment tool uses counter
-    pub fn increment_tool_uses(&mut self) {
-        self.tool_uses += 1;
-    }
-
-    /// Increment delight count
-    pub fn increment_delight(&mut self) {
-        self.delight_count += 1;
-    }
-
-    /// Set the friction score (clamped to 0.0-1.0)
-    pub fn set_friction_score(&mut self, score: f32) {
-        self.friction_score = Some(score.clamp(0.0, 1.0));
-    }
-
-    /// Set the session outcome directly
-    pub fn set_outcome(&mut self, outcome: SessionOutcome) {
-        self.outcome = Some(outcome);
-    }
-
-    /// Compute and set the session outcome based on metrics
-    ///
-    /// Outcome computation logic:
-    /// - TasksCompleted: tasks_closed > 0
-    /// - LearningsCreated: entries_created > 0 AND tasks_closed == 0
-    /// - Exploration: tool_uses > 0 AND entries_created == 0 AND tasks_closed == 0
-    /// - Abandoned: none of the above (started but nothing productive)
-    ///
-    /// Note: Error outcome should be set explicitly via set_outcome() when errors occur.
-    pub fn compute_outcome(&mut self) {
-        // Don't overwrite if outcome was set explicitly (e.g., Error)
-        if self.outcome.is_some() {
-            return;
-        }
-
-        self.outcome = Some(if self.tasks_closed > 0 {
-            SessionOutcome::TasksCompleted
-        } else if self.entries_created > 0 {
-            SessionOutcome::LearningsCreated
-        } else if self.tool_uses > 0 {
-            SessionOutcome::Exploration
-        } else {
-            SessionOutcome::Abandoned
-        });
-    }
-
-    /// End the session, compute duration, and determine outcome
-    pub fn end_with_outcome(&mut self) {
-        self.end();
-        self.compute_outcome();
-    }
 }
 
 impl Default for Session {
@@ -262,22 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn test_increment_counters() {
-        let mut session = Session::default();
-
-        session.increment_entries();
-        session.increment_entries();
-        session.increment_tasks();
-        session.increment_tool_uses();
-        session.increment_tool_uses();
-        session.increment_tool_uses();
-
-        assert_eq!(session.entries_created, 2);
-        assert_eq!(session.tasks_closed, 1);
-        assert_eq!(session.tool_uses, 3);
-    }
-
-    #[test]
     fn test_session_outcome_display() {
         assert_eq!(
             SessionOutcome::TasksCompleted.to_string(),
@@ -307,99 +229,5 @@ mod tests {
             SessionOutcome::Exploration
         );
         assert!(SessionOutcome::from_str("invalid").is_err());
-    }
-
-    #[test]
-    fn test_compute_outcome_tasks_completed() {
-        let mut session = Session::default();
-        session.increment_tasks();
-        session.increment_entries(); // Also has entries, but tasks take priority
-        session.compute_outcome();
-
-        assert_eq!(session.outcome, Some(SessionOutcome::TasksCompleted));
-    }
-
-    #[test]
-    fn test_compute_outcome_learnings_created() {
-        let mut session = Session::default();
-        session.increment_entries();
-        session.increment_tool_uses();
-        session.compute_outcome();
-
-        assert_eq!(session.outcome, Some(SessionOutcome::LearningsCreated));
-    }
-
-    #[test]
-    fn test_compute_outcome_exploration() {
-        let mut session = Session::default();
-        session.increment_tool_uses();
-        session.increment_tool_uses();
-        session.compute_outcome();
-
-        assert_eq!(session.outcome, Some(SessionOutcome::Exploration));
-    }
-
-    #[test]
-    fn test_compute_outcome_abandoned() {
-        let mut session = Session::default();
-        session.compute_outcome();
-
-        assert_eq!(session.outcome, Some(SessionOutcome::Abandoned));
-    }
-
-    #[test]
-    fn test_compute_outcome_preserves_explicit() {
-        let mut session = Session::default();
-        session.set_outcome(SessionOutcome::Error);
-        session.increment_tasks(); // Would normally be TasksCompleted
-        session.compute_outcome();
-
-        // Should preserve the explicitly set Error outcome
-        assert_eq!(session.outcome, Some(SessionOutcome::Error));
-    }
-
-    #[test]
-    fn test_end_with_outcome() {
-        let mut session = Session::default();
-        session.increment_tasks();
-        session.end_with_outcome();
-
-        assert!(!session.is_active());
-        assert!(session.ended_at.is_some());
-        assert_eq!(session.outcome, Some(SessionOutcome::TasksCompleted));
-    }
-
-    #[test]
-    fn test_friction_score_clamped() {
-        let mut session = Session::default();
-
-        session.set_friction_score(0.5);
-        assert_eq!(session.friction_score, Some(0.5));
-
-        session.set_friction_score(-0.5);
-        assert_eq!(session.friction_score, Some(0.0));
-
-        session.set_friction_score(1.5);
-        assert_eq!(session.friction_score, Some(1.0));
-    }
-
-    #[test]
-    fn test_delight_count() {
-        let mut session = Session::default();
-
-        session.increment_delight();
-        session.increment_delight();
-        session.increment_delight();
-
-        assert_eq!(session.delight_count, 3);
-    }
-
-    #[test]
-    fn test_new_session_has_signal_fields() {
-        let session = Session::new("test".to_string(), "/".to_string(), None);
-
-        assert_eq!(session.outcome, None);
-        assert_eq!(session.friction_score, None);
-        assert_eq!(session.delight_count, 0);
     }
 }

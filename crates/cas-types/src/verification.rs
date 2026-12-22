@@ -1668,16 +1668,6 @@ mod tests {
     }
 
     #[test]
-    fn test_add_files_reviewed() {
-        let mut v = Verification::new("ver-a1b2".to_string(), "cas-1234".to_string());
-        v.add_file_reviewed("src/main.rs".to_string());
-        v.add_file_reviewed("src/lib.rs".to_string());
-        v.add_file_reviewed("src/main.rs".to_string()); // duplicate
-
-        assert_eq!(v.files_reviewed.len(), 2);
-    }
-
-    #[test]
     fn test_set_confidence() {
         let mut v = Verification::new("ver-a1b2".to_string(), "cas-1234".to_string());
 

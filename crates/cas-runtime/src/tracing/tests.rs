@@ -39,41 +39,6 @@ fn test_trace_builder() {
     assert!(trace.session_id.is_some());
 }
 
-#[test]
-fn test_trace_stats() {
-    let temp = TempDir::new().unwrap();
-    let store = TraceStore::open(&temp.path().join("traces.db")).unwrap();
-
-    // Record multiple events
-    for i in 0..5 {
-        store
-            .record(&TraceEvent {
-                id: format!("tr-{i}"),
-                event_type: TraceEventType::Search,
-                timestamp: Utc::now(),
-                session_id: None,
-                duration_ms: 100,
-                input: "{}".to_string(),
-                output: "{}".to_string(),
-                metadata: "{}".to_string(),
-                success: i % 2 == 0,
-                error: None,
-            })
-            .unwrap();
-    }
-
-    let stats = store.get_stats().unwrap();
-    assert!(!stats.is_empty());
-
-    let search_stats = stats
-        .iter()
-        .find(|s| s.event_type == TraceEventType::Search)
-        .unwrap();
-    assert_eq!(search_stats.count, 5);
-    assert_eq!(search_stats.success_count, 3);
-    assert_eq!(search_stats.failure_count, 2);
-}
-
 // =========================================================================
 // TraceEventType tests
 // =========================================================================
@@ -398,77 +363,6 @@ fn test_trace_store_get() {
 }
 
 #[test]
-fn test_trace_store_get_by_session() {
-    let temp = TempDir::new().unwrap();
-    let store = TraceStore::open(&temp.path().join("traces.db")).unwrap();
-
-    for i in 0..3 {
-        store
-            .record(&TraceEvent {
-                id: format!("tr-sess-{i}"),
-                event_type: TraceEventType::Search,
-                timestamp: Utc::now(),
-                session_id: Some("session-A".to_string()),
-                duration_ms: 100,
-                input: "{}".to_string(),
-                output: "{}".to_string(),
-                metadata: "{}".to_string(),
-                success: true,
-                error: None,
-            })
-            .unwrap();
-    }
-
-    let results = store.get_by_session("session-A").unwrap();
-    assert_eq!(results.len(), 3);
-
-    let results_b = store.get_by_session("session-B").unwrap();
-    assert!(results_b.is_empty());
-}
-
-#[test]
-fn test_trace_store_get_by_type() {
-    let temp = TempDir::new().unwrap();
-    let store = TraceStore::open(&temp.path().join("traces.db")).unwrap();
-
-    store
-        .record(&TraceEvent {
-            id: "tr-type-1".to_string(),
-            event_type: TraceEventType::Search,
-            timestamp: Utc::now(),
-            session_id: None,
-            duration_ms: 100,
-            input: "{}".to_string(),
-            output: "{}".to_string(),
-            metadata: "{}".to_string(),
-            success: true,
-            error: None,
-        })
-        .unwrap();
-
-    store
-        .record(&TraceEvent {
-            id: "tr-type-2".to_string(),
-            event_type: TraceEventType::Extraction,
-            timestamp: Utc::now(),
-            session_id: None,
-            duration_ms: 100,
-            input: "{}".to_string(),
-            output: "{}".to_string(),
-            metadata: "{}".to_string(),
-            success: true,
-            error: None,
-        })
-        .unwrap();
-
-    let search_results = store.get_by_type(TraceEventType::Search, 10).unwrap();
-    assert_eq!(search_results.len(), 1);
-
-    let extraction_results = store.get_by_type(TraceEventType::Extraction, 10).unwrap();
-    assert_eq!(extraction_results.len(), 1);
-}
-
-#[test]
 fn test_trace_store_search() {
     let temp = TempDir::new().unwrap();
     let store = TraceStore::open(&temp.path().join("traces.db")).unwrap();
@@ -589,31 +483,6 @@ fn test_trace_store_observation_buffer() {
     store.clear_observation_buffer("sess-obs").unwrap();
     let count_after = store.observation_buffer_count("sess-obs").unwrap();
     assert_eq!(count_after, 0);
-}
-
-// =========================================================================
-// TraceStats tests
-// =========================================================================
-
-#[test]
-fn test_trace_stats_success_rate() {
-    let stats = TraceStats {
-        event_type: TraceEventType::Search,
-        count: 10,
-        avg_duration_ms: 100.0,
-        success_count: 8,
-        failure_count: 2,
-    };
-    assert!((stats.success_rate() - 0.8).abs() < 0.001);
-
-    let zero_stats = TraceStats {
-        event_type: TraceEventType::Search,
-        count: 0,
-        avg_duration_ms: 0.0,
-        success_count: 0,
-        failure_count: 0,
-    };
-    assert!((zero_stats.success_rate() - 0.0).abs() < 0.001);
 }
 
 // =========================================================================

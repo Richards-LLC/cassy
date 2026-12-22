@@ -96,6 +96,7 @@ pub(super) enum HubStartDecision {
 pub(super) struct HubRestartSpec {
     bind: IpAddr,
     pub(super) port: u16,
+    pub(super) preferred_port: Option<u16>,
     pub(super) transport_mode: HubTransportMode,
     pub(super) tailscale_port: u16,
 }
@@ -1006,6 +1007,9 @@ fn start_with_output_resolved(
         .or_else(|| TailscaleServeManager::new(paths.root()).socket().map(ToOwned::to_owned)) {
         command.env("TAILSCALE_SOCKET", socket);
     }
+    if let Some(port) = args.preferred_port {
+        command.arg("--preferred-port").arg(port.to_string());
+    }
     if let Some((port, target)) = prior_serve_target {
         command
             .arg("--prior-tailscale-serve-port")
@@ -1522,8 +1526,12 @@ pub(super) fn update_restart_spec(
         bind,
         // A recordless legacy route does not preserve the old bind port. Let
         // the kernel choose a free port rather than colliding with another
-        // hub's well-known port on the same machine.
-        port: record.map_or(0, |record| record.port),
+        // hub's well-known port on the same machine. A port the kernel chose
+        // is only a preference: another process can take it once the hub dies.
+        port: record.map_or(0, |record| if record.kernel_assigned_port { 0 } else { record.port }),
+        preferred_port: record
+            .filter(|record| record.kernel_assigned_port)
+            .map(|record| record.port),
         transport_mode,
         tailscale_port: receipt
             .map(|receipt| receipt.https_port)
@@ -1821,6 +1829,7 @@ pub(crate) fn restart_stale_hub(
     let args = HubServeArgs {
         bind: spec.bind,
         port: spec.port,
+        preferred_port: spec.preferred_port,
         ..HubServeArgs::default()
     };
     let attempt = || -> Result<bool> {

@@ -120,6 +120,7 @@ fn write_stale_record(home: &Path, cgroup: PathBuf) {
             tailscale_serve_target: None,
             transport_warning: None,
             nofile_limit: None,
+            kernel_assigned_port: false,
         })
         .expect("write stale hub record");
 }

@@ -407,7 +407,12 @@ export class LaunchSheet {
   private listing: Load<BrowseListing> = { status: "idle" };
   private selection: Selection | undefined;
   private cli: SupervisorCli = "claude";
-  private cliChosen = false;
+  /** The supervisor chosen by hand; a machine without it runs another, and one that has it gets it back. */
+  private picked: SupervisorCli | undefined;
+  /** The supervisors this machine's last answer said it doesn't have. */
+  private missing = new Set<SupervisorCli>();
+  /** Why the form isn't on the supervisor it would otherwise use. */
+  private moved = "";
   private profiles: Load<LaunchProfiles> = { status: "idle" };
   /** The account chosen by hand per supervisor, so moving along the strip and back keeps it. */
   private accounts: Partial<Record<SupervisorCli, string>> = {};
@@ -458,7 +463,7 @@ export class LaunchSheet {
     // Every open starts from the machine's defaults: a supervisor, worker
     // count or filter left from the last launch must never ride along
     // unseen (cas-0f51 QA F01).
-    this.cliChosen = false;
+    this.picked = undefined;
     this.query = "";
     this.workers = 0;
     // Open first: what the machine line says on opening is spoken inside the dialog (cas-5e11).
@@ -597,7 +602,9 @@ export class LaunchSheet {
     this.clearProjectMissing();
     this.refusal = undefined;
     const machine = this.machine();
-    if (!this.cliChosen) this.cli = defaultSupervisorCli(machine);
+    this.missing.clear();
+    this.moved = "";
+    this.cli = this.picked ?? defaultSupervisorCli(machine);
     this.reachable = launchReachable(machine);
     this.allowed = canLaunch(machine);
     this.signature = this.machinesSignature();
@@ -623,7 +630,7 @@ export class LaunchSheet {
     // A launch in progress keeps its machine; so does a machine whose reach and permission are unchanged.
     if (this.view === "starting" || (launchReachable(machine) === this.reachable && canLaunch(machine) === this.allowed)) { this.renderMachine(); return; }
     // Reachability or the grant changed: start this machine over, keeping the
-    // operator's supervisor choice as an explicit choice.
+    // operator's supervisor choice.
     this.selectMachine(machine.id);
   }
 
@@ -654,6 +661,8 @@ export class LaunchSheet {
       const data = await this.host.profiles(machineId, signal, selection?.target);
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "ready", data };
+      // A hub from before Antigravity leaves it out; any other supervisor left out is unknown, not absent.
+      this.missing = new Set(SUPERVISOR_CLIS.map(({ id }) => id).filter((id) => data[id] ? !data[id].installed : id === "agy"));
       recommended = data.recommended_cli;
       if (selection) { selection.routed = data.gateway ?? null; selection.recommended = recommended; }
     } catch {
@@ -661,8 +670,19 @@ export class LaunchSheet {
       this.profiles = { status: "failed" };
     }
     // The one place a load sets the harness, so a project never keeps the last one's.
-    if (!this.cliChosen) this.cli = SUPERVISOR_CLIS.find((entry) => entry.id === recommended)?.id ?? defaultSupervisorCli(this.machine());
+    this.settleCli(SUPERVISOR_CLIS.find((entry) => entry.id === recommended)?.id ?? defaultSupervisorCli(this.machine()));
     this.renderStep2();
+  }
+
+  /** The supervisor chosen by hand, else the suggested one, else one this machine has, saying so when it had to change. */
+  private settleCli(suggested: SupervisorCli): void {
+    const wanted = this.picked ?? suggested;
+    this.cli = [wanted, suggested, ...SUPERVISOR_CLIS.map(({ id }) => id)].find((id) => !this.missing.has(id)) ?? wanted;
+    const moved = this.cli === wanted ? "" : `${this.label()} doesn't have ${supervisorCliLabel(wanted)}, so ${supervisorCliLabel(this.cli)} is selected.`;
+    if (moved === this.moved) return;
+    this.moved = moved;
+    this.renderMachine();
+    if (moved) this.say(moved);
   }
 
   /** The supervisor step's accounts as they stand for the chosen CLI; none while the machine can't start one or gateway mode is enforced. */
@@ -722,8 +742,10 @@ export class LaunchSheet {
 
   private setCli(cli: SupervisorCli): void {
     this.cli = cli;
-    this.cliChosen = true;
+    this.picked = cli;
+    this.moved = "";
     this.clearRefusal(2);
+    this.renderMachine();
     this.renderStep2();
   }
 
@@ -884,7 +906,7 @@ export class LaunchSheet {
     root.dataset.state = state;
     const dot = '<i class="launch-mdot" aria-hidden="true"></i>';
     this.fill(root, (state === "ok"
-      ? `<div class="launch-mline"><p>${dot}<b>${name}</b></p>${change}</div>`
+      ? `<div class="launch-mline"><p>${dot}<b>${name}</b></p>${change}</div>${this.moved && this.view === "form" ? `<p data-testid="launch-moved">${escapeHtml(this.moved)}</p>` : ""}`
       : `<div class="launch-mline"><p>${dot}<span>${text}</span></p>${more.startsWith("<p>") ? more : ""}<p class="launch-acts">${buttons}${change}</p>${more.startsWith("<details") ? more : ""}</div>`) + picker);
   }
 
@@ -897,8 +919,8 @@ export class LaunchSheet {
           return other ? quiet(action, `Use ${other}`, ` data-account="${escapeHtml(other)}"`) : "";
         }
         case "use-supervisor": {
-          const other = SUPERVISOR_CLIS.find((cli) => cli.id !== refusal.cli)!;
-          return quiet(action, `Use ${other.label}`, ` data-cli="${other.id}"`);
+          const other = SUPERVISOR_CLIS.find(({ id }) => id !== refusal.cli && !this.missing.has(id));
+          return other ? quiet(action, `Use ${other.label}`, ` data-cli="${other.id}"`) : "";
         }
         case "accounts": return quiet(action, "Open Accounts");
         case "try-again": return quiet(action, "Try again");
@@ -989,11 +1011,11 @@ export class LaunchSheet {
   /** The supervisor strip, its accounts and its note, then everything that reads them. */
   private renderStep2(): void {
     if (!this.dialog) return;
-    const agyInstalled = this.profiles.status === "ready" && this.profiles.data.agy?.installed === true;
     for (const input of this.dialog.querySelectorAll<HTMLInputElement>("input[name=launch-cli]")) {
       input.checked = input.value === this.cli;
-      // Antigravity is offered where the machine has it, or once it is already chosen.
-      if (input.value === "agy") (input.parentElement as HTMLElement).hidden = !agyInstalled && this.cli !== "agy";
+      // Offered unless the machine doesn't have it; Antigravity waits for the machine to say it does.
+      const cli = input.value as SupervisorCli;
+      input.parentElement!.hidden = cli !== this.cli && (this.missing.has(cli) || (cli === "agy" && this.profiles.status !== "ready"));
     }
     const body = this.$("[data-launch-accounts]");
     const state = this.accountState();
@@ -1105,12 +1127,15 @@ export class LaunchSheet {
     const generation = ++this.launchGeneration;
     // A project whose route was never read is read again: without one the start would go direct.
     if (this.profiles.status === "failed" && this.selection.routed === undefined) void this.loadProfiles(machine.id, true);
+    const { moved } = this;
     // Start on the project step can beat the project's accounts and route.
     for (let load: Promise<void> | undefined; this.profiles.status === "loading" && load !== this.profilesLoad;) {
       load = this.profilesLoad;
       await load;
       if (generation !== this.launchGeneration || !this.dialog?.open || !this.selection) return;
     }
+    // The answer just changed the supervisor and the form says so: that one starts on another press.
+    if (this.moved && this.moved !== moved) return;
     const selection = this.selection;
     const cli = this.cli;
     const profile = this.chosenAccount();

@@ -36,6 +36,25 @@ pub(super) fn publication_cause_line(last: &mut Option<String>, cause: &str) -> 
     Some(format!("cas hub: Tailscale Serve unavailable; keeping loopback-only: {cause}"))
 }
 
+/// Bind `addr`. When it leaves the port to the kernel, keep the previous hub's
+/// port unless another process took it after that hub died.
+async fn bind_hub_listener(
+    addr: SocketAddr,
+    preferred_port: Option<u16>,
+) -> Result<tokio::net::TcpListener> {
+    if addr.port() == 0
+        && let Some(port) = preferred_port
+    {
+        match tokio::net::TcpListener::bind((addr.ip(), port)).await {
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {}
+            bound => return bound.with_context(|| format!("bind hub listener {}:{port}", addr.ip())),
+        }
+    }
+    tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("bind hub listener {addr}"))
+}
+
 pub(super) fn serve_foreground_logged(
     args: &HubServeArgs,
     tailscale_serve: bool,
@@ -83,7 +102,7 @@ pub(super) fn serve_foreground_logged(
     runtime.block_on(async move {
         // Bind before hub.lock so a failed port acquisition cannot strand a
         // machine-lock owner with no listener to diagnose or stop.
-        let listener = tokio::net::TcpListener::bind(addr).await?;
+        let listener = bind_hub_listener(addr, args.preferred_port).await?;
         let actual = listener.local_addr()?;
         let lock = paths.try_acquire_instance_lock()?;
         if lock.is_none() {
@@ -99,16 +118,7 @@ pub(super) fn serve_foreground_logged(
         // than treating a transient owner in that gap as a failed launch.
         let mut lock = match lock {
             Some(lock) => lock,
-            None => match paths.wait_for_instance_lock(HUB_STARTUP_LOCK_TIMEOUT) {
-                Ok(lock) => lock,
-                Err(error) => {
-                    // Keep this launch's actual failure separate from shared hub.log.
-                    if let Some(path) = &args.startup_error_file {
-                        let _ = std::fs::write(path, format!("{error:#}"));
-                    }
-                    return Err(error);
-                }
-            },
+            None => paths.wait_for_instance_lock(HUB_STARTUP_LOCK_TIMEOUT)?,
         };
         let tailscale_manager = TailscaleServeManager::new(paths.root());
         let prior_serve_target = args.prior_tailscale_serve_port.zip(args.prior_tailscale_serve_target.clone())
@@ -123,6 +133,7 @@ pub(super) fn serve_foreground_logged(
             pgid: current_process_group_id(),
             bind: actual.ip().to_string(),
             port: actual.port(),
+            kernel_assigned_port: args.port == 0,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             started_at: started_at.clone(),
             cgroup: args.cgroup.clone(),

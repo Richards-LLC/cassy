@@ -312,13 +312,17 @@ pub mod worker_attention_tests {
     }
 
     pub(in super::super) fn record_bound_rejection(root: &std::path::Path, task_id: &str, verdict_id: &str) {
+        record_bound_verdict(root, task_id, verdict_id, cas_types::VerificationStatus::Rejected);
+    }
+
+    fn record_bound_verdict(root: &std::path::Path, task_id: &str, verdict_id: &str, status: cas_types::VerificationStatus) {
         let owner = "supervisor-id";
         let dispatch = cas_store::create_verification_dispatch_bound(
             root, task_id, owner, owner, &cas_types::VerificationProofBoundary::task(),
             chrono::Utc::now() + chrono::Duration::minutes(10), false,
         ).unwrap();
         let mut verdict = cas_types::Verification::new(verdict_id.into(), task_id.into());
-        verdict.status = cas_types::VerificationStatus::Rejected;
+        verdict.status = status;
         verdict.provenance = cas_types::VerificationProvenance::SupervisorDirect;
         verdict.agent_id = Some(owner.into());
         verdict.issuer_agent_id = Some(owner.into());
@@ -2179,6 +2183,8 @@ pub mod worker_attention_tests {
         let review = lifecycle_test_hooks().publish_test_review(
             &cas_dir, &task.id, "supervisor-id",
         ).await;
+        // A delivery enters the queue on an approval, which settles its rejections.
+        record_bound_verdict(&cas_dir, &task.id, "ver-approved", cas_types::VerificationStatus::Approved);
 
         let late = eject(Some(601));
         assert_eq!(task_store.get(&task.id).unwrap().status, cas_types::TaskStatus::Open);
@@ -2194,35 +2200,48 @@ pub mod worker_attention_tests {
         assert_eq!(rows.len(), 4);
     }
 
+    /// The approval that let the delivery into the queue settles its two
+    /// rejections, so an ejection returns it. A rejection recorded after that
+    /// approval owes the supervisor's ruling: only the supervisor hears of it.
     // app-test #[test]
     pub fn merge_queue_ejection_after_repeat_rejection_returns_worker_cas_09b9() {
+        use cas_types::{TaskStatus, VerificationStatus::{Approved, Rejected}};
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CAS_FACTORY_SESSION", "repeat-review-ejection");
         let root = crate::store::init_cas_dir(env.home()).unwrap();
         register_supervisor(&root, "repeat-review-ejection");
-        let mut worker = Agent::new_with_role("worker-id".into(), "held-worker".into(), AgentRole::Worker);
-        worker.factory_session = Some("repeat-review-ejection".into());
-        crate::store::open_agent_store(&root).unwrap().register(&worker).unwrap();
         let tasks = crate::store::open_task_store_cached(&root).unwrap();
-        let mut task = cas_types::Task::new("cas-2373-eject".into(), "Parked delivery".into());
-        task.status = cas_types::TaskStatus::AwaitingMerge;
-        task.assignee = Some(worker.name.clone());
         let head_sha = "1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa";
-        task.deliverables.factory_branch_anchor = Some(head_sha.into());
-        tasks.add(&task).unwrap();
-        record_bound_rejection(&root, &task.id, "ver-first");
-        record_bound_rejection(&root, &task.id, "ver-second");
+        for (case, verdicts, status) in [
+            ("settled", [Rejected, Rejected, Approved], TaskStatus::Open),
+            ("owed", [Rejected, Approved, Rejected], TaskStatus::AwaitingMerge),
+        ] {
+            let mut worker = Agent::new_with_role(format!("{case}-id"), format!("{case}-worker"), AgentRole::Worker);
+            worker.factory_session = Some("repeat-review-ejection".into());
+            crate::store::open_agent_store(&root).unwrap().register(&worker).unwrap();
+            let mut task = cas_types::Task::new(format!("cas-2373-{case}"), "Parked delivery".into());
+            task.status = TaskStatus::AwaitingMerge;
+            task.assignee = Some(worker.name.clone());
+            task.deliverables.factory_branch_anchor = Some(head_sha.into());
+            tasks.add(&task).unwrap();
+            for (round, verdict) in verdicts.into_iter().enumerate() {
+                record_bound_verdict(&root, &task.id, &format!("ver-{case}-{round}"), verdict);
+            }
 
-        let outcome = enqueue_merge_queue_ejection_relay(
-            &root, &task.id, &worker.name, 556, Some(601),
-            "queue-exit:2026-11-05T23:30:00Z", Some("Fast Validation"),
-            MergeQueueExit { head_sha, group_mate_failed: false },
-        );
-        assert!(matches!(outcome, WorkerAttentionRelayOutcome::Persisted { .. }));
-        assert_eq!(tasks.get(&task.id).unwrap().status, cas_types::TaskStatus::Open);
-        let rows = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
-        assert!(rows.iter().any(|row| row.target == "supervisor"));
-        assert!(rows.iter().any(|row| row.target == worker.name));
+            let outcome = enqueue_merge_queue_ejection_relay(
+                &root, &task.id, &worker.name, 556, Some(601),
+                "queue-exit:2026-11-05T23:30:00Z", Some("Fast Validation"),
+                MergeQueueExit { head_sha, group_mate_failed: false },
+            );
+            assert!(matches!(outcome, WorkerAttentionRelayOutcome::Persisted { .. }), "{case}");
+            assert_eq!(tasks.get(&task.id).unwrap().status, status, "{case}");
+            let rows = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
+            let held = status == TaskStatus::AwaitingMerge;
+            assert_eq!(rows.iter().any(|row| row.target == worker.name), !held, "{case}: {rows:?}");
+            let notices: Vec<_> = rows.iter().filter(|row| row.target == "supervisor" && row.prompt.contains(&task.id)).collect();
+            assert_eq!(notices.len(), 1, "{case}: {rows:?}");
+            assert_eq!(notices[0].prompt.contains("G-172"), held, "{case}: {}", notices[0].prompt);
+        }
     }
 
     /// cas-1909: the ejection already returned the task and queued its prompt,

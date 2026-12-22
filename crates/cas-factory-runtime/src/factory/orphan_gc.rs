@@ -443,10 +443,12 @@ pub fn scan(
     // A registry pid is never also a dead-parent candidate: registered servers
     // are *deliberately* reparented (the launcher shell exits by design), so
     // they would all look adopted. They are governed by the registry's own
-    // rules — including the `shared` flag — not by this class.
-    // The same holds for a live worker's detached test runs.
-    let owned_pids: HashSet<u32> = servers.iter().map(|s| s.record.pid)
-        .chain(crate::factory_worker_runs::live_runners(cas_root))
+    // rules — including the `shared` flag — not by this class. A live session's
+    // servers are absent from `servers`, so read every record.
+    let owned_pids: HashSet<u32> = super::server_registry::list(cas_root)
+        .unwrap_or_default()
+        .iter()
+        .map(|record| record.pid)
         .collect();
     let processes = scan_worktree_processes(cas_root, protected_pgids, &owned_pids, deregistered_worker_worktrees);
     OrphanReport { processes, servers }
@@ -557,6 +559,16 @@ fn scan_worktree_processes(
             process_group,
         });
     }
+    // A live worker's test run is owned up its whole parent chain: the adopted
+    // process is the `sh` wrapper, or whatever launched it, not the recorded
+    // runner. Read after the scan so a run that started during it is spared.
+    let mut owned_runs = HashSet::new();
+    for mut pid in crate::factory_worker_runs::live_runners(cas_root) {
+        while pid > 1 && owned_runs.insert(pid) {
+            pid = read_proc_stat(pid).map_or(0, |stat| stat.ppid);
+        }
+    }
+    found.retain(|process| !owned_runs.contains(&process.pid));
     found.sort_by_key(|p| p.pid);
     found
 }

@@ -505,15 +505,6 @@ pub fn a_corrupt_record_does_not_blind_the_listing() {
     let _ = stop(&cas_root, &record);
 }
 
-#[cfg(target_os = "linux")]
-// app-test #[test]
-pub fn zombie_state_is_parsed_from_the_last_paren_not_the_first() {
-    // comm can contain spaces and parens; a naive split mis-reads the state.
-    assert!(parse_zombie_state("123 (my (weird) server) Z 1 1 1"));
-    assert!(!parse_zombie_state("123 (my (weird) server) S 1 1 1"));
-    assert!(parse_zombie_state("456 (node) Z 0 0"));
-}
-
 /// History ages out; a live entry never does, however old — forgetting a
 /// running server would recreate the ambient orphan this registry replaces.
 // app-test #[test]

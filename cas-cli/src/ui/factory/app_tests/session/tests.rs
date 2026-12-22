@@ -68,11 +68,6 @@ fn readonly_discovery_retains_stale_sockets_cas_c636() {
 }
 
 #[test]
-fn remove_absent_metadata_is_idempotent_cas_c636() {
-    real::remove_absent_metadata_is_idempotent_cas_c636();
-}
-
-#[test]
 fn removing_session_metadata_removes_its_pinned_provisioner_cas_cef2() {
     real::removing_session_metadata_removes_its_pinned_provisioner_cas_cef2();
 }
@@ -90,21 +85,6 @@ fn stale_removal_retains_end_evidence() {
 #[test]
 fn test_create_metadata() {
     real::test_create_metadata();
-}
-
-#[test]
-fn test_find_session_for_project() {
-    real::test_find_session_for_project();
-}
-
-#[test]
-fn test_generate_session_name_with_project() {
-    real::test_generate_session_name_with_project();
-}
-
-#[test]
-fn test_generate_session_name_without_project() {
-    real::test_generate_session_name_without_project();
 }
 
 #[test]

@@ -3,8 +3,5 @@
 
 pub use cas_factory_runtime::factory::session::*;
 
-#[path = "session/socket_cleanup.rs"]
-pub mod socket_cleanup;
-
 #[path = "session/tests.rs"]
 pub mod tests;

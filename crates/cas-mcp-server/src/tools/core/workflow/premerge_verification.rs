@@ -2405,7 +2405,7 @@ impl CasCore {
         let owner = self.verification_dispatch_owner(&requester)?;
         let boundary = cycle::boundary(&self.cas_root, task, candidate.proof.clone()).map_err(fail)?;
         let reviewed_proof = report.proof_to_record();
-        let conn = rusqlite::Connection::open(self.cas_root.join("cas.db")).map_err(fail)?;
+        let conn = cas_store::shared_db::open_writable(&self.cas_root.join("cas.db")).map_err(fail)?;
         cas_store::shared_db::install_busy_handler(&conn).map_err(fail)?;
         // gate[N-12 notice]: Premerge candidate verification dispatch
         let dispatch = cas_store::create_verification_dispatch_reviewing_with_conn(

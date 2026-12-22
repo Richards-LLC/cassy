@@ -82,7 +82,7 @@ pub fn detect_applied_migrations(cas_dir: &Path) -> Result<Vec<u32>> {
         return Ok(vec![]);
     }
 
-    let conn = Connection::open(&db_path)?;
+    let conn = cas_store::shared_db::open_writable(&db_path)?;
     let mut applied = Vec::new();
 
     for migration in MIGRATIONS.iter() {
@@ -121,7 +121,7 @@ pub fn get_schema_summary(cas_dir: &Path) -> Result<SchemaSummary> {
         return Ok(SchemaSummary { tables: vec![] });
     }
 
-    let conn = Connection::open(&db_path)?;
+    let conn = cas_store::shared_db::open_writable(&db_path)?;
     let table_names = get_all_tables(&conn);
 
     let mut tables = Vec::new();

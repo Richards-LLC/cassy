@@ -47,7 +47,7 @@ pub(super) fn request_close_verification_dispatch(
             .map_or(Some(cas_store::ReviewPrerequisite::Owed), |found| found.map(|now| now.at_start()))
     });
     let persist = || -> cas_store::Result<CloseVerificationDispatch> {
-        let conn = rusqlite::Connection::open(cas_root.join("cas.db"))?;
+        let conn = cas_store::shared_db::open_writable(&cas_root.join("cas.db"))?;
         cas_store::shared_db::install_busy_handler(&conn)?;
         let tx = cas_store::shared_db::begin_immediate_with_retry(&conn)?;
         if let Some((expired_id, _, _)) = renewal {

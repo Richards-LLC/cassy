@@ -6,7 +6,7 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
 fn connection(root: &Path) -> Result<Connection> {
-    let db = Connection::open(root.join("cas.db"))?;
+    let db = cas_store::shared_db::open_writable(&root.join("cas.db"))?;
     db.busy_timeout(std::time::Duration::from_millis(100))?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS efficiency_observations (

@@ -88,7 +88,7 @@ pub fn current_delivery_cycle_with_conn(conn: &Connection, task_id: &str, counte
 }
 
 pub fn current_delivery_cycle(root: &std::path::Path, task_id: &str, counter: u32) -> Result<u32> {
-    let conn = Connection::open(root.join("cas.db"))?;
+    let conn = crate::shared_db::open_writable(&root.join("cas.db"))?;
     crate::shared_db::install_busy_handler(&conn)?;
     current_delivery_cycle_with_conn(&conn, task_id, counter)
 }
@@ -223,7 +223,7 @@ pub(crate) fn backfill_with_conn(conn: &Connection, default_project: Option<&str
 /// Explicit ledger history recovery includes terminal tasks; ordinary store
 /// open keeps its bounded open-task recovery.
 pub fn backfill_delivery_cycles(root: &std::path::Path, project: &str) -> Result<()> {
-    let conn = Connection::open(root.join("cas.db"))?;
+    let conn = crate::shared_db::open_writable(&root.join("cas.db"))?;
     crate::shared_db::install_busy_handler(&conn)?;
     backfill_selected_with_conn(&conn, Some(project), true)
 }
@@ -294,7 +294,7 @@ fn backfill_selected_with_conn(conn: &Connection, default_project: Option<&str>,
 
 /// When `task_id` first parked: its earliest delivery cycle.
 pub fn first_park_at(root: &std::path::Path, task_id: &str) -> Result<Option<String>> {
-    let conn = Connection::open(root.join("cas.db"))?;
+    let conn = crate::shared_db::open_writable(&root.join("cas.db"))?;
     crate::shared_db::install_busy_handler(&conn)?;
     Ok(conn.query_row(
         "SELECT min(created_at) FROM delivery_cycles WHERE task_id = ?1",
@@ -304,7 +304,7 @@ pub fn first_park_at(root: &std::path::Path, task_id: &str) -> Result<Option<Str
 }
 
 pub fn delivery_cycles(root: &std::path::Path, task_id: &str) -> Result<Vec<DeliveryCycle>> {
-    let conn = Connection::open(root.join("cas.db"))?;
+    let conn = crate::shared_db::open_writable(&root.join("cas.db"))?;
     crate::shared_db::install_busy_handler(&conn)?;
     delivery_cycles_with_conn(&conn, task_id)
 }

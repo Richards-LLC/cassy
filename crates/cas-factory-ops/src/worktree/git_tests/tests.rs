@@ -6,7 +6,7 @@ fn create_test_repo() -> (TempDir, PathBuf) {
     let repo_path = temp.path().to_path_buf();
 
     // Initialize git repo. cas-db28: name the branch, and pin the repo-local
-    // init.defaultBranch that detect_default_branch reads, so fixtures that
+    // init.defaultBranch that default_branch reads, so fixtures that
     // check out `master` do not depend on the host's init.defaultBranch.
     Command::new("git")
         .args(["init", "-b", "master"])
@@ -271,7 +271,7 @@ fn merge_refuses_when_checkout_head_differs_from_resolved_target_cas_9415() {
 }
 
 #[test]
-fn test_detect_default_branch_ignores_current_feature_head() {
+fn test_default_branch_ignores_current_feature_head() {
     let (_temp, repo_path) = create_test_repo();
     let git = GitOperations::new(repo_path.clone());
     let trunk = git.current_branch().unwrap();
@@ -283,10 +283,32 @@ fn test_detect_default_branch_ignores_current_feature_head() {
         .unwrap();
 
     assert_eq!(
-        git.detect_default_branch(),
+        git.default_branch().unwrap(),
         trunk,
         "default branch detection must prefer the existing trunk ref over incidental supervisor HEAD"
     );
+}
+
+/// cas-7412: `init.defaultBranch` describes new repositories. It answers only
+/// when nothing in this one does, and only with a branch that exists.
+#[test]
+fn default_branch_names_an_existing_branch_or_the_command_that_sets_it() {
+    let (_temp, repo_path) = create_test_repo();
+    let git = GitOperations::new(repo_path.clone());
+    let run = |args: &[&str]| {
+        assert!(Command::new("git").args(args).current_dir(&repo_path).status().unwrap().success(), "{args:?}");
+    };
+    run(&["config", "init.defaultBranch", "main"]);
+    assert_eq!(git.default_branch().unwrap(), "master");
+
+    run(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone"]);
+    assert_eq!(git.default_branch().unwrap(), "master", "a dangling origin/HEAD names no branch");
+
+    run(&["branch", "-m", "production"]);
+    let error = git.default_branch().unwrap_err().to_string();
+    assert!(error.contains("git config init.defaultBranch <branch>"), "{error}");
+    run(&["config", "init.defaultBranch", "production"]);
+    assert_eq!(git.default_branch().unwrap(), "production");
 }
 
 #[test]
@@ -642,7 +664,7 @@ fn advance_origin_main(temp: &TempDir, origin_path: &Path, count: usize) {
 fn test_resolve_fresh_base_no_remote_falls_back_to_local() {
     let (_temp, repo_path) = create_test_repo();
     let git = GitOperations::new(repo_path);
-    let trunk = git.detect_default_branch();
+    let trunk = git.default_branch().unwrap();
 
     let resolved = git.resolve_fresh_base(&trunk).unwrap();
 
@@ -1525,7 +1547,7 @@ fn merged_locally_with_origin_behind() -> (TempDir, PathBuf, PathBuf, String) {
 fn publish_branch_to_origin_reports_no_remote_for_local_only_repo() {
     let (_temp, repo_path) = create_test_repo();
     let git = GitOperations::new(repo_path);
-    let trunk = git.detect_default_branch();
+    let trunk = git.default_branch().unwrap();
 
     // No `origin` at all: nothing downstream can consult a remote ref either,
     // so this must NOT read as "you forgot to push".

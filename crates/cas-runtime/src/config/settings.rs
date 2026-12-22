@@ -1210,8 +1210,7 @@ pub struct FactoryConfig {
     /// `sync_all_workers` / worker-spawn base when no epic is pinned.
     ///
     /// `None` (default) falls back to the repo's detected default branch
-    /// (`detect_default_branch()` — origin/HEAD, then `init.defaultBranch`,
-    /// then common names). Staging-first shops set
+    /// (`GitOperations::default_branch`). Staging-first shops set
     /// `epic_base_branch = "staging"` so epic/worker branches are cut from
     /// staging without a manual `git branch -f epic/... origin/staging`
     /// correction after the fact (BUG/FEATURE 2026-07-08, cas-b082).

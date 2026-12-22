@@ -763,17 +763,16 @@ impl CasCore {
                     // the caller's incidental HEAD (cas-dc28).
                     let trunk = declared_context
                         .as_ref()
-                        .map(|context| context.target_branch.clone())
-                        .unwrap_or_else(|| git_ops.detect_default_branch());
+                        .map_or_else(|| git_ops.default_branch(), |context| Ok(context.target_branch.clone()));
                     // The supervisor checkout normally never checks out its
                     // delivery branch. Resolve the fetched tracking ref before
                     // cutting the epic so its stale local copy cannot backdate
                     // every worker that later inherits this branch.
-                    let resolved = match git_ops.resolve_fresh_base(&trunk) {
+                    let resolved = match trunk.and_then(|trunk| git_ops.resolve_fresh_base(&trunk)) {
                         Ok(resolved) => resolved,
                         Err(error) => {
                             serve_stderr!(
-                                "Warning: Failed to resolve a fresh epic base '{trunk}': {error}"
+                                "Warning: Failed to resolve a fresh epic base: {error}"
                             );
                             return Ok(Self::success(format!(
                                 "Created task: {} - {} (P{}){}{}{}{}",

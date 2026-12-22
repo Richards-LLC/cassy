@@ -523,9 +523,11 @@ pub mod tests {
         )).unwrap();
         assert_eq!(crate::factory_delivery_wake::owner(&root, &child, "").unwrap().map(|agent| agent.id),
             Some(owner.id.clone()), "worktree_merge lands an unpinned epic child on the epic lane, which is not lead-only");
-        git(&["config", "init.defaultBranch", "develop"]);
+        git(&["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+        git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop"]);
         assert_eq!(owner_of(), Some(owner.id.clone()), "worktree_merge reads develop as the default branch, so main is not lead-only");
-        git(&["config", "--unset", "init.defaultBranch"]);
+        git(&["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+        git(&["update-ref", "-d", "refs/remotes/origin/develop"]);
         assert_eq!(owner_of(), Some(other.id.clone()));
 
         let peer = env.home().join("peer");

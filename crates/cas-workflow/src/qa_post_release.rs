@@ -933,7 +933,7 @@ pub fn arm_on_merge(cas_root: &Path, epic: &Task, owner: &str) -> Result<()> {
         return Ok(());
     }
     let branches = if config.release_branches.is_empty() {
-        vec![crate::worktree::GitOperations::new(project.to_path_buf()).detect_default_branch()]
+        vec![crate::worktree::GitOperations::new(project.to_path_buf()).default_branch()?]
     } else {
         config.release_branches
     };

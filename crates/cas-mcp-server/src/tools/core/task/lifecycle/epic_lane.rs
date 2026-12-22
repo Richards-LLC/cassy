@@ -120,8 +120,10 @@ pub(crate) fn ensure_adopted_lane(
         );
     }
 
-    let trunk = crate::config::Config::configured_epic_base_branch(&root)
-        .unwrap_or_else(|| git.detect_default_branch());
+    let trunk = match crate::config::Config::configured_epic_base_branch(&root).map_or_else(|| git.default_branch(), Ok) {
+        Ok(trunk) => trunk,
+        Err(error) => return (format!("{header}\n   {lane} does not exist and has no base: {error}"), None),
+    };
     let base = match git.resolve_fresh_base(&trunk) {
         Ok(base) if !base.sha.is_empty() => base,
         _ => {
@@ -463,7 +465,8 @@ pub(crate) fn published_release_note(
         let target = epic.deliverables.work_target.as_ref()
             .map(|target| target.target_branch.clone())
             .filter(|target| target != branch)
-            .unwrap_or_else(|| GitOperations::new(repo).detect_default_branch());
+            .or_else(|| GitOperations::new(repo).default_branch().ok())
+            .unwrap_or_else(|| "the default branch".to_string());
         Some(format!(
             "\n⚠️ [EPIC_BEHIND_RELEASE] epic={} branch={branch} tag={tag} missing_commits={missing}. Sync {target} into {branch} before staffing more workers.",
             epic.id,

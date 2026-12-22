@@ -87,7 +87,7 @@ fn report(args: &ImpactArgs, cas_root: Option<&Path>) -> Result<Impact> {
         let changes = changes_for_diff(&root, &base, Some(&head))?;
         return qa_impact::analyze(&root, &config.qa(), &changes, Some(&base), Some(&head));
     }
-    let target = crate::worktree::git::GitOperations::new(root.clone()).detect_default_branch();
+    let target = crate::worktree::git::GitOperations::new(root.clone()).default_branch()?;
     let target =
         crate::mcp::tools::core::task::lifecycle::close_ops::freshest_target_ref(&root, &target);
     let base = git(&root, &["merge-base", &target, "HEAD"])?;

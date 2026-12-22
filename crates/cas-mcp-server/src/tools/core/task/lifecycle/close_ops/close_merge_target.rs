@@ -301,53 +301,11 @@ pub fn resolve_close_gate_repo_root(
     )))
 }
 
-/// Resolve the repository's default branch for close-time merge enforcement.
-///
-/// `origin/HEAD` is authoritative when configured. Local-only repositories
-/// then use the conventional branch refs in deterministic order (`main`,
-/// followed by `master`). No current-HEAD or hardcoded fallback is allowed:
-/// close gates must not bind to an arbitrary feature branch or silently guess
-/// when HEAD is detached and neither conventional default exists.
+/// The default branch for close-time merge enforcement, refusing under G-38.
 pub(super) fn resolve_close_gate_default_branch(repo_path: &std::path::Path) -> Result<String, String> {
-    use crate::bounded_process::Command;
-
-    let remote_head = Command::new("git")
-        .args(["symbolic-ref", "refs/remotes/origin/HEAD"])
-        .current_dir(repo_path)
-        .measurement_output();
-    if let Ok(output) = remote_head {
-        if output.status.success() {
-            let reference = String::from_utf8_lossy(&output.stdout);
-            if let Some(branch) = reference
-                .trim()
-                .strip_prefix("refs/remotes/origin/")
-                .filter(|branch| is_safe_git_refname(branch))
-            {
-                return Ok(branch.to_string());
-            }
-        }
-    }
-
-    for candidate in ["main", "master"] {
-        let reference = format!("refs/heads/{candidate}");
-        let exists = Command::new("git")
-            .args(["show-ref", "--verify", "--quiet", &reference])
-            .current_dir(repo_path)
-            .measurement_status();
-        if matches!(exists, Ok(status) if status.success()) {
-            return Ok(candidate.to_string());
-        }
-    }
-
-    Err(crate::gates::tag("G-38", format!(
-        "⚠️ CLOSE GATE DEFAULT BRANCH ERROR\n\n\
-         Cannot resolve the default branch for git repository {}. \
-         refs/remotes/origin/HEAD is unset and neither local `main` nor \
-         `master` exists. Close-time merge enforcement refuses to guess; \
-         configure origin/HEAD or set an explicit task/epic base branch, \
-         then retry.",
-        repo_path.display()
-    )))
+    crate::tools::core::task::repo_context::resolve_default_branch(repo_path).map_err(|reason| {
+        crate::gates::tag("G-38", format!("⚠️ CLOSE GATE DEFAULT BRANCH ERROR\n\n{reason}"))
+    })
 }
 
 /// cas-9452: commits on an epic's own branch that the default branch lacks.

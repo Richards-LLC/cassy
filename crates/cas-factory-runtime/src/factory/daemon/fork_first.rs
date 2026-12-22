@@ -278,11 +278,13 @@ impl DaemonInitPhase {
         let preferred_epic_focus = preferred_epic_focus_from_session_metadata();
         let epic_state = resolve_epic_state_for_focus(&director_data, &preferred_epic_focus);
         let git_ops = GitOperations::new(self.factory_config.cwd.clone());
-        let trunk = Config::configured_epic_base_branch(&self.factory_config.cwd)
-            .unwrap_or_else(|| git_ops.detect_default_branch());
+        // Only an epic branch or a worker worktree needs a trunk, so a
+        // supervisor-only session starts without one.
+        let trunk = || Config::configured_epic_base_branch(&self.factory_config.cwd).map_or_else(|| git_ops.default_branch(), Ok);
         let epic_branch = if let EpicState::Active { .. } = &epic_state {
             let branch_name = epic_branch_for_state(&director_data, &epic_state)
                 .expect("active epic state must resolve a branch");
+            let trunk = trunk()?;
             if let (Ok(head_sha), Ok(trunk_sha)) =
                 (git_ops.ref_sha("HEAD"), git_ops.ref_sha(&trunk))
             {
@@ -317,11 +319,11 @@ impl DaemonInitPhase {
         self.send_progress("Preparing worker directories", 4, 6, false)?;
         let mut worker_cwds = HashMap::new();
         if let Some(ref mut manager) = worktree_manager {
-            let worker_base = epic_branch.as_deref().unwrap_or(trunk.as_str());
+            let worker_base = epic_branch.clone().map_or_else(&trunk, Ok)?;
             worker_cwds = crate::factory::daemon::runtime::teams::worker_hooks::prepare_worker_worktrees(
                 manager,
                 &self.worker_names,
-                worker_base,
+                &worker_base,
             )?;
         }
         self.send_progress("Preparing worker directories", 4, 6, true)?;

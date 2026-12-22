@@ -584,13 +584,28 @@ fn queue_returned_task_notice(
     }
 }
 
-const REPAIR_CLASS_FIX_INSTRUCTION: &str = "FIX_THE_CLASS: Fix the class of defect across the whole affected flow, not only the cited lines: check neighbouring branches, callers and reverse transitions before committing. See recovery.md (Repair after rejection).";
+const REPAIR_CLASS_FIX_INSTRUCTION: &str = "FIX_THE_CLASS: Fix the class of defect across the whole affected flow, not only the cited lines: find and fix its sibling cases in neighbouring branches, callers and reverse transitions, then check the lines your repair adds for the same class. Name the siblings you found in a task note. See recovery.md (Repair after rejection).";
+
+/// The failure classes of the newest rejection's blocking findings, in order.
+fn failure_classes(cas_root: &Path, task_id: &str) -> Option<String> {
+    let verdicts = crate::store::open_verification_store(cas_root).ok()?.get_for_task(task_id).ok()?;
+    let rejection = verdicts.iter().filter(|verdict| verdict.is_rejected()).max_by_key(|verdict| verdict.created_at)?;
+    let mut classes: Vec<&str> = Vec::new();
+    for issue in rejection.issues.iter().filter(|issue| rejection.is_blocking_issue(issue)) {
+        if !issue.category.is_empty() && !classes.contains(&issue.category.as_str()) { classes.push(&issue.category); }
+    }
+    (!classes.is_empty()).then(|| classes.join("; "))
+}
 
 fn repair_class_guidance(cas_root: &Path, task_id: &str) -> String {
     let recurring = crate::tools::core::task::repeat_review::recurring_blocking_files(cas_root, task_id)
         .unwrap_or_default();
+    let instruction = match failure_classes(cas_root, task_id) {
+        Some(classes) => format!("Failure class: {classes}. {REPAIR_CLASS_FIX_INSTRUCTION}"),
+        None => REPAIR_CLASS_FIX_INSTRUCTION.to_string(),
+    };
     if recurring.is_empty() {
-        REPAIR_CLASS_FIX_INSTRUCTION.to_string()
+        instruction
     } else {
         let files = recurring
             .iter()
@@ -599,7 +614,7 @@ fn repair_class_guidance(cas_root: &Path, task_id: &str) -> String {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "{REPAIR_CLASS_FIX_INSTRUCTION} Repeated blocking findings in {files} require `{}` (outcomes × required result × code line) in the task artifacts directory before re-park.",
+            "{instruction} Repeated blocking findings in {files} require `{}` (outcomes × required result × code line) in the task artifacts directory before re-park.",
             crate::tools::core::task::repeat_review::FLOW_FILE_NAME,
         )
     }

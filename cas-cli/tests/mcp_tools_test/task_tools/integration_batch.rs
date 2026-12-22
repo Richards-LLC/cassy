@@ -355,7 +355,7 @@ async fn cas_dbab_reclose_squash_after_rejected_verification() {
     ).unwrap();
     let service = CasService::new(supervisor.clone(), None);
     let rejected = service.verification(Parameters(serde_json::from_value(serde_json::json!({
-        "action":"add", "task_id":TASK, "status":"rejected", "summary":"Ledger evidence incomplete; code unchanged",
+        "action":"add", "task_id":TASK, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected", "summary":"Ledger evidence incomplete; code unchanged",
         "dispatch_id":dispatch.id
     })).unwrap())).await.unwrap();
     assert_eq!(

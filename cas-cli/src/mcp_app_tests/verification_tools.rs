@@ -91,7 +91,7 @@ async fn cas_ce3e_dead_active_verifier_allows_supervisor_verdict() {
     let result = core.cas_verification_add(Parameters(
         serde_json::from_value(serde_json::json!({
             "task_id":task.id,"dispatch_id":dispatch.id,
-            "status":"rejected","summary":"Recover after verifier exit",
+            "coverage":r#"{"task goal":"findings"}"#, "status":"rejected","summary":"Recover after verifier exit",
             "issues":"[{\"file\":\"src/lib.rs\",\"category\":\"correctness\",\"impact\":\"correctness\",\"problem\":\"incomplete\",\"triage\":{\"reach\":\"secondary\",\"repro\":\"cargo test lib fails\"}}]"
         })).unwrap(),
     )).await.expect("an exited verifier cannot block a supervisor verdict");
@@ -165,7 +165,7 @@ async fn review_impact_controls_verdict_and_one_followup_cas_8e19() {
         findings.push(serde_json::json!({"file":"src/view.rs", "category":"fixture_fidelity",
             "problem":"The observed result differs", "severity":"warning", "impact":impact, "triage":triage}));
         let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id,
-            "status":submitted, "summary":"Review finding", "issues":serde_json::to_string(&findings).unwrap()});
+            "coverage":r#"{"task goal":"findings"}"#, "status":submitted, "summary":"Review finding", "issues":serde_json::to_string(&findings).unwrap()});
         for _ in 0..2 {
             core.cas_verification_add(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
         }
@@ -254,7 +254,7 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         std::fs::create_dir_all(dir.path().join("docs/qa")).unwrap();
         std::fs::write(dir.path().join("docs/qa/journeys.yaml"),
             "main_journeys: [checkout]\njourneys:\n- id: checkout\n  status: live\n").unwrap();
-        let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
+        let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
             "summary":summary, "issues":serde_json::to_string(&issues).unwrap()});
         core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
         let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
@@ -274,7 +274,7 @@ async fn nit_doc_and_production_defect_file_one_task_cas_3865() {
         {"file":"src/hooks/handlers_tests/basic.rs", "category":"correctness", "problem":"Test helper skips a case", "severity":"blocking", "impact":"correctness"},
     ]);
     let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id,
-        "status":"rejected", "summary":"Review finding", "issues":serde_json::to_string(&findings).unwrap()});
+        "coverage":r#"{"task goal":"findings"}"#, "status":"rejected", "summary":"Review finding", "issues":serde_json::to_string(&findings).unwrap()});
     core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
     let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
     assert_eq!(verdict.status, VerificationStatus::Approved);
@@ -556,7 +556,7 @@ async fn cas_5dc0_request_changes_recovers_a_blocked_parked_verifier_failure() {
     let (_dir, core, task, dispatch) = fixture(&mut env);
     let findings = "Correction required with detailed findings. ".repeat(75);
     let failure = core.cas_verification_add(Parameters(serde_json::from_value(serde_json::json!({
-        "task_id":task.id,"dispatch_id":dispatch.id,"status":"rejected","summary":findings
+        "task_id":task.id,"dispatch_id":dispatch.id,"coverage":r#"{"task goal":"findings"}"#, "status":"rejected","summary":findings
     })).unwrap())).await.unwrap();
     assert!(
         format!("{failure:?}").contains(&findings),

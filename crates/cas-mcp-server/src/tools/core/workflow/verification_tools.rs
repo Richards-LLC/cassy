@@ -358,6 +358,26 @@ fn repair_may_block(core: &CasCore, req: &VerificationAddRequest, dispatch: Opti
     })
 }
 
+/// Opens every refusal of a rejection that does not say what it checked.
+pub const VERDICT_COVERAGE_REQUIRED: &str = "VERDICT_COVERAGE_REQUIRED";
+
+/// The checked areas of a rejection, one `area: result` each. Without them two
+/// findings read as a complete review (GH #2969).
+fn review_coverage(task: &Task, coverage: Option<&str>) -> Result<String, String> {
+    use crate::tools::core::workflow::premerge_verification::review_scope::review_areas;
+    let checked: std::collections::BTreeMap<String, String> = serde_json::from_str(coverage.unwrap_or("{}"))
+        .map_err(|_| format!("{VERDICT_COVERAGE_REQUIRED}: coverage must be a JSON object of area names to `clean` or `findings`"))?;
+    let missing: Vec<_> = review_areas(task).into_iter()
+        .filter(|(area, _)| !checked.contains_key(area)).map(|(area, _)| area).collect();
+    let unclear: Vec<_> = checked.iter().filter(|(_, result)| !matches!(result.as_str(), "clean" | "findings"))
+        .map(|(area, _)| area.as_str()).collect();
+    if !missing.is_empty() || !unclear.is_empty() {
+        return Err(format!("{VERDICT_COVERAGE_REQUIRED}: a rejection says what was checked. Add coverage, a JSON object giving each area `clean` or `findings`. Missing: [{}]. Neither value: [{}]. Check any area you skipped and report its findings too.",
+            missing.join(", "), unclear.join(", ")));
+    }
+    Ok(checked.iter().map(|(area, result)| format!("{area}: {result}")).collect::<Vec<_>>().join("; "))
+}
+
 /// Validate and judge a submission. `dispatch` is the exact dispatch the
 /// verdict resolves; the repair scope is judged against it (cas-aa157).
 pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Option<&VerificationDispatch>)
@@ -400,7 +420,14 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
         authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking \
             (a narrow tail, or outside the lines a repair changed).\n{}", authored_content.summary);
     }
-    if review_status != submitted || known_limits > 0 {
+    // The dispatch-less call only validates shape; the rejection is judged here.
+    if review_status == VerificationStatus::Rejected && dispatch.is_some() {
+        let task = core.open_task_store().map_err(|e| e.message.to_string())?
+            .get(&req.task_id).map_err(|e| e.to_string())?;
+        let checked = review_coverage(&task, req.coverage.as_deref())?;
+        authored_content.summary = format!("Checked: {checked}\n{}", authored_content.summary);
+    }
+    if review_status != submitted || known_limits > 0 || review_status == VerificationStatus::Rejected {
         authored_content.sanitize_verifier_authored_content();
     }
 
@@ -477,6 +504,22 @@ impl CasCore {
             Err(error) => return Err(fail(error.to_string())),
         }
         Ok(())
+    }
+
+    /// The whole prompt an independent reviewer needs, saved for the caller to run.
+    pub fn verification_review_prompt(&self, task_id: Option<&str>) -> Result<CallToolResult, McpError> {
+        let refuse = |error: String| Self::error(ErrorCode::INVALID_PARAMS, error);
+        let id = task_id.ok_or_else(|| refuse("task_id required for review_prompt".into()))?;
+        let task = self.open_task_store()?.get(id).map_err(|error| refuse(error.to_string()))?;
+        let prompt = super::premerge_verification::automatic::independent_prompt(self, &task).map_err(refuse)?;
+        let path = self.cas_root.join("verification-runs").join(format!("independent-{id}")).join("prompt.txt");
+        std::fs::create_dir_all(path.parent().expect("prompt directory"))
+            .and_then(|()| std::fs::write(&path, &prompt))
+            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+        Ok(Self::success(format!(
+            "Independent review prompt for {id}: {}\nGive the reviewer this file unchanged, e.g. `codex exec - < {}`. It returns the verdict as JSON; record it with verification action=add, coverage included.",
+            path.display(), path.display()
+        )))
     }
 
     pub async fn cas_verification_add(

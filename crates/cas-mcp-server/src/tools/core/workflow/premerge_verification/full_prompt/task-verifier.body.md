@@ -87,10 +87,8 @@ prompt and the guides it cites.
 
 ## One pass, then repairs
 
-- First review: trace the changed behavior together with its related failure
-  paths (callers, sibling branches and error paths of the same flow) and record
-  every concrete blocker in this one verdict. Never hold one back for a later
-  round.
+- First review: check every entry of `review_areas`, tracing the changed behavior through its callers, sibling branches and error paths, and report every blocker in this one verdict. There is no length limit, and finding one never ends the review. Give each its `file:line`, the failure scenario, a fix in `suggestion`, and a `category` that names the failure class (such as `queue-time state trusted at delivery`) so the repair can fix its siblings.
+- A rejection carries `coverage`, a JSON object giving each `review_areas` name `clean` or `findings`. Cassy refuses one without it and names what is missing.
 - Repair review (`review.mode=delta`, or an earlier verdict on this task
   rejected): reject only for a prior blocker still unresolved (restate its
   file, category and problem text unchanged, at the line it now sits on in the
@@ -98,7 +96,7 @@ prompt and the guides it cites.
   broke. Put that evidence in `triage.regression`. Cassy records any other new
   finding, including one without a line, as a known limit, never a blocker. Do not
   raise `review.known_limits` again.
-- Coverage is advice: reuse existing proof and consolidate related checks. Never
+- Test coverage is advice: reuse existing proof and consolidate related checks. Never
   ask for a new test per finding or a repeat matrix; suggest minimal new coverage
   only for uncovered task-required behavior or a real risk.
 

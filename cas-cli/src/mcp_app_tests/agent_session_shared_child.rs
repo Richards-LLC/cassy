@@ -67,7 +67,7 @@ async fn shared_mcp_child_registration_refuses_before_mutating_parent_gh1418() {
         ).unwrap();
         let verdict = core.cas_verification_add(Parameters(VerificationAddRequest {
             task_id: task.id.clone(), status: "error".into(), summary: "Parent-owned verdict".into(),
-            confidence: Some(0.0), issues: None, files_reviewed: None, duration_ms: None,
+            confidence: Some(0.0), coverage: None, issues: None, files_reviewed: None, duration_ms: None,
             verification_type: None, verifier_capability: None, dispatch_id: Some(dispatch.id.clone()),
         })).await;
         let record = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap();

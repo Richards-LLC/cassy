@@ -691,6 +691,17 @@ pub fn shell_git_pushes(command: &str, cwd: &std::path::Path) -> Option<Vec<Shel
     Some(pushes)
 }
 
+/// Whether text that cannot be read as commands could run `git`. A longer name
+/// such as `gitignore`, or a `.git` path, cannot. A backslash may escape or
+/// spell the character before it, so then any `git` that ends a name counts.
+fn mentions_git(command: &str) -> bool {
+    let name = |ch: char| ch == '_' || ch.is_ascii_alphanumeric();
+    command.match_indices("git").any(|(at, _)| {
+        !command[at + 3..].starts_with(name)
+            && (command.contains('\\') || !command[..at].ends_with(|ch| ch == '.' || name(ch)))
+    })
+}
+
 /// Every history-changing git invocation's repository target. Statements,
 /// their directory alternatives and their bindings come from the shared shell
 /// projection, which already follows `cd`, `pushd`/`popd`, `cd -`, subshells,
@@ -712,7 +723,7 @@ pub(super) fn collect_git_write_targets(
     targets: &mut Vec<GitCommandTarget>,
 ) {
     let uncertain = || GitCommandTarget { uncertain_scope: true, ..default_target.clone() };
-    let mentions_git = command.contains("git");
+    let mentions_git = mentions_git(command);
     let Some(contexts) = (depth <= 6).then(|| shell_read_contexts(command, cwd)).flatten() else {
         if mentions_git {
             targets.push(uncertain());

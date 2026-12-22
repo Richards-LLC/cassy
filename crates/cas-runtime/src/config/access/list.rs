@@ -872,45 +872,10 @@ impl Config {
                     .clone()
                     .unwrap_or_else(|| "(default)".to_string()),
             ),
-            (
-                "llm.supervisor.harness".to_string(),
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.harness.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            (
-                "llm.supervisor.model".to_string(),
-                self.llm()
-                    .supervisor
-                    .as_ref()
-                    .and_then(|s| s.model.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            (
-                "llm.worker.harness".to_string(),
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.harness.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            (
-                "llm.worker.model".to_string(),
-                self.llm()
-                    .worker
-                    .as_ref()
-                    .and_then(|s| s.model.clone())
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
-            (
-                "llm.reviewer.model".to_string(),
-                self.llm()
-                    .role_field("llm.reviewer.model")
-                    .unwrap_or_else(|| "(inherit)".to_string()),
-            ),
         ]
+        .into_iter()
+        .chain(LlmConfig::ROLE_KEYS.iter().map(|key| ((*key).to_string(), self.get(key).unwrap_or_default())))
+        .collect()
     }
 
     /// Draft rule lifecycle defaults.

@@ -38,6 +38,7 @@ use crate::ui::factory::{
 use crate::worktree::GitOperations;
 use anyhow::{Result, bail};
 use cas_factory::routing::{CapabilitySnapshot, validate_lane_request};
+use cas_mux::gateway::{SUPERVISOR_MODEL_SETTING, WORKER_MODEL_SETTING};
 use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
 use std::io::IsTerminal;
 
@@ -676,7 +677,7 @@ fn resolve_initial_worker_specs(
                 .or(default.effort);
         }
         cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit || inherited_effort.is_some())
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            .map_err(|error| anyhow::anyhow!(error.naming_setting(spec, WORKER_MODEL_SETTING).to_string()))?;
     }
     Ok(specs)
 }
@@ -706,7 +707,7 @@ fn normalize_supervisor_spec(
         });
     let default = default_spec_for_harness(spec.cli, true)?;
     cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))
+        .map_err(|error| anyhow::anyhow!(error.naming_setting(spec, SUPERVISOR_MODEL_SETTING).to_string()))
 }
 
 fn apply_config_cli_defaults(
@@ -716,13 +717,21 @@ fn apply_config_cli_defaults(
     let worker_cli_explicit = args.worker_cli.is_some();
     let supervisor_cli_from_cli = args.supervisor_cli_is_explicit();
     let mut effective_args = args.clone();
+    // Preflight must check the harness that will start, spec override included.
+    let cli_flag = args.supervisor_cli.as_deref().map(str::parse).transpose();
+    if let Ok(cli_flag) = cli_flag
+        && let Ok(spec) = resolve_supervisor_spec(ConfigSources {
+            cli_flag,
+            supervisor_spec_json: args.supervisor_spec.clone(),
+            project_config: effective_cas_dir.map(|dir| dir.join("config.toml")),
+            ..Default::default()
+        })
+    {
+        effective_args.supervisor_cli = Some(spec.cli.backend().name().to_string());
+    }
     if let Some(cas_dir) = effective_cas_dir {
         if let Ok(cfg) = Config::load(cas_dir) {
             let llm = cfg.llm();
-            if !supervisor_cli_from_cli {
-                effective_args.supervisor_cli =
-                    Some(llm.harness_for_role("supervisor").to_string());
-            }
             if effective_args.worker_cli.is_none() {
                 effective_args.worker_cli = Some(llm.harness_for_role("worker").to_string());
             }
@@ -1149,7 +1158,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             // Do not turn a malformed host config into defaults before this
             // mutation: saving those defaults would destroy the original.
             let mut global_cfg = Config::load(&host_dir)?;
-            let chosen = effective_args.supervisor_cli_or_default().to_string();
+            let chosen = args.supervisor_cli.as_deref().unwrap_or(effective_args.supervisor_cli_or_default()).to_string();
             set_supervisor_harness(&mut global_cfg, &chosen);
             if let Err(e) = global_cfg.save(&host_dir) {
                 eprintln!("Warning: could not persist supervisor default: {e}");
@@ -2975,50 +2984,6 @@ mod tests {
             Some("claude")
         );
         assert_eq!(parse_factory_flags(&[]).worker_cli_or_default(), "claude");
-    }
-
-    #[test]
-    fn explicit_supervisor_cli_claude_is_distinguishable_from_omission_cas_ef1d() {
-        let env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let host_cas = env.home().join(".cas");
-        std::fs::create_dir_all(&host_cas).unwrap();
-        std::fs::write(
-            host_cas.join("config.toml"),
-            "[llm.supervisor]\nharness = \"codex\"\nmodel = \"gpt-6.3-astra\"\n",
-        )
-        .unwrap();
-        let project = tempfile::tempdir().unwrap();
-        let project_cas = project.path().join(".cas");
-        std::fs::create_dir_all(&project_cas).unwrap();
-
-        let omitted = parse_factory_flags(&[]);
-        assert_eq!(omitted.supervisor_cli, None);
-        assert!(!omitted.supervisor_cli_is_explicit());
-        assert_eq!(omitted.supervisor_cli_or_default(), "claude");
-        let (effective_omitted, from_cli_omitted, _) =
-            apply_config_cli_defaults(&omitted, Some(&project_cas));
-        assert!(!from_cli_omitted);
-        assert_eq!(effective_omitted.supervisor_cli.as_deref(), Some("codex"));
-
-        let explicit = parse_factory_flags(&["--supervisor-cli", "claude"]);
-        assert_eq!(explicit.supervisor_cli.as_deref(), Some("claude"));
-        assert!(explicit.supervisor_cli_is_explicit());
-        let (effective_explicit, from_cli_explicit, _) =
-            apply_config_cli_defaults(&explicit, Some(&project_cas));
-        assert!(from_cli_explicit);
-        assert_eq!(effective_explicit.supervisor_cli.as_deref(), Some("claude"));
-
-        let sources = ConfigSources {
-            cli_flag: from_cli_explicit.then_some(cas_mux::SupervisorCli::Claude),
-            user_config: Some(host_cas.join("config.toml")),
-            project_config: Some(project_cas.join("config.toml")),
-            ..ConfigSources::default()
-        };
-        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
-        normalize_supervisor_spec(&mut spec, &sources).unwrap();
-        assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(spec.model, default_spec_for_harness(cas_mux::SupervisorCli::Claude, true).unwrap().model);
-        assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
     }
 
     /// cas-2567 (AC1): an explicit Claude reaches the cascade as a flag; an

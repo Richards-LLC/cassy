@@ -69,7 +69,7 @@ pub(super) fn verifier_recipe(
         let spec = cas_mux::WorkerSpec {
             cli, model: Some(recipe.model.clone()), effort: Some(recipe.default_effort), ..Default::default()
         };
-        cas_factory::validate_explicit(&spec, &cas_factory::CapabilitySnapshot::default())
+        cas_factory::validate_for_role(&spec, "llm.reviewer.model")
             .map_err(|error| format!("llm.reviewer: {error}"))?;
     }
     Ok(recipe)
@@ -102,9 +102,13 @@ mod tests {
         let prompt = root.join("prompt.txt");
         let output = root.join("verdict.json");
         let dispatch = super::super::tests::fixture_dispatch("vdispatch-nova", "cas-010f0");
-        let built = command(root, &dispatch, &env, root, &prompt, &output, Claude, None, None).unwrap();
+        std::fs::write(root.join("config.toml"), "[llm.reviewer]\nmodel = \"claude-nova-8\"\n").unwrap();
+        let built = command(&reviewer, root, &dispatch, &env, root, &prompt, &output, Claude, None, None).unwrap();
         let args: Vec<_> = built.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
-        assert_eq!(args[..5], ["-p", "--model", "claude-nova-7", "--effort", "low"]);
+        assert_eq!(args[..5], ["-p", "--model", "claude-nova-7", "--effort", "low"], "one review runs the settings it was selected with");
+
+        let malformed = LlmRoleConfig { model: Some("claude-nova".into()), ..Default::default() };
+        assert!(verifier_recipe(&malformed, Claude).unwrap_err().contains("llm.reviewer.model"));
 
         let gateway = cas_mux::gateway::VerifierTransport::new_for_test(
             "http://127.0.0.1:8317".into(), "k".into(), vec![stock.model.clone()],

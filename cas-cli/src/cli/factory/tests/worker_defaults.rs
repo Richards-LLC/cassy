@@ -129,7 +129,12 @@ fn an_unknown_model_in_settings_is_the_next_default_everywhere_cas_010f0() {
         }
 
         // Commander preselects this harness and passes it as --supervisor-cli.
-        let commander = llm.harness_for_role("supervisor").parse().unwrap();
+        let commander = resolve_supervisor_spec(ConfigSources {
+            user_config: Some(host.join("config.toml")),
+            ..Default::default()
+        })
+        .unwrap()
+        .cli;
         for cli_flag in [None, Some(commander)] {
             let sources = ConfigSources { cli_flag, ..sources.clone() };
             let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
@@ -141,6 +146,23 @@ fn an_unknown_model_in_settings_is_the_next_default_everywhere_cas_010f0() {
             serde_json::from_str(&mcp_spec(None, Some("claude-opus-5"), None, Some(config.clone())).unwrap()).unwrap();
         assert_eq!((pin.cli, pin.model.as_deref()), (Claude, Some("claude-opus-5")));
     }
+
+    // A malformed default is refused by the setting it came from.
+    std::fs::write(
+        host.join("config.toml"),
+        "[llm.worker]\nmodel = \"claude-nova\"\n[factory.supervisor]\nmodel = \"claude-nova\"\n",
+    )
+    .unwrap();
+    let sources = ConfigSources { project_config: Some(config.clone()), ..Default::default() };
+    let llm = Config::load(&root).unwrap().llm();
+    let direct = resolve_initial_worker_specs(1, &sources, &llm).unwrap_err().to_string();
+    let mcp = mcp_spec(None, None, None, Some(config)).unwrap_err();
+    for refused in [direct, mcp] {
+        assert!(refused.contains("llm.worker.model"), "{refused}");
+    }
+    let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
+    let refused = normalize_supervisor_spec(&mut spec, &sources).unwrap_err().to_string();
+    assert!(refused.contains("llm.supervisor.model"), "{refused}");
 }
 
 #[test]
@@ -160,6 +182,63 @@ fn claude_supervisor_repairs_inherited_codex_recipe() {
     let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
     normalize_supervisor_spec(&mut spec, &sources).unwrap();
 
+    assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
+    assert_eq!(spec.model, default_spec_for_harness(cas_mux::SupervisorCli::Claude, true).unwrap().model);
+    assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
+}
+
+#[test]
+fn explicit_supervisor_cli_claude_is_distinguishable_from_omission_cas_ef1d() {
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let host_cas = env.home().join(".cas");
+    std::fs::create_dir_all(&host_cas).unwrap();
+    std::fs::write(
+        host_cas.join("config.toml"),
+        "[llm.supervisor]\nharness = \"codex\"\nmodel = \"gpt-6.3-astra\"\n",
+    )
+    .unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let project_cas = project.path().join(".cas");
+    std::fs::create_dir_all(&project_cas).unwrap();
+
+    let omitted = parse_factory_flags(&[]);
+    assert_eq!(omitted.supervisor_cli, None);
+    assert!(!omitted.supervisor_cli_is_explicit());
+    assert_eq!(omitted.supervisor_cli_or_default(), "claude");
+    let (effective_omitted, from_cli_omitted, _) =
+        apply_config_cli_defaults(&omitted, Some(&project_cas));
+    assert!(!from_cli_omitted);
+    assert_eq!(effective_omitted.supervisor_cli.as_deref(), Some("codex"));
+
+    let explicit = parse_factory_flags(&["--supervisor-cli", "claude"]);
+    assert_eq!(explicit.supervisor_cli.as_deref(), Some("claude"));
+    assert!(explicit.supervisor_cli_is_explicit());
+    let (effective_explicit, from_cli_explicit, _) =
+        apply_config_cli_defaults(&explicit, Some(&project_cas));
+    assert!(from_cli_explicit);
+    assert_eq!(effective_explicit.supervisor_cli.as_deref(), Some("claude"));
+
+    // A spec override or factory harness beats the harness a lower model implies.
+    let config = project_cas.join("config.toml");
+    for (settings, spec) in [
+        ("[llm.supervisor]\nmodel = \"grok-4.5\"\n", Some(r#"{"cli":"claude","model":"claude-opus-5"}"#)),
+        ("[llm.supervisor]\nmodel = \"grok-4.5\"\n[factory.supervisor]\ncli = \"claude\"\n", None),
+    ] {
+        std::fs::write(&config, settings).unwrap();
+        let args = FactoryArgs { supervisor_spec: spec.map(String::from), ..FactoryArgs::default() };
+        let (effective, _, _) = apply_config_cli_defaults(&args, Some(&project_cas));
+        assert_eq!(effective.supervisor_cli.as_deref(), Some("claude"), "{settings}");
+    }
+    std::fs::remove_file(&config).unwrap();
+
+    let sources = ConfigSources {
+        cli_flag: from_cli_explicit.then_some(cas_mux::SupervisorCli::Claude),
+        user_config: Some(host_cas.join("config.toml")),
+        project_config: Some(project_cas.join("config.toml")),
+        ..ConfigSources::default()
+    };
+    let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
+    normalize_supervisor_spec(&mut spec, &sources).unwrap();
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
     assert_eq!(spec.model, default_spec_for_harness(cas_mux::SupervisorCli::Claude, true).unwrap().model);
     assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));

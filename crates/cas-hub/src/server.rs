@@ -841,16 +841,11 @@ async fn machine<R: SessionReadModel>(
             ],
             transport: metadata.transport,
             cloud_devices: metadata.cloud_devices,
-            default_supervisor_cli: crate::config::Config::load(
-                &crate::store::known_repos::host_cas_dir(),
-            )
-            .ok()
-            .and_then(|config| {
-                config
-                    .llm
-                    .map(|llm| llm.harness_for_role("supervisor").to_owned())
+            default_supervisor_cli: cas_factory::resolve_supervisor_spec(cas_factory::ConfigSources {
+                user_config: Some(crate::store::known_repos::host_cas_dir().join("config.toml")),
+                ..Default::default()
             })
-            .unwrap_or_else(|| "claude".into()),
+            .map_or_else(|_| "claude".into(), |spec| spec.cli.backend().name().to_owned()),
             previews: state
                 .auth
                 .as_ref()

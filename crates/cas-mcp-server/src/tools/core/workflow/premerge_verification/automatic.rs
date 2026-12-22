@@ -603,6 +603,7 @@ fn agy_add_dirs(
 
 #[allow(clippy::too_many_arguments)]
 fn command(
+    reviewer: &LlmRoleConfig,
     root: &Path,
     dispatch: &VerificationDispatch,
     environment: &LaunchEnvironment,
@@ -613,11 +614,12 @@ fn command(
     model: Option<&str>,
     gateway: Option<&cas_mux::gateway::VerifierTransport>,
 ) -> Result<Command, String> {
-    command_with_agy_state(root, dispatch, environment, worktree, input, output, cli, model, gateway, None)
+    command_with_agy_state(reviewer, root, dispatch, environment, worktree, input, output, cli, model, gateway, None)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn command_with_agy_state(
+    reviewer: &LlmRoleConfig,
     root: &Path,
     dispatch: &VerificationDispatch,
     environment: &LaunchEnvironment,
@@ -629,7 +631,7 @@ fn command_with_agy_state(
     gateway: Option<&cas_mux::gateway::VerifierTransport>,
     agy_state: Option<&Path>,
 ) -> Result<Command, String> {
-    let recipe = verifier_recipe(&reviewer_settings(root)?, cli)?;
+    let recipe = verifier_recipe(reviewer, cli)?;
     let model = model.unwrap_or(&recipe.model);
     let effort = recipe.default_effort;
     let mut command = verifier_process(environment, worktree);
@@ -1443,6 +1445,7 @@ fn run_with_failover(
             std::fs::copy(input, output.with_file_name("prompt.txt")).map_err(|e| e.to_string())?;
         }
         let mut command = command(
+            &reviewer,
             root,
             dispatch,
             &environment,
@@ -2355,6 +2358,7 @@ mod tests {
             remove: vec!["CAS_ROOT".into()],
         };
         let built = command_with_agy_state(
+            &LlmRoleConfig::default(),
             &root,
             &dispatch,
             &env,
@@ -2441,6 +2445,7 @@ mod tests {
         assert!(!debug.contains("127.0.0.1") && !debug.contains("secret-gateway-token"), "{debug}");
 
         let agy_gw = command_with_agy_state(
+            &LlmRoleConfig::default(),
             &root,
             &dispatch,
             &env,
@@ -2468,6 +2473,7 @@ mod tests {
         );
 
         let claude_gw = command_with_agy_state(
+            &LlmRoleConfig::default(),
             &root,
             &dispatch,
             &env,

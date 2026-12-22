@@ -62,7 +62,7 @@ pub use routing::{
     recipe_route_identity, registered_harnesses, registry, render_route_table,
     render_spawn_recipes, resolve_lane, resolve_lane_from_registry,
     resolve_lane_from_registry_with_preference, resolve_lane_specs,
-    resolve_lane_with_preference, validate_explicit, validate_lane_request,
+    resolve_lane_with_preference, validate_explicit, validate_for_role, validate_lane_request,
     validate_model_matches_cli, is_claude_model_slug, validate_model_is_active,
     validate_model_slug, validate_model_slug_with, normalize_spec_for_harness,
 };

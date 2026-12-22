@@ -204,7 +204,7 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
         })?
     };
     for spec in &worker {
-        cas_factory::validate_explicit(spec, &CapabilitySnapshot::default()).map_err(|error| {
+        cas_factory::validate_for_role(spec, cas_mux::gateway::WORKER_MODEL_SETTING).map_err(|error| {
             anyhow::anyhow!("failed to validate worker config for factory doctor: {error}")
         })?;
     }

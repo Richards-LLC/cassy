@@ -606,9 +606,9 @@ fn a_cli_started_daemon_keeps_its_startup_route_after_the_project_setting_flips(
 /// an unknown id it does list passes.
 #[test]
 fn an_unserved_model_is_refused_naming_its_setting_cas_010f0() {
-    let listed = ["claude-nova-7", "claude-opus-4-5-20251101", "gpt-9-nova"].map(String::from);
+    let listed = ["claude-nova-7", "claude-nova-9[1m]", "claude-opus-4-5-20251101", "gpt-9-nova"].map(String::from);
     for (cli, model) in [
-        ("claude", "claude-nova-7"), ("claude", "claude-nova-7[1m]"), ("claude", "claude-opus-4-5"),
+        ("claude", "claude-nova-7"), ("claude", "claude-nova-7[1m]"), ("claude", "claude-nova-9[1m]"), ("claude", "claude-opus-4-5"),
         ("claude", "opus"), ("codex", "gpt-9-nova"),
     ] {
         assert_eq!(unserved_model(cli, model, &listed), None, "{model}");

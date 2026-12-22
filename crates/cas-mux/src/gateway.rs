@@ -60,8 +60,8 @@ const GATEWAY_CLIENTS: [&str; 4] = ["claude", "codex", "agy", "grok"];
 const SUPERVISOR_CLIENTS: [&str; 4] = GATEWAY_CLIENTS;
 
 /// The settings a refused model may have come from, named in the refusal.
-const WORKER_MODEL_SETTING: &str = "llm.worker.model (or factory.defaults.model)";
-const SUPERVISOR_MODEL_SETTING: &str = "llm.supervisor.model (or factory.supervisor.model)";
+pub const WORKER_MODEL_SETTING: &str = "llm.worker.model (or factory.defaults.model)";
+pub const SUPERVISOR_MODEL_SETTING: &str = "llm.supervisor.model (or factory.supervisor.model)";
 
 /// Route a Claude, Codex, agy or Grok supervisor through the hub whenever
 /// gateway mode is enabled for this project, machine or pinned session.
@@ -174,7 +174,7 @@ fn unserved_model(cli: &str, raw: &str, listed: &[String]) -> Option<String> {
     }
     // An undated id also runs as its dated listing (claude-opus-4-5-20251101).
     let serves = |id: &String| {
-        id.eq_ignore_ascii_case(model) || id.strip_prefix(model).is_some_and(|rest| rest.starts_with("-20"))
+        id.eq_ignore_ascii_case(raw) || id.eq_ignore_ascii_case(model) || id.strip_prefix(model).is_some_and(|rest| rest.starts_with("-20"))
     };
     let family = model.split('-').next().unwrap_or(model);
     let served: Vec<&str> = listed.iter().map(String::as_str).filter(|id| id.starts_with(family)).collect();

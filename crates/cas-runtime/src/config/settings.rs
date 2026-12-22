@@ -2102,6 +2102,22 @@ impl Default for LlmConfig {
 }
 
 impl LlmConfig {
+    /// Every per-role key, for get, set and list alike.
+    pub(crate) const ROLE_KEYS: [&str; 9] = [
+        "llm.supervisor.harness",
+        "llm.supervisor.model",
+        "llm.supervisor.reasoning_effort",
+        "llm.worker.harness",
+        "llm.worker.model",
+        "llm.worker.reasoning_effort",
+        "llm.reviewer.harness",
+        "llm.reviewer.model",
+        "llm.reviewer.reasoning_effort",
+    ];
+
+    /// How an unset per-role key reads.
+    pub(crate) const INHERIT: &str = "(inherit)";
+
     /// The value stored under a per-role config key such as `llm.worker.model`.
     pub(crate) fn role_field(&self, key: &str) -> Option<String> {
         let (role, field) = key.strip_prefix("llm.")?.split_once('.')?;
@@ -2119,7 +2135,7 @@ impl LlmConfig {
         }
     }
 
-    /// Store a per-role config key; an empty value clears it.
+    /// Store a per-role config key; an empty or [`Self::INHERIT`] value clears it.
     pub(crate) fn set_role_field(&mut self, key: &str, value: &str) {
         let Some((role, field)) = key.strip_prefix("llm.").and_then(|key| key.split_once('.')) else { return };
         let role = match role {
@@ -2135,31 +2151,29 @@ impl LlmConfig {
             "reasoning_effort" => &mut role.reasoning_effort,
             _ => return,
         };
-        *slot = (!value.is_empty()).then(|| value.to_string());
+        *slot = (!value.is_empty() && value != Self::INHERIT).then(|| value.to_string());
     }
 
     /// Resolve the harness for a given role.
     ///
-    /// Role and top-level harness pins win. An unambiguous model selects its
-    /// own harness when neither harness is set.
+    /// Role and top-level harness pins win. An unambiguous worker model
+    /// also selects its harness when neither harness is set.
     pub fn harness_for_role(&self, role: &str) -> &str {
         let role_override = match role {
             "supervisor" => self.supervisor.as_ref().and_then(|r| r.harness.as_deref()),
             "worker" => self.worker.as_ref().and_then(|r| r.harness.as_deref()),
             _ => None,
         };
-        role_override.or(self.harness.as_deref()).unwrap_or_else(|| {
-            let role_config = match role {
-                "supervisor" => self.supervisor.as_ref(),
-                "worker" => self.worker.as_ref(),
-                _ => return "claude",
-            };
-            role_config
-                .and_then(|role| role.model.as_deref())
+        let resolved = role_override.or(self.harness.as_deref());
+        match (resolved, role) {
+            (Some(h), _) => h,
+            (None, "worker") => self.worker.as_ref()
+                .and_then(|worker| worker.model.as_deref())
                 .or(self.model.as_deref())
                 .and_then(cas_factory::model_harness)
-                .map_or(STOCK_WORKER_HARNESS, |cli| cli.backend().name())
-        })
+                .map_or(STOCK_WORKER_HARNESS, |cli| cli.backend().name()),
+            (None, _) => "claude",
+        }
     }
 
     /// Resolve the model for a given role.

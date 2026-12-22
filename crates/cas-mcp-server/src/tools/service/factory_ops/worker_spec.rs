@@ -356,7 +356,7 @@ pub(super) fn resolve_worker_recipe(
                 .unwrap_or_else(|| default_worker_effort_for_cli(spec.cli))
         });
     }
-    cas_factory::validate_explicit(spec, &cas_factory::CapabilitySnapshot::default())
+    cas_factory::validate_for_role(spec, cas_mux::gateway::WORKER_MODEL_SETTING)
 }
 
 pub(super) fn parse_spawn_cli(cli: Option<&str>) -> Result<Option<cas_mux::SupervisorCli>, String> {

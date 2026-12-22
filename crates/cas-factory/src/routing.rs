@@ -217,6 +217,21 @@ pub enum RoutingError {
     Policy(String),
 }
 
+impl RoutingError {
+    /// Add the setting to change when `spec`'s model is what was refused.
+    pub fn naming_setting(self, spec: &WorkerSpec, setting: &str) -> Self {
+        let refused = spec.model.as_deref().is_some_and(|model| {
+            registry().is_ok_and(|registry| validate_model(registry, spec.cli, model).is_err())
+        });
+        match self {
+            Self::Policy(reason) if refused => {
+                Self::Policy(format!("{reason}. Change {setting}, or the model you asked for"))
+            }
+            other => other,
+        }
+    }
+}
+
 /// Static route status. This is policy, not a mutable support claim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -918,6 +933,69 @@ pub fn resolve_lane_with_preference(
     )
 }
 
+fn validate_model(registry: &LaneRegistry, cli: SupervisorCli, model: &str) -> Result<(), RoutingError> {
+    if is_haiku_model(model) {
+        return Err(RoutingError::Policy(format!(
+            "Haiku is disabled by operator policy; use the light lane instead of {model:?}"
+        )));
+    }
+    if let Err(reason) = validate_model_matches_cli(cli, model) {
+        return Err(RoutingError::Policy(policy_violation_with_alternatives(
+            registry,
+            reason,
+            "harness model compatibility",
+            Some(model),
+        )));
+    }
+    if let Err(reason) = validate_model_slug(cli, model) {
+        return Err(RoutingError::Policy(policy_violation_with_alternatives(
+            registry,
+            reason,
+            "harness model slug",
+            Some(model),
+        )));
+    }
+    if let Err(reason) = validate_model_is_active(model) {
+        return Err(RoutingError::Policy(policy_violation_with_alternatives(
+            registry,
+            reason,
+            "suspended recipe",
+            Some(model),
+        )));
+    }
+    if let Some((recipe_id, recipe)) = recipe_for_model(registry, cli, model)
+        && recipe.status != RecipeStatus::Active
+    {
+        return Err(RoutingError::Policy(policy_violation_with_alternatives(
+            registry,
+            format!(
+                "explicit recipe {recipe_id:?} is suspended ({})",
+                recipe.reason.as_deref().unwrap_or("no reason recorded")
+            ),
+            "recipe status",
+            Some(model),
+        )));
+    }
+    Ok(())
+}
+
+fn recipe_for_model<'a>(
+    registry: &'a LaneRegistry,
+    cli: SupervisorCli,
+    model: &str,
+) -> Option<(&'a String, &'a RouteRecipe)> {
+    registry.recipes.iter().find(|(_, recipe)| {
+        recipe.harness == cli
+            && (recipe.model.eq_ignore_ascii_case(model)
+                || format!("{}/{}", recipe.provider, recipe.model).eq_ignore_ascii_case(model))
+    })
+}
+
+/// [`validate_explicit`] for a role whose default model comes from `setting`.
+pub fn validate_for_role(spec: &WorkerSpec, setting: &str) -> Result<(), RoutingError> {
+    validate_explicit(spec, &CapabilitySnapshot::default()).map_err(|error| error.naming_setting(spec, setting))
+}
+
 /// Validate a resolved explicit worker recipe against static model, suspension,
 /// and effort policy. Claude's CLI rejects family/version slugs such as
 /// `opus-5`; reject those labels so a lane cannot look healthy in the registry
@@ -928,51 +1006,8 @@ pub fn validate_explicit(
 ) -> Result<(), RoutingError> {
     let registry = registry()?;
     if let Some(model) = spec.model.as_deref() {
-        if is_haiku_model(model) {
-            return Err(RoutingError::Policy(format!(
-                "Haiku is disabled by operator policy; use the light lane instead of {model:?}"
-            )));
-        }
-        if let Err(reason) = validate_model_matches_cli(spec.cli, model) {
-            return Err(RoutingError::Policy(policy_violation_with_alternatives(
-                registry,
-                reason,
-                "harness model compatibility",
-                Some(model),
-            )));
-        }
-        if let Err(reason) = validate_model_slug(spec.cli, model) {
-            return Err(RoutingError::Policy(policy_violation_with_alternatives(
-                registry,
-                reason,
-                "harness model slug",
-                Some(model),
-            )));
-        }
-        if let Err(reason) = validate_model_is_active(model) {
-            return Err(RoutingError::Policy(policy_violation_with_alternatives(
-                registry,
-                reason,
-                "suspended recipe",
-                Some(model),
-            )));
-        }
-        if let Some((recipe_id, recipe)) = registry.recipes.iter().find(|(_, recipe)| {
-            recipe.harness == spec.cli
-                && (recipe.model.eq_ignore_ascii_case(model)
-                    || format!("{}/{}", recipe.provider, recipe.model).eq_ignore_ascii_case(model))
-        }) {
-            if recipe.status != RecipeStatus::Active {
-                return Err(RoutingError::Policy(policy_violation_with_alternatives(
-                    registry,
-                    format!(
-                        "explicit recipe {recipe_id:?} is suspended ({})",
-                        recipe.reason.as_deref().unwrap_or("no reason recorded")
-                    ),
-                    "recipe status",
-                    Some(model),
-                )));
-            }
+        validate_model(registry, spec.cli, model)?;
+        if let Some((recipe_id, recipe)) = recipe_for_model(registry, spec.cli, model) {
             if let Some(effort) = spec.effort
                 && !recipe.allowed_efforts.contains(&effort)
             {

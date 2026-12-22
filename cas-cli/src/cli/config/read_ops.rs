@@ -1287,6 +1287,31 @@ mod tests {
     }
 
     #[test]
+    fn editor_saves_and_clears_every_role_model_key_cas_010f0() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let root = env.home().join("project/.cas");
+        std::fs::create_dir_all(&root).unwrap();
+        let keys: Vec<String> = ["supervisor", "worker", "reviewer"].iter()
+            .flat_map(|role| ["harness", "model", "reasoning_effort"].map(|field| format!("llm.{role}.{field}")))
+            .collect();
+        for values in [["codex", "o4-mini", "high"], ["", "", ""]] {
+            let original = Config::load(&root).unwrap();
+            let mut edited = original.clone();
+            for (key, value) in keys.iter().zip(values.iter().cycle()) {
+                edited.set(key, value).unwrap();
+            }
+            save_editor_changes(&original, &edited, &HashSet::new(), &root).unwrap();
+            let saved = Config::load(&root).unwrap();
+            for (key, value) in keys.iter().zip(values.iter().cycle()) {
+                let expected = if value.is_empty() { "(inherit)" } else { value };
+                assert_eq!(saved.get(key).as_deref(), Some(expected), "{key}");
+            }
+            let on_disk = std::fs::read_to_string(root.join("config.toml")).unwrap();
+            assert!(!on_disk.contains("(inherit)"), "{on_disk}");
+        }
+    }
+
+    #[test]
     fn empty_project_asset_root_overrides_user_root_cas_9a64() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = |name: &str, config: &str| {

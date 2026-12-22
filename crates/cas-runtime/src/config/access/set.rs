@@ -1718,15 +1718,7 @@ impl Config {
                     Some(value.to_string())
                 };
             }
-            "llm.supervisor.harness"
-            | "llm.supervisor.model"
-            | "llm.supervisor.reasoning_effort"
-            | "llm.worker.harness"
-            | "llm.worker.model"
-            | "llm.worker.reasoning_effort"
-            | "llm.reviewer.harness"
-            | "llm.reviewer.model"
-            | "llm.reviewer.reasoning_effort" => {
+            _ if LlmConfig::ROLE_KEYS.contains(&key) => {
                 self.llm.get_or_insert_with(LlmConfig::default).set_role_field(key, value);
             }
             "project.canonical_id" => {

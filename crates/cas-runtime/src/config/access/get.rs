@@ -599,16 +599,8 @@ impl Config {
                     .clone()
                     .unwrap_or_else(|| "(default)".to_string()),
             ),
-            "llm.supervisor.harness"
-            | "llm.supervisor.model"
-            | "llm.supervisor.reasoning_effort"
-            | "llm.worker.harness"
-            | "llm.worker.model"
-            | "llm.worker.reasoning_effort"
-            | "llm.reviewer.harness"
-            | "llm.reviewer.model"
-            | "llm.reviewer.reasoning_effort" => Some(
-                self.llm().role_field(key).unwrap_or_else(|| "(inherit)".to_string()),
+            _ if LlmConfig::ROLE_KEYS.contains(&key) => Some(
+                self.llm().role_field(key).unwrap_or_else(|| LlmConfig::INHERIT.to_string()),
             ),
             _ => None,
         }

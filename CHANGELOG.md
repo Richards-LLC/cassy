@@ -7,6 +7,131 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.19.0] - 2026-12-22
+
+### Fixed — Factory
+
+- **Claude commits are tied to the files they changed** — Was: Cassy waited for an exit code Claude never sends, so it read every successful Claude commit as failed and recorded no file links or stale-doc marks. Now: it records each commit Claude makes, including quiet ones, and still ignores a commit that failed.
+- **A worker whose command moved to the background still counts as busy** — Was: when Claude itself moved a long command to the background, the worker could look idle while it ran. Now: it counts as running until the command finishes.
+- **A finished review is recorded even if a command it started never quits** — Was: Cassy waited for the reviewer's process to exit, so one leftover background command held up a finished verdict, and at the deadline the verdict was thrown away. Now: once the reviewer has printed a complete verdict and written nothing for 30 seconds, or the deadline is close, Cassy records it and stops the reviewer with every command it left running.
+- **Claude workers save their work before Claude compacts** — Was: Claude compacts a 1M model at about 367,000 tokens, but Cassy asked for a checkpoint at 600,000 or 800,000, so it never came first. Now: Cassy pins Claude's compaction window at 400,000 when it launches a session and asks a worker to checkpoint by 320,000 at the latest. Smaller models and other harnesses keep their numbers.
+- **A worker's context size is found after a large tool result** — Was: Cassy read only the last 8 KB of the transcript, and a long result hid the size. Now: it reads the last 256 KB, like the other transcript readers.
+- **Finished workers give their build space back** — Was: a stopping worker tried once to release its build slot. If any process was still using it, the slot stayed assigned and its disk space was locked until someone removed the checkout by hand. Now: the 15-minute sweep and every disk cleanup try again, and slots that are already stuck are released too. A slot is kept while its worker is alive, its task is open, or its checkout has uncommitted or unpushed work.
+- **A kept slot says what holds it** — Was: "live output or unavailable process evidence". Now: the process id, its command and how it uses the slot.
+- **A build waiting for disk space says why** — Was: when cleanup freed nothing, builds waited without a cause, and the supervisor heard after 20 minutes. Now: the wait message names the three largest caches and why each is kept. The supervisor hears after 5 minutes if nothing is building.
+- **Live test runs and servers are not treated as orphans** — Was: cleanup could list a live worker's detached test run, or a running session's registered server, as an orphan process and stop it. Now: both are left alone while their worker or session is alive.
+- **A blank or misspelled agent role means the same thing everywhere** — Was:
+  about 45 places read `CAS_AGENT_ROLE` for themselves, so `Worker` was a
+  worker to the commit guard but not to the hub, the candidate builder or the
+  worker proxy policy. Now: one reader decides. Case and surrounding space
+  never matter, a blank value is no role, and an unrecognised value is an agent
+  with neither worker nor supervisor permissions.
+- **New direct reads of `CAS_AGENT_ROLE` are refused** — Was: nothing stopped a
+  new reader from choosing its own answer. Now: the release gate names the line
+  and the function to call instead.
+
+### Removed — Factory
+
+- **The factory daemon no longer carries a cloud live stream** — Was: the daemon shipped a WebSocket client, off by default, for a cloud endpoint that does not exist. Now: it is gone, along with the `factory_cloud_client_enabled` setting. A `cloud.json` that still has the setting loads normally, and `--no-phone-home` is still accepted but does nothing.
+- **`cas attach --remote <factory-id>` is gone; name the device** — Was: a factory ID without a device tried to attach through the same missing cloud endpoint and could not connect. Now: it fails with one line naming the form that works, `cas attach --remote <device>:<factory-id>`. Attaching over SSH is unchanged.
+
+### Changed — Factory
+
+- **From the third rejection, a delivery can't go another round on the same approach** — Was: the supervisor could write `approach: keep <why>` after every rejection, and one delivery took 16. Now: after a third rejection since the last approval, only `approach: simplify` or `approach: drop` releases the work. The operator can allow one more round: the supervisor cites their Commander reply, `approach: keep <why> operator #<message id>`.
+- **Claude supervisors keep their session when context fills** — Was: Cassy was set to restart a Claude supervisor by size, which dropped its conversation. Now: Claude compacts as usual, and Cassy first saves the supervisor's handoff: open asks, approvals, tasks and workers. A hard context-limit error still restarts it. A failed or slow save is logged and never holds up compaction.
+
+### Fixed — Cloud sync
+
+- **A task's delivery details always reach Cloud** — Was: a task whose only delivery details were newer ones, such as a pending close or an approved review, synced without them. Now: any recorded detail syncs with the task.
+- **A pull keeps the edit you haven't sent yet** — Was: every team pull could put Cloud's older copy over a task, rule or skill you had just edited, and the next push could then send the old task text. Personal pulls and memories lost edits too, once Cloud held a newer revision. Now: an edit waiting to upload stays, even if its upload failed, unless Cloud's copy is new to this machine and was changed later. An edit your team already received no longer counts as waiting. A replaced edit, or a newer Cloud copy that lost to yours, is in `cas cloud conflicts`.
+- **An edit that lost to a newer Cloud copy is no longer uploaded** — Was: this machine showed Cloud's copy of a rule or skill, while the next push still sent the replaced text. Now: the replaced text is never sent.
+
+### Fixed — Cloud pull
+
+- **`--full` stays full while another pull runs** — Was: a pull already running
+  could save its position after `cas cloud pull --full` or a purge cleared it,
+  so the next pull asked only for newer rows, without a word. Now: the cleared
+  position stays cleared and the next pull asks for everything.
+- **An occupied recovery id no longer stops the pull** — Was: a pulled memory
+  whose recovery id was already taken failed every pull, and nothing after it
+  arrived. Now: both copies are kept in `cas cloud conflicts` with a warning, and
+  the pull continues. The warning stays until those copies are pruned.
+- **A row that fails partway no longer stops the pull** — Was: a failure while
+  parking a pulled task, recording its Cloud revision or marking its rejected push,
+  or while giving a memory its recovery id, stopped the pull without naming the row.
+  Now: the error names the row and the command that fetches it again, and the pull
+  continues. A dependency repair that fails is reported and runs again.
+- **A task that cannot be read is no longer taken for a missing one** — Was: when
+  the local task could not be read, a pull could replace a different task that has
+  the same id, or hide the local one. Now: the local task stays and the error names it.
+- **A busy database repeats the pull in both scopes** — Was: only a team pull
+  tried again. A personal row, or a dependency in either scope, was reported and
+  skipped, and stayed missing until `cas cloud pull --full`. Now: the pull is
+  repeated up to three times before its position moves, and if the database is
+  still busy the next pull asks for the same rows. This holds for every
+  read and write before the position is saved, except events: a repeat would store them
+  twice, so an event that fails is named instead. A knowledge pull keeps its position
+  too. `cas update` says on its progress line that
+  the local database is busy.
+- **A pulled row is saved together with what belongs to it** — Was: a rule or skill
+  could be saved without its Cloud revision, a row from an unknown project without
+  the mark that keeps it from being pushed, and a task without the note that says
+  which proposal it came from. A repeated pull then skipped the saved row. Now: all of
+  it is saved or none is. A restored proof also no longer changes the task's time.
+
+### Fixed — Reviews
+
+- **A finished review survives a daemon restart** — Was: a review still running when the factory daemon restarted into a new version finished with nobody reading its verdict, so the delivery waited for its deadline and was reviewed again. Now: the daemon records the finished verdict within about a minute, once, and `verification action=add` no longer says a reviewer that has ended is still running.
+- **Without a factory, you can settle a task that was rejected twice** — Was: after a second rejection only a supervisor's decision released the task, so a session without a factory could neither close it nor get another review. Now: the session working on the task, or a later one once that session has ended, records `approach: keep <why>`, `approach: simplify` or `approach: drop` itself, and the next close gets a normal review. After a third rejection only `simplify` or `drop` counts. The refusal gives the exact command. Nothing changes inside a factory.
+
+### Fixed — CI
+
+- **A landing run no longer rebuilds a test archive that is already uploaded** — Was:
+  a hosted job that read the job list as the heavy-slot job ended could see it
+  completed with no conclusion yet, treat that as a failure and spend about 15
+  minutes building the same archive again. Now: it waits up to 60 seconds for the
+  conclusion, and a takeover warning prints the state it was decided on.
+- **Workers run their crate's tests before handing in** — Was: the hand-in command only compiled a changed crate and said lane CI would run its tests, but lane CI runs no Rust tests, so the landing run was the first to fail them. Now: the command runs the unit tests of every changed crate plus the text and snapshot tests, and names what it leaves to the landing run.
+
+### Fixed — Developer checks
+
+- **Limits and guards meant for tests work again in every crate's unit tests** — Was: code that moved out of cas-cli asked `cfg!(test)`, which is false while another crate's tests run it. cas-cli's tests read the project registry with the shipped limit of 100 ms per row and failed on a busy machine, and the daemon lane guard and the Codex config guard were off there. Now: every library crate asks one helper, `cas_types::in_unit_test_process()`, and the crate architecture check rejects a new `cfg!(test)` in a library crate. A built `cas` keeps the shipped limits.
+
+### Added — Reviews
+
+- **A review waits for the delivery's own tests** — Was: a reviewer could start on a delivery whose changed crates' tests had never run, and the landing run was the first to fail them. Now: the pre-merge review starts once every suite the hand-in command prints has a passing run on that commit. A clean merge of the target keeps the run. A held review lists only the missing suites with their commands, and the reviewer sees what passed and what was not run.
+
+### Changed — Developer checks
+
+- **The number of functions the lower crates need from cas-cli can only go down** — Was: nothing counted them the same way twice, and nothing stopped a new one. Now: the crate architecture check counts every function cas-cli's product code fills in for a lower crate (515 today, in 74 interfaces) and fails when the count rises, naming the interface and the function. When it falls, the same delivery lowers the committed number. `python3 scripts/check-crate-architecture.py --callbacks` lists them.
+
+### Fixed — Skills
+
+- **Asking Gemini Neon a one-shot question has a working recipe** — Was: no
+  skill named the flags, and a shell command that headless `agy -p` could not
+  ask permission for ended the run with no answer and exit 0. Now: the
+  `cli-routing` skill gives one read-only command with its allow list, and
+  reports an empty answer as a failure.
+
+### Changed — Reviews
+
+- **Review remarks no longer become tasks** — Was: every review with a
+  non-blocking remark filed a "Review improvements" task, and most were
+  cancelled unread. Now: the remarks stay in the verdict and no task is filed,
+  in every project.
+- **One list of review remarks per release** — Was: `cas qa polish` read one
+  epic and only each task's newest review. Now: `cas qa polish --range
+  v5.18.0..HEAD` lists the remarks from every review in the release, most
+  serious first, with file and line.
+
+### Fixed — CI and release tooling
+
+- **Tests before hand-in cover code in another crate** — Was: a change to
+  `cas-cloud`, `cas-mcp-server`, `cas-workflow` or the cloud part of
+  `cas-project` first met the `cas` integration tests for that code in its
+  landing run. Now: the printed set includes the whole `integration_cloud` or
+  `integration_factory` suite, and both pass inside a factory worker.
+
 ## [5.18.0] - 2026-12-22
 
 ### Fixed — Factory

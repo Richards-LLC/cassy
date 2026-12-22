@@ -1894,11 +1894,7 @@ mod tests {
         let guard = TestEnvGuard::temp_home();
         let path = guard.home().join("cloud.json");
         for value in [true, false] {
-            let old = serde_json::json!({
-                "endpoint": "https://cas.dev",
-                "token": "t",
-                "factory_cloud_client_enabled": value,
-            });
+            let old = serde_json::json!({"token": "t", "factory_cloud_client_enabled": value});
             std::fs::write(&path, old.to_string()).unwrap();
 
             CloudConfig::load_from(&path).unwrap().save_to(&path).unwrap();

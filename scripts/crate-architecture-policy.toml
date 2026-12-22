@@ -60,7 +60,7 @@ cas-mcp-server = ["cas"]
 # Not counted, so moving wiring there is no real fall: a bare fn or closure passed as an argument, a field typed by a fn alias, an impl made by a macro.
 # List them: python3 scripts/check-crate-architecture.py --callbacks
 [callbacks]
-cas-cli-functions = 515
+cas-cli-functions = 514
 
 [rust-source]
 max-lines = 3000

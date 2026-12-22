@@ -245,6 +245,9 @@ impl CasError {
         use rusqlite::{Error, ErrorCode};
         match self {
             CasError::Io(_) | CasError::StoreErr(cas_store::StoreError::Io(_)) => true,
+            // The stores report an exhausted write-lock wait and a poisoned
+            // connection this way ("database busy for ...").
+            CasError::StoreErr(cas_store::StoreError::Other(_)) => true,
             CasError::Database(error)
             | CasError::StoreErr(cas_store::StoreError::Database(error)) => match error {
                 Error::SqliteFailure(failure, _) => !matches!(
@@ -320,5 +323,18 @@ mod tests {
             .expect("action field");
         assert!(cas_mcp::actions::SKILL_ACTIONS.contains(&action));
         assert_eq!(action, "list_all");
+    }
+
+    /// cas-4b3a2: the stores report an exhausted write-lock wait as `Other`.
+    /// Reading it as the row's fault would let a pull skip every row.
+    #[test]
+    fn a_lock_wait_is_a_storage_fault_and_a_refused_row_is_not() {
+        let busy = cas_store::StoreError::Other("database busy for 30.0s".into());
+        assert!(CasError::from(busy).is_storage_fault());
+        let refused = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+            None,
+        );
+        assert!(!CasError::Database(refused).is_storage_fault());
     }
 }

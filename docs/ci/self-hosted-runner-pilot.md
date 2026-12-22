@@ -183,8 +183,8 @@ archive jobs waited 42 to 214 seconds behind suite shards and lost the slot at
 15 seconds. Seven built hosted in a median 856 seconds against 238 adopted, and
 two were cancelled at 30 minutes. Two slot shards save about half a minute over
 six hosted ones (median 349 seconds against 377) and one slot shard is slower
-(502), so with another run active the shards stay hosted. The hosted archive job allows 30 minutes
-when it waits for the heavy slot and 26 minutes when it builds directly.
+(502), so with another run active the shards stay hosted. The hosted archive job allows 45 minutes
+when it waits for the heavy slot and 32 minutes when it builds directly.
 
 A same-repository `release/v*` PR into `main` runs no other job: the classifier
 and the pipeline behind it are skipped, so the rollup is its only job. It runs
@@ -194,10 +194,11 @@ fails there. `CI_RUNNER_ROUTE=hosted` runs that one job hosted instead; set it
 before stopping the listeners.
 
 On the first attempt the slot skips pickups after the 90-second deadline.
-It has six minutes to finish. The hosted job allows eight minutes for the
-adoption step and retries transient API errors. A 90-second pickup, six-minute
-build and ten-second poll leave 1,340 seconds of the 30-minute budget for a
-hosted build. Direct hosted builds and reruns get 26 minutes.
+The build step has eight minutes and the whole job eleven, so a finished archive
+has time to be packaged and uploaded. The hosted job allows thirteen
+minutes for the adoption step, enough for the 90-second pickup, the slot's eleven
+minutes and a ten-second poll, and retries transient API errors. A fallback
+build then has the same 32 minutes as direct hosted builds and reruns.
 
 `scripts/heavy-suite-archive.sh` adopts only when one heavy job in this
 attempt succeeded, its single upload step succeeded and the full archive

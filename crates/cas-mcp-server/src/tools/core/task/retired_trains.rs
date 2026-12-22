@@ -1,16 +1,8 @@
 use std::path::Path;
 
-use cas_types::{DependencyType, Task, TaskStatus, TaskType};
+use cas_types::{DependencyType, Task, TaskStatus};
 
-pub(crate) const RELEASE_TRAIN_LABEL: &str = "release-train";
-
-pub fn is_release_train(task: &Task) -> bool {
-    task.task_type == TaskType::Epic
-        && (task.labels.iter().any(|label| label == RELEASE_TRAIN_LABEL)
-            || task
-                .effective_epic_branch()
-                .is_some_and(|branch| branch.starts_with("epic/release-train-")))
-}
+pub use cas_repo_facts::release_train::is_release_train;
 
 fn unlanded_commit_count(root: &Path, train: &Task) -> anyhow::Result<u32> {
     use anyhow::Context;
@@ -192,7 +184,8 @@ pub fn retire(root: &Path, actor: &str) -> anyhow::Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cas_types::WorkTarget;
+    use cas_repo_facts::release_train::RELEASE_TRAIN_LABEL;
+    use cas_types::{TaskType, WorkTarget};
 
     fn git(repo: &Path, args: &[&str]) -> String {
         let output = crate::bounded_process::Command::new("git")

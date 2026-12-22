@@ -12,11 +12,6 @@ use crate::factory_wire::protocol::{OperatorReplyPayload, OperatorTurnKind};
 use crate::host::Application;
 
 pub trait FastLaneWalkHooks {
-    fn delivery_repo_target(
-        &self,
-        root: &Path,
-        target: &cas_types::WorkTarget,
-    ) -> Result<(PathBuf, String), String>;
     fn return_delivery_for_source_fix(
         &self,
         root: &Path,
@@ -245,8 +240,9 @@ fn advance(root: &Path, path: &Path, now: DateTime<Utc>) -> Result<()> {
         return save(path, &decision);
     }
     // Resolve the pinned repository again before any external Git mutation.
-    let (repo, target) = Application.delivery_repo_target(root, &decision.work_target)
+    let context = cas_repo_facts::repo_context::resolve_repo_context(root, &decision.work_target)
         .map_err(anyhow::Error::msg)?;
+    let (repo, target) = (context.repo_root, context.target_branch);
     if repo.canonicalize()? != decision.repo
         || target.strip_prefix("origin/").unwrap_or(&target) != decision.target
     {

@@ -112,10 +112,6 @@ pub(crate) fn preview_release(
 }
 
 impl cas_delivery::pinned_lane::LaneRepository for crate::ops::delivery_host::Host {
-    fn repo_answers_to(&self, repo: &Path, selector: &str) -> bool {
-        repo_context::repo_answers_to(repo, selector)
-    }
-
     fn default_branch(&self, repo: &Path) -> Option<String> {
         repo_context::resolve_default_branch(repo).ok()
     }

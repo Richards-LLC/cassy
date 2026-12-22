@@ -110,7 +110,8 @@ pub mod fleet;
 /// The application seam; `cas::mcp` shadows it, so only `cas-cli/src/mcp/host.rs` installs it.
 #[doc(hidden)]
 pub mod host;
-pub mod preflight_hooks;
+#[cfg(test)]
+mod preflight_hooks;
 pub mod server;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub use server::memory::configure_allocator as configure_serve_allocator;

@@ -1,7 +1,7 @@
 //! Ports for delivery and review evidence owned by the application.
 
 use cas_types::{Task, WorkTarget};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub use crate::host::Application;
 
@@ -21,8 +21,6 @@ pub struct DeliveryRange<'a> {
 pub trait DeliveryEvidence {
     fn owns_task(&self, task: &Task, root: &Path, project: Option<&str>) -> bool;
     fn work_target(&self, task: &Task, parent: Option<&Task>) -> Option<WorkTarget>;
-    fn repo_answers_to(&self, repo: &Path, selector: &str) -> bool;
-    fn repo_context(&self, root: &Path, target: &WorkTarget) -> Result<(PathBuf, String), String>;
     fn parent_branch(
         &self, worktree: Option<String>, epic: Option<String>, epic_target: Option<String>, repo: &Path,
     ) -> Result<String, String>;

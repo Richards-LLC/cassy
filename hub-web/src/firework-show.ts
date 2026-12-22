@@ -1,4 +1,4 @@
-import { FRAME_BUDGET_MS, checkedShow, durationOf, type Show } from "./firework-pattern";
+import { FRAME_BUDGET_MS, PRESETS, checkedShow, durationOf, type Show } from "./firework-pattern";
 import { lookOf, paint, prepare, type Look } from "./firework-paint";
 import "./firework-show.css";
 
@@ -62,8 +62,11 @@ export class FireworkShows {
     return show !== undefined && this.play(show);
   }
 
-  /** Starts `show`, replacing one still playing. False when it plays nothing. */
-  play(show: Show): boolean {
+  /**
+   * Starts `show`, else the release's own, replacing one still playing. False when it plays nothing.
+   * The default lives here so the first page never loads the show table (cas-a103).
+   */
+  play(show: Show = PRESETS.release!): boolean {
     this.stopCurrent?.();
     if (this.host.reducedMotion() || this.host.hidden()) return false;
     const surface = this.host.mount();

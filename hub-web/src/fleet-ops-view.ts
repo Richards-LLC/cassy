@@ -65,6 +65,7 @@ export interface FleetOpsHandlers {
   toggleAssign(rowKey: string, enter?: EnterMenu, forceOpen?: boolean): void;
   toggleHeader(panel: FleetHeaderPanel, enter?: EnterMenu, forceOpen?: boolean): void;
   undo(): void;
+  openPairedMachines(opener: HTMLElement): void;
   dismissNotice?(): void;
 }
 
@@ -408,8 +409,8 @@ export function headerControls(document: Document, context: FleetOpsViewContext,
     summary.textContent = !addGate.allowed && !focusGate.allowed && (!context.writeAccess || !grantGate.allowed) ? "View only · Permissions" : "Limited access · Permissions";
     const explanation = document.createElement("p");
     explanation.textContent = headerInstruction(groups);
-    const link = document.createElement("a"); link.href = "#paired-machines"; link.textContent = "Open Paired machines";
-    link.onclick = event => { event.preventDefault(); document.getElementById("paired-machines-toggle")?.click(); };
+    const link = document.createElement("a"); link.id = "fleet-paired-machines"; link.href = "#paired-machines"; link.textContent = "Open Paired machines";
+    link.onclick = event => { event.preventDefault(); context.on.openPairedMachines(link); };
     disclosure.append(summary, explanation, link); wrap.append(disclosure);
   }
   if (panel === "add" && addGate.allowed) {

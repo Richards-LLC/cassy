@@ -161,7 +161,7 @@ describe("menu, confirm and undo state (cas-a474)", () => {
 function context(scopes: Scope[], state = new FleetOpsState(), on: Partial<FleetOpsHandlers> = {}): FleetOpsViewContext {
   const handlers: FleetOpsHandlers = {
     toggleMenu: vi.fn(), choose: vi.fn(), confirm: vi.fn(), cancelConfirm: vi.fn(), openPreview: vi.fn(), sendMerge: vi.fn(),
-    closePanels: vi.fn(), toggleAssign: vi.fn(), toggleHeader: vi.fn(), undo: vi.fn(), ...on,
+    closePanels: vi.fn(), toggleAssign: vi.fn(), toggleHeader: vi.fn(), undo: vi.fn(), openPairedMachines: vi.fn(), ...on,
   };
   return { state, scopes, origin: ORIGIN, now: 0, agents: [lark, owl], tasks: [ready, parked], epics: [{ id: "cas-f29b", title: "Build work", status: "open", assignee: "lead" }, { id: "cas-c4d3", title: "Current work", status: "open", assignee: "lead" }], supervisors: ["lead"], currentEpic: "cas-c4d3", asked: new Map(), relative: () => "2m ago", on: handlers };
 }

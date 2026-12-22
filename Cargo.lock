@@ -666,6 +666,7 @@ dependencies = [
  "cas-project",
  "cas-pty",
  "cas-recording",
+ "cas-recovery",
  "cas-runtime",
  "cas-search",
  "cas-sessions",
@@ -1019,6 +1020,7 @@ dependencies = [
  "cas-project",
  "cas-pty",
  "cas-recording",
+ "cas-recovery",
  "cas-repo-facts",
  "cas-runtime",
  "cas-sessions",
@@ -1198,6 +1200,7 @@ dependencies = [
  "cas-observe",
  "cas-project",
  "cas-pty",
+ "cas-recovery",
  "cas-repo-facts",
  "cas-runtime",
  "cas-search",
@@ -1398,6 +1401,24 @@ dependencies = [
  "tokio",
  "tracing",
  "zstd",
+]
+
+[[package]]
+name = "cas-recovery"
+version = "0.1.0"
+dependencies = [
+ "cas-factory-ops",
+ "cas-mux",
+ "cas-observe",
+ "cas-project",
+ "cas-runtime",
+ "cas-store",
+ "cas-types",
+ "cas-workflow",
+ "fs2",
+ "hex",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

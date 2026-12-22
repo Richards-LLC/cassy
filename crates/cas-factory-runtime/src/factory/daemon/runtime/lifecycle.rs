@@ -44,12 +44,6 @@ pub trait DaemonLifecycleTestHooks: Send + Sync {
         store: &dyn cas_store::TaskStore,
         id: &str,
     ) -> Result<Option<cas_types::TaskBlockedHold>, String>;
-    fn retire_dead_worker_for_shutdown(
-        &self,
-        root: &Path,
-        name: &str,
-        session: Option<&str>,
-    ) -> crate::Result<Option<usize>>;
     fn record_close_refusal(
         &self,
         root: &Path,
@@ -2867,7 +2861,7 @@ done
         cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, i32::MAX as u32);
         agent.metadata.insert("clone_path".into(), root.join("worktrees/idle-cleanup").display().to_string());
         agents.register(&agent).unwrap();
-        lifecycle_test_hooks().retire_dead_worker_for_shutdown(&root, &agent.name, None).unwrap();
+        cas_recovery::dead_workers::retire_dead_worker_for_shutdown(&root, &agent.name, None).unwrap();
         let incoming = root.join("worker-cleanups/incoming");
         assert_eq!(std::fs::read_dir(&incoming).unwrap().count(), 1);
         let mut daemon = super::super::provisioning_tests::daemon(&root);

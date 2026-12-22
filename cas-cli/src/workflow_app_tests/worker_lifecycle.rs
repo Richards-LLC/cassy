@@ -142,7 +142,7 @@ fn fixture(env: &mut TestEnvGuard, cli: &str) -> (std::path::PathBuf, Agent, Tas
 async fn assignment_and_start_require_a_fresh_worker_cas_8d7a() {
     let mut env = TestEnvGuard::temp_home();
     for cli in ["claude", "codex"] {
-        let (root, worker, first) = fixture(&mut env, cli);
+        let (root, worker, mut first) = fixture(&mut env, cli);
         let tasks = crate::store::open_task_store(&root).unwrap();
         let agents = crate::store::open_agent_store(&root).unwrap();
         let core = Application.test_core(&root, "owner");
@@ -155,7 +155,6 @@ async fn assignment_and_start_require_a_fresh_worker_cas_8d7a() {
             TaskStatus::Closed,
             TaskStatus::Cancelled,
         ] {
-            let mut first = first.clone();
             first.status = state;
             tasks.update(&first).unwrap();
             let request = serde_json::json!({

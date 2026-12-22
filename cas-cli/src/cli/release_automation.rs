@@ -1431,7 +1431,8 @@ else:
         child.deliverables.work_target = train.deliverables.work_target.clone();
         store.create_atomic(&child, &[], Some(&train.id), None).unwrap();
         for gate in ["own-review", "ci-override", "request-changes"] {
-            let mut held = child.clone();
+            let mut held = store.get(&child.id).unwrap();
+            held.deliverables.merge_ci_admission = None;
             if gate == "ci-override" {
                 held.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Override);
             } else if gate == "request-changes" {

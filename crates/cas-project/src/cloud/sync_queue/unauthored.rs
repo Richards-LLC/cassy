@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 
 use chrono::Utc;
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::cloud::sync_queue::queue_ops::drop_queued_rows;
 use crate::cloud::sync_queue::{EntityType, SyncQueue};
@@ -65,14 +65,24 @@ impl SyncQueue {
     ) -> Result<bool, CasError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let removed = Self::forget_unauthored_pull_on(&tx, entity_type, entity_id)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// [`Self::forget_unauthored_pull`] on the caller's transaction.
+    pub(super) fn forget_unauthored_pull_on(
+        tx: &Connection,
+        entity_type: &str,
+        entity_id: &str,
+    ) -> Result<bool, CasError> {
         let removed = tx.execute(
             "DELETE FROM unauthored_pulled_rows WHERE entity_type = ?1 AND entity_id = ?2",
             params![entity_type, entity_id],
         )?;
         if removed > 0 {
-            drop_queued_rows(&tx, entity_type, entity_id)?;
+            drop_queued_rows(tx, entity_type, entity_id)?;
         }
-        tx.commit()?;
         Ok(removed > 0)
     }
 

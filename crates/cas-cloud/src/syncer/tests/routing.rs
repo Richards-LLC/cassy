@@ -559,9 +559,15 @@ async fn an_unsaved_rule_or_skill_revision_is_reported() {
         rig.answer([serde_json::json!({"rules": [rule], "skills": [skill], "pulled_at": PULLED_AT})]);
         rig.fail("INSERT ON sync_revisions");
         let result = rig.pull();
-        assert_eq!((result.pulled_rules, result.pulled_skills), (1, 1));
+        // Neither is saved without it (cas-0b93), and `--full` brings both back.
+        assert_eq!((result.pulled_rules, result.pulled_skills), (0, 0));
         assert_named(&result, "rule-901");
         assert_named(&result, "skill-1");
+        rig.sql("DROP TRIGGER \"INSERT ON sync_revisions\";");
+        rig.queue.delete_metadata(&rig.position_key()).unwrap();
+        let result = rig.pull();
+        assert_eq!((result.pulled_rules, result.pulled_skills), (1, 1), "{:?}", result.errors);
+        assert_eq!(rig.queue.revision(crate::EntityType::Rule, "rule-901").unwrap(), Some(4));
     }
 }
 
@@ -803,13 +809,13 @@ async fn a_busy_step_repeats_the_pull_before_its_position_moves() {
             "entries": [entry], "rules": [rule], "task_dependencies": [PullRig::owned(edge)],
             "pulled_at": PULLED_AT,
         })]);
-        rig.queue.with_connection(|conn| busy_once(conn,
-            "CREATE TEMP TRIGGER busy BEFORE INSERT ON sync_revisions
-             BEGIN SELECT busy_once(NEW.entity_type); END;"));
+        let on_revision = "CREATE TEMP TRIGGER busy BEFORE INSERT ON sync_revisions
+             BEGIN SELECT busy_once(NEW.entity_type); END;";
+        rig.queue.with_connection(|conn| busy_once(conn, on_revision));
         let shared = cas_store::shared_db::shared_connection(&rig.root.join("cas.db")).unwrap();
-        busy_once(&shared.lock().unwrap(),
-            "CREATE TEMP VIEW tasks AS SELECT * FROM main.tasks
-             WHERE id != 'cas-b' OR NOT busy_once('endpoint');");
+        busy_once(&shared.lock().unwrap(), &format!("{on_revision}
+             CREATE TEMP VIEW tasks AS SELECT * FROM main.tasks
+             WHERE id != 'cas-b' OR NOT busy_once('endpoint');"));
         let result = rig.pull();
         shared.lock().unwrap().execute_batch("DROP VIEW temp.tasks;").unwrap();
         let revision = |kind, id| rig.queue.revision(kind, id).unwrap();

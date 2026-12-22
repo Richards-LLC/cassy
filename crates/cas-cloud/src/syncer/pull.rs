@@ -135,6 +135,11 @@ fn unsaved_row_error(kind: &str, id: &str, error: &dyn std::fmt::Display) -> Str
     )
 }
 
+/// Whether the row's own `origin_project` is this project.
+fn is_ours(row_origin: Option<&str>, current_project_id: &str) -> bool {
+    row_origin.is_some_and(|origin| project_ids_match(origin, current_project_id))
+}
+
 /// How [`name_unsaved_row`] calls a row that carries a Cloud revision.
 fn row_kind(entity: EntityType) -> &'static str {
     match entity {
@@ -381,51 +386,40 @@ impl CloudSyncer {
                 ))
             });
         };
+        let error = CasError::from(error);
         if marked && let Err(marker) = self.queue.take_back_unauthored_pull(entity_type, entity_id) {
+            // A repeated pull uses the marker again.
+            if error.is_busy() {
+                return Err(error);
+            }
             return Err(CasError::Other(format!(
                 "{error}; it is still marked as not authored here, so edits to it are not \
                  pushed: {marker}"
             )));
         }
-        Err(error.into())
+        Err(error)
     }
 
-    /// Clear the not-authored-here marker of an applied entry, rule or skill
-    /// whose `origin_project` is this project. This follows the row: cleared
-    /// first, a failed row write would leave the old unattributed text free to
-    /// be published. A foreign origin never reaches this point, because
-    /// `entity_matches_project` refuses it first.
-    fn confirm_pulled_authorship(
-        &self,
-        entity_type: EntityType,
-        entity_id: &str,
-        row_origin: Option<&str>,
-        current_project_id: &str,
-        result: &mut SyncResult,
-    ) {
-        if row_origin.is_some_and(|origin| project_ids_match(origin, current_project_id))
-            && let Err(error) = self.queue.forget_unauthored_pull(entity_type.as_str(), entity_id)
-        {
-            result.errors.push(format!(
-                "Could not record the authorship of pulled {} {entity_id}: {error}",
-                entity_type.as_str()
-            ));
-        }
-    }
-
-    /// Record the Cloud revision of an applied rule or skill. A failure is
-    /// handled by [`name_unsaved_row`].
-    fn record_pulled_revision(
+    /// Settle a saved row whose store is outside `cas.db` (Markdown files), so
+    /// [`SyncQueue::pulled_row_step`] could not run with the save.
+    fn settle_saved_row(
         &self,
         entity_type: EntityType,
         entity_id: &str,
         revision: Option<i64>,
+        ours: bool,
         result: &mut SyncResult,
     ) -> Result<(), CasError> {
-        let Some(revision) = revision else { return Ok(()) };
-        self.queue
-            .record_revision(entity_type, entity_id, revision)
-            .or_else(|error| name_unsaved_row(result, row_kind(entity_type), entity_id, error))
+        let settle = || {
+            if ours {
+                self.queue.forget_unauthored_pull(entity_type.as_str(), entity_id)?;
+            }
+            match revision {
+                Some(revision) => self.queue.record_revision(entity_type, entity_id, revision),
+                None => Ok(()),
+            }
+        };
+        settle().or_else(|error| name_unsaved_row(result, row_kind(entity_type), entity_id, error))
     }
 
     /// A pulled revision authorizes a retry only with the reconciled local
@@ -791,8 +785,14 @@ impl CloudSyncer {
                 }
             };
             let remote_entry_id = remote_entry.id.clone();
+            let ours = is_ours(row_origin.as_deref(), current_project_id);
+            // Its revision is settled below, for a skipped row too.
+            let saving = store.with_commit_step(
+                &self.queue.db_path(),
+                SyncQueue::pulled_row_step(EntityType::Entry, None, ours),
+            );
             let entry_outcome = self.upsert_entry_lww(
-                store,
+                saving.as_deref().unwrap_or(store),
                 remote_entry,
                 remote_updated_at,
                 row_origin.as_deref(),
@@ -801,8 +801,7 @@ impl CloudSyncer {
             if entry_revision_id.as_deref() == Some(remote_entry_id.as_str()) {
                 self.settle_pulled_revision(
                     EntityType::Entry, &remote_entry_id, entry_revision, &entry_outcome,
-                    row_origin.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
-                        && !result.memory_fold_conflicts.contains(&remote_entry_id),
+                    ours && !result.memory_fold_conflicts.contains(&remote_entry_id),
                     false,
                     |_| saved_entry_payload(store, &remote_entry_id),
                     &mut result,
@@ -811,13 +810,11 @@ impl CloudSyncer {
             match entry_outcome {
                 Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_entries += 1;
-                    self.confirm_pulled_authorship(
-                        EntityType::Entry,
-                        &remote_entry_id,
-                        row_origin.as_deref(),
-                        current_project_id,
-                        &mut result,
-                    );
+                    if saving.is_none() {
+                        self.settle_saved_row(
+                            EntityType::Entry, &remote_entry_id, None, ours, &mut result,
+                        )?;
+                    }
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -1024,22 +1021,20 @@ impl CloudSyncer {
                 }
             };
             let remote_rule_id = remote_rule.id.clone();
-            match self.upsert_rule(rule_store, remote_rule, row_origin.as_deref()) {
+            let ours = is_ours(row_origin.as_deref(), current_project_id);
+            let saving = rule_store.with_commit_step(
+                &self.queue.db_path(),
+                SyncQueue::pulled_row_step(EntityType::Rule, rule_revision, ours),
+            );
+            let store = saving.as_deref().unwrap_or(rule_store);
+            match self.upsert_rule(store, remote_rule, row_origin.as_deref()) {
                 Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_rules += 1;
-                    self.confirm_pulled_authorship(
-                        EntityType::Rule,
-                        &remote_rule_id,
-                        row_origin.as_deref(),
-                        current_project_id,
-                        &mut result,
-                    );
-                    self.record_pulled_revision(
-                        EntityType::Rule,
-                        &remote_rule_id,
-                        rule_revision,
-                        &mut result,
-                    )?;
+                    if saving.is_none() {
+                        self.settle_saved_row(
+                            EntityType::Rule, &remote_rule_id, rule_revision, ours, &mut result,
+                        )?;
+                    }
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -1066,22 +1061,20 @@ impl CloudSyncer {
                 }
             };
             let remote_skill_id = remote_skill.id.clone();
-            match self.upsert_skill(skill_store, remote_skill, row_origin.as_deref()) {
+            let ours = is_ours(row_origin.as_deref(), current_project_id);
+            let saving = skill_store.with_commit_step(
+                &self.queue.db_path(),
+                SyncQueue::pulled_row_step(EntityType::Skill, skill_revision, ours),
+            );
+            let store = saving.as_deref().unwrap_or(skill_store);
+            match self.upsert_skill(store, remote_skill, row_origin.as_deref()) {
                 Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_skills += 1;
-                    self.confirm_pulled_authorship(
-                        EntityType::Skill,
-                        &remote_skill_id,
-                        row_origin.as_deref(),
-                        current_project_id,
-                        &mut result,
-                    );
-                    self.record_pulled_revision(
-                        EntityType::Skill,
-                        &remote_skill_id,
-                        skill_revision,
-                        &mut result,
-                    )?;
+                    if saving.is_none() {
+                        self.settle_saved_row(
+                            EntityType::Skill, &remote_skill_id, skill_revision, ours, &mut result,
+                        )?;
+                    }
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -2110,27 +2103,25 @@ impl CloudSyncer {
                 }
             };
             let remote_rule_id = remote_rule.id.clone();
+            let ours = is_ours(row_origin.as_deref(), current_project_id);
+            let saving = rule_store.with_commit_step(
+                &self.queue.db_path(),
+                SyncQueue::pulled_row_step(EntityType::Rule, rule_revision, ours),
+            );
+            let store = saving.as_deref().unwrap_or(rule_store);
             match self.upsert_rule_with_strategy(
-                rule_store,
+                store,
                 remote_rule,
                 row_origin.as_deref(),
                 strategy,
             ) {
                 Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_rules += 1;
-                    self.confirm_pulled_authorship(
-                        EntityType::Rule,
-                        &remote_rule_id,
-                        row_origin.as_deref(),
-                        current_project_id,
-                        &mut result,
-                    );
-                    self.record_pulled_revision(
-                        EntityType::Rule,
-                        &remote_rule_id,
-                        rule_revision,
-                        &mut result,
-                    )?;
+                    if saving.is_none() {
+                        self.settle_saved_row(
+                            EntityType::Rule, &remote_rule_id, rule_revision, ours, &mut result,
+                        )?;
+                    }
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -2157,27 +2148,25 @@ impl CloudSyncer {
                 }
             };
             let remote_skill_id = remote_skill.id.clone();
+            let ours = is_ours(row_origin.as_deref(), current_project_id);
+            let saving = skill_store.with_commit_step(
+                &self.queue.db_path(),
+                SyncQueue::pulled_row_step(EntityType::Skill, skill_revision, ours),
+            );
+            let store = saving.as_deref().unwrap_or(skill_store);
             match self.upsert_skill_with_strategy(
-                skill_store,
+                store,
                 remote_skill,
                 row_origin.as_deref(),
                 strategy,
             ) {
                 Ok(UpsertResult::Created | UpsertResult::Updated) => {
                     result.pulled_skills += 1;
-                    self.confirm_pulled_authorship(
-                        EntityType::Skill,
-                        &remote_skill_id,
-                        row_origin.as_deref(),
-                        current_project_id,
-                        &mut result,
-                    );
-                    self.record_pulled_revision(
-                        EntityType::Skill,
-                        &remote_skill_id,
-                        skill_revision,
-                        &mut result,
-                    )?;
+                    if saving.is_none() {
+                        self.settle_saved_row(
+                            EntityType::Skill, &remote_skill_id, skill_revision, ours, &mut result,
+                        )?;
+                    }
                 }
                 Ok(UpsertResult::Skipped(_)) => {
                     result.record_local_conflict();
@@ -2291,8 +2280,14 @@ impl CloudSyncer {
             Err(e) => return name_unsaved_row(result, "Entry", &wire_id, e),
         };
         let remote_entry_id = remote_entry.id.clone();
+        let ours = is_ours(row_origin.as_deref(), current_project_id);
+        // Its revision is settled below, for a skipped row too.
+        let saving = store.with_commit_step(
+            &self.queue.db_path(),
+            SyncQueue::pulled_row_step(EntityType::Entry, None, ours),
+        );
         let entry_outcome = self.upsert_entry_lww(
-            store,
+            saving.as_deref().unwrap_or(store),
             remote_entry,
             remote_updated_at,
             row_origin.as_deref(),
@@ -2301,8 +2296,7 @@ impl CloudSyncer {
         if entry_revision_id.as_deref() == Some(remote_entry_id.as_str()) {
             self.settle_pulled_revision(
                 EntityType::Entry, &remote_entry_id, entry_revision, &entry_outcome,
-                row_origin.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
-                    && !result.memory_fold_conflicts.contains(&remote_entry_id),
+                ours && !result.memory_fold_conflicts.contains(&remote_entry_id),
                 rebase,
                 |_| saved_entry_payload(store, &remote_entry_id),
                 result,
@@ -2311,13 +2305,11 @@ impl CloudSyncer {
         match entry_outcome {
             Ok(UpsertResult::Created | UpsertResult::Updated) => {
                 result.pulled_entries += 1;
-                self.confirm_pulled_authorship(
-                    EntityType::Entry,
-                    &remote_entry_id,
-                    row_origin.as_deref(),
-                    current_project_id,
-                    result,
-                );
+                if saving.is_none() {
+                    self.settle_saved_row(
+                        EntityType::Entry, &remote_entry_id, None, ours, result,
+                    )?;
+                }
             }
             Ok(UpsertResult::Skipped(_)) => {
                 result.record_local_conflict();

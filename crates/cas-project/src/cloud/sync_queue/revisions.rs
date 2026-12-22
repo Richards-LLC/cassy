@@ -12,9 +12,10 @@
 //! machinery that has to send it back as the base revision.
 
 use chrono::Utc;
-use rusqlite::{OptionalExtension, params};
+use cas_store::{CommitStep, StoreError};
+use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::cloud::sync_queue::{EntityType, SyncQueue};
+use crate::cloud::sync_queue::{EntityType, MEMORY_FOLD_CONFLICT, SyncQueue};
 use crate::error::CasError;
 
 pub use crate::migration::migrations::SYNC_REVISION_STATEMENTS;
@@ -212,7 +213,15 @@ impl SyncQueue {
         entity_id: &str,
         revision: i64,
     ) -> Result<(), CasError> {
-        let conn = self.conn.lock().unwrap();
+        Self::record_revision_on(&self.conn.lock().unwrap(), entity_type, entity_id, revision)
+    }
+
+    fn record_revision_on(
+        conn: &Connection,
+        entity_type: EntityType,
+        entity_id: &str,
+        revision: i64,
+    ) -> Result<(), CasError> {
         conn.execute(
             r#"
             INSERT INTO sync_revisions (entity_type, entity_id, revision, updated_at)
@@ -229,6 +238,33 @@ impl SyncQueue {
             ],
         )?;
         Ok(())
+    }
+
+    /// What saving a pulled entry, rule or skill also settles, in the same
+    /// transaction (cas-0b93): its Cloud `revision`, a marker that said the row
+    /// is not `ours`, and a conflict kept while its id was taken. Settled after
+    /// the save, a failure lost it: a repeated pull skips a row it has saved.
+    pub fn pulled_row_step(entity_type: EntityType, revision: Option<i64>, ours: bool) -> CommitStep {
+        std::sync::Arc::new(move |tx, id| {
+            let settle = || {
+                if let Some(revision) = revision {
+                    Self::record_revision_on(tx, entity_type, id, revision)?;
+                }
+                if ours {
+                    Self::forget_unauthored_pull_on(tx, entity_type.as_str(), id)?;
+                }
+                tx.execute(
+                    "DELETE FROM sync_conflicts
+                     WHERE entity_type = ?1 AND entity_id = ?2 AND strategy = ?3",
+                    params![entity_type.as_str(), id, MEMORY_FOLD_CONFLICT],
+                )?;
+                Ok(())
+            };
+            settle().map_err(|error: CasError| match error {
+                CasError::Database(error) => StoreError::Database(error),
+                error => StoreError::Other(error.to_string()),
+            })
+        })
     }
 
     /// The last server revision this client observed for a row, if any.

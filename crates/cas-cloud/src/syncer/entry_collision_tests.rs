@@ -451,10 +451,12 @@ async fn cas_25eb1_archived_incumbent_and_occupied_recovery_are_preserved() {
         assert_eq!(bodies["incoming"]["content"], b.content);
         assert_eq!(bodies["local"]["content"], blocker.content);
 
-        // Once the ID is free, the same row is saved.
+        // Once the ID is free, the same row is saved and its warning ends.
         f.entries.delete(&blocker.id).unwrap();
         assert!(f.pull().unwrap().errors.is_empty());
         assert_eq!(f.entries.get(&blocker.id).unwrap().content, b.content);
+        let kept = f.syncer.queue.list_conflicts(20).unwrap();
+        assert!(kept.iter().all(|row| row.strategy != crate::MEMORY_FOLD_CONFLICT), "{kept:?}");
     }
 }
 

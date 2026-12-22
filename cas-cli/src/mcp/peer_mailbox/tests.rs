@@ -354,7 +354,7 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     task.deliverables.delivery_cycle += 1;
     tasks.update(&task).unwrap();
     assert!(!train_parks::admitted(&owner.cas, &task, "factory/w", &tip));
-    let mut closed = delivered_task.clone(); closed.status = crate::types::TaskStatus::Closed;
+    let mut closed = delivered_task; closed.status = crate::types::TaskStatus::Closed;
     let (root,notice,merge_tip) = (owner.cas.clone(),closed.clone(),tip.clone());
     let notification = tokio::task::spawn_blocking(move || crate::mcp::tools::core::task::lifecycle::supervisor_push::queue_cassy_merge_close_notice(&root,&notice,&merge_tip)).await.unwrap().unwrap().unwrap();
     let connection = rusqlite::Connection::open(owner.cas.join("cas.db")).unwrap();
@@ -380,7 +380,7 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     let (result,_) = receive(result_mail.clone()).await.unwrap(); assert_eq!(result.delivered,1);
     let mut duplicate = result_mail.clone(); duplicate.id = "same-result-new-cloud-id".into();
     let (duplicate,_) = receive(duplicate).await.unwrap(); assert_eq!(duplicate.duplicates,1);
-    let mut changes = delivered_task; changes.status = crate::types::TaskStatus::Open;
+    let mut changes = closed; changes.status = crate::types::TaskStatus::Open;
     changes.deliverables.historical_factory_branch_anchors.push(delivered_park.tip.clone());
     changes.deliverables.factory_branch_anchor = None; changes.deliverables.parked_branch = None;
     host_tasks.update(&changes).unwrap();

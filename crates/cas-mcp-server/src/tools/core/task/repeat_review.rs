@@ -279,8 +279,9 @@ fn operator_keeps(root: &Path, ruling: &str, since: Option<chrono::DateTime<chro
 /// builds a third version. The debt comes from the task's history: a pushed
 /// version replaces the latest dispatch, never the rejections. `returning` is the
 /// reason of the supervisor's own request_changes, itself a rejection when it
-/// cites a review nobody recorded. Without a factory the task's owner rules. From the third rejection since an approval,
-/// keeping the approach takes an operator message newer than that rejection.
+/// cites a review nobody recorded. Without a factory the task's owner rules. From
+/// the third rejection since an approval, keeping the approach takes an operator
+/// message newer than that rejection.
 pub(crate) fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>) -> anyhow::Result<Option<McpError>> {
     let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
     let rejected: Vec<_> = verdicts.iter().filter(|verdict| verdict.is_rejected()).collect();

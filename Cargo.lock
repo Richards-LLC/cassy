@@ -1438,7 +1438,6 @@ dependencies = [
  "tantivy",
  "tempfile",
  "thiserror 2.0.18",
- "tokio",
  "tracing",
 ]
 
@@ -1470,10 +1469,8 @@ dependencies = [
 name = "cas-tui-test"
 version = "0.1.0"
 dependencies = [
- "crossterm 0.29.0",
  "libc",
  "portable-pty",
- "ratatui",
  "regex",
  "serde",
  "serde_yaml",

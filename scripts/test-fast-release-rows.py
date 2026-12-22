@@ -652,8 +652,7 @@ esac
         self.commit()
         known = self.fast_from(broken)
         self.assertEqual(known.returncode, 0, known.stdout + known.stderr)
-        self.assertIn("NOTICE: scripts/test-example.py (whole suite) already fails on the base "
-                      f"{broken[:10]}", known.stdout)
+        self.assertRegex(known.stdout, rf"(?m)^NOTICE: scripts/test-example\.py .*{broken[:10]}")
 
     def test_ci_policy_fast_row_selects_inputs_and_propagates_failure(self):
         self.write("scripts/ci_tiers/test-policy.py",

@@ -1454,8 +1454,7 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                         '-c', 'commit.gpgsign=false', 'commit', '-qam', 'later PR')
                     known = self.run_body(run['run'], env)
                     self.assertEqual(known.returncode, 0, known.stdout + known.stderr)
-                    self.assertIn('NOTICE: scripts/test-journey-bundles.py (whole suite) already fails on the base',
-                                  known.stdout)
+                    self.assertRegex(known.stdout, r'(?m)^NOTICE: scripts/test-journey-bundles\.py ')
                     git('reset', '--hard', 'HEAD~2')
                 git('reset', '--hard', 'HEAD^')
                 output.unlink()

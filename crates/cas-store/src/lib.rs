@@ -879,9 +879,11 @@ pub trait TaskStore: Send + Sync {
     ///
     /// Every other field is saved only if it differs from the row `task` was
     /// read from (cas-d209), so an edit made meanwhile stays. A field both
-    /// sides changed to different values refuses the save and is named. Saving
-    /// an unmodified older copy therefore does not restore it. Replicated
-    /// writes, and a task with no `baseline`, still replace the row.
+    /// sides changed to different values refuses the save and is named, and so
+    /// is moving a task to in progress after its assignee changed. Saving an
+    /// unmodified older copy therefore does not restore it. A task that
+    /// was not read from the store is refused if it differs from the row;
+    /// `update_if_current` takes one. Replicated writes still replace the row.
     ///
     /// cas-ec74: deriving a lifecycle-notification occurrence from
     /// `task.updated_at` after calling `update()` compares two different clock

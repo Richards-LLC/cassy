@@ -4748,7 +4748,7 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
     for parked_count in [0, 2] {
         task.status = if parked_count == 0 { TaskStatus::InProgress } else { TaskStatus::AwaitingMerge };
         tasks.update(&task).unwrap();
-        let mut sibling = task.clone();
+        let mut sibling = tasks.get("cas-e718-other").unwrap_or_else(|_| task.clone());
         sibling.id = "cas-e718-other".into();
         sibling.status = if parked_count == 2 { TaskStatus::AwaitingMerge } else { TaskStatus::Closed };
         if parked_count == 0 { tasks.add(&sibling).unwrap(); } else { tasks.update(&sibling).unwrap(); }

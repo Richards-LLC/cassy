@@ -401,19 +401,22 @@ impl SqliteTaskStore {
             }
 
             // cas-d209: the caller read this row some time ago. Keep whatever
-            // others changed since, and refuse a field both sides changed.
+            // others changed since, and refuse a field both sides changed, or
+            // any difference in a copy that was not read from here.
             let caller = task;
-            let stored = (!from_sync).then(|| tx.query_row(
-                &format!("SELECT {TASK_LIST_COLUMNS}, review_dispatch_id FROM tasks WHERE id = ?"),
-                params![caller.id],
-                Self::task_from_row,
-            ).optional()).transpose()?.flatten();
-            let rebased = match stored.map(|stored| caller.rebased_on(&stored)) {
-                Some(Err(fields)) => {
-                    let fields = fields.join(", ");
-                    tracing::warn!(task_id = %caller.id, %fields, "task update refused: changed since it was read");
+            let read_row = || -> Result<Option<Task>> {
+                Ok(tx.query_row(
+                    &format!("SELECT {TASK_LIST_COLUMNS}, review_dispatch_id FROM tasks WHERE id = ?"),
+                    params![caller.id],
+                    Self::task_from_row,
+                ).optional()?)
+            };
+            let stored = if from_sync { None } else { read_row()? };
+            let rebased = match stored.as_ref().map(|stored| caller.rebased_on(stored, expected.is_some())) {
+                Some(Err(reason)) => {
+                    tracing::warn!(task_id = %caller.id, %reason, "task update refused");
                     return Err(StoreError::Other(format!(
-                        "task {} was not saved: {fields} changed since it was read. Reload the task and retry",
+                        "task {} was not saved: {reason}. Reload the task and retry",
                         caller.id
                     )));
                 }
@@ -700,13 +703,16 @@ impl SqliteTaskStore {
             if !receipt_id.is_empty() {
                 Self::record_mutation_receipt_with_conn(&tx, receipt_id, &task.id)?;
             }
+            let saved = read_row()?;
             tx.commit()?;
             if retires_merge_retry
                 && let Some(root) = conn.path().and_then(|db| Path::new(db).parent())
             {
                 retire_merge_ci_retry(root, &task.id);
             }
-            caller.baseline.remember(caller);
+            if let Some(saved) = saved {
+                caller.baseline.saved(caller, stored.as_ref(), &saved);
+            }
             Ok(Some(now))
         }) // with_write_retry
     }
@@ -996,7 +1002,7 @@ impl SqliteTaskStore {
             baseline: Default::default(),
         };
         // Before the notes, so a long timeline is not copied.
-        task.baseline.remember(&task);
+        task.baseline.read(&task);
         task.notes = row.get(5)?;
         Ok(task)
     }
@@ -1120,7 +1126,7 @@ impl SqliteTaskStore {
                 Self::record_mutation_receipt_with_conn(&tx, receipt_id, &task.id)?;
             }
             tx.commit()?;
-            caller.baseline.remember(&task);
+            caller.baseline.saved(caller, None, &task);
             Ok(())
         })
     }

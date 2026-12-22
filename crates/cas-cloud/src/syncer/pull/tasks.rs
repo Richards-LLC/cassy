@@ -128,12 +128,21 @@ pub(super) fn reconcile_web_close(
             // the web close is authoritative about the CLOSE, not the body.
             let mut merged = local.clone();
             merged.status = TaskStatus::Closed;
-            merged.close_reason = task.close_reason;
+            merged.close_reason = task.close_reason.clone();
             merged.closed_at = task.closed_at.or(merged.closed_at);
             merged.updated_at = task.updated_at;
             merged.assignee = None;
             append_sync_status_provenance(&mut merged, &local, sync_id, source);
-            store.update(&merged)?;
+            match store.update_if_current(&merged, &local) {
+                // Someone saved the task since it was read. The web close
+                // still wins, so apply it to the row as it is now.
+                Err(cas_store::StoreError::Other(_))
+                    if store.get(&task.id)?.updated_at != local.updated_at =>
+                {
+                    return reconcile_web_close(store, task, sync_id, source);
+                }
+                written => written?,
+            };
             tracing::info!(
                 task_id = %task.id,
                 "cas-fc52: reconciled web-initiated close from cloud pull"

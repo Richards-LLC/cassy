@@ -2392,7 +2392,7 @@ impl CasCore {
                 Err(cas_store::StoreError::WriteGuardRefused(change)) => {
                     return Ok(close_refused(change.as_str()));
                 }
-                Err(cas_store::StoreError::Other(_)) if current.is_some() => {
+                Err(cas_store::StoreError::Other(refusal)) if current.is_some() => {
                     let latest = task_store.get(&req.id).ok();
                     if let Some(latest) = latest.as_ref() {
                         if latest.status == TaskStatus::Closed {
@@ -2407,7 +2407,7 @@ impl CasCore {
                             continue;
                         }
                     }
-                    return Ok(close_refused("it was updated during the final write"));
+                    return Ok(close_refused(&refusal));
                 }
                 Err(e) => {
                     return Err(McpError {

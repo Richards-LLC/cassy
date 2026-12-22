@@ -358,29 +358,80 @@ fn a_holder_can_save_the_same_copy_again_cas_d209() {
     assert!(store.update(&mine).is_err(), "it never saw the new title");
 }
 
-/// cas-d209: a task decoded from JSON, or built by hand, was not read from the
-/// store, so there is nothing to compare: it replaces the row. Once saved it is
-/// protected like any other copy.
+/// cas-d209: leaving a park retires the anchor inside the save. The holder's
+/// next save neither puts the old anchor back nor is refused a new one.
 #[test]
-fn a_task_without_a_remembered_row_replaces_it_once_cas_d209() {
+fn a_change_the_store_made_in_a_holders_own_save_is_no_conflict_cas_d209() {
+    let (_temp, store) = create_test_store();
+    let mut task = Task::new("cas-d209-park".into(), "Delivery".into());
+    task.status = TaskStatus::AwaitingMerge;
+    task.deliverables.factory_branch_anchor = Some("a".repeat(40));
+    task.deliverables.parked_branch = Some("factory/first".into());
+    store.add(&task).unwrap();
+
+    task.status = TaskStatus::InProgress;
+    store.update(&task).unwrap();
+    task.priority = Priority::HIGH;
+    store.update(&task).unwrap();
+    let working = store.get(&task.id).unwrap().deliverables;
+    assert_eq!((working.factory_branch_anchor, working.parked_branch), (None, None));
+
+    task.status = TaskStatus::AwaitingMerge;
+    task.deliverables.factory_branch_anchor = Some("b".repeat(40));
+    task.deliverables.parked_branch = Some("factory/second".into());
+    store.update(&task).unwrap();
+    let parked = store.get(&task.id).unwrap().deliverables;
+    assert_eq!(parked.factory_branch_anchor, Some("b".repeat(40)));
+    assert_eq!(parked.parked_branch.as_deref(), Some("factory/second"));
+}
+
+/// cas-d209: a task decoded from JSON, or built by hand, was not read from the
+/// store, so nothing tells its changes from old values. It saves only over the
+/// exact row its caller names; otherwise the differing fields are refused.
+#[test]
+fn a_task_that_was_not_read_from_the_store_cannot_replace_a_row_cas_d209() {
     let (_temp, store) = create_test_store();
     let task = Task::new("cas-d209-decoded".into(), "Old title".into());
     store.add(&task).unwrap();
     let mut decoded: Task = serde_json::from_value(json!(store.get(&task.id).unwrap())).unwrap();
     let mut edit = store.get(&task.id).unwrap();
     edit.title = "New title".into();
+    edit.deliverables.parked_branch = Some("factory/theirs".into());
     store.update(&edit).unwrap();
 
-    store.update(&decoded).unwrap();
-    assert_eq!(store.get(&task.id).unwrap().title, "Old title");
+    decoded.status = TaskStatus::InProgress;
+    let refused = store.update(&decoded).unwrap_err().to_string();
+    for field in ["title", "status", "deliverables.parked_branch"] {
+        assert!(refused.contains(field), "{refused}");
+    }
+    let current = store.get(&task.id).unwrap();
+    assert_eq!((current.title.as_str(), current.status), ("New title", TaskStatus::Open));
 
-    let mut edit = store.get(&task.id).unwrap();
-    edit.title = "Newer title".into();
-    store.update(&edit).unwrap();
+    let mut decoded: Task = serde_json::from_value(json!(current)).unwrap();
     decoded.priority = Priority::HIGH;
-    store.update(&decoded).unwrap();
+    store.update_if_current(&decoded, &current).unwrap();
+    assert_eq!(store.get(&task.id).unwrap().priority, Priority::HIGH);
+}
+
+/// cas-d209: a claim or start reads an unassigned or own task, and the task
+/// goes to another worker before the status is saved. Keeping both changes
+/// would start the task for a worker who does not hold it.
+#[test]
+fn starting_a_task_reassigned_since_the_read_is_refused_cas_d209() {
+    let (_temp, store) = create_test_store();
+    let mut task = Task::new("cas-d209-reassigned".into(), "Task".into());
+    task.assignee = Some("worker-a".into());
+    store.add(&task).unwrap();
+    let mut claiming = store.get(&task.id).unwrap();
+    let mut moved = store.get(&task.id).unwrap();
+    moved.assignee = Some("worker-b".into());
+    store.update(&moved).unwrap();
+
+    claiming.status = TaskStatus::InProgress;
+    let refused = store.update(&claiming).unwrap_err().to_string();
+    assert!(refused.contains("assignee changed since it was read"), "{refused}");
     let stored = store.get(&task.id).unwrap();
-    assert_eq!((stored.title.as_str(), stored.priority), ("Newer title", Priority::HIGH));
+    assert_eq!((stored.status, stored.assignee.as_deref()), (TaskStatus::Open, Some("worker-b")));
 }
 
 #[test]

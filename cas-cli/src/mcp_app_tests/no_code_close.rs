@@ -1833,6 +1833,31 @@ async fn close_keeps_an_edit_made_while_it_ran_cas_d209() {
     assert_eq!(task.acceptance_criteria, "Edited criteria");
 }
 
+/// cas-d209: the worker learns which field stopped its close.
+#[tokio::test]
+async fn close_names_the_field_someone_else_changed_cas_d209() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let id = "cas-d209-refused";
+    f.put(&assigned(id, TaskType::Task, "main"));
+    claim(&f, id);
+    let cas_dir = f.cas_dir();
+    lifecycle_race_hook::before_terminal_write(id, move || {
+        let store = open_task_store(&cas_dir).unwrap();
+        let mut edited = store.get(id).unwrap();
+        edited.external_ref = Some("someone else's reference".into());
+        store.update(&edited).unwrap();
+    });
+    let response = call(&f.worker, serde_json::json!({
+        "action": "close", "id": id, "reason": "Deployed the monthly release",
+        "execution_note": "no-code", "external_ref": PROOF,
+    })).await;
+    let task = f.task(id);
+    assert_ne!(task.status, TaskStatus::Closed, "{response}");
+    assert_eq!(task.external_ref.as_deref(), Some("someone else's reference"));
+    assert!(response.contains("CLOSE REFUSED") && response.contains("external_ref changed"), "{response}");
+}
+
 async fn note_only_close_race(rewrite: bool, after_read: bool) {
     let mut env = TestEnvGuard::temp_home();
     let f = fixture(&mut env, "main");

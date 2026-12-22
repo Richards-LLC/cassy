@@ -68,6 +68,40 @@ fn reconcile_forces_close_on_open_task_even_if_local_is_newer() {
     );
 }
 
+/// cas-d209: a local start or assignment that lands between the read and the
+/// write neither stops the web close nor keeps its assignee.
+#[test]
+fn reconcile_closes_a_task_that_changed_since_it_was_read_cas_d209() {
+    for status in ["open", "in_progress"] {
+        let temp = TempDir::new().unwrap();
+        let cas_dir = init_cas_dir(temp.path()).unwrap();
+        let store = open_task_store(&cas_dir).unwrap();
+        store.add(&Task::new("t-race".to_string(), "title".to_string())).unwrap();
+
+        // Uncommitted, so the web close reads the old row and then waits to write.
+        let other = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        other.execute(
+            "UPDATE tasks SET status = ?1, assignee = 'agent-x', title = 'edited', updated_at = ?2
+             WHERE id = 't-race'",
+            [status, &chrono::Utc::now().to_rfc3339()],
+        ).unwrap();
+        let web = {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                reconcile_web_close(&*store, closed_tombstone("t-race"), "sync-web", "personal_pull")
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        other.execute_batch("COMMIT").unwrap();
+
+        assert!(matches!(web.join().unwrap().unwrap(), UpsertResult::Updated));
+        let got = store.get("t-race").unwrap();
+        assert_eq!((got.status, got.assignee.as_deref()), (TaskStatus::Closed, None), "{status}");
+        assert_eq!(got.title, "edited");
+    }
+}
+
 #[test]
 fn reconcile_preserves_locally_authored_content() {
     // P1 (cas-71f7 review): a web close must NOT clobber local-only,

@@ -12,7 +12,6 @@ use crate::harness::SupervisorCli;
 use crate::pane::{Pane, PaneId, PaneKind, push_factory_lane_env, push_factory_session_env};
 use crate::pty::{PtyConfig, PtyEvent, TeamsSpawnConfig};
 use crate::spec::WorkerSpec;
-use cas_factory_protocol::ServerMessage;
 use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -2208,38 +2207,6 @@ impl Mux {
         }
 
         (total_bytes, events)
-    }
-
-    /// Get incremental terminal updates for all panes with changes.
-    ///
-    /// Returns a list of (pane_id, ServerMessage::PaneRowsUpdate) for each pane
-    /// that has dirty rows since the last call. This is the tmux-style approach
-    /// where the server renders terminals and sends pre-rendered cells to clients.
-    ///
-    /// Call this after `poll_batch()` to get rendered updates instead of raw bytes.
-    pub fn get_incremental_updates(&mut self) -> Vec<ServerMessage> {
-        let mut updates = Vec::new();
-
-        for (id, pane) in self.panes.iter_mut() {
-            match pane.get_incremental_update() {
-                Ok(Some((rows, cursor, seq))) => {
-                    updates.push(ServerMessage::PaneRowsUpdate {
-                        pane_id: id.clone(),
-                        rows,
-                        cursor,
-                        seq,
-                    });
-                }
-                Ok(None) => {
-                    // No updates for this pane
-                }
-                Err(e) => {
-                    tracing::warn!("Pane {}: get_incremental_update failed: {}", id, e);
-                }
-            }
-        }
-
-        updates
     }
 
     /// Get full terminal snapshot for a specific pane.

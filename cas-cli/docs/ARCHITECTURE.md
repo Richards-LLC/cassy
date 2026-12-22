@@ -61,7 +61,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `cas-runtime` | Runtime foundation below the composition root: configuration (`.cas/config.toml` is the only format written; a legacy `.cas/config.yaml` is migrated once and renamed to `config.yaml.bak`), the builtin catalogs (assets stay in `cas-cli/src/builtins/`), bounded processes, git and GitHub primitives, logging, tracing and telemetry |
 | `cas-mcp` | MCP protocol types and request/response models |
 | `cas-factory` | Factory session lifecycle: `FactoryCore`, config, director, recording, notifications |
-| `cas-factory-protocol` | WebSocket message protocol between supervisor and worker agents |
+| `cas-factory-protocol` | Row, snapshot and style types for rendered panes |
 | `cas-mux` | Terminal multiplexer layout and rendering (side-by-side/tabbed agent views) |
 | `cas-pty` | PTY management for agent terminal sessions |
 | `cas-recording` | Terminal session recording and playback |

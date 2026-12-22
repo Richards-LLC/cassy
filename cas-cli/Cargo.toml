@@ -55,7 +55,6 @@ cas-mux = { path = "../crates/cas-mux" }
 cas-recording = { path = "../crates/cas-recording" }
 
 # Factory protocol (WebSocket message types)
-cas-factory-protocol = { path = "../crates/cas-factory-protocol" }
 
 # Factory orchestration
 cas-factory = { path = "../crates/cas-factory" }

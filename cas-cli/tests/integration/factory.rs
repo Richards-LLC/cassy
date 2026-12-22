@@ -6,8 +6,6 @@
 mod delivery_target_cas_test;
 #[path = "../distributed_factory_test.rs"]
 mod distributed_factory_test;
-#[path = "../factory_latency_test.rs"]
-mod factory_latency_test;
 #[path = "../factory_mcp_ops_test.rs"]
 mod factory_mcp_ops_test;
 #[path = "../factory_parity_test.rs"]
@@ -16,8 +14,6 @@ mod factory_parity_test;
 mod factory_preflight_test;
 #[path = "../factory_probe_comm_test.rs"]
 mod factory_probe_comm_test;
-#[path = "../factory_server_test.rs"]
-mod factory_server_test;
 #[path = "../provisioning_dispatch_test.rs"]
 mod provisioning_dispatch_test;
 #[path = "../loop_test.rs"]

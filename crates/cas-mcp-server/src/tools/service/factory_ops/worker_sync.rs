@@ -37,53 +37,6 @@ pub(super) fn worker_activity_has_no_rows(
         && dead_worker_count == 0
 }
 
-/// cas-f53c: shared resolution for worker clone/worktree path used by both
-/// `worker_status` and `sync_all_workers`.
-///
-/// Priority when a path exists on disk:
-/// 1. `agent.metadata["clone_path"]` if present and exists
-/// 2. Convention path `{cas_root}/worktrees/{worker_name}` if it exists
-///
-/// When nothing is on disk, returns `NotOnDisk` with the best candidate path
-/// for messaging (metadata if set, else convention). Sync treats that as a
-/// **retryable** skip (registration/provisioning lag), not a success.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::tools::service) enum WorkerClonePathResolve {
-    /// Worktree path exists and is ready for git ops / status.
-    Ready(std::path::PathBuf),
-    /// No worktree on disk at metadata or convention path.
-    NotOnDisk {
-        candidate: std::path::PathBuf,
-        /// True when `clone_path` metadata was set (even if the path is missing).
-        had_metadata: bool,
-    },
-}
-
-pub(in crate::tools::service) fn resolve_worker_clone_path(
-    cas_root: &std::path::Path,
-    agent: &cas_types::Agent,
-) -> WorkerClonePathResolve {
-    let metadata_path = agent
-        .metadata
-        .get("clone_path")
-        .map(|s| std::path::PathBuf::from(s));
-    let convention_path = cas_root.join("worktrees").join(&agent.name);
-
-    if let Some(ref meta) = metadata_path {
-        if meta.exists() {
-            return WorkerClonePathResolve::Ready(meta.clone());
-        }
-    }
-    if convention_path.exists() {
-        return WorkerClonePathResolve::Ready(convention_path);
-    }
-
-    WorkerClonePathResolve::NotOnDisk {
-        candidate: metadata_path.unwrap_or(convention_path),
-        had_metadata: agent.metadata.contains_key("clone_path"),
-    }
-}
-
 /// Human-readable skip reason for `sync_all_workers` when no worktree is ready.
 /// Pure for unit testing (cas-f53c).
 pub(super) fn sync_skip_reason_for_clone_resolve(
@@ -343,30 +296,6 @@ pub(super) fn format_worker_activity_worktree_snapshot(snapshot: &WorkerActivity
         },
         diffstat,
         snapshot.last_commit,
-    )
-}
-
-/// Resolve a registered worker's concrete harness artifact using the same
-/// clone-path fallback and harness-aware resolver as `worker_status`.
-///
-/// Factory agent rows created before clone-path metadata was persisted still
-/// resolve through `{cas_root}/worktrees/{worker_name}`; message_status must
-/// not silently lose rollout evidence for those legacy/live rows.
-pub fn worker_transcript_path_for_agent(
-    cas_root: &std::path::Path,
-    agent: &cas_types::Agent,
-) -> Option<std::path::PathBuf> {
-    let clone_path = match resolve_worker_clone_path(cas_root, agent) {
-        WorkerClonePathResolve::Ready(path) => path,
-        WorkerClonePathResolve::NotOnDisk { candidate, .. } => candidate,
-    };
-    let cli = worker_cli_from_agent(agent);
-    let session_id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
-    worker_status_transcript_path_for_account(
-        clone_path.to_str(),
-        session_id,
-        cli,
-        agent.metadata.get("worker_account_dir").map(String::as_str),
     )
 }
 

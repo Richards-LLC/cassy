@@ -1,6 +1,9 @@
 //! Report a harness usage limit without changing its account or restarting it.
-use super::*;
 use std::path::Path;
+
+use cas_factory_ops::worker_cli::worker_cli_from_agent;
+
+use super::transcripts::normalized_worker_account_path;
 
 /// The episode survives registration changes when the same transcript resumes.
 pub fn episode_key(session: &str, worker: &str, first_evidence: &str) -> String {

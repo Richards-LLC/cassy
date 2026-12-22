@@ -5,6 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use cas_mux::SupervisorCli;
+use cas_observe::harness_observation::HarnessObservations;
+use cas_observe::orphan_recovery::{OrphanRecoverySummary, UnstampedWorkerDeath};
 use cas_store::{
     AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
     TaskStore,
@@ -28,8 +30,8 @@ use super::tools::core::{
 use super::tools::service::{
     self,
     agent_search_system::message,
-    factory_ops::{self, usage_limits},
-    harness_observation, opencode_liveness, orphan_recovery, worker_liveness,
+    factory_ops,
+    harness_observation, orphan_recovery,
 };
 use crate::prompt_revalidation::WorkerExitCause;
 use crate::ui::factory::daemon::mcp_hooks::{self as hooks, DaemonMcpHooks};
@@ -60,45 +62,6 @@ mod load_time_install {
     }
 }
 
-fn context_usage_dto(usage: factory_ops::ContextUsage) -> hooks::ContextUsage {
-    hooks::ContextUsage {
-        input_tokens: usage.input_tokens,
-        model_context_window: usage.model_context_window,
-    }
-}
-
-fn observations_dto(
-    observations: harness_observation::HarnessObservations,
-) -> hooks::HarnessObservations {
-    let artifact = |observation: harness_observation::ArtifactObservation| {
-        hooks::ArtifactObservation {
-            at: observation.at,
-            evidence: observation.evidence,
-        }
-    };
-    hooks::HarnessObservations {
-        wake: observations.wake.map(artifact),
-        reaction: observations.reaction.map(artifact),
-        completion: observations.completion.map(artifact),
-    }
-}
-
-fn summary_dto(summary: orphan_recovery::OrphanRecoverySummary) -> hooks::OrphanRecoverySummary {
-    hooks::OrphanRecoverySummary {
-        recovered_task_ids: summary.recovered_task_ids,
-        held_task_ids: summary.held_task_ids,
-    }
-}
-
-fn unstamped_death_dto(death: orphan_recovery::UnstampedWorkerDeath) -> hooks::UnstampedWorkerDeath {
-    hooks::UnstampedWorkerDeath {
-        supervisor: death.supervisor,
-        notification_id: death.notification_id,
-        incident: death.incident,
-        payload: death.payload,
-    }
-}
-
 impl DaemonMcpHooks for McpHost {
     fn expired_dispatch_escalation_window_hours(&self) -> i64 {
         supervisor_push::EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS
@@ -106,10 +69,6 @@ impl DaemonMcpHooks for McpHost {
 
     fn lifecycle_source_prefix(&self) -> &'static str {
         supervisor_push::LIFECYCLE_SOURCE_PREFIX
-    }
-
-    fn lifecycle_wake_source_prefix(&self) -> &'static str {
-        supervisor_push::LIFECYCLE_WAKE_SOURCE_PREFIX
     }
 
     fn verifier_factory_store_budget(&self) -> std::time::Duration {
@@ -327,69 +286,8 @@ impl DaemonMcpHooks for McpHost {
         message::parse_peer_copy(text)
     }
 
-    fn context_usage(&self, value: &Value, cli: SupervisorCli) -> Option<hooks::ContextUsage> {
-        factory_ops::context_usage(value, cli).map(context_usage_dto)
-    }
-
     fn dedupe_authoritative_agents(&self, agents: Vec<Agent>) -> (Vec<Agent>, usize) {
         factory_ops::dedupe_authoritative_agents(agents)
-    }
-
-    fn grok_context_window(&self, home: &Path) -> Option<u64> {
-        factory_ops::grok_context_window(home)
-    }
-
-    fn resolve_codex_mirror_transcript(
-        &self,
-        clone_path: Option<&str>,
-        session: Option<&str>,
-        exists: &dyn Fn(&Path) -> bool,
-    ) -> Option<PathBuf> {
-        factory_ops::resolve_codex_mirror_transcript(clone_path, session, exists)
-    }
-
-    fn transcript_path_in_roots(
-        &self,
-        roots: &[PathBuf],
-        clone_path: Option<&str>,
-        session: &str,
-        cli: SupervisorCli,
-    ) -> Option<PathBuf> {
-        factory_ops::transcript_path_from_resolution(factory_ops::resolve_transcript_in_roots(
-            roots, clone_path, session, cli,
-        ))
-    }
-
-    fn resolve_worker_transcript_path_for_account(
-        &self,
-        clone_path: Option<&str>,
-        session: &str,
-        cli: SupervisorCli,
-        account_dir: Option<&str>,
-    ) -> Option<PathBuf> {
-        factory_ops::resolve_worker_transcript_path_for_account(
-            clone_path,
-            session,
-            cli,
-            account_dir,
-        )
-    }
-
-    fn usage_limit_episode_key(&self, worker: &str, cli: &str, evidence: &str) -> String {
-        usage_limits::episode_key(worker, cli, evidence)
-    }
-
-    fn record_usage_limit(
-        &self,
-        root: &Path,
-        worker: &str,
-        evidence: &str,
-    ) -> anyhow::Result<String> {
-        usage_limits::record_usage_limit(root, worker, evidence)
-    }
-
-    fn worker_account_dir(&self, agent: &Agent) -> Option<String> {
-        factory_ops::worker_account_dir(agent)
     }
 
     fn worker_auth_failure_evidence(
@@ -408,92 +306,12 @@ impl DaemonMcpHooks for McpHost {
         factory_ops::worker_shutdown_state(root, agent)
     }
 
-    fn worker_transcript_path_for_agent(&self, root: &Path, agent: &Agent) -> Option<PathBuf> {
-        factory_ops::worker_transcript_path_for_agent(root, agent)
-    }
-
-    fn worker_usage_limit_evidence(&self, root: &Path, agent: &Agent) -> hooks::UsageLimitEvidence {
-        match factory_ops::worker_usage_limit_evidence(root, agent) {
-            factory_ops::UsageLimitEvidence::Limited { first_evidence } => {
-                hooks::UsageLimitEvidence::Limited { first_evidence }
-            }
-            factory_ops::UsageLimitEvidence::Recovered => hooks::UsageLimitEvidence::Recovered,
-            factory_ops::UsageLimitEvidence::Unavailable => hooks::UsageLimitEvidence::Unavailable,
-        }
-    }
-
-    fn agy_step(&self, value: &Value) -> hooks::AgyStep {
-        match harness_observation::agy_step(value) {
-            harness_observation::AgyStep::TurnStart => hooks::AgyStep::TurnStart,
-            harness_observation::AgyStep::ToolCalls(calls) => hooks::AgyStep::ToolCalls(calls),
-            harness_observation::AgyStep::ToolResult => hooks::AgyStep::ToolResult,
-            harness_observation::AgyStep::TurnEnd => hooks::AgyStep::TurnEnd,
-            harness_observation::AgyStep::Other => hooks::AgyStep::Other,
-        }
-    }
-
-    fn agy_step_time(&self, value: &Value) -> Option<DateTime<Utc>> {
-        harness_observation::agy_step_time(value)
-    }
-
-    fn claude_is_turn_end(&self, value: &Value) -> bool {
-        harness_observation::claude_is_turn_end(value)
-    }
-
-    fn claude_turn_activity_since(&self, path: &Path, since: DateTime<Utc>) -> bool {
-        harness_observation::claude_turn_activity_since(path, since)
-    }
-
-    fn claude_user_text<'a>(&self, value: &'a Value) -> Option<&'a str> {
-        harness_observation::claude_user_text(value)
-    }
-
-    fn codex_turn_end_kind<'a>(&self, value: &'a Value) -> Option<&'a str> {
-        harness_observation::codex_turn_end_kind(value)
-    }
-
-    fn context_limit_exceeded(&self, value: &Value, cli: SupervisorCli) -> bool {
-        harness_observation::context_limit_exceeded(value, cli)
-    }
-
     fn latest_turn_observations(
         &self,
         path: &Path,
         cli: SupervisorCli,
-    ) -> hooks::HarnessObservations {
-        observations_dto(harness_observation::latest_turn_observations(path, cli))
-    }
-
-    fn observations_after_delivery(
-        &self,
-        path: &Path,
-        cli: SupervisorCli,
-        delivered_at: DateTime<Utc>,
-        prompt: &str,
-    ) -> hooks::HarnessObservations {
-        observations_dto(harness_observation::observations_after_delivery(
-            path,
-            cli,
-            delivered_at,
-            prompt,
-        ))
-    }
-
-    fn observations_for_queued_message(
-        &self,
-        path: &Path,
-        cli: SupervisorCli,
-        delivered_at: DateTime<Utc>,
-        message_id: i64,
-        prompt: &str,
-    ) -> hooks::HarnessObservations {
-        observations_dto(harness_observation::observations_for_queued_message(
-            path,
-            cli,
-            delivered_at,
-            message_id,
-            prompt,
-        ))
+    ) -> HarnessObservations {
+        harness_observation::latest_turn_observations(path, cli)
     }
 
     fn turn_completion_after(
@@ -503,28 +321,6 @@ impl DaemonMcpHooks for McpHost {
         after: DateTime<Utc>,
     ) -> Option<DateTime<Utc>> {
         harness_observation::turn_completion_after(path, cli, after)
-    }
-
-    fn opencode_active_tool(&self, observation: &hooks::OpenCodeObservation) -> bool {
-        opencode_liveness::active_tool(&opencode_liveness::OpenCodeObservation {
-            state: observation.state.clone(),
-            verdict: observation.verdict.clone(),
-        })
-    }
-
-    fn observe_opencode(
-        &self,
-        root: &Path,
-        session: &str,
-        now_ms: u64,
-        process_alive: bool,
-    ) -> Option<hooks::OpenCodeObservation> {
-        opencode_liveness::observe(root, session, now_ms, process_alive).map(|observation| {
-            hooks::OpenCodeObservation {
-                state: observation.state,
-                verdict: observation.verdict,
-            }
-        })
     }
 
     fn coalesce_pending_worker_deaths(
@@ -541,75 +337,12 @@ impl DaemonMcpHooks for McpHost {
         )
     }
 
-    fn death_incident_key(&self, agent: &Agent) -> String {
-        orphan_recovery::death_incident_key(agent)
-    }
-
     fn has_coalescible_worker_deaths(&self, rows: &[QueuedPrompt]) -> bool {
         orphan_recovery::has_coalescible_worker_deaths(rows)
     }
 
-    fn inject_unstamped_worker_death(&self, root: &Path, death: &hooks::UnstampedWorkerDeath) -> bool {
-        orphan_recovery::inject_unstamped_worker_death(
-            root,
-            &orphan_recovery::UnstampedWorkerDeath {
-                supervisor: death.supervisor.clone(),
-                notification_id: death.notification_id,
-                incident: death.incident.clone(),
-                payload: death.payload.clone(),
-            },
-        )
-    }
-
-    fn list_unstamped_worker_deaths(
-        &self,
-        root: &Path,
-        agents: &dyn AgentStore,
-        session: &str,
-        now: DateTime<Utc>,
-        max_age: chrono::Duration,
-    ) -> Vec<hooks::UnstampedWorkerDeath> {
-        orphan_recovery::list_unstamped_worker_deaths(root, agents, session, now, max_age)
-            .into_iter()
-            .map(unstamped_death_dto)
-            .collect()
-    }
-
-    fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String> {
-        orphan_recovery::live_session_supervisors(agents, session)
-    }
-
-    fn recover_worker(
-        &self,
-        root: &Path,
-        agents: &dyn AgentStore,
-        agent: &Agent,
-        task_ids: &[String],
-        reason: &str,
-        exit: Option<&WorkerExitCause>,
-        relay: hooks::DeathRelay,
-    ) -> hooks::OrphanRecoverySummary {
-        let relay = match relay {
-            hooks::DeathRelay::Alarm => orphan_recovery::DeathRelay::Alarm,
-            hooks::DeathRelay::Requested => orphan_recovery::DeathRelay::Requested,
-            hooks::DeathRelay::Deferred => orphan_recovery::DeathRelay::Deferred,
-        };
-        summary_dto(orphan_recovery::recover_worker(
-            root, agents, agent, task_ids, reason, exit, relay,
-        ))
-    }
-
-    fn recover_worker_deferring_relay(
-        &self,
-        root: &Path,
-        agents: &dyn AgentStore,
-        agent: &Agent,
-        task_ids: &[String],
-        reason: &str,
-        exit: Option<&WorkerExitCause>,
-    ) -> Option<hooks::OrphanRecoverySummary> {
-        orphan_recovery::recover_worker_deferring_relay(root, agents, agent, task_ids, reason, exit)
-            .map(summary_dto)
+    fn inject_unstamped_worker_death(&self, root: &Path, death: &UnstampedWorkerDeath) -> bool {
+        orphan_recovery::inject_unstamped_worker_death(root, death)
     }
 
     fn relay_worker_death(
@@ -617,28 +350,17 @@ impl DaemonMcpHooks for McpHost {
         root: &Path,
         agents: &dyn AgentStore,
         agent: &Agent,
-        summary: &hooks::OrphanRecoverySummary,
+        summary: &OrphanRecoverySummary,
         reason: &str,
         exit: Option<&WorkerExitCause>,
     ) {
-        let summary = orphan_recovery::OrphanRecoverySummary {
-            recovered_task_ids: summary.recovered_task_ids.clone(),
-            held_task_ids: summary.held_task_ids.clone(),
-        };
-        orphan_recovery::relay_worker_death(root, agents, agent, &summary, reason, exit)
+        orphan_recovery::relay_worker_death(root, agents, agent, summary, reason, exit)
     }
 
     fn potentially_mutating_call(&self, tool: &str, action: &str) -> bool {
         service::potentially_mutating_call(tool, action)
     }
 
-    fn child_progress(&self, agent: &Agent, since: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        worker_liveness::child_progress(agent, since)
-    }
-
-    fn read_jsonl_tail(&self, path: &Path, max_bytes: u64) -> Option<(u64, String)> {
-        worker_liveness::read_jsonl_tail(path, max_bytes)
-    }
 }
 
 #[cfg(test)]
@@ -660,7 +382,7 @@ mod test_bindings {
     use crate::mcp::tools::core::workflow::premerge_verification;
     use crate::mcp::tools::service::{self, agent_search_system::message, factory_ops};
     use crate::mcp::{CasCore, CasService};
-    use crate::ui::factory::daemon::mcp_hooks::ContextUsage;
+    use cas_observe::context_usage::ContextUsage;
     use crate::ui::factory::daemon::reexec::ReexecReceipt;
     use crate::ui::factory::daemon::runtime::test_mcp_hooks::{
         self, DaemonTestMcpHooks, LifecyclePushResult, LifecycleTransition,
@@ -818,7 +540,7 @@ mod test_bindings {
             agent: &Agent,
             transcript: &Path,
         ) -> Option<ContextUsage> {
-            factory_ops::worker_context_usage(root, agent, transcript).map(super::context_usage_dto)
+            factory_ops::worker_context_usage(root, agent, transcript)
         }
 
         fn transcript_has_in_flight_tool_call(

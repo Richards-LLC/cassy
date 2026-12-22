@@ -203,10 +203,6 @@ impl HooksHost for Host {
         }
     }
 
-    fn head_sha_for_display<'a>(&self, sha: &'a str) -> &'a str {
-        factory_ops::head_sha_for_display(sha)
-    }
-
     fn director_merge_alert_task_id(&self, target: &str, text: &str) -> Option<String> {
         Some(
             delivery::parse_director_prompt(target, text)?

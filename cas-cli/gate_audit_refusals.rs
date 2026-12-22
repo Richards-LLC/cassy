@@ -14,7 +14,8 @@ const POLICY_ROOTS: &[&str] = &[
     "cas-cli/src/factory", "cas-cli/src/qa_",
     "cas-cli/src/release", "cas-cli/src/cli/release", "cas-cli/src/ui/factory/",
     "crates/cas-factory/src/", "crates/cas-factory-ops/src/gates/",
-    "crates/cas-factory-runtime/src/factory/", "crates/cas-sessions/src/",
+    "crates/cas-factory-runtime/src/factory/", "crates/cas-observe/src/",
+    "crates/cas-sessions/src/",
     "crates/cas-factory-ops/src/factory", "crates/cas-factory-ops/src/qa_",
 ];
 

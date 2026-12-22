@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use cas_store::{QueuedPrompt, Reminder};
-use cas_types::Agent;
 use chrono::{DateTime, Local};
 
 use super::daemon::runtime::{
@@ -61,14 +60,6 @@ impl Host for CliHost {
 
     fn released_requests(&self, root: &Path, session: &str) -> HashSet<i64> {
         hub::secret_auto_delete::released_requests(root, session)
-    }
-
-    fn preferred_worker_registration<'a>(
-        &self,
-        agents: &'a [Agent],
-        name: &str,
-    ) -> Option<&'a Agent> {
-        wedged::preferred_worker_registration(agents, name)
     }
 
     fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: cas_mux::SupervisorCli) -> bool {

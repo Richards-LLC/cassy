@@ -1,6 +1,5 @@
-use crate::factory::daemon::mcp_hooks::{
-    DeathRelay, mcp,
-};
+use crate::factory::daemon::mcp_hooks::mcp;
+use cas_observe::orphan_recovery::DeathRelay;
 use super::CLAUDE_FIRST_PROMPT_GRACE;
 use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};
 use crate::store::{open_agent_store, open_prompt_queue_store};
@@ -923,7 +922,7 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
         .map(|id| id.to_string())
         .unwrap_or_else(|| "direct".to_string());
     let source =
-        format!("{}spawn-preassign-failed:{request}:{worker_name}", mcp().lifecycle_wake_source_prefix());
+        format!("{}spawn-preassign-failed:{request}:{worker_name}", cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX);
     let body = format!(
         "<spawn-preassign-failed task_id=\"{task_id}\" worker_name=\"{worker_name}\" notification_id=\"{request}\">\n\
          Factory spawn pre-assignment failed: {detail}\n\
@@ -1145,9 +1144,9 @@ impl FactoryDaemon {
                             && !active_agents.iter().filter(|agent| agent.name == *worker
                                 && agent.factory_session.as_deref() == Some(self.session_name.as_str()))
                                 .any(|agent| {
-                                    let Some(path) = mcp().worker_transcript_path_for_agent(
+                                    let Some(path) = cas_observe::transcripts::worker_transcript_path_for_agent(
                                         self.app.cas_dir(), agent) else { return false };
-                                    mcp().claude_turn_activity_since(
+                                    cas_observe::harness_observation::claude_turn_activity_since(
                                         &path, chrono::DateTime::<chrono::Utc>::from(verification.launched_wall))
                                 });
                         if awaiting_first_prompt {

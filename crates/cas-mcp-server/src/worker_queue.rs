@@ -1,4 +1,4 @@
-//! Bind the worker task queue and auto-clear occupancy to the MCP core.
+//! Bind the worker task queue to the MCP core.
 use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
@@ -8,9 +8,7 @@ use cas_types::{Agent, Task};
 use rmcp::ErrorData as McpError;
 
 use crate::CasCore;
-use cas_workflow::supervisor_auto_clear::ContextOccupancy;
 use crate::tools::TaskStartRequest;
-use crate::tools::service::factory_ops::ContextUsage;
 use crate::worker_task_queue::{QueueStartPrincipal, QueuedStart, WorkerQueue, WorkflowContext};
 
 impl WorkflowContext for CasCore {
@@ -108,15 +106,5 @@ impl CasCore {
         WorkerQueue(self)
             .drop_from_locked_queue(id, registration, lock, reason)
             .await
-    }
-}
-
-/// A recorded supervisor turn's latest-call occupancy, as auto-clear reads it.
-impl From<ContextUsage> for ContextOccupancy {
-    fn from(usage: ContextUsage) -> Self {
-        ContextOccupancy {
-            input_tokens: usage.input_tokens,
-            model_context_window: usage.model_context_window,
-        }
     }
 }

@@ -161,7 +161,6 @@ pub trait HooksHost: Any + Send + Sync {
     fn commander_reply_framing(&self, root: Option<&Path>, row: &QueuedPrompt) -> Option<String>;
     fn first_message_provenance(&self, row: &QueuedPrompt) -> String;
     fn collect_worker_git_status(&self, worktree: &Path) -> WorkerGitStatus;
-    fn head_sha_for_display<'a>(&self, sha: &'a str) -> &'a str;
 
     fn director_merge_alert_task_id(&self, target: &str, text: &str) -> Option<String>;
     fn claude_config_dir_from(&self, home: &Path, env_config_dir: Option<&str>) -> PathBuf;
@@ -269,10 +268,6 @@ pub(super) fn first_message_provenance(row: &QueuedPrompt) -> String {
 
 pub(super) fn collect_worker_git_status(worktree: &Path) -> WorkerGitStatus {
     host().collect_worker_git_status(worktree)
-}
-
-pub(super) fn head_sha_for_display(sha: &str) -> &str {
-    host().head_sha_for_display(sha)
 }
 
 pub(super) fn director_merge_alert_task_id(target: &str, text: &str) -> Option<String> {

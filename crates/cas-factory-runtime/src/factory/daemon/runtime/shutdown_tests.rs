@@ -1587,6 +1587,29 @@ pub async fn ct2_p2_requested_shutdown_one_receipt_cas_b06f() {
     held.assignee = Some("idle-claude".into());
     held.status = cas_types::TaskStatus::InProgress;
     tasks.add(&held).unwrap();
+    // cas-7f48: an assignee stored as the worker's id is the same hold. The
+    // idle-codex of another session keeps its own task.
+    daemon.app.set_factory_session_name_for_test(SESSION);
+    for (name, _) in &pids {
+        let agents = open_agent_store(&cas_dir).unwrap();
+        let mut worker = agents.get(&format!("agent-{name}")).unwrap();
+        worker.factory_session = Some(SESSION.into());
+        agents.update(&worker).unwrap();
+    }
+    let mut elsewhere = cas_types::Agent::new("agent-elsewhere".into(), "idle-codex".into());
+    elsewhere.role = cas_types::AgentRole::Worker;
+    elsewhere.factory_session = Some("another-session".into());
+    open_agent_store(&cas_dir).unwrap().register(&elsewhere).unwrap();
+    for (id, holder, status) in [
+        ("cas-held2", "agent-idle-codex", cas_types::TaskStatus::Open),
+        ("cas-held3", "agent-idle-codex", cas_types::TaskStatus::Blocked),
+        ("cas-foreign", "agent-elsewhere", cas_types::TaskStatus::Open),
+    ] {
+        let mut task = cas_types::Task::new(id.into(), format!("held by {holder}"));
+        task.assignee = Some(holder.into());
+        task.status = status;
+        tasks.add(&task).unwrap();
+    }
 
     daemon.process_pending_spawns().await;
 
@@ -1601,6 +1624,10 @@ pub async fn ct2_p2_requested_shutdown_one_receipt_cas_b06f() {
         Some("idle-claude"),
         "GH #197: the stopped worker's task is released"
     );
+    for id in ["cas-held2", "cas-held3"] {
+        assert_eq!(tasks.get(id).unwrap().assignee, None, "{id} is held by id and released");
+    }
+    assert_eq!(tasks.get("cas-foreign").unwrap().assignee.as_deref(), Some("agent-elsewhere"));
     let notices = crate::store::open_supervisor_queue_store(&cas_dir)
         .unwrap()
         .peek(&supervisor_id, 50)
@@ -1622,7 +1649,10 @@ pub async fn ct2_p2_requested_shutdown_one_receipt_cas_b06f() {
     for (name, _) in &pids {
         assert!(detail.contains(name.as_str()), "{name} is listed: {detail}");
     }
-    assert!(detail.contains("cas-held1"), "the released task is listed: {detail}");
+    for id in ["cas-held1", "cas-held2", "cas-held3"] {
+        assert!(detail.contains(id), "the released task is listed: {detail}");
+    }
+    assert!(!detail.contains("cas-foreign"), "{detail}");
     let rows = open_prompt_queue_store(&cas_dir).unwrap().peek_all(100).unwrap();
     assert!(
         rows.iter().all(|row| !row.source.contains("worker-died")

@@ -299,9 +299,8 @@ pub fn settle_retired_worker_bindings_reporting(
     };
 
     // cas-7a94: clear pure Open pre-assigns and any binding the recovery
-    // path could not inspect. Assignees are display names (cas-dbbb), so
-    // match on `name` rather than the registration UUID.
-    let released = release_worker_task_bindings(cas_dir, &agent.name);
+    // path could not inspect.
+    let released = release_worker_task_bindings(cas_dir, &agent.name, std::slice::from_ref(&agent.id));
     if released > 0 {
         tracing::info!(
             worker = %agent.name,
@@ -584,13 +583,26 @@ pub fn enqueue_context_resume_brief(
 /// Covers pure spawn-time pre-assigns (`Open` + assignee, no lease) and the
 /// ghost `InProgress`/`Blocked` state left when a worker dies before a real
 /// lease is held. For each matching non-Closed task assigned to
-/// `worker_name`: force-release any lease, force status to `Open`, clear
-/// assignee. Closed and AwaitingMerge tasks are left alone (supervisor-owned
+/// `worker_name` or one of its registered `agent_ids`: force-release any
+/// lease, force status to `Open`, clear assignee. Closed and AwaitingMerge tasks are left alone (supervisor-owned
 /// merge parking must not be clobbered by worker teardown).
 ///
 /// Best-effort: store failures are logged; returns the number of tasks cleared.
-pub fn release_worker_task_bindings(cas_dir: &std::path::Path, worker_name: &str) -> usize {
-    settle_worker_task_bindings(cas_dir, worker_name, None).released
+pub fn release_worker_task_bindings(
+    cas_dir: &std::path::Path,
+    worker_name: &str,
+    agent_ids: &[String],
+) -> usize {
+    settle_worker_task_bindings(cas_dir, worker_name, agent_ids, None).released
+}
+
+/// Whether `task` is held by the worker called `worker_name` or registered
+/// under one of `agent_ids`. Pass only the ids of this session's worker: the
+/// same name in another session is another worker.
+pub fn held_by_worker(task: &cas_types::Task, worker_name: &str, agent_ids: &[String]) -> bool {
+    let assignee = task.assignee.as_deref();
+    cas_types::task_assignee_matches(assignee, "", worker_name)
+        || agent_ids.iter().any(|id| cas_types::task_assignee_matches(assignee, id, ""))
 }
 
 pub const INTERRUPTED_HOLD_WHO: &str = "factory-session-end:";
@@ -604,11 +616,12 @@ pub struct Interruption<'a> {
 pub fn settle_interrupted_worker_tasks(
     cas_dir: &std::path::Path, worker_name: &str, interruption: &Interruption<'_>,
 ) -> SettledBindings {
-    settle_worker_task_bindings(cas_dir, worker_name, Some(interruption))
+    settle_worker_task_bindings(cas_dir, worker_name, &[], Some(interruption))
 }
 
 fn settle_worker_task_bindings(
-    cas_dir: &std::path::Path, worker_name: &str, interruption: Option<&Interruption<'_>>,
+    cas_dir: &std::path::Path, worker_name: &str, agent_ids: &[String],
+    interruption: Option<&Interruption<'_>>,
 ) -> SettledBindings {
     // cas-94a0: a worker parked by /standby keeps its tasks, status and assignee
     // for Resume. Only the standby marker's workers skip; every other shutdown
@@ -640,6 +653,7 @@ fn settle_worker_task_bindings(
                 cas_dir,
                 &*task_store,
                 worker_name,
+                agent_ids,
                 None,
                 interruption,
             );
@@ -647,7 +661,7 @@ fn settle_worker_task_bindings(
     };
 
     release_worker_task_bindings_tasks_only(
-        cas_dir, &*task_store, worker_name, Some(&*agent_store), interruption,
+        cas_dir, &*task_store, worker_name, agent_ids, Some(&*agent_store), interruption,
     )
 }
 
@@ -655,6 +669,7 @@ fn release_worker_task_bindings_tasks_only(
     cas_dir: &std::path::Path,
     task_store: &dyn cas_store::TaskStore,
     worker_name: &str,
+    agent_ids: &[String],
     agent_store: Option<&dyn cas_store::AgentStore>,
     interruption: Option<&Interruption<'_>>,
 ) -> SettledBindings {
@@ -662,7 +677,7 @@ fn release_worker_task_bindings_tasks_only(
         Ok(tasks) => tasks
             .into_iter()
             .filter(|t| {
-                t.assignee.as_deref() == Some(worker_name)
+                held_by_worker(t, worker_name, agent_ids)
                     && matches!(
                         t.status,
                         cas_types::TaskStatus::Open

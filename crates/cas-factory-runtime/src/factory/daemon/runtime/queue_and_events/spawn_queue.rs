@@ -1420,9 +1420,23 @@ impl FactoryDaemon {
                 // in cancelled_spawns (cas-421c).
                 // cas-b06f: what each target held before anything is released,
                 // so the receipt can name every task this shutdown freed.
+                // cas-7f48: a task can name its worker by id, and the stop may
+                // delete the registration, so the ids are read first.
+                let registered = open_agent_store(self.app.cas_dir())
+                    .and_then(|store| store.list(None).map_err(Into::into))
+                    .unwrap_or_default();
+                let agent_ids: std::collections::HashMap<String, Vec<String>> = workers_to_stop
+                    .iter()
+                    .map(|name| {
+                        let rows = crate::factory::app::render_and_ops::epic_workers::worker_registry_rows_for_shutdown(
+                            &registered, name, self.app.factory_session(),
+                        );
+                        (name.clone(), rows.into_iter().map(|agent| agent.id.clone()).collect())
+                    })
+                    .collect();
                 let held_before: std::collections::HashMap<String, Vec<String>> = workers_to_stop
                     .iter()
-                    .map(|name| (name.clone(), releasable_task_ids(self.app.cas_dir(), name)))
+                    .map(|name| (name.clone(), releasable_task_ids(self.app.cas_dir(), name, &agent_ids[name])))
                     .collect();
                 let mut report = self.app.shutdown_workers(count, &names, force).await;
                 let mut retired: Vec<String> = report.stopped.iter().map(|(name, _)| name.clone()).collect();
@@ -1449,10 +1463,11 @@ impl FactoryDaemon {
                     crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
                         self.app.cas_dir(),
                         name,
+                        &agent_ids[name],
                     );
                 }
                 for (name, released) in &mut report.stopped {
-                    let still_held = releasable_task_ids(self.app.cas_dir(), name);
+                    let still_held = releasable_task_ids(self.app.cas_dir(), name, &agent_ids[name]);
                     for id in held_before.get(name).into_iter().flatten() {
                         if !still_held.contains(id) && !released.contains(id) {
                             released.push(id.clone());

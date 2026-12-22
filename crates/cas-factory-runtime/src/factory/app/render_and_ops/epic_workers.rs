@@ -9,7 +9,7 @@ mod spawn;
 mod spawn_base;
 mod task_assignments;
 
-pub use shutdown::{CrashCleanup, CrashCleanupOutcome, crash_cleanup_io};
+pub use shutdown::{CrashCleanup, CrashCleanupOutcome, crash_cleanup_io, worker_registry_rows_for_shutdown};
 pub use shutdown::{ShutdownReport, WORKER_CLEANUP_DEADLINE, WORKER_CLEANUP_WARN_AFTER, WorkerCleanupJob};
 pub use spawn::{load_spawn_name_registry, spawn_provision_receipt, target_seed_receipt};
 pub use spawn_base::{
@@ -22,13 +22,13 @@ pub use task_assignments::{assign_task_to_new_worker, settle_retired_worker_bind
 pub use task_assignments::{
     INTERRUPTED_HOLD_WHO, Interruption, StartupHandoff, WorkerRetirement,
     assign_task_to_new_worker_with_review, enqueue_context_resume_brief,
-    enqueue_recycle_resume_brief, recycle_resume_brief, release_preassign_if_bound,
+    enqueue_recycle_resume_brief, held_by_worker, recycle_resume_brief, release_preassign_if_bound,
     release_worker_task_bindings, settle_interrupted_worker_tasks,
     settle_retired_worker_bindings_reporting, startup_handoff,
 };
 
 #[cfg(any(test, feature = "test-support"))]
-use shutdown::{worker_has_open_tasks, worker_registry_rows_for_shutdown};
+use shutdown::worker_has_open_tasks;
 #[cfg(any(test, feature = "test-support"))]
 use spawn::{cleanup_cancelled_spawn_worktree_with_manager, validate_live_spawn_repo_root};
 #[cfg(any(test, feature = "test-support"))]

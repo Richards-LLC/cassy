@@ -131,6 +131,7 @@ impl SqliteStore {
             .with_session(entry.session_id.as_deref().unwrap_or(""));
             let _ = record_event_with_conn(&tx, &event);
 
+            crate::shared_db::before_commit(&self.commit_step, &tx, &entry.id)?;
             tx.commit()?;
             Ok(())
         }) // with_write_retry
@@ -253,6 +254,7 @@ impl SqliteStore {
             if rows == 0 {
                 return Err(StoreError::EntryNotFound(entry.id.clone()));
             }
+            crate::shared_db::before_commit(&self.commit_step, &tx, &entry.id)?;
             tx.commit()?;
             Ok(())
         }) // with_write_retry
@@ -332,6 +334,7 @@ impl SqliteStore {
                 params![entry.id],
                 Self::row_to_entry,
             )?;
+            crate::shared_db::before_commit(&self.commit_step, &tx, &entry.id)?;
             tx.commit()?;
             Ok(Some((revision, persisted)))
         })
@@ -376,7 +379,8 @@ impl SqliteStore {
     pub(crate) fn store_delete(&self, id: &str) -> Result<()> {
         let timer = TraceTimer::new();
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        let result = conn.execute("DELETE FROM entries WHERE id = ?", params![id]);
+        let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+        let result = tx.execute("DELETE FROM entries WHERE id = ?", params![id]);
 
         // Record trace (only if store ops tracing is enabled)
         if let Some(tracer) = DevTracer::get() {
@@ -401,6 +405,8 @@ impl SqliteStore {
         if rows == 0 {
             return Err(StoreError::EntryNotFound(id.to_string()));
         }
+        crate::shared_db::before_commit(&self.commit_step, &tx, id)?;
+        tx.commit()?;
         Ok(())
     }
     pub(crate) fn store_list(&self) -> Result<Vec<Entry>> {
@@ -540,24 +546,30 @@ impl SqliteStore {
 
     pub(crate) fn store_archive(&self, id: &str) -> Result<()> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        let rows = conn.execute(
+        let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+        let rows = tx.execute(
             "UPDATE entries SET archived = 1 WHERE id = ? AND archived = 0",
             params![id],
         )?;
         if rows == 0 {
             return Err(StoreError::EntryNotFound(id.to_string()));
         }
+        crate::shared_db::before_commit(&self.commit_step, &tx, id)?;
+        tx.commit()?;
         Ok(())
     }
     pub(crate) fn store_unarchive(&self, id: &str) -> Result<()> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        let rows = conn.execute(
+        let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+        let rows = tx.execute(
             "UPDATE entries SET archived = 0 WHERE id = ? AND archived = 1",
             params![id],
         )?;
         if rows == 0 {
             return Err(StoreError::EntryNotFound(id.to_string()));
         }
+        crate::shared_db::before_commit(&self.commit_step, &tx, id)?;
+        tx.commit()?;
         Ok(())
     }
     pub(crate) fn store_list_archived(&self) -> Result<Vec<Entry>> {

@@ -1179,9 +1179,7 @@ async fn an_older_delete_keeps_a_newer_local_edge_and_its_push() {
                 &chrono::Utc::now().to_rfc3339(),
             ).unwrap();
             let writer = crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
-                .with_cloud_config(Arc::new(crate::CloudConfig {
-                    team_id: team.then(|| PullRig::TEAM.into()), team_only: team, ..Default::default()
-                }));
+                .with_cloud_config(rig.cloud_config());
             let mut edge = Dependency::new("cas-a".into(), "cas-b".into(), DependencyType::Blocks);
             edge.created_at = created_at.parse().unwrap();
             writer.add_dependency(&edge).unwrap();

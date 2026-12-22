@@ -1127,16 +1127,14 @@ impl CloudSyncer {
             .and_then(|(actor, _)| actor.rsplit_once(" ("))
             .map(|(_, id)| id);
         if let Some(actor) = actor {
+            self.journal_local_overwrite(
+                EntityType::Task, &local.id, local, "merged", "parked_retarget",
+            )?;
             match cas_store::correct_parked_delivery_proof_scope(
                 self.queue.cas_dir(), &corrected, local.updated_at, actor,
                 "Apply the peer's target correction to the same parked delivery",
             ) {
-                Ok(_) => {
-                    self.journal_local_overwrite(
-                        EntityType::Task, &local.id, local, "merged", "parked_retarget",
-                    )?;
-                    return Ok(UpsertResult::Updated);
-                }
+                Ok(_) => return Ok(UpsertResult::Updated),
                 Err(error) => tracing::warn!(task_id = %local.id, %error, "Peer target correction could not be applied"),
             }
         }
@@ -1153,14 +1151,17 @@ impl CloudSyncer {
         winner_side: &str,
         strategy: &str,
     ) -> Result<UpsertResult, CasError> {
+        // Journal first (cas-575b): a refused or failed write leaves a spare
+        // copy, never an overwritten row without one. The store replaces only a
+        // row still on `expected`'s clock and status.
+        self.journal_local_overwrite(
+            EntityType::Task,
+            &remote.id,
+            expected,
+            winner_side,
+            strategy,
+        )?;
         if store.update_from_sync(remote, expected)?.is_some() {
-            self.journal_local_overwrite(
-                EntityType::Task,
-                &remote.id,
-                expected,
-                winner_side,
-                strategy,
-            )?;
             return Ok(UpsertResult::Updated);
         }
         // Local mutations, live execution leases and delivery transactions win

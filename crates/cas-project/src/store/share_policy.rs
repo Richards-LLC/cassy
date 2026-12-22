@@ -20,13 +20,13 @@
 //!
 //! ## Delete fan-out rationale
 //!
-//! `queue_delete` in each syncing wrapper dual-enqueues unconditionally when
+//! A delete in each syncing wrapper dual-enqueues unconditionally when
 //! a team is configured, bypassing the eligibility predicate. We don't have
 //! the entity at delete time to run the predicate — the caller gave us only
 //! an id. Over-pushing a delete for an entity that was never team-enqueued
 //! is cheap (the server has no row to touch and the DELETE is idempotent);
 //! under-pushing would leave stale team rows forever. Trade over-push for
-//! correctness. Best-effort matches the personal path's contract.
+//! correctness.
 
 use std::sync::Arc;
 

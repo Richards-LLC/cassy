@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 impl SqliteRuleStore {
     /// Read one rule on an already-locked connection or open transaction.
-    fn get_on(conn: &Connection, id: &str) -> Result<Rule> {
+    pub fn get_on(conn: &Connection, id: &str) -> Result<Rule> {
         let rule = conn
             .query_row(
                 "SELECT id, created, source_ids, helpful_count, harmful_count,
@@ -218,6 +218,7 @@ impl SqliteRuleStore {
                 change_note,
                 operation,
             )?;
+            crate::shared_db::before_commit(&self.commit_step, &tx, &rule.id)?;
             tx.commit()?;
             Ok(())
         })();
@@ -442,6 +443,7 @@ impl RuleStore for SqliteRuleStore {
                 "create",
                 "create",
             )?;
+            crate::shared_db::before_commit(&self.commit_step, &tx, &rule.id)?;
             tx.commit()?;
             Ok(())
         });
@@ -520,10 +522,25 @@ impl RuleStore for SqliteRuleStore {
                 .map_err(|error| StoreError::Parse(error.to_string()))?;
             Self::insert_version(&tx, &id, &snapshot, &rule.content, rule.status,
                 &changed_by, &changed_at, change_note, "retire")?;
+            crate::shared_db::before_commit(&self.commit_step, &tx, &id)?;
             retired.push(rule);
         }
         tx.commit()?;
         Ok(retired)
+    }
+
+    fn with_commit_step(
+        &self,
+        db: &std::path::Path,
+        step: crate::CommitStep,
+    ) -> Option<Box<dyn RuleStore>> {
+        crate::shared_db::is_open_on(&self.conn, db).then(|| {
+            Box::new(Self {
+                conn: std::sync::Arc::clone(&self.conn),
+                origin_project: self.origin_project.clone(),
+                commit_step: Some(step),
+            }) as Box<dyn RuleStore>
+        })
     }
 
     fn increment_surface_count(&self, id: &str) -> Result<()> {

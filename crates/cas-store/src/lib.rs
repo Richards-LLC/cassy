@@ -425,6 +425,10 @@ use cas_types::{
 };
 use serde_json::Value;
 
+/// Runs on the transaction that writes entry, rule or skill `id`, just before
+/// it commits. `Err` rolls the row back, so both are written or neither is.
+pub type CommitStep = std::sync::Arc<dyn Fn(&rusqlite::Connection, &str) -> Result<()> + Send + Sync>;
+
 /// Trait for entry storage operations
 pub trait Store: Send + Sync {
     /// Initialize the store (create tables, etc.)
@@ -594,10 +598,11 @@ pub trait Store: Send + Sync {
     /// Get the .cas directory path
     fn cas_dir(&self) -> &std::path::Path;
 
-    /// Whether entries are rows of `cas.db` in [`Store::cas_dir`], so another
-    /// connection to that database can read them inside its own transaction.
-    fn entries_in_cas_db(&self) -> bool {
-        false
+    /// A handle on this store whose own writes run `step`, or `None` when its
+    /// entries are not rows of the SQLite database `db`. Writes made through
+    /// any other handle never run it.
+    fn with_commit_step(&self, _db: &std::path::Path, _step: CommitStep) -> Option<Box<dyn Store>> {
+        None
     }
 
     /// Close the store
@@ -710,6 +715,11 @@ pub trait RuleStore: Send + Sync {
 
     /// List critical rules (priority = 0, proven or draft)
     fn list_critical(&self) -> Result<Vec<Rule>>;
+
+    /// See [`Store::with_commit_step`].
+    fn with_commit_step(&self, _db: &std::path::Path, _step: CommitStep) -> Option<Box<dyn RuleStore>> {
+        None
+    }
 
     /// Close the store
     fn close(&self) -> Result<()>;
@@ -1290,6 +1300,11 @@ pub trait SkillStore: Send + Sync {
 
     /// Search skills by name or description
     fn search(&self, query: &str) -> Result<Vec<Skill>>;
+
+    /// See [`Store::with_commit_step`].
+    fn with_commit_step(&self, _db: &std::path::Path, _step: CommitStep) -> Option<Box<dyn SkillStore>> {
+        None
+    }
 
     /// Close the store
     fn close(&self) -> Result<()>;

@@ -56,6 +56,7 @@ pub use types::{
     EntityType, PendingByType, QueueHealth, QueueStats, QueuedSync, SyncConflictRecord,
     SyncOperation,
 };
+pub(crate) use types::QueuedWrite;
 pub use unauthored::UNAUTHORED_PULL_STATEMENTS;
 
 /// Persistent sync queue backed by SQLite

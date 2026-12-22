@@ -35,7 +35,7 @@ A failed script test stops a landing only when the change caused it. `--compare`
 checks out the comparison base separately and reruns the failed cases there, with
 that commit's own scripts and tests. A case that fails there too is named in a
 warning. A case that passes there or doesn't exist there fails the job, and so
-does a comparison that can't run or takes over 60 seconds. Slim lanes pass
+does a comparison that can't run or takes over 50 seconds. Slim lanes pass
 `--compare` in the `ci-script-tests-changed` fast row, so lanes, candidates and
 main name a failure in the same words. Suites that don't name their failed cases
 are compared whole.

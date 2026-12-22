@@ -55,8 +55,8 @@ FAILURE_TAIL_LINES = 60
 # A failed case by its unittest name, with any subtest parameters.
 FAILED_CASE = re.compile(r"(?:FAIL|ERROR): (\w+) \(__main__\.([\w.]+)\)(.*)")
 WHOLE_SUITE = "(whole suite)"
-# Rerunning failed cases on the base may add at most this much to a job.
-COMPARE_SECONDS = 60
+# Failed cases may rerun on the base for this long; a landing may grow by a minute at most.
+COMPARE_SECONDS = 50
 TARGET = "test-ci-tiers:"
 CRATE_GUARD = "scripts/check-crate-architecture.py"
 # Measured on the factory host (2026-10-10, idle): each takes over 20 s alone,

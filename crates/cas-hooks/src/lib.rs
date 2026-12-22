@@ -253,7 +253,12 @@ pub fn handle_hook_with_root<R: Deref<Target = Path>>(
             Ok(HookOutput::empty())
         }
     };
-    if result.is_ok() && let Some(root) = cas_root.as_deref() {
+    // SessionStart records its launch model at registration. Repeating it here
+    // would overwrite a /model switch made while the handler was still running.
+    if event_name != "SessionStart"
+        && result.is_ok()
+        && let Some(root) = cas_root.as_deref()
+    {
         crate::agent_model::record_hook(root, event_name, &input);
     }
     if event_name == "UserPromptSubmit" && result.is_ok() {

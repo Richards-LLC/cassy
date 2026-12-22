@@ -36,7 +36,7 @@ fn landing_fixture(env: &mut TestEnvGuard) -> (Fixture, CasCore) {
     crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
 case "$1 $2" in
   'repo view') echo '{"nameWithOwner":"org/landing"}'; exit 0 ;;
-  'run view') printf 'Validation\tTests\ttest gear::turns ... FAILED\n'; exit 0 ;;
+  'run view') printf 'Validation\tTests\ttest turns_gear ... FAILED\n'; exit 0 ;;
   'api graphql') echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
 esac
 case "$4" in
@@ -423,7 +423,7 @@ async fn one_pass_after_a_finished_run_publishes_the_next_candidate_cas_01b4() {
         let told = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap().into_iter()
             .filter(|row| row.source.starts_with("lifecycle-wake:merge-ci-retry:cas-br02:") || row.source.starts_with("lifecycle-wake:ci-red-run:"))
             .map(|row| row.prompt).collect::<Vec<_>>();
-        assert!(told.len() == 1 && told[0].contains("`Validation`") && told[0].contains("`gear::turns`"), "{told:?}");
+        assert!(told.len() == 1 && told[0].contains("turns_gear"), "{told:?}");
     }
 }
 

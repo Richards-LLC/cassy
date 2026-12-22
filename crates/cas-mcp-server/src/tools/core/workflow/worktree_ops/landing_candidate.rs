@@ -1479,7 +1479,7 @@ mod tests {
     const REGENERATE: &str = "set -e\nmkdir -p cas-cli/src/builtins\nls *.rs > cas-cli/src/builtins/reference-history.json\n\
         git add cas-cli\ngit diff --cached --quiet || git commit -qm regenerate\n";
     /// `gh run view --log-failed`: the job, the step and the line.
-    const FAILED_LOG: &str = "Fast Validation — suite shard 2/3\tTests\tFAILED gear::turns\n\
+    const FAILED_LOG: &str = "Fast Validation — suite shard 2/3\tTests\tFAILED turns_gear\n\
         Fast Validation\tFan in\tshard 2/3 failed\n";
     const GENERATED: &str = "cas-cli/src/builtins/reference-history.json";
     /// The origin as the checkout names it; Git reaches the bare fixture behind it.
@@ -2501,7 +2501,7 @@ mod tests {
             std::fs::write(&log, FAILED_LOG).unwrap();
             let status = fixture.retry(&solo);
             assert!(matches!(&status, CiStatus::RedAlone { sha, detail } if sha == run.head()
-                && detail.contains("2/3") && detail.contains("gear::turns")), "{status:?}");
+                && detail.contains("2/3") && detail.contains("turns_gear")), "{status:?}");
             fixture.stage(std::slice::from_ref(&solo));
             assert!(fixture.state().candidate.is_none(), "nothing proves it again on its own");
             let again = Some(chrono::Utc::now());

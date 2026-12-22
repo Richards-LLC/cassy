@@ -233,7 +233,6 @@ impl SyncQueue {
 
     /// `replace` is for the revision of a Cloud copy that replaced the local
     /// one: it is the base then, also when the ledger held a higher one.
-
     fn record_revision_on(
         conn: &Connection,
         entity_type: EntityType,

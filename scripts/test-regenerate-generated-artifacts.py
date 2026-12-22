@@ -36,6 +36,7 @@ class ReferenceHistoryMergeTests(unittest.TestCase):
             shutil.copy2(ROOT / "scripts" / name, self.repo / "scripts" / name)
         shutil.copy2(ROOT / ".gitattributes", self.repo / ".gitattributes")
         self.write("cas-cli/src/builtins/agents/task-verifier.body.md", "Verify the task.\n")
+        self.write("cas-cli/src/builtins/agents/task-verifier.codex-wording.json", '{"lines": {}, "text": {}}\n')
         self.write("cas-cli/src/builtins/skills/demo/SKILL.md", "---\nname: demo\n---\n# Demo\n")
         # Count generator runs: a wrapper stands in for the real script.
         generator = self.repo / "scripts" / "gen-builtin-reference-history.sh"

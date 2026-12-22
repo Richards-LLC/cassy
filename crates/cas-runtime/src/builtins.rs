@@ -82,8 +82,11 @@ pub const BUILTIN_AGENTS: &[BuiltinFile] = &[
     },
 ];
 
+mod codex_reviewer;
+pub use codex_reviewer::codex_reviewer_text;
+
 /// Native Codex roles. The TOML projection is generated from the shared
-/// verifier body by `scripts/gen-builtin-reference-history.sh`; Markdown
+/// verifier body and its Codex wording by `scripts/gen-builtin-reference-history.sh`; Markdown
 /// agents remain inert and their old managed copies are pruned.
 pub const CODEX_BUILTIN_AGENTS: &[BuiltinFile] = &[BuiltinFile {
     path: "agents/task-verifier.toml",
@@ -8773,9 +8776,9 @@ This is the body content."#;
         let shipped = std::fs::read_to_string(&native).unwrap();
         let role: toml::Value = toml::from_str(&shipped).unwrap();
         assert_eq!(role["name"].as_str(), Some("task-verifier"));
-        assert!(role["developer_instructions"].as_str().unwrap().contains(
+        assert!(role["developer_instructions"].as_str().unwrap().contains(&codex_reviewer_text(
             include_str!("../../../cas-cli/src/builtins/agents/task-verifier.body.md")
-        ));
+        )));
         assert_eq!(sync_all_codex_builtins(&codex_dir).unwrap().agents_updated, 0);
         assert!(result.skills_updated > 0);
         assert_eq!(

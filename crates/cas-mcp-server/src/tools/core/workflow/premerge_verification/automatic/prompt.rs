@@ -5,11 +5,12 @@ use super::*;
 pub const APPROACH_REVIEW: &str = include_str!("approach_review.md");
 
 pub fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> Result<String, String> {
-    compose(core, task, dispatch, false)
+    compose(core, task, dispatch, false, false)
 }
 
 /// The daemon verifier's prompt for a reviewer the daemon does not run. It
-/// binds no dispatch and records nothing; the caller records the verdict.
+/// binds no dispatch and records nothing; the caller records the verdict. It is
+/// the Claude wording, whose `coverage` that recording needs.
 pub fn independent_prompt(core: &CasCore, task: &Task) -> Result<String, String> {
     let now = chrono::Utc::now();
     compose(core, task, &VerificationDispatch {
@@ -18,10 +19,43 @@ pub fn independent_prompt(core: &CasCore, task: &Task) -> Result<String, String>
         owner_machine_id: None, verifier_agent_id: None, capability_id: None,
         state: cas_types::VerificationDispatchState::Pending, requested_at: now, deadline_at: now, resolved_at: None,
         recovery_action: cas_types::VerificationRecoveryAction::SupervisorRedispatchOrDirect,
-    }, true)
+    }, true, false)
 }
 
-fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, independent: bool) -> Result<String, String> {
+/// One review's prompt, written for the model that runs it. Codex keeps the
+/// wording it does better with (cas-416f). Only the launch knows the model, and
+/// a failover can change it, so every launch writes its own.
+pub struct ReviewPrompt {
+    core: CasCore,
+    task: Task,
+    dispatch: VerificationDispatch,
+    standard: String,
+    correction: String,
+    asks_coverage: bool,
+}
+
+impl ReviewPrompt {
+    pub(super) fn new(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> Result<Self, String> {
+        Ok(Self { core: core.clone(), task: task.clone(), dispatch: dispatch.clone(),
+            standard: prompt(core, task, dispatch)?, correction: String::new(), asks_coverage: true })
+    }
+
+    /// Write what a `cli` reviewer reads beside its `output`.
+    pub fn write_for(&mut self, cli: cas_mux::SupervisorCli, output: &Path) -> Result<PathBuf, String> {
+        self.asks_coverage = cli != cas_mux::SupervisorCli::Codex;
+        let text = if self.asks_coverage { self.standard.clone() } else { compose(&self.core, &self.task, &self.dispatch, false, true)? };
+        let input = output.with_file_name("prompt.txt");
+        std::fs::write(&input, text + &self.correction).map_err(|e| e.to_string())?;
+        Ok(input)
+    }
+
+    /// Whether the prompt written last asks a rejection for `coverage`.
+    pub(super) fn asks_coverage(&self) -> bool { self.asks_coverage }
+
+    pub(super) fn correct(&mut self, correction: String) { self.correction = correction; }
+}
+
+fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, independent: bool, codex: bool) -> Result<String, String> {
     let store = core.open_task_store().map_err(|e| e.to_string())?;
     let parent = store.get_parent_epic(&task.id).map_err(|e| e.to_string())?;
     // An independent review binds no dispatch, so no proof is recorded for it.
@@ -159,7 +193,7 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         None => dispatch.repository.as_ref()
             .and_then(|proof| review_tier::tier_for_delivery(task, Path::new(&proof.repository_root))),
     }.map(|decision| decision.tier.number());
-    let inputs = serde_json::json!({
+    let mut inputs = serde_json::json!({
         "task": task_input, "parent": parent_input, "dispatch": (!independent).then_some(dispatch), "review":review, "review_areas":review_areas,
         "verification_tier": verification_tier,
         "inherited_supervisor_call": inherited,
@@ -171,6 +205,14 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         "flow_evidence": flow_evidence,
         "artifacts": artifacts,
     });
+    if codex {
+        // Its wording names no review areas; these inputs stay as it was measured with.
+        inputs.as_object_mut().expect("review inputs").remove("review_areas");
+        if let Some(review) = inputs["review"].as_object_mut().filter(|review| review["mode"] == "full") {
+            review.remove("base");
+            review.remove("head");
+        }
+    }
     let mut input = serde_json::to_string(&inputs).map_err(|e| e.to_string())?;
     if input.len() > 262_144 {
         let directory = core.cas_root.join("verification-runs").join(&dispatch.id);
@@ -191,6 +233,11 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
          "Other missing evidence, per_task unexercised journeys and any question beyond that policy still require supervisor_call.",
          FRAME_REVIEW)
     };
+    let (verifier, gate, coverage) = if codex {
+        (crate::builtins::codex_reviewer_text(verifier), crate::builtins::codex_reviewer_text(gate), "")
+    } else {
+        (verifier.to_owned(), gate.to_owned(), ", coverage (JSON-encoded object giving each review_areas name clean or findings)")
+    };
     let (invocation, transport) = if independent {
         ("Independent review of one delivery. Read it at review.head in review.repository, whose checkout may be elsewhere, and diff from review.base. It is a whole-delivery review, not a repair review: report every blocker, and confirm each finding in review.earlier_reviews is resolved.",
          "You are the independent reviewer, so skip the MCP identity check and recording steps above; the supervisor records your verdict.")
@@ -199,7 +246,7 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
          "Omit task_id, dispatch_id and verifier_capability: the daemon supplies the immutable dispatch identity and records your verdict through the existing sealed handoff. This daemon-owned transport replaces the MCP identity check and recording steps above; the daemon authenticates your distinct child and exact dispatch.")
     };
     let body = format!(
-        "{}\n\n{}\n\n{invocation} The task and parent below include acceptance criteria, receipts and supervisor adversarial notes. Review the bound candidate using read-only filesystem commands. When review.mode=delta, review only prior_blocking_findings, the supplied diff since prior_reviewed_sha, and its direct consumers. review.known_limits are reproduced correctness or safety findings recorded without blocking: never raise one again. Report every line in the bound candidate's coordinates. consumer_symbols and consumer_candidates are hints, not the full set: they name exported declarations whose parsed span the diff touches and added, removed or renamed module stems, and they can omit changed declarations such as Rust type aliases, ordinary TypeScript constants and private or re-exported items. From the supplied diff itself, check both sides of every renamed or removed declaration and find the callers each changed declaration affects, even when the hints omit it. Resolve the hints to actual callers and read them; candidate matches alone are not proof of a call. consumer_search_complete reports only the search for the supplied consumer_symbols: when false, that search hit its symbol or time bound, so search those names yourself; when true, it says nothing about declarations the hints omit. Do not repeat the original full review or reload task/parent history. Full review is selected when criteria or module scope changes; review.reason names why. A full review of a correction also carries prior_verdict and prior_blocking_findings: confirm each prior finding is resolved, but they are context, and the current acceptance criteria and supervisor_decisions stay authoritative. Apply this scope before the general full-file/plan-discovery instructions above. Do not edit, register, close, spawn agents, or call MCP. Return exactly one JSON object containing the arguments to verification action=add: status (approved, rejected, supervisor_call, or error), summary, confidence, files_reviewed (comma-separated), issues (JSON-encoded array), coverage (JSON-encoded object giving each review_areas name clean or findings). {transport} Use qa.mode in the structured review context below. In batch mode, only the NOT EXERCISED journey walk may be assigned solely to release batch QA. Before approving, verify every other criterion and record each deferred row and its owner. In batch mode with qa.evidence_gate enabled, a delivery with qa.rendered_surface=true requires qa.visual_evidence_present (a published strict batch-walk bundle that saw this delivery's rendered surface) or an existing logged supervisor waiver for the delivery. A non-null qa.visual_waiver is that waiver for this exact tip (carried from an earlier tip when the delivery changes no rendered-surface path of its own); accept it and do not ask the supervisor again. When qa.production_walk_owns_visual_evidence is true, the merge gate for this delivery's target branch demands the strict production walk of the exact merge candidate only after approval (PRODUCTION_BATCH_QA_REQUIRED), so no bundle can exist yet: that walk is the visual evidence, a missing bundle or waiver is satisfied by the gate, do not call the supervisor about it, and state in the verdict that rendered evidence is owned by the post-approval production walk. A false or null qa.rendered_surface owes no visual evidence; never ask for screenshots or a waiver then. When qa.visual_gate is release, the release batch walk is the single visual check: missing visual evidence, walks or waivers are never a reason to call the supervisor or reject, so judge the code against the acceptance criteria. {} Test results and lane CI status are never missing evidence: worktree_merge's green-tip gate alone judges execution, so judge the code against the acceptance criteria, approve when they are met, and never call the supervisor for pending, absent or unread test receipts. Never waive rejection conditions or treat a deferred walk as PASS.\nAn inherited supervisor call is present only when inherited_supervisor_call is not null. It carries a prior answer for an unchanged delivery and must be applied only to that exact NOT EXERCISED row/question. Cite that inherited answer in your verdict; if the current question is different, make a new supervisor_call.\nTask evidence directory (LEDGER.md, logs and captures; read this exact path instead of deriving <project-key>): {}. If evidence is absent there, name this absolute path in the verdict.\n{flow_note}Review inputs:\n{}\nIf review_input_file is set, read that exact JSON file before reviewing; it contains the complete task, parent, dispatch, inherited answer and review context. Read large histories in sections as needed. The file replaces inline context, without dropping criteria or proof.\n",
+        "{}\n\n{}\n\n{invocation} The task and parent below include acceptance criteria, receipts and supervisor adversarial notes. Review the bound candidate using read-only filesystem commands. When review.mode=delta, review only prior_blocking_findings, the supplied diff since prior_reviewed_sha, and its direct consumers. review.known_limits are reproduced correctness or safety findings recorded without blocking: never raise one again. Report every line in the bound candidate's coordinates. consumer_symbols and consumer_candidates are hints, not the full set: they name exported declarations whose parsed span the diff touches and added, removed or renamed module stems, and they can omit changed declarations such as Rust type aliases, ordinary TypeScript constants and private or re-exported items. From the supplied diff itself, check both sides of every renamed or removed declaration and find the callers each changed declaration affects, even when the hints omit it. Resolve the hints to actual callers and read them; candidate matches alone are not proof of a call. consumer_search_complete reports only the search for the supplied consumer_symbols: when false, that search hit its symbol or time bound, so search those names yourself; when true, it says nothing about declarations the hints omit. Do not repeat the original full review or reload task/parent history. Full review is selected when criteria or module scope changes; review.reason names why. A full review of a correction also carries prior_verdict and prior_blocking_findings: confirm each prior finding is resolved, but they are context, and the current acceptance criteria and supervisor_decisions stay authoritative. Apply this scope before the general full-file/plan-discovery instructions above. Do not edit, register, close, spawn agents, or call MCP. Return exactly one JSON object containing the arguments to verification action=add: status (approved, rejected, supervisor_call, or error), summary, confidence, files_reviewed (comma-separated), issues (JSON-encoded array){coverage}. {transport} Use qa.mode in the structured review context below. In batch mode, only the NOT EXERCISED journey walk may be assigned solely to release batch QA. Before approving, verify every other criterion and record each deferred row and its owner. In batch mode with qa.evidence_gate enabled, a delivery with qa.rendered_surface=true requires qa.visual_evidence_present (a published strict batch-walk bundle that saw this delivery's rendered surface) or an existing logged supervisor waiver for the delivery. A non-null qa.visual_waiver is that waiver for this exact tip (carried from an earlier tip when the delivery changes no rendered-surface path of its own); accept it and do not ask the supervisor again. When qa.production_walk_owns_visual_evidence is true, the merge gate for this delivery's target branch demands the strict production walk of the exact merge candidate only after approval (PRODUCTION_BATCH_QA_REQUIRED), so no bundle can exist yet: that walk is the visual evidence, a missing bundle or waiver is satisfied by the gate, do not call the supervisor about it, and state in the verdict that rendered evidence is owned by the post-approval production walk. A false or null qa.rendered_surface owes no visual evidence; never ask for screenshots or a waiver then. When qa.visual_gate is release, the release batch walk is the single visual check: missing visual evidence, walks or waivers are never a reason to call the supervisor or reject, so judge the code against the acceptance criteria. {} Test results and lane CI status are never missing evidence: worktree_merge's green-tip gate alone judges execution, so judge the code against the acceptance criteria, approve when they are met, and never call the supervisor for pending, absent or unread test receipts. Never waive rejection conditions or treat a deferred walk as PASS.\nAn inherited supervisor call is present only when inherited_supervisor_call is not null. It carries a prior answer for an unchanged delivery and must be applied only to that exact NOT EXERCISED row/question. Cite that inherited answer in your verdict; if the current question is different, make a new supervisor_call.\nTask evidence directory (LEDGER.md, logs and captures; read this exact path instead of deriving <project-key>): {}. If evidence is absent there, name this absolute path in the verdict.\n{flow_note}Review inputs:\n{}\nIf review_input_file is set, read that exact JSON file before reviewing; it contains the complete task, parent, dispatch, inherited answer and review context. Read large histories in sections as needed. The file replaces inline context, without dropping criteria or proof.\n",
         verifier,
         gate,
         deferral,

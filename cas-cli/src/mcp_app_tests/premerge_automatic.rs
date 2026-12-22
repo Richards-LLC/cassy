@@ -934,8 +934,8 @@ fn refused_issues_return_to_the_verifier_and_its_correction_records_cas_b1f1() {
         .into_iter();
     let prompts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = prompts.clone();
-    launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, input, _| {
-        seen.lock().unwrap().push(std::fs::read_to_string(input).map_err(|e| e.to_string())?);
+    launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, _, output| {
+        seen.lock().unwrap().push(std::fs::read_to_string(output.with_file_name("prompt.txt")).map_err(|e| e.to_string())?);
         let mut run = Command::new("true").output().map_err(|e| e.to_string())?;
         run.stdout = answers.next().ok_or("the verifier was asked a third time")?.to_string().into_bytes();
         Ok((HarnessRun::Exited(run), None))
@@ -975,20 +975,28 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
     let whole = serde_json::json!({"criterion 1":"findings", "criterion 2":"clean", "risk concurrency":"findings"});
     let answer = |status: &str, coverage: Option<&serde_json::Value>| serde_json::json!({"status":status,
         "summary":"reviewed", "issues":if status == "rejected" { issues.as_str() } else { "[]" }, "coverage":coverage});
-    let judged = |approach: serde_json::Value| { let mut verdict = answer("rejected", Some(&whole)); verdict["approach"] = approach; verdict };
+    let judged = |coverage: Option<&serde_json::Value>, approach: serde_json::Value| { let mut verdict = answer("rejected", coverage); verdict["approach"] = approach; verdict };
     let (why, simplest) = ("Every kept row is old evidence", "Name the row in the error");
     use VerificationStatus::{Approved, Rejected, SupervisorCall};
     for (id, answers, expected) in [
         ("cas-2969-absent", vec![answer("rejected", None), answer("rejected", Some(&whole))], Rejected),
         ("cas-2969-partial", vec![answer("rejected", Some(&partial)), answer("rejected", Some(&whole))], Rejected),
         // cas-1182: a second rejection also judges the approach; an approval owes nothing.
-        ("cas-1182-repeat", vec![judged(serde_json::json!({"stands":false})),
-            judged(serde_json::json!({"stands":false, "why":why, "simplest":simplest}))], Rejected),
+        ("cas-1182-repeat", vec![judged(Some(&whole), serde_json::json!({"stands":false})),
+            judged(Some(&whole), serde_json::json!({"stands":false, "why":why, "simplest":simplest}))], Rejected),
+        // Codex is never asked for coverage (cas-416f), but still judges the approach.
+        ("cas-1182-repeat-codex", vec![judged(None, serde_json::json!({"stands":false})),
+            judged(None, serde_json::json!({"stands":false, "why":why, "simplest":simplest}))], Rejected),
         ("cas-1182-repeat-approved", vec![answer("approved", None)], Approved),
         ("cas-2969-approved", vec![answer("approved", None)], Approved),
         ("cas-2969-statusless", vec![serde_json::json!({"summary":"reviewed"}), answer("approved", None)], Approved),
         ("cas-2969-call", vec![answer("supervisor_call", None)], SupervisorCall),
+        // cas-416f: Codex keeps the wording that never asks for coverage, in both prompt modes.
+        ("cas-416f-codex", vec![answer("rejected", None)], Rejected),
+        ("cas-416f-codex-full", vec![answer("rejected", None)], Rejected),
     ] {
+        let codex = id.contains("codex");
+        if id == "cas-416f-codex-full" { std::fs::write(root.join("config.toml"), "[verification]\ncriteria_only = false\n").unwrap(); }
         let mut task = Task::new(id.into(), "Send the current quote".into());
         task.acceptance_criteria = "1. The sent quote is current. 2. A cancelled quote is never sent.".into();
         task.risk = vec![cas_types::TaskRisk::Concurrency];
@@ -1010,7 +1018,9 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
         let mut answers = answers.into_iter();
         let prompts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = prompts.clone();
-        launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, input, _| {
+        launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, prompt, output| {
+            let cli = if codex { cas_mux::SupervisorCli::Codex } else { cas_mux::SupervisorCli::Claude };
+            let input = prompt.write_for(cli, output)?;
             seen.lock().unwrap().push(std::fs::read_to_string(input).map_err(|e| e.to_string())?);
             let mut run = Command::new("true").output().map_err(|e| e.to_string())?;
             run.stdout = answers.next().ok_or("the verifier was asked again")?.to_string().into_bytes();
@@ -1019,11 +1029,30 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
 
         let prompts = prompts.lock().unwrap();
         assert_eq!(prompts.len(), rounds, "{id}");
+        let shared = if id == "cas-416f-codex-full" {
+            include_str!("../../../crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/full_prompt/task-verifier.body.md")
+        } else {
+            include_str!("../builtins/agents/task-verifier.body.md")
+        };
+        let own = if codex { crate::builtins::codex_reviewer_text(shared) } else { shared.to_owned() };
+        assert_ne!(own == shared, codex, "{id}: only Codex has its own wording");
+        assert!(prompts[0].starts_with(&own), "{id}");
+        let inputs = prompts[0].lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|value| value.get("review").is_some()).unwrap();
+        assert_eq!(inputs.get("review_areas").is_none(), codex, "{id}");
+        if codex {
+            let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
+            assert_eq!((verdict.status, verdict.blocking_count()), (Rejected, 3), "{id}");
+            if !repeat { continue; }
+        }
         let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
         assert_eq!(verdict.status, expected, "{id}");
         if repeat && expected == Rejected {
             let refusal = prompts[1].strip_prefix(prompts[0].as_str()).unwrap();
+            let refusal = refusal.split_once("Your refused output").unwrap().0;
+            assert!(prompts[0].contains(APPROACH_REVIEW), "{id}");
             assert!(refusal.contains(VERDICT_APPROACH_REQUIRED), "{id}: {refusal}");
+            assert!(!refusal.to_lowercase().contains("coverage"), "{id}: {refusal}");
             let missing: Vec<_> = refusal.split_once("Missing: [").unwrap().1.split_once(']').unwrap().0
                 .split(", ").map(|part| part.split(' ').next().unwrap()).collect();
             assert_eq!(missing, ["why", "simplest"], "{id}: {refusal}");

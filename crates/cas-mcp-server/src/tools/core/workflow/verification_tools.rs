@@ -435,7 +435,7 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     if review_status == VerificationStatus::Rejected && let Some(dispatch) = dispatch {
         let task = core.open_task_store().map_err(|e| e.message.to_string())?
             .get(&req.task_id).map_err(|e| e.to_string())?;
-        let checked = review_coverage(&task, req.coverage.as_deref());
+        let checked = if core.coverage_unasked { Ok("not asked".into()) } else { review_coverage(&task, req.coverage.as_deref()) };
         let rejected_before = crate::tools::core::task::repeat_review::rejected_before(&core.cas_root, &task.id, &dispatch.id)
             .map_err(|error| error.to_string())?;
         let approach = if rejected_before { review_approach(req.approach.as_deref()) } else { Ok(String::new()) };
@@ -553,7 +553,7 @@ impl CasCore {
             .and_then(|()| std::fs::write(&path, &prompt))
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
         Ok(Self::success(format!(
-            "Independent review prompt for {id}: {}\nGive the reviewer this file unchanged, e.g. `codex exec - < {}`. It returns the verdict as JSON. Record a rejection with verification action=add, coverage and approach included, before request_changes.",
+            "Independent review prompt for {id}: {}\nIt is the wording for a Claude reviewer; give it unchanged, e.g. `claude -p --allowedTools Read,Grep,Glob,Bash < {}`. It returns the verdict as JSON. Record a rejection with verification action=add, coverage and approach included, before request_changes.",
             path.display(), path.display()
         )))
     }

@@ -68,4 +68,5 @@ pub mod qa_ledger;
 pub mod qa_pass;
 pub mod qa_registry;
 pub mod test_smells;
+pub mod worker_cli;
 pub mod worktree;

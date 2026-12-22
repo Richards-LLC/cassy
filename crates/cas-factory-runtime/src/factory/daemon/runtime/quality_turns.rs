@@ -3,7 +3,10 @@
 //! Only typed facts survive a line: no prompts, arguments, commands or results
 //! are retained or exported. A no-op means no successful action was observed;
 //! it is not a model judgment about the usefulness of a turn.
-use crate::factory::daemon::mcp_hooks::{AgyStep, ContextUsage, mcp};
+use cas_observe::transcripts::{resolve_transcript_in_roots, transcript_path_from_resolution};
+use crate::factory::daemon::mcp_hooks::mcp;
+use cas_observe::context_usage::ContextUsage;
+use cas_observe::harness_observation::AgyStep;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -1155,14 +1158,14 @@ impl Cursor {
             return;
         }
         let at = if self.source.cli == cas_mux::SupervisorCli::Agy {
-            mcp().agy_step_time(value)
+            cas_observe::harness_observation::agy_step_time(value)
         } else {
             timestamp(value)
         };
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
-        let hard_limit = agent.role == AgentRole::Supervisor && mcp().context_limit_exceeded(value, self.source.cli);
+        let hard_limit = agent.role == AgentRole::Supervisor && cas_observe::harness_observation::context_limit_exceeded(value, self.source.cli);
         if agent.role == AgentRole::Supervisor
-            && let Some(mut usage) = mcp().context_usage(value, self.source.cli)
+            && let Some(mut usage) = cas_observe::context_usage::context_usage(value, self.source.cli)
         {
             // GH #2922: agy declares each row's window from its own model, so
             // a previous model's window must not survive a switch to an unknown one.
@@ -1173,7 +1176,7 @@ impl Cursor {
                 .or(carried)
                 .or_else(|| {
                     (self.source.cli == cas_mux::SupervisorCli::Grok)
-                        .then(|| mcp().grok_context_window(&self.path))
+                        .then(|| cas_observe::context_usage::grok_context_window(&self.path))
                         .flatten()
                 });
             self.context_usage = Some(usage);
@@ -1393,7 +1396,7 @@ impl Cursor {
         queue: &dyn PromptQueueStore,
         agents: &[Agent],
     ) {
-        let step = mcp().agy_step(value);
+        let step = cas_observe::harness_observation::agy_step(value);
         let index = value["step_index"].as_u64();
         if step == AgyStep::TurnStart {
             let mut turn = Pending::new(&index.unwrap_or_default().to_string(), at, self.usage);
@@ -1669,8 +1672,7 @@ fn source_key(source: &SupervisorSource) -> String {
 }
 
 fn resolve_agy_transcript_path(source: &SupervisorSource) -> Option<PathBuf> {
-    mcp()
-        .resolve_worker_transcript_path_for_account(
+    cas_observe::transcripts::resolve_worker_transcript_path_for_account(
             None,
             &source.harness_session,
             cas_mux::SupervisorCli::Agy,
@@ -1679,7 +1681,7 @@ fn resolve_agy_transcript_path(source: &SupervisorSource) -> Option<PathBuf> {
         .or_else(|| {
             (source.agent_id != source.harness_session)
                 .then(|| {
-                    mcp().resolve_worker_transcript_path_for_account(
+                    cas_observe::transcripts::resolve_worker_transcript_path_for_account(
                         None,
                         &source.agent_id,
                         cas_mux::SupervisorCli::Agy,
@@ -1779,7 +1781,7 @@ impl Scanner {
                         project.to_str()
                     };
                     cwd.and_then(|cwd| {
-                        mcp().resolve_codex_mirror_transcript(
+                        cas_observe::transcripts::resolve_codex_mirror_transcript(
                             Some(cwd),
                             source.account_dir.as_deref(),
                             &|path| {
@@ -1809,16 +1811,16 @@ impl Scanner {
                     } else {
                         "sessions"
                     };
-                    mcp().transcript_path_in_roots(
+                    transcript_path_from_resolution(resolve_transcript_in_roots(
                         &[PathBuf::from(account).join(directory)],
                         project.to_str(),
                         &source.harness_session,
                         source.cli,
-                    )
+                    ))
                 } else if source.cli == cas_mux::SupervisorCli::Agy {
                     resolve_agy_transcript_path(&source)
                 } else {
-                    mcp().resolve_worker_transcript_path_for_account(
+                    cas_observe::transcripts::resolve_worker_transcript_path_for_account(
                         project.to_str(), &source.harness_session, source.cli, None)
                 };
                 let Some(path) = path else {
@@ -1997,7 +1999,7 @@ pub fn backfill_quality_turns(root: &Path, since: DateTime<Utc>) -> anyhow::Resu
             .filter(|source| source.cli == cas_mux::SupervisorCli::Codex && source.harness_session.starts_with("codex-"))
             .filter_map(|source| {
                 let agent = agents.iter().find(|agent| agent.id == source.agent_id)?;
-                let path = mcp().resolve_codex_mirror_transcript(None, source.account_dir.as_deref(), &|path| {
+                let path = cas_observe::transcripts::resolve_codex_mirror_transcript(None, source.account_dir.as_deref(), &|path| {
                     contains_recorded_codex_turn(path, agent, &source.harness_session, &scope, &recorded[&agent.id])
                 })?;
                 Some((source.agent_id, path))

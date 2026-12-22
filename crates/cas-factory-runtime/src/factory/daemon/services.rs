@@ -2,7 +2,6 @@
 //! and detached jobs that run without a FactoryDaemon instance.
 
 use cas_store::{QueuedPrompt, Reminder};
-use cas_types::Agent;
 use chrono::{DateTime, Local};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,8 +30,6 @@ pub trait Host: Send + Sync {
     fn hub_root(&self) -> anyhow::Result<PathBuf>;
     fn released_requests(&self, root: &Path, session: &str) -> HashSet<i64>;
 
-    fn preferred_worker_registration<'a>(&self, agents: &'a [Agent], name: &str)
-    -> Option<&'a Agent>;
     fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: cas_mux::SupervisorCli) -> bool;
     fn promotion_from_reminder(&self, root: &Path, reminder: &Reminder) -> anyhow::Result<()>;
     fn record_grok_usage(&self, home: &Path, screen: &str, now: DateTime<Local>) -> Option<String>;

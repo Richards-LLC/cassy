@@ -1,6 +1,5 @@
-use crate::factory::daemon::mcp_hooks::{
-    DeathRelay, mcp, OrphanRecoverySummary, UnstampedWorkerDeath,
-};
+use crate::factory::daemon::mcp_hooks::mcp;
+use cas_observe::orphan_recovery::{DeathRelay, OrphanRecoverySummary, UnstampedWorkerDeath};
 use super::append_spawn_audit;
 use super::delivery_wakes::is_exact_agent_name_match;
 use super::spawn_verification::{boot_model_error_detail, enqueue_spawn_outcome_notice};
@@ -271,7 +270,7 @@ pub fn relay_death_group_io(
     let attempt = super::super::lifecycle::enqueue_folded_worker_deaths_relay(cas_dir, group);
     let sweep_redrives = attempt.recipient.as_deref().is_some_and(|recipient| {
         open_agent_store(cas_dir).is_ok_and(|agents| {
-            mcp().live_session_supervisors(
+            cas_observe::orphan_recovery::live_session_supervisors(
                 agents.as_ref(),
                 factory_session,
             )
@@ -389,7 +388,7 @@ pub fn record_worker_death_io(
         .collect::<Vec<_>>();
     let _ = agent_store.mark_stale(&agent.id);
     if relay == DeathRelay::Deferred {
-        return mcp().recover_worker_deferring_relay(
+        return cas_observe::orphan_recovery::recover_worker_deferring_relay(
             cas_dir,
             agent_store.as_ref(),
             &agent,
@@ -404,7 +403,7 @@ pub fn record_worker_death_io(
             exit: exit.cloned().unwrap_or_default(),
         });
     }
-    mcp().recover_worker(
+    cas_observe::orphan_recovery::recover_worker(
         cas_dir,
         agent_store.as_ref(),
         &agent,
@@ -439,7 +438,7 @@ fn read_death_sweep(
             };
             let live_since = now - UNSTAMPED_WORKER_DEATH_MAX_AGE;
             for supervisor in
-                mcp().live_session_supervisors(agent_store.as_ref(), factory_session)
+                cas_observe::orphan_recovery::live_session_supervisors(agent_store.as_ref(), factory_session)
             {
                 if let Ok(rows) = queue.list_pending_prompt_outbox_between(
                     &supervisor,
@@ -482,7 +481,7 @@ fn read_death_sweep(
                 }
             }
         }
-        deaths = mcp().list_unstamped_worker_deaths(
+        deaths = cas_observe::orphan_recovery::list_unstamped_worker_deaths(
             cas_dir,
             agent_store.as_ref(),
             factory_session,
@@ -1132,7 +1131,7 @@ impl FactoryDaemon {
             .iter()
             .filter_map(|exit| exit.death.as_ref())
             .map(|death| {
-                mcp().death_incident_key(&death.agent)
+                cas_observe::orphan_recovery::death_incident_key(&death.agent)
             })
             .collect::<std::collections::HashSet<_>>();
         for (id, payload) in folded {

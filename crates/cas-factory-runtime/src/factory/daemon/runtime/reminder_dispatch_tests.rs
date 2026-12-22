@@ -1,6 +1,5 @@
 //! cas-f265: real reminder dispatcher -> queue -> supervisor PTY and alarms.
 use super::super::test_mcp_hooks::test_hooks;
-use super::super::super::mcp_hooks::mcp;
 use super::super::supervisor_single_turn_tests::{fixture, fixture_child, teams_messages, typed_once};
 use super::*;
 
@@ -273,7 +272,7 @@ pub fn write_agent_transcript(
     // The wake gate reads this file, not an unknown transcript.
     let registered = agents.get(id).unwrap();
     assert_eq!(
-        mcp().worker_transcript_path_for_agent(cas, &registered),
+        cas_observe::transcripts::worker_transcript_path_for_agent(cas, &registered),
         Some(path.clone()),
         "{registered:?}"
     );

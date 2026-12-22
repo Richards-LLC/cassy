@@ -1,4 +1,5 @@
-use crate::factory::daemon::mcp_hooks::{mcp, UsageLimitEvidence};
+use crate::factory::daemon::mcp_hooks::mcp;
+use cas_observe::transcripts::UsageLimitEvidence;
 use super::{
     NORMAL_DELIVERY_MAX_NUDGES,
     NormalDeliveryTurnEvidence,
@@ -125,7 +126,7 @@ impl FactoryDaemon {
                         (
                             agent.id.clone(),
                             agent.name.clone(),
-                            mcp().worker_usage_limit_evidence(
+                            cas_observe::transcripts::worker_usage_limit_evidence(
                                 &cas_dir, agent,
                             ),
                         )
@@ -202,14 +203,14 @@ impl FactoryDaemon {
                     }
                 }
                 UsageLimitEvidence::Limited { first_evidence } => {
-                    let occurrence = mcp().usage_limit_episode_key(&self.session_name, &worker, &first_evidence);
+                    let occurrence = cas_observe::usage_limits::episode_key(&self.session_name, &worker, &first_evidence);
                     if self.reported_unavailable_workers.get(&agent_id) == Some(&occurrence) {
                         continue;
                     }
                     let cas_dir = self.app.cas_dir().to_path_buf();
                     let key = format!("usage-limit:{agent_id}");
                     self.relay_jobs.submit_write(&mut self.queue_jobs, &key, Some(basis), move || {
-                        let detail = match mcp().record_usage_limit(&cas_dir, &agent_id, &occurrence) {
+                        let detail = match cas_observe::usage_limits::record_usage_limit(&cas_dir, &agent_id, &occurrence) {
                             Ok(detail) => detail,
                             Err(error) => {
                                 tracing::warn!(%error, worker, "usage-limit report failed; notifying supervisor");
@@ -732,7 +733,7 @@ impl FactoryDaemon {
             self.relay_jobs.submit_write(&mut self.queue_jobs, &key, Some(basis), move || {
                 let cli = mcp().worker_cli_from_agent(&agent);
                 let account_dir =
-                    mcp().worker_account_dir(&agent);
+                    cas_observe::transcripts::worker_account_dir(&agent);
                 let gateway_enabled = worker_gateway_enabled(&cas_dir, &agent);
                 let detail = crate::factory_auth_health::auth_failure_detail(
                     &agent.name,

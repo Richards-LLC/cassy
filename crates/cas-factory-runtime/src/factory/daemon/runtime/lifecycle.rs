@@ -1309,7 +1309,7 @@ pub mod worker_attention_tests {
                 exit_signal: None,
                 output_tail: Some(format!("{name} last line")),
             };
-            let summary = mcp().recover_worker_deferring_relay(
+            let summary = cas_observe::orphan_recovery::recover_worker_deferring_relay(
                 &cas_dir,
                 agents.as_ref(),
                 &worker,
@@ -1445,9 +1445,9 @@ pub mod worker_attention_tests {
             worker.status = AgentStatus::Active;
             worker.factory_session = Some(session.to_string());
             agents.register(&worker).unwrap();
-            mcp().recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
+            cas_observe::orphan_recovery::recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
                 .expect("recorded");
-            mcp().death_incident_key(&worker)
+            cas_observe::orphan_recovery::death_incident_key(&worker)
         };
         let incidents = vec![record("codex-g", "provision-test"), record("codex-h", "provision-test")];
         record("other-w", "other-factory");
@@ -1690,7 +1690,7 @@ pub mod worker_attention_tests {
             None,
             "exited with code 1",
             None,
-            crate::factory::daemon::mcp_hooks::DeathRelay::Deferred,
+            cas_observe::orphan_recovery::DeathRelay::Deferred,
             Some(exit_at),
         );
         // A live same-name successor means no death is reported (GH #924);
@@ -1728,7 +1728,7 @@ pub mod worker_attention_tests {
             worker.factory_session = Some("provision-test".to_string());
             agents.register(&worker).unwrap();
             let summary =
-                mcp().recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
+                cas_observe::orphan_recovery::recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
                     .expect("recorded");
             ObservedWorkerExit {
                 at: t0 + chrono::Duration::milliseconds(offset_ms),

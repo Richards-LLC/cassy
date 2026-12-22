@@ -1,6 +1,6 @@
 // app-test #[test]
 pub fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart() {
-    use crate::factory::daemon::mcp_hooks::{mcp, UsageLimitEvidence};
+    use cas_observe::transcripts::UsageLimitEvidence;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "provision-test");
     let temp = tempfile::TempDir::new().unwrap();
@@ -69,16 +69,16 @@ pub fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart(
         assert_eq!(agents.get(cli).unwrap().metadata["worker_account_dir"],
             env.home().join(format!(".{cli}-limited")).to_string_lossy());
         for stamp in ["first", "next"] {
-            let episode = mcp().usage_limit_episode_key("provision-test", cli, stamp);
+            let episode = cas_observe::usage_limits::episode_key("provision-test", cli, stamp);
             assert!(queue.limit_episode(&episode).unwrap().unwrap().0.is_none());
         }
     }
     // A repeated report replays the stored notice; only a legacy switch row
     // (one with a request id) is re-described under the report-only policy.
-    let episode = mcp().usage_limit_episode_key("provision-test", "codex", "first");
+    let episode = cas_observe::usage_limits::episode_key("provision-test", "codex", "first");
     let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     db.execute("UPDATE usage_limit_episodes SET detail='stored notice' WHERE episode=?", [&episode]).unwrap();
-    let repeat = || mcp().record_usage_limit(&root, "codex", &episode).unwrap();
+    let repeat = || cas_observe::usage_limits::record_usage_limit(&root, "codex", &episode).unwrap();
     assert_eq!(repeat(), "stored notice");
     db.execute("UPDATE usage_limit_episodes SET detail='old switch', request_id=73 WHERE episode=?", [&episode]).unwrap();
     assert!(repeat().contains("No restart queued"), "a legacy switch notice must not be replayed");
@@ -106,7 +106,7 @@ pub fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart(
 /// (`factory.gateway.enabled = false`, negative control).
 // app-test #[test]
 pub fn gateway_auth_failure_remedies_and_agy_usage_limit_relay_cas_e8ac() {
-    use crate::factory::daemon::mcp_hooks::UsageLimitEvidence;
+    use cas_observe::transcripts::UsageLimitEvidence;
     use crate::factory_auth_health::AuthFailureEvidence;
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

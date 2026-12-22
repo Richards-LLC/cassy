@@ -246,6 +246,7 @@ pub const VERIFICATION_ACTIONS: &[&str] = &[
     "show",
     "list",
     "latest",
+    "review_prompt",
     "qa_record",
     "qa_waive",
     "qa_status",

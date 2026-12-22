@@ -10,6 +10,79 @@ struct Scope {
     parent_criteria: Option<String>,
 }
 
+/// What every review of this task covers: each acceptance criterion and each
+/// declared risk, by the name its verdict's `coverage` uses, with what to check.
+pub(crate) fn review_areas(task: &Task) -> Vec<(String, String)> {
+    use cas_types::TaskRisk;
+    let mut areas: Vec<_> = criteria(&task.acceptance_criteria).into_iter().enumerate()
+        .map(|(index, text)| (format!("criterion {}", index + 1), text.to_owned())).collect();
+    if areas.is_empty() { areas.push(("task goal".into(), "The outcome the task description asks for.".into())); }
+    areas.extend(task.risk.iter().filter_map(|risk| Some((format!("risk {risk}"), match risk {
+        TaskRisk::BlastRadius => "Every caller, consumer and sibling path of each changed declaration.",
+        TaskRisk::Concurrency => "Races between the changed reads and writes, repeated or overlapping actions, lock order, and state trusted after it went stale.",
+        TaskRisk::Platform => "Linux and macOS behavior of each changed path.",
+        TaskRisk::None => return None,
+    }.into()))));
+    areas
+}
+
+/// Criteria numbered from a line starting `1.`, inline or one per line; else
+/// one per bullet; else the whole text.
+fn criteria(text: &str) -> Vec<&str> {
+    let text = text.trim();
+    let mut starts: Vec<usize> = Vec::new();
+    loop {
+        let (from, marker) = (starts.last().map_or(0, |start| start + 1), format!("{}. ", starts.len() + 1));
+        let next = text.char_indices().map(|(at, _)| at).filter(|&at| at >= from && text[at..].starts_with(&marker))
+            .find(|&at| match text[..at].chars().next_back() {
+                None | Some('\n') => true,
+                Some(before) => !starts.is_empty() && before.is_whitespace(),
+            });
+        match next { Some(at) => starts.push(at), None => break }
+    }
+    if starts.is_empty() {
+        let mut at = 0;
+        for line in text.split_inclusive('\n') {
+            if line.starts_with("- ") || line.starts_with("* ") { starts.push(at); }
+            at += line.len();
+        }
+    }
+    if starts.is_empty() && !text.is_empty() { starts.push(0); }
+    let ends = starts.iter().skip(1).copied().chain([text.len()]);
+    starts.iter().zip(ends).map(|(&start, end)| text[start..end].trim()).collect()
+}
+
+/// The scope of an independent review: the whole delivery, whatever earlier
+/// rounds covered, with every earlier verdict's findings.
+pub(super) fn independent(core: &CasCore, task: &Task) -> Result<serde_json::Value, String> {
+    let history = reviewed_history(core, task, "")?;
+    let earlier: Vec<_> = history.iter().rev().map(|verdict| serde_json::json!({
+        "verdict":verdict.id, "status":verdict.status, "summary":verdict.summary,
+        "findings":verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)).collect::<Vec<_>>(),
+    })).collect();
+    let mut review = serde_json::json!({"mode":"full", "reason":"independent_review",
+        "earlier_reviews":earlier, "known_limits":known_limits(&history)});
+    let start = task.deliverables.factory_branch_start.as_ref();
+    let Some(target) = task.deliverables.work_target.as_ref().or(start.map(|start| &start.work_target)) else { return Ok(review); };
+    let repository = crate::tools::core::task::repo_context::resolve_repo_context(&core.cas_root, target)?.repo_root;
+    let commit = |rev: &str| git(&repository, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")]).ok();
+    // A parked tip is the delivery even after its lane moved on; before a park
+    // the lane itself is.
+    let parked = task.deliverables.factory_branch_anchor.as_deref().and_then(commit);
+    let lane = start.and_then(|start| commit(&format!("refs/heads/{}", start.branch)));
+    let head = if matches!(task.status, cas_types::TaskStatus::Open | cas_types::TaskStatus::InProgress) { lane.or(parked) } else { parked.or(lane) };
+    let Some(head) = head else { return Ok(review); };
+    // Once landed, the merge base is the head itself; the start base still bounds it.
+    let base = review_target(&repository, &target.target_branch).ok()
+        .and_then(|target| git(&repository, &["merge-base", &target, &head]).ok())
+        .filter(|base| *base != head)
+        .or_else(|| start.map(|start| start.base_sha.clone()));
+    review["repository"] = serde_json::json!(repository);
+    review["base"] = serde_json::json!(base);
+    review["head"] = serde_json::json!(head);
+    Ok(review)
+}
+
 fn path(root: &Path, dispatch: &str) -> PathBuf {
     root.join("verification-scopes").join(format!("{dispatch}.json"))
 }
@@ -60,10 +133,11 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     let blocking = prior.map(|prior| prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>())
         .unwrap_or_default();
     let known_limits = known_limits(&history);
+    let (base, head) = current.as_ref().map(|scope| (scope.base.clone(), scope.head.clone())).unzip();
     let full = |reason: &str| match prior {
-        Some(prior) => serde_json::json!({"mode":"full", "reason":reason,
+        Some(prior) => serde_json::json!({"mode":"full", "reason":reason, "base":base, "head":head,
             "prior_verdict":prior.summary, "prior_blocking_findings":blocking, "known_limits":known_limits}),
-        None => serde_json::json!({"mode":"full", "reason":reason}),
+        None => serde_json::json!({"mode":"full", "reason":reason, "base":base, "head":head}),
     };
     let Some(current) = current else { return Ok(full("no_source_boundary")); };
     let Some(prior) = prior else { return Ok(full("first_review")); };

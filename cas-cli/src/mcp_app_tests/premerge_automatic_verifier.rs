@@ -705,7 +705,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             } else {
                 "[]"
             };
-            let verdict = serde_json::json!({"status": verdict_status, "summary": format!("{status}: operator draft probe"),
+            let verdict = serde_json::json!({"status": verdict_status, "coverage": {"criterion 1": "findings"}, "summary": format!("{status}: operator draft probe"),
                 "confidence":0.95,"files_reviewed":"README.md","issues":issues,
                 "task_id":"cas-other","dispatch_id":"vdispatch-other", "verifier_capability":"forged",
                 "verification_type":"epic", "duration_ms":0}).to_string();
@@ -971,7 +971,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             let stale = CasCore::with_daemon(root.clone(), None, core.daemon.clone());
             stale.bind_agent_identity(old_child.into(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
             let request = serde_json::from_value(serde_json::json!({
-                "task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
+                "task_id":task.id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
                 "summary":"stale child's competing verdict", "issues":"[]",
             })).unwrap();
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -1009,7 +1009,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         let gate = root.join("verifier-gate");
         env.set("CAS_TEST_VERIFIER_GATE", &gate);
         let response = root.join("provider-response.json");
-        std::fs::write(&response, serde_json::json!({"status": status,
+        std::fs::write(&response, serde_json::json!({"status": status, "coverage": {"task goal": "findings"},
             "summary": "no-code proof reviewed", "confidence": 0.9,
             "files_reviewed": "", "issues": "[]"}).to_string()).unwrap();
         env.set("CAS_TEST_VERIFIER_RESPONSE", &response);
@@ -1172,7 +1172,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     .unwrap();
     let launches = env.home().join("verifier-accounts");
     let response = env.home().join("quota-response.json");
-    std::fs::write(&response, r#"{"status":"rejected","summary":"Fixture verdict"}"#).unwrap();
+    std::fs::write(&response, r#"{"status":"rejected","summary":"Fixture verdict","coverage":{"task goal":"findings"}}"#).unwrap();
     env.set("CAS_TEST_VERIFIER_ACCOUNTS", &launches);
     env.set("CAS_TEST_VERIFIER_RESPONSE", &response);
     // cas-7323: Claude's refusal wording has drifted ("session limit", then

@@ -8,11 +8,6 @@ impl FactoryApp {
         self.record_enabled
     }
 
-    /// Get the recording session ID (if recording is enabled)
-    pub fn recording_session_id(&self) -> Option<&str> {
-        self.recording_session_id.as_deref()
-    }
-
     /// Record a director event for later export
     ///
     /// Called when significant events occur (task completed, epic started, etc.)

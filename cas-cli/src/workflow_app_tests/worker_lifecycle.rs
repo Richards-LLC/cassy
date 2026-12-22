@@ -11,7 +11,7 @@ use rmcp::{ErrorData as McpError, handler::server::wrapper::Parameters, model::C
 use serde_json::Value;
 
 use crate::mcp::tools::core::task::lifecycle::supervisor_push;
-use crate::mcp::tools::service::close_continuation;
+use crate::mcp::tools::service::recovery::close_guards;
 use crate::mcp::{CasCore, CasService, tools::IdRequest};
 
 type ToolResult = Result<CallToolResult, McpError>;
@@ -52,7 +52,7 @@ impl LifecycleTestHooks for Application {
     }
 
     fn shutdown_guards(&self, root: &Path, worker: &str) -> Result<Vec<File>, String> {
-        close_continuation::shutdown_guards(root, [worker])
+        close_guards::shutdown_guards(root, [worker])
     }
 }
 

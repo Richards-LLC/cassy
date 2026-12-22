@@ -475,7 +475,7 @@ impl CasService {
                 if req.detail.unwrap_or(false) {
                     queue.list_undelivered_lifecycle_relays_with_holds(i64::MAX as usize)
                 } else {
-                    queue.list_undelivered_lifecycle_relays(super::super::orphan_recovery::WORKER_DEATH_COALESCE_SCAN_LIMIT)
+                    queue.list_undelivered_lifecycle_relays(super::super::recovery::worker_deaths::WORKER_DEATH_COALESCE_SCAN_LIMIT)
                 }.unwrap_or_default()
             })
             .unwrap_or_default();

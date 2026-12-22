@@ -246,7 +246,7 @@ mod lifecycle_test_hooks {
             name: &str,
             session: Option<&str>,
         ) -> crate::Result<Option<usize>> {
-            crate::mcp::tools::service::factory_ops::retire_dead_worker_for_shutdown(
+            crate::mcp::tools::service::recovery::dead_workers::retire_dead_worker_for_shutdown(
                 root, name, session,
             )
         }

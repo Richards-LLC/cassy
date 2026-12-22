@@ -31,7 +31,8 @@ use super::tools::service::{
     self,
     agent_search_system::message,
     factory_ops,
-    harness_observation, orphan_recovery,
+    harness_observation,
+    recovery::worker_deaths,
 };
 use crate::prompt_revalidation::WorkerExitCause;
 use crate::ui::factory::daemon::mcp_hooks::{self as hooks, DaemonMcpHooks};
@@ -80,7 +81,7 @@ impl DaemonMcpHooks for McpHost {
     }
 
     fn worker_death_coalesce_scan_limit(&self) -> usize {
-        orphan_recovery::WORKER_DEATH_COALESCE_SCAN_LIMIT
+        worker_deaths::WORKER_DEATH_COALESCE_SCAN_LIMIT
     }
 
     #[cfg(feature = "mcp-proxy")]
@@ -329,7 +330,7 @@ impl DaemonMcpHooks for McpHost {
         supervisor_queue: Option<&dyn SupervisorQueueStore>,
         rows: &[QueuedPrompt],
     ) -> Result<hooks::WorkerDeathCoalesceReport, cas_store::StoreError> {
-        orphan_recovery::coalesce_pending_worker_deaths(prompt_queue, supervisor_queue, rows).map(
+        worker_deaths::coalesce_pending_worker_deaths(prompt_queue, supervisor_queue, rows).map(
             |report| hooks::WorkerDeathCoalesceReport {
                 families: report.families,
                 duplicates: report.duplicates,
@@ -338,11 +339,11 @@ impl DaemonMcpHooks for McpHost {
     }
 
     fn has_coalescible_worker_deaths(&self, rows: &[QueuedPrompt]) -> bool {
-        orphan_recovery::has_coalescible_worker_deaths(rows)
+        worker_deaths::has_coalescible_worker_deaths(rows)
     }
 
     fn inject_unstamped_worker_death(&self, root: &Path, death: &UnstampedWorkerDeath) -> bool {
-        orphan_recovery::inject_unstamped_worker_death(root, death)
+        worker_deaths::inject_unstamped_worker_death(root, death)
     }
 
     fn relay_worker_death(
@@ -354,7 +355,7 @@ impl DaemonMcpHooks for McpHost {
         reason: &str,
         exit: Option<&WorkerExitCause>,
     ) {
-        orphan_recovery::relay_worker_death(root, agents, agent, summary, reason, exit)
+        worker_deaths::relay_worker_death(root, agents, agent, summary, reason, exit)
     }
 
     fn potentially_mutating_call(&self, tool: &str, action: &str) -> bool {
@@ -531,7 +532,7 @@ mod test_bindings {
             root: &Path,
             workers: [&str; 1],
         ) -> Result<Vec<std::fs::File>, String> {
-            service::close_continuation::shutdown_guards(root, workers)
+            service::recovery::close_guards::shutdown_guards(root, workers)
         }
 
         fn worker_context_usage(

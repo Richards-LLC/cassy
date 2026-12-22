@@ -184,7 +184,7 @@ pub(crate) mod worker_tests {
         }
 
         fn retire_dead_worker(root: &Path, name: &str) -> crate::Result<Option<usize>> {
-            service::factory_ops::retire_dead_worker_for_shutdown(root, name, None)
+            service::recovery::dead_workers::retire_dead_worker_for_shutdown(root, name, None)
         }
 
         fn recover_worker_vanished(

@@ -7,6 +7,44 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.28.0] - 2026-12-23
+
+### Fixed — Cloud sync
+
+- **A refused team close reaches Cloud after one pull** — Was: when Cloud
+  refused a closed task because the revision stored here came from the personal
+  scope, every pull reported `revision_reconciliation_required`, and the close
+  and its dependencies never left this machine. Now: the pull reads the task
+  again, keeps the local close and later edits, adopts the team's revision, and
+  the same sync sends the close and its dependencies. Rows that another project
+  owns, or that carry no revision, stay parked and reported.
+- **A pull settles only its own scope's uploads** — Was: a personal pull could
+  clear or hold a refused team upload, and a team pull could rewrite or hold a
+  personal one. Now: each pull touches only the refusals of the scope it reads.
+
+### Fixed — Factory
+
+- **A failed merge push now gives a next step that works** — When `worktree_merge` could not push a merge, it named the unpublished merge commit as the local target branch and advised pushing that branch, which had not moved. It now names the merge as a detached candidate, shows where the local and origin branches are, and says to fix the push failure and retry `worktree_merge`.
+- **Workers learn when a status will not wake the supervisor** — Was: a QA
+  handoff sent as `kind=status` with `need: none` waited for the supervisor's
+  next turn, while its send result said only that no decision had been made.
+  Now: the result says no wake was requested and names `kind=ask` for a step
+  the supervisor must take, and the worker instructions say the same.
+- **Production database refusals name only access that exists** — Was: the
+  refusal always told a worker to source `.env.cas-prod-ro`, even when its
+  worktree had no read-only login. Now: it gives that command only when the
+  file is there; otherwise it says no login is provisioned and sends the worker
+  to the supervisor.
+- **Staffing warns about privileged production work** — Was: a worker could be
+  given a Vercel promotion or production migration with no notice, then block
+  minutes later. Now: spawning, creating, assigning or transferring such a task
+  warns the supervisor which steps workers cannot do. Nothing is refused, and
+  every worker guard is unchanged.
+
+### Fixed — Factory workers
+
+- **Handed-off tasks start while the previous worker is live** — Was: spawning an isolated worker with a task already assigned failed with "predecessor build slot is still in use" if the task's previous worker was still running. Now: the new worker starts on its own build slot, and the previous worker keeps its slot, checkout and unsaved files.
+
 ## [5.27.0] - 2026-12-23
 
 ### Changed — Factory

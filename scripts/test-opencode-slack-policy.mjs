@@ -78,7 +78,7 @@ test('records busy, idle and tools of its own session only', async () => {
   assert.equal(idle.active_tool, null);
   assert.equal(idle.last_tool.success, false);
 });
-test('transcribes prompts, notes, tools and turn ends of its own session', async () => {
+test('transcribes prompts, usage, notes, tools and turn ends of its own session', async () => {
   const file = join(root, '.cas/opencode/sessions/opencode-test.jsonl');
   assert.match(await readFile(file, 'utf8'), /"session_started"/);
   await rm(file);
@@ -90,11 +90,14 @@ test('transcribes prompts, notes, tools and turn ends of its own session', async
   await own('execution.started');
   await own('inbox.delivered', { inboxID: 'msg_1' });
   await send('session.text.ended', 'ses_child', { text: 'a subagent speaking' });
-  await own('step.started');
+  const model = { providerID: 'local', id: 'stand-in', variant: 'high' };
+  const tokens = { input: 70, output: 15, reasoning: 5, cache: { read: 20, write: 10 } };
+  await own('step.started', { model });
   await own('text.ended', { text: 'Checking.' });
   await before('shell', { command: 'ls' }, 'ses_own', 'call_2');
   hooks['execute.after']({ tool: 'shell', sessionID: 'ses_own', id: 'call_2', status: 'completed' });
-  await own('step.ended', { assistantMessageID: 'msg_a', finish: 'tool-calls' });
+  await send('session.step.ended', 'ses_child', { assistantMessageID: 'msg_child', tokens });
+  await own('step.ended', { assistantMessageID: 'msg_a', finish: 'tool-calls', tokens });
   await own('step.started');
   await own('text.ended', { text: 'Done.' });
   await own('step.ended', { assistantMessageID: 'msg_b', finish: 'stop' });
@@ -108,6 +111,7 @@ test('transcribes prompts, notes, tools and turn ends of its own session', async
     { type: 'prompt', id: 'msg_1', text: 'look' },
     { type: 'tool_started', id: 'call_2', name: 'shell', input: { command: 'ls' } },
     { type: 'tool_ended', id: 'call_2', error: false },
+    { type: 'step_usage', id: 'msg_a', model, tokens },
     { type: 'note', id: 'msg_a', text: 'Checking.' },
     { type: 'turn_ended', outcome: 'succeeded', text: 'Done.' },
     { type: 'turn_started' },

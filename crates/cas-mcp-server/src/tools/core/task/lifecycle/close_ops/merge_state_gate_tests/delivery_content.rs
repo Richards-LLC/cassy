@@ -877,6 +877,24 @@ fn a_task_draft_it_later_replaced_is_not_dropped_by_target_evolution_cas_18aa() 
     assert!(not_refused.is_empty(), "changing what the task delivered must still refuse: {not_refused:#?}");
 }
 
+/// cas-96c27d31: a 345-file delivery spent its budget re-asking one commit
+/// pair from every thread that measured a path.
+#[test]
+fn threads_measuring_paths_share_the_checks_git_answers_cas_96c27d31() {
+    let dir = init_factory_repo("worker");
+    let p = dir.path();
+    let base = rev_parse_local(p, "HEAD");
+    let tip = f2eb_commit(p, "work.rs", "fn work() {}\n", "feat: work (cas-test1)");
+    let _reads = crate::git_evidence::ReadMemo::default().enter();
+    assert!(git_commit_is_ancestor(p, &base, &tip));
+    let probes = measure_in_parallel(&[(); 4], |()| {
+        let before = crate::git_evidence::ancestry_probes();
+        assert!(git_commit_is_ancestor(p, &base, &tip));
+        crate::git_evidence::ancestry_probes() - before
+    });
+    assert_eq!(probes, [0; 4]);
+}
+
 /// Replays immutable production delivery anchors. Run explicitly in a
 /// checkout retaining the v34 history; normal shallow CI uses the fixtures.
 #[test]

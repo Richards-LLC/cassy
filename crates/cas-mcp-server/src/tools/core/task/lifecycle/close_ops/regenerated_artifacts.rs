@@ -606,7 +606,7 @@ pub(in super::super) fn artifact_left_to_regeneration_rule(
     repo_path: &std::path::Path,
     anchor: &str,
     path: &str,
-    carries_source: &std::cell::OnceCell<bool>,
+    carries_source: &std::sync::OnceLock<bool>,
 ) -> bool {
     regenerable_build_artifact(repo_path, path)
         && *carries_source.get_or_init(|| {
@@ -720,14 +720,16 @@ pub(super) fn target_identical_delivered_paths(
     }
     let mut identical = Vec::new();
     let mut dropped = Vec::new();
-    for path in paths {
+    let present = measure_in_parallel(paths, |path| {
         let target_blob = tree_path_blob(repo_path, &target, path)?;
-        let present = target_blob != tree_path_blob(repo_path, &base, path)?
+        Some(target_blob != tree_path_blob(repo_path, &base, path)?
             && delivered.iter().try_fold(false, |found, commit| {
                 Some(found || tree_path_blob(repo_path, commit, path)? == target_blob
                     && task_attribution::final_path_snapshot_proven(repo_path, parent_branch, window, commit, &target, path)?)
-            })?;
-        if present {
+            })?)
+    });
+    for (path, present) in paths.iter().zip(present) {
+        if present? {
             identical.push(path.clone());
         } else {
             dropped.push(path.clone());

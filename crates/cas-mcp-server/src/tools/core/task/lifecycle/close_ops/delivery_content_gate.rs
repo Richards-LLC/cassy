@@ -80,6 +80,7 @@ pub fn epic_anchor_content_presence(
     target: &str,
 ) -> (DeliveryContentPresence, Option<String>) {
     let audit = PromotionAudit::new();
+    let _reads = crate::git_evidence::ReadMemo::current().unwrap_or_default().enter();
     let (presence, note) = epic_anchor_content_presence_inner(task, children, repo, anchor, target);
     let note = if matches!(&presence, DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. }) {
         match (note, audit.note()) {
@@ -542,6 +543,7 @@ pub fn anchored_delivery_content_gate(
     let _scope = epic_measurement::deadline().is_none()
         .then(|| epic_measurement::Scope::new(DELIVERY_GATE_BUDGET));
     let audit = PromotionAudit::new();
+    let _reads = crate::git_evidence::ReadMemo::current().unwrap_or_default().enter();
     let started = std::time::Instant::now();
     let outcome = anchored_delivery_content_gate_unbounded(
         task,

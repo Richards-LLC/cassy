@@ -12,6 +12,7 @@ use measurement::CommandExt as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::bounded_process::{BoundedCommandError, Command, Deadline, run_command};
@@ -334,19 +335,18 @@ pub fn git_commit_is_ancestor(
     commit: &str,
     descendant: &str,
 ) -> bool {
-    let key = ancestry_key(repo_path, commit, descendant);
-    if let Some(answer) = key.as_ref().and_then(remembered_ancestry) {
-        return answer;
-    }
-    // Probe the ids the key names, not the names: a ref that moves after
-    // resolution would otherwise cache another pair's answer under this key.
-    let answer = match &key {
-        Some((_, commit, descendant)) => probe_ancestry(repo_path, commit, descendant),
+    // Probe the ids the question names, not the names: a ref that moves after
+    // resolution would otherwise keep another pair's answer under this one.
+    let answer = match ancestry_pair(repo_path, commit, descendant) {
+        Some((commit, descendant)) => {
+            asked_once(repo_path, &["merge-base", "--is-ancestor", &commit, &descendant], || {
+                probe_ancestry(repo_path, &commit, &descendant).map(|answer| answer.to_string()).ok_or(())
+            })
+            .ok()
+            .map(|answer| answer == "true")
+        }
         None => probe_ancestry(repo_path, commit, descendant),
     };
-    if let (Some(key), Some(answer)) = (key, answer) {
-        remember_ancestry(key, answer);
-    }
     answer.unwrap_or(false)
 }
 
@@ -385,10 +385,8 @@ pub fn probe_ancestry(repo_path: &std::path::Path, commit: &str, descendant: &st
     }
 }
 
-type AncestryKey = (PathBuf, String, String);
-
 thread_local! {
-    static ANCESTRY: RefCell<Option<HashMap<AncestryKey, bool>>> = const { RefCell::new(None) };
+    static READS: RefCell<Option<ReadMemo>> = const { RefCell::new(None) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -404,53 +402,67 @@ pub fn ancestry_probes() -> usize {
     ANCESTRY_PROBES.get()
 }
 
-/// Ancestry answers kept for one task close (cas-9184).
+/// Git answers kept for one task close or one delivery check.
 ///
 /// Every gate that walks a batch delivery re-asks the same commit pairs: one
-/// close spawned 780 probes for 65 distinct pairs, 38 s of its 53 s budget.
-/// Between two commit ids the answer cannot change, so a close keeps them.
-/// A name is resolved to its id on every call, so a moved ref never reads a
-/// stale answer, and a git failure is never kept. The answers live on the
-/// polling thread only while [`AncestryMemo::enter`] is held, so hold it for
-/// one poll, never across an await.
-#[derive(Default)]
-pub struct AncestryMemo(HashMap<AncestryKey, bool>);
+/// close spawned 780 probes for 65 distinct pairs, 38 s of its 53 s budget
+/// (cas-9184). A delivery of 345 files repeated 88 of its 137 s of Git work
+/// across the threads that measure its paths, so clones share one set of
+/// answers (cas-96c27d31).
+/// Between full commit ids an answer cannot change. A name is resolved to its
+/// id on every call, so a moved ref never reads a stale answer, and a git
+/// failure is never kept. The answers are read on a thread only while
+/// [`ReadMemo::enter`] is held there, so hold it for one poll, never across
+/// an await.
+#[derive(Clone, Default)]
+pub struct ReadMemo(Arc<Mutex<HashMap<(PathBuf, String), Arc<Mutex<Option<String>>>>>>);
 
-pub struct AncestryScope<'a> {
-    memo: &'a mut AncestryMemo,
-    outer: Option<HashMap<AncestryKey, bool>>,
-}
+pub struct ReadScope(Option<ReadMemo>);
 
-impl AncestryMemo {
-    pub fn enter(&mut self) -> AncestryScope<'_> {
-        let mine = std::mem::take(&mut self.0);
-        let outer = ANCESTRY.with_borrow_mut(|slot| slot.replace(mine));
-        AncestryScope { memo: self, outer }
+impl ReadMemo {
+    /// The memo entered on this thread, to enter on the threads it starts.
+    pub fn current() -> Option<Self> {
+        READS.with_borrow(Clone::clone)
+    }
+
+    pub fn enter(&self) -> ReadScope {
+        ReadScope(READS.replace(Some(self.clone())))
     }
 }
 
-impl Drop for AncestryScope<'_> {
+impl Drop for ReadScope {
     fn drop(&mut self) {
-        let outer = self.outer.take();
-        let mine = ANCESTRY.with_borrow_mut(|slot| std::mem::replace(slot, outer));
-        self.memo.0 = mine.unwrap_or_default();
+        READS.set(self.0.take());
     }
 }
 
-/// The memo key, or `None` outside a scope or when a name does not resolve.
-fn ancestry_key(
+/// `read`'s answer to `question`, asked once per entered [`ReadMemo`]; threads
+/// asking the same question wait for the first. Every revision in `question`
+/// must be a full commit id. An error is returned and asked again next time.
+pub fn asked_once<E>(
     repo_path: &std::path::Path,
-    commit: &str,
-    descendant: &str,
-) -> Option<AncestryKey> {
-    if ANCESTRY.with_borrow(Option::is_none) {
-        return None;
+    question: &[&str],
+    read: impl FnOnce() -> Result<String, E>,
+) -> Result<String, E> {
+    let Some(ReadMemo(answers)) = ReadMemo::current() else {
+        return read();
+    };
+    let key = (repo_path.to_path_buf(), question.join("\0"));
+    let slot = answers.lock().unwrap_or_else(PoisonError::into_inner).entry(key).or_default().clone();
+    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(answer) = slot.as_ref() {
+        return Ok(answer.clone());
     }
-    Some((
-        repo_path.to_path_buf(),
-        commit_id(repo_path, commit)?,
-        commit_id(repo_path, descendant)?,
-    ))
+    let answer = read()?;
+    *slot = Some(answer.clone());
+    Ok(answer)
+}
+
+/// The full ids of the pair, or `None` outside a memo or when a name does not
+/// resolve.
+fn ancestry_pair(repo_path: &std::path::Path, commit: &str, descendant: &str) -> Option<(String, String)> {
+    ReadMemo::current()?;
+    Some((commit_id(repo_path, commit)?, commit_id(repo_path, descendant)?))
 }
 
 fn commit_id(repo_path: &std::path::Path, name: &str) -> Option<String> {
@@ -458,18 +470,6 @@ fn commit_id(repo_path: &std::path::Path, name: &str) -> Option<String> {
         return Some(name.to_ascii_lowercase());
     }
     resolve_ref_commit_sha(repo_path, name)
-}
-
-fn remembered_ancestry(key: &AncestryKey) -> Option<bool> {
-    ANCESTRY.with_borrow(|memo| memo.as_ref()?.get(key).copied())
-}
-
-fn remember_ancestry(key: AncestryKey, answer: bool) {
-    ANCESTRY.with_borrow_mut(|memo| {
-        if let Some(memo) = memo {
-            memo.insert(key, answer);
-        }
-    });
 }
 
 /// Number of parents of `commit`, or 0 when git cannot answer.
@@ -805,7 +805,7 @@ mod tests {
             2
         );
 
-        let mut memo = AncestryMemo::default();
+        let memo = ReadMemo::default();
         {
             let _scope = memo.enter();
             // Yes and no are both kept: four calls, two probes.
@@ -854,7 +854,7 @@ mod tests {
         let side = git(&repo, &["rev-parse", "HEAD"]);
         git(&repo, &["switch", "-q", "main"]);
 
-        let mut memo = AncestryMemo::default();
+        let memo = ReadMemo::default();
         let _scope = memo.enter();
         let mover = repo.clone();
         BEFORE_PROBE.set(Some(Box::new(move || {

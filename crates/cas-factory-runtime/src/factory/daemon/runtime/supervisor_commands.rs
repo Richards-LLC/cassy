@@ -61,7 +61,7 @@ pub struct AutoReload {
 }
 /// How often the status bar re-reads which build the supervisor's MCP loaded.
 const BADGE_POLL: Duration = Duration::from_secs(15);
-pub struct PendingRestart { killed_at: Instant, exited: bool }
+pub struct PendingRestart { pub killed_at: Instant, pub exited: bool }
 /// Replace the pane this long after the kill even if no exit was reported: a
 /// descendant holding the PTY open must not leave the factory without a supervisor.
 const RESTART_EXIT_DEADLINE: Duration = Duration::from_secs(10);

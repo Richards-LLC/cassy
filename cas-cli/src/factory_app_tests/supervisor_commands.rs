@@ -235,15 +235,16 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
 async fn reload_cassy_recovers_a_disconnected_or_duplicated_supervisor_mcp_cas_b8ab() {
     use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture_child, fixture_for};
     if !fixture_child("factory_app_tests::supervisor_commands::reload_cassy_recovers_a_disconnected_or_duplicated_supervisor_mcp_cas_b8ab") { return; }
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     // A Codex reload restarts the supervisor; a stand-in codex takes the relaunch.
-    let bin = tempfile::tempdir().unwrap();
+    // The relaunched child's PATH starts with its private stand-in directory.
+    let bin = std::env::split_paths(&std::env::var_os("PATH").unwrap()).next().unwrap();
+    assert!(bin.starts_with(std::env::temp_dir()), "{}", bin.display());
     for (tool, script) in [("codex", "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.0.0-test'; exit 0; fi\nif [ \"$1\" = login ]; then exit 0; fi\nexec /bin/sleep 300\n"),
         ("codex-code-mode-host", "#!/bin/sh\nexit 0\n")] {
-        std::fs::write(bin.path().join(tool), script).unwrap();
-        std::fs::set_permissions(bin.path().join(tool), <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755)).unwrap();
+        std::fs::write(bin.join(tool), script).unwrap();
+        std::fs::set_permissions(bin.join(tool), <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755)).unwrap();
     }
-    env.set("PATH", std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap());
     *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
     *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = known_build_hash().map(str::to_owned);
     // The harness is the parent of every Cassy it starts, so each recorded child is live for it.

@@ -45,4 +45,4 @@ blocker: <cause or none>
 need: <what the supervisor must do, one line, or none>
 ```
 
-Use `target=supervisor` with `summary` and `message`. Directed messages wake the recipient. Use `kind=blocker` for blockers, `kind=status` for other actionable updates, and `kind=receipt` or `wake=false` for FYIs. With `blocker=true`, omit `kind`. The send result says whether it woke.
+Use `target=supervisor` with `summary` and `message`. Use `kind=blocker` for blockers and `kind=ask` for a step only the supervisor can take, such as recording QA evidence. Both wake an idle supervisor. Use `kind=status` for progress: with `need: none` it waits for the supervisor's next turn, whatever the prose asks. Use `kind=receipt` or `wake=false` for FYIs. With `blocker=true`, omit `kind`. The send result says when no wake was requested.

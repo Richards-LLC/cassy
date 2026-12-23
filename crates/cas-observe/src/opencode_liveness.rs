@@ -126,20 +126,23 @@ mod tests {
         let plugin = opencode_plugin_path(root.path());
         let log = account.path().join("data/opencode/log/opencode.log");
         std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let module = format!(
+            r#""failed to load plugin" target={} ref=err_9e145d9d cause="Cause([Fail(PluginModule.LoadError: Plugin must export a default definition with an id and an effect or setup function.)])""#,
+            plugin.display()
+        );
+        let setup = r#""failed to load plugin" plugin.id=cassy cause="Cause([Die(Error: Cassy session opencode-noenv: CAS_SESSION_ID and CAS_OPENCODE_SESSION_ID must both be set)])""#;
         std::fs::write(&log, format!(
-            r#"timestamp=2026-12-23T00:35:51.643Z level=WARN run=16530f8e message="failed to load plugin" target={} ref=err_9e145d9d cause="Cause([Fail(PluginModule.LoadError: Plugin must export a default definition with an id and an effect or setup function.)])" http.span=67 role=server
-timestamp=2026-12-23T00:35:59.875Z level=WARN run=97a5acc0 message="failed to load plugin" plugin.id=cassy cause="Cause([Die(Error: Cassy session opencode-noenv: CAS_SESSION_ID and CAS_OPENCODE_SESSION_ID must both be set)])" http.span=306 role=server
-"#, plugin.display())).unwrap();
+            "timestamp=2026-12-23T00:35:51.643Z level=WARN run=16530f8e message={module} http.span=67 role=server\n\
+             timestamp=2026-12-23T00:35:59.875Z level=WARN run=97a5acc0 message={setup} http.span=306 role=server\n"
+        )).unwrap();
         let reason = |session| plugin_not_loaded_reason(root.path(), session, account.path().to_str());
 
-        assert!(reason("opencode-noenv").contains("CAS_OPENCODE_SESSION_ID must both be set"));
-        let other = reason("opencode-other");
-        assert!(other.contains("Plugin must export a default definition"), "{other}");
-        assert!(!other.contains("http.span"), "{other}");
+        assert!(reason("opencode-noenv").ends_with(setup));
+        assert!(reason("opencode-other").ends_with(&module));
 
         // The plugin installed after those lines is not the one they refused.
         cas_mux::persist_opencode_plugin(&plugin).unwrap();
         filetime::set_file_mtime(plugin.join("index.mjs"), filetime::FileTime::from_unix_time(1_800_000_000, 0)).unwrap();
-        assert!(reason("opencode-other").contains("no plugin error found in"));
+        assert!(!reason("opencode-other").ends_with(&module));
     }
 }

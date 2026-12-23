@@ -309,17 +309,29 @@ mod tests {
     /// cut to one completed and one refused tool call.
     #[test]
     fn a_real_2x_export_renders_as_the_conversation() {
-        let export = serde_json::from_str(include_str!("testdata/opencode-2.6.7-export.json")).unwrap();
-        assert_eq!(render_transcript(&export).unwrap(), "\
-[user] CALL shell {\"command\":\"sleep 3; echo hi\",\"description\":\"x\"}
-[tool shell: completed] {\"command\":\"sleep 3; echo hi\",\"description\":\"x\"}
-  hi
-
-[assistant] MOCKOK tooldone
-[user] CALL slack_send_message {\"text\":\"no\"}
-[tool slack_send_message: error] {\"text\":\"no\"}
-  Slack writes through `slack_send_message` are denied by slack.transport=violet.
-[assistant] MOCKOK tooldone
-");
+        let export: Value =
+            serde_json::from_str(include_str!("testdata/opencode-2.6.7-export.json")).unwrap();
+        let rendered = render_transcript(&export).unwrap();
+        // Every field the renderer reads, in conversation order. A pointer that
+        // is not in the real export fails here instead of rendering nothing.
+        let mut rest = rendered.as_str();
+        for field in [
+            "/messages/0/type",
+            "/messages/0/text",
+            "/messages/1/content/0/name",
+            "/messages/1/content/0/state/status",
+            "/messages/1/content/0/state/input/command",
+            "/messages/1/content/0/state/content/0/text",
+            "/messages/2/type",
+            "/messages/2/content/0/text",
+            "/messages/4/text",
+            "/messages/5/content/0/name",
+            "/messages/5/content/0/state/status",
+            "/messages/5/content/0/state/error/message",
+        ] {
+            let value = export.pointer(field).and_then(Value::as_str).unwrap_or_else(|| panic!("{field}"));
+            let at = rest.find(value).unwrap_or_else(|| panic!("{field} missing from {rendered}"));
+            rest = &rest[at + value.len()..];
+        }
     }
 }

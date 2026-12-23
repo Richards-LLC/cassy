@@ -1,0 +1,5 @@
+title: Commander's desktop conversation header lost its session name, a row or a visible Model and Usage control as the window changed size
+statement: At 1418 to 1419px the actions' words returned, which cost a row and the session name. The machine sat 14px above the pills beside it. A 480px-tall window kept both pills as tab stops inside a clipped line.
+tasks: [cas-c4bbb3f7]
+invariants: [HUB-CONVERSATION-HEADER-ROW]
+journeys: [HUB-J27]

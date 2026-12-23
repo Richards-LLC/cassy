@@ -436,22 +436,23 @@ export const CODENAME_KEEP_CH = 8;
  *    and the machine ellipsises alone.
  * The line's title always carries the whole "machine · codename". Decided
  * from widths that don't depend on the current state, so it never flips.
+ * True when the line fits whole, with nothing left to yield.
  */
-export function fitMachineLine(line: HTMLElement | null | undefined, available: number, wholeCodename = false): void {
-  if (!line) return;
+export function fitMachineLine(line: HTMLElement | null | undefined, available: number, wholeCodename = false): boolean {
+  if (!line) return true;
   line.classList.remove("os-dropped", "codename-squeezed", "machine-long", "machine-squeezed");
   const codename = line.querySelector<HTMLElement>(":scope > .codename");
   const machine = line.querySelector<HTMLElement>(":scope > .host-machine, :scope > .proj2-machine");
   // A dropped OS word is an accessibility helper: hidden from sight, still heard (cas-8526, cas-0546).
   const os = machine?.querySelector<HTMLElement>(".host-os");
   os?.classList.remove("sr-only");
-  if (!codename || !machine || !(available > 0)) return;
+  if (!codename || !machine || !(available > 0)) return !machine || machine.scrollWidth <= available;
   const ch = parseFloat(getComputedStyle(codename).fontSize) * 0.6;
   const separator = line.querySelector<HTMLElement>(":scope > .host-sep, :scope > .proj2-sep");
   const gap = separator?.getBoundingClientRect().width || 3 * ch;
   // Two pixels of slack: any overflow, even a fraction of a pixel, swaps the
   // last glyphs for an ellipsis (cas-d043 QA round 1).
-  if (machine.scrollWidth + gap + codename.scrollWidth <= available - 2) return;
+  if (machine.scrollWidth + gap + codename.scrollWidth <= available - 2) return true;
   os?.classList.add("sr-only");
   if (machine.scrollWidth > MACHINE_KEEP_CH * ch) line.classList.add("machine-long");
   // cas-d043 QA round 1: the machine is never cut while any of the codename
@@ -461,6 +462,7 @@ export function fitMachineLine(line: HTMLElement | null | undefined, available: 
   // the machine has the line to itself, ellipsising only then.
   const codenameNeeds = wholeCodename ? codename.scrollWidth : Math.min(codename.scrollWidth, CODENAME_KEEP_CH * ch);
   if (machine.scrollWidth + gap + codenameNeeds > available - 2) line.classList.add("codename-squeezed");
+  return false;
 }
 
 /**
@@ -480,7 +482,9 @@ export function loadedBadgeContent(doc: Document, parts: { version: string; time
  * Fit the supporting host line to the identity's available width. The machine
  * and the loaded badge never leave it. When the badge's time and then the
  * model label are what keep the machine from its room, they step aside (still
- * heard), as the model already does on a phone.
+ * heard), as the model already does on a phone. On a desktop the words on the
+ * actions beside the identity yield first: they show only while the whole
+ * line fits beside them, so a wider header never costs a row or the codename.
  */
 export function fitConversationHost(root: ParentNode): void {
   const thread = root.querySelector<HTMLElement>(".conversation-reading");
@@ -493,6 +497,22 @@ function measureConversationHost(root: ParentNode): void {
   const identity = root.querySelector<HTMLElement>(".conversation-identity");
   const host = identity?.querySelector<HTMLElement>(".conversation-host");
   if (!identity || !host) return;
+  const media = (query: string): boolean => identity.ownerDocument.defaultView?.matchMedia?.(query).matches === true;
+  // cas-d043 QA round 1: on a phone the header's codename shows whole or
+  // steps aside, never as a cut slot beside the machine.
+  const phoneHeader = media("(max-width: 53rem), (max-height: 30rem) and (pointer: coarse)");
+  const actions = identity.parentElement?.querySelector<HTMLElement>(":scope > .conversation-header-actions");
+  // Measured with the words showing, so the choice never depends on the last one.
+  actions?.classList.remove("labels-aside");
+  // A phone's actions are icons already, and the short header draws no host line to make room for.
+  if (fitHostLine(identity, host, phoneHeader) || !actions || phoneHeader || media("(max-height: 30rem)")) return;
+  if (![...actions.querySelectorAll(".action-label")].some(label => label.getClientRects().length)) return;
+  actions.classList.add("labels-aside");
+  fitHostLine(identity, host, phoneHeader);
+}
+
+/** Fit the host line to the identity's present room. True when the whole line fits, with nothing stepped aside. */
+function fitHostLine(identity: HTMLElement, host: HTMLElement, phoneHeader: boolean): boolean {
   // The room is the identity row less the avatar, not the host line's own
   // width: that line is sized to its content, so it shrinks once the machine
   // steps aside and would keep it aside for good.
@@ -509,41 +529,49 @@ function measureConversationHost(root: ParentNode): void {
   const badge = host.querySelector<HTMLElement>(":scope > #conversation-cassy");
   // The harness name leads the host line (DESIGN.md Conversation header).
   const harness = host.querySelector<HTMLElement>(":scope > .conversation-model");
-  // cas-d043 QA round 1: on a phone the header's codename shows whole or
-  // steps aside, never as a cut slot beside the machine.
-  const phoneHeader = identity.ownerDocument.defaultView?.matchMedia?.("(max-width: 53rem), (max-height: 30rem) and (pointer: coarse)").matches === true;
   // Measured whole: a label already stepped aside would read as no width and stay aside for good.
   host.classList.remove("badge-brief", "model-aside", "controls-wrap");
   const harnessWidth = harness?.getBoundingClientRect().width ?? 0;
   let modelRoom = harnessWidth > 1 ? harnessWidth + 8 : 0;
   const where = host.querySelector<HTMLElement>(":scope > .host-where");
   const machine = where?.querySelector<HTMLElement>(":scope > .host-machine");
+  let fits = true;
   const fit = (): number => {
     const badgeWidth = badge
       ? badge.getBoundingClientRect().width + (parseFloat(getComputedStyle(badge).marginInlineStart) || 0)
       : 0;
     const hostRoom = room - badgeWidth - (control?.getBoundingClientRect().width ?? 0) - modelRoom;
     // A header with no room left still draws the machine, ellipsised, never a zero-width line.
-    fitMachineLine(where, room > 0 ? Math.max(hostRoom, 1) : hostRoom, phoneHeader);
+    fits = fitMachineLine(where, room > 0 ? Math.max(hostRoom, 1) : hostRoom, phoneHeader);
     return hostRoom;
   };
   let hostRoom = fit();
-  // The machine name outranks the loaded time: when the full badge leaves the
-  // machine cut short, the time steps aside (still heard) and the line refits.
+  const whole = fits;
+  // The pills are controls, not a label: when the whole line does not fit beside them they take their own line and
+  // never step aside, so the machine and codename keep theirs.
+  if (!whole && modelRoom > 0 && !phoneHeader && harness?.querySelector(".conversation-pill")) {
+    host.classList.add("controls-wrap");
+    modelRoom = 0;
+    hostRoom = fit();
+  }
+  // The machine and codename outrank the loaded time: when the full badge keeps
+  // the line from fitting whole, the time steps aside (still heard) and the
+  // line refits. A phone keeps its time until the machine itself is cut short.
   // The visible machine is the line's width, not the machine's own: a machine
   // beside a showing codename keeps its width and the line clips it.
-  if (badge?.querySelector(".conversation-cassy-time") && machine && where && Math.min(machine.clientWidth, where.clientWidth) + 1 < machine.scrollWidth) {
+  const machineCut = machine && where && Math.min(machine.clientWidth, where.clientWidth) + 1 < machine.scrollWidth;
+  if (badge?.querySelector(".conversation-cassy-time") && (phoneHeader ? machineCut : !fits)) {
     host.classList.add("badge-brief");
     hostRoom = fit();
   }
-  // It outranks the model label too, once the machine is left less than it keeps beside a codename.
+  // It outranks a plain model label too, once the machine is left less than it keeps beside a codename.
   const keep = machine ? Math.min(machine.scrollWidth, MACHINE_KEEP_CH * parseFloat(getComputedStyle(host).fontSize) * 0.6) : 0;
   if (modelRoom > 0 && hostRoom < keep) {
-    // The pills are controls, not a label: with no room beside the machine they take their own line, never step aside.
-    host.classList.add(!phoneHeader && harness?.querySelector(".conversation-pill") ? "controls-wrap" : "model-aside");
+    host.classList.add("model-aside");
     modelRoom = 0;
     fit();
   }
+  return whole;
 }
 
 /**

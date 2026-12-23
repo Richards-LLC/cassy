@@ -132,7 +132,8 @@ export class ControlsPanel {
     if (refocus) this.focusIn();
   }
   private visibleAnchor(view: ControlView): HTMLElement {
-    const candidates = [...PILL[view], "conversation-more"].map(id => document.getElementById(id));
+    // A short desktop header draws no pill or ⋯: Supervisor commands, which opened the card there, holds it.
+    const candidates = [...PILL[view], "conversation-more", "conversation-commands"].map(id => document.getElementById(id));
     return candidates.find(item => item?.getClientRects().length) ?? candidates.find(Boolean) ?? document.body;
   }
   private place(): void {

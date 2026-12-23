@@ -904,7 +904,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     };
     for (const harness of CONTROL_CASES) {
       test(`HUB-J27 ${harness.harness}: pick a model and read usage from the header`, journeyPart, async ({ page, journey }) => {
-        const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: harness.harness, ...currentModel(harness.harness), usage: sessionUsage(harness.harness) })) };
+        // The Codex header is a loaded one: its build badge shares the machine line with the pills.
+        const loaded = harness.harness === "codex" ? { mcp_version: "9.99.2", mcp_loaded_at: "2026-11-23T22:44:00Z" } : {};
+        const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: harness.harness, ...currentModel(harness.harness), usage: sessionUsage(harness.harness), ...loaded })) };
         const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
         const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
         const panel = (name: "Model" | "Usage") => page.getByRole("region", { name, exact: true });
@@ -1025,6 +1027,69 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
             await expect(page.locator(phone ? "#conversation-more" : "#conversation-usage-pill")).toBeFocused();
           }
           expect(mutations()).toHaveLength(count);
+        });
+        // cas-c4bbb3f7: one pixel of width (1418 to 1419) brought the actions' words back, which cost a row and the
+        // session name; the machine sat 14px above the pills beside it; and a 480px-tall window kept both pills as
+        // tab stops inside a clipped line.
+        if (!phone && harness.harness === "codex") await journey.stage("Resize the window: the header keeps its session, its line and a visible way to Usage", async () => {
+          if (await panel("Usage").isVisible()) await page.keyboard.press("Escape");
+          const heading = page.getByTestId("conversation-heading");
+          const session = page.getByTestId("conversation-identity").getByTestId("codename");
+          const laidOut = () => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+          const textCentre = (selector: string) => page.locator(selector).evaluate(el => {
+            const range = document.createRange(); range.selectNodeContents(el);
+            const box = range.getBoundingClientRect();
+            return box.top + box.height / 2;
+          });
+          const focusDrawn = () => page.evaluate(() => {
+            const el = document.activeElement!, box = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            return box.width > 1 && box.height > 1 && !!hit && el.contains(hit);
+          });
+          for (const scheme of ["dark", "light"] as const) {
+            await page.emulateMedia({ colorScheme: scheme });
+            let rows = Infinity;
+            for (const width of [1366, 1418, 1419, 1536, 1920]) {
+              await page.setViewportSize({ width, height: 800 });
+              await laidOut();
+              await expect.poll(async () => ({
+                session: await session.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width > 24),
+                noTaller: (await heading.boundingBox())!.height <= rows,
+              }), { message: `a wider header keeps the session name and adds no row at ${width}px in ${scheme}` }).toEqual({ session: true, noTaller: true });
+              rows = (await heading.boundingBox())!.height;
+            }
+            // Wide enough for everything: the words are back on the actions, and the line shares one centre.
+            await expect(page.locator("#conversation-raw-output .action-label")).toBeVisible();
+            const centres = await Promise.all(["#conversation-model-pill .pill-text", "#conversation-usage-pill .pill-text", "[data-testid=host-machine]", "[data-testid=conversation-identity] [data-testid=codename]", "[data-testid=conversation-cassy]"].map(textCentre));
+            expect(Math.max(...centres) - Math.min(...centres), `model, usage, machine, session and version share a centre line in ${scheme}: ${centres.join(", ")}`).toBeLessThanOrEqual(2);
+            await page.setViewportSize({ width: 1280, height: 480 });
+            await laidOut();
+            await expect(page.locator("#conversation-model-pill")).toBeHidden();
+            await expect(page.locator("#conversation-usage-pill")).toBeHidden();
+            const raw = page.getByRole("button", { name: "Raw output", exact: true });
+            const commands = page.getByRole("button", { name: "Supervisor commands", exact: true });
+            await raw.focus();
+            await page.keyboard.press("Shift+Tab");
+            expect(await focusDrawn(), `the stop before Raw output is a control on screen in ${scheme}`).toBe(true);
+            await page.keyboard.press("Tab");
+            await expect(raw).toBeFocused();
+            await page.keyboard.press("Tab");
+            expect(await focusDrawn(), `Interrupt is on screen in ${scheme}`).toBe(true);
+            await page.keyboard.press("Tab");
+            await expect(commands).toBeFocused();
+            await page.keyboard.press("Enter");
+            await expect(commandButton(page, "model")).toBeFocused();
+            await page.keyboard.press("ArrowDown");
+            await expect(commandButton(page, "usage")).toBeFocused();
+            await page.keyboard.press("Enter");
+            await expect(panel("Usage").locator(".meter")).toHaveCount(harness.windows);
+            const [card, toggle] = [(await panel("Usage").boundingBox())!, (await commands.boundingBox())!];
+            expect(card.y >= toggle.y + toggle.height && card.y + card.height <= 480 && card.x + card.width <= 1280, `the usage card opens under Supervisor commands, inside the window, in ${scheme}`).toBe(true);
+            await page.keyboard.press("Escape");
+            await expect(panel("Usage")).toBeHidden();
+            await expect(commands).toBeFocused();
+          }
+          await page.setViewportSize(viewport);
         });
       });
     }

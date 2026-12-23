@@ -2020,6 +2020,8 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 @container conversation-thread-heading (max-width: 40rem) {
   .conversation-header-actions .conversation-action .action-label { display: none; }
 }
+/* fitConversationHost: wider than that, the words still step aside until the model, machine, session and loaded badge fit on one line beside them. */
+.conversation-header-actions.labels-aside .conversation-action .action-label { display: none; }
 
 .conversation-action .action-icon { width: 16px; height: 16px; flex: none; }
 .conversation-identity { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-width: 0; }
@@ -2030,7 +2032,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 /* One line at every width (3.30.0 journey F9): a long codename ellipsises
    inside "machine · codename" (its title carries it whole) and the connection
    state after it stays visible, instead of the line wrapping to three. */
-.conversation-identity .conversation-host { display: flex; margin-top: 1px; font: var(--weight-regular) var(--fs-meta)/1.25 var(--font-mono); color: var(--ink-mid); white-space: nowrap; }
+.conversation-identity .conversation-host { display: flex; align-items: center; margin-top: 1px; font: var(--weight-regular) var(--fs-meta)/1.25 var(--font-mono); color: var(--ink-mid); white-space: nowrap; }
 .conversation-identity .host-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* cas-766c: the machine name says where a conversation runs, so it holds its
    place and the generated codename yields: the machine's OS word goes first
@@ -2824,6 +2826,8 @@ button.chip:disabled { cursor: default; }
   /* cas-8526: off the short landscape header, not out of its spoken name or
      its connection status. */
   .conversation-identity .conversation-host { position: absolute; width: var(--line-width); height: var(--line-width); min-width: 0; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; }
+  /* A clipped line holds no tab stop: Supervisor commands opens Model and Usage here. */
+  .conversation-identity .conversation-host .conversation-pill { display: none; }
   /* One row again, so the toast sits under 56 px (cas-002e). */
   body:has(.conversation-shell.thread-open) #toast { top: calc(env(safe-area-inset-top) + 56px + var(--space-2)); }
 

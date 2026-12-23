@@ -1625,8 +1625,10 @@ pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_
         &OperatorStamp { operator: "Alice".into(), device_id: device.into(), device_label: device.into(),
             scopes: vec!["message:send".into()], verified: true },
     ).unwrap().id();
-    let input = |id: i64| codex_turn_at("", &format!("[cas #{id} operator Alice@phone verified 0s first] Status?"),
-        "", Utc::now()).remove(1);
+    // Codex hooks surface every question that waited as one user message.
+    let input = |ids: &[i64]| codex_turn_at("", &format!("[incoming messages]\n{}", ids.iter()
+        .map(|id| format!("[cas #{id} operator Alice@phone verified 0s first] Status?"))
+        .collect::<Vec<_>>().join("\n")), "", Utc::now()).remove(1);
     let start = |turn: &str| codex_turn_at(turn, "", "", Utc::now()).remove(0);
     let end = |turn: &str, answer: &str| codex_turn_at(turn, "", answer, Utc::now()).split_off(2);
     let tool = || serde_json::json!({"timestamp":Utc::now().to_rfc3339(),"type":"response_item",
@@ -1654,26 +1656,27 @@ pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_
             }).collect::<Vec<_>>()
     };
 
-    let (early, foreign, other_device, late) =
-        (ask("phone", "factory-1"), ask("phone", "factory-2"), ask("tablet", "factory-1"), ask("phone", "factory-1"));
-    append(vec![start("long"), input(early), input(foreign), input(other_device), tool(), input(late)]);
+    let (foreign, other_device, early, waiting, late) = (ask("phone", "factory-2"), ask("tablet", "factory-1"),
+        ask("phone", "factory-1"), ask("phone", "factory-1"), ask("phone", "factory-1"));
+    let stray_completion = end("earlier-turn", "").remove(1);
+    append(vec![start("long"), input(&[foreign, other_device, early]), stray_completion, tool(), input(&[waiting, late])]);
     assert_eq!(replies(false), [], "an unfinished turn answers nobody");
     append(end("long", "All green."));
-    let answered = ("phone".to_owned(), "All green.".to_owned(), Some(late), vec![early]);
+    let answered = ("phone".to_owned(), "All green.".to_owned(), Some(late), vec![early, waiting]);
     assert_eq!(replies(false), [answered.clone()],
-        "one reply, to the last question, settling only its own device's earlier one");
-    assert!(queue.supervisor_answered("factory-1", early).unwrap());
+        "one reply, to the last question, settling only its own device's earlier ones");
+    for id in [early, waiting, late] { assert!(queue.supervisor_answered("factory-1", id).unwrap()); }
     assert!(!queue.supervisor_answered("factory-1", other_device).unwrap());
     assert!(!queue.supervisor_answered("factory-2", foreign).unwrap());
 
     let before_output = ask("tablet", "factory-1");
-    append(vec![start("early-question"), input(before_output), tool()]);
+    append(vec![start("early-question"), input(&[before_output]), tool()]);
     append(end("early-question", "Still green."));
     let to_tablet = ("tablet".to_owned(), "Still green.".to_owned(), Some(before_output), vec![]);
     assert_eq!(replies(true), [to_tablet.clone(), answered.clone()],
         "a question older than the tail is answered on the device that asked it");
 
-    append(vec![start("interrupted"), input(ask("phone", "factory-1")), tool()]);
+    append(vec![start("interrupted"), input(&[ask("phone", "factory-1")]), tool()]);
     append(end("another-turn", "Not this turn's answer."));
     assert_eq!(replies(false), [to_tablet.clone(), answered.clone()], "a completion binds only its own turn");
 

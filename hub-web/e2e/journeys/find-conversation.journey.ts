@@ -795,8 +795,14 @@ test("HUB-J3 find the conversation that needs me", async ({ page, journey }) => 
         for (const line of pane.querySelectorAll<HTMLElement>(".conversation-loading")) {
           if (!line.offsetParent) continue;
           seen.looks.add("loading-line");
-          const box = line.getBoundingClientRect();
-          seen.centres.add(`${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)}`);
+          // Where a frame draws it: the header is fitted to its pane in the frame's own callback, after the
+          // mutation that built it and before the paint (cas-c4bbb3f7), so this callback alone also sees a place
+          // no frame showed.
+          requestAnimationFrame(() => {
+            if (!line.offsetParent) return;
+            const box = line.getBoundingClientRect();
+            seen.centres.add(`${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)}`);
+          });
         }
         // The header's visible state is its rendered label, not the attach
         // phase underneath it (auth, dialing and attaching all read as Live).

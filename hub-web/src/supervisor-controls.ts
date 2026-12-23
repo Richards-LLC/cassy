@@ -80,7 +80,7 @@ export class ControlsPanel {
   constructor(private readonly context: ControlsContext) {
     this.panel.id = "supervisor-controls-panel";
     this.panel.hidden = true;
-    window.addEventListener("resize", () => this.place());
+    window.addEventListener("resize", () => this.follow());
   }
   get shown(): ControlView | undefined { return this.panel.hidden ? undefined : this.view; }
   toggle(view: ControlView, enter?: "first" | "last", forceOpen?: boolean): void {
@@ -111,25 +111,35 @@ export class ControlsPanel {
     this.panel.hidden = true;
     const anchor = this.anchor;
     this.anchor = undefined;
-    if (restore) (anchor?.isConnected ? anchor : document.getElementById("conversation-more"))?.focus({ preventScroll: true });
+    // Focus returns to a control that is drawn: the one that held the card, or whichever opens it now.
+    if (restore) (anchor?.getClientRects().length || !this.view ? anchor : this.visibleAnchor(this.view))?.focus({ preventScroll: true });
   }
   dispose(): void { this.close(); this.panel.remove(); }
   /** After a shell rebuild or a catalog read: draw again under the control that is on screen now. */
   reconcile(): void {
     if (!this.view || this.panel.hidden) return;
-    const anchor = this.visibleAnchor(this.view);
-    const reanchor = anchor !== this.anchor;
+    const focused = this.panel.contains(document.activeElement);
+    const reanchor = this.reanchor();
     const redraw = this.view === "usage";
-    const refocus = (reanchor || redraw) && this.panel.contains(document.activeElement);
-    if (reanchor) {
-      this.anchor = anchor;
-      this.stop?.();
-      this.stop = watchMenu(this.panel, anchor, restore => this.close(restore));
-      this.place();
-    }
+    const refocus = (reanchor || redraw) && focused;
+    if (reanchor) this.place();
     if (redraw) this.render();
     // Restore focus after the redraw so watchMenu does not treat it as focus leaving the card.
     if (refocus) this.focusIn();
+  }
+  /** After the window or the header changed size: the card stays under a control that is still drawn (a short window draws no pills). */
+  follow(): void {
+    this.reanchor();
+    this.place();
+  }
+  private reanchor(): boolean {
+    if (!this.view || this.panel.hidden) return false;
+    const anchor = this.visibleAnchor(this.view);
+    if (anchor === this.anchor) return false;
+    this.anchor = anchor;
+    this.stop?.();
+    this.stop = watchMenu(this.panel, anchor, restore => this.close(restore));
+    return true;
   }
   private visibleAnchor(view: ControlView): HTMLElement {
     // A short desktop header draws no pill or ⋯: Supervisor commands, which opened the card there, holds it.

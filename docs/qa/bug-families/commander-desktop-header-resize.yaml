@@ -1,5 +1,5 @@
 title: Commander's desktop conversation header lost its session name, a row or a visible Model and Usage control as the window changed size
-statement: At 1418 to 1419px the actions' words returned, which cost a row and the session name. At 1262px the actions came back beside the identity and stacked the pills, a row taller. The machine sat 14px above the pills beside it. A 480px-tall window kept both pills as tab stops inside a clipped line.
+statement: At 1418 to 1419px the actions' words returned, which cost a row and the session name. At 1262px the actions came back beside the identity and stacked the pills, a row taller. The machine sat 14px above the pills beside it. A 480px-tall window kept both pills as tab stops inside a clipped line. The rail's resize grip widened the pane with no refit, so the same row and session name were lost without a window resize. With one pill, a plain model label or a long machine and session name, the actions came back beside the identity one pixel past 30rem and cut the session name; a plain label that had stepped aside came back and took its place. A Model or Usage card open while the window shrank kept hanging from its hidden pill, at the window's corner, and Escape lost focus.
 tasks: [cas-c4bbb3f7]
 invariants: [HUB-CONVERSATION-HEADER-ROW]
 journeys: [HUB-J27]

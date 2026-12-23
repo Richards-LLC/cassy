@@ -2065,7 +2065,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
     .conversation-header-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
   }
 }
-/* fitConversationHost: the same arrangement in a wider pane, while it is what seats two stacked pills side by side. */
+/* fitConversationHost: the same arrangement in a wider pane, while beside the identity the actions would cut the machine or codename or cost more rows. */
 .conversation-topline.actions-below { flex-wrap: wrap; row-gap: var(--space-2); }
 .conversation-topline.actions-below > .conversation-identity { flex: 1 0 100%; }
 .conversation-topline.actions-below > .conversation-header-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
@@ -3557,7 +3557,6 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .conversation-pill .pill-text { overflow: hidden; text-overflow: ellipsis; }
 .conversation-pill .pill-chevron, .control-chevron { color: var(--ink-mid); }
 .conversation-pill[aria-expanded="true"] { background: var(--bg-hover); }
-.conversation-identity .conversation-host.model-aside .conversation-pill { display: none; }
 :root .conversation-more-menu .conversation-control-row { display: none; }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
   .conversation-model .conversation-pill { display: none; }
@@ -3881,10 +3880,9 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 }
 :root .conversation-identity .conversation-model { flex: none; margin-inline-end: var(--space-2); color: var(--ink); font: var(--weight-medium) var(--fs-meta)/1.25 var(--font-ui); }
 :root .conversation-identity .conversation-host { position: relative; min-width: 0; }
-/* fitConversationHost: the model label yields to the machine and the loaded badge in a header too narrow for all three. */
+/* fitConversationHost: the model's pills or plain label take the row under the machine when the line does not fit whole beside them. */
 :root .conversation-identity .conversation-host.controls-wrap { flex-wrap: wrap; row-gap: var(--space-1); }
 :root .conversation-identity .conversation-host.controls-wrap > .conversation-model { order: 2; flex: 0 0 100%; flex-wrap: wrap; min-width: 0; margin-inline-end: 0; }
-:root .conversation-identity .conversation-host.model-aside > .conversation-model { position: absolute; width: var(--line-width); height: var(--line-width); min-width: 0; margin: 0; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; }
 /* cas-8526: the short landscape header keeps its host line as a 1px clipped absolute box; the relative above must not undo it. */
 @media (max-height: 30rem) { :root .conversation-identity .conversation-host { position: absolute; } }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {

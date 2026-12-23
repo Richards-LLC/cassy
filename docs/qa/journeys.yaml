@@ -5861,6 +5861,7 @@ journeys:
   - commander_dependencies
   owners:
   - hub-web/src/viewport.ts
+  - hub-web/src/context-fold.ts
   - hub-web/src/conversation-shell.ts
   - hub-web/src/composer-markup.ts
   - hub-web/e2e/journeys/conversation-layout.journey.ts

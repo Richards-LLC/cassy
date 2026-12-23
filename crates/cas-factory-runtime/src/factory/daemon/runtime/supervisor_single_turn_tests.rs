@@ -978,8 +978,8 @@ pub async fn cas_bf20_verified_commander_send_wakes_an_idle_supervisor() {
 
 
 #[tokio::test(flavor = "current_thread")]
-pub async fn non_claude_commander_send_waits_through_dialogs() {
-    if !fixture_child("non_claude_commander_send_waits_through_dialogs") { return; }
+pub async fn non_claude_supervisor_messages_wait_through_dialogs() {
+    if !fixture_child("non_claude_supervisor_messages_wait_through_dialogs") { return; }
     let opencode = "\u{2503}\r\n\u{2503}  Cassy-Supervisor auto \u{b7} mock\r\n\u{2579}\u{2580}\u{2580}";
     let timeline = format!("  Search timeline            esc\r\n\r\n{opencode}");
     let approvals: &[&str] = &[
@@ -987,28 +987,48 @@ pub async fn non_claude_commander_send_waits_through_dialogs() {
         "Would you like to run the following command?\r\n› 1. Yes\r\n  2. No\r\nPress enter to confirm or esc to cancel",
     ];
     let prose = "The instructions say enter to confirm or esc to cancel.\r\nDo you trust this example?\r\n\r\n> ";
-    for (cli, dialogs, ready) in [
-        (cas_mux::SupervisorCli::Codex, approvals, prose),
-        (cas_mux::SupervisorCli::Grok, approvals, prose),
-        (cas_mux::SupervisorCli::OpenCode, &[timeline.as_str()], opencode),
+    for (cli, dialogs, ready, from_worker) in [
+        (cas_mux::SupervisorCli::Codex, approvals, prose, false),
+        (cas_mux::SupervisorCli::Grok, approvals, prose, false),
+        (cas_mux::SupervisorCli::OpenCode, &[timeline.as_str()], opencode, false),
+        (cas_mux::SupervisorCli::OpenCode, &[timeline.as_str()], opencode, true),
     ] {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture_for(cli).await;
         let supervisor = daemon.app.supervisor_name().to_string();
         let body = "Keep these original words";
-        let id = enqueue(&daemon, "operator", body,
-            cas_store::QueueOrigin::PairedDevice { device_id: "paired".into() });
+        let id = if from_worker {
+            let mut agent = cas_types::Agent::new_with_role(
+                "worker-id".into(), "worker".into(), cas_types::AgentRole::Worker,
+            );
+            agent.factory_session = Some(daemon.session_name.clone());
+            let cas = daemon.app.cas_dir();
+            crate::store::open_agent_store(cas).unwrap().register(&agent).unwrap();
+            let id = enqueue(&daemon, &agent.name, body,
+                cas_store::QueueOrigin::RegisteredAgent { agent_id: agent.id });
+            // Let the directed-message debounce elapse without a wall-clock wait.
+            rusqlite::Connection::open(cas.join("cas.db")).unwrap().execute(
+                "UPDATE prompt_queue SET created_at=?1,next_attempt_at=?1 WHERE id=?2",
+                rusqlite::params![(chrono::Utc::now()-chrono::Duration::seconds(21)).to_rfc3339(), id],
+            ).unwrap();
+            id
+        } else {
+            enqueue(&daemon, "operator", body,
+                cas_store::QueueOrigin::PairedDevice { device_id: "paired".into() })
+        };
         let queue = crate::store::open_prompt_queue_store(daemon.app.cas_dir()).unwrap();
         for screen in dialogs {
             daemon.app.mux.get_mut(&supervisor).unwrap().feed(format!("\x1b[2J\x1b[H{screen}").as_bytes()).unwrap();
             daemon.process_prompt_queue().await.unwrap();
             settle_injected_writes(&mut daemon).await;
             assert!(queue.queued_prompt(id).unwrap().unwrap().processed_at.is_none(), "{cli:?}: {screen}");
+            let report = queue.message_delivery_report(id).unwrap().unwrap();
+            assert_eq!(report.pending_reason, Some(cas_store::PendingReason::GatedNotReady), "{cli:?}, from_worker={from_worker}: {report:?}");
             assert!(std::fs::read(root.path().join("input")).unwrap().is_empty(), "dialog must receive no body or submit");
         }
         daemon.app.mux.get_mut(&supervisor).unwrap().feed(format!("\x1b[2J\x1b[H{ready}").as_bytes()).unwrap();
-        typed_once(&root, &mut daemon, body).await;
-        assert_eq!(std::fs::read_to_string(root.path().join("input")).unwrap().matches(body).count(), 1);
+        let typed = typed_once(&root, &mut daemon, body).await;
+        assert_eq!(typed.matches(body).count(), 1);
     }
 }
 

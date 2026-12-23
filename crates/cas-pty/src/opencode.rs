@@ -80,28 +80,28 @@ impl OpenCodeAt {
         Ok(Self { folder, path: None })
     }
 
-    fn config(&self, name: &str, cas_root: Option<&PathBuf>, model: Option<&str>) -> PtyConfig {
-        let mut config = PtyConfig::opencode(name, "worker", self.folder.clone(), cas_root, None, None, model, None, None);
+    // Keep probe state in Cassy's home while OpenCode reads settings from the selected project.
+    fn config(&self, name: &str, model: Option<&str>) -> Result<PtyConfig, String> {
+        let home = dirs::home_dir().ok_or("home directory is unavailable")?;
+        let mut config = PtyConfig::opencode(name, "worker", self.folder.clone(), Some(&home.join(".cas")), None, None, model, None, None);
         config.env.extend(self.path.clone().map(|path| ("PATH".to_string(), path)));
-        config
+        Ok(config)
     }
 
     /// The flag check on a bare worker launch.
     pub fn check_install(&self) -> Result<(), String> {
-        check_opencode_flags(&self.config("flag-check", None, None))
+        check_opencode_flags(&self.config("flag-check", None)?)
     }
 
     /// Where a launch from here sends requests for a local `model`.
     pub fn local_endpoint(&self, model: &str, budget: Option<Duration>) -> Result<url::Url, String> {
         let budget = budget.unwrap_or(PROBE_BUDGET).min(PROBE_BUDGET);
-        local_endpoint(&self.config("settings", None, Some(model)), model, budget)
+        local_endpoint(&self.config("settings", Some(model))?, model, budget)
     }
 
-    /// Every model a launch from here could name, as `provider/model`. Its
-    /// database stays in Cassy's home: a project may not be one of Cassy's yet.
+    /// Every model a launch from here could name, as `provider/model`.
     pub fn models(&self) -> Result<Vec<String>, String> {
-        let home = dirs::home_dir().ok_or("home directory is unavailable")?;
-        listed_models(&self.config("model-list", Some(&home.join(".cas")), None))
+        listed_models(&self.config("model-list", None)?)
     }
 }
 

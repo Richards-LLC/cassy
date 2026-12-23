@@ -45,6 +45,22 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 impl FactoryDaemon {
+    fn opencode_dialog_open(&self, pane_id: &str) -> bool {
+        use super::super::supervisor_commands::{opencode_dialog, screen};
+        self.app.harness_for(pane_id) == cas_mux::SupervisorCli::OpenCode
+            && self.app.mux.get(pane_id).is_some_and(|pane| opencode_dialog(&screen(pane)))
+    }
+
+    fn hold_for_native_input(&mut self, queued: &cas_store::QueuedPrompt) {
+        self.queue_jobs.stamp(
+            self.app.cas_dir(), queued.id, &queued.target,
+            super::super::prompt_queue_jobs::QueueStamp::PendingReason {
+                reason: cas_store::PendingReason::GatedNotReady,
+                detail: Some("harness has no safe native input boundary yet".into()),
+            },
+        );
+    }
+
     /// Re-offer a parked inline or composer-held row when the pane becomes input-ready
     /// or a newer turn completion arrives. No queue/store work is repeated
     /// on the 100ms busy polls; ParkBusy's existing deadline survives restart.
@@ -1521,22 +1537,6 @@ impl FactoryDaemon {
                 } else {
                     target.as_str()
                 };
-                // Paired human text must wait for a safe native input boundary,
-                // including in Teams mode and on the urgent path. Setup must
-                // receive neither the body nor the submit CR. Keep the original
-                // durable row pending without spending transport retries.
-                if (wake_sender == WakeSender::Operator || lifecycle_progress)
-                    && !self.native_input_ready(pane_target)
-                {
-                    self.queue_jobs.stamp(
-                        self.app.cas_dir(), queued.id, &queued.target,
-                        super::super::prompt_queue_jobs::QueueStamp::PendingReason {
-                            reason: cas_store::PendingReason::GatedNotReady,
-                            detail: Some("harness has no safe native input boundary yet".into()),
-                        },
-                    );
-                    continue;
-                }
                 let pty_delivered = self.teams.is_none()
                     || (target != "all_workers"
                         && (queued.urgent
@@ -1544,6 +1544,15 @@ impl FactoryDaemon {
                                 self.app.harness_for(pane_target),
                                 true,
                             )));
+                // Operator and lifecycle input keep their native readiness checks.
+                // An OpenCode dialog intercepts every PTY send, regardless of sender.
+                if ((wake_sender == WakeSender::Operator || lifecycle_progress)
+                    && !self.native_input_ready(pane_target))
+                    || (pty_delivered && self.opencode_dialog_open(pane_target))
+                {
+                    self.hold_for_native_input(&queued);
+                    continue;
+                }
                 if pty_delivered && !self.app.mux.pane_ready_for_injection(pane_target) {
                     // Readiness is a precondition, not a failed delivery
                     // attempt: the daemon has not touched the transport yet.
@@ -1607,6 +1616,11 @@ impl FactoryDaemon {
                     .cloned()
                     .collect();
                 tracing::info!("all_workers target, workers: {:?}", workers);
+                // Hold before taking any claims so this broadcast can still reach every recipient.
+                if workers.iter().any(|name| self.opencode_dialog_open(name)) {
+                    self.hold_for_native_input(&queued);
+                    continue;
+                }
                 let attempted = workers.len() as u32;
                 if attempted == 0 {
                     self.queue_jobs.stamp(

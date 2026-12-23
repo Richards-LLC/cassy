@@ -1076,24 +1076,43 @@ mod tests {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("PATH", "/usr/bin:/bin");
         let bin = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = crate::bounded_process::Command::new("git")
+                .current_dir(repo.path()).args(args).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            output.stdout
+        };
+        git(&["init", "-q"]);
         let script = r#"#!/bin/sh
+set -e
+mkdir -p "${OPENCODE_DB%/*}" "$XDG_STATE_HOME"
+touch "$OPENCODE_DB"
 case "$*" in
   *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
-  debug*) echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:5003/v1"}}}}}]' ;;
+  debug*)
+    if [ -f opencode.json ]; then
+      cat opencode.json
+    else
+      echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:5004/v1"}}}}}]'
+    fi ;;
   models*) printf 'deepseek/flash\nlocal-qwen4/qwen4-35b\n' ;;
 esac
 "#;
         let opencode = bin.path().join("opencode");
         std::fs::write(&opencode, script).unwrap();
         std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let at = OpenCodeAt { folder: bin.path().into(), path: Some(format!("{}:/usr/bin:/bin", bin.path().display())) };
+        let at = OpenCodeAt { folder: repo.path().into(), path: Some(format!("{}:/usr/bin:/bin", bin.path().display())) };
         let models = opencode_launch_models(&at).unwrap();
         assert_eq!(models.iter().map(|model| (model.id.as_str(), model.checked)).collect::<Vec<_>>(),
             [("local-qwen4/qwen4-35b", true), ("deepseek/flash", false)]);
         assert!(models[1].reason.is_some());
-        // The operator's real server may be up; the sentence is only for when it isn't.
-        if std::net::TcpStream::connect("127.0.0.1:5003").is_err() {
-            assert!(models[0].reason.as_deref().is_some_and(|reason| reason.contains("oc-qwen4")), "{models:?}");
-        }
+        assert!(models[0].reason.as_deref().is_some_and(|reason| reason.contains("127.0.0.1:5004")), "{models:?}");
+        assert!(!repo.path().join(".cas").exists());
+        assert!(git(&["status", "--porcelain", "--untracked-files=all"]).is_empty());
+
+        let project_settings = serde_json::json!({"providers": {"local-qwen4": {"settings": {"baseURL": "http://127.0.0.1:5005/v1"}}}});
+        std::fs::write(repo.path().join("opencode.json"), serde_json::json!([{"info": project_settings}]).to_string()).unwrap();
+        assert_eq!(at.local_endpoint("local-qwen4/qwen4-35b", None).unwrap().port(), Some(5005));
     }
 }

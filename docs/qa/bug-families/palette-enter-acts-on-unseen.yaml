@@ -1,0 +1,5 @@
+title: Enter in the Commands filter acted on notices and commands the operator could not see
+statement: Dismiss all info clears only the info notices its label counted, and a marked command scrolled out of view is brought back instead of run.
+tasks: [cas-0f78d589]
+invariants: [HUB-J3-GOAL]
+journeys: [HUB-J3]

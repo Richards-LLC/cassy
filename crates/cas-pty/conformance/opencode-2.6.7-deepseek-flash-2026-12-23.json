@@ -20,7 +20,7 @@
       "evidence_refs": [
         "binary-pin"
       ],
-      "detail": "The operator's installed OpenCode, version 2.6.7, SHA-256 e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f, mounted read-only in a container. Every live check ran on it, started by the factory daemon of the released Cassy 5.26.0 (03e188d). The container held a throwaway repository and none of the operator's files except OpenCode's login file, read-only."
+      "detail": "The operator's installed OpenCode, version 2.6.7, SHA-256 e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f, mounted read-only in a container. Every live check ran on it, started by the factory daemon of the released Cassy build 03e188d. The container held a throwaway repository and none of the operator's files except OpenCode's login file, read-only."
     },
     {
       "id": "interactive_pty_injection_and_cancel",

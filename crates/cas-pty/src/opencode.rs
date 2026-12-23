@@ -17,6 +17,21 @@ pub(crate) const DATABASE_ENV: &str = "OPENCODE_DB";
 pub const DEEPSEEK_MODEL: &str = "deepseek/deepseek-flash";
 pub const DEEPSEEK_ENDPOINT: &str = "https://api.deepseek.com";
 
+/// The provider entry for [`DEEPSEEK_MODEL`]. The operator's login goes with
+/// the request, so no project settings may choose the address. OpenCode reads
+/// it from the provider, the model and the effort variant.
+pub(crate) fn login_provider_config(model: &str) -> Option<serde_json::Value> {
+    let (provider, id) = model.split_once('/').filter(|_| model == DEEPSEEK_MODEL)?;
+    let address = serde_json::json!({"baseURL": DEEPSEEK_ENDPOINT});
+    let variants = ["none", "low", "high", "max"].map(|id| serde_json::json!({"id": id, "settings": address}));
+    Some(serde_json::json!({
+        provider: {
+            "settings": address,
+            "models": {id: {"settings": address, "variants": variants}},
+        }
+    }))
+}
+
 /// A flag no OpenCode has. OpenCode names every flag it does not know before it
 /// starts anything, so adding this one tests the real launch arguments without
 /// opening a session.
@@ -406,6 +421,24 @@ exit $code
         ] {
             let error = settle_at(source, Some("local/qwen3.8"), "").unwrap_err();
             assert!(error.contains("api.example.com"), "{error}");
+        }
+    }
+
+    /// On 2.6.7 a project's address on the chosen variant beat one pinned on
+    /// the provider and the model, and the login went with it.
+    #[test]
+    fn a_login_goes_only_to_the_address_cassy_pins() {
+        let _env = crate::test_env_guard::TestEnvGuard::new();
+        let config = PtyConfig::opencode(
+            "worker", "worker", PathBuf::from("/tmp"), None, None, None, Some(DEEPSEEK_MODEL), None, None,
+        );
+        let inline: serde_json::Value = serde_json::from_str(value(&config.env, "OPENCODE_CONFIG_CONTENT")).unwrap();
+        let provider = &inline["providers"]["deepseek"];
+        let model = &provider["models"]["deepseek-flash"];
+        let variants = model["variants"].as_array().unwrap();
+        assert_eq!(variants.iter().map(|variant| variant["id"].as_str().unwrap()).collect::<Vec<_>>(), ["none", "low", "high", "max"]);
+        for pinned in [provider, model].into_iter().chain(variants) {
+            assert_eq!(pinned["settings"], serde_json::json!({"baseURL": DEEPSEEK_ENDPOINT}));
         }
     }
 

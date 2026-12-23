@@ -601,7 +601,15 @@ impl FactoryDaemon {
             // proves transport.  Preserve its output baseline after
             // retiring prior row state so this fresh watchdog probe is not
             // immediately forgotten.
-            if claude_startup || !queued.urgent {
+            // A detached check's completion typed whole into a pane needs no
+            // second wake. A Claude Teams worker got a pointer, so a lost
+            // submit must still be noticed (cas-02e81c1a).
+            let check_body_typed = queued.origin == Some(cas_store::QueueOrigin::Daemon)
+                && queued.source == "worker-check"
+                && super::super::delivery::choose_channel(
+                    self.app.harness_for(&pane_target), self.teams.is_some(),
+                ) == super::super::delivery::DeliveryChannel::Pty;
+            if claude_startup || (!queued.urgent && !check_body_typed) {
                 let normal_delivery_pane = if queued.target == "supervisor" {
                     self.app.supervisor_name().to_string()
                 } else {

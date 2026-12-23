@@ -526,7 +526,7 @@ pub(in super::super) enum ClaudeRedelivery {
     StopUndelivered,
 }
 
-fn claude_redelivery_delay(attempts: u32) -> std::time::Duration {
+pub(super) fn claude_redelivery_delay(attempts: u32) -> std::time::Duration {
     let exponent = attempts.saturating_sub(1).min(10);
     let multiplier = 1_u64 << exponent;
     std::time::Duration::from_secs(

@@ -66,8 +66,7 @@ impl NormalProbeJobs {
     }
 }
 /// A probe is about its original notification, never merely a quiet pane.
-/// A read, acknowledgment, or completed worker-check handoff can retire it
-/// without an authored reply. None means retry the read.
+/// A read or acknowledgment can retire it without an authored reply. None means retry the read.
 fn normal_probe_still_needed(
     queue: &dyn cas_store::PromptQueueStore,
     session: &str,
@@ -78,14 +77,6 @@ fn normal_probe_still_needed(
     if row.target != probe.target || row.source != probe.source || row.prompt != probe.prompt
         || row.factory_session.as_deref().is_some_and(|owner| owner != session)
         || row.created_at > probe.delivered_at_utc
-    {
-        return Some(false);
-    }
-    // The detached runner's completion has already reached the worker.
-    // Keep its inbox receipt independent from this redundant wake.
-    if row.origin == Some(cas_store::QueueOrigin::Daemon)
-        && row.source == "worker-check"
-        && queue.message_delivery_report(row_id).ok()??.delivered_at.is_some()
     {
         return Some(false);
     }

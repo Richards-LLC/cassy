@@ -1,8 +1,7 @@
 //! cas-a1ed: a supervisor message to a busy Claude Teams worker.
 //!
-//! The pane-silence gate decides only whether the daemon types a PTY nudge.
-//! The Teams inbox write, and the row's visibility at the worker's next tool
-//! boundary, must not wait on it.
+//! The pane-silence gate decides only when the daemon types into the pane. The
+//! row's visibility at the worker's next tool boundary must not wait on it.
 use super::test_mcp_hooks::test_hooks;
 use std::time::{Duration, Instant};
 
@@ -48,179 +47,198 @@ pub async fn busy_claude_worker_pane(daemon: &mut FactoryDaemon) {
     assert_eq!(daemon.app.harness_for(WORKER), cas_mux::SupervisorCli::Claude);
 }
 
-/// The 22:08:30Z case, through the real `process_prompt_queue`: the wake is
-/// declined because the pane is not silent, and the message is still written
-/// to the worker's Teams inbox in the same pass. It's held for the tool
-/// boundary, not dropped, and the worker's next tool call can surface it.
+/// A row held behind a declined wake through a Teams copy: a failed marker is
+/// told to the supervisor, and a PTY fallback is never stamped as held.
 #[tokio::test]
-pub async fn a_declined_wake_still_writes_the_teams_copy_and_leaves_the_row_for_the_tool_boundary() {
-    exercise_held_copy(false, false).await;
-}
-
-#[tokio::test]
-pub async fn cas_1ba0_failed_deferral_stamp_warns_supervisor_and_keeps_the_teams_copy() {
-    exercise_held_copy(true, false).await;
-}
-
-#[tokio::test]
-pub async fn cas_1ba0_busy_worker_missing_team_folder_keeps_pty_delivery_out_of_hook_drains() {
-    exercise_held_copy(false, true).await;
-}
-
-async fn exercise_held_copy(fail_stamp: bool, missing_team_folder: bool) {
-    let root = tempfile::tempdir().unwrap();
-    let claude_config = root.path().join("claude-config");
-    // The live team tree a running factory has (a missing one falls back to PTY).
-    if !missing_team_folder {
-        std::fs::create_dir_all(claude_config.join("teams").join(SESSION).join("inboxes")).unwrap();
-    }
-    let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[(
-        "CLAUDE_CONFIG_DIR",
-        claude_config.to_str(),
-    )]);
-    let cas_dir = crate::store::init_cas_dir(root.path()).unwrap();
-    let mut worker = cas_types::Agent::new_with_role(
-        "worker-id".into(),
-        WORKER.into(),
-        cas_types::AgentRole::Worker,
-    );
-    worker.factory_session = Some(SESSION.into());
-    open_agent_store(&cas_dir)
-        .unwrap()
-        .register(&worker)
-        .unwrap();
-
-    let mut daemon = super::provisioning_tests::daemon(&cas_dir);
-    busy_claude_worker_pane(&mut daemon).await;
-    daemon.teams = Some(super::teams::TeamsManager::new(SESSION));
-
-    let queue = open_prompt_queue_store(&cas_dir).unwrap();
-    let decision = "Decision: ONE daemon JobRuntime. Drop FactoryJobs.";
-    let turn_started_at = chrono::Utc::now() - chrono::Duration::minutes(20);
-    let id = queue
-        .enqueue_with_session("supervisor", WORKER, decision, SESSION)
-        .unwrap();
-    if fail_stamp {
-        let conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
-        conn.execute_batch(
+pub async fn cas_1ba0_held_copy_stamp_failure_warns_and_a_pty_fallback_is_not_held() {
+    use super::delivery::{DeliveryChannel, NudgeReport};
+    for channel in [DeliveryChannel::TeamsInbox, DeliveryChannel::Pty] {
+        let mut factory = BusyWorkerFactory::new(&[]).await;
+        let queue = factory.queue();
+        let id = queue.enqueue_with_session("supervisor", WORKER, "Decision: one runtime.", SESSION).unwrap();
+        rusqlite::Connection::open(factory.cas_dir.join("cas.db")).unwrap().execute_batch(
             "CREATE TRIGGER fail_deferral BEFORE UPDATE OF deferred_inbox_at ON prompt_queue
             WHEN NEW.deferred_inbox_at IS NOT NULL
             BEGIN SELECT RAISE(FAIL, 'deferral stamp fixture failure'); END;",
-        )
-        .unwrap();
-    }
-    daemon.process_prompt_queue().await.unwrap();
-
-    let row = queue.queued_prompt(id).unwrap().unwrap();
-    if missing_team_folder {
-        assert!(
-            queue.deferred_inbox_state(id).unwrap().is_none(),
-            "a PTY fallback must never become a held Teams copy in the same attempt"
+        ).unwrap();
+        factory.daemon.finish_direct_delivery(
+            super::inject_commands::DirectDelivery {
+                message_batch: Vec::new(), message_senders: Vec::new(),
+                queued: queue.queued_prompt(id).unwrap().unwrap(),
+                pane_target: WORKER.into(), generation: 0, wake_deferred: true,
+                prior_copy_unread: false, nudge_only: false, renudge_granted: false,
+                urgent_wake_probe_opened: false, delivery_started_at_utc: chrono::Utc::now(),
+            },
+            Ok(NudgeReport::not_attempted(cas_mux::InjectOutcome::Delivered, channel, "pane busy")),
         );
-        assert!(
-            row.processed_at.is_some(),
-            "successful PTY fallback completes transport"
-        );
-        assert!(!claude_config.join("teams").join(SESSION).exists());
-        assert!(
-            queue
-                .surface_unseen_for_recipient_without_transport_delivery(WORKER, Some(SESSION), 10)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            queue
-                .surface_unseen_for_recipient_delivered_after(
-                    WORKER,
-                    Some(SESSION),
-                    10,
-                    turn_started_at
-                )
-                .unwrap()
-                .is_empty()
-        );
-        return;
-    }
-    assert!(
-        row.processed_at.is_none(),
-        "a declined wake holds the row, never drops it"
-    );
-    let report = queue.message_delivery_report(id).unwrap().unwrap();
-    assert_ne!(
-        report.wake_attempt,
-        cas_store::WakeAttempt::Fired,
-        "the busy pane must not be typed into: {report:?}"
-    );
-    let inbox = claude_config
-        .join("teams")
-        .join(SESSION)
-        .join("inboxes")
-        .join(format!("{WORKER}.json"));
-    let written = std::fs::read_to_string(&inbox).unwrap_or_default();
-    let tree: Vec<_> = walk(&claude_config);
-    assert!(
-        // The Teams copy is the body or, since cas-1f0c, a pointer naming it.
-        written.contains(&format!("[cas #{id} ")),
-        "the Teams inbox write must not wait on the silence gate: {written:?}\nfiles: {tree:?}\nreport: {report:?}"
-    );
-
-    if fail_stamp {
         assert!(queue.deferred_inbox_state(id).unwrap().is_none());
-        let notices = queue
-            .peek_all(20)
-            .unwrap()
-            .into_iter()
-            .filter(|row| row.target == daemon.app.supervisor_name())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            notices.len(),
-            1,
-            "a failed stamp must be supervisor-visible"
-        );
-        assert!(notices[0].prompt.contains(&format!("notification_id={id}")));
-        assert!(
-            notices[0]
-                .prompt
-                .contains("tool-boundary surfacing unavailable")
-        );
-        assert!(notices[0].prompt.contains("turn boundary"));
-        assert_eq!(notices[0].factory_session.as_deref(), Some(SESSION));
-        assert!(
-            queue
-                .surface_unseen_for_recipient_delivered_after(
-                    WORKER,
-                    Some(SESSION),
-                    10,
-                    turn_started_at
-                )
-                .unwrap()
-                .is_empty(),
-            "failed deferral remains safe: only the Teams copy can surface"
-        );
-        return;
+        let held = queue.queued_prompt(id).unwrap().unwrap().processed_at.is_none();
+        assert_eq!(held, channel == DeliveryChannel::TeamsInbox);
+        let warned = queue.peek_all(20).unwrap().iter()
+            .any(|row| row.prompt.contains("tool-boundary surfacing unavailable")
+                && row.prompt.contains(&format!("notification_id={id}")));
+        assert_eq!(warned, held);
     }
-
-    let surfaced = queue
-        .surface_unseen_for_recipient_delivered_after(WORKER, Some(SESSION), 10, turn_started_at)
-        .unwrap();
-    assert_eq!(
-        surfaced.iter().map(|row| row.id).collect::<Vec<_>>(),
-        vec![id],
-        "the worker's next tool boundary takes the held row"
-    );
 }
 
-fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            out.extend(walk(&path));
-        } else {
-            out.push(path);
-        }
+/// cas-02e81c1a: every input the worker's two channels carried: what was typed
+/// and submitted into its pane, and the rows in its Teams inbox.
+struct Receiver {
+    typed: std::path::PathBuf,
+    inbox: std::path::PathBuf,
+}
+
+impl Receiver {
+    /// Replaces the fixture's pane with one that records its input.
+    async fn attach(factory: &mut BusyWorkerFactory) -> Self {
+        let typed = factory.clone_path.join("typed");
+        let pty = cas_mux::Pty::spawn(WORKER, cas_mux::PtyConfig {
+            command: "sh".into(),
+            args: vec!["-c".into(), "stty raw -echo; printf ready; exec cat > \"$1\"".into(),
+                "fixture".into(), typed.to_str().unwrap().into()],
+            cwd: Some(factory.clone_path.clone()),
+            env: vec![], env_remove: vec![], rows: 24, cols: 80,
+        }).unwrap();
+        factory.daemon.app.mux.add_pane(cas_mux::Pane::with_pty(
+            WORKER, cas_mux::PaneKind::Worker, pty, 24, 80, cas_mux::SupervisorCli::Claude).unwrap());
+        super::provisioning_tests::await_ready_fixture_pane(&mut factory.daemon, WORKER).await;
+        while !typed.is_file() { tokio::time::sleep(Duration::from_millis(5)).await; }
+        let inbox = factory.claude_config.join("teams").join(SESSION).join("inboxes").join(format!("{WORKER}.json"));
+        Self { typed, inbox }
     }
-    out
+
+    fn typed(&self) -> String { std::fs::read_to_string(&self.typed).unwrap() }
+
+    fn teams(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.inbox).map_or_else(|_| Vec::new(), |text| {
+            serde_json::from_str::<Vec<super::teams::InboxMessage>>(&text).unwrap()
+                .into_iter().map(|message| message.text).collect()
+        })
+    }
+
+    /// Model inputs that name `id`, on either channel.
+    fn inputs(&self, id: i64) -> usize {
+        let named = |text: &str| text.contains(&format!("message {id} from")) || text.contains(&format!("[cas #{id} "));
+        self.typed().split('\r').filter(|turn| named(turn)).count()
+            + self.teams().iter().filter(|text| named(text)).count()
+    }
+}
+
+/// Ten passes, with the pane reading as silent for `silent`.
+async fn passes(daemon: &mut FactoryDaemon, silent: Duration) {
+    for _ in 0..10 {
+        let bytes = daemon.app.mux.pane_bytes_received(WORKER).unwrap();
+        daemon.last_pane_output_bytes.insert(WORKER.into(), bytes);
+        daemon.pane_silent_since.insert(WORKER.into(), Instant::now() - silent);
+        daemon.process_prompt_queue().await.unwrap();
+        super::supervisor_single_turn_tests::settle_injected_writes(daemon).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+const BUSY: Duration = Duration::ZERO;
+const IDLE: Duration = Duration::from_secs(600);
+
+/// cas-02e81c1a: detached check 4342993 reached silent-owl-8 as a typed
+/// pointer and, two seconds later, as a Teams message with the same id; the
+/// worker answered both. A directed row now has one input: the worker's hook
+/// while it is busy, or one typed input once it is idle.
+#[tokio::test]
+pub async fn a_directed_row_reaches_a_claude_teams_worker_as_one_input_cas_02e81c1a() {
+    let mut factory = BusyWorkerFactory::new(&[]).await;
+    let receiver = Receiver::attach(&mut factory).await;
+    let queue = factory.queue();
+    let send = |source: &str, body: &str, key: &str| {
+        let origin = (source == "worker-check").then_some(cas_store::QueueOrigin::Daemon);
+        match queue.enqueue_idempotent(source, WORKER, body, Some(SESSION), None, None, key, origin.as_ref()).unwrap() {
+            cas_store::EnqueueIdempotentResult::Created(id) => id,
+            other => panic!("{other:?}"),
+        }
+    };
+    let turn_started = chrono::Utc::now() - chrono::Duration::minutes(20);
+
+    for (source, body) in [
+        ("worker-check", "Detached job a1 exited with 101: 2 failed."),
+        ("worker-check", "Detached job a2 exited with 0: 14 passed."),
+        ("supervisor", "Rebase onto the epic tip."),
+    ] {
+        // Busy: nothing is sent, and the next tool boundary shows the body.
+        let busy = send(source, body, &format!("busy {body}"));
+        passes(&mut factory.daemon, BUSY).await;
+        assert_eq!(receiver.inputs(busy), 0, "typed {:?} teams {:?}", receiver.typed(), receiver.teams());
+        let shown = queue.surface_unseen_for_recipient_delivered_after(WORKER, Some(SESSION), 10, turn_started).unwrap();
+        assert_eq!(shown.iter().map(|row| (row.id, row.prompt.as_str())).collect::<Vec<_>>(), [(busy, body)]);
+        passes(&mut factory.daemon, IDLE).await;
+        assert_eq!(receiver.inputs(busy), 0, "a row its hook showed starts no turn");
+
+        // Idle: one typed pointer, which the turn-start hook expands.
+        let idle = send(source, body, &format!("idle {body}"));
+        passes(&mut factory.daemon, IDLE).await;
+        assert_eq!(receiver.inputs(idle), 1, "typed {:?} teams {:?}", receiver.typed(), receiver.teams());
+        assert!(receiver.teams().is_empty());
+        let expanded = queue.surface_wake_named_for_recipient(WORKER, Some(SESSION), &[idle]).unwrap();
+        assert_eq!(expanded.iter().map(|row| row.prompt.as_str()).collect::<Vec<_>>(), [body]);
+    }
+
+    // A body too long for any hook is typed whole, once.
+    let long = "One numbered detail of the brief. ".repeat(320);
+    let long_id = send("supervisor", &long, "long");
+    passes(&mut factory.daemon, IDLE).await;
+    assert_eq!(receiver.inputs(long_id), 1);
+    assert_eq!(receiver.typed().matches(long.trim()).count(), 1);
+    assert!(receiver.teams().is_empty());
+
+    // A draft is left alone; the row waits for the composer.
+    let drafted = send("supervisor", "Check the flaky test.", "draft");
+    factory.daemon.app.mux.get(WORKER).unwrap()
+        .deliver_user_input(b"half a thought", cas_mux::UserInputKind::KeyStream).await.unwrap();
+    passes(&mut factory.daemon, IDLE).await;
+    assert_eq!(receiver.inputs(drafted), 0);
+    assert!(queue.queued_prompt(drafted).unwrap().unwrap().processed_at.is_none());
+    factory.daemon.app.mux.get(WORKER).unwrap()
+        .deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
+    passes(&mut factory.daemon, IDLE).await;
+    assert_eq!(receiver.inputs(drafted), 1);
+}
+
+/// cas-02e81c1a: typing proves nothing was read. An idle worker that starts no
+/// turn is typed one more pointer. If the daemon restarts first, the durable
+/// sweep sends the body once.
+#[tokio::test]
+pub async fn a_lost_check_pointer_is_recovered_live_and_after_a_restart_cas_02e81c1a() {
+    let mut factory = BusyWorkerFactory::new(&[]).await;
+    let receiver = Receiver::attach(&mut factory).await;
+    let queue = factory.queue();
+    let body = "Detached job b1 exited with 0: 14 passed.";
+    let cas_store::EnqueueIdempotentResult::Created(id) = queue
+        .enqueue_idempotent("worker-check", WORKER, body, Some(SESSION), None, None, "lost", Some(&cas_store::QueueOrigin::Daemon))
+        .unwrap() else { panic!() };
+    passes(&mut factory.daemon, IDLE).await;
+    assert_eq!(receiver.inputs(id), 1);
+    assert_eq!(queue.recipient_receipt(id, WORKER).unwrap().map(cas_store::SurfacingSource::is_surfaced), Some(false));
+
+    // An idle transcript with no turn since the delivery.
+    let slug = crate::factory_context_reset::claude_project_slug(&factory.clone_path.to_string_lossy());
+    let transcript = factory.claude_config.join("projects").join(slug).join("worker-id.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type": "system", "subtype": "turn_duration",
+        "timestamp": chrono::Utc::now() - chrono::Duration::minutes(5)}))).unwrap();
+    factory.daemon.normal_delivery_probes.get_mut(&id).expect("a pointer is watched").next_check_at = Some(Instant::now());
+    passes(&mut factory.daemon, IDLE).await;
+    assert_eq!(receiver.inputs(id), 2, "one retry: {:?}", receiver.typed());
+
+    // Restart: a new daemon has no probe, only the stored receipt.
+    drop(factory.daemon);
+    for socket in ["test.sock", "gui.sock"] { std::fs::remove_file(factory.cas_dir.join(socket)).unwrap(); }
+    let mut restarted = super::provisioning_tests::daemon(&factory.cas_dir);
+    restarted.teams = Some(super::teams::TeamsManager::new(SESSION));
+    restarted.app.add_worker_name_for_test(WORKER);
+    rusqlite::Connection::open(factory.cas_dir.join("cas.db")).unwrap().execute(
+        "UPDATE prompt_queue_recipient_seen SET seen_at = ?1 WHERE prompt_id = ?2",
+        rusqlite::params![(chrono::Utc::now() - chrono::Duration::minutes(4)).to_rfc3339(), id]).unwrap();
+    for _ in 0..2 { restarted.fallback_unsurfaced_teams_pointers(queue.as_ref()).await; }
+    assert_eq!(receiver.teams().len(), 1);
+    assert!(receiver.teams()[0].contains(body));
 }
 
 fn stalled_events(cas_dir: &std::path::Path) -> Vec<crate::factory::director::DirectorEvent> {

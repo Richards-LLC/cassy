@@ -38,6 +38,7 @@ use super::delivery_wakes::{
     LIFECYCLE_RENUDGE_INTERVAL,
     MAX_CONSECUTIVE_WAKE_GATE_DECLINES,
     SILENCE_FOR_IDLE_RECIPIENT_WAKE,
+    claude_redelivery_delay,
 };
 use super::queue_selection::{batch_member_body, worker_recipient_shut_down};
 use crate::factory::daemon::{FactoryDaemon, hooks, PendingSpawn};
@@ -1000,6 +1001,14 @@ impl FactoryDaemon {
             // has ended. The timestamp is durable, so this also works after a
             // daemon restart and remains bounded by each redelivery budget.
             super::super::loop_watchdog::mark(super::super::loop_watchdog::Step::prompt_queue("prompt queue: wake gate"));
+            // cas-02e81c1a: a directed Claude Teams worker row has one input,
+            // typed into its pane. A Teams copy beside it is a second prompt
+            // for the same id. A row that already has a copy (an earlier
+            // daemon's) settles through that copy.
+            let worker_pane_only = claude_inbox_target
+                && pane_target != self.app.supervisor_name()
+                && !queued.urgent
+                && !deferred_inbox_recorded;
             let retry_at_turn_end = facts
                 .wake_gate
                 .and_then(|(_, last_attempt)| last_attempt)
@@ -2224,6 +2233,9 @@ impl FactoryDaemon {
                                     declines,
                                     claude_inbox_target,
                                 );
+                                if worker_pane_only {
+                                    self.queue_jobs.inline_parked.insert(queued.id, (queued.clone(), chrono::Utc::now()));
+                                }
                                 self.queue_jobs.release_inject_claim(
                                     self.app.cas_dir(),
                                     queued.id,
@@ -2247,6 +2259,28 @@ impl FactoryDaemon {
                             ),
                         }
                     }
+                    if worker_pane_only && !worker_is_idle {
+                        // Nothing is written: the released row stays readable
+                        // by the worker's next hook, and a turn end or the
+                        // durable recheck offers the pane input again.
+                        let recheck = claude_redelivery_delay(
+                            facts.wake_gate.map_or(0, |(declines, _)| declines).saturating_add(1),
+                        );
+                        self.queue_jobs.stamp(self.app.cas_dir(), queued.id, &queued.target,
+                            super::super::prompt_queue_jobs::QueueStamp::WakeAttempt {
+                                attempt: cas_store::WakeAttempt::NotAttempted,
+                                detail: Some(wake_decision.status_detail()),
+                            });
+                        self.queue_jobs.stamp(self.app.cas_dir(), queued.id, &queued.target,
+                            super::super::prompt_queue_jobs::QueueStamp::ParkBusy {
+                                detail: wake_decision.status_detail(),
+                                recheck_at: chrono::Utc::now() + chrono::Duration::from_std(recheck).unwrap(),
+                            });
+                        self.queue_jobs.inline_parked.insert(queued.id, (queued.clone(), chrono::Utc::now()));
+                        self.queue_jobs.release_inject_claim(self.app.cas_dir(), queued.id, &queued.target);
+                        self.queue_jobs.record_outcome(queued.id, &queued.target, inject_generation);
+                        continue;
+                    }
                     if worker_is_idle && is_supervisor_target {
                         supervisor_wake_sent = true;
                     }
@@ -2259,7 +2293,7 @@ impl FactoryDaemon {
                     // so it withdraws itself once the merge lands instead of
                     // being read later as an outstanding ask.
                     super::super::loop_watchdog::mark(super::super::loop_watchdog::Step::prompt_queue("prompt queue: transport"));
-                    if inline_supervisor_body || super::super::delivery::choose_channel(
+                    if inline_supervisor_body || worker_pane_only || super::super::delivery::choose_channel(
                         self.app.harness_for(&pane_target), self.teams.is_some(),
                     ) == super::super::delivery::DeliveryChannel::Pty {
                         let harness = self.app.harness_for(&pane_target);
@@ -2281,9 +2315,13 @@ impl FactoryDaemon {
                             );
                             text
                         } else {
+                            // The hook expands a pointer; a body too long for
+                            // any hook is typed whole.
+                            let pointer = (worker_pane_only && cas_store::fits_hook_surface(&queued.prompt))
+                                .then(|| super::super::delivery::pointer_wake_payload(&inbox_source, Some(queued.id)));
                             super::super::delivery::prepare_pty_machine_delivery(
-                                self.app.cas_dir(), &pane_target, harness,
-                                &inbox_source, &prompt_with_instructions, Some(queued.id),
+                                self.app.cas_dir(), &pane_target, harness, &inbox_source,
+                                pointer.as_deref().unwrap_or(&prompt_with_instructions), Some(queued.id),
                             )
                         };
                         match self.app.mux.begin_inject(&pane_target, &payload) {

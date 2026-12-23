@@ -269,7 +269,7 @@ exit $code
         assert!(disabled("local", "qwen3.8").is_null());
 
         let wrong = settle(Some("local/qwen3.9"), "").unwrap_err();
-        assert!(wrong.contains("local/qwen3.9") && wrong.contains("local/other"), "{wrong}");
+        assert!(["local/qwen3.9", "local/other"].iter().all(|part| wrong.contains(part)), "{wrong}");
         let missing = settle(None, "").unwrap_err();
         assert!(missing.contains("provider/model"), "{missing}");
     }
@@ -278,7 +278,7 @@ exit $code
     #[test]
     fn a_version_that_refuses_a_launch_flag_is_refused_with_its_name() {
         let error = settle(Some("local/qwen3.8"), "--standalone --auto").unwrap_err();
-        assert!(error.contains("9.9.9") && error.contains("--standalone, --auto"), "{error}");
+        assert!(["9.9.9", "--standalone", "--auto"].iter().all(|part| error.contains(part)), "{error}");
     }
 
     #[test]

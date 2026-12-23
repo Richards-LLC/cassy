@@ -120,7 +120,7 @@ fn batch_lane_with_four_merged_tips_asks_git_each_ancestry_pair_once_cas_9184() 
     assert!(cold > 12, "the batch walk asks about its side commits: {cold}");
     assert_eq!(repeated, cold, "no memo, so a second walk costs the same");
 
-    let mut memo = crate::git_evidence::AncestryMemo::default();
+    let memo = crate::git_evidence::ReadMemo::default();
     let _scope = memo.enter();
     let (first, again) = (walk(), walk());
     assert!(first < cold, "the first walk asks each distinct pair once: {first} of {cold}");

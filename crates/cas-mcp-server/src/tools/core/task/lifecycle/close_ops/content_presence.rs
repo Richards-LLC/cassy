@@ -349,17 +349,20 @@ pub(in super::super) fn prewalk_in_parent_deliveries(
     commits: &[String],
     parent_branch: &str,
     carrier: &str,
-    carries_source: &std::cell::OnceCell<bool>,
+    carries_source: &std::sync::OnceLock<bool>,
 ) {
     let mut by_target: std::collections::BTreeMap<String, Vec<_>> = Default::default();
-    for commit in commits {
+    let requested = measure_in_parallel(commits, |commit| {
         let selected = match in_parent_artifact_split(repo, commit, parent_branch, carrier, carries_source) {
             None => None,
-            Some((_, _, measured)) if measured.is_empty() => continue,
+            Some((_, _, measured)) if measured.is_empty() => return None,
             Some((_, _, measured)) => Some(measured),
         };
-        let Some(target) = in_parent_target(repo, commit, parent_branch) else { continue };
+        let target = in_parent_target(repo, commit, parent_branch)?;
         let requests = line_requests(repo, commit, &target, selected.as_deref(), &ContentBoundary::AttributedCommit);
+        Some((target, requests))
+    });
+    for (target, requests) in requested.into_iter().flatten() {
         by_target.entry(target).or_default().extend(requests);
     }
     for (target, requests) in by_target {
@@ -562,33 +565,41 @@ where
     }
     let deadline = epic_measurement::deadline();
     let promotion_notes = PromotionAudit::current();
+    let reads = crate::git_evidence::ReadMemo::current();
     let width = std::thread::available_parallelism()
         .map_or(4, |count| count.get())
         .clamp(1, 8);
-    let mut answers = Vec::with_capacity(items.len());
-    for chunk in items.chunks(width) {
-        std::thread::scope(|scope| {
-            let measure = &measure;
-            let running: Vec<_> = chunk
-                .iter()
-                .map(|item| {
-                    let promotion_notes = promotion_notes.clone();
-                    scope.spawn(move || {
-                        let _deadline = epic_measurement::Scope::inherit(deadline);
-                        let _audit = PromotionAudit::inherit(promotion_notes);
-                        measure(item)
-                    })
+    // Threads take the next item as they finish, so one slow path does not
+    // hold up the rest.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut answers: Vec<Option<R>> = items.iter().map(|_| None).collect();
+    std::thread::scope(|scope| {
+        let (measure, next) = (&measure, &next);
+        let running: Vec<_> = (0..width.min(items.len()))
+            .map(|_| {
+                let promotion_notes = promotion_notes.clone();
+                let reads = reads.clone();
+                scope.spawn(move || {
+                    let _deadline = epic_measurement::Scope::inherit(deadline);
+                    let _audit = PromotionAudit::inherit(promotion_notes);
+                    let _reads = reads.as_ref().map(crate::git_evidence::ReadMemo::enter);
+                    let mut mine = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(index) else { break mine };
+                        mine.push((index, measure(item)));
+                    }
                 })
-                .collect();
-            for proof in running {
-                match proof.join() {
-                    Ok(answer) => answers.push(answer),
-                    Err(panic) => std::panic::resume_unwind(panic),
-                }
+            })
+            .collect();
+        for proofs in running {
+            match proofs.join() {
+                Ok(mine) => mine.into_iter().for_each(|(index, answer)| answers[index] = Some(answer)),
+                Err(panic) => std::panic::resume_unwind(panic),
             }
-        });
-    }
-    answers
+        }
+    });
+    answers.into_iter().map(|answer| answer.expect("every item was measured")).collect()
 }
 
 /// Retain the existing text ownership/revert fence for a batch squash.
@@ -633,7 +644,7 @@ pub(in super::super) fn delivery_content_presence_in_parent_leaving_artifacts(
     delivery_commit: &str,
     parent_branch: &str,
     carrier: &str,
-    carries_source: &std::cell::OnceCell<bool>,
+    carries_source: &std::sync::OnceLock<bool>,
     owners: &[&str],
 ) -> DeliveryContentPresence {
     let Some((paths, artifacts, measured)) =
@@ -676,7 +687,7 @@ pub(super) fn in_parent_artifact_split(
     delivery_commit: &str,
     parent_branch: &str,
     carrier: &str,
-    carries_source: &std::cell::OnceCell<bool>,
+    carries_source: &std::sync::OnceLock<bool>,
 ) -> Option<(Vec<String>, Vec<String>, Vec<String>)> {
     let paths = crate::bounded_process::Command::new("git")
         .args([

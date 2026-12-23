@@ -1374,7 +1374,7 @@ pub async fn a_restarted_opencode_supervisor_replaces_the_one_it_killed() {
     std::fs::create_dir_all(&bin).unwrap();
     for (name, body) in [
         ("cas", "exit 0"),
-        ("opencode", r#"[ "$1" = models ] && { echo local/one; exit 0; }
+        ("opencode", r#"[ "$1" = models ] && { echo standin/one; exit 0; }
 for flag; do [ "$flag" = --cassy-flag-check ] && { echo "Unrecognized flag: $flag" >&2; exit 1; }; done
 exec /bin/sleep 30"#),
     ] {
@@ -1393,7 +1393,7 @@ exec /bin/sleep 30"#),
         cas_root: Some(cas.clone()),
         cli,
         worker_cli: cli,
-        model: Some("local/one".into()),
+        model: Some("standin/one".into()),
         effort: None,
         teams: None,
         gateway_routed: false,

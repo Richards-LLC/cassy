@@ -606,9 +606,12 @@ mod tests {
     }
 
     #[test]
-    fn latest_receipts_are_unique_by_harness() {
+    fn latest_receipts_are_unique_by_harness_and_model() {
         let receipts = harness_conformance_receipts().unwrap();
-        let unique: HashSet<Harness> = receipts.iter().map(|receipt| receipt.harness).collect();
+        let unique: HashSet<_> = receipts
+            .iter()
+            .map(|receipt| (receipt.harness, receipt.serving_identity.as_ref().map(|identity| &identity.model)))
+            .collect();
         assert_eq!(receipts.len(), unique.len());
     }
 

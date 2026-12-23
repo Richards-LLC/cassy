@@ -10,4 +10,3 @@ use walkdir::WalkDir;
 
 #[cfg(unix)]
 mod retirement;
-

@@ -20,7 +20,7 @@
       "evidence_refs": [
         "binary-pin"
       ],
-      "detail": "The installed default is /home/pippenz/.opencode/bin/opencode, version 2.6.7, SHA-256 e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f. Every live check ran on it, started by the factory daemon of Cassy 5.24.0, with a copy of the operator's own OpenCode settings and Qwen4-35B-A3B (UD-Q4_K_M) on llama-server with one slot."
+      "detail": "The installed default is /home/pippenz/.opencode/bin/opencode, version 2.6.7, SHA-256 e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f. Every live check ran on it, started by the factory daemon of the released Cassy build c9e36f9, with a copy of the operator's own OpenCode settings and Qwen4-35B-A3B (UD-Q4_K_M) on llama-server with one slot."
     },
     {
       "id": "interactive_pty_injection_and_cancel",

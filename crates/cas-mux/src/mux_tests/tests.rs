@@ -1834,9 +1834,7 @@ fn build_add_worker_config_propagates_factory_session_for_dynamic_spawns() {
         assert!(!config.args.iter().any(|arg| arg.contains(assignment)),
             "the assigned launch must keep the brief out of argv for {cli:?}");
         assert_eq!(env_value(&config, "CAS_INTERNAL_WORKER_STARTUP_BRIEF"), Some(assignment));
-
     }
-
 }
 
 #[test]

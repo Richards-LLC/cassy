@@ -193,6 +193,81 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
     }
 }
 
+/// cas-fc54: staffing production work the worker guards refuse warns on spawn, create,
+/// assignment and transfer, and is never refused. Ordinary work and prohibitions stay quiet.
+#[tokio::test]
+async fn staffing_privileged_production_work_warns_the_supervisor() {
+    use cas_types::{Agent, AgentRole, Task};
+    use rmcp::handler::server::wrapper::Parameters;
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_SESSION_ID", "privileged-staffing");
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let temp = tempfile::tempdir().expect("temp project");
+    let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let core = CasCore::with_daemon(cas_root.clone(), None, None);
+    let task_store = core.open_task_store().expect("open task store");
+    task_store.init().expect("init task store");
+    let agents = crate::store::open_agent_store(&cas_root).unwrap();
+    let register = |id: &str, name: &str, role: AgentRole| {
+        let mut agent = Agent::new(id.into(), name.into());
+        agent.role = role;
+        agents.register(&agent).unwrap();
+    };
+    register("privileged-staffing", "calm-owl-1", AgentRole::Supervisor);
+    #[cfg(feature = "mcp-proxy")]
+    let service = CasService::new(core, None);
+    #[cfg(not(feature = "mcp-proxy"))]
+    let service = CasService::new(core);
+    let warns = |response: rmcp::model::CallToolResult| {
+        assert_ne!(response.is_error, Some(true), "a warning never refuses: {response:?}");
+        let text = response.content.into_iter().filter_map(|content| match content {
+            rmcp::model::ContentBlock::Text(text) => Some(text.text),
+            _ => None,
+        }).collect::<Vec<_>>().join("\n");
+        crate::gates::codes_in(&text).contains(&"N-118")
+    };
+
+    let incident = "Production rollout: Vercel promotion and Neon primary migration";
+    let ordinary = "Add a migration for the local store and fix vercel.json parsing";
+    for (index, (title, brief, expected)) in [
+        (incident, "Start with the notes.", true),
+        ("Finish the rollout", "Run `vercel env pull` first.", true),
+        ("Finish the rollout", "Apply the pending migrations to the production database.", true),
+        ("Finish the rollout", "Call mcp__vercel__deploy when green.", true),
+        (ordinary, "Test it on your own Neon copy.", false),
+        (ordinary, "No Vercel promotion, production migration or credentials.", false),
+    ].into_iter().enumerate() {
+        let id = format!("cas-priv{index}");
+        task_store.add(&Task::new(id.clone(), title.into())).unwrap();
+        let request = serde_json::from_value(serde_json::json!({
+            "action": "spawn_workers", "count": 1, "cli": "claude", "task_id": id, "spawn_brief": brief,
+        })).unwrap();
+        assert_eq!(warns(service.factory_spawn_workers(request).await.unwrap()), expected, "{title}: {brief}");
+    }
+
+    // A worker owns one task, so every step staffs a fresh one.
+    for (row, title, expected) in [("quiet", incident, true), ("swift", ordinary, false)] {
+        let [created, assigned, moved] = ["wren", "hawk", "otter"].map(|name| format!("{row}-{name}-12"));
+        for worker in [&created, &assigned, &moved] {
+            register(worker, worker, AgentRole::Worker);
+        }
+        let id = format!("cas-assign-{row}");
+        task_store.add(&Task::new(id.clone(), title.into())).unwrap();
+        for request in [
+            serde_json::json!({"action": "create", "title": title, "risk": "none", "confirm_warning": true, "assignee": created}),
+            serde_json::json!({"action": "update", "id": id, "assignee": assigned}),
+            serde_json::json!({"action": "transfer", "id": id, "to_agent": moved, "supervisor_override": true, "reason": "fixture"}),
+        ] {
+            let response = service.task(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
+            assert_eq!(warns(response), expected, "{request}");
+        }
+    }
+    let own = service.task(Parameters(serde_json::from_value(serde_json::json!({
+        "action": "create", "title": incident, "risk": "none", "confirm_warning": true, "assignee": "calm-owl-1",
+    })).unwrap())).await.unwrap();
+    assert!(!warns(own), "a supervisor may own privileged work");
+}
+
 /// GH #257: spawning is another planning write moment. Its ordinary queue
 /// receipt must carry a matching project memory, not require a separate
 /// pull/search after the worker request was already made.

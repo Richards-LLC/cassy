@@ -1199,7 +1199,7 @@ pub struct CoordinationRequest {
     /// Typed Commander turn kind for `target=operator`, or a worker action sent
     /// to its same-session supervisor.
     #[schemars(
-        description = "message: target=operator Commander kind: answer, status, receipt, ask, or blocker. Worker to same-session supervisor: kind=status requests a typed action wake."
+        description = "message: target=operator Commander kind: answer, status, receipt, ask, or blocker. Worker to same-session supervisor: kind=ask wakes it for a supervisor-only step; kind=status with need: none waits for its next turn."
     )]
     #[serde(default)]
     pub kind: Option<String>,

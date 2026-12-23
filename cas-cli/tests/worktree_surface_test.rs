@@ -3417,7 +3417,6 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
             }
             "unpublished promotion" | "unpublished cleanup" => {
                 #[cfg(unix)] {
-                    use std::os::unix::fs::PermissionsExt;
                     run_git(&["checkout", "epic/rebound"], &fixture.repo.root);
                     if change == "unpublished cleanup" {
                         std::fs::write(fixture.repo.root.join("independent.txt"), "Sibling retained after rollback\n").unwrap();
@@ -3429,16 +3428,17 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
                     std::fs::write(fixture.repo.root.join("README.md"), operator_edit).unwrap();
                     let target_before_push = git_stdout(&fixture.repo.root, &["rev-parse", "epic/rebound"]);
                     let hook = fixture.repo.root.join(".git/hooks/pre-push");
-                    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-                    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+                    cas::test_paths::warm_stub(&hook, "#!/bin/sh\nexit 1\n");
                     let mut attempt = merge.clone();
                     attempt.cleanup = Some(change == "unpublished cleanup");
                     let failed = fixture.service.factory(Parameters(attempt)).await.unwrap();
-                    // pin: a rejected push must leave the publication explicitly unconfirmed.
-                    assert!(get_text(&failed).contains("PUSH NOT CONFIRMED"), "{}", get_text(&failed));
+                    let receipt = failed.structured_content.as_ref().unwrap_or_else(|| panic!("no recovery receipt: {}", get_text(&failed)));
+                    assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", &format!("{}^@", receipt["candidate"].as_str().unwrap())]), format!("{target_before_push}\n{}", fixture.tip));
+                    assert_eq!([&receipt["code"], &receipt["next_action"], &receipt["local_target"], &receipt["origin_target"]],
+                        ["merge_candidate_unconfirmed", "retry_worktree_merge", &target_before_push, &target_before_push]);
                     std::fs::remove_file(hook).unwrap();
-                    assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", "epic/rebound"]),
-                        target_before_push, "a rejected reviewed push cannot leave this delivery in the shared target for another lane to publish");
+                    assert_eq!([&fixture.repo.root, fixture.origin.path()].map(|repo| git_stdout(repo, &["rev-parse", "refs/heads/epic/rebound"])),
+                        [target_before_push.as_str(); 2], "a rejected reviewed push cannot leave this delivery in the shared target for another lane to publish");
                     assert_eq!(std::fs::read_to_string(fixture.repo.root.join("README.md")).unwrap(), operator_edit);
                     assert!(fixture.worker.exists(), "source cleanup must wait for confirmed publication");
                     assert_eq!(git_stdout(&fixture.worker, &["rev-parse", "HEAD"]), fixture.tip);

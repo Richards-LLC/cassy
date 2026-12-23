@@ -122,17 +122,20 @@ async fn a_capped_worker_ask_wakes_the_idle_supervisor_at_once_cas_922d() {
     assert_eq!(wake_attempt(&mut daemon, id).await, cas_store::WakeAttempt::Fired);
 }
 
-/// Send as a registered worker through the real coordination tool.
-async fn worker_sends(cas_dir: &std::path::Path, sender: &str, fields: serde_json::Value) -> i64 {
+/// Send as a registered worker through the real coordination tool. Returns
+/// the queue row and the send result.
+async fn worker_sends(cas_dir: &std::path::Path, sender: &str, fields: serde_json::Value) -> (i64, String) {
     let body = fields["message"].as_str().unwrap().to_string();
     let mut request = serde_json::json!({"action": "message", "target": "supervisor", "summary": "Review of cas-21f1"});
     request.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
     let sent = test_hooks().service_for(cas_dir, sender.into())
         .coordination(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
     assert_ne!(sent.is_error, Some(true), "{sent:?}");
-    rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap()
+    let receipt = sent.content.iter().filter_map(|c| c.as_text().map(|t| t.text.clone())).collect();
+    let id = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap()
         .query_row("SELECT MAX(id) FROM prompt_queue WHERE instr(prompt, ?) > 0", [body], |row| row.get(0))
-        .expect("the message is queued")
+        .expect("the message is queued");
+    (id, receipt)
 }
 
 /// GH #2949: a worker's finished review waited 29 minutes for an idle Codex
@@ -143,6 +146,10 @@ async fn worker_sends(cas_dir: &std::path::Path, sender: &str, fields: serde_jso
 /// A receipt, a wake=false status with a real need and routine status stay
 /// quiet, and the later hook showing them is reported as passive, never as
 /// their wake.
+///
+/// cas-88792539: a QA handoff whose status says `need: none` stays routine even
+/// when its prose asks for a supervisor step. Its send result names the route
+/// that wakes, and the same worker taking that route wakes the supervisor once.
 #[tokio::test(flavor = "current_thread")]
 async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949() {
     use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture_child, fixture_for};
@@ -151,13 +158,15 @@ async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949() {
     }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     // A fresh idle pane each: the current answer control, then the #2949 fix.
+    let handoff = "status: partial\nproof: qa-evidence.md, 6 of 6 rows PASS\nneed: none\nPlease record the QA receipt for cas-21f1; only the supervisor can.";
     let actionable = [
-        (serde_json::json!({"kind": "answer",
+        ("worker-id", serde_json::json!({"kind": "answer",
             "message": "Review of cas-21f1: REQUEST CHANGES. The guard misses the parked anchor."}), 0, "immediate"),
-        (serde_json::json!({"kind": "status",
+        ("worker-id", serde_json::json!({"kind": "status",
             "message": "status: partial\nneed: direct the author to repair the cas-21f1 guard on the existing worker"}), 21, "debounced"),
+        ("routine-id", serde_json::json!({"kind": "ask", "message": handoff}), 0, "immediate"),
     ];
-    for (fields, debounce_age, request) in actionable {
+    for (sender, fields, debounce_age, request) in actionable {
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
         env.set("CAS_FACTORY_SESSION", &daemon.session_name);
         let cas_dir = daemon.app.cas_dir().to_path_buf();
@@ -170,18 +179,21 @@ async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949() {
         }
         let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
         let report = |id| queue.message_delivery_report(id).unwrap().unwrap();
-        let quiet = [
+        let sends = [
             worker_sends(&cas_dir, "worker-id", serde_json::json!({
                 "kind": "receipt", "message": "Review receipt: started reviewing cas-21f1."})).await,
             worker_sends(&cas_dir, "quiet-id", serde_json::json!({"kind": "status", "wake": false,
                 "message": "status: partial\nneed: approve the cas-21f1 review scope when convenient"})).await,
             worker_sends(&cas_dir, "routine-id", serde_json::json!({
-                "kind": "status", "message": "status: in_progress\nneed: none, still reviewing cas-21f1"})).await,
+                "kind": "status", "message": handoff})).await,
         ];
+        assert_eq!(sends.each_ref().map(|(_, receipt)| receipt.contains("kind=ask")), [false, false, true], "{sends:?}");
+        let quiet = sends.map(|(id, _)| id);
         for quiet in quiet {
             age(&daemon, quiet, debounce_age);
         }
-        let id = worker_sends(&cas_dir, "worker-id", fields).await;
+        let (id, receipt) = worker_sends(&cas_dir, sender, fields).await;
+        assert!(!receipt.contains("kind=ask"), "{receipt}");
         age(&daemon, id, debounce_age);
         wake_fires(&mut daemon, id).await;
         let input = std::fs::read_to_string(root.path().join("input")).unwrap();

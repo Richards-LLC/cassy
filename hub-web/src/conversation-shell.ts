@@ -482,9 +482,10 @@ export function loadedBadgeContent(doc: Document, parts: { version: string; time
  * Fit the supporting host line to the identity's available width. The machine
  * and the loaded badge never leave it. When the badge's time and then the
  * model label are what keep the machine from its room, they step aside (still
- * heard), as the model already does on a phone. On a desktop the words on the
- * actions beside the identity yield first: they show only while the whole
- * line fits beside them, so a wider header never costs a row or the codename.
+ * heard), as the model already does on a phone. On a desktop the actions
+ * beside the identity yield first: their words show only while the whole line
+ * fits beside them, and they take the row under the identity while that keeps
+ * two pills side by side, so a wider header never costs a row or the codename.
  */
 export function fitConversationHost(root: ParentNode): void {
   const thread = root.querySelector<HTMLElement>(".conversation-reading");
@@ -501,13 +502,28 @@ function measureConversationHost(root: ParentNode): void {
   // cas-d043 QA round 1: on a phone the header's codename shows whole or
   // steps aside, never as a cut slot beside the machine.
   const phoneHeader = media("(max-width: 53rem), (max-height: 30rem) and (pointer: coarse)");
-  const actions = identity.parentElement?.querySelector<HTMLElement>(":scope > .conversation-header-actions");
-  // Measured with the words showing, so the choice never depends on the last one.
+  const topline = identity.parentElement;
+  const actions = topline?.querySelector<HTMLElement>(":scope > .conversation-header-actions");
+  // Measured from the widest arrangement, so the choice never depends on the last one.
   actions?.classList.remove("labels-aside");
+  topline?.classList.remove("actions-below");
   // A phone's actions are icons already, and the short header draws no host line to make room for.
-  if (fitHostLine(identity, host, phoneHeader) || !actions || phoneHeader || media("(max-height: 30rem)")) return;
-  if (![...actions.querySelectorAll(".action-label")].some(label => label.getClientRects().length)) return;
-  actions.classList.add("labels-aside");
+  if (fitHostLine(identity, host, phoneHeader) || !topline || !actions || phoneHeader || media("(max-height: 30rem)")) return;
+  if ([...actions.querySelectorAll(".action-label")].some(label => label.getClientRects().length)) {
+    actions.classList.add("labels-aside");
+    fitHostLine(identity, host, phoneHeader);
+  }
+  // Two pills that still stack beside the actions cost more rows than the actions do under the identity, so the
+  // actions go there whenever that seats the pills side by side.
+  const stacked = (): boolean => {
+    const [model, usage] = [...host.querySelectorAll<HTMLElement>(".conversation-pill")].map(pill => pill.getBoundingClientRect());
+    return !!model && !!usage && model.height > 0 && usage.top >= model.bottom - 1;
+  };
+  if (!stacked()) return;
+  topline.classList.add("actions-below");
+  fitHostLine(identity, host, phoneHeader);
+  if (!stacked()) return;
+  topline.classList.remove("actions-below");
   fitHostLine(identity, host, phoneHeader);
 }
 

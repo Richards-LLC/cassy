@@ -140,7 +140,7 @@ async function askCassyGuard({ tool, input }) {
   if (/mcp_execute$/i.test(tool) && violetDispatch(input?.code)) return;
   const hookInput = { session_id: CAS_SESSION_ID, cwd: DIRECTORY, hook_event_name: "PreToolUse", tool_name: tool, tool_input: input ?? {} };
   const result = await new Promise((resolve, reject) => {
-    const unavailable = (why) => reject(new Error(`CASSY GUARD UNAVAILABLE: \`cas hook PreToolUse\` ${why}, so this ${tool} call was refused and nothing ran. Retry it; if it keeps failing, tell the supervisor or the operator.`));
+    const unavailable = (why) => reject(new Error(`CASSY GUARD UNAVAILABLE: \`cas hook PreToolUse\` ${why}, so this ${tool} call was refused and nothing ran. Retry it; if it keeps failing, tell the supervisor or the operator. [H-01]`));
     const child = spawn("cas", ["hook", "PreToolUse"], { cwd: DIRECTORY, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     const timer = setTimeout(() => { child.kill(); unavailable(`did not answer in ${GUARD_TIMEOUT_MS / 1000} s`); }, GUARD_TIMEOUT_MS);

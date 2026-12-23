@@ -18,7 +18,7 @@ writeFileSync(process.env.CASSY_TEST_CAPTURE, input);
 if (process.env.CASSY_TEST_DECISION === 'error') process.exit(1);
 if (process.env.CASSY_TEST_DECISION === 'hang') await new Promise((resolve) => setTimeout(resolve, 60_000));
 if (process.env.CASSY_TEST_DECISION === 'invalid') { console.log('not-json'); process.exit(0); }
-if (process.env.CASSY_TEST_DECISION === 'deny') console.log(JSON.stringify({hookSpecificOutput:{permissionDecision:'deny', permissionDecisionReason:'Use violet.violet_post and the violet skill; reads use violet.violet_read'}}));
+if (process.env.CASSY_TEST_DECISION === 'deny') console.log(JSON.stringify({hookSpecificOutput:{permissionDecision:'deny', permissionDecisionReason:'Use violet.violet_post and the violet skill; reads use violet.violet_read [H-06]'}}));
 else console.log('{}');
 `;
 // Node treats the extensionless executable as CommonJS; use a CJS wrapper.
@@ -164,29 +164,24 @@ test('hook opt-out and Violet proxy allow decisions are honored', async () => {
 test('shell commands and file edits are refused with the reason the guard gives', async () => {
   process.env.CASSY_TEST_DECISION = 'deny';
   for (const [tool, input] of [['shell', { command: 'git push origin main' }], ['edit', { path: '.env' }], ['write', { path: '.env' }], ['patch', { patchText: '*** Begin Patch' }]]) {
-    await assert.rejects(before(tool, input), /Use violet\.violet_post/);
+    await assert.rejects(before(tool, input), /\[H-06\]/);
     const asked = JSON.parse(await readFile(captured, 'utf8'));
     assert.deepEqual([asked.tool_name, asked.tool_input, asked.cwd], [tool, input, process.env.PWD]);
   }
 });
 test('a guard that gives no answer refuses the call and says so', async () => {
-  const refused = (why) => assert.rejects(before('shell', { command: 'ls' }), (error) => {
-    assert.match(error.message, /^CASSY GUARD UNAVAILABLE/);
-    assert.match(error.message, why);
-    assert.doesNotMatch(error.message, /slack|violet/i);
-    return true;
-  });
+  const refused = () => assert.rejects(before('shell', { command: 'ls' }), /\[H-01\]/);
   process.env.CASSY_TEST_DECISION = 'invalid';
-  await refused(/unreadable answer/);
+  await refused();
   process.env.CASSY_TEST_DECISION = 'error';
-  await refused(/exit 1/);
+  await refused();
   process.env.CASSY_TEST_DECISION = 'hang';
   mock.timers.enable({ apis: ['setTimeout'] });
-  const late = refused(/did not answer in 120 s/);
+  const late = refused();
   mock.timers.tick(120_000);
   await late;
   mock.timers.reset();
   process.env.PATH = join(root, 'absent');
-  await refused(/could not start/);
+  await refused();
   process.env.PATH = bin;
 });

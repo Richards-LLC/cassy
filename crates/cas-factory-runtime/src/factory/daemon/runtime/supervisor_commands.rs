@@ -442,7 +442,7 @@ impl FactoryDaemon {
     }
 }
 
-fn screen(pane: &cas_mux::Pane) -> String {
+pub(super) fn screen(pane: &cas_mux::Pane) -> String {
     (0..pane.rows()).filter_map(|row| pane.dump_live_row(row).ok()).collect::<Vec<_>>().join("\n")
 }
 

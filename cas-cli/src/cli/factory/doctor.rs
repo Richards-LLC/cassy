@@ -341,9 +341,9 @@ fn harness_row(
     gateway: &GatewayReadiness,
 ) -> DoctorRow {
     let pty_harness = pty_harness(harness);
-    let model = cas_factory::default_worker_model_for_cli(harness);
+    let model = crate::factory_preflight::harness_probe_model(pty_harness);
     let account_profile = account_dir_for_harness(pty_harness).unwrap_or_else(|| "default".into());
-    let identity = crate::capability::harness_route_identity(pty_harness, model, &account_profile);
+    let identity = crate::capability::harness_route_identity(pty_harness, &model, &account_profile);
     let capability_status = capability_snapshot.status_at(&identity, CapabilitySnapshot::now_ms());
     let capability = capability_status
         .as_ref()
@@ -376,18 +376,16 @@ fn harness_row(
             CapabilityAvailability::Unknown => DoctorState::Stale,
             CapabilityAvailability::Available => DoctorState::Ok,
         };
-        if let Some(status) = capability_status {
-            row.detail = capability_detail(harness, &status);
-            row.remediation = status.remediation.or_else(|| {
+        if let Some(status) = &capability_status {
+            row.detail = capability_detail(harness, status);
+            row.remediation = status.remediation.clone().or_else(|| {
                 Some(
                     match capability {
                         CapabilityAvailability::Unavailable => match harness {
                             SupervisorCli::Claude => "Run `claude login`, then rerun doctor.",
                             SupervisorCli::Codex => "Run `codex login`, then rerun doctor.",
                             SupervisorCli::Grok => "Sign in to Grok Build, then rerun doctor.",
-                            SupervisorCli::OpenCode => {
-                                "Set QWENCLOUD_TOKEN_PLAN_API_KEY, then rerun doctor."
-                            }
+                            SupervisorCli::OpenCode => "Check the OpenCode provider settings, then rerun doctor.",
                             SupervisorCli::Agy => {
                                 "Launch `agy` once and sign in, then rerun doctor."
                             }
@@ -412,6 +410,12 @@ fn harness_row(
                     .to_string(),
             );
         }
+    }
+    if harness == SupervisorCli::OpenCode
+        && row.state == DoctorState::Ok
+        && let Some(reason) = capability_status.as_ref().and_then(|status| status.reason.as_deref())
+    {
+        row.detail = format!("{} · {reason}", row.detail);
     }
     if harness == SupervisorCli::Claude
         && let CliProbe::Ok { version, .. } = probe
@@ -514,7 +518,7 @@ fn collect_capability_snapshot_with_gateway(
             Some(CliProbe::TimedOut { .. }) => crate::capability::BinaryObservation::TimedOut,
             Some(CliProbe::Missing | CliProbe::Refused { .. }) | None => crate::capability::BinaryObservation::Unavailable,
         };
-        let model = cas_factory::default_worker_model_for_cli(harness).to_string();
+        let model = crate::factory_preflight::harness_probe_model(pty);
         let account_dir = account_dir_for_harness(pty);
         if gateway.covers(harness) && matches!(binary, crate::capability::BinaryObservation::Observed(_)) {
             let profile = account_dir.as_deref().unwrap_or("default");
@@ -1023,9 +1027,9 @@ mod tests {
                     "OpenCode",
                     DoctorState::Missing,
                     CapabilityAvailability::Unavailable,
-                    "OpenCode capability Unavailable: QWENCLOUD_TOKEN_PLAN_API_KEY and the configured credentials file are absent",
+                    "OpenCode capability Unavailable: local-qwen4/qwen4-35b: the local model server did not answer",
                     Some(
-                        "Set QWENCLOUD_TOKEN_PLAN_API_KEY or generate a Token Plan key, then rerun doctor.",
+                        "Run `oc-qwen4`, then rerun doctor.",
                     ),
                 ),
                 qa_row(
@@ -1072,7 +1076,7 @@ mod tests {
                 lines
                     .iter()
                     .any(|line| line
-                        .starts_with("           hint: Set QWENCLOUD_TOKEN_PLAN_API_KEY"))
+                        .starts_with("           hint: Run `oc-qwen4`"))
             );
         }
         // The 83-cell CAS MCP path fits its 62-cell column only shortened at

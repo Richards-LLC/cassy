@@ -84,12 +84,11 @@ pub(super) fn healthy_facts() -> PreflightFacts {
         capability_snapshot: {
             let mut snapshot = cas_factory::CapabilitySnapshot::default();
             for harness in registered_harnesses() {
-                let model =
-                    cas_factory::default_worker_model_for_cli(supervisor_harness(harness));
+                let model = harness_probe_model(harness);
                 let account_profile =
                     account_dir_for_harness(harness).unwrap_or_else(|| "default".into());
                 let identity =
-                    harness_route_identity(harness, model, &account_profile);
+                    harness_route_identity(harness, &model, &account_profile);
                 snapshot.record(
                     identity,
                     cas_factory::CapabilityEvidence::new(

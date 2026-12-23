@@ -145,7 +145,10 @@ pub struct OpenCodeSupportClaim {
 /// Resolve the route-stamped typed receipt that is allowed to back a factory
 /// support claim. A live auth probe proves only that the endpoint answered;
 /// it cannot substitute for the full PTY/session/lifecycle matrix.
-pub fn support_claim_for_selector(selector: &str) -> Result<OpenCodeSupportClaim, String> {
+fn support_claim_for_selector(
+    selector: &str,
+    settings_budget: Option<Duration>,
+) -> Result<OpenCodeSupportClaim, String> {
     let route = opencode_route_for_selector(selector)?;
     let serving_identity = match route {
         ServingRoute::HostedTokenPlan | ServingRoute::HostedPayg => {
@@ -155,7 +158,7 @@ pub fn support_claim_for_selector(selector: &str) -> Result<OpenCodeSupportClaim
             let (provider, model) = selector.split_once('/').ok_or_else(|| {
                 format!("local OpenCode selector {selector:?} must be provider/model")
             })?;
-            let endpoint = cas_pty::opencode_local_endpoint(selector)?;
+            let endpoint = cas_pty::opencode_local_endpoint(selector, settings_budget)?;
             ServingIdentity {
                 provider: provider.to_string(),
                 model: model.to_string(),
@@ -193,13 +196,16 @@ pub fn support_claim_for_selector(selector: &str) -> Result<OpenCodeSupportClaim
 /// matching passing typed receipt. This gate is deliberately independent of
 /// credentials: a valid key and successful tiny completion are necessary but
 /// do not prove the factory lifecycle.
-pub fn require_supported_selector(selector: &str) -> Result<OpenCodeSupportClaim, String> {
-    let claim = support_claim_for_selector(selector)?;
+pub fn require_supported_selector(
+    selector: &str,
+    settings_budget: Option<Duration>,
+) -> Result<OpenCodeSupportClaim, String> {
+    let claim = support_claim_for_selector(selector, settings_budget)?;
     if claim.status == SupportClaimStatus::Supported {
         return Ok(claim);
     }
     Err(format!(
-        "OpenCode route {} for selector {selector:?} at {} remains pending-conformance: no matching passing typed live receipt is embedded; factory spawn was not queued",
+        "OpenCode route {} for selector {selector:?} at {} remains pending-conformance: no matching passing typed live receipt is embedded",
         match claim.route {
             ServingRoute::Local => "local",
             ServingRoute::HostedTokenPlan => "hosted-token-plan",
@@ -567,7 +573,7 @@ pub fn preflight_local_endpoint(endpoint: &str, model: &str, timeout: Duration) 
         .call()
         .map_err(|error| {
             format!(
-                "OpenCode's local model server at {display_endpoint} did not answer: {}. Cassy does not start it. Run `oc-qwen4` in a terminal of your own and keep it open, then spawn again: it loads the model, stops the image services that need the same graphics memory, and unloads the model when you quit it",
+                "OpenCode's local model server at {display_endpoint} did not answer: {}. Cassy does not start it. Run `oc-qwen4` in a terminal of your own and keep it open, then retry. It loads the model, stops the image services that need the same graphics memory, and unloads the model when you quit it",
                 transport_error_class(&error)
             )
         })?
@@ -758,7 +764,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains(&format!("127.0.0.1:{port}")), "{error}");
-
         assert!(!error.contains("secret"), "secret leaked: {error}");
     }
 
@@ -1002,15 +1007,15 @@ mod tests {
             std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
         settings_point_at("http://127.0.0.1:5003/v1");
-        assert_eq!(require_supported_selector("local-qwen4/qwen4-35b").unwrap().route, ServingRoute::Local);
+        assert_eq!(require_supported_selector("local-qwen4/qwen4-35b", None).unwrap().route, ServingRoute::Local);
         // The 1.18.23 Token Plan receipt is history.
         for refused in ["local-qwen4/other", "qwencloud/qwen3.8-max", "alibaba/qwen3.8-max"] {
-            let error = require_supported_selector(refused).unwrap_err();
+            let error = require_supported_selector(refused, None).unwrap_err();
             assert!(error.contains("pending-conformance"), "{error}");
         }
         settings_point_at("http://127.0.0.1:5004/v1");
-        let moved = require_supported_selector("local-qwen4/qwen4-35b").unwrap_err();
+        let moved = require_supported_selector("local-qwen4/qwen4-35b", None).unwrap_err();
         assert!(moved.contains("127.0.0.1:5004"), "{moved}");
-        assert!(require_supported_selector("deepseek/deepseek-flash").is_err());
+        assert!(require_supported_selector("deepseek/deepseek-flash", None).is_err());
     }
 }

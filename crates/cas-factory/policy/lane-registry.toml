@@ -15,10 +15,6 @@ fallbacks = ["codex_sol_6_2_high", "codex_sol_6_1", "codex_sol_6", "codex_sol"]
 model = "grok-4.5"
 effort = "high"
 
-[defaults.opencode]
-model = "qwencloud/qwen3.8-max"
-effort = "medium"
-
 # Antigravity is pinned to Gemini 4 Neon at xhigh (operator, 2026-12-09), so a spawn
 # never depends on the signed-in account's default model.
 [defaults.agy]

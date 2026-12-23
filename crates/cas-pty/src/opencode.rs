@@ -13,6 +13,10 @@ use std::time::Duration;
 /// Environment variable naming an agent's own OpenCode database file.
 pub(crate) const DATABASE_ENV: &str = "OPENCODE_DB";
 
+/// The one hosted model a worker reaches through OpenCode's own login.
+pub const DEEPSEEK_MODEL: &str = "deepseek/deepseek-flash";
+pub const DEEPSEEK_ENDPOINT: &str = "https://api.deepseek.com";
+
 /// A flag no OpenCode has. OpenCode names every flag it does not know before it
 /// starts anything, so adding this one tests the real launch arguments without
 /// opening a session.
@@ -99,9 +103,22 @@ impl OpenCodeAt {
         local_endpoint(&self.config("settings", Some(model))?, model, budget)
     }
 
-    /// Every model a launch from here could name, as `provider/model`.
+    /// Every model a new launch from here could name, as `provider/model`.
+    ///
+    /// OpenCode copies the user's logins into a database only when it creates
+    /// it. A kept one would miss a later login and hold on to a removed one.
     pub fn models(&self) -> Result<Vec<String>, String> {
-        listed_models(&self.config("model-list", None)?)
+        let state = std::env::temp_dir().join(format!("cassy-opencode-{}", uuid::Uuid::new_v4()));
+        let mut config = self.config("model-list", None)?;
+        config.env.push((DATABASE_ENV.to_string(), state.join("opencode.db").display().to_string()));
+        config.env.push(("XDG_STATE_HOME".to_string(), state.join("state").display().to_string()));
+        let mut folder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(&state).map_err(|error| format!("could not create {}: {error}", state.display()))?;
+        let listed = listed_models(&config);
+        std::fs::remove_dir_all(&state).map_err(|error| format!("could not remove {}: {error}", state.display()))?;
+        listed
     }
 }
 

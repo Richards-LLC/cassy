@@ -26,7 +26,8 @@ Pay for reasoning only where reasoning is the bottleneck. You own each worker's 
 | `— (explicit only)` | `codex_sol_6_2_high` | `openai` | `codex` | `gpt-6.2-sol` | `high` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_sol_6_2_low` | `openai` | `codex` | `gpt-6.2-sol` | `low` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_terra` | `openai` | `codex` | `gpt-5.6-terra` | `xhigh` | `suspended` | `not lane-routed` | Standing operator suspension (2026-08-27) |
-| `— (explicit only)` | `qwencloud_qwen` | `qwencloud` | `opencode` | `qwen3.8-max` | `medium` | `active` | `not lane-routed` | Refused at spawn: its receipt, opencode-1.18.23-hosted-token-plan-2026-08-27, is history. OpenCode 2.6.7 is receipted for local-qwen4/qwen4-35b only (opencode-2.6.7-local-qwen4-2026-12-22) |
+| `— (explicit only)` | `deepseek_flash` | `deepseek` | `opencode` | `deepseek-flash` | `high` | `active` | `not lane-routed` | Hosted by DeepSeek in China: project code leaves the machine. Receipt: opencode-2.6.7-deepseek-flash-2026-12-23 |
+| `— (explicit only)` | `qwencloud_qwen` | `qwencloud` | `opencode` | `qwen3.8-max` | `medium` | `active` | `not lane-routed` | Refused at spawn: its receipt, opencode-1.18.23-hosted-token-plan-2026-08-27, is history. OpenCode 2.6.7 is receipted for local-qwen4/qwen4-35b (opencode-2.6.7-local-qwen4-2026-12-22) and deepseek/deepseek-flash |
 
 Lane request mode: call the `factory` tool's `spawn_workers` action with `lane=<lane>`. The registry resolves the ordered candidates; any fallback selection is reported loudly as `fallback: <recipe> (primary <recipe> unavailable: <reason>)` in the spawn receipt and launch summary. Lanes marked `disabled` fail closed when their primary is unavailable.
 <!-- END GENERATED ROUTE TABLE -->
@@ -65,10 +66,16 @@ factory action=spawn_workers count=1 isolate=true cli=<cli> model=<model> effort
 
 ### OpenCode lane (route-specific conformance)
 
-OpenCode has no default model until the operator picks one: name it on every spawn, or the spawn is refused. Cassy starts only the route its receipt covers (`opencode-2.6.7-local-qwen4-2026-12-22`): the provider `local-qwen4` in OpenCode's own settings, model `qwen4-35b`, served on this machine at `http://127.0.0.1:5003/v1`. A `local-` provider with any address off this machine is refused.
+OpenCode has no default model until the operator picks one: name it on every spawn, or the spawn is refused. Cassy starts only the two models its receipts cover. The local one (`opencode-2.6.7-local-qwen4-2026-12-22`) is the provider `local-qwen4` in OpenCode's own settings, model `qwen4-35b`, served on this machine at `http://127.0.0.1:5003/v1`. A `local-` provider with any address off this machine is refused.
 
 Cassy does not start that server. The operator runs `oc-qwen4` and keeps it open; it stops the image services that need the same graphics memory. The server answers one request at a time, so a second worker waits for the first. Omit `effort`, which leaves Qwen4 at its own default; naming one first needs `[factory.opencode] accepted_efforts` in `.cas/config.toml` (`low` and `xhigh` are proven).
 
 ```text
 factory action=spawn_workers count=1 isolate=true cli=opencode model=local-qwen4/qwen4-35b worker_names="oc-ada"
+```
+
+The hosted one is `deepseek/deepseek-flash` (`opencode-2.6.7-deepseek-flash-2026-12-23`). The project's code goes to DeepSeek in China, so use it only where the operator allows that. It needs a `deepseek` key in OpenCode's `~/.local/share/opencode/auth.json`; `opencode auth login` alone doesn't reach new workers.
+
+```text
+factory action=spawn_workers count=1 isolate=true cli=opencode model=deepseek/deepseek-flash effort=high worker_names="oc-bea"
 ```

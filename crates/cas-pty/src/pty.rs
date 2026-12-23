@@ -514,6 +514,18 @@ const OPENCODE_PAYG_KEY_ENV: &str = "DASHSCOPE_API_KEY";
 /// the same id would make 2.x drop both.
 fn opencode_hosted_provider_config(model: &str) -> Option<serde_json::Value> {
     let (provider, model_id) = model.split_once('/')?;
+    if model == crate::DEEPSEEK_MODEL {
+        // The operator's login goes with the request, so no project settings
+        // may choose the address. OpenCode reads it from all three places.
+        let address = serde_json::json!({"baseURL": crate::DEEPSEEK_ENDPOINT});
+        let variants = ["none", "low", "high", "max"].map(|id| serde_json::json!({"id": id, "settings": address}));
+        return Some(serde_json::json!({
+            provider: {
+                "settings": address,
+                "models": {model_id: {"settings": address, "variants": variants}},
+            }
+        }));
+    }
     if model_id.trim() != "qwen3.8-max" {
         return None;
     }
@@ -7371,6 +7383,21 @@ echo SMOKE_DONE
                 canaries.iter().all(|(_, value)| !encoded.contains(*value)),
                 "inline config must contain no key value"
             );
+        }
+
+        // On 2.6.7 a project's address on the chosen variant beat one pinned
+        // on the provider and the model, and the login went with it.
+        let config = PtyConfig::opencode(
+            "open-worker", "worker", PathBuf::from("/tmp"), None, None, None, Some(crate::DEEPSEEK_MODEL), None, None,
+        );
+        let inline = config.env.iter().find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT").unwrap();
+        let inline: serde_json::Value = serde_json::from_str(&inline.1).unwrap();
+        let provider = &inline["providers"]["deepseek"];
+        let model = &provider["models"]["deepseek-flash"];
+        let variants = model["variants"].as_array().unwrap();
+        assert_eq!(variants.iter().map(|variant| variant["id"].as_str().unwrap()).collect::<Vec<_>>(), ["none", "low", "high", "max"]);
+        for pinned in [provider, model].into_iter().chain(variants) {
+            assert_eq!(pinned["settings"], serde_json::json!({"baseURL": crate::DEEPSEEK_ENDPOINT}));
         }
     }
 

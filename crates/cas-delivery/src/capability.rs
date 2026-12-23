@@ -82,7 +82,7 @@ pub fn probe_harness(
 }
 
 fn probe_opencode(model: &str, now_ms: u64, deadline: Deadline) -> CapabilityEvidence {
-    use crate::opencode_preflight::{preflight_local_endpoint, require_supported_selector};
+    use crate::opencode_preflight::{preflight_local_endpoint, preflight_opencode_model, require_supported_selector};
 
     if model.is_empty() {
         return unavailable(
@@ -103,6 +103,12 @@ fn probe_opencode(model: &str, now_ms: u64, deadline: Deadline) -> CapabilityEvi
             );
         }
     };
+    if claim.route == cas_pty::ServingRoute::HostedLogin {
+        return match cas_pty::OpenCodeAt::here().and_then(|at| preflight_opencode_model(model, &at)) {
+            Ok(()) => available(now_ms, format!("{model} is checked and OpenCode has a login for it")),
+            Err(reason) => unavailable(now_ms, reason, "Add the login, then rerun doctor."),
+        };
+    }
     if claim.route != cas_pty::ServingRoute::Local {
         return unknown(
             now_ms,

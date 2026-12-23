@@ -1,0 +1,191 @@
+{
+  "schema_version": 1,
+  "receipt_id": "opencode-2.6.7-deepseek-flash-2026-12-23",
+  "harness": "open-code",
+  "route": "hosted-login",
+  "serving_identity": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "endpoint": "https://api.deepseek.com"
+  },
+  "harness_version": "2.6.7",
+  "observed_default_harness_version": "2.6.7",
+  "validated_at": "2026-12-23",
+  "result": "pass",
+  "checklist": [
+    {
+      "id": "cli_version_and_path",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "binary-pin"
+      ],
+      "detail": "The operator's installed OpenCode, version 2.6.7, SHA-256 e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f, mounted read-only in a container. Every live check ran on it, started by the factory daemon of the released Cassy 5.26.0 (03e188d). The container held a throwaway repository and none of the operator's files except OpenCode's login file, read-only."
+    },
+    {
+      "id": "interactive_pty_injection_and_cancel",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "messages-live",
+        "lifecycle-live"
+      ],
+      "detail": "The daemon typed the startup prompt itself. A raw 1,903-byte follow-up was read to its end. An urgent message from another agent stopped a running `sleep 100`: the sleep process was gone, the command after it never ran, and the session stayed the same. It was acted on after 63.9 s, because Cassy first lets a running command go on for a minute when the sender is an agent; from the interrupt to the finished answer took 2.4 s."
+    },
+    {
+      "id": "auto_and_explicit_deny",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "messages-live"
+      ],
+      "detail": "Under --auto, reading a file outside the repository with the read tool was refused with \"Permission denied: external_directory\". The rule does not cover the shell tool."
+    },
+    {
+      "id": "cwd_pwd_and_cas_environment",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "messages-live",
+        "lifecycle-live"
+      ],
+      "detail": "pwd, CAS_AGENT_NAME and CAS_ROOT in the worker's shell were its own worktree, its own name and the factory's root. The export and the commit name the same worktree."
+    },
+    {
+      "id": "role_prompt_and_agents_md",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "messages-live",
+        "lifecycle-live",
+        "wire"
+      ],
+      "detail": "Every turn ran as the cassy-worker agent. The worker answered with PLUM-7731, a word found only in the project's AGENTS.md."
+    },
+    {
+      "id": "cas_tool_discovery_and_task_lifecycle",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "lifecycle-live"
+      ],
+      "detail": "whoami, mine, ready message, show, start, notes, write, commit, push and close, 10 s from assignment to parked. The branch was then merged and Cassy closed the task."
+    },
+    {
+      "id": "hosted_auth_tools_and_efforts",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "lifecycle-live",
+        "efforts-live",
+        "wire"
+      ],
+      "detail": "The login came from OpenCode's own store; Cassy never read it. Two workers ran at once, one at low and one at high, and both used Cassy's tools; their exports record the exact effort and only deepseek/deepseek-flash. Against a stand-in server the same launch sent reasoning_effort low, high and max, and none when no effort is named; titles also asked for deepseek-flash. max was seen on the stand-in only."
+    },
+    {
+      "id": "session_mapping_transcript_and_liveness",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "lifecycle-live",
+        "status-live"
+      ],
+      "detail": "Each worker's Cassy session mapped to its ses_* session, worker_status showed it busy and then idle, and `opencode session export` returned the whole conversation."
+    },
+    {
+      "id": "isolated_account_roots",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "roots-live"
+      ],
+      "detail": "Two roots with their own four XDG folders each listed only their own session, and so did two factory workers, which get their own database and state folder. OpenCode copies the login into each new database (mode 600); it wrote no auth.json."
+    },
+    {
+      "id": "existing_harness_parity",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "parity-tests"
+      ],
+      "detail": "The harness parity and builtin flavor drift tests pass on the commit that adds this receipt."
+    },
+    {
+      "id": "subagent_attribution",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": [
+        "parity-tests"
+      ],
+      "detail": "Not claimed: a worker has OpenCode's subagent tool turned off."
+    },
+    {
+      "id": "idle_with_task_alert_and_commander",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": [
+        "status-live"
+      ],
+      "detail": "Not run for this receipt: the alert for a worker that goes quiet on a task, and Commander's view of an OpenCode session."
+    },
+    {
+      "id": "context_compaction",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": [
+        "lifecycle-live"
+      ],
+      "detail": "Not run on this model: no session came near its 1,048,576-token limit."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "binary-pin",
+      "kind": "live_diagnostic",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-6ab2706b/live/binary-pin.txt",
+      "summary": "Version and SHA-256 of the OpenCode binary, and the Cassy version."
+    },
+    {
+      "id": "lifecycle-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-6ab2706b/live/lifecycle-task.txt; lifecycle-export.json; merge.txt",
+      "summary": "The task as Cassy recorded it, OpenCode's export of the session that did it, and the merge and close."
+    },
+    {
+      "id": "messages-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-6ab2706b/live/messages.txt; rig-c-export.json",
+      "summary": "Startup, long follow-up, outside read, urgent cancel, environment and AGENTS.md checks, with timings."
+    },
+    {
+      "id": "efforts-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-6ab2706b/live/lifecycle-export.json; rig-b-export.json",
+      "summary": "Exports recording low and high on deepseek/deepseek-flash."
+    },
+    {
+      "id": "wire",
+      "kind": "live_diagnostic",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-6ab2706b/live/wire-efforts.txt; wire-read.txt",
+      "summary": "What a stand-in server received in DeepSeek's place: the effort for each variant, and every distinct message of a worker's start."
+    },
+    {
+      "id": "status-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-6ab2706b/live/worker-status-idle.txt; worker-status-busy.txt",
+      "summary": "worker_status for idle and busy workers."
+    },
+    {
+      "id": "roots-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-6ab2706b/live/roots.txt",
+      "summary": "Session lists of two account roots and of two factory workers."
+    },
+    {
+      "id": "parity-tests",
+      "kind": "test",
+      "reference": "cas-cli/tests/factory_parity_test.rs; cas-cli/tests/builtin_flavor_drift_test.rs",
+      "summary": "Harness parity and builtin flavor drift."
+    }
+  ]
+}

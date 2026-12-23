@@ -389,6 +389,8 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
                     hosted_serving_identity(model)?;
                     validate_hosted_effort_for_lane(lane, spec.effort)?;
                 }
+                // The registry recipe holds this model's efforts.
+                OpenCodeRoute::HostedLogin => {}
                 // `hosted` is a T8-only receipt spelling and cannot be
                 // selected for a new spawn because it does not pin billing.
                 OpenCodeRoute::Hosted => {

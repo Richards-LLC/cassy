@@ -99,7 +99,7 @@ pub use conformance::{
     grok_02114_conformance_receipt, harness_conformance_receipts,
 };
 pub use claude_binary::CLAUDE_AUTOCOMPACT_WINDOW;
-pub use opencode::{OpenCodeAt, is_local_provider, settle_opencode_launch};
+pub use opencode::{DEEPSEEK_ENDPOINT, DEEPSEEK_MODEL, OpenCodeAt, is_local_provider, settle_opencode_launch};
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};
 pub use input_queue::{PTY_INPUT_BUFFER_CAP, PtyInput};

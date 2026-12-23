@@ -100,7 +100,7 @@ pub use runtime::{
     processes_holding_file,
 };
 pub use runtime_hooks::{HubRuntimeHooks, UsageReading, install_runtime_host};
-pub use server::{EndSessionReceiptOutcome, factory_daemon_args};
+pub use server::{DaemonSupervisor, EndSessionReceiptOutcome, factory_daemon_args};
 pub use server::{HubState, router, watch_theme};
 #[cfg(feature = "test-support")]
 pub use server::artifact_proxy;

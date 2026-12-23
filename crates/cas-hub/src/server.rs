@@ -71,7 +71,7 @@ use device_auth::{
     installation_revoke, lease_status, operator_pairing, pairing_exchange, refresh_credential,
     release_lease, websocket_ticket,
 };
-pub use launch::factory_daemon_args;
+pub use launch::{DaemonSupervisor, factory_daemon_args};
 use launch::{launch_profiles, launch_session};
 #[cfg(test)]
 use operations::EndSessionReceipt;

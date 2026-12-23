@@ -1029,8 +1029,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           expect(mutations()).toHaveLength(count);
         });
         // cas-c4bbb3f7: one pixel of width (1418 to 1419) brought the actions' words back, which cost a row and the
-        // session name; the machine sat 14px above the pills beside it; and a 480px-tall window kept both pills as
-        // tab stops inside a clipped line.
+        // session name; at 1262 the actions came back beside the identity and stacked the pills, a row taller; the
+        // machine sat 14px above the pills beside it; and a 480px-tall window kept both pills as tab stops inside a
+        // clipped line.
         if (!phone && harness.harness === "codex") await journey.stage("Resize the window: the header keeps its session, its line and a visible way to Usage", async () => {
           if (await panel("Usage").isVisible()) await page.keyboard.press("Escape");
           const heading = page.getByTestId("conversation-heading");
@@ -1049,7 +1050,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           for (const scheme of ["dark", "light"] as const) {
             await page.emulateMedia({ colorScheme: scheme });
             let rows = Infinity;
-            for (const width of [1366, 1418, 1419, 1536, 1920]) {
+            for (const width of [1240, 1280, 1366, 1418, 1419, 1536, 1920]) {
               await page.setViewportSize({ width, height: 800 });
               await laidOut();
               await expect.poll(async () => ({

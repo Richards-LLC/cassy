@@ -170,8 +170,8 @@ const GROK_01106_RECEIPT: &str =
     include_str!("../conformance/grok-build-1.0.106-2026-12-07.json");
 const AGY_1526_RECEIPT: &str =
     include_str!("../conformance/antigravity-cli-1.5.26-2026-12-08.json");
-const OPENCODE_11823_TOKEN_PLAN_RECEIPT: &str =
-    include_str!("../conformance/opencode-1.18.23-hosted-token-plan-2026-08-27.json");
+const OPENCODE_267_LOCAL_RECEIPT: &str =
+    include_str!("../conformance/opencode-2.6.7-local-qwen4-2026-12-22.json");
 
 pub fn codex_0149_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
     serde_json::from_str(CODEX_0149_RECEIPT)
@@ -207,11 +207,6 @@ pub fn agy_1526_conformance_receipt() -> Result<HarnessConformanceReceipt, serde
     serde_json::from_str(AGY_1526_RECEIPT)
 }
 
-pub fn opencode_11823_token_plan_conformance_receipt()
--> Result<HarnessConformanceReceipt, serde_json::Error> {
-    serde_json::from_str(OPENCODE_11823_TOKEN_PLAN_RECEIPT)
-}
-
 /// Latest recorded receipt for each harness that currently has typed evidence.
 /// Later preflight work can consume this without parsing comments or Markdown.
 pub fn harness_conformance_receipts() -> Result<Vec<HarnessConformanceReceipt>, serde_json::Error> {
@@ -220,7 +215,7 @@ pub fn harness_conformance_receipts() -> Result<Vec<HarnessConformanceReceipt>, 
         serde_json::from_str(CODEX_0174_RECEIPT)?,
         grok_0140_conformance_receipt()?,
         agy_1526_conformance_receipt()?,
-        opencode_11823_token_plan_conformance_receipt()?,
+        serde_json::from_str(OPENCODE_267_LOCAL_RECEIPT)?,
     ])
 }
 
@@ -652,34 +647,35 @@ mod tests {
     }
 
     #[test]
-    fn opencode_11823_token_plan_receipt_is_route_typed_complete_and_passing() {
-        let receipt = opencode_11823_token_plan_conformance_receipt().unwrap();
-        assert_eq!(receipt.harness, Harness::OpenCode);
-        assert_eq!(receipt.route, Some(ServingRoute::HostedTokenPlan));
-        assert_eq!(receipt.harness_version, "1.18.23");
+    fn opencode_is_receipted_for_the_local_server_and_1_18_23_is_history() {
+        let current: Vec<_> = harness_conformance_receipts()
+            .unwrap()
+            .into_iter()
+            .filter(|receipt| receipt.harness == Harness::OpenCode)
+            .collect();
+        let [receipt] = current.as_slice() else { panic!("one current receipt") };
+        assert_eq!(receipt.route, Some(ServingRoute::Local));
         assert_eq!(receipt.observed_default_matches_validated(), Some(true));
         assert!(receipt.validates_pin());
         assert_eq!(
             receipt.serving_identity,
             Some(ServingIdentity {
-                provider: "qwencloud".to_string(),
-                model: "qwen3.8-max".to_string(),
-                endpoint: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
-                    .to_string(),
+                provider: "local-qwen4".to_string(),
+                model: "qwen4-35b".to_string(),
+                endpoint: "http://127.0.0.1:5003/v1".to_string(),
             })
         );
-        let evidence_ids: HashSet<&str> = receipt
-            .evidence
-            .iter()
-            .map(|evidence| evidence.id.as_str())
-            .collect();
-        assert!(receipt.checklist.iter().all(|check| {
-            !check.evidence_refs.is_empty()
-                && check
-                    .evidence_refs
-                    .iter()
-                    .all(|id| evidence_ids.contains(id.as_str()))
-        }));
+        let history: HarnessConformanceReceipt = serde_json::from_str(include_str!(
+            "../conformance/opencode-1.18.23-hosted-token-plan-2026-08-27.json"
+        ))
+        .unwrap();
+        for receipt in [receipt, &history] {
+            let evidence: HashSet<&str> = receipt.evidence.iter().map(|item| item.id.as_str()).collect();
+            assert!(receipt.checklist.iter().all(|check| {
+                !check.evidence_refs.is_empty()
+                    && check.evidence_refs.iter().all(|id| evidence.contains(id.as_str()))
+            }));
+        }
     }
 
     #[test]

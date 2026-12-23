@@ -73,6 +73,52 @@ pub fn check_opencode_install() -> Result<(), String> {
     check_opencode_flags(&PtyConfig::opencode("flag-check", "worker", folder, None, None, None, None, None, None))
 }
 
+/// `local` or `local-<name>`: a provider that claims a server on this machine.
+pub fn is_local_provider(provider: &str) -> bool {
+    provider == "local" || provider.starts_with("local-")
+}
+
+/// Where the settings in force for `config` send requests for `model`.
+/// Refuses any address off this machine: a provider's name is only a claim.
+fn local_endpoint(config: &PtyConfig, model: &str) -> Result<url::Url, String> {
+    let output = probe(config, Some(&["debug", "config", "--standalone"]))?;
+    let sources: Vec<serde_json::Value> = serde_json::from_str(&output.stdout)
+        .map_err(|_| "OpenCode did not list its settings as JSON".to_string())?;
+    let (provider, id) = model.split_once('/').unwrap_or((model, ""));
+    // Later sources win, and a model's own address wins over its provider's.
+    let address = |of_model: bool| {
+        sources.iter().rev().find_map(|source| {
+            let provider = &source["info"]["providers"][provider];
+            let entry = if of_model { &provider["models"][id] } else { provider };
+            entry["settings"]["baseURL"].as_str()
+        })
+    };
+    let raw = address(true)
+        .or_else(|| address(false))
+        .ok_or_else(|| format!("OpenCode's settings give no address (baseURL) for {model}"))?;
+    let url = url::Url::parse(raw)
+        .map_err(|error| format!("OpenCode's address for {model} is not a URL: {error}"))?;
+    let here = match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    };
+    if here {
+        return Ok(url);
+    }
+    Err(format!(
+        "{model} is named as a local model, but OpenCode's settings send it to {}, which is not this machine",
+        url.host_str().unwrap_or("an address without a host")
+    ))
+}
+
+/// The same lookup for a worker started in this folder.
+pub fn opencode_local_endpoint(model: &str) -> Result<url::Url, String> {
+    let folder = std::env::current_dir().map_err(|error| error.to_string())?;
+    local_endpoint(&PtyConfig::opencode("settings", "worker", folder, None, None, None, Some(model), None, None), model)
+}
+
 /// Make the launch run the model it names, or say why it cannot.
 ///
 /// OpenCode answers a missing model by quietly running another one, possibly a
@@ -101,6 +147,9 @@ pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
         .ok_or("no model was named, and OpenCode would pick one itself. Name one as provider/model")?
         .to_string();
 
+    if model.split_once('/').is_some_and(|(provider, _)| is_local_provider(provider)) {
+        local_endpoint(config, &model)?;
+    }
     let output = probe(config, Some(&["models", "--standalone"]))?;
     if !output.success {
         let reason = output.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
@@ -230,7 +279,7 @@ mod tests {
     /// Launch `model` on a stand-in that answers like OpenCode 2.6.7, except
     /// that it does not know the flags in `unknown`.
     #[cfg(unix)]
-    fn settle(model: Option<&str>, unknown: &str) -> Result<serde_json::Value, String> {
+    fn settle_at(address: &str, model: Option<&str>, unknown: &str) -> Result<serde_json::Value, String> {
         use std::os::unix::fs::PermissionsExt;
         let _env = crate::test_env_guard::TestEnvGuard::new();
         let root = TempRoot::new();
@@ -238,6 +287,7 @@ mod tests {
         let script = r#"#!/bin/sh
 case "$1" in
   --version) echo 9.9.9; exit 0 ;;
+  debug) echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"http://127.0.0.1:1/v1"}}}}},ADDRESS]'; exit 0 ;;
   models) [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\n'; exit 0 ;;
 esac
 code=0
@@ -246,7 +296,7 @@ for flag in "$@"; do
 done
 exit $code
 "#;
-        std::fs::write(&binary, script.replace("UNKNOWN", unknown)).unwrap();
+        std::fs::write(&binary, script.replace("UNKNOWN", unknown).replace("ADDRESS", address)).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut config = PtyConfig::opencode(
             "worker", "worker", root.path().to_path_buf(), None, None, None, model, Some("high"), None,
@@ -255,6 +305,27 @@ exit $code
         settle_opencode_launch(&mut config)?;
         let inline = value(&config.env, "OPENCODE_CONFIG_CONTENT");
         Ok(serde_json::from_str(inline).unwrap())
+    }
+
+    #[cfg(unix)]
+    fn settle(model: Option<&str>, unknown: &str) -> Result<serde_json::Value, String> {
+        settle_at("{}", model, unknown)
+    }
+
+    /// The name is a claim; a worker's project settings can send it elsewhere.
+    #[cfg(unix)]
+    #[test]
+    fn a_local_model_must_be_served_from_this_machine() {
+        for here in ["http://localhost:5/v1", "http://[::1]:5/v1", "http://127.9.0.1:5/v1"] {
+            settle_at(&format!(r#"{{"info":{{"providers":{{"local":{{"settings":{{"baseURL":"{here}"}}}}}}}}}}"#), Some("local/qwen3.8"), "").unwrap();
+        }
+        for source in [
+            r#"{"info":{"providers":{"local":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}"#,
+            r#"{"info":{"providers":{"local":{"models":{"qwen3.8":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}}}"#,
+        ] {
+            let error = settle_at(source, Some("local/qwen3.8"), "").unwrap_err();
+            assert!(error.contains("api.example.com"), "{error}");
+        }
     }
 
     /// 2.6.7 ran `mock` when a launch named `mockp/nope`, and once sent a

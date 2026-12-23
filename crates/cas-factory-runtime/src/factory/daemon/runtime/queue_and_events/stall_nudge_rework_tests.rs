@@ -48,7 +48,8 @@ async fn make_worker_ready(daemon: &mut FactoryDaemon) {
 }
 
 pub(super) async fn make_worker_ready_for(daemon: &mut FactoryDaemon, harness: cas_mux::SupervisorCli) {
-    make_worker_ready_with(daemon, harness, vec!["-c".into(), "printf ready; sleep 30".into()]).await;
+    let marker = harness.backend().ready_marker(&cas_mux::PaneKind::Worker).unwrap_or_default();
+    make_worker_ready_with(daemon, harness, vec!["-c".into(), format!("printf '{marker} ready'; sleep 30")]).await;
 }
 
 pub async fn make_worker_ready_with(daemon: &mut FactoryDaemon, harness: cas_mux::SupervisorCli, args: Vec<String>) {

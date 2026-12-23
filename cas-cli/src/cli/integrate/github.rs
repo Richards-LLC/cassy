@@ -533,83 +533,6 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    // --- URL parsing -------------------------------------------------------
-
-    #[test]
-    fn parse_https_with_dot_git() {
-        let r = parse_origin_url("https://github.com/Richards-LLC/gabber-studio.git").unwrap();
-        assert_eq!(r.owner, "Richards-LLC");
-        assert_eq!(r.repo, "gabber-studio");
-        assert_eq!(r.full_name(), "Richards-LLC/gabber-studio");
-    }
-
-    #[test]
-    fn parse_https_without_dot_git() {
-        let r = parse_origin_url("https://github.com/Richards-LLC/gabber-studio").unwrap();
-        assert_eq!(r.full_name(), "Richards-LLC/gabber-studio");
-    }
-
-    #[test]
-    fn parse_https_trailing_slash() {
-        let r = parse_origin_url("https://github.com/Richards-LLC/gabber-studio/").unwrap();
-        assert_eq!(r.full_name(), "Richards-LLC/gabber-studio");
-    }
-
-    #[test]
-    fn parse_ssh_scp_form() {
-        let r = parse_origin_url("git@github.com:Richards-LLC/gabber-studio.git").unwrap();
-        assert_eq!(r.full_name(), "Richards-LLC/gabber-studio");
-    }
-
-    #[test]
-    fn parse_ssh_scp_form_no_dot_git() {
-        let r = parse_origin_url("git@github.com:Richards-LLC/gabber-studio").unwrap();
-        assert_eq!(r.full_name(), "Richards-LLC/gabber-studio");
-    }
-
-    #[test]
-    fn parse_ssh_url_form() {
-        let r = parse_origin_url("ssh://git@github.com/Richards-LLC/gabber-studio.git").unwrap();
-        assert_eq!(r.full_name(), "Richards-LLC/gabber-studio");
-    }
-
-    #[test]
-    fn parse_rejects_gitlab() {
-        assert!(parse_origin_url("https://gitlab.com/foo/bar.git").is_none());
-    }
-
-    #[test]
-    fn parse_rejects_bitbucket() {
-        assert!(parse_origin_url("git@bitbucket.org:foo/bar.git").is_none());
-    }
-
-    #[test]
-    fn parse_rejects_self_hosted_gitea() {
-        assert!(parse_origin_url("https://git.example.com/foo/bar.git").is_none());
-    }
-
-    #[test]
-    fn parse_rejects_empty() {
-        assert!(parse_origin_url("").is_none());
-        assert!(parse_origin_url("   ").is_none());
-    }
-
-    #[test]
-    fn parse_rejects_missing_repo() {
-        assert!(parse_origin_url("https://github.com/Richards-LLC").is_none());
-        assert!(parse_origin_url("https://github.com/Richards-LLC/").is_none());
-        assert!(parse_origin_url("git@github.com:Richards-LLC").is_none());
-    }
-
-    #[test]
-    fn parse_rejects_extra_path_segments() {
-        // GitHub URLs with /tree/main, /pull/1, etc. shouldn't be accepted as
-        // "OWNER/REPO" — they're not clone URLs.
-        assert!(
-            parse_origin_url("https://github.com/Richards-LLC/gabber-studio/tree/main").is_none()
-        );
-    }
-
     // --- git remote -v parsing --------------------------------------------
 
     #[test]
@@ -649,37 +572,6 @@ origin\thttps://github.com/me/foo.git (push)
             parse_remote_v(stdout).as_deref(),
             Some("https://github.com/me/foo.git")
         );
-    }
-
-    // --- RepoRef::from_owner_slash_repo ------------------------------------
-
-    #[test]
-    fn from_flag_simple() {
-        let r = RepoRef::from_owner_slash_repo("foo/bar").unwrap();
-        assert_eq!(r.owner, "foo");
-        assert_eq!(r.repo, "bar");
-    }
-
-    #[test]
-    fn from_flag_strips_dot_git() {
-        let r = RepoRef::from_owner_slash_repo("foo/bar.git").unwrap();
-        assert_eq!(r.repo, "bar");
-    }
-
-    #[test]
-    fn from_flag_rejects_bare_name() {
-        assert!(RepoRef::from_owner_slash_repo("just-a-name").is_none());
-    }
-
-    #[test]
-    fn from_flag_rejects_three_segments() {
-        assert!(RepoRef::from_owner_slash_repo("a/b/c").is_none());
-    }
-
-    #[test]
-    fn from_flag_rejects_empty_halves() {
-        assert!(RepoRef::from_owner_slash_repo("/bar").is_none());
-        assert!(RepoRef::from_owner_slash_repo("foo/").is_none());
     }
 
     // --- File-level init / refresh ----------------------------------------

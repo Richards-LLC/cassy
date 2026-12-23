@@ -1705,7 +1705,7 @@ fn is_test_source_file(path: &Path, src_root: &Path) -> bool {
             component
                 .as_os_str()
                 .to_str()
-                .is_some_and(|name| name.ends_with("_tests"))
+                .is_some_and(|name| name.ends_with("_tests") || name == "test_fixtures")
         })
 }
 
@@ -1787,9 +1787,10 @@ fn source_scan_classifies_test_modules_by_relative_boundary() {
         .join("tests.rs");
     let nested_test = src_root.join("mcp/tools/service/_tests/fixture.rs");
     let app_test = src_root.join("mcp_app_tests/worker_liveness.rs");
+    let shared_fixture = src_root.join("test_fixtures/worker_liveness.rs");
     let production = src_root.join("mcp/tools/service/worker_liveness.rs");
 
-    for path in [&test_module, &nested_test, &app_test, &production] {
+    for path in [&test_module, &nested_test, &app_test, &shared_fixture, &production] {
         std::fs::create_dir_all(path.parent().expect("fixture parent"))
             .expect("create fixture parent");
     }
@@ -1797,6 +1798,7 @@ fn source_scan_classifies_test_modules_by_relative_boundary() {
     std::fs::write(&test_module, unstamped_assignment).expect("write tests.rs fixture");
     std::fs::write(&nested_test, unstamped_assignment).expect("write _tests fixture");
     std::fs::write(&app_test, unstamped_assignment).expect("write app test fixture");
+    std::fs::write(&shared_fixture, unstamped_assignment).expect("write shared fixture");
     std::fs::write(&production, unstamped_assignment).expect("write production fixture");
 
     let (sites_checked, violations) = scan_production_pid_assignments(&src_root);

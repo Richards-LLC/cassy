@@ -4223,6 +4223,7 @@ mod tests {
             "after clear_team, project must be personal even with user-level default_team_id"
         );
     }
+    mod team_roundtrip;
 }
 
 #[cfg(test)]

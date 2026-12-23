@@ -3,42 +3,12 @@
 
 use std::path::Path;
 
-use rmcp::{ErrorData, model::CallToolResult};
 
 use cas_delivery::peer_ask_gate::test_support::github_merge_refusal_with_owner;
-use crate::mcp::CasCore;
 use crate::peer_ask_gate::*;
 use crate::ui::factory::OperatorReplyPayload;
-
-fn sent_ask(conn: &rusqlite::Connection, cloud_id: &str, body: &str) {
-    sent_ask_from(conn, "sup-soundwave", cloud_id, body);
-}
-
-fn sent_ask_from(conn: &rusqlite::Connection, sender: &str, cloud_id: &str, body: &str) {
-    sent_message_from(conn, sender, cloud_id, body, Some("ask"));
-}
-
-fn sent_message_from(conn: &rusqlite::Connection, sender: &str, cloud_id: &str, body: &str, kind: Option<&str>) {
-    let payload = serde_json::json!({
-        "body": crate::cloud::peer_mailbox::attach_message_intent(body, kind, false).unwrap(),
-        "recipient_agent_id": "p",
-    });
-    conn.execute(
-        "INSERT INTO peer_message_outbox (sender_agent_id, sender_name, recipient, payload, state, created_at, next_attempt_at, cloud_id)
-         VALUES (?3, 'cosmic-shark-29', 'lively-cheetah-57@prowl', ?1, 'sent', strftime('%s','now') - 60, 0, ?2)",
-        rusqlite::params![payload.to_string(), cloud_id, sender],
-    )
-    .unwrap();
-}
-
-fn fixture() -> (crate::test_env_guard::TestEnvGuard, tempfile::TempDir, std::path::PathBuf, rusqlite::Connection) {
-    let env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let temp = tempfile::TempDir::new().unwrap();
-    let root = crate::store::init_cas_dir(temp.path()).unwrap();
-    crate::store::open_prompt_queue_store(&root).unwrap();
-    let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
-    (env, temp, root, conn)
-}
+pub(super) use crate::mcp::test_fixtures::peer_ask_gate::*;
+use crate::mcp::test_fixtures::peer_ask_gate::fixture;
 
 /// The operator turn a queued notice became.
 struct OperatorNotice {
@@ -54,19 +24,6 @@ fn operator_notice(prompt: &str) -> serde_json::Result<OperatorNotice> {
         summary: payload.summary,
         message: payload.message,
     })
-}
-
-/// The MCP core of the merging supervisor.
-fn merge_core(root: &Path, supervisor: String) -> CasCore {
-    let core = CasCore::with_daemon(root.to_path_buf(), None, None);
-    core.set_agent_id_for_testing(supervisor);
-    core
-}
-
-/// `worktree_merge` of `branch` for `task`, as the supervisor calls it.
-async fn mcp_merge(core: &CasCore, branch: &str, task: &str) -> Result<CallToolResult, ErrorData> {
-    core.worktree_merge(branch, false, Some(task), false, Some(false), false, None)
-        .await
 }
 
 /// Replay of gabber PR #4249 (Nov 5): the soundwave supervisor asked
@@ -128,29 +85,6 @@ fn a_merge_waits_on_the_supervisors_unanswered_peer_ask_cas_bddf9() {
     )
     .unwrap();
     assert!(merge(4251).is_none(), "a peer reply answers the ask");
-}
-
-#[tokio::test]
-async fn unlinked_peer_answer_releases_the_worktree_merge_gate_cas_7435() {
-    let (_env, _temp, root, conn) = fixture();
-    crate::store::open_task_store(&root).unwrap()
-        .add(&cas_types::Task::new("cas-7435".into(), "peer boundary".into())).unwrap();
-    let supervisor = cas_types::Agent::new_with_role(
-        "sup-soundwave".into(), "cosmic-shark-29".into(), cas_types::AgentRole::Supervisor,
-    );
-    crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
-    let core = merge_core(&root, supervisor.id);
-    sent_ask(&conn, "ask-7435", "CAS_MERGE_HOLD {\"task_id\":\"cas-7435\"}\nPlease relay the file boundary for cas-7435 before merging.");
-    let before = mcp_merge(&core, "factory/missing-worker", "cas-7435")
-        .await.expect_err("the unanswered ask must hold the real MCP merge path");
-
-    conn.execute(
-        "INSERT INTO prompt_queue (source, target, prompt) VALUES (?1, ?2, ?3)",
-        rusqlite::params!["peer:lively-cheetah-57@prowl", "cosmic-shark-29",
-            "<cas-peer-message v=\"1\" id=\"answer-7435\" from=\"lively-cheetah-57\" from_agent=\"p\" machine=\"prowl\" repo=\"cassy\" kind=\"answer\"/>\nRelayed the file boundary."],
-    ).unwrap();
-    let after = mcp_merge(&core, "factory/missing-worker", "cas-7435")
-        .await.expect_err("the missing source remains subject to normal merge guards");
 }
 
 fn foreign_lane(root: &std::path::Path) -> (std::sync::Arc<dyn cas_store::TaskStore>, cas_types::Task, cas_types::Task) {

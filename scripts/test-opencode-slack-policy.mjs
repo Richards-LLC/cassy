@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Exercise the shipped OpenCode plugin source with a fixture hook executable.
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { after, mock, test } from 'node:test';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,8 +16,9 @@ let input = '';
 for await (const chunk of process.stdin) input += chunk;
 writeFileSync(process.env.CASSY_TEST_CAPTURE, input);
 if (process.env.CASSY_TEST_DECISION === 'error') process.exit(1);
+if (process.env.CASSY_TEST_DECISION === 'hang') await new Promise((resolve) => setTimeout(resolve, 60_000));
 if (process.env.CASSY_TEST_DECISION === 'invalid') { console.log('not-json'); process.exit(0); }
-if (process.env.CASSY_TEST_DECISION === 'deny') console.log(JSON.stringify({hookSpecificOutput:{permissionDecision:'deny', permissionDecisionReason:'Use violet.violet_post and the violet skill; reads use violet.violet_read'}}));
+if (process.env.CASSY_TEST_DECISION === 'deny') console.log(JSON.stringify({hookSpecificOutput:{permissionDecision:'deny', permissionDecisionReason:'Use violet.violet_post and the violet skill; reads use violet.violet_read [H-06]'}}));
 else console.log('{}');
 `;
 // Node treats the extensionless executable as CommonJS; use a CJS wrapper.
@@ -166,16 +167,27 @@ test('hook opt-out and Violet proxy allow decisions are honored', async () => {
   await before('slack_send_message');
   await before('cas_mcp_execute', { code: 'violet.violet_post({})' });
 });
-test('missing policy executable refuses Slack dispatch', async () => {
-  process.env.PATH = join(root, 'absent');
-  await assert.rejects(before('slack_send_message'));
-  process.env.PATH = bin;
+test('shell commands, file reads and edits are refused with the reason the guard gives', async () => {
+  process.env.CASSY_TEST_DECISION = 'deny';
+  for (const [tool, input] of [['shell', { command: 'git push origin main' }], ['read', { path: '.env' }], ['edit', { path: '.env' }], ['write', { path: '.env' }], ['patch', { patchText: '*** Begin Patch' }]]) {
+    await assert.rejects(before(tool, input), /H-06/);
+    const asked = JSON.parse(await readFile(captured, 'utf8'));
+    assert.deepEqual([asked.tool_name, asked.tool_input, asked.cwd], [tool, input, process.env.PWD]);
+  }
 });
-test('invalid policy output refuses Slack dispatch', async () => {
+test('a guard that gives no answer refuses the call and says so', async () => {
+  const refused = () => assert.rejects(before('shell', { command: 'ls' }), /H-01/);
   process.env.CASSY_TEST_DECISION = 'invalid';
-  await assert.rejects(before('slack_send_message'));
-});
-test('failed policy executable refuses Slack dispatch', async () => {
+  await refused();
   process.env.CASSY_TEST_DECISION = 'error';
-  await assert.rejects(before('slack_send_message'));
+  await refused();
+  process.env.CASSY_TEST_DECISION = 'hang';
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const late = refused();
+  mock.timers.tick(120_000);
+  await late;
+  mock.timers.reset();
+  process.env.PATH = join(root, 'absent');
+  await refused();
+  process.env.PATH = bin;
 });

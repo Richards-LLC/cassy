@@ -7,6 +7,80 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.25.0] - 2026-12-23
+
+### Fixed — OpenCode
+
+- **An OpenCode worker reads one copy of the project's rules** — Was: a worker
+  also got the main checkout's `AGENTS.md`, which could differ from its own
+  branch. Now: it gets its worktree's copy only.
+- **`clear_context` works on an OpenCode worker** — Was: it was refused. Now:
+  naming the worker restarts it with an empty context, as for Codex.
+- **The mouse wheel scrolls an OpenCode pane** — Was: it did nothing. Now: it
+  pages the conversation and keeps your draft.
+- **OpenCode deliveries need an independent review** — Was: with OpenCode as the
+  worker or supervisor harness, Cassy did not ask for one. Now: it does, as for
+  every other harness.
+- **Commander shows an OpenCode supervisor's conversation** — Was: its questions,
+  answers and tool calls never appeared. Now: they do, with whether it is
+  working or waiting.
+- **Commander can control an OpenCode supervisor** — Was: no command was
+  offered. Now: Compact, Finish, Standby, Exit and Reload Cassy work.
+- **A stalled OpenCode worker raises the stalled alert** — Was: it never did, and
+  an idle worker with a task read as "live background work". Now: OpenCode's own
+  engine process no longer counts as work, so both are right.
+- **A new or restarted OpenCode supervisor is registered** — Was: the check
+  before each launch registered the agent first, under a process that then
+  ended, and a restarted supervisor was refused. Now: the running one is
+  registered, and Reload Cassy is confirmed.
+- **`cas factory is-wedged` shows an OpenCode worker's transcript** — Was: it
+  always said "unresolved". Now: it names the file and its age.
+- **Message status for OpenCode names the message that was read** — Was: any
+  activity after delivery counted as reading it. Now: only that message does.
+- **A stalled worker gets its nudge in the pane, on every harness** — Was: the
+  "you have gone quiet" message sat in the queue until the worker happened to
+  read its inbox. Now: an idle worker receives it within seconds.
+- **OpenCode model usage in the quality ledger** — Completed turns include the
+  model and input and output tokens summed across model steps.
+- **Cassy's guards apply to OpenCode workers and supervisors** — Was: only Slack
+  calls were checked, so an OpenCode worker could push to `main`, write a
+  protected file or write outside its worktree. Now: every shell command, file
+  read and file edit is checked first, by the same guards as on the other harnesses, and a
+  refusal gives the same reason.
+- **A guard that cannot answer refuses the call and says so** — Was: after 3
+  seconds an OpenCode call was refused with advice about Slack. Now: it waits up
+  to 2 minutes, as the other harnesses do, and the message names Cassy's guard.
+- **A patch cannot write a protected file, on Codex too** — Was: a patch could
+  add or change `.env`, and an indented `*** Add File:` line was not checked at
+  all. Now: both are refused like any other write.
+- **An OpenCode agent's paths stay on this computer** — Was: with OpenCode's
+  experimental machines feature on, a path such as `local:/etc/x` passed the
+  guards. Now: Cassy starts its OpenCode agents with that feature off.
+
+### Fixed — Factory
+
+- **Include cross-crate file readers in worker checks** — The worker test list now names tests that read changed files owned by other crates, including parity evidence embedded through a macro.
+- **OpenCode doctor checks the local route** — `cas factory doctor` reports whether the receipted local server is ready and points to `oc-qwen4` when it is down.
+- **OpenCode spawns require a named model** — Pass a `provider/model` selector. Cassy refuses a local model if an effort variant sends requests off-machine.
+
+### Fixed — Task close
+
+- **A large delivery can close** — Was: checking a delivery of a few hundred
+  files ran out of its 35 seconds on every close, even when everything had
+  landed. Now: the same check asks Git each question once and measures files
+  side by side, so a 345-file delivery that needed over a minute takes about
+  14 seconds. What is accepted or refused has not changed.
+
+### Changed — Factory
+
+- **An OpenCode worker can be started on this machine's own Qwen4** — Was: every OpenCode spawn was
+  refused, because the only proof on record was for version 1.18.23 on a hosted plan. Now:
+  `cli=opencode model=local-qwen4/qwen4-35b` starts a worker on OpenCode 2.6.7. Other OpenCode models
+  stay refused until each is proven, and the old hosted proof no longer counts.
+- **A local OpenCode model must really be local** — Was: any provider named `local` counted as local.
+  Now: Cassy reads the address from OpenCode's own settings and refuses one that is not on this
+  machine. If the local server is down, the spawn says so and how to start it.
+
 ## [5.24.0] - 2026-12-23
 
 ### Changed — Developer tests

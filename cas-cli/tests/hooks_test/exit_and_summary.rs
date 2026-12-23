@@ -115,8 +115,14 @@ fn test_exit_blocked_with_epic_subtasks() {
 
     // Try to stop - should be blocked because of open subtask.
     let stop_output = send_hook(&temp, "Stop", &stop_input(session_id));
+    assert_stop_blocked(&stop_output, &[&subtask_id], None);
 
-    assert_stop_blocked(&stop_output, &["remaining work", "Subtask", "Epic"], None);
+    // An agent working on the epic without its own lease still has the subtask.
+    let worker_id = register_agent(&temp, "working-epic-session", "working-epic-agent");
+    let store = open_agent_store(&temp.path().join(".cas")).expect("agent store should open");
+    store.add_working_epic(&worker_id, &epic_id).expect("working epic should be recorded");
+    let stop_output = send_hook(&temp, "Stop", &stop_input(&worker_id));
+    assert_stop_blocked(&stop_output, &[&subtask_id], None);
 }
 
 // =============================================================================

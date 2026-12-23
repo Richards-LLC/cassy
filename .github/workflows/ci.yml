@@ -1637,22 +1637,6 @@ jobs:
           export CARGO_CMD="nextest run --archive-file $GITHUB_WORKSPACE/fast-validation-suite.tar.zst --workspace-remap $GITHUB_WORKSPACE"
           make -C cas-cli test-real-store-untouched REAL_STORE_ARGS="-E 'test(mcp_protocol_test::)'"
 
-      # The daemon shutdown tests must also pass on a machine with no login
-      # profile, Cassy identity or agent program. A selected archive may not
-      # hold them; a full one must.
-      - name: Prove daemon shutdown tests pass without agent programs
-        if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true' && matrix.shard == 1) }}"
-        run: |
-          set -euo pipefail
-          clean_home="$(mktemp -d)"
-          trap 'rm -rf "$clean_home"' EXIT
-          no_tests=fail
-          [[ "$SUITE_SCOPE" != selected ]] || no_tests=pass
-          env -i HOME="$clean_home" XDG_CONFIG_HOME="$clean_home/.config" PATH=/usr/bin:/bin \
-            "$(command -v cargo-nextest)" nextest run \
-            --archive-file "$GITHUB_WORKSPACE/fast-validation-suite.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" \
-            --no-tests="$no_tests" -E 'test(factory_app_tests::shutdown::)'
-
       - name: Publish queue rust first-failure receipts
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (always() && (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && inputs.full-set))) }}"
         uses: actions/upload-artifact@v6

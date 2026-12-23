@@ -7,6 +7,7 @@
 
 # 0.9.145 fixes macOS sibling capture-pipe inheritance: https://github.com/nextest-rs/nextest/pull/3553
 nextest-version = { recommended = "0.9.145" }
+experimental = ["wrapper-scripts"]
 
 [profile.default]
 # NO RETRIES, deliberately. A retry policy turns a deterministic failure into an
@@ -42,6 +43,15 @@ fail-fast = false
 
 [profile.queue.junit]
 path = "junit.xml"
+
+# Keep the clean-home cases in the normal shard and its JUnit receipt.
+[scripts.wrapper.daemon-clean-home]
+command = { command-line = "scripts/test-daemon-clean-home.sh", relative-to = "workspace-root" }
+
+[[profile.queue.scripts]]
+filter = 'package(=cas) and (test(factory_app_tests::shutdown::) or test(=test_support::lib_test_process_env_mutation_is_isolated))'
+platform = 'cfg(target_os = "linux")'
+run-wrapper = 'daemon-clean-home'
 
 # The explicitly ignored disposable production probe owns a 15-minute
 # lifecycle deadline plus bounded HTTP cleanup. Never select this in assembly.

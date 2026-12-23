@@ -274,19 +274,19 @@ fn test_session_start_includes_tasks() {
     let temp = TempDir::new().unwrap();
     init_cas(&temp);
 
-    // Create a task through the local task-store fixture.
-    create_task(&temp, "Test task for context");
+    let session_id = "task-context-session";
+    let agent_id = register_agent(&temp, session_id, "context-agent");
+    let title = "Test task for context";
+    let task_id = create_task(&temp, title);
+    claim_task(&temp, &task_id, &agent_id);
 
-    // Send SessionStart
-    let input = session_start_input("task-context-session");
+    let input = session_start_input(session_id);
     let output = send_hook(&temp, "SessionStart", &input);
-
-    // Should include task info (may be in context or systemReminder)
-    // The context should at least be non-empty if tasks exist
-    assert!(
-        !output.is_empty(),
-        "SessionStart should return context with tasks"
-    );
+    let response: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let context = response["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .expect("session context should be injected");
+    assert!(context.contains(title), "{context}");
 }
 
 #[test]

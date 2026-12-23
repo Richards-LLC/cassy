@@ -267,14 +267,29 @@ fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
 
 /// cas-d511: 15 of 27 daemon "no-op" turns in one release merged, spawned, ran a
 /// verifier or launched a check through Codex code mode.
+/// cas-be9355a1: 45 worker turns in one day launched a detached check from a
+/// compound command, whose output shows only `rc=0`, and were marked idle.
 #[test]
 fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex] {
         let mut f = TurnFixture::new(cli);
+        f.agents[0].machine_id = Some(Agent::get_or_generate_machine_id());
+        f.agents[0].metadata.insert("clone_path".into(), f.temp.path().to_string_lossy().into_owned());
+        crate::store::open_agent_store(&f.root).unwrap().register(&f.agents[0]).unwrap();
+        crate::store::open_task_store_local(&f.root).unwrap();
+        let log = f.temp.path().join("a.log");
+        std::fs::write(&log, "").unwrap();
+        let launch = "cd /w; tail -4 b.log\ncas factory worker-check --cas-root .cas --detach -- nextest run -p cas --lib -E 'test(x)' > a.log 2>&1; echo rc=$?\ngit fetch -q";
+        let mention = "rg -n 'cas factory worker-check .* --detach' docs; cas factory worker-check --help; cat a.log";
+        let shell = |command: &str| if cli == cas_mux::SupervisorCli::Claude {
+            ("Bash", serde_json::json!({"command": command}))
+        } else {
+            ("exec", Value::String(format!("text(await tools.exec_command({{cmd:{}}}));", Value::from(command))))
+        };
         let merge = serde_json::json!({"action": "worktree_merge", "id": "w", "task_id": "cas-1"});
         let read = serde_json::json!({"action": "worker_status"});
-        let calls: Vec<(&str, &str, Value, bool)> = if cli == cas_mux::SupervisorCli::Claude {
+        let mut calls: Vec<(&str, &str, Value, bool)> = if cli == cas_mux::SupervisorCli::Claude {
             vec![("merge", "mcp__cas__factory", merge, false), ("read", "mcp__cas__factory", read, true),
                 ("verifier", "Agent", serde_json::json!({"subagent_type": "task-verifier", "prompt": "verify"}), false)]
         } else {
@@ -282,16 +297,31 @@ fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
                 ("check", "exec", Value::String("text(await tools.exec_command({cmd:\"tail -4 a.log\"}));\ntext(await tools.exec_command({cmd:\"cargo nextest run -p cas --lib -E 'test(x)' > a.log 2>&1 &\"}));".into()), false),
                 ("patch", "exec", Value::String("text(await tools.apply_patch(\"*** Begin Patch\\n*** End Patch\"));".into()), false)]
         };
+        for (id, command, no_op) in [("launched", launch, false), ("refused", launch, true), ("mentioned", mention, true)] {
+            let (name, input) = shell(command);
+            calls.push((id, name, input, no_op));
+        }
         for (index, (id, name, input, no_op)) in calls.into_iter().enumerate() {
             let second = index as u32 * 5;
             let at = format!("2026-11-02T12:00:{:02}Z", second + 1);
+            if id == "launched" {
+                // The runner records a launch only once it has accepted the arguments.
+                let started = DateTime::parse_from_rfc3339(&at).unwrap().with_timezone(&Utc);
+                crate::factory_worker_runs::register(&f.root, f.temp.path(), &log, started).unwrap().unwrap();
+            }
+            let output = match id {
+                "launched" => "rc=0",
+                "refused" => "rc=1",
+                "mentioned" => "worker-check: detached pid 41 in its own session; this log receives its output and receipt",
+                _ => "ok",
+            };
             f.append(&f.input(id, "Detached job exited", second));
             f.append(&if cli == cas_mux::SupervisorCli::Claude {
                 vec![serde_json::json!({"type":"assistant","timestamp":at,"message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}}),
-                    serde_json::json!({"type":"user","timestamp":at,"message":{"content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}})]
+                    serde_json::json!({"type":"user","timestamp":at,"message":{"content":[{"type":"tool_result","tool_use_id":id,"content":output}]}})]
             } else if name == "exec" {
                 vec![serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":"custom_tool_call","call_id":id,"name":name,"input":input}}),
-                    serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":"custom_tool_call_output","call_id":id,"output":[{"type":"input_text","text":"Script completed"}]}})]
+                    serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":"custom_tool_call_output","call_id":id,"output":[{"type":"input_text","text":"Script completed"},{"type":"input_text","text":output}]}})]
             } else {
                 vec![serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":"function_call","call_id":id,"name":name,"arguments":input.to_string()}}),
                     serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":"function_call_output","call_id":id,"output":"ok"}})]
@@ -299,6 +329,9 @@ fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
             f.append(&f.end(id, "Done.", second + 2));
             f.scan();
             assert_eq!(f.rows().last().unwrap()["no_op"], no_op, "{cli:?} {id}");
+            if id == "launched" {
+                assert_eq!(f.rows().last().unwrap()["actions"], serde_json::json!(["check"]), "{cli:?}");
+            }
         }
     }
 }

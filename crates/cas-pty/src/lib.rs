@@ -97,10 +97,9 @@ pub use conformance::{
     codex_0156_conformance_receipt,
     compare_version_to_pin, grok_01106_conformance_receipt, grok_0140_conformance_receipt,
     grok_02114_conformance_receipt, harness_conformance_receipts,
-    opencode_11823_token_plan_conformance_receipt,
 };
 pub use claude_binary::CLAUDE_AUTOCOMPACT_WINDOW;
-pub use opencode::{check_opencode_install, settle_opencode_launch};
+pub use opencode::{check_opencode_install, is_local_provider, opencode_local_endpoint, settle_opencode_launch};
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};
 pub use input_queue::{PTY_INPUT_BUFFER_CAP, PtyInput};

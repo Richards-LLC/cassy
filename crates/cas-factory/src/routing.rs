@@ -2193,7 +2193,7 @@ no_fallback = true
         assert!(!recipes.contains("gpt-5.6-terra"));
 
         assert!(table.contains("qwencloud_qwen"));
-        assert!(table.contains("opencode-1.18.23-hosted-token-plan-2026-08-27"));
+        assert!(table.contains("opencode-2.6.7-local-qwen4-2026-12-22"));
         assert!(!recipes.contains("qwencloud_qwen"));
     }
 }

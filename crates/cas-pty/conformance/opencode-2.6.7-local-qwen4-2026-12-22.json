@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "receipt_id": "opencode-2.6.7-local-qwen4-2026-12-22",
+  "harness": "open-code",
+  "route": "local",
+  "serving_identity": {
+    "provider": "local-qwen4",
+    "model": "qwen4-35b",
+    "endpoint": "http://127.0.0.1:5003/v1"
+  },
+  "harness_version": "2.6.7",
+  "observed_default_harness_version": "2.6.7",
+  "validated_at": "2026-12-22",
+  "result": "pass",
+  "checklist": [
+    {
+      "id": "cli_version_and_path",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "binary-pin"
+      ],
+      "detail": "The installed default is /home/pippenz/.opencode/bin/opencode, version 2.6.7, SHA-256 e92f7128630d206bd32ae5a8e9adfed106b1c97082ffdc591e742ae6a396d34f. Every live check ran on it, started by the factory daemon of the released Cassy build c9e36f9, with a copy of the operator's own OpenCode settings and Qwen4-35B-A3B (UD-Q4_K_M) on llama-server with one slot."
+    },
+    {
+      "id": "interactive_pty_injection_and_cancel",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "messages-live",
+        "lifecycle-live"
+      ],
+      "detail": "The daemon typed the startup prompt itself. A raw 1,903-byte follow-up was read to its end. An urgent message stopped a running `sleep 100` and was acted on in 4.5 s: the sleep process was gone, the command after it never ran, and the session stayed the same."
+    },
+    {
+      "id": "auto_and_explicit_deny",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "messages-live"
+      ],
+      "detail": "Under --auto, reading a file outside the repository with the read tool was refused with \"Permission denied: external_directory\". The rule does not cover the shell tool: `cat` can read outside the repository, so it is not a sandbox."
+    },
+    {
+      "id": "cwd_pwd_and_cas_environment",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "messages-live",
+        "lifecycle-live"
+      ],
+      "detail": "pwd, CAS_AGENT_NAME and CAS_ROOT in the worker's shell were its own worktree, its own name and the factory's root. The export, the session file and the commit name the same worktree."
+    },
+    {
+      "id": "role_prompt_and_agents_md",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "messages-live",
+        "lifecycle-live"
+      ],
+      "detail": "Every turn ran as the cassy-worker agent. The worker answered with PLUM-7731, a word found only in the project's AGENTS.md."
+    },
+    {
+      "id": "cas_tool_discovery_and_task_lifecycle",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "lifecycle-live"
+      ],
+      "detail": "whoami, mine, ready message, show, start, notes, write, commit, push and close, 24 s from assignment to parked. The branch was then merged and Cassy closed the task by itself."
+    },
+    {
+      "id": "local_endpoint_tools_and_efforts",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "efforts-live",
+        "efforts-wire"
+      ],
+      "detail": "Two workers ran at once on the one-slot server, one at low and one at xhigh, and both used Cassy's tools; their exports record the exact variant. Against a stand-in server the same settings put reasoning_effort low and xhigh in the request, and nothing when no effort is named, which leaves Qwen4 at its own default. These settings offer only low and xhigh."
+    },
+    {
+      "id": "session_mapping_transcript_and_liveness",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "lifecycle-live",
+        "status-live"
+      ],
+      "detail": "Each worker's Cassy session mapped to its ses_* session, the session file followed busy, the running tool and idle, worker_status showed the same, and `opencode session export` returned the whole conversation."
+    },
+    {
+      "id": "isolated_account_roots",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "roots-live"
+      ],
+      "detail": "Two roots with their own four XDG folders each listed only their own session. Two factory workers, which get their own database and state folder, did too. No auth.json was written."
+    },
+    {
+      "id": "existing_harness_parity",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "parity-tests"
+      ],
+      "detail": "The harness parity and builtin flavor drift tests pass on the commit that adds this receipt."
+    },
+    {
+      "id": "subagent_attribution",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": [
+        "parity-tests"
+      ],
+      "detail": "Not claimed: a worker has OpenCode's subagent tool turned off."
+    },
+    {
+      "id": "idle_with_task_alert_and_commander",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": [
+        "status-live"
+      ],
+      "detail": "Not run for this receipt: the alert for a worker that goes quiet on a task, and Commander's view of an OpenCode session."
+    },
+    {
+      "id": "context_compaction",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": [
+        "lifecycle-live"
+      ],
+      "detail": "Not run on this model: no session came near its 65,536-token limit."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "binary-pin",
+      "kind": "live_diagnostic",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-e82c0d1f/live/binary-pin.txt",
+      "summary": "Path, version and SHA-256 of the installed OpenCode, and the Cassy version."
+    },
+    {
+      "id": "lifecycle-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-e82c0d1f/live/lifecycle-task.txt; lifecycle-export.json",
+      "summary": "The task as Cassy recorded it, and OpenCode's export of the session that did it."
+    },
+    {
+      "id": "messages-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-e82c0d1f/live/messages.txt; rig-a-export.json",
+      "summary": "Startup, long follow-up, outside read, urgent cancel, environment and AGENTS.md checks, with timings."
+    },
+    {
+      "id": "efforts-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-e82c0d1f/live/rig-a-export.json; rig-b-export.json",
+      "summary": "Exports recording low and xhigh on local-qwen4/qwen4-35b."
+    },
+    {
+      "id": "efforts-wire",
+      "kind": "live_diagnostic",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-e82c0d1f/live/wire-efforts.txt",
+      "summary": "The effort field OpenCode sent to a stand-in server for each variant; medium is refused as unavailable."
+    },
+    {
+      "id": "status-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-e82c0d1f/live/worker-status-idle.txt; worker-status-busy.txt",
+      "summary": "worker_status for idle and busy workers."
+    },
+    {
+      "id": "roots-live",
+      "kind": "live_test",
+      "reference": "/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-e82c0d1f/live/roots.txt",
+      "summary": "Session lists of two account roots and of two factory workers."
+    },
+    {
+      "id": "parity-tests",
+      "kind": "test",
+      "reference": "cas-cli/tests/factory_parity_test.rs; cas-cli/tests/builtin_flavor_drift_test.rs",
+      "summary": "Harness parity and builtin flavor drift."
+    }
+  ]
+}

@@ -37,6 +37,9 @@ dirs = "6"
 # UUID generation for session IDs
 uuid = { version = "1", features = ["v4"] }
 
+# Whether an OpenCode model server's address is this machine
+url = "2.5"
+
 # JSON parsing for RPC mode
 serde_json = "1"
 

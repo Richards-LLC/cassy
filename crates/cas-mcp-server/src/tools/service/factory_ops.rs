@@ -14,7 +14,7 @@ use crate::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOP
 use crate::tools::service::imports::*;
 use crate::opencode_preflight::{
     OpenCodeRoute, hosted_lane_for_selector, hosted_serving_identity, opencode_route_for_selector,
-    preflight_hosted_from_env, require_supported_selector, validate_hosted_effort_for_lane,
+    preflight_hosted_from_env, preflight_local_endpoint, require_supported_selector, validate_hosted_effort_for_lane,
 };
 use cas_factory::routing::{
     default_worker_effort_for_cli, default_worker_model_for_cli, validate_lane_request,
@@ -897,11 +897,10 @@ impl CasService {
                 (specs, String::new(), Vec::new(), sources_notice)
             };
 
-        // Hosted DashScope is an explicit route with its own auth/model
-        // preflight.  This is intentionally after spec resolution and before
-        // queue insertion: an invalid hosted key cannot leave an apparently
-        // runnable queue row, while local OpenCode rows remain unaffected.
-        preflight_hosted_opencode_specs(&specs)
+        // After spec resolution and before queue insertion: a route without a
+        // receipt, a bad hosted key or a local server that is down must not
+        // leave an apparently runnable queue row.
+        preflight_opencode_specs(&specs)
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
 
         // `workers[].name` is optional, but when every slot names itself it

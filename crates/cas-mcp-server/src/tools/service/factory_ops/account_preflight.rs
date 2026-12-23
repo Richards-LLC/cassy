@@ -2,12 +2,11 @@
 
 use super::*;
 
-pub(super) const HOSTED_PREFLIGHT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+pub(super) const OPENCODE_PREFLIGHT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Validate every distinct hosted selector before it reaches the spawn queue.
-/// Local selectors never enter this function, so a missing or invalid hosted
-/// key cannot block the independently usable local route.
-pub(super) fn preflight_hosted_opencode_specs(specs: &[cas_mux::WorkerSpec]) -> Result<(), String> {
+/// Validate every OpenCode selector before it reaches the spawn queue. A local
+/// one needs its server up, never a hosted key.
+pub(super) fn preflight_opencode_specs(specs: &[cas_mux::WorkerSpec]) -> Result<(), String> {
     let mut selectors = std::collections::BTreeSet::new();
     let mut flags_checked = false;
     for spec in specs {
@@ -22,12 +21,14 @@ pub(super) fn preflight_hosted_opencode_specs(specs: &[cas_mux::WorkerSpec]) -> 
         let Some(model) = spec.model.as_deref() else {
             continue;
         };
-        require_supported_selector(model)?;
+        let identity = require_supported_selector(model)?.serving_identity;
         match opencode_route_for_selector(model)? {
             OpenCodeRoute::HostedTokenPlan | OpenCodeRoute::HostedPayg => {
                 selectors.insert(model.to_string());
             }
-            OpenCodeRoute::Local => {}
+            OpenCodeRoute::Local => {
+                preflight_local_endpoint(&identity.endpoint, &identity.model, OPENCODE_PREFLIGHT_TIMEOUT)?;
+            }
             OpenCodeRoute::Hosted => {
                 return Err(
                     "legacy OpenCode hosted route cannot pass the support-claim gate".to_string(),
@@ -36,7 +37,7 @@ pub(super) fn preflight_hosted_opencode_specs(specs: &[cas_mux::WorkerSpec]) -> 
         }
     }
     for selector in selectors {
-        preflight_hosted_from_env(&selector, HOSTED_PREFLIGHT_TIMEOUT)?;
+        preflight_hosted_from_env(&selector, OPENCODE_PREFLIGHT_TIMEOUT)?;
     }
     Ok(())
 }

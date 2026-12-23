@@ -5,8 +5,8 @@ each. Sibling to `claude-code-changelog-diary.md`, `codex-changelog-diary.md`,
 `grok-changelog-diary.md` and `antigravity-changelog-diary.md`.
 
 **Cassy starts OpenCode 2.6.7 as a worker and as a supervisor.** The support was first built and
-proven on 1.18.23, which this launch no longer runs. No 2.x model has a conformance receipt yet, so
-a `factory` spawn still refuses one: see [order of work](#proposed-order-of-work), step 5.
+proven on 1.18.23, which this launch no longer runs. On 2.6.7 one route is proven: Qwen4 on this
+machine's own server. A `factory` spawn refuses every other model.
 
 OpenCode ships two lines. **2.x** is current. **1.x** still gets small fixes (latest 1.19.6) and
 moves to 2.x only when the user chooses to.
@@ -32,9 +32,11 @@ on upgrade) · 🔧 Cassy must change · 🏗 EPIC · ⏭ n/a
 
 ## Version status
 
-- **Cassy validated against:** **1.18.23** (typed receipt
-  `opencode-1.18.23-hosted-token-plan-2026-08-27`). Nothing in 2.x is validated. The runs in this
-  diary used stand-ins for the model and for `cas serve`, so they are not a receipt.
+- **Cassy validated against:** **2.6.7** (typed receipt `opencode-2.6.7-local-qwen4-2026-12-22`), for
+  `local-qwen4/qwen4-35b` at `http://127.0.0.1:5003/v1` only. The 1.18.23 Token Plan receipt is
+  history, so that route is refused. OpenCode has no default model until the operator picks one.
+- **Not covered by the receipt:** the alert for a worker that goes quiet on a task, Commander's view
+  of a session, a full context, and subagents.
 - **Installed (Linux):** **2.6.7** (`~/.opencode/bin/opencode`), updated 2026-12-22.
 - **Latest:** **2.6.7** (2026-12-22). Latest 1.x: 1.19.6 (2026-11-17).
 - **Mac:** unknown; not checked.
@@ -116,9 +118,10 @@ scripted stand-in model and a stand-in `cas` MCP server, isolated XDG folders an
 | Transcript through `opencode export <id>` (`opencode_liveness.rs`) | Removed; exits 1. It is `opencode session export <id>`, which took 0.46 s with `--standalone`. | Live | **Done.** Every field read is checked against a real 2.6.7 export. A worker with its own `OPENCODE_DB` is exported from that database. |
 | Liveness state file | Written only by the plugin, so nothing is written today and Cassy sees only that the process is alive. | Follows from the plugin row | **Done** with the plugin port. When the file is missing, Cassy reports the reason from OpenCode's log. |
 | Account folders (four XDG roots) | All four are honored. Sign-ins now live in the database and a new one imports `auth.json` from the data folder. So `OPENCODE_DB` alone separates workers and keeps a key held in `auth.json` (checked with a fake key). A key added later with `auth login` is only in the old database (source). | Live; source | **Done** for the database and the state folder. The config, data and cache folders are the user's own. |
+| Where a model runs | A provider's address is `settings.baseURL`; a model may carry its own, and that one wins. `opencode debug config` lists every source in order, starts no MCP server and answers in 0.3 s. | Live | **Done.** Cassy reads the address there, before queueing and again at launch in the worker's own folder, and takes a `local-` model only when it is on this machine. |
 | Context reset | `/new` started a new session in the same pane, with a new id. | Live | **Done:** `clear_context` on a named worker recycles it, as for Codex. A supervisor cannot be recycled, so its reset is still refused. |
 | A full context | OpenCode compacts by itself near the limit and goes on. In a 40k window a worker kept its session and its role prompt through two compactions. | Live | None. |
-| A worker that dies | A killed worker shows as not live, and its task stays its own. `clear_context` gives a running worker a new session with the same task and a resume brief; it refuses a dead one, whatever the harness. A dead worker comes back through `spawn_workers`, whose code has no branch for OpenCode. | Live; the respawn is source only | Limit: `spawn_workers` refuses OpenCode until a passing live receipt is embedded. |
+| A worker that dies | A killed worker shows as not live, and its task stays its own. `clear_context` gives a running worker a new session with the same task and a resume brief; it refuses a dead one, whatever the harness. A dead worker comes back through `spawn_workers`, whose code has no branch for OpenCode. | Live; the respawn is source only | Limit: `spawn_workers` takes only a model with a passing live receipt, today `local-qwen4/qwen4-35b`. |
 | OpenCode's own processes | The TUI runs its engine as a child, `opencode serve --stdio`, which keeps `opencode-pty`. Cassy took them for background work, so an idle worker never counted as stalled. | Live | **Done:** they are not work. After three quiet minutes the worker got the nudge in its pane. |
 | Listing models before a launch | `models --standalone` starts the configured MCP servers and plugins, so Cassy registered the agent under a process that then ended. | Live | **Done:** the listing runs without them. |
 | Restarting a supervisor | OpenCode has no start hook, so nothing retired the supervisor that Reload Cassy replaced, and the new one was refused registration. | Live | **Done:** the daemon retires it. Reload Cassy is confirmed within 4 s. |
@@ -192,10 +195,8 @@ tool calls according to OpenCode's catalog. "Terms" is OpenCode's own published 
 3. **Plugin (done).** Port it to a 2.x folder plugin: session id, busy and idle, tool activity, and the Slack
    rule. This brings back liveness.
 4. **Transcript (done).** Move to `session export --standalone` and check the JSON fields Cassy reads.
-5. **Proof.** Run the full worker matrix on the installed 2.x with the model the operator picks, two
-   workers at once, record a new receipt, and update the version floor and the lane registry.
-
-Step 5 needs the operator's choice of model.
+5. **Proof (done for the local Qwen4).** The full worker matrix, two workers at once, on the installed
+   2.6.7. Another model needs its own receipt, and a default needs the operator's choice.
 
 ## Index
 

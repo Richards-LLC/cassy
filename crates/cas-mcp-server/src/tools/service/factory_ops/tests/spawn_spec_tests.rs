@@ -634,11 +634,12 @@ fn opencode_support_claim_gate_refuses_unreceipted_routes_before_queueing() {
     env.remove(crate::opencode_preflight::DASHSCOPE_API_KEY_ENV);
     let bin = tempfile::tempdir().unwrap();
     env.set("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
+    let settings = r#"[{"info":{"providers":{"local":{"settings":{"baseURL":"http://127.0.0.1:1/v1"}}}}}]"#;
     let install = |refused: &str| {
         use std::os::unix::fs::PermissionsExt;
         let opencode = bin.path().join("opencode");
         let answer: String = refused.split(' ').map(|flag| format!("echo '  Unrecognized flag: {flag} in command opencode' >&2\n")).collect();
-        std::fs::write(&opencode, format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9.9 && exit 0\n{answer}exit 1\n")).unwrap();
+        std::fs::write(&opencode, format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9.9 && exit 0\n[ \"$1\" = debug ] && echo '{settings}' && exit 0\n{answer}exit 1\n")).unwrap();
         std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
     };
     // A broken upgrade is named as one, ahead of the missing receipt.
@@ -648,7 +649,7 @@ fn opencode_support_claim_gate_refuses_unreceipted_routes_before_queueing() {
             let json = build_spawn_spec_json(Some("opencode"), Some(selector), None)
                 .expect("selector remains syntactically valid");
             let spec = decoded_spawn_spec(&json);
-            let error = preflight_hosted_opencode_specs(&[spec])
+            let error = preflight_opencode_specs(&[spec])
                 .expect_err("the spawn must fail before queue insertion");
             assert!(error.contains(reason), "{error}");
         }

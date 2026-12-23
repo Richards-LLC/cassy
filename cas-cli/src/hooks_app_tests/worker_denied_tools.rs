@@ -364,7 +364,7 @@ fn a_worker_reaches_production_only_through_the_read_only_login() {
         }
         let reason = denial(handle_pre_tool_use(&bash(PRODUCTION_REACH[0], &cwd), Some(&cas_root)).unwrap()).expect("refused");
         assert!(crate::gates::codes_in(&reason).contains(&"H-17"), "{reason}");
-        assert_eq!(reason.contains(". ./.env.cas-prod-ro && psql \"$CAS_PROD_RO_URL\""), provisioned, "{reason}");
+        assert_eq!(reason.contains(crate::db_branch::READONLY_ENV_FILE), provisioned, "{reason}");
     }
     let redirected = format!(
         "printf '%s\\n' 'DATABASE_URL=postgresql://app:fixture@ep-prod-1.us-east-2.aws.neon.tech/neondb' >> '{}'",

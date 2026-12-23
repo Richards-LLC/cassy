@@ -94,7 +94,7 @@ import { detectSpeechInput, focusAfterDictation, SpeechDictationController, type
 import { clearStoredSelection, forgetMachine, loadStoredSelection, pairedSessionToOpen, restorableSession, saveStoredSelection, selectionAfterPairing, selectSelection, type SelectionState, type SelectionStorage, type SessionSelection } from "./session-selection";
 import { planSupervisorSend, sendBlockTone, sendsOnEnter, supervisorMessage, supervisorTarget } from "./supervisor-message";
 import { fieldMarkup } from "./field";
-import { bindForm, fieldFeedback } from "./form-submit";
+import { bindForm, fieldFeedback, isComposingKey } from "./form-submit";
 import { readablePanes } from "./worker-visibility";
 import { dormantCommandLabel, dormantRevealed, dormantRoute, saveDormantRevealed } from "./dormant-visibility";
 import { PHONE_MEDIA_QUERY } from "./viewport";
@@ -652,6 +652,8 @@ let pairingExchangeInFlight = false;
 let pairingDraft = createPairingDraft(location.origin, preselectedScopes(pendingPairing), pendingPairing?.kind === "invitation" ? pendingPairing : undefined);
 const revealDormant = dormantRevealed(location.search, workerVisibilityStorage());
 let commandPaletteOpen = false;
+/** The info notices the palette's "Dismiss all info" counted as it was drawn; the command acts on these only. */
+let paletteInfoItems: ReadonlySet<AttentionItem> = new Set();
 let commandPaletteOpener: HTMLElement | undefined;
 /** Gives the open conversation's More actions the current layout's semantics: a phone menu or desktop header buttons. */
 let applyHeaderMenuLayout: (() => void) | undefined;
@@ -6521,12 +6523,13 @@ function currentCommandPaletteMarkup(): string {
     const current = machine.id === selectedMachineId && session.name === selectedSession;
     return sessionJumpCommandMarkup(machine, session, sessionSummaries.get(sessionKey(machine.id, session.name)), { current, needsYou: conversationNeedsYou(machine.id, session.name) });
   })).join("");
+  paletteInfoItems = new Set(dismissableInfoItems(attention));
   return commandPaletteMarkup({
       sessionCommands,
       launch: launchAvailability(),
       pairing: Boolean(selectedMachineId && selectedSession && canCreatePairingLink(selectedMachineId)),
       quality: selectedMachineId && selectedSession ? conversationLabel(selectedMachineId, selectedSession) : undefined,
-      infoCount: dismissableInfoItems(attention).length,
+      info: { count: paletteInfoItems.size, machines: new Set([...paletteInfoItems].map((item) => item.machineId)).size },
       scheme: schemePreference(),
       colourway: colourwayPreference(),
       dormant: dormantCommandLabel(revealDormant),
@@ -6755,7 +6758,20 @@ function bindCommandPalette(palette: HTMLDialogElement): void {
     restoreSheetFocus();
   };
   const paletteQuery = document.querySelector<HTMLInputElement>("#command-palette-query")!;
-  const paletteItems = menuList(palette.querySelector<HTMLElement>(".palette-commands")!, {
+  const paletteList = palette.querySelector<HTMLElement>(".palette-commands")!;
+  // The marked command can be scrolled away while the filter keeps focus.
+  // Enter then brings it back instead of running something out of sight. Bound
+  // before menuList, which leaves a handled Enter alone.
+  paletteQuery.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || isComposingKey(event)) return;
+    const target = markPaletteEnterTarget();
+    if (!target) return;
+    const row = target.getBoundingClientRect(), list = paletteList.getBoundingClientRect();
+    if (row.top >= list.top - 1 && row.bottom <= list.bottom + 1) return;
+    event.preventDefault();
+    target.scrollIntoView({ block: "nearest" });
+  });
+  const paletteItems = menuList(paletteList, {
     selector: ".palette-command", entry: paletteQuery, preferred: () => markPaletteEnterTarget(), enterAction: "run",
   });
   const paletteAdvanced = palette.querySelector<HTMLDetailsElement>(".palette-advanced");
@@ -6771,7 +6787,8 @@ function bindCommandPalette(palette: HTMLDialogElement): void {
     // "gabber studio" finds the gabber-studio session on Studio Mac.
     const words = query.split(/\s+/).filter(Boolean);
     for (const command of palette.querySelectorAll<HTMLElement>(".palette-command")) {
-      const searchable = `${command.textContent ?? ""} ${command.dataset.searchText ?? ""}`.toLocaleLowerCase();
+      // "Dismiss all info" is found by its name only, never by the count beside it.
+      const searchable = `${command.dataset.searchLabel ?? command.textContent ?? ""} ${command.dataset.searchText ?? ""}`.toLocaleLowerCase();
       command.hidden = words.length > 0 && !words.every((word) => searchable.includes(word));
     }
     // A group with nothing left to offer steps aside, heading and all.
@@ -6785,7 +6802,7 @@ function bindCommandPalette(palette: HTMLDialogElement): void {
       if (wanted && !paletteAdvanced.open) { paletteAdvanced.open = true; paletteAdvanced.dataset.autoOpened = "true"; }
       else if (!wanted && paletteAdvanced.dataset.autoOpened) { paletteAdvanced.open = false; delete paletteAdvanced.dataset.autoOpened; }
     }
-    markPaletteEnterTarget();
+    markPaletteEnterTarget()?.scrollIntoView({ block: "nearest" });
     const noMatch = palette.querySelector<HTMLElement>("#palette-no-match");
     if (noMatch) {
       const anyVisible = [...palette.querySelectorAll<HTMLElement>(".palette-command")].some((command) => !command.hidden);
@@ -6810,13 +6827,15 @@ function bindCommandPalette(palette: HTMLDialogElement): void {
       if (conversationNeedsYou(paletteMachine, paletteSession)) command.dataset.paletteNeedsYou = "true"; else delete command.dataset.paletteNeedsYou;
     }
     const first = paletteEnterTarget(commands.filter((command) => paletteRowShown(command) && !command.disabled), paletteQuery.value);
-    commands.forEach((command) => {
+    commands.forEach((command, index) => {
+      command.id ||= `palette-command-${index}`;
       if (command === first) command.dataset.enterTarget = "true"; else delete command.dataset.enterTarget;
     });
+    if (first) paletteQuery.setAttribute("aria-activedescendant", first.id); else paletteQuery.removeAttribute("aria-activedescendant");
     paletteItems.refresh(palette.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined);
     return first;
   };
-  markPaletteEnterTarget();
+  markPaletteEnterTarget()?.scrollIntoView({ block: "nearest" });
   refreshPaletteEnterTarget = () => { if (palette.isConnected) markPaletteEnterTarget(); };
   if (paletteAdvanced) paletteAdvanced.ontoggle = () => { if (!paletteAdvanced.open) delete paletteAdvanced.dataset.autoOpened; markPaletteEnterTarget(); };
   for (const command of palette.querySelectorAll<HTMLButtonElement>("[data-palette-machine]")) {
@@ -6888,7 +6907,7 @@ function bindCommandPalette(palette: HTMLDialogElement): void {
   const paletteLaunch = palette.querySelector<HTMLButtonElement>("[data-palette-action='new-session']");
   if (paletteLaunch) paletteLaunch.onclick = () => { closePalette(); openLaunchSheet(); };
   const paletteDismiss = palette.querySelector<HTMLButtonElement>("[data-palette-action='dismiss-info']");
-  if (paletteDismiss) paletteDismiss.onclick = () => { closePalette(); void acknowledgeAttentionGroup(dismissableInfoItems(attention)); };
+  if (paletteDismiss) paletteDismiss.onclick = () => { closePalette(); void acknowledgeAttentionGroup(dismissableInfoItems(attention).filter((item) => paletteInfoItems.has(item))); };
 }
 
 function bindPairDialog(): void {

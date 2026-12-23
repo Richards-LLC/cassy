@@ -49,6 +49,8 @@ export function paletteEnterTarget<T extends { readonly dataset: DOMStringMap }>
   return shown.find((command) => command.dataset.paletteCurrent !== "true") ?? shown[0];
 }
 
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
 /**
  * The command palette dialog (#command-palette), closed. `sessionCommands` is
  * the conversations group, already built by sessionJumpCommandMarkup.
@@ -60,7 +62,8 @@ export function commandPaletteMarkup(input: {
   readonly pairing: boolean;
   /** The open conversation's label; present when it can show its quality. */
   readonly quality: string | undefined;
-  readonly infoCount: number;
+  /** What "Dismiss all info" acts on: the info notices outstanding as the palette opens, and the machines they are from. */
+  readonly info: { readonly count: number; readonly machines: number };
   readonly scheme: SchemePreference;
   readonly colourway: Colourway;
   readonly dormant: { readonly title: string; readonly hint: string };
@@ -82,7 +85,7 @@ export function commandPaletteMarkup(input: {
           ${input.pairing ? '<button type="button" class="palette-command" data-palette-action="pairing-link"><span>Create a pairing link</span><small>A read-only link for another device</small></button>' : ""}
           ${input.quality ? `<button type="button" class="palette-command" data-palette-action="quality"><span>Quality</span><small>${escapeHtml(input.quality)}, release over release</small></button>` : ""}
           ${input.launch === "grant" ? '<button type="button" class="palette-command" data-palette-action="new-session" data-launch-grant="true"><span>New session</span><small>Asks this browser\'s permission first</small></button>' : ""}
-          ${input.infoCount > 0 ? `<button type="button" class="palette-command" data-palette-action="dismiss-info"><span>Dismiss all info</span><small>${input.infoCount} outstanding</small></button>` : ""}
+          ${input.info.count > 0 ? `<button type="button" class="palette-command" data-palette-action="dismiss-info" data-search-label="Dismiss all info"><span>Dismiss all info</span><small>${counted(input.info.count, "notice")} on ${counted(input.info.machines, "machine")}; warnings stay</small></button>` : ""}
         </section>
         <section class="palette-group" data-palette-group="appearance" role="group" aria-labelledby="palette-group-appearance">
           <h3 id="palette-group-appearance" class="palette-group-heading" data-testid="palette-group-heading">Appearance</h3>

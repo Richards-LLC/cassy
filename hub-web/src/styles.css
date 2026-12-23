@@ -1249,7 +1249,7 @@ dialog:not([open]), dialog:not([open])::backdrop { pointer-events: none; }
    track grows to its full width first and the description takes what is left,
    ellipsised at the row's end, so a long "project · machine" line can never
    squeeze "Jump to <supervisor>" away. */
-.palette-command { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); align-items: baseline; gap: var(--space-3); min-height: 44px; padding: var(--space-2) var(--space-3); background: var(--bg-raised); text-align: left; }
+.palette-command { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); align-items: baseline; align-content: center; gap: var(--space-3); min-height: 44px; padding: var(--space-2) var(--space-3); background: var(--bg-raised); text-align: left; }
 /* `display: grid` above outranks the user-agent [hidden] rule; the filter relies on [hidden]. */
 .palette-command[hidden] { display: none; }
 /* An unavailable command drops its raised surface instead of fading to an
@@ -1267,7 +1267,7 @@ dialog:not([open]), dialog:not([open])::backdrop { pointer-events: none; }
 /* A phone row is too narrow for both on one line: the description drops under
    the title, both at full row width, so each reads in full or ellipsises alone. */
 @media (max-width: 40rem) {
-  .palette-command { grid-template-columns: minmax(0, 1fr); row-gap: calc(2 * var(--space-unit)); align-content: center; }
+  .palette-command { grid-template-columns: minmax(0, 1fr); row-gap: calc(2 * var(--space-unit)); }
   .palette-command small { justify-self: start; }
 }
 /* Journey F8: commands grouped Conversations / Appearance / Advanced; the

@@ -11,7 +11,6 @@ mod routing;
 mod task_lifecycle;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use self::dependencies::fd42_repair_fixture;
 use self::fixtures::{

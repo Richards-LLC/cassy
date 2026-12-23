@@ -12,7 +12,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
 
 use crate::Result;
 
@@ -368,6 +367,7 @@ mod tests {
     use super::*;
     use cas_types::{Event, EventEntityType, EventType, Recording};
     use chrono::Duration;
+    use std::time::SystemTime;
     use serde_json::Value;
     use std::io::Read;
     use tempfile::TempDir;

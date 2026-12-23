@@ -1,4 +1,3 @@
-use crate::tracing::dev_tracer::DevTracer;
 use crate::tracing::dev_tracer::helpers::{generate_session_id, sanitize_args};
 
 #[test]

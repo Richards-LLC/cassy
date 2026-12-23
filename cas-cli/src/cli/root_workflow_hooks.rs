@@ -13,7 +13,6 @@ use cas_types::Entry;
 use crate::hooks;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
-use crate::mcp::tools::core::task;
 use crate::qa_batch::ReleaseInventory;
 use crate::qa_batch::integration::MemberClose;
 use crate::release_reconcile::{ParentOutcome, ReleaseCore, ReleaseHooks};
@@ -275,57 +274,16 @@ impl crate::factory_target_cache::TargetCacheHooks for crate::ops::workflow_host
 mod snapshot {
     use super::*;
     use crate::hooks::handlers::handlers_middle::factory_inbox;
-    use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
-    use crate::supervisor_message_wakes;
-    use crate::ui::factory::daemon::runtime::{progress_watchdog, prompt_queue_jobs};
-    use std::sync::{Arc, Mutex};
+    use crate::mcp::tools::service::factory_ops;
 
     impl crate::state_snapshot::host::SnapshotHooks for crate::ops::workflow_host::Host {
-        fn stall_windows(&self) -> &'static [(&'static str, i64)] {
-            const STALL_WINDOWS: &[(&str, i64)] = &[
-                (
-                    "supervisor_stalled",
-                    crate::ui::factory::SUPERVISOR_STALL_REFIRE_SECS,
-                ),
-                ("progress_stalled", progress_watchdog::QUIET_SECS),
-            ];
-            STALL_WINDOWS
-        }
-
-        fn startup_source(&self) -> &'static str {
-            queue_and_events::SUPERVISOR_STARTUP_SOURCE
-        }
-
-        fn operator_clock(&self) -> String {
-            message::operator_clock_at(chrono::Utc::now())
-        }
-
         fn owns_factory_inbox(&self, input: &HookInput) -> bool {
             factory_inbox::owns_factory_inbox(input)
-        }
-
-        fn is_peer_copy(&self, prompt: &str) -> bool {
-            message::parse_peer_copy(prompt).is_some()
-        }
-
-        fn wake_ledger(&self, root: &Path) -> anyhow::Result<Arc<Mutex<rusqlite::Connection>>> {
-            prompt_queue_jobs::job_thread_store(
-                "supervisor_message_wakes",
-                root,
-                supervisor_message_wakes::open_ledger,
-            )
-        }
-
-        fn prompt_queue(&self, root: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>> {
-            prompt_queue_jobs::job_thread_prompt_queue(root)
         }
 
         fn wake_transcript_path(&self, root: &Path, agent: &cas_types::Agent) -> Option<PathBuf> {
             factory_ops::worker_transcript_path_for_agent(root, agent)
         }
 
-        fn wake_named_ids(&self, prompt: &str) -> Vec<i64> {
-            factory_inbox::wake_named_ids(prompt)
-        }
     }
 }

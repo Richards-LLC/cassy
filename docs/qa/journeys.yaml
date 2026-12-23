@@ -4868,7 +4868,7 @@ journeys:
   - crates/cas-notices/src/**
   - crates/cas-observe/src/**
   - crates/cas-recovery/src/**
-  - cas-cli/src/ops/delivery_provenance.rs
+  - crates/cas-factory-runtime/src/factory/daemon/runtime/delivery/provenance.rs
   - crates/cas-hooks/src/delivery_provenance.rs
   - cas-cli/src/ops/factory_ops_host.rs
   - crates/cas-factory-runtime/src/factory/daemon/mcp_hooks.rs
@@ -7121,7 +7121,6 @@ journeys:
   - cas-cli/src/cli/factory/wedged.rs
   - cas-cli/src/cli/factory/wedged/**
   - crates/cas-mcp-server/src/tools/service/worker_liveness.rs
-  - crates/cas-mcp-server/src/tools/service/worker_liveness/**
   - crates/cas-observe/src/worker_git.rs
   - crates/cas-observe/src/worker_liveness.rs
   - crates/cas-observe/src/workers.rs

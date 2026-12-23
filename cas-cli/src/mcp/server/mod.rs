@@ -142,10 +142,6 @@ impl SubdirTestMcpHooks for SubdirHost {
         message::queued_message_provenance(message)
     }
 
-    fn peer_copy_text(&self, from: &str, to: &str, text: &str) -> String {
-        message::peer_copy_text(from, to, text)
-    }
-
     fn wake_attempt_narrative(&self, attempt: WakeAttempt, wake: ObservationStatus) -> String {
         message::wake_attempt_narrative(attempt, wake)
     }

@@ -88,7 +88,6 @@ pub use crate::host::Application;
 pub trait SessionScopeHooks {
     /// A factory session's recorded metadata, decoded by the application.
     fn decode_metadata(&self, bytes: &[u8]) -> serde_json::Result<Box<dyn SessionMetadata>>;
-    fn valid_session_name(&self, session: &str) -> bool;
 }
 
 pub trait SessionMetadata {
@@ -264,7 +263,7 @@ pub fn foreign_owner_of_worker(
 }
 
 fn project_session_metadata(cas_root: &Path, session: &str) -> Option<Box<dyn SessionMetadata>> {
-    if !Application.valid_session_name(session) {
+    if !valid_session_name(session) {
         return None;
     }
     let metadata = Application.decode_metadata(
@@ -546,4 +545,9 @@ mod tests {
             .expect("the task's assignee belongs to session B");
         assert_eq!(by_task.session, B);
     }
+}
+
+/// One filename component, shared by the CLI registry and the hub's session operations.
+pub fn valid_session_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
 }

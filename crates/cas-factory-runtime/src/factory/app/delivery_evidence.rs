@@ -612,8 +612,6 @@ pub mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
-    // app-include: cas-cli/tests/factory_app/delivery_evidence.rs
-
 
     pub fn parked(task_id: &str, worker: &str, store_hold: Option<DeliveryHold>) -> ParkedFacts {
         ParkedFacts {

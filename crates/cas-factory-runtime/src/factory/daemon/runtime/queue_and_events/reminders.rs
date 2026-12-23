@@ -9,7 +9,7 @@ const REMINDER_EXPIRY_BUSY_BUDGET: Duration = Duration::from_millis(100);
 
 /// Pending `ci_completed` reminders this factory session may fire. Runs on
 /// the GitHub watcher's blocking task, not the daemon loop.
-pub(in super::super) fn ci_completed_candidates(
+pub fn ci_completed_candidates(
     cas_dir: &std::path::Path,
     session_name: &str,
 ) -> Vec<(cas_store::Reminder, super::super::ci_watch::CiCompleted)> {
@@ -149,14 +149,14 @@ fn resolve_reminder_delivery_target(
 
 /// What one reminder pass needs, captured on the loop (cas-223f).
 #[derive(Clone)]
-pub(super) struct ReminderScanInput {
-    pub(super) cas_dir: std::path::PathBuf,
-    pub(super) session_name: String,
-    pub(super) supervisor_name: String,
-    pub(super) agent_id_to_name: std::collections::HashMap<String, String>,
-    pub(super) events: Vec<crate::factory::director::DirectorEvent>,
-    pub(super) external_ready: Vec<(cas_store::Reminder, ReminderTriggerContext)>,
-    pub(super) ci_wakes: Vec<super::super::ci_watch::CiWake>,
+pub struct ReminderScanInput {
+    pub cas_dir: std::path::PathBuf,
+    pub session_name: String,
+    pub supervisor_name: String,
+    pub agent_id_to_name: std::collections::HashMap<String, String>,
+    pub events: Vec<crate::factory::director::DirectorEvent>,
+    pub external_ready: Vec<(cas_store::Reminder, ReminderTriggerContext)>,
+    pub ci_wakes: Vec<super::super::ci_watch::CiWake>,
 }
 
 /// Reconcile each pending row independently: an orphan or a failed notice
@@ -190,7 +190,7 @@ fn task_reminder_notice(
     crate::supervisor_notices::enqueue(&scan.cas_dir, &recipient, kind, detail, &reminder.id.to_string())
 }
 
-pub(super) fn cancel_task_reminder(
+pub fn cancel_task_reminder(
     reminders: &dyn cas_store::ReminderStore,
     reminder: &cas_store::Reminder,
 ) -> cas_store::Result<()> {
@@ -297,7 +297,7 @@ fn reconcile_task_reminder(
 /// reminders, the external and CI conditions observed true, and event
 /// reminders matching the tick's director events. Store reads and writes, so
 /// it runs as a job on the write lane, never on the loop.
-pub(super) fn run_reminder_scan(scan: ReminderScanInput) {
+pub fn run_reminder_scan(scan: ReminderScanInput) {
     if let Err(error) = reconcile_task_reminders(&scan) {
         tracing::warn!(%error, "could not read pending reminders for reconciliation; retrying next pass");
     }

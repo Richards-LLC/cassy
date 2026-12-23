@@ -28,7 +28,6 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::account_registry::RootAccountHost;
 use crate::types::{DependencyType, Task, TaskStatus, TaskType};
 
 /// The most tasks, and the most waits, one answer names.
@@ -71,7 +70,7 @@ impl Advice {
 /// leave a blocker or a hold unresolved, or its epic is parked (blocked or
 /// labelled backlog). Structured fields only: a title never decides.
 pub fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
-    RootAccountHost.notes_await_decision(&task.notes)
+    crate::decision_notes::notes_await_decision(&task.notes)
         || container.is_some_and(|epic| {
             epic.status == TaskStatus::Blocked || epic.labels.iter().any(|label| label == "backlog")
         })
@@ -419,7 +418,7 @@ pub fn link_answer(cas_root: &Path, from: &Task, to: &Task) -> String {
 /// on it; the idle wake's read, with the waits. Nothing is offered when the
 /// stores or the worker census cannot be read.
 pub fn current(cas_root: &Path, session: Option<&str>) -> Advice {
-    let focus = session.and_then(|session| crate::cloud::Application.preferred_epic_id(session));
+    let focus = session.and_then(|session| cas_runtime::factory_session::preferred_epic_id(session));
     read(cas_root, focus.as_deref(), None).unwrap_or_else(|error| {
         tracing::debug!(%error, "start advice unavailable");
         Advice::default()
@@ -473,7 +472,7 @@ const REUSE_SECS: i64 = 60;
 /// missing, unreadable or unwritable means a fresh read.
 pub fn for_turn(cas_root: &Path, session: &str, store: &dyn cas_store::TaskStore, tasks: &[Task]) -> String {
     use sha2::{Digest, Sha256};
-    let focus = crate::cloud::Application.preferred_epic_id(session);
+    let focus = cas_runtime::factory_session::preferred_epic_id(session);
     let mut unfinished: Vec<_> = tasks
         .iter()
         .filter(|task| !task.is_terminal())

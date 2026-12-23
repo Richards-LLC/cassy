@@ -18,71 +18,14 @@ pub fn install<H: DirectorHost + 'static>(host: &'static H) {
     crate::host_slot::install(&HOST, host as &'static dyn DirectorHost, std::any::TypeId::of::<H>());
 }
 
-pub(super) fn host() -> &'static dyn DirectorHost {
+#[track_caller]
+pub fn host() -> &'static dyn DirectorHost {
     crate::host_slot::get(&HOST).expect("Cassy director host is not installed")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Liveness {
-    AwaitingFirstPrompt,
-    Executing,
-    WaitingForInput,
-    BudgetAborted,
-    Stalled,
-    Dead,
-}
-
-#[derive(Debug, Clone)]
-pub struct Observation {
-    pub state: Liveness,
-    pub evidence: String,
-}
-
-impl Observation {
-    pub fn detail(&self) -> String {
-        let state = match self.state {
-            Liveness::AwaitingFirstPrompt => "awaiting_first_prompt",
-            Liveness::Executing => "executing",
-            Liveness::WaitingForInput => "waiting_for_input",
-            Liveness::BudgetAborted => "budget_aborted",
-            Liveness::Stalled => "stalled",
-            Liveness::Dead => "dead",
-        };
-        format!("liveness: {state} ({})", self.evidence)
-    }
-}
-
-pub struct StallEvidence {
-    pub executing: bool,
-    pub worktree_activity_age: Option<Duration>,
-}
+pub use cas_observe::worker_liveness::{Liveness, Observation};
 
 pub trait DirectorHost: Send + Sync {
-    fn activity_fresh_window(&self, cli: SupervisorCli) -> Duration;
-    fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: SupervisorCli) -> bool;
-    fn worker_liveness_for_agent(
-        &self,
-        cas_root: &Path,
-        agent: &Agent,
-        now: DateTime<Utc>,
-        stall_secs: i64,
-    ) -> Observation;
-    fn worker_stall_evidence(
-        &self,
-        cas_root: &Path,
-        worker: &str,
-        now: DateTime<Utc>,
-        stall_secs: i64,
-    ) -> Option<StallEvidence>;
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn codex_transcript_fresh_window(&self) -> Duration {
-        unreachable!("installed by the cas test build")
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    fn grok_transcript_fresh_window(&self) -> Duration {
-        unreachable!("installed by the cas test build")
-    }
     #[cfg(any(test, feature = "test-support"))]
     fn assert_codex_rollout(&self, _root: &tempfile::TempDir, _worker: &Agent, _rollout: &Path) {
         unreachable!("installed by the cas test build")

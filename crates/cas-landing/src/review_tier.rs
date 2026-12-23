@@ -60,7 +60,7 @@ fn changes_nothing_that_runs(path: &str) -> bool {
 const ENFORCEMENT_MODULES: &[&str] = &[
     "cas-cli/src/hooks",
     "cas-cli/src/ops/hooks_adapter",
-    "cas-cli/src/ops/delivery_provenance",
+    "crates/cas-factory-runtime/src/factory/daemon/runtime/delivery/provenance",
     "cas-cli/src/ops/factory_ops_host",
     "cas-cli/src/ops/workflow_host",
     "cas-cli/src/ops/delivery_host",
@@ -193,7 +193,7 @@ mod tests {
             "crates/cas-hooks/src/handlers/handlers_middle/session_stop/stop_flow.rs",
             "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
             "cas-cli/src/ops/hooks_adapter.rs",
-            "cas-cli/src/ops/delivery_provenance.rs",
+            "crates/cas-factory-runtime/src/factory/daemon/runtime/delivery/provenance.rs",
             "cas-cli/src/ops/workflow_host.rs",
             "crates/cas-workflow/src/host.rs",
             "crates/cas-workflow/src/host/mod.rs",

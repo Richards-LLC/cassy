@@ -85,7 +85,7 @@ impl FactoryDaemon {
     }
 
     /// Process prompt queue
-    pub(in super::super) async fn process_prompt_queue(&mut self) -> anyhow::Result<()> {
+    pub async fn process_prompt_queue(&mut self) -> anyhow::Result<()> {
         // cas-786a6: urgent injects whose pane has settled type their payload
         // and apply their outcome; none is awaited inline.
         self.advance_urgent_injects().await;
@@ -894,7 +894,9 @@ impl FactoryDaemon {
             // was queued at spawn but reaches the worker after a supervisor
             // reply must read as old spawn boilerplate, not a fresh reassignment.
             let supervisor_label = (target == "supervisor" || target == self.app.supervisor_name())
-                .then(|| hooks().inbox_label(&queued, &supervisor_senders, &supervisor_aliases));
+                .then(|| {
+                    cas_notices::provenance::inbox_lane(&queued, &supervisor_senders, &supervisor_aliases).label()
+                });
             prompt_with_instructions = format!(
                 "{}\n{}{}\n{}",
                 cas_notices::provenance::first_message_provenance(

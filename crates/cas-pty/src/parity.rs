@@ -258,7 +258,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Claude,
                 by_test(
-                    "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
+                    "crates/cas-observe/src/harness_observation/tests.rs",
                     "claude_teammate_transcript_records_turn_boundaries_and_reaction",
                 ),
             ),
@@ -267,7 +267,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Agy,
                 by_test(
-                    "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
+                    "crates/cas-observe/src/harness_observation/tests.rs",
                     "agy_live_transcript_records_turn_boundaries_and_reaction",
                 ),
             ),
@@ -381,7 +381,7 @@ mod tests {
         "cas-cli/src/cli/limits/antigravity.rs",
         "cas-cli/src/hooks_app_tests/lib_internal_llm.rs",
         "crates/cas-observe/src/transcripts/tests.rs",
-        "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
+        "crates/cas-observe/src/harness_observation/tests.rs",
         "crates/cas-mcp-server/src/tools/service/tool_schema.rs",
         "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs",
         "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs",

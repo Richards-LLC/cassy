@@ -160,9 +160,7 @@ pub fn with_fixture_env(extra_env: &[(&str, &str)], check: impl FnOnce(&mut Fixt
     });
 }
 
-// app-include: cas-cli/tests/factory_app/epic_spawn_readiness.rs
-
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_spawn_first_use_publishes_and_checks_out_current_base() {
     // Equal, behind and ahead lanes need no delivery inventory. An unrelated
     // malformed backlog row must not prevent preparing their current base.
@@ -207,7 +205,7 @@ pub fn cas_bfa1_spawn_first_use_publishes_and_checks_out_current_base() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_spawn_offline_refreshes_local_base_and_retains_unverified_notice() {
     with_fixture(|f| {
         f.advance_parent();
@@ -244,7 +242,7 @@ pub fn cas_bfa1_spawn_offline_refreshes_local_base_and_retains_unverified_notice
     });
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_spawn_dirty_epic_refuses_without_cutting_worktree() {
     for diverged in [false, true] {
         with_fixture(|f| {
@@ -273,7 +271,7 @@ pub fn cas_bfa1_spawn_dirty_epic_refuses_without_cutting_worktree() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn spawn_unpublished_diverged_epic_resets_only_without_unique_delivery_cas_dab9() {
     for (in_trunk, delivered, online) in [
         (true, true, true),
@@ -389,7 +387,7 @@ pub fn spawn_unpublished_diverged_epic_resets_only_without_unique_delivery_cas_d
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn spawn_onto_published_epic_behind_parent_cas_7b3d1() {
     for conflict in [false, true] {
         with_fixture(|f| {
@@ -446,7 +444,7 @@ pub fn spawn_onto_published_epic_behind_parent_cas_7b3d1() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_spawn_closed_or_deleted_epic_is_not_republished() {
     with_fixture(|f| {
         let tasks = open_task_store_cached(&f.root).unwrap();
@@ -509,7 +507,7 @@ pub fn cas_bfa1_spawn_closed_or_deleted_epic_is_not_republished() {
     });
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_spawn_preserves_unique_epic_work() {
     with_fixture(|f| {
         git(&f.repo, &["checkout", "epic/round2"]);
@@ -527,7 +525,7 @@ pub fn cas_bfa1_spawn_preserves_unique_epic_work() {
     });
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_spawn_network_observation_is_reused() {
     for published in [false, true] {
         with_fixture(|f| {
@@ -569,7 +567,7 @@ pub fn cas_bfa1_spawn_network_observation_is_reused() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_real_spawn_notices_deduplicate_within_session() {
     for kind in ["UNVERIFIED", "PRESERVED", "UNPUBLISHED", "LOCAL-ONLY"] {
         with_fixture(|f| {
@@ -635,7 +633,7 @@ pub fn cas_bfa1_real_spawn_notices_deduplicate_within_session() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_assigned_epic_ignores_closed_unrelated_focus() {
     with_fixture(|f| {
         let tasks = open_task_store_cached(&f.root).unwrap();
@@ -666,7 +664,7 @@ pub fn cas_bfa1_assigned_epic_ignores_closed_unrelated_focus() {
     });
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_round3_adopted_and_targetless_lanes_keep_diverged_history() {
     for self_target in [true, false] {
         for published in [true, false] {
@@ -708,7 +706,7 @@ pub fn cas_bfa1_round3_adopted_and_targetless_lanes_keep_diverged_history() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_round3_remote_only_recorded_parent_is_usable() {
     with_fixture(|f| {
         f.advance_parent();
@@ -730,7 +728,7 @@ pub fn cas_bfa1_round3_remote_only_recorded_parent_is_usable() {
     });
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_round3_cancelled_epic_is_terminal() {
     with_fixture(|f| {
         let tasks = open_task_store_cached(&f.root).unwrap();
@@ -759,7 +757,7 @@ pub fn cas_bfa1_round3_cancelled_epic_is_terminal() {
     });
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_round3_live_epic_preferred_over_terminal_duplicate_lane() {
     with_fixture(|f| {
         let tasks = open_task_store_cached(&f.root).unwrap();
@@ -779,7 +777,7 @@ pub fn cas_bfa1_round3_live_epic_preferred_over_terminal_duplicate_lane() {
 
 // These adapters only construct persisted inputs and invoke the real spawn
 // preparation path; ancestry and parent selection remain production code.
-fn make_app(repo: &Path, root: &Path) -> FactoryApp {
+pub fn make_app(repo: &Path, root: &Path) -> FactoryApp {
     let manager = WorktreeManager::new(
         &repo,
         WorktreeConfig {
@@ -857,7 +855,7 @@ pub(super) fn prepare_recorded_lane(
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_round3_seen_remote_with_failed_fetch_is_unverified_not_deleted() {
     use std::os::unix::fs::PermissionsExt;
     with_fixture(|f| {
@@ -905,7 +903,7 @@ pub fn cas_bfa1_round3_seen_remote_with_failed_fetch_is_unverified_not_deleted()
 /// disks) is reachable. The spawn retries once and cuts the worker from the
 /// fetched tip instead of refusing at the first timeout.
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn gh_1724_slow_reachable_origin_is_retried_not_refused() {
     use std::os::unix::fs::PermissionsExt;
     with_fixture_env(&[("CAS_SPAWN_FETCH_TIMEOUT_SECS", "1")], |f| {
@@ -941,7 +939,7 @@ pub fn gh_1724_slow_reachable_origin_is_retried_not_refused() {
     });
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_round4_no_parent_publishes_exact_tip_even_without_unique_work() {
     for self_target in [true, false] {
         with_fixture(|f| {
@@ -980,7 +978,7 @@ pub fn cas_bfa1_round4_no_parent_publishes_exact_tip_even_without_unique_work() 
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_round4_missing_recorded_parent_skips_refresh_with_notice() {
     for published in [false, true] {
         with_fixture(|f| {
@@ -1026,7 +1024,7 @@ pub fn cas_bfa1_round4_missing_recorded_parent_skips_refresh_with_notice() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_bfa1_round4_quarantined_epic_cannot_authorize_publication() {
     with_fixture(|f| {
         f.advance_parent();
@@ -1074,7 +1072,7 @@ pub fn cas_bfa1_round4_quarantined_epic_cannot_authorize_publication() {
 
 /// Reports arriving after a request was queued still stop launch before any
 /// worktree or PTY is created, including non-MCP producers.
-// app-test #[test]
+#[test]
 pub fn design_review_rechecks_queued_spawn_before_provisioning() {
     with_fixture(|fixture| {
         let captured = fixture.app.snapshot_worker_spawn(Some("queued-worker"), true, Some("cas-round2-child"), crate::factory_isolation::WorkerNameRegistry::default()).unwrap();

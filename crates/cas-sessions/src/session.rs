@@ -7,6 +7,7 @@ use cas_delivery::factory_wire::session::{
     EndedSession, SessionEndOutcome, SessionInfo, daemon_identity_is_live,
 };
 use chrono::Utc;
+pub use cas_workflow::factory_session_scope::valid_session_name;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -495,11 +496,6 @@ impl Default for SessionManager {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// One filename component, shared by the CLI registry and the hub's session operations.
-pub fn valid_session_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
 }
 
 /// The running executable's build, even after the installed binary changes.

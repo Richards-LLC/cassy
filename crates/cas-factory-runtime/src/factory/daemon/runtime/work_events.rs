@@ -54,7 +54,7 @@ const JOB_BUDGET: Duration = Duration::from_secs(2);
 /// and PEM blocks by line, then secret-shaped tokens by word.
 pub fn redact(text: &str) -> String {
     let lines = crate::ai_enrichment::redact_string(text);
-    hooks().redact_secrets(lines)
+    crate::ai_enrichment::redact_secrets(lines).0
 }
 
 fn bounded(text: &str, limit: usize) -> (String, bool) {

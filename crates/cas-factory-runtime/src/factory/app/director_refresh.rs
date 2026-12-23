@@ -751,7 +751,7 @@ impl FactoryApp {
         ))
     }
 
-    pub(super) fn resolve_snapshot_ci(&mut self, load: &DirectorRefreshLoad) {
+    pub fn resolve_snapshot_ci(&mut self, load: &DirectorRefreshLoad) {
         if let Some(facts) = &load.facts
             && let Some(request) = self.stall_ci_request(facts, load.session.as_ref())
         {

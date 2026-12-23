@@ -924,13 +924,30 @@ pub fn wake(row: &cas_store::QueuedPrompt) -> Option<String> {
     Some(wake_line(row))
 }
 
+/// Minimum cadence between repeated supervisor forward-motion wakes.
+///
+/// The configurable silence threshold controls when an episode first becomes
+/// actionable; once it does, repeated wakes stay capped at one per ten minutes
+/// so a silent supervisor is nudged without producing a notification storm.
+pub const SUPERVISOR_STALL_REFIRE_SECS: i64 = 10 * 60;
+
+/// How long unchanged progress goes before the watchdog first says so.
+pub const PROGRESS_QUIET_SECS: i64 = 45 * 60;
+
+/// Stall notices and the seconds after which each restates itself.
+const STALL_WINDOWS: &[(&str, i64)] = &[
+    ("supervisor_stalled", SUPERVISOR_STALL_REFIRE_SECS),
+    ("progress_stalled", PROGRESS_QUIET_SECS),
+];
+
 /// Wire the snapshot and wake decisions to the hook, daemon and MCP services.
 pub mod host {
     use super::{
-        Path, Snapshot, harness_policy, is_shown_whole, render_snapshot, reset_receipt,
+        Path, STALL_WINDOWS, Snapshot, harness_policy, is_shown_whole, render_snapshot, reset_receipt,
         surface_result, unavailable,
     };
     use crate::factory_build_routing::Application;
+    use crate::job_thread_store;
     use crate::supervisor_auto_clear;
     use crate::supervisor_message_wakes::{self, RowBatchFacts, SelectionServices};
     use cas_core::hooks::HookInput;
@@ -942,19 +959,9 @@ pub mod host {
     use std::sync::{Arc, Mutex};
 
     pub trait SnapshotHooks {
-        /// Stall notices and the seconds after which each restates itself.
-        fn stall_windows(&self) -> &'static [(&'static str, i64)];
-        /// Queue source of the supervisor's startup brief.
-        fn startup_source(&self) -> &'static str;
-
-        fn operator_clock(&self) -> String;
         fn owns_factory_inbox(&self, input: &HookInput) -> bool;
-        fn is_peer_copy(&self, prompt: &str) -> bool;
-        fn wake_ledger(&self, root: &Path) -> anyhow::Result<Arc<Mutex<Connection>>>;
-        fn prompt_queue(&self, root: &Path) -> anyhow::Result<Arc<dyn cas_store::PromptQueueStore>>;
         /// The worker transcript a wake report reads token usage from.
         fn wake_transcript_path(&self, root: &Path, agent: &Agent) -> Option<std::path::PathBuf>;
-        fn wake_named_ids(&self, prompt: &str) -> Vec<i64>;
     }
 
     pub fn render(root: &Path, session: &str, recipient: &str) -> anyhow::Result<Snapshot> {
@@ -962,7 +969,7 @@ pub mod host {
             root,
             session,
             recipient,
-            Application.stall_windows(),
+            STALL_WINDOWS,
             cas_factory_ops::answered_blocker::answered_blocker_alert,
             |root| {
                 crate::provider_quota::read_for_root(Some(root), true)
@@ -974,7 +981,7 @@ pub mod host {
     /// cas-7aca: the snapshot text a pane wake carries, or why it is unavailable.
     pub fn for_pane(root: &Path, session: &str, recipient: &str) -> String {
         super::render(root, session, recipient).map_or_else(unavailable, |snapshot| {
-            snapshot.stamped_text(&Application.operator_clock())
+            snapshot.stamped_text(&crate::mail_text::operator_clock_at(Utc::now()))
         })
     }
 
@@ -1000,7 +1007,7 @@ pub mod host {
             root,
             &input.session_id,
             super::render,
-            || Application.operator_clock(),
+            || crate::mail_text::operator_clock_at(Utc::now()),
         )
         .unwrap_or_else(|error| Some(unavailable(error)))
     }
@@ -1008,12 +1015,16 @@ pub mod host {
     pub fn shown_whole(row: &QueuedPrompt) -> bool {
         is_shown_whole(
             row,
-            &[Application.startup_source(), supervisor_auto_clear::SOURCE],
+            &[crate::mail_text::SUPERVISOR_STARTUP_SOURCE, supervisor_auto_clear::SOURCE],
         )
     }
 
     pub fn wake_db(cas: &Path) -> anyhow::Result<Arc<Mutex<Connection>>> {
-        Application.wake_ledger(cas)
+        job_thread_store::job_thread_store(
+            "supervisor_message_wakes",
+            cas,
+            supervisor_message_wakes::open_ledger,
+        )
     }
 
     pub fn record_wake(
@@ -1061,9 +1072,9 @@ pub mod host {
             facts,
             now,
             &SelectionServices {
-                open_queue: |root| Application.prompt_queue(root),
+                open_queue: job_thread_store::job_thread_prompt_queue,
                 open_ledger: wake_db,
-                is_peer_copy: |prompt| Application.is_peer_copy(prompt),
+                is_peer_copy: |prompt| crate::mail_text::parse_peer_copy(prompt).is_some(),
             },
         )
     }
@@ -1081,7 +1092,7 @@ pub mod host {
             passengers,
             supervisor,
             agents,
-            |prompt| Application.is_peer_copy(prompt),
+            |prompt| crate::mail_text::parse_peer_copy(prompt).is_some(),
         );
     }
 
@@ -1091,7 +1102,7 @@ pub mod host {
             recipient,
             wake_db(cas)?,
             |root, agent| Application.wake_transcript_path(root, agent),
-            |prompt| Application.wake_named_ids(prompt),
+            crate::mail_text::wake_named_ids,
         )
     }
 }

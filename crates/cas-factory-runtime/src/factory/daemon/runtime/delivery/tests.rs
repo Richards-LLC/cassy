@@ -118,7 +118,7 @@ pub fn gui_and_websocket_route_commander_controls_through_one_dispatch_contract(
 /// `operator_verified`. Any other client (the GUI socket, or a WebSocket
 /// without the relay token) asserting it with invented device and
 /// credential ids is stored unverified and Unattributed.
-// app-test #[test]
+#[test]
 pub fn cas_ca22_forged_operator_verified_frame_is_stored_unverified() {
     use crate::factory::protocol::ClientMessage;
 
@@ -194,7 +194,7 @@ pub fn cas_ca22_forged_operator_verified_frame_is_stored_unverified() {
 /// cas-2109: a refused Commander send used to leave no daemon log line,
 /// only the phone's "Not sent". It now warns with client_ref, target and
 /// the error.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn refused_commander_send_is_logged_with_client_ref_target_and_error_cas_2109() {
     struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
     impl std::io::Write for Capture {
@@ -558,7 +558,7 @@ pub fn attribution_uses_literal_sender_prefix() {
     );
 }
 
-fn supervisor_row(
+pub fn supervisor_row(
     id: i64,
     source: &str,
     prompt: &str,
@@ -585,14 +585,14 @@ fn supervisor_row(
     }
 }
 
-fn peer_queue() -> (tempfile::TempDir, std::sync::Arc<dyn cas_store::PromptQueueStore>) {
+pub fn peer_queue() -> (tempfile::TempDir, std::sync::Arc<dyn cas_store::PromptQueueStore>) {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
     (temp, queue)
 }
 
-fn lifecycle_body(transition: &str, new: &str) -> String {
+pub fn lifecycle_body(transition: &str, new: &str) -> String {
     format!(
         "<task-lifecycle transition=\"{transition}\" task_id=\"cas-f9b7\" old=\"open\" \
              new=\"{new}\" actor=\"tender-phoenix-59\" notification_id=\"19821\" \
@@ -603,62 +603,12 @@ fn lifecycle_body(transition: &str, new: &str) -> String {
     )
 }
 
-/// cas-8cbe: the screenshot's two floods — a task_started relay and a
-/// peer copy — reach a pane-typed supervisor as two-line cards that keep
-/// the id and the command that reads the row whole.
-// app-test #[test]
-pub fn routine_supervisor_rows_become_cards_with_their_read_command() {
-    let worker = cas_store::QueueOrigin::RegisteredAgent { agent_id: "a-1".into() };
-    let started = supervisor_row(
-        4196665,
-        "lifecycle:19821",
-        &lifecycle_body("task_started", "in_progress"),
-        cas_store::QueueOrigin::Daemon,
-    );
-    let started_card = compact_routine_supervisor_body(&started).unwrap();
-    assert!(started_card.contains(&started.id.to_string()));
-    assert!(started_card.contains("cas-f9b7"));
-    assert!(started_card.lines().count() <= 4);
-    assert!(
-        subdir_hooks().queued_message_provenance(&started).contains(" lifecycle-relay "),
-        "a CAS progress relay is not agent-authored"
-    );
-    let body = "cas-f9b7 assesses Accounting retained dependencies read-only alongside\n\
-                    rocketship invalid_json_nul repair. I will not mutate Accounting stores.";
-    let copy = subdir_hooks().peer_copy_text(
-        "tender-phoenix-59",
-        "swift-panther-65",
-        body,
-    );
-    let (_temp, queue) = peer_queue();
-    let ids = queue
-        .enqueue_worker_peer_with_supervisor_copy(
-            "tender-phoenix-59",
-            "swift-panther-65",
-            "true-leopard-45",
-            body,
-            &copy,
-            "factory-1",
-            Some("collision warning"),
-            None,
-            false,
-            Some(&worker),
-        )
-        .unwrap();
-    let mut peer = queue.queued_prompt(ids.supervisor_copy_id).unwrap().unwrap();
-    peer.id = 4196667;
-    assert!(compact_routine_supervisor_body(&peer).is_none());
-    let named = queue.poll_named_for_recipient("true-leopard-45", Some("factory-1"), &[ids.supervisor_copy_id]).unwrap();
-    assert_eq!(named.len(), 1);
-    assert_eq!(named[0].prompt, copy);
-}
-
 /// cas-8cbe: decisions, operator turns and anything CAS cannot prove
 /// routine keep their whole body.
-// app-test #[test]
+#[test]
 pub fn decisions_operator_and_unproven_rows_stay_whole() {
     let worker = cas_store::QueueOrigin::RegisteredAgent { agent_id: "a-1".into() };
-    let copy = subdir_hooks().peer_copy_text(
+    let copy = cas_workflow::mail_text::peer_copy_text(
         "tender-phoenix-59",
         "swift-panther-65",
         "hello",
@@ -814,7 +764,7 @@ pub fn codex_recipient_is_never_double_typed_by_the_idle_nudge() {
 /// cannot surface a delivered row at all.
 ///
 /// The wake payload must therefore contain no part of the body.
-// app-test #[test]
+#[test]
 pub fn claude_teams_recipient_is_never_double_typed_by_the_idle_nudge() {
     let channel = choose_channel(SupervisorCli::Claude, true);
     assert!(
@@ -858,7 +808,7 @@ pub fn pointer_wake_is_skipped_only_for_a_row_already_shown() {
 /// The wake names the id so it degrades safely: a recipient woken without
 /// a rendered body can still `inbox_poll` the exact message. cas-1f0c: it
 /// says where the body is shown and no longer claims it is not repeated.
-// app-test #[test]
+#[test]
 pub fn pointer_wake_names_the_notification_id_and_the_inbox() {
     let wake = pointer_wake_payload("supervisor", Some(24535));
     assert!(wake.starts_with("CAS wake: message 24535 from supervisor."), "{wake}");
@@ -878,7 +828,7 @@ pub fn pointer_wake_names_the_notification_id_and_the_inbox() {
 /// cas-1f0c (contract v2 P1.4): the Claude Teams inbox copy of a queued
 /// row is a pointer. It keeps the `[cas #N …]` provenance line and names
 /// the id the hook expands, and carries no part of the body.
-// app-test #[test]
+#[test]
 pub fn claude_teams_inbox_text_is_a_pointer_not_the_body() {
     let body = "Take (B), but make verification.enabled operator-only.";
     let text = format!("[cas #24508 supervisor-authored 0s first]\n\n{body}");
@@ -894,7 +844,7 @@ pub fn claude_teams_inbox_text_is_a_pointer_not_the_body() {
 /// cas-1f0c review item 1: a body no hook can show whole (Claude Code caps
 /// hook context near 10,000 characters) keeps its full text in the Teams
 /// copy, and the size test is the hook's own, on the row's prompt.
-// app-test #[test]
+#[test]
 pub fn claude_teams_inbox_text_keeps_a_body_too_long_for_any_hook() {
     let long = "x".repeat(cas_store::HOOK_SURFACE_BUDGET_CHARS);
     assert!(!cas_store::fits_hook_surface(&long));
@@ -915,7 +865,7 @@ pub fn claude_teams_inbox_text_keeps_a_body_too_long_for_any_hook() {
 /// pointer's row within the window, the sweep writes the full body once,
 /// durably; a row a hook already showed, and a row whose copy already
 /// carried the body, get none.
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn claude_teams_queued_write_is_a_pointer_and_the_fallback_writes_the_body_once() {
     let mut guard = crate::test_env_guard::TestEnvGuard::temp_home();
     let config_dir = guard.home().join(".claude");
@@ -1046,34 +996,6 @@ pub async fn claude_teams_queued_write_is_a_pointer_and_the_fallback_writes_the_
     assert!(!terminal.text.contains(long.trim()), "{terminal:?}");
     assert!(!terminal.summary.as_deref().unwrap_or_default().contains(long.trim()));
     assert!(terminal.text.contains("acknowledged"), "{terminal:?}");
-}
-
-/// cas-cdf9: the PTY wake is registered against the REAL notification id.
-/// It used to pass `None`, so `delivery_provenance::register` synthesised a
-/// timestamp id and nothing downstream could tie the typed turn back to the
-/// row it came from.
-// app-test #[test]
-pub fn pty_wake_provenance_carries_the_real_notification_id() {
-    let temp = tempfile::TempDir::new().expect("temp cas root");
-    let payload = prepare_pty_machine_delivery(
-        temp.path(),
-        "rapid-leopard-25",
-        SupervisorCli::Claude,
-        "supervisor",
-        &pointer_wake_payload("supervisor", Some(24535)),
-        Some(24535),
-    );
-
-    let provenance = subdir_hooks().consume_provenance(
-        temp.path(),
-        "rapid-leopard-25",
-        &payload,
-    )
-    .expect("the wake must register provenance the hook can consume");
-    assert_eq!(
-        provenance.notification_id, 24535,
-        "a synthesised id cannot be traced back to the queued row"
-    );
 }
 
 /// cas-c73d (GH #177): the config dir the daemon resolves for a recipient

@@ -199,18 +199,6 @@ pub mod test_mcp_hooks {
             bound_head: Option<&str>,
             approved_verdict_id: Option<&str>,
         ) -> Result<(), String>;
-        fn peer_copy_text(&self, sender: &str, recipient: &str, text: &str) -> String;
-        fn worker_context_usage(
-            &self,
-            root: &Path,
-            agent: &Agent,
-            transcript: &Path,
-        ) -> Option<ContextUsage>;
-        fn transcript_has_in_flight_tool_call(
-            &self,
-            path: &Path,
-            cli: cas_mux::SupervisorCli,
-        ) -> bool;
         fn surface_factory_inbox(&self, root: Option<&Path>, input: &HookInput) -> Option<String>;
         fn record_turn_prompt_envelopes(
             &self,

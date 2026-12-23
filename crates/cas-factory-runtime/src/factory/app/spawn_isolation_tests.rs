@@ -1160,7 +1160,7 @@ pub fn reuse_branch_rejects_stale_non_worktree_directory() {
 }
 
 #[cfg(unix)]
-// app-test #[test]
+#[test]
 pub fn spawn_disk_floor_refuses_before_staging_and_spawn_reports_reason() {
     // A synchronous fixture deadlock must fail before nextest's deadline.
     // A child process also isolates the process-wide environment mutex:
@@ -1174,7 +1174,7 @@ pub fn spawn_disk_floor_refuses_before_staging_and_spawn_reports_reason() {
         command
             .args([
                 "--exact",
-                "ui::factory::app::spawn_isolation_tests::spawn_disk_floor_refuses_before_staging_and_spawn_reports_reason",
+                "factory::app::spawn_isolation_tests::spawn_disk_floor_refuses_before_staging_and_spawn_reports_reason",
                 "--nocapture",
             ])
             .env(CHILD, "1")
@@ -1278,7 +1278,7 @@ pub fn spawn_disk_floor_refuses_before_staging_and_spawn_reports_reason() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn serialized_spawn_snapshot_refreshes_focus_and_preserves_task_epic_precedence() {
     let _env = TestEnvGuard::temp_home();
     let tmp = TempDir::new().unwrap();

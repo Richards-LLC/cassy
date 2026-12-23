@@ -179,7 +179,7 @@ impl FactoryDaemon {
     /// Decide on a usage-limit read: the dedupe state lives here, the relay
     /// write runs on the store worker (cas-4491f).
     // gate[W-24 watchdog]: Worker usage-limit scan (worker_unavailable)
-    pub(super) fn decide_usage_limited_workers(
+    pub fn decide_usage_limited_workers(
         &mut self,
         basis: u64,
         observed: Vec<(
@@ -237,7 +237,7 @@ impl FactoryDaemon {
     /// Apply finished relay jobs. A decision can start a write, which an
     /// inline runtime finishes at once, so this repeats until nothing new
     /// reports (bounded).
-    pub(in super::super) fn drain_relay_jobs(&mut self) {
+    pub fn drain_relay_jobs(&mut self) {
         use super::super::relay_jobs::RelayOutput;
         for _ in 0..8 {
             self.advance_pointer_jobs();
@@ -685,7 +685,7 @@ impl FactoryDaemon {
                     })
                     .map(|agent| {
                         let evidence =
-                            mcp().worker_auth_failure_evidence(
+                            cas_observe::usage_limits::worker_auth_failure_evidence(
                                 &cas_dir, &agent,
                             );
                         (agent, evidence)
@@ -797,7 +797,7 @@ impl FactoryDaemon {
     /// cas-ddae (GH #1500): open work with no progress wakes the
     /// supervisor, then the operator. cas-e37f: its task scans and git calls
     /// run on the External lane; only `apply`'s writes take the store writer.
-    pub(in super::super) fn submit_progress_watchdog(&mut self) {
+    pub fn submit_progress_watchdog(&mut self) {
         let (watchdog_dir, session) = (self.app.cas_dir().to_path_buf(), self.session_name.clone());
         self.relay_jobs.submit_progress_watchdog_read(&mut self.queue_jobs, move || {
             let at = chrono::Utc::now();

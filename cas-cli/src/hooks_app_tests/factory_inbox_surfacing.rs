@@ -473,7 +473,7 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
             ("director", MachinePromptOrigin::DirectorGenerated),
         ] {
             assert_eq!(
-                crate::hooks::delivery_provenance::origin_for_source(source),
+                crate::ui::factory::daemon::runtime::delivery::origin_for_source(source),
                 origin
             );
             let rendered = format!(

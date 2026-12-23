@@ -131,7 +131,7 @@ pub fn external_wake_delivery_is_durable_and_not_repeated_after_restart() {
     assert_eq!(prompt_store.peek_all(10).unwrap().len(), 1);
 }
 
-// app-test #[test]
+#[test]
 pub fn accepted_split_last_remote_child_wakes_epic_owner_once_cas_d8a1() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let root = tempfile::tempdir().unwrap();
@@ -196,7 +196,7 @@ pub fn accepted_split_last_remote_child_wakes_epic_owner_once_cas_d8a1() {
     assert!(queue.peek_all(10).unwrap().is_empty());
 }
 
-// app-test #[test]
+#[test]
 pub fn ended_reminder_owner_cannot_stall_later_task_waits_cas_d8a1() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     // Pin the history window before and after midnight. SQL-formatted
@@ -252,77 +252,6 @@ pub fn ended_reminder_owner_cannot_stall_later_task_waits_cas_d8a1() {
         assert!(!history.list_recently_ended_at(&owner.id, 86400, now).unwrap()
             .iter().any(|row| row.id == ids[2]), "old history stays outside the pinned window at {instant}");
     }
-}
-
-// app-test #[tokio::test]
-pub async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1() {
-    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let root = tempfile::tempdir().unwrap();
-    let cas = root.path();
-    let mut owner = cas_types::Agent::new_with_role(
-        "reminder-owner".into(), "owner".into(), cas_types::AgentRole::Supervisor);
-    owner.factory_session = Some("owner-session".into());
-    let service = subdir_hooks().service_for_owner(cas, &owner);
-    let tasks = crate::store::open_task_store(cas).unwrap();
-    tasks.add(&Task::new("cas-remote".into(), "remote task".into())).unwrap();
-    for ttl in [None, Some(60)] {
-        let mut req = serde_json::json!({"action": "remind", "remind_event": "task_completed",
-            "remind_filter": "{\"task_id\":\"cas-remote\"}", "cross_session": true,
-            "remind_message": "release after remote completion"});
-        if let Some(ttl) = ttl { req["remind_ttl_secs"] = serde_json::json!(ttl); }
-        service.coordination(req).await;
-    }
-    let reminders = crate::store::open_reminder_store(cas).unwrap();
-    let pending = reminders.list_pending(&owner.id).unwrap();
-    assert_eq!(pending[0].ttl_secs, 0, "a filtered task wait must outlive a one-hour phase");
-    rusqlite::Connection::open(cas.join("cas.db")).unwrap().execute(
-        "UPDATE reminders SET created_at = datetime('now', '-2 hours')", []).unwrap();
-    let scan = || super::run_reminder_scan(super::ReminderScanInput {
-        cas_dir: cas.to_path_buf(), session_name: "owner-session".into(), supervisor_name: owner.name.clone(),
-        agent_id_to_name: HashMap::from([(owner.id.clone(), owner.name.clone())]),
-        events: vec![], external_ready: vec![], ci_wakes: vec![],
-    });
-    scan(); scan();
-    let queue = crate::store::open_prompt_queue_store(cas).unwrap();
-    let notices = queue.peek_all(10).unwrap();
-    assert_eq!(notices.len(), 1, "explicit expiry must visibly notify its owner exactly once");
-    assert_eq!(notices[0].target, owner.name);
-    assert!(FactoryDaemon::supervisor_wake_class(
-        &super::WakeSender::Daemon, &owner.name, &notices[0].source, &notices[0].prompt).is_some());
-    assert_eq!(reminders.list_pending(&owner.id).unwrap().len(), 1);
-    let old = tasks.get("cas-remote").unwrap();
-    let mut closed = old.clone(); closed.status = TaskStatus::Closed;
-    tasks.update_from_sync(&closed, &old).unwrap();
-    scan(); scan();
-    let fired = reminders.list_recently_fired(60).unwrap();
-    assert_eq!(fired.len(), 1);
-    assert_eq!(fired[0].fired_event.as_ref().unwrap()["data"]["task_id"], "cas-remote");
-    let rows = queue.peek_all(10).unwrap();
-    assert_eq!(rows.len(), 2);
-    let wake = rows.iter().find(|row| cas_store::parse_reminder_delivery_id(&row.prompt).is_some()).unwrap();
-    assert!(FactoryDaemon::supervisor_wake_class(&super::WakeSender::Daemon, &owner.name, &wake.source, &wake.prompt).is_some());
-
-    let mut cancelled = Task::new("cas-cancelled".into(), "cancelled wait".into());
-    tasks.add(&cancelled).unwrap();
-    let cancelled_id = reminders.create_with_scope(&owner.id, None, "wait for cancelled task",
-        cas_store::ReminderTriggerType::Event, None, Some("task_completed"),
-        Some(&serde_json::json!({"task_id": cancelled.id})), 0,
-        Some("owner-session"), None, true, None).unwrap();
-    let stale = reminders.list_pending(&owner.id).unwrap().into_iter()
-        .find(|row| row.id == cancelled_id).unwrap();
-    let old = cancelled.clone(); cancelled.status = TaskStatus::Cancelled;
-    tasks.update_from_sync(&cancelled, &old).unwrap();
-    scan(); scan();
-    assert!(reminders.list_pending(&owner.id).unwrap().is_empty());
-    let rows = queue.peek_all(20).unwrap();
-    let notices: Vec<_> = rows.iter().filter(|row| row.prompt.contains("reminder_cancelled")).collect();
-    assert_eq!(notices.len(), 1, "task cancellation must visibly end its wait once");
-    assert_eq!(notices[0].target, owner.name);
-    assert!(FactoryDaemon::supervisor_wake_class(&super::WakeSender::Daemon,
-        &owner.name, &notices[0].source, &notices[0].prompt).is_some());
-    // A concurrent pass can retain this same stale snapshot after another
-    // daemon cancelled it: cancellation must be idempotent at that seam.
-    super::cancel_task_reminder(reminders.as_ref(), &stale).unwrap();
 }
 
 #[test]
@@ -630,7 +559,7 @@ pub fn reminder_delivery_preserves_owner_and_target_across_retirement_cas_923c()
 
 /// cas-207e: a Commander ask's deadline reminder fires as a
 /// Daemon-stamped blocker wake carrying the default to proceed with.
-// app-test #[test]
+#[test]
 pub fn operator_ask_deadline_fires_as_a_blocker_wake_cas_207e() {
     let temp = tempfile::TempDir::new().unwrap();
     let reminder_store: Arc<dyn cas_store::ReminderStore> =

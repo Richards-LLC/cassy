@@ -7,66 +7,6 @@ use super::transcript_evidence::transcript_mtime_age;
 pub use cas_observe::worker_git::*;
 use super::*;
 
-/// Age since the most recently modified path in the worker's scope — the "is
-/// this worktree actively being edited" signal (cas-f781 AC c, third
-/// corroborating signal alongside pid liveness and transcript mtime). Normal
-/// worktrees use `git status --porcelain`; while `MERGE_HEAD` exists the shared
-/// probe uses the branch's merge-base..HEAD contribution paths, so staged
-/// incoming merge files cannot masquerade as this worker's activity/drift.
-/// `.git/objects` and `target/` churn constantly regardless of real edits and
-/// are never considered.
-///
-/// cas-c655: also considers the current branch tip (`git log -1 --format=%ct`)
-/// so a worker that just committed/pushed (clean tree, fresh HEAD) still
-/// counts as active. Takes the freshest (minimum age) of dirty-file mtime
-/// and HEAD commit age.
-///
-/// `None` when `clone_path` isn't a git worktree, git isn't on `PATH`, and
-/// neither dirty files nor HEAD resolve — callers must treat `None` as
-/// "no signal", never as "confirmed clean".
-pub fn worktree_recent_edit_age(clone_path: &Path) -> Option<Duration> {
-    let dirty = worktree_dirty_file_age(clone_path);
-    let tip = worktree_branch_tip_age(clone_path);
-    match (dirty, tip) {
-        (Some(d), Some(t)) => Some(d.min(t)),
-        (Some(d), None) => Some(d),
-        (None, Some(t)) => Some(t),
-        (None, None) => None,
-    }
-}
-
-fn worktree_dirty_file_age(clone_path: &Path) -> Option<Duration> {
-    let mut newest: Option<Duration> = None;
-    for rel in worker_scope_paths(clone_path).ok()? {
-        if let Some(age) = transcript_mtime_age(&clone_path.join(rel)) {
-            newest = Some(newest.map_or(age, |cur: Duration| cur.min(age)));
-        }
-    }
-    newest
-}
-
-/// Age of `HEAD` on the worktree's current branch (`git log -1 --format=%ct`).
-/// Used so a just-committed clean tree still counts as active (cas-c655).
-pub(crate) fn worktree_branch_tip_age(clone_path: &Path) -> Option<Duration> {
-    let output = crate::bounded_process::Command::new("git")
-        .arg("-C")
-        .arg(clone_path)
-        .arg("log")
-        .arg("-1")
-        .arg("--format=%ct")
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let ts: u64 = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse()
-        .ok()?;
-    let commit_time = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(ts))?;
-    SystemTime::now().duration_since(commit_time).ok()
-}
-
 // =============================================================================
 // B1 (cas-844bf): worker_status git introspection
 // =============================================================================

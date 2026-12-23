@@ -1442,7 +1442,7 @@ const GATE_PATHS: &[(&str, &str)] = &[
     // Its path before the cas-hooks crate, for release ranges that span the move.
     ("cas-cli/src/hooks/", "guard"),
     ("cas-cli/src/ops/hooks_adapter.rs", "guard"),
-    ("cas-cli/src/ops/delivery_provenance.rs", "guard"),
+    ("crates/cas-factory-runtime/src/factory/daemon/runtime/delivery/provenance.rs", "guard"),
     ("cas-cli/src/ops/factory_ops_host.rs", "guard"),
     ("crates/cas-factory-ops/build.rs", "guard"),
     ("crates/cas-factory-ops/src/gates/", "guard"),
@@ -1817,7 +1817,7 @@ mod tests {
         for (path, expected) in [
             ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", Some("guard porcelain")),
             ("cas-cli/src/ops/hooks_adapter.rs", Some("guard hooks_adapter")),
-            ("cas-cli/src/ops/delivery_provenance.rs", Some("guard delivery_provenance")),
+            ("crates/cas-factory-runtime/src/factory/daemon/runtime/delivery/provenance.rs", Some("guard provenance")),
             ("crates/cas-hooks/src/integration.rs", Some("guard integration")),
             ("crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs", Some("guard pre_tool")),
             ("crates/cas-hooks/src/handlers/handlers_events/pre_tool/workspace_contract.rs", Some("guard workspace_contract")),

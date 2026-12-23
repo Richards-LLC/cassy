@@ -59,7 +59,7 @@ pub(in super::super) const CLAUDE_STARTUP_TURN_TIMEOUT: Duration = Duration::fro
 /// five minutes, when its sender and the operator are also told. cas-765e: only
 /// the first check, or one after a nudge that never landed, types a nudge; an
 /// unchanged repeat is inbox state.
-pub(in super::super) const NORMAL_DELIVERY_MAX_NUDGES: u32 = 5;
+pub const NORMAL_DELIVERY_MAX_NUDGES: u32 = 5;
 
 /// cas-30db (Prowl #597289): a busy pane or a held draft defers the
 /// supervisor restart that follows those checks. The row stays watched and is
@@ -267,7 +267,7 @@ pub(in super::super) fn normal_delivery_watchdog_nudge_record(
 
 /// cas-ac97: the wake record written when the watchdog gives up and flags
 /// the supervisor.
-pub(in super::super) fn normal_delivery_watchdog_flag_detail(
+pub fn normal_delivery_watchdog_flag_detail(
     evidence: NormalDeliveryTurnEvidence,
     supervisor: bool,
     nudged: bool,
@@ -605,7 +605,7 @@ impl FactoryDaemon {
     /// then surface the residual failure to the supervisor.  The retry uses
     /// `Mux::inject`, never `interrupt_and_inject`: this watchdog is evidence
     /// and visibility, not permission to auto-escalate a normal message.
-    pub(super) async fn resolve_normal_delivery_probes(&mut self, _queue: &dyn cas_store::PromptQueueStore) {
+    pub async fn resolve_normal_delivery_probes(&mut self, _queue: &dyn cas_store::PromptQueueStore) {
         use super::super::relay_jobs::{Relay, RelayOutput};
         let now = Instant::now();
         self.queue_jobs

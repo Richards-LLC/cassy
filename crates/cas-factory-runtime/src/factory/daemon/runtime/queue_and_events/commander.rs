@@ -21,7 +21,7 @@ pub struct OperatorReplyRetry {
 }
 
 /// Read and stamp the operator replies Commander clients are owed.
-pub(super) fn read_operator_replies(
+pub fn read_operator_replies(
     cas_dir: &std::path::Path,
     queue: &dyn cas_store::PromptQueueStore,
     session: &str,
@@ -282,7 +282,7 @@ impl FactoryDaemon {
     /// Forward pending supervisor replies to the authenticated Commander hub
     /// transport. The queue remains pending while no upstream hub socket is
     /// connected, which makes device offline/reconnect delivery durable.
-    pub(in super::super) fn conversation_history_page(
+    pub fn conversation_history_page(
         &mut self,
         request_id: String,
         device_id: &str,
@@ -369,7 +369,7 @@ impl FactoryDaemon {
         })
     }
 
-    pub(in super::super) fn live_operator_message(
+    pub fn live_operator_message(
         &self,
         notification_id: i64,
     ) -> anyhow::Result<Option<crate::factory::ConversationHistoryMessage>> {
@@ -381,7 +381,7 @@ impl FactoryDaemon {
     /// The selecting job's operator-reply step and its forwarding, in one
     /// call on `queue` (tests; the daemon runs the read in `QueueSelect`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(in super::super) fn process_operator_replies(
+    pub fn process_operator_replies(
         &mut self,
         queue: &dyn cas_store::PromptQueueStore,
     ) -> anyhow::Result<()> {
@@ -410,7 +410,7 @@ impl FactoryDaemon {
 
     /// Forward the operator replies `QueueSelect` read and stamped
     /// (cas-786a6: the reads and stamps run in that job, not here).
-    pub(super) fn forward_operator_replies(&mut self, replies: Vec<OperatorReplyRead>) {
+    pub fn forward_operator_replies(&mut self, replies: Vec<OperatorReplyRead>) {
         if self.ws_clients.is_empty() {
             for reply in replies {
                 self.queue_jobs.stamp(
@@ -508,7 +508,7 @@ impl FactoryDaemon {
     /// reply. The device id is checked against the durable row before the
     /// transport stage is closed, so a stale or misrouted receipt cannot
     /// consume another device's reply.
-    pub(in super::super) fn acknowledge_operator_reply(
+    pub fn acknowledge_operator_reply(
         &mut self,
         notification_id: i64,
         device_id: &str,
@@ -538,7 +538,7 @@ impl FactoryDaemon {
         Ok(())
     }
 
-    pub(in super::super) fn persist_operator_reply_receipt(
+    pub fn persist_operator_reply_receipt(
         &mut self,
         notification_id: i64,
         device_id: &str,
@@ -570,7 +570,7 @@ impl FactoryDaemon {
         Ok(())
     }
 
-    pub(in super::super) fn persist_operator_notice_receipt(
+    pub fn persist_operator_notice_receipt(
         &mut self,
         notification_id: i64,
         device_id: &str,

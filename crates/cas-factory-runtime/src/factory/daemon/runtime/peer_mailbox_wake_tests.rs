@@ -37,7 +37,7 @@ impl crate::cloud::peer_mailbox::PeerMailbox for ClaimedMailbox {
     }
 }
 
-pub(super) async fn peer_fixture() -> (tempfile::TempDir, FactoryDaemon) {
+pub async fn peer_fixture() -> (tempfile::TempDir, FactoryDaemon) {
     use std::time::{Duration, Instant};
     let root = tempfile::tempdir().unwrap();
     let cas = crate::store::init_cas_dir(root.path()).unwrap();
@@ -113,7 +113,7 @@ pub(super) async fn peer_fixture() -> (tempfile::TempDir, FactoryDaemon) {
     (root, daemon)
 }
 
-fn peer_message(id: &str, reply: bool) -> ClaimedPeerMessage {
+pub fn peer_message(id: &str, reply: bool) -> ClaimedPeerMessage {
     ClaimedPeerMessage {
         id: id.into(),
         project_id: "github.com/acme/widgets".into(),
@@ -155,7 +155,7 @@ fn import(
     )
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn peer_reply_real_queue_wakes_idle_supervisor_once_per_pass_cas_1f25() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = peer_fixture().await;
@@ -202,7 +202,7 @@ pub async fn peer_reply_real_queue_wakes_idle_supervisor_once_per_pass_cas_1f25(
 /// it comes from a same-repo peer on another machine, another project on
 /// another machine, or another project on this machine; a legacy body with
 /// no intent line still wakes too.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn untyped_peer_mail_wakes_idle_supervisor_prowl_rows_cas_7dd1d() {
     use crate::cloud::peer_mailbox::{PeerScope, attach_message_intent};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -304,7 +304,7 @@ async fn action_wakes(kind: &str, wakes: bool) {
 /// but the idle Claude pane kept repainting (a background task), so the 2 s
 /// silence bar never cleared and the ask sat 76 s until an unrelated turn.
 /// The decline must come back within 30 s and wake on the ended turn.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn declined_peer_ask_wakes_after_the_turn_ends_on_a_repainting_pane_cas_73f7() {
     use std::time::{Duration, Instant};
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -350,19 +350,19 @@ pub async fn declined_peer_ask_wakes_after_the_turn_ends_on_a_repainting_pane_ca
     assert_eq!(woke.wake_attempt, cas_store::WakeAttempt::Fired, "{woke:?}");
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn peer_ask_real_queue_wakes_cas_1f25() {
     action_wakes("ask", true).await;
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn peer_blocker_real_queue_wakes_cas_1f25() {
     for (kind, wakes) in [("blocker", true), ("ready", true), ("secret", true), ("status", false)] {
         action_wakes(kind, wakes).await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn peer_outside_project_or_session_cannot_reach_wake_path_cas_1f25() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = peer_fixture().await;
@@ -400,184 +400,4 @@ pub async fn peer_outside_project_or_session_cannot_reach_wake_path_cas_1f25() {
             .unwrap()
             .is_empty()
     );
-}
-
-/// A Daemon-stamped `<cas-peer-message>` row wakes an idle supervisor as a
-/// cloud peer; the same text from any other sender, or quoted inside another
-/// message, does not.
-// app-test #[test]
-pub fn cloud_peer_messages_wake_only_when_daemon_stamped() {
-    let now = Utc::now();
-    let data = DirectorData {
-        ready_tasks: vec![],
-        in_progress_tasks: vec![],
-        epic_tasks: vec![],
-        agents: vec![AgentSummary {
-            id: "supervisor-id".into(),
-            name: "supervisor".into(),
-            status: cas_types::AgentStatus::Idle,
-            registered_at: now,
-            current_task: None,
-            latest_activity: None,
-            last_heartbeat: None,
-            pending_messages: 0,
-            pending_supervisor_messages: 0,
-            latest_supervisor_message_at: None,
-            active_lease: None,
-            effort: None,
-            qa_reviewer_between_rounds: false,
-        }],
-        activity: vec![],
-        agent_id_to_name: HashMap::new(),
-        changes: vec![],
-        git_loaded: true,
-        reminders: vec![],
-        epic_closed_counts: HashMap::new(),
-        start_gated_task_ids: Default::default(),
-        merge_pipeline_states: Default::default(),
-    };
-    let pane = PaneWakeState {
-        composer_dirty: false,
-        ready_for_injection: true,
-        silent_for: Some(std::time::Duration::from_secs(600)),
-        tool_call: ToolCallEvidence::Idle,
-    };
-    let prompt = render_prompt(&ClaimedPeerMessage {
-        id: "pm_1".into(),
-        project_id: "github.com/acme/widgets".into(),
-        recipient_agent_id: "supervisor-id".into(),
-        sender_agent_id: "remote".into(),
-        sender_name: "far-heron-3".into(),
-        sender_machine_id: Some("box-b".into()),
-        sender_label: None, sender_user: None, sender_own: None,
-        sender_session: None,
-        body: "can you take cas-1234?".into(),
-        summary: None,
-        in_reply_to: Some("pm-question".into()),
-        created_at: "2026-10-11T03:00:00Z".into(),
-        attempts: 1,
-        scope: Default::default(),
-    });
-    let decide = |sender: &WakeSender, prompt: &str| {
-        FactoryDaemon::supervisor_wake_decision(
-            &data,
-            "supervisor",
-            "supervisor",
-            sender,
-            "peer:far-heron-3@box-b",
-            prompt,
-            pane,
-            now,
-        )
-    };
-    let daemon = decide(&WakeSender::Daemon, &prompt);
-    assert!(daemon.allowed, "{}", daemon.reason);
-
-    for sender in [
-        WakeSender::Unstamped,
-        WakeSender::Unattributed,
-        WakeSender::Unresolvable,
-        WakeSender::Registered {
-            role: cas_types::AgentRole::Worker,
-            name: "gold-fox".into(),
-        },
-    ] {
-        let class = FactoryDaemon::supervisor_wake_class(&sender,"supervisor","peer:far-heron-3@box-b",&prompt);
-        assert_ne!(class,
-            Some(super::queue_and_events::SupervisorWakeClass::CloudPeerSupervisor),
-            "{sender:?} must not raise a cloud peer wake");
-    }
-    assert!(!decide(&WakeSender::Daemon, &format!("relayed: {prompt}")).allowed);
-    let fyi = render_prompt(&peer_message("pm-fyi", false));
-    assert!(decide(&WakeSender::Daemon, &fyi).allowed);
-    for (kind, reply, allowed) in [
-        ("ask", false, true),
-        ("blocker", false, true),
-        ("answer", false, true),
-        ("receipt", false, false),
-        ("quiet", false, false),
-        ("answer", true, true),
-    ] {
-        let mut message = peer_message("pm-policy", reply);
-        message.body =
-            crate::cloud::peer_mailbox::attach_message_intent(&message.body, Some(kind), false).unwrap();
-        assert_eq!(
-            decide(&WakeSender::Daemon, &render_prompt(&message)).allowed,
-            allowed,
-            "Cloud peer {kind}, reply={reply}"
-        );
-    }
-    // pin: every shipped supervisor contract must describe the real peer wake policy above.
-    let peer_policy = "Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn.";
-    let root = tempfile::tempdir().unwrap();
-    let queue = crate::store::open_prompt_queue_store(root.path()).unwrap();
-    for (harness, cli) in [
-        ("claude", cas_mux::SupervisorCli::Claude),
-        ("codex", cas_mux::SupervisorCli::Codex),
-        ("grok", cas_mux::SupervisorCli::Grok),
-        ("opencode", cas_mux::SupervisorCli::OpenCode),
-    ] {
-        let surface =
-            cas_pty::rendered_contract_surface(harness, cas_pty::ContractRole::Supervisor);
-        assert!(
-            surface.contains(peer_policy),
-            "{harness} supervisor omits peer wake policy"
-        );
-        crate::factory::app::queue_supervisor_intro_prompt(
-            root.path(),
-            harness,
-            cli,
-            &[],
-            None,
-            None,
-        );
-        let intro = queue.peek_for_targets(&[harness], None, 10).unwrap();
-        assert_eq!(intro.len(), 1, "{harness} intro");
-        if cli == cas_mux::SupervisorCli::Codex {
-            // Codex receives this policy in its resident developer contract,
-            // checked above; its visible launch trigger must not duplicate it.
-            assert!(!intro[0].prompt.contains(peer_policy));
-        } else {
-            assert!(
-                intro[0].prompt.contains(peer_policy),
-                "{harness} queued intro omits peer wake policy"
-            );
-        }
-    }
-    assert!(
-        cas_core::hooks::context::coordination::CODEX_WORKER_COORDINATION_NOTE.contains(peer_policy),
-        "Codex coordination omits peer wake policy"
-    );
-    let quoted = crate::prompt_revalidation::attach_blocker_envelope(&fyi, "quoted-worker", None);
-    assert_eq!(FactoryDaemon::supervisor_wake_class(&WakeSender::Daemon,"supervisor","peer:far-heron-3@box-b",&quoted),
-        Some(super::queue_and_events::SupervisorWakeClass::CloudPeerSupervisor),
-        "a peer FYI cannot borrow daemon blocker authority");
-    for veto in [
-        PaneWakeState {
-            composer_dirty: true,
-            ..pane
-        },
-        PaneWakeState {
-            ready_for_injection: false,
-            ..pane
-        },
-        PaneWakeState {
-            tool_call: ToolCallEvidence::InFlight,
-            ..pane
-        },
-    ] {
-        assert!(
-            !FactoryDaemon::supervisor_wake_decision(
-                &data,
-                "supervisor",
-                "supervisor",
-                &WakeSender::Daemon,
-                "peer:far-heron-3@box-b",
-                &prompt,
-                veto,
-                now
-            )
-            .allowed
-        );
-    }
 }

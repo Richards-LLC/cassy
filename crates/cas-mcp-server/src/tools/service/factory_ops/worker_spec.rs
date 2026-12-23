@@ -1,5 +1,6 @@
 //! Worker launch specs recovered from agent metadata, spawn flag parsing and OpenCode effort policy.
 
+pub use cas_factory_ops::worker_cli::supervisor_cli_from_agent;
 use super::*;
 pub use cas_notices::supervisors::dedupe_authoritative_agents;
 pub use cas_notices::timing::SPAWN_BOOT_VERIFICATION_WINDOW_SECS;
@@ -78,19 +79,6 @@ pub(super) fn is_worker_activity_event(event: &cas_types::Event) -> bool {
             | EventType::VerificationAdded
             | EventType::TaskNoteAdded
     )
-}
-
-/// The harness a supervisor registered under, read from
-/// `Agent.metadata["supervisor_cli"]` (written by `apply_factory_worker_metadata`).
-/// A supervisor never carries `worker_cli`, so [`worker_cli_from_agent`] would
-/// name Claude for every Codex or Grok supervisor. Defaults to `Claude` when the
-/// key is missing or unparseable.
-pub fn supervisor_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
-    agent
-        .metadata
-        .get("supervisor_cli")
-        .and_then(|value| value.parse::<cas_mux::SupervisorCli>().ok())
-        .unwrap_or(cas_mux::SupervisorCli::Claude)
 }
 
 /// How a confirmed context reset was recorded on the worker's row (cas-e9fc).

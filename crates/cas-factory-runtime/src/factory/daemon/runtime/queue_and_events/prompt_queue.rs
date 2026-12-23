@@ -788,7 +788,10 @@ impl FactoryDaemon {
                     self.pane_silent_since.get(&queued.target)
                         .is_some_and(|at| at.elapsed() >= SILENCE_FOR_ACTIVE_RECIPIENT_WAKE),
                 );
-                if self.stall_nudge_gate_checks.get(&queued.id)
+                // A row whose claim is out delivers on this pass: the claim
+                // expires before the cadence would let the row back in.
+                if !self.queue_jobs.has_claim(queued.id, &queued.target)
+                    && self.stall_nudge_gate_checks.get(&queued.id)
                     .is_some_and(|(next, prior, _)| now < *next && signature == *prior) {
                     continue;
                 }

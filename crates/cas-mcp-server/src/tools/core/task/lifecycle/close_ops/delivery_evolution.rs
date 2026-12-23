@@ -40,6 +40,13 @@ fn text(repo: &Path, args: &[&str]) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|_| "delivery line history is not UTF-8".into())
 }
 
+/// [`text`], asked once per delivery check. Every revision in `args` must be a
+/// full commit id.
+fn text_once(repo: &Path, args: &[&str]) -> Result<String, String> {
+    super::epic_measurement::check()?;
+    crate::git_evidence::asked_once(repo, args, || text(repo, args))
+}
+
 /// A worktree merge deliberately keeps the target bundle, then the merged
 /// tree's regeneration script commits its replacement. Dist-only handoff tips
 /// have no source in their immediate diff, so measure the source range from
@@ -359,7 +366,7 @@ impl Baseline {
 struct EdgeIndex<'a> {
     changes: &'a [Hunk],
     resolution_parent_lines: Option<&'a std::collections::HashSet<String>>,
-    hunks: Vec<std::cell::OnceCell<HunkIndex<'a>>>,
+    hunks: Vec<std::sync::OnceLock<HunkIndex<'a>>>,
 }
 
 struct HunkIndex<'a> {
@@ -377,12 +384,12 @@ struct HunkIndex<'a> {
     /// Added lines retaining each removed line, without and with merge-union
     /// context. Every owner of a removed line, in every walked owner group,
     /// gets the same answer on one edge, so it is computed once (cas-0e29e).
-    retained: [Vec<std::cell::OnceCell<Vec<usize>>>; 2],
+    retained: [Vec<std::sync::OnceLock<Vec<usize>>>; 2],
 }
 
 impl<'a> EdgeIndex<'a> {
     fn new(changes: &'a [Hunk], resolution_parent_lines: Option<&'a std::collections::HashSet<String>>) -> Self {
-        let hunks = changes.iter().map(|_| std::cell::OnceCell::new()).collect();
+        let hunks = changes.iter().map(|_| std::sync::OnceLock::new()).collect();
         Self { changes, resolution_parent_lines, hunks }
     }
 
@@ -413,7 +420,7 @@ impl<'a> EdgeIndex<'a> {
             let novel_resolution_line = self.resolution_parent_lines.is_some_and(|parents| {
                 meaningful_added.iter().any(|line| !parents.contains(*line))
             });
-            let retained = [0, 1].map(|_| hunk.removed.iter().map(|_| std::cell::OnceCell::new()).collect());
+            let retained = [0, 1].map(|_| hunk.removed.iter().map(|_| std::sync::OnceLock::new()).collect());
             HunkIndex {
                 removed: hunk.removed.iter().map(|line| tokens(line)).collect(),
                 added, by_token, by_line, occurrence, meaningful_added, novel_resolution_line, retained,
@@ -834,7 +841,7 @@ fn parallel_edit_proofs_uncached(
             let parents = text(repo, &["rev-list", "--parents", "-n", "1", commit])?;
             let parents: Vec<_> = parents.split_whitespace().collect();
             if parents.len() != 2
-                || is_revert_message(&text(repo, &["show", "-s", "--format=%B", commit])?)
+                || is_revert_message(&text_once(repo, &["show", "-s", "--format=%B", commit])?)
             {
                 continue;
             }
@@ -1611,7 +1618,7 @@ fn commit_messages(
     }
     let mut args = vec!["show", "-s", "--format=%x1e%H%x1f%B"];
     args.extend(commits.iter().copied());
-    let listing = text(repo, &args).ok()?;
+    let listing = text_once(repo, &args).ok()?;
     let messages: std::collections::HashMap<_, _> = listing
         .split('\u{1e}')
         .filter_map(|record| {
@@ -1766,9 +1773,9 @@ fn walk_start(
     novel_only: bool,
     cycle: &[String],
 ) -> Result<WalkStart, String> {
-    let delivery_commit = super::resolve_branch_sha(repo, &format!("{delivery}^{{commit}}"))
+    let delivery_commit = commit_of(repo, delivery)
         .ok_or("delivery line anchor does not resolve to a commit")?;
-    let target_commit = super::resolve_branch_sha(repo, &format!("{target}^{{commit}}"))
+    let target_commit = commit_of(repo, target)
         .ok_or("delivery line target does not resolve to a commit")?;
     let delivery = delivery_commit.as_str();
     let target = target_commit.as_str();
@@ -2023,7 +2030,7 @@ fn walk_owner_groups(
             continue;
         }
         starts.push(start.clone());
-        let history = text(
+        let history = text_once(
             repo,
             &[
                 "rev-list",
@@ -2098,7 +2105,7 @@ fn walk_owner_groups(
         let reverted = !fields.iter().skip(1).all(|prior| unchanged(prior, commit))
             && match messages.as_ref().and_then(|messages| messages.get(commit)) {
                 Some(message) => is_revert_message(message),
-                None => is_revert_message(&text(repo, &["show", "-s", "--format=%B", commit])?),
+                None => is_revert_message(&text_once(repo, &["show", "-s", "--format=%B", commit])?),
             };
         let mut union_changes = None;
         let mut union_base = None;
@@ -2389,7 +2396,7 @@ fn follow_rename(
             continue;
         }
         let changes = normalize_ordinary(repo, parent, path, parse_hunks(&patch)?)?;
-        let reverted = is_revert_message(&text(repo, &["show", "-s", "--format=%B", commit])?);
+        let reverted = is_revert_message(&text_once(repo, &["show", "-s", "--format=%B", commit])?);
         let retire_draft = cycle.iter().any(|owned| owned == commit);
         let no_parallel_edits = ParallelEdits::new();
         let edge = EdgeIndex::new(&changes, None);

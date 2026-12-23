@@ -2,7 +2,7 @@
 
 use cas_mux::{
     OpenCodeLivenessVerdict, OpenCodeSessionState, load_opencode_session_state,
-    opencode_plugin_path, opencode_session_state_path,
+    opencode_plugin_path, opencode_session_state_path, opencode_session_transcript_path,
 };
 use std::path::{Path, PathBuf};
 
@@ -37,6 +37,13 @@ pub fn observe(
     }
     let verdict = state.liveness_verdict(now_ms, OPENCODE_SIGNAL_TTL_MS, process_alive);
     Some(OpenCodeObservation { state, verdict })
+}
+
+/// The transcript the plugin keeps for one session, once it exists.
+pub fn transcript_path(cas_root: &Path, cas_session_id: &str) -> Option<PathBuf> {
+    valid_cas_session_key(cas_session_id)
+        .then(|| opencode_session_transcript_path(cas_root, cas_session_id))
+        .filter(|path| path.is_file())
 }
 
 pub fn active_tool(observation: &OpenCodeObservation) -> bool {

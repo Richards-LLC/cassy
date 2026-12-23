@@ -43,6 +43,7 @@ fn stall_nudge_task_stale(
 
 /// Read activity only when the held alarm becomes eligible for transport.
 fn stall_nudge_resumed(
+    cas_dir: &std::path::Path,
     events: &dyn cas_store::EventStore,
     row: &cas_store::QueuedPrompt,
     agents: &[cas_types::Agent],
@@ -55,7 +56,8 @@ fn stall_nudge_resumed(
             .is_some_and(|event| event.created_at > row.created_at)
     } else { false };
     let transcript_activity = worker.and_then(|agent| {
-        cas_observe::transcripts::resolve_worker_transcript_path_for_account(
+        cas_observe::transcripts::session_transcript_path(
+            cas_dir,
             agent.metadata.get("clone_path").map(String::as_str),
             agent.cc_session_id.as_deref().unwrap_or(&agent.id),
             cas_factory_ops::worker_cli::worker_cli_from_agent(agent),
@@ -313,7 +315,7 @@ pub fn read_row_facts(
         })
         .map_err(|error| format!("nudge event store unavailable: {error}"))
         .and_then(|events| {
-            stall_nudge_resumed(events.as_ref(), row, agents).map_err(|error| error.to_string())
+            stall_nudge_resumed(cas_dir, events.as_ref(), row, agents).map_err(|error| error.to_string())
         });
         facts.stall_nudge = Some(StallNudgeRead { stale_task, resumed });
     }

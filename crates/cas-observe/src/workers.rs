@@ -8,7 +8,7 @@ use cas_factory_ops::worker_cli::worker_cli_from_agent;
 use cas_runtime::process_liveness::PPID_STARTTIME_KEY;
 use cas_runtime::server_signals::PID_STARTTIME_KEY;
 
-use crate::transcripts::resolve_worker_transcript_path_for_account;
+use crate::transcripts::session_transcript_path;
 
 /// GH #160: pane names survive harness restarts. Prefer an Active identity
 /// over Stale, then the newest registration within that status. Wake input
@@ -62,7 +62,8 @@ pub fn resolve_worker(cas_root: &Path, worker_name: &str) -> Result<ResolvedWork
     // cannot disagree about which transcript is evidence.
     let cli = worker_cli_from_agent(&agent);
     let account_dir = agent.metadata.get("worker_account_dir").cloned();
-    let transcript_path = resolve_worker_transcript_path_for_account(
+    let transcript_path = session_transcript_path(
+        cas_root,
         clone_path.as_deref(),
         &session_id,
         cli,

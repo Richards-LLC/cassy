@@ -288,35 +288,25 @@ fn message_report_is_enriched_only_by_target_codex_rollout_records() {
 }
 
 #[test]
-fn message_report_uses_opencode_mapping_for_wake_and_reaction() {
-    use cas_mux::{
-        OpenCodeSessionState, OpenCodeToolAttribution, persist_opencode_session_state,
-    };
+fn message_report_reads_wake_and_reaction_from_the_opencode_transcript() {
     use cas_store::ObservationStatus;
 
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join("project");
     std::fs::create_dir_all(&cas_root).unwrap();
-    let clone_path = cas_root.join("worktrees/opencode-worker");
-    std::fs::create_dir_all(&clone_path).unwrap();
     let session_id = "opencode-opencode-worker";
-    let event_at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    let mut state = OpenCodeSessionState::new(session_id, clone_path.display().to_string());
-    state.opencode_session_id = Some("ses_mapped-worker".to_string());
-    state.last_event_at = event_at + 2;
-    state.last_activity_at = Some(event_at + 2);
-    state.last_tool = Some(OpenCodeToolAttribution {
-        name: "shell".to_string(),
-        call_id: Some("call-1".to_string()),
-        started_at: event_at + 1,
-        completed_at: Some(event_at + 2),
-        success: Some(true),
-    });
-    persist_opencode_session_state(
-        &cas_mux::opencode_session_state_path(&cas_root, session_id),
-        &state,
-    )
-    .unwrap();
+    let now = chrono::Utc::now();
+    let transcript = cas_mux::opencode_session_transcript_path(&cas_root, session_id);
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let rows = [
+        serde_json::json!({"type": "turn_started"}),
+        serde_json::json!({"type": "prompt", "id": "msg_1", "text": "Message from supervisor: act"}),
+        serde_json::json!({"type": "tool_started", "id": "call_1", "name": "shell"}),
+    ];
+    std::fs::write(&transcript, rows.map(|mut row| {
+        row["timestamp"] = now.to_rfc3339().into();
+        format!("{row}\n")
+    }).concat()).unwrap();
 
     let agent_store = crate::store::open_agent_store(&cas_root).unwrap();
     let mut agent =
@@ -334,25 +324,12 @@ fn message_report_uses_opencode_mapping_for_wake_and_reaction() {
         .unwrap();
     queue.mark_transport_delivered(message_id).unwrap();
     let mut report = queue.message_delivery_report(message_id).unwrap().unwrap();
-    report.delivered_at = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
-        event_at.saturating_sub(1_000) as i64,
-    );
+    report.delivered_at = Some(now - chrono::Duration::seconds(1));
 
     enrich_report_from_harness_artifact(&cas_root, &mut report);
 
     assert_eq!(report.wake, ObservationStatus::Observed);
     assert_eq!(report.reaction, ObservationStatus::Observed);
-    assert!(
-        report
-            .wake_evidence
-            .as_deref()
-            .is_some_and(|evidence| evidence.contains("ses_mapped-worker"))
-    );
-    assert!(
-        report
-            .reaction_evidence
-            .as_deref()
-            .is_some_and(|evidence| evidence.contains("completed tool attribution"))
-    );
+    assert!(report.wake_evidence.as_deref().is_some_and(|evidence| evidence.contains("opencode-opencode-worker.jsonl")));
     assert_eq!(report.wake_observed_at, report.reaction_observed_at);
 }

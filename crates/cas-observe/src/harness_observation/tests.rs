@@ -2,6 +2,40 @@ use super::super::test_support::{ts, write_lines};
 use super::*;
 use std::io::Write;
 
+/// Rows in the shape Cassy's plugin wrote on OpenCode 2.6.7, where a whole turn
+/// can fall in one millisecond.
+#[test]
+fn opencode_observes_a_message_a_running_tool_and_the_turn_end() {
+    use crate::transcript_evidence::transcript_has_in_flight_tool_call;
+    let cli = cas_mux::SupervisorCli::OpenCode;
+    let temp = tempfile::tempdir().unwrap();
+    let transcript = temp.path().join("s.jsonl");
+    let mut lines = vec![
+        r#"{"timestamp":"2026-12-23T02:34:15.207Z","type":"turn_started"}"#,
+        r#"{"timestamp":"2026-12-23T02:34:15.210Z","type":"prompt","id":"msg_1","text":"act"}"#,
+        r#"{"timestamp":"2026-12-23T02:34:15.308Z","type":"turn_ended","outcome":"succeeded","text":"old"}"#,
+        r#"{"timestamp":"2026-12-23T02:34:19.654Z","type":"turn_started"}"#,
+        r#"{"timestamp":"2026-12-23T02:34:19.655Z","type":"prompt","id":"msg_2","text":"Message from cas: [cas #7 agent-authored 0s first]\nact "}"#,
+        r#"{"timestamp":"2026-12-23T02:34:19.688Z","type":"tool_started","id":"call_1","name":"shell"}"#,
+    ];
+    write_lines(&transcript, &lines);
+    let latest = latest_turn_observations(&transcript, cli);
+    assert_eq!(latest.wake.unwrap().at, ts("2026-12-23T02:34:19.654Z"));
+    assert!(latest.completion.is_none());
+    assert!(transcript_has_in_flight_tool_call(&transcript, cli));
+    let queued = |id| observations_for_queued_message(&transcript, cli, ts("2026-12-23T02:34:00Z"), id, "act");
+    assert_eq!(queued(7).wake.unwrap().at, ts("2026-12-23T02:34:19.655Z"));
+    assert_eq!(queued(7).reaction.unwrap().at, ts("2026-12-23T02:34:19.688Z"));
+    assert!(queued(8).wake.is_none());
+
+    lines.push(r#"{"timestamp":"2026-12-23T02:34:32.858Z","type":"turn_ended","outcome":"interrupted","text":""}"#);
+    write_lines(&transcript, &lines);
+    assert_eq!(latest_turn_observations(&transcript, cli).completion.unwrap().at, ts("2026-12-23T02:34:32.858Z"));
+    assert!(!transcript_has_in_flight_tool_call(&transcript, cli));
+    let delivered = observations_after_delivery(&transcript, cli, ts("2026-12-23T02:34:16Z"), "act");
+    assert!(delivered.wake.is_none(), "a framed message is matched by its id");
+}
+
 #[test]
 fn codex_observes_artifact_records_after_delivery() {
     let temp = tempfile::tempdir().unwrap();

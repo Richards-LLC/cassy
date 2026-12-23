@@ -127,6 +127,10 @@ pub fn capture_repository_proof_with_anchors(
             })?;
             hasher.update((contents.len() as u64).to_le_bytes());
             hasher.update(contents);
+        } else if metadata.is_dir() {
+            return Err(format!(
+                "repository proof refuses untracked directory {relative}: it is an untracked nested Git checkout; move it outside this worktree, or add it as a submodule"
+            ));
         } else {
             return Err(format!(
                 "repository proof does not support untracked special file {relative}"
@@ -1329,5 +1333,29 @@ mod tests {
         let proof = capture_repository_proof_at_target(path, "target", Vec::new())
             .expect("local-ahead proof");
         assert_eq!(proof.head_commit, local_tip);
+    }
+
+    /// cas-5d675: an untracked directory that is itself a Git checkout used to
+    /// hit the special-file refusal. It must be named as a nested checkout with
+    /// a way forward, and the nested work must be left untouched.
+    #[test]
+    fn untracked_nested_git_checkout_is_refused_with_guidance() {
+        let repo = delivered_repo();
+        let path = repo.path();
+        let nested = path.join("nested-checkout");
+        std::fs::create_dir(&nested).expect("nested dir");
+        git(&nested, &["init", "-q", "-b", "main"]);
+        std::fs::write(nested.join("inner.txt"), "nested work\n").expect("nested file");
+
+        let message = capture_repository_proof_with_anchors(path, path, Vec::new())
+            .expect_err("a nested checkout must be refused");
+        assert!(message.contains("nested-checkout"), "{message}");
+        assert!(message.contains("nested Git checkout"), "{message}");
+        assert!(message.contains("move it outside this worktree"), "{message}");
+        assert!(message.contains("submodule"), "{message}");
+        assert_eq!(
+            std::fs::read(nested.join("inner.txt")).expect("nested file still readable"),
+            b"nested work\n"
+        );
     }
 }

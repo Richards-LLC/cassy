@@ -1135,6 +1135,7 @@ case "$*" in
   models*)
     printf 'local-qwen4/qwen4-35b\ndeepseek/deepseek-flash\ndeepseek/flash\n' ;;
   'auth list --format json --standalone')
+    test -n "$(find "${OPENCODE_DB%/*}" -prune -perm 700 -print)"
     if [ -s "$OPENCODE_DB" ]; then
       echo '[{"id":"deepseek","name":"DeepSeek","connections":[{"type":"credential","id":"fixture","label":"Default","method":"key"}]}]'
     else

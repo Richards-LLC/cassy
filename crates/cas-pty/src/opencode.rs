@@ -135,8 +135,14 @@ fn with_fresh_database<T>(
     config: &PtyConfig,
     run: impl FnOnce(&PtyConfig) -> Result<T, String>,
 ) -> Result<T, String> {
-    let state = tempfile::Builder::new()
-        .prefix("cassy-opencode-")
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("cassy-opencode-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let state = builder
         .tempdir()
         .map_err(|error| format!("could not create private OpenCode probe directory: {error}"))?;
     let mut probe_config = config.clone();

@@ -469,7 +469,7 @@ fn picker_open(command: Command, baseline: &str, screen: &str) -> bool {
         line.contains("rewind") && !line.starts_with(['❯', '›', '>', '/'])
     });
     !turn_running(screen) && match command {
-        Command::Rewind => names_rewind(screen) && !names_rewind(baseline),
+        Command::Rewind => names_rewind(screen) && !names_rewind(baseline) || opencode_dialog(screen),
         Command::Usage => screen.to_lowercase().contains("usage limit"),
         _ => false,
     }
@@ -494,6 +494,12 @@ fn pane_prompt(pane: &cas_mux::Pane, native_idle: bool) -> bool {
     prompt_shown(&screen(pane), native_idle, glyphs, |_, at| codex_live_placeholder(pane, at))
 }
 
+/// OpenCode draws a dialog over a composer that still looks empty, and the dialog takes every key.
+/// Its first row is a title, or the text typed to search it, then `esc` at the far end.
+pub(super) fn opencode_dialog(text: &str) -> bool {
+    text.contains("╹▀") && text.lines().any(|line| line.trim().split("  ").skip(1).any(|cell| cell.trim() == "esc"))
+}
+
 /// OpenCode draws its composer as a `┃` box closed by a `╹▀▀` rule, with the agent and model in the
 /// last row. It is empty when every other row is, or when the start screen shows its placeholder.
 fn opencode_prompt(text: &str, native_idle: bool) -> bool {
@@ -502,7 +508,7 @@ fn opencode_prompt(text: &str, native_idle: bool) -> bool {
     let mut rows = lines[..rule].iter().rev().map_while(|line| line.strip_prefix('┃')).map(str::trim);
     let footer = rows.next().is_some_and(|row| row.contains(" · "));
     let mut rows = rows.peekable();
-    (native_idle || !text.to_lowercase().contains("esc interrupt")) && footer && rows.peek().is_some()
+    (native_idle || !text.to_lowercase().contains("esc interrupt")) && !opencode_dialog(text) && footer && rows.peek().is_some()
         && rows.all(|row| row.is_empty() || row.starts_with("Ask anything… \""))
 }
 
@@ -868,6 +874,13 @@ fn opencode_compacted(cas_dir: &std::path::Path, session: &str, supervisor: &str
     transcript_rows(cas_dir, session, supervisor, cas_mux::SupervisorCli::OpenCode)?.iter()
         .any(|row| row["type"] == "compacted" && cas_observe::harness_observation::json_timestamp(row).is_some_and(|at| at >= after))
         .then(|| "Context compaction confirmed by the supervisor's harness.".into())
+}
+
+/// OpenCode records a `!` line and its output as one row.
+fn opencode_shell_output(rows: &[serde_json::Value], after: DateTime<Utc>, input: &str) -> Option<String> {
+    let row = rows.iter().find(|row| row["type"] == "shell" && row["command"].as_str().map(str::trim) == Some(input.trim())
+        && cas_observe::harness_observation::json_timestamp(row).is_some_and(|at| at >= after))?;
+    Some(row["output"].as_str().unwrap_or_default().trim_end().to_owned())
 }
 
 /// Claude Code's bash mode records the typed line, then its output, as two user
@@ -1455,10 +1468,10 @@ impl FactoryDaemon {
             // or one whose reservation fails, leaves it queued.
             if queue { return self.queue_command(owner, *command, Vec::new(), replaced.as_ref()); }
             let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
-            let text = match (&shell_input, model_text) {
-                (Some(input), _) => format!("!{}", input.as_str()),
-                (None, Some(line)) => line,
-                (None, None) => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
+            let text = match model_text {
+                Some(line) => line,
+                None if shell_input.is_some() => String::new(),
+                None => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
             };
             let before = screen(pane);
             let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
@@ -1466,7 +1479,10 @@ impl FactoryDaemon {
                 detail: "Command submitted; harness execution is not confirmed yet.".into(), output: String::new(), interactive: false };
             let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before: reload_before.first().copied(), birth: current_birth(), panel: false })?;
             anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &saved, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
-            let write = pane.inject_prompt_tracked(&text)?;
+            let write = match &shell_input {
+                Some(input) => pane.inject_shell_tracked(input.as_str())?,
+                None => pane.inject_prompt_tracked(&text)?,
+            };
             let sent = (*command == Command::ReloadCassy).then(|| Sent::Key(write.clone()));
             if let Some(replaced) = &replaced { self.cancel_held(replaced, &format!(" by {}", slash(*command))); }
             self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Some(write), hook: None, last_key: None, output_from, reload_before, sent, birth: current_birth(), shell: shell_input, model_pick: pick, menu: None, reload_restart: false });
@@ -1523,7 +1539,7 @@ impl FactoryDaemon {
                 record.receipt.phase = Phase::Observed;
                 record.receipt.detail = "Supervisor process ended. See the session-ended receipt.".into();
                 record.receipt.interactive = false;
-            } else if record.last_key == Some(Key::Cancel) && current != record.before && idle_prompt(&current) {
+            } else if record.last_key == Some(Key::Cancel) && current != record.before && (idle_prompt(&current) || opencode_prompt(&current, false)) {
                 record.receipt.phase = Phase::Observed;
                 record.receipt.detail = if record.receipt.command == Command::Usage && !record.receipt.output.is_empty() { "Grok usage read and recorded. The panel is closed." } else { "The native chooser closed." }.into();
                 record.receipt.interactive = false;
@@ -1603,7 +1619,7 @@ impl FactoryDaemon {
                     }
                 }
             } else if record.hook.is_none() && record.menu.is_none() && matches!(record.receipt.command, Command::Compact | Command::Clear | Command::Finish | Command::Standby | Command::ReloadCassy | Command::Shell)
-                && (record.receipt.command != Command::Shell || pane.harness() == cas_mux::SupervisorCli::Claude) {
+                && (record.receipt.command != Command::Shell || matches!(pane.harness(), cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::OpenCode)) {
                 let root = self.app.cas_dir().to_path_buf();
                 let session = self.session_name.clone(); let supervisor = self.app.supervisor_name().to_owned();
                 let command = record.receipt.command; let after = record.at;
@@ -1614,8 +1630,10 @@ impl FactoryDaemon {
                     if command == Command::ReloadCassy { return reload_observation(&root, &session, &supervisor, &reload_before, sent).map(|(phase, detail)| (phase, detail, String::new())); }
                     if command == Command::Shell {
                         let rows = transcript_rows(&root, &session, &supervisor, cli)?;
-                        let output = shell_output(&rows, after, shell?.as_str())?;
-                        return Some((Phase::Observed, shell_detail(&output, true), super::work_events::redact(&output).chars().take(8 * 1024).collect::<String>()));
+                        let opencode = cli == cas_mux::SupervisorCli::OpenCode;
+                        let read = if opencode { opencode_shell_output } else { shell_output };
+                        let output = read(&rows, after, shell?.as_str())?;
+                        return Some((Phase::Observed, shell_detail(&output, !opencode), super::work_events::redact(&output).chars().take(8 * 1024).collect::<String>()));
                     }
                     let detail = if command == Command::Compact && cli == cas_mux::SupervisorCli::OpenCode { opencode_compacted(&root, &session, &supervisor, after) }
                     else if command == Command::Finish { finish_observation(&root, &session, &supervisor, cli, after, "finish") }

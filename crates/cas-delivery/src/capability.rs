@@ -91,7 +91,9 @@ fn probe_opencode(model: &str, now_ms: u64, deadline: Deadline) -> CapabilityEvi
             "Rerun conformance for the local route.",
         );
     }
-    let claim = match require_supported_selector(model, Some(deadline.remaining())) {
+    let claim = match cas_pty::OpenCodeAt::here()
+        .and_then(|at| require_supported_selector(model, &at, Some(deadline.remaining())))
+    {
         Ok(claim) => claim,
         Err(reason) => {
             return unavailable(

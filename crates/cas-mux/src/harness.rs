@@ -130,7 +130,28 @@ pub fn injection_payload_bytes(harness: SupervisorCli, text: &str) -> Vec<u8> {
         out.extend_from_slice(PASTE_END);
         out
     } else {
-        [backend.composer_clear_bytes(), text.as_bytes()].concat()
+        let end = if harness == SupervisorCli::OpenCode { mention_end(text) } else { b"" };
+        [backend.composer_clear_bytes(), text.as_bytes(), end].concat()
+    }
+}
+
+/// The bytes that put a `!` line in the composer. OpenCode enters its shell mode
+/// on a typed `!` only (a pasted `!ls` goes to the model as a message) and
+/// leaves it on the Backspace of its composer clear, so the line is pasted.
+pub fn shell_payload_bytes(harness: SupervisorCli, command: &str) -> Vec<u8> {
+    if harness == SupervisorCli::OpenCode {
+        [b"!", PASTE_START, command.as_bytes(), mention_end(command), PASTE_END].concat()
+    } else {
+        injection_payload_bytes(harness, &format!("!{command}"))
+    }
+}
+
+/// OpenCode opens its mention list on a trailing `@word`, and the list keeps
+/// Enter from submitting. A space closes it.
+fn mention_end(text: &str) -> &'static [u8] {
+    match text.split_whitespace().next_back() {
+        Some(word) if word.starts_with('@') => b" ",
+        _ => b"",
     }
 }
 
@@ -282,6 +303,17 @@ mod tests {
             injection_payload_bytes(SupervisorCli::Grok, text),
             text.as_bytes()
         );
+    }
+
+    /// Live on OpenCode 2.6.7: a Backspace after `!` sent the line to the model,
+    /// and a trailing `@word` was never submitted.
+    #[test]
+    fn opencode_lines_stay_in_shell_mode_and_submit() {
+        let shell = |line| shell_payload_bytes(SupervisorCli::OpenCode, line);
+        assert_eq!(shell("ls"), b"!\x1b[200~ls\x1b[201~");
+        assert_eq!(shell("echo @nine"), b"!\x1b[200~echo @nine \x1b[201~");
+        assert!(injection_payload_bytes(SupervisorCli::OpenCode, "ask @viv").ends_with(b"ask @viv "));
+        assert!(injection_payload_bytes(SupervisorCli::OpenCode, "/exit").ends_with(b"/exit"));
     }
 
     /// The delimiters must be the real terminal sequences — a typo here would

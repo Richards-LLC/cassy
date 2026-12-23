@@ -10,10 +10,12 @@
 
 use std::time::Duration;
 
-use cas_pty::{ServingIdentity, ServingRoute};
+use cas_pty::{OpenCodeAt, ServingIdentity, ServingRoute};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
+
+const MODEL_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// DashScope pay-as-you-go credentials. The value is read only at probe time
 /// and is never copied into a receipt, generated OpenCode config, or an error.
@@ -147,6 +149,7 @@ pub struct OpenCodeSupportClaim {
 /// it cannot substitute for the full PTY/session/lifecycle matrix.
 fn support_claim_for_selector(
     selector: &str,
+    at: &OpenCodeAt,
     settings_budget: Option<Duration>,
 ) -> Result<OpenCodeSupportClaim, String> {
     let route = opencode_route_for_selector(selector)?;
@@ -158,7 +161,7 @@ fn support_claim_for_selector(
             let (provider, model) = selector.split_once('/').ok_or_else(|| {
                 format!("local OpenCode selector {selector:?} must be provider/model")
             })?;
-            let endpoint = cas_pty::opencode_local_endpoint(selector, settings_budget)?;
+            let endpoint = at.local_endpoint(selector, settings_budget)?;
             ServingIdentity {
                 provider: provider.to_string(),
                 model: model.to_string(),
@@ -198,9 +201,10 @@ fn support_claim_for_selector(
 /// do not prove the factory lifecycle.
 pub fn require_supported_selector(
     selector: &str,
+    at: &OpenCodeAt,
     settings_budget: Option<Duration>,
 ) -> Result<OpenCodeSupportClaim, String> {
-    let claim = support_claim_for_selector(selector, settings_budget)?;
+    let claim = support_claim_for_selector(selector, at, settings_budget)?;
     if claim.status == SupportClaimStatus::Supported {
         return Ok(claim);
     }
@@ -214,6 +218,50 @@ pub fn require_supported_selector(
         },
         claim.serving_identity.endpoint,
     ))
+}
+
+/// Whether a launch from `at` can run `selector` now: its receipt, then its
+/// server or its hosted key.
+pub fn preflight_opencode_model(selector: &str, at: &OpenCodeAt) -> Result<(), String> {
+    let claim = require_supported_selector(selector, at, None)?;
+    let identity = &claim.serving_identity;
+    match claim.route {
+        ServingRoute::Local => preflight_local_endpoint(&identity.endpoint, &identity.model, MODEL_PREFLIGHT_TIMEOUT),
+        _ => preflight_hosted_from_env(selector, MODEL_PREFLIGHT_TIMEOUT).map(|_| ()),
+    }
+}
+
+/// One model of the machine's OpenCode, as a launch sheet offers it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct OpenCodeLaunchModel {
+    pub id: String,
+    /// Cassy holds a passing check of this model.
+    pub checked: bool,
+    /// Why it can't start now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Every model OpenCode lists for a launch from `at`, the startable ones first.
+pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel>, String> {
+    at.check_install()?;
+    let receipts = cas_pty::harness_conformance_receipts().map_err(|error| error.to_string())?;
+    let checked = |id: &str| {
+        receipts.iter().filter(|receipt| receipt.harness == cas_pty::Harness::OpenCode && receipt.validates_pin())
+            .filter_map(|receipt| receipt.serving_identity.as_ref())
+            .any(|identity| id.split_once('/') == Some((identity.provider.as_str(), identity.model.as_str())))
+    };
+    let mut models: Vec<OpenCodeLaunchModel> = at.models()?.into_iter().map(|id| {
+        let checked = checked(&id);
+        let reason = if checked {
+            preflight_opencode_model(&id, at).err()
+        } else {
+            Some("Not checked with Cassy yet".to_string())
+        };
+        OpenCodeLaunchModel { id, checked, reason }
+    }).collect();
+    models.sort_by_key(|model| (model.reason.is_some(), !model.checked));
+    Ok(models)
 }
 
 /// Evidence returned after hosted provider authentication and model probes.
@@ -996,6 +1044,7 @@ mod tests {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let bin = tempfile::tempdir().unwrap();
         env.set("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
+        let at = OpenCodeAt { folder: bin.path().to_path_buf(), path: None };
         // OpenCode's settings listing: the user's file, then the launch's own.
         let settings_point_at = |endpoint: &str| {
             let listing = serde_json::json!([
@@ -1007,15 +1056,44 @@ mod tests {
             std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
         settings_point_at("http://127.0.0.1:5003/v1");
-        assert_eq!(require_supported_selector("local-qwen4/qwen4-35b", None).unwrap().route, ServingRoute::Local);
+        assert_eq!(require_supported_selector("local-qwen4/qwen4-35b", &at, None).unwrap().route, ServingRoute::Local);
         // The 1.18.23 Token Plan receipt is history.
         for refused in ["local-qwen4/other", "qwencloud/qwen3.8-max", "alibaba/qwen3.8-max"] {
-            let error = require_supported_selector(refused, None).unwrap_err();
+            let error = require_supported_selector(refused, &at, None).unwrap_err();
             assert!(error.contains("pending-conformance"), "{error}");
         }
         settings_point_at("http://127.0.0.1:5004/v1");
-        let moved = require_supported_selector("local-qwen4/qwen4-35b", None).unwrap_err();
+        let moved = require_supported_selector("local-qwen4/qwen4-35b", &at, None).unwrap_err();
         assert!(moved.contains("127.0.0.1:5004"), "{moved}");
-        assert!(require_supported_selector("deepseek/deepseek-flash", None).is_err());
+        assert!(require_supported_selector("deepseek/deepseek-flash", &at, None).is_err());
+    }
+
+    /// The hub's own PATH may lack OpenCode, so the launch's is the one asked.
+    #[cfg(unix)]
+    #[test]
+    fn a_launch_sheet_learns_which_models_can_start_and_what_to_run_for_the_rest() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        env.set("PATH", "/usr/bin:/bin");
+        let bin = tempfile::tempdir().unwrap();
+        let script = r#"#!/bin/sh
+case "$*" in
+  *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
+  debug*) echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:5003/v1"}}}}}]' ;;
+  models*) printf 'deepseek/flash\nlocal-qwen4/qwen4-35b\n' ;;
+esac
+"#;
+        let opencode = bin.path().join("opencode");
+        std::fs::write(&opencode, script).unwrap();
+        std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let at = OpenCodeAt { folder: bin.path().into(), path: Some(format!("{}:/usr/bin:/bin", bin.path().display())) };
+        let models = opencode_launch_models(&at).unwrap();
+        assert_eq!(models.iter().map(|model| (model.id.as_str(), model.checked)).collect::<Vec<_>>(),
+            [("local-qwen4/qwen4-35b", true), ("deepseek/flash", false)]);
+        assert!(models[1].reason.is_some());
+        // The operator's real server may be up; the sentence is only for when it isn't.
+        if std::net::TcpStream::connect("127.0.0.1:5003").is_err() {
+            assert!(models[0].reason.as_deref().is_some_and(|reason| reason.contains("oc-qwen4")), "{models:?}");
+        }
     }
 }

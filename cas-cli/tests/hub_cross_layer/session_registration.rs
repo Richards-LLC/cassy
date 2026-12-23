@@ -73,6 +73,9 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
             socket_exists: true,
         });
     }
+    let transcript = cas_mux::opencode_session_transcript_path(&cas_root, "catalog-opencode");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(transcript, r#"{"type":"step_usage","tokens":{"input":17000,"output":24,"cache":{"read":2300,"write":700}},"window":100000}"#).unwrap();
     // Valid but unrelated ambient accounts must not fill in legacy identities.
     env.set("CLAUDE_CONFIG_DIR", &codex);
     env.set("CODEX_HOME", &claude);
@@ -128,7 +131,10 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
         assert_eq!(row("default-codex")["usage"]["source"], "Codex session snapshot");
         assert_eq!(row("grok")["usage"], serde_json::json!({"source":"Grok's usage panel","read_at":"2026-01-01T00:00:00Z",
             "windows":[{"name":"weekly","used_percent":12.5,"resets_at":"2099-01-01T00:00:00Z"}]}));
-        assert!(row("opencode").get("usage").is_none() && row("legacy").get("usage").is_none());
+        let opencode = &row("opencode")["usage"];
+        assert_eq!(opencode["source"], "OpenCode's session record");
+        assert_eq!(opencode["windows"], serde_json::json!([{"name":"Context","used_percent":20.0,"resets_at":null}]));
+        assert!(row("legacy").get("usage").is_none());
     }
 
     // With the home gateway on, Claude and Codex usage is the gateway's reading of each login,

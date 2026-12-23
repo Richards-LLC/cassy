@@ -162,14 +162,16 @@ function controlRowMarkup(kind: "model" | "usage", name: string, value: string |
 function modelControlsMarkup(model: ControlsHeader): string {
   const label = modelLabel(model.harness, model.model, model.effort);
   if (!label) return "";
-  if (!model.controls?.model) return `<span class="conversation-model">${escapeHtml(label)}</span>`;
+  const { controls } = model;
+  if (!controls?.model && !controls?.usage) return `<span class="conversation-model">${escapeHtml(label)}</span>`;
   const pill = (kind: "model" | "usage", text: string, spoken: string) => `<button id="conversation-${kind}-pill" class="conversation-pill" type="button" aria-controls="supervisor-controls-panel" aria-label="${escapeHtml(spoken)}"><span class="pill-text">${escapeHtml(text)}</span><span class="pill-chevron" aria-hidden="true">▾</span></button>`;
-  return `<span class="conversation-model">${pill("model", label, `Model: ${label}`)}${model.controls.usage ? pill("usage", model.controls.usageText, `Usage: ${model.controls.usageText}`) : ""}</span>`;
+  return `<span class="conversation-model">${controls.model ? pill("model", label, `Model: ${label}`) : `<span class="pill-text">${escapeHtml(label)}</span>`}${controls.usage ? pill("usage", controls.usageText, `Usage: ${controls.usageText}`) : ""}</span>`;
 }
 
 type ControlsHeader = Pick<ConversationShellModel, "harness" | "model" | "effort" | "controls">;
 function controlRows(model: ControlsHeader): { model?: string; usage?: string } | undefined {
-  return model.controls?.model ? { model: modelLabel(model.harness, model.model, model.effort) ?? "", ...(model.controls.usage ? { usage: model.controls.usageText } : {}) } : undefined;
+  const { controls } = model;
+  return controls?.model || controls?.usage ? { ...(controls.model ? { model: modelLabel(model.harness, model.model, model.effort) ?? "" } : {}), ...(controls.usage ? { usage: controls.usageText } : {}) } : undefined;
 }
 
 /** Bring an open header's pills and phone rows to what the supervisor's command list now allows, without rebuilding the shell. True when it changed them. */
@@ -179,7 +181,7 @@ export function syncModelControls(root: ParentNode, model: ControlsHeader): bool
   if (!host || !menu) return false;
   const rows = controlRows(model);
   const shown = (kind: string) => host.querySelector(`#conversation-${kind}-pill`) !== null;
-  if (shown("model") === Boolean(rows) && shown("usage") === (rows?.usage !== undefined)) return false;
+  if (shown("model") === (rows?.model !== undefined) && shown("usage") === (rows?.usage !== undefined)) return false;
   const template = host.ownerDocument.createElement("template");
   setHtml(template, trustedHtml(`${modelControlsMarkup(model)}<span>${controlRowMarkup("model", "Model", rows?.model)}${controlRowMarkup("usage", "Usage", rows?.usage)}</span>`));
   const [label, rowNodes] = [template.content.firstElementChild, template.content.lastElementChild];

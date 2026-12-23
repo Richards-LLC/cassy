@@ -87,7 +87,7 @@ describe("supervisor slash commands", () => {
     expect(codex.buttons.find(button => button.dataset.supervisorCommand === "usage")?.hasAttribute("aria-disabled")).toBe(false);
     expect(codex.text).toContain("Unavailable · this CLI has no such command");
     codex.commands.dispose();
-    const other = rows("opencode");
+    const other = rows("unmeasured");
     expect(other.buttons).toEqual([]);
     expect(other.text).toContain("has not measured");
     other.commands.dispose();

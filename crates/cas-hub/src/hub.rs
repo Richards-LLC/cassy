@@ -100,7 +100,7 @@ pub use runtime::{
     processes_holding_file,
 };
 pub use runtime_hooks::{HubRuntimeHooks, UsageReading, install_runtime_host};
-pub use server::{EndSessionReceiptOutcome, factory_daemon_args};
+pub use server::{DaemonSupervisor, EndSessionReceiptOutcome, factory_daemon_args};
 pub use server::{HubState, router, watch_theme};
 #[cfg(feature = "test-support")]
 pub use server::artifact_proxy;
@@ -1133,7 +1133,10 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
     });
     let account_key = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| session_account::key(account.cli, home, selector));
     let usage = account.as_ref().zip(home.as_deref()).filter(|_| session.is_running)
-        .and_then(|(account, home)| session_account::usage(account.cli, home, selector, account.gateway, hooks));
+        .and_then(|(account, home)| match &account.opencode {
+            Some((root, id)) => Some(session_account::opencode(root, id)),
+            None => session_account::usage(account.cli, home, selector, account.gateway, hooks),
+        });
     let agents = session_agent_models(session);
     let supervisor = agents.iter().find(|agent| agent.role == "supervisor" && agent.name == session.metadata.supervisor.name);
     let model = supervisor.and_then(|agent| agent.model.clone());
@@ -1220,11 +1223,13 @@ struct SupervisorAccount {
     selector: Option<std::path::PathBuf>,
     /// The supervisor's recorded transport is the home gateway.
     gateway: bool,
+    /// An OpenCode supervisor's project Cassy folder and session ID.
+    opencode: Option<(std::path::PathBuf, String)>,
 }
 
 fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
-    let agent = session_cas_root(session)
-        .and_then(|root| open_agent_store(&root).ok())
+    let root = session_cas_root(session)?;
+    let agent = open_agent_store(&root).ok()
         .and_then(|store| store.list(None).ok())
         .and_then(|agents| {
             agents
@@ -1251,7 +1256,9 @@ fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
         selector.is_absolute().then(|| selector.to_path_buf())
     });
     let gateway = agent.metadata.get("supervisor_transport").is_some_and(|route| route == "gateway");
-    Some(SupervisorAccount { cli, selector, gateway })
+    let opencode = (cli == cas_mux::SupervisorCli::OpenCode)
+        .then(|| (root, agent.cc_session_id.unwrap_or(agent.id)));
+    Some(SupervisorAccount { cli, selector, gateway, opencode })
 }
 
 /// A session's metadata names the supervisor, but does not prove that the

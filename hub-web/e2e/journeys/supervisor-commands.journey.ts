@@ -1028,19 +1028,44 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         });
       });
     }
-    test("HUB-J27 a harness nobody measured keeps a plain model label and says so", journeyPart, async ({ page, journey }) => {
-      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "opencode" as const })) };
+    test("HUB-J27 OpenCode offers its own commands and names what it lacks", journeyPart, async ({ page, journey }) => {
+      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "opencode" as const, usage: { source: "OpenCode's session record", windows: [{ name: "Context", used_percent: 20, resets_at: null }] } })) };
+      const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
+      await journey.stage("Read OpenCode's list, with no model control", async () => {
+        await journey.open();
+        await conversationRow(page).click();
+        await expect(page.locator(".conversation-model")).toContainText("OpenCode");
+        await hub.waitFor(() => hub.attaches.includes(PELICAN));
+        await openCommands(page);
+        for (const id of ["usage", "compact", "mcp", "rewind", "finish", "standby", "exit", "shell"]) await expect(commandButton(page, id)).not.toHaveAttribute("aria-disabled", "true");
+        for (const id of ["model", "clear"]) {
+          await expect(commandButton(page, id)).toHaveAttribute("aria-disabled", "true");
+          await expect(commandButton(page, id)).toContainText("Unavailable");
+        }
+        await expect(page.locator("#conversation-model-pill, #conversation-model-row")).toHaveCount(0);
+        await captureReload(page, "controls-opencode", viewport.width);
+      });
+      await journey.stage("Usage reads how much of the session's context is left", async () => {
+        await commandButton(page, "usage").click();
+        const region = page.getByRole("region", { name: "Usage", exact: true });
+        await expect(region.locator(".meter")).toHaveCount(1);
+        await expect(region.locator(".meter")).toContainText("Context");
+        await expect(region.locator(".meter")).toContainText("80% left");
+        await expect(control(page, "usage")).toHaveAttribute("aria-label", "Usage: 80% left of context");
+        await captureReload(page, "controls-opencode-usage", viewport.width);
+      });
+    });
+    test("HUB-J27 a harness nobody measured keeps a plain label and says so", journeyPart, async ({ page, journey }) => {
+      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(({ harness: _harness, ...session }) => session) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
       await journey.stage("Read one sentence in place of commands and no pills", async () => {
         await journey.open();
         await conversationRow(page).click();
-        await expect(page.locator(".conversation-model")).toHaveText("OpenCode");
-        await expect(page.locator("#conversation-model-pill, #conversation-usage-pill, #conversation-model-row, #conversation-usage-row")).toHaveCount(0);
         await hub.waitFor(() => hub.attaches.includes(PELICAN));
         await openCommands(page);
-        await expect(commandPalette(page).getByRole("status")).toContainText("OpenCode");
+        await expect(commandPalette(page).getByRole("status")).toContainText("has not measured");
         await expect(commandButtons(page)).toHaveCount(0);
-        await captureReload(page, "controls-opencode", viewport.width);
+        await expect(page.locator("#conversation-model-pill, #conversation-usage-pill, #conversation-model-row, #conversation-usage-row")).toHaveCount(0);
       });
     });
   });

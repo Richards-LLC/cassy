@@ -27,6 +27,7 @@ describe("the usage pill", () => {
     expect(usagePillText(usage([{ name: "Weekly limit", used_percent: 47 }]))).toBe("53% left this week");
     expect(usagePillText(usage([{ name: "5h", used_percent: 3 }, { name: "weekly", used_percent: 40 }, { name: "Gemini models 5h", used_percent: 90 }, { name: "Gemini models weekly", used_percent: 10 }]))).toBe("10% left gemini models 5h");
     expect(usagePillText(usage([{ name: "weekly", used_percent: null }]))).toBe("Usage");
+    expect(usagePillText(usage([{ name: "Context", used_percent: 20 }]))).toBe("80% left of context");
     expect(usagePillText(undefined)).toBe("Usage");
   });
 });

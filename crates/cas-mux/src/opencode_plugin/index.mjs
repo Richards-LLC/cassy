@@ -56,6 +56,16 @@ function transcribe(type, fields = {}) {
 const waiting = new Map();
 let written = [];
 let stepModel = null;
+// Each model's context limit, by provider and ID.
+const windows = new Map();
+let listModels;
+
+// Not awaited: a slow list must not hold up the event stream. OpenCode has no
+// models yet while plugins load, so this waits for the first step.
+function learnWindows() {
+  Promise.resolve().then(() => listModels()).then(({ data }) => { for (const model of data) windows.set(`${model.providerID}/${model.id}`, model.limit?.context); })
+    .catch((error) => console.error("Cassy could not read OpenCode's context limits:", error));
+}
 
 function transcribeEvent({ id, type, data }) {
   if (type === "session.inbox.enqueued" && data.item.type === "user") waiting.set(data.inboxID, data.item.payload.text);
@@ -70,14 +80,16 @@ function transcribeEvent({ id, type, data }) {
   } else if (type === "session.step.started") {
     written = [];
     stepModel = data.model;
+    if (stepModel && !windows.has(`${stepModel.providerID}/${stepModel.id}`)) learnWindows();
   } else if (type === "session.text.ended") written.push(data.text);
   else if (type === "session.step.ended") {
-    if (data.tokens) transcribe("step_usage", { id: data.assistantMessageID, model: stepModel, tokens: data.tokens });
+    if (data.tokens) transcribe("step_usage", { id: data.assistantMessageID, model: stepModel, tokens: data.tokens, window: windows.get(`${stepModel?.providerID}/${stepModel?.id}`) });
     if (data.finish === "tool-calls") {
       if (written.length) transcribe("note", { id: data.assistantMessageID, text: written.join("\n") });
       written = [];
     }
   } else if (type === "session.compaction.ended") transcribe("compacted");
+  else if (type === "session.shell.ended") transcribe("shell", { command: data.shell.command, output: data.output.output.slice(0, 32768) });
   else if (ENDINGS[type]) {
     const outcome = type.slice(type.lastIndexOf(".") + 1);
     transcribe("turn_ended", { outcome, text: outcome === "failed" ? data.error?.message : written.join("\n") });
@@ -182,6 +194,7 @@ async function start(ctx) {
   await ctx.tool.hook("execute.before", async (event) => { await askCassyGuard(event); toolStarted(event); });
   await ctx.tool.hook("execute.after", toolEnded);
   await ctx.session.hook("context", mainCheckoutGuidanceFilter());
+  listModels = () => ctx.model.list();
 
   mkdirSync(STATE_DIR, { recursive: true });
   // A plugin reload mid-turn keeps what is already recorded.

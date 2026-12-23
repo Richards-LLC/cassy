@@ -140,14 +140,20 @@ impl SupervisorCommand {
         match self {
             // Usage is Commander's own card, shown under the header pill for every measured harness;
             // only Grok also has a `/usage` to type (`mapping`).
-            Self::Model | Self::Usage | Self::Shell => matches!(harness, Claude | Codex | Grok | Agy),
+            Self::Usage | Self::Shell => true,
+            // OpenCode's is ruled out in docs/notes/opencode-changelog-diary.md, "Commander's commands".
+            Self::Model => matches!(harness, Claude | Codex | Grok | Agy),
             Self::ReloadCassy => true,
             _ => self.mapping(harness).is_some(),
         }
     }
 
     pub fn unavailable(self, harness: cas_mux::SupervisorCli) -> Option<String> {
-        (!self.supported(harness)).then(|| format!("{} is not available for {}.", self.label(), harness.display_name()))
+        let name = harness.display_name();
+        (!self.supported(harness)).then(|| match (self, harness) {
+            (Self::Model, cas_mux::SupervisorCli::OpenCode) => format!("{name} keeps the model it started with. Pick another in New session."),
+            _ => format!("{} is not available for {name}.", self.label()),
+        })
     }
 
     pub fn restarts_on_reload(harness: cas_mux::SupervisorCli) -> bool {
@@ -165,6 +171,7 @@ impl SupervisorCommand {
             (Self::Rewind, Claude) => format!("Rewind opens {name}'s rewind menu. Its options choose whether the conversation, the code or both go back to the message you pick."),
             (Self::Rewind, Grok) => format!("Rewind opens {name}'s rewind picker and rolls the conversation back to the message you choose."),
             (Self::Rewind, Agy) => format!("Rewind opens {name}'s rewind picker. Rewinding to a message also reverts the file changes made after it."),
+            (Self::Rewind, OpenCode) => format!("Rewind opens {name}'s timeline. Pick a message, then Revert: it undoes that message, everything after it and the file changes they made, and puts the message back in the composer."),
             _ => return None,
         })
     }
@@ -193,6 +200,7 @@ impl SupervisorCommand {
             (Claude | Codex | Grok | Agy, Self::Clear) => Some("/clear"),
             (_, Self::Exit) => Some("/exit"),
             (Claude | Grok | Agy, Self::Rewind) => Some("/rewind"),
+            (OpenCode, Self::Rewind) => Some("/timeline"),
             (Grok, Self::Usage) => Some("/usage"),
             // Healthy-server reconnect verified in Claude Code 2.1.311, 2.1.316
             // and 2.1.318. The managed
@@ -304,15 +312,15 @@ mod tests {
         assert_eq!(missing(Codex), [SupervisorCommand::Rewind]);
         assert!(missing(Grok).is_empty());
         assert!(missing(Agy).is_empty());
-        // The header's usage pill is offered on all four, so the Usage row never reads Unavailable beside it.
-        assert!([Claude, Codex, Grok, Agy].into_iter().all(|cli| offered(cli).contains(&SupervisorCommand::Usage)));
-        assert_eq!(missing(OpenCode), [SupervisorCommand::Model, SupervisorCommand::Usage, SupervisorCommand::Clear, SupervisorCommand::Rewind, SupervisorCommand::Shell]);
+        // The header's usage pill is offered on all five, so the Usage row never reads Unavailable beside it.
+        assert!([Claude, Codex, Grok, Agy, OpenCode].into_iter().all(|cli| offered(cli).contains(&SupervisorCommand::Usage)));
+        assert_eq!(missing(OpenCode), [SupervisorCommand::Model, SupervisorCommand::Clear]);
         let entry = |cli, id| entries(cli).into_iter().find(|entry| entry.id == id).unwrap();
         for cli in [Codex, Grok, Agy, OpenCode] {
             assert!(entry(cli, SupervisorCommand::ReloadCassy).destructive, "{cli:?} may restart its supervisor to reload");
         }
         assert!(!entry(Claude, SupervisorCommand::ReloadCassy).destructive);
-        assert!([Claude, Grok, Agy].into_iter().all(|cli| entry(cli, SupervisorCommand::Rewind).destructive));
+        assert!([Claude, Grok, Agy, OpenCode].into_iter().all(|cli| entry(cli, SupervisorCommand::Rewind).destructive));
         assert!(entry(Agy, SupervisorCommand::Rewind).confirm.is_some_and(|text| text.contains("reverts the file changes")));
         assert!(entry(Grok, SupervisorCommand::Rewind).confirm.is_some_and(|text| !text.contains("file")));
     }

@@ -2,45 +2,19 @@
 
 use super::*;
 
-pub(super) const OPENCODE_PREFLIGHT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-
 /// Validate every OpenCode selector before it reaches the spawn queue. A local
 /// one needs its server up, never a hosted key.
 pub(super) fn preflight_opencode_specs(specs: &[cas_mux::WorkerSpec]) -> Result<(), String> {
-    let mut selectors = std::collections::BTreeSet::new();
-    let mut flags_checked = false;
-    for spec in specs {
-        if spec.cli != cas_mux::SupervisorCli::OpenCode {
-            continue;
-        }
-        // Ahead of the receipt gate, which would call a broken upgrade
-        // "pending conformance".
-        if !std::mem::replace(&mut flags_checked, true) {
-            cas_mux::check_opencode_install()?;
-        }
-        let Some(model) = spec.model.as_deref() else {
-            continue;
-        };
-        let claim = require_supported_selector(model, None)?;
-        let identity = claim.serving_identity;
-        match claim.route {
-            OpenCodeRoute::HostedTokenPlan | OpenCodeRoute::HostedPayg => {
-                selectors.insert(model.to_string());
-            }
-            OpenCodeRoute::Local => {
-                preflight_local_endpoint(&identity.endpoint, &identity.model, OPENCODE_PREFLIGHT_TIMEOUT)?;
-            }
-            OpenCodeRoute::Hosted => {
-                return Err(
-                    "legacy OpenCode hosted route cannot pass the support-claim gate".to_string(),
-                );
-            }
-        }
+    let specs: Vec<_> = specs.iter().filter(|spec| spec.cli == cas_mux::SupervisorCli::OpenCode).collect();
+    if specs.is_empty() {
+        return Ok(());
     }
-    for selector in selectors {
-        preflight_hosted_from_env(&selector, OPENCODE_PREFLIGHT_TIMEOUT)?;
-    }
-    Ok(())
+    let at = cas_mux::OpenCodeAt::here()?;
+    // Ahead of the receipt gate, which would call a broken upgrade
+    // "pending conformance".
+    at.check_install()?;
+    let models: std::collections::BTreeSet<_> = specs.iter().filter_map(|spec| spec.model.as_deref()).collect();
+    models.into_iter().try_for_each(|model| preflight_opencode_model(model, &at))
 }
 
 /// Whether this harness has account-directory plumbing at all.

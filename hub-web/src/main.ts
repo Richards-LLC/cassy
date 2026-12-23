@@ -266,7 +266,7 @@ function selectedSupervisorSession(): HubSession | undefined {
 function supervisorControlState(machineId: string, session: string, item: HubSession | undefined): ConversationShellModel["controls"] {
   const entries = supervisorCommands.get(sessionKey(machineId, session))?.entries ?? [];
   if (!entries.some(entry => entry.available)) return undefined;
-  return { model: entries.some(entry => entry.id === "model" && entry.available), usage: true, usageText: usagePillText(item?.usage) };
+  return { model: entries.some(entry => entry.id === "model" && entry.available), usage: entries.some(entry => entry.id === "usage" && entry.available), usageText: usagePillText(item?.usage) };
 }
 let controlsPanel: ControlsPanel | undefined;
 let controlsPanelLoading: Promise<ControlsPanel> | undefined;

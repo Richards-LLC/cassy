@@ -39,7 +39,7 @@ pub fn idle_wake_blocked(cas_dir: &std::path::Path) -> bool {
 /// cas-979c: relay the delivered events, in order. An idle-factory wake the
 /// relay drops (a held project, a full machine) never reached the supervisor,
 /// so `dropped_idle_wake` tells the loop to forget its ready-set key.
-pub(super) fn relay_delivery_events(
+pub fn relay_delivery_events(
     cas_dir: &std::path::Path,
     events: &[(crate::factory::director::DirectorEvent, Option<chrono::DateTime<chrono::Utc>>)],
     dropped_idle_wake: &std::sync::atomic::AtomicBool,
@@ -52,7 +52,7 @@ pub(super) fn relay_delivery_events(
     }
 }
 
-pub(super) fn enqueue_worker_attention_relay_for_episode(
+pub fn enqueue_worker_attention_relay_for_episode(
     cas_dir: &std::path::Path,
     event: &crate::factory::director::DirectorEvent,
     episode_start: Option<chrono::DateTime<chrono::Utc>>,
@@ -572,7 +572,7 @@ pub(in super::super) fn enqueue_supervisor_unread_relay(
 /// are confirmed. `Pending` deliberately leaves that detector eligible for a
 /// retry; the occurrence key makes the replay idempotent after a partial write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum WorkerAttentionRelayOutcome {
+pub enum WorkerAttentionRelayOutcome {
     Persisted { notification_id: i64 },
     Pending,
     NotApplicable,

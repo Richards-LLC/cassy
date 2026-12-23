@@ -139,7 +139,7 @@ pub fn gui_socket_path(session_name: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-pub(super) fn bind_factory_socket(
+pub fn bind_factory_socket(
     path: &Path,
 ) -> std::io::Result<std::os::unix::net::UnixListener> {
     validate_socket_path(path, unix_socket_capacity(), "Factory")?;

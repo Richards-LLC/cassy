@@ -55,7 +55,7 @@ pub struct Menu {
     pub(super) stage: Stage,
     pub(super) started: Instant,
     pub(super) entered: Instant,
-    pub(super) acted: Instant,
+    pub acted: Instant,
     /// The registry read that says whether a replacement Cassy process appeared.
     pub(super) check: Option<tokio::task::JoinHandle<bool>>,
     /// The pane this walk typed into, by id and creation time; a restored walk binds on its first tick.
@@ -68,7 +68,7 @@ pub struct Menu {
 }
 
 impl Menu {
-    pub(super) fn new(pane: &cas_mux::Pane) -> Self {
+    pub fn new(pane: &cas_mux::Pane) -> Self {
         let now = Instant::now();
         Self { stage: Stage::Opening, started: now, entered: now, acted: now, check: None,
             pane: Some((pane.id().to_owned(), pane.spawned_at())), seq: pane.input_seq(), opened: false, end: None }

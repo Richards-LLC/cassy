@@ -21,7 +21,7 @@ pub struct OperatorReplyRetry {
 }
 
 /// Read and stamp the operator replies Commander clients are owed.
-pub(super) fn read_operator_replies(
+pub fn read_operator_replies(
     cas_dir: &std::path::Path,
     queue: &dyn cas_store::PromptQueueStore,
     session: &str,

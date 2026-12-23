@@ -99,7 +99,7 @@ impl FactoryDaemon {
     }
 
     /// Process input from all connected clients
-    pub(super) async fn process_client_input(&mut self) -> anyhow::Result<bool> {
+    pub async fn process_client_input(&mut self) -> anyhow::Result<bool> {
         self.process_client_input_at(Instant::now()).await
     }
 

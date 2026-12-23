@@ -19,7 +19,7 @@ pub fn install<H: DirectorHost + 'static>(host: &'static H) {
 }
 
 #[track_caller]
-pub(super) fn host() -> &'static dyn DirectorHost {
+pub fn host() -> &'static dyn DirectorHost {
     crate::host_slot::get(&HOST).expect("Cassy director host is not installed")
 }
 

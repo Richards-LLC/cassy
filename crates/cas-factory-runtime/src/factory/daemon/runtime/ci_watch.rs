@@ -808,7 +808,7 @@ fn listing_covers(recent: &[CiRun], sha: &str) -> bool {
 /// several daemons watching one repo read GitHub once between them.
 const RECENT_RUNS_TTL: Duration = Duration::from_secs(25);
 
-fn recent_runs_key(repo: &str) -> String {
+pub fn recent_runs_key(repo: &str) -> String {
     ci_cache_key(&format!("recent-runs {repo}"))
 }
 

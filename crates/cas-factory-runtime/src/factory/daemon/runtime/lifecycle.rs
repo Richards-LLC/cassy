@@ -120,7 +120,7 @@ fn enqueue_stall_nudge_prompt(
 /// prompt queue. The detector has already debounced the episode and the event
 /// has already been delivery-revalidated when this runs.
 #[cfg(any(test, feature = "test-support"))]
-fn enqueue_worker_attention_relay(
+pub fn enqueue_worker_attention_relay(
     cas_dir: &std::path::Path,
     event: &crate::factory::director::DirectorEvent,
 ) -> WorkerAttentionRelayOutcome {
@@ -235,7 +235,7 @@ pub mod attention_relays;
 mod daemon_loop;
 pub mod delivery_ci;
 mod director_delivery;
-mod verification_dispatches;
+pub mod verification_dispatches;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod stall_nudge_routing_rework_tests;

@@ -3,17 +3,17 @@ use crate::factory::daemon::imports::*;
 use message_attention::MessageAttention;
 
 pub mod commander;
-mod delivery_attention;
-mod delivery_probes;
+pub mod delivery_attention;
+pub mod delivery_probes;
 mod delivery_receipts;
 mod delivery_wakes;
 mod event_dispatch;
 mod prompt_queue;
 mod queue_selection;
-mod reminders;
+pub mod reminders;
 mod shutdown;
 mod spawn_queue;
-mod spawn_verification;
+pub mod spawn_verification;
 mod worker_relays;
 
 pub use cas_notices::provenance::SUPERVISOR_STARTUP_SOURCE;

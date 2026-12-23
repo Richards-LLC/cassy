@@ -90,11 +90,11 @@ struct PendingInput {
 /// A connected GUI client (cas-desktop) using length-prefixed JSON protocol
 pub struct GuiConnection {
     /// Socket stream
-    stream: tokio::io::unix::AsyncFd<UnixStream>,
+    pub stream: tokio::io::unix::AsyncFd<UnixStream>,
     /// Buffer for accumulating incoming bytes until a complete message is available
     read_buf: Vec<u8>,
     /// Buffered outgoing framed messages
-    write_buf: VecDeque<u8>,
+    pub write_buf: VecDeque<u8>,
     /// Per-pane dimensions reported by this client (pane_id -> (cols, rows))
     pane_sizes: HashMap<String, (u16, u16)>,
 }
@@ -115,7 +115,7 @@ pub struct WsConnection {
     /// Per-pane dimensions reported by this client (pane_id -> (cols, rows))
     pane_sizes: HashMap<String, (u16, u16)>,
     /// cas-ca22: the handshake presented this daemon's relay token.
-    relay_trusted: bool,
+    pub relay_trusted: bool,
 }
 
 /// A single pending spawn action (one worker at a time)
@@ -233,7 +233,7 @@ pub struct FactoryDaemon {
     /// One at a time, runs git worktree ops off main thread.
     /// The spec/task_id carry the caller-supplied overrides through the async gap to
     /// finish_worker_spawn.
-    spawn_task: Option<(
+    pub spawn_task: Option<(
         String,
         Option<i64>,
         Option<cas_mux::WorkerSpec>,
@@ -315,7 +315,7 @@ pub struct FactoryDaemon {
     last_auth_failure_scan: Option<Instant>,
     /// In-flight spawns cancelled by a shutdown that targeted that specific
     /// generation. Entries are consumed when the matching spawn task finishes.
-    cancelled_spawns: std::collections::HashSet<String>,
+    pub cancelled_spawns: std::collections::HashSet<String>,
     /// Tracks last idle-like message time per worker source for dedup.
     /// Prevents idle spam when workers send repeated "standing by" / "ready" messages.
     last_idle_message_times: HashMap<String, std::time::Instant>,

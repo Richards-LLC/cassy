@@ -16,7 +16,7 @@ use super::{
 /// nothing is re-enqueued automatically. cas-25ce: `exit` decides whether
 /// this failed run may spend the task's one repair cycle.
 #[allow(clippy::too_many_arguments)]
-pub(in super::super) fn enqueue_merge_queue_ejection_relay(
+pub fn enqueue_merge_queue_ejection_relay(
     cas_dir: &std::path::Path,
     task_id: &str,
     worker: &str,
@@ -238,7 +238,7 @@ fn relaunch_returned_task_owner(cas_dir: &std::path::Path, task: &cas_types::Tas
 
 /// cas-25ce: what the CI watcher knows about one queue exit beyond the run.
 #[derive(Debug, Clone, Copy, Default)]
-pub(in super::super) struct MergeQueueExit<'a> {
+pub struct MergeQueueExit<'a> {
     /// The PR head at the exit.
     pub head_sha: &'a str,
     /// The group entry this run was built on failed the same job.
@@ -490,7 +490,7 @@ fn return_pr_lane_failure_to_worker(
 /// supervisor-facing worker-attention channel as merge-queue ejections.
 /// `PrLaneFailure::dedupe_key` binds retries to the PR head, so a plain CI
 /// rerun stays quiet while a corrective push starts a new episode.
-pub(in super::super) fn enqueue_pr_lane_failure_relay(
+pub fn enqueue_pr_lane_failure_relay(
     cas_dir: &std::path::Path,
     failure: &ci_watch::PrLaneFailure,
 ) -> WorkerAttentionRelayOutcome {
@@ -531,7 +531,7 @@ pub(in super::super) fn enqueue_pr_lane_failure_relay(
 /// Wake the delivering worker after GitHub confirms that its main-targeted PR
 /// merged. The source and dedupe key contain the immutable PR/merge receipt so
 /// repeated polls and daemon restarts cannot duplicate the lifecycle wake.
-pub(super) fn enqueue_delivery_pr_merged_wake(
+pub fn enqueue_delivery_pr_merged_wake(
     cas_dir: &std::path::Path,
     task_id: &str,
     worker: &str,

@@ -96,15 +96,15 @@ fn task_with_status(id: &str, assignee: Option<&str>, status: TaskStatus) -> Tas
     }
 }
 
-pub(super) fn default_config() -> AutoPromptConfig {
+pub fn default_config() -> AutoPromptConfig {
     AutoPromptConfig::default()
 }
 
-fn codex() -> SupervisorCli {
+pub fn codex() -> SupervisorCli {
     SupervisorCli::Codex
 }
 
-fn claude() -> SupervisorCli {
+pub fn claude() -> SupervisorCli {
     SupervisorCli::Claude
 }
 

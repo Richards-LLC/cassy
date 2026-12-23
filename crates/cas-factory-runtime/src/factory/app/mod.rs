@@ -362,7 +362,7 @@ pub struct FactoryApp {
     crash_cleanups_pending: std::collections::HashMap<String, usize>,
     /// Target retirement and worktree removal run independently of control and delivery.
     /// Names remain reserved until these results have been applied.
-    worktree_cleanup_jobs: Vec<render_and_ops::epic_workers::WorkerCleanupJob>,
+    pub worktree_cleanup_jobs: Vec<render_and_ops::epic_workers::WorkerCleanupJob>,
     /// Modification time of the cleanup queue as of the last pass that left
     /// nothing to retry. An unchanged queue is not reopened on the next tick.
     worker_cleanup_queue_settled: Option<std::time::SystemTime>,

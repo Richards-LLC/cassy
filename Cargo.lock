@@ -659,6 +659,7 @@ dependencies = [
  "cas-factory-runtime",
  "cas-hooks",
  "cas-hub",
+ "cas-landing",
  "cas-mcp",
  "cas-mcp-server",
  "cas-mux",

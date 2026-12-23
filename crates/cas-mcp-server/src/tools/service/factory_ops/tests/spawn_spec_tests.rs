@@ -642,7 +642,7 @@ fn opencode_support_claim_gate_refuses_unreceipted_routes_before_queueing() {
         std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
     };
     // A broken upgrade is named as one, ahead of the missing receipt.
-    for (refused, reason) in [("--cassy-flag-check", "pending-conformance"), ("--standalone --cassy-flag-check", "9.9.9 refuses --standalone")] {
+    for (refused, reason) in [("--cassy-flag-check", "pending-conformance"), ("--standalone --cassy-flag-check", "--standalone,")] {
         install(refused);
         for selector in ["local/qwen3.8", "alibaba/qwen3.8-max"] {
             let json = build_spawn_spec_json(Some("opencode"), Some(selector), None)

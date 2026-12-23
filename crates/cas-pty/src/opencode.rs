@@ -271,7 +271,7 @@ exit $code
         let wrong = settle(Some("local/qwen3.9"), "").unwrap_err();
         assert!(wrong.contains("local/qwen3.9") && wrong.contains("local/other"), "{wrong}");
         let missing = settle(None, "").unwrap_err();
-        assert!(missing.contains("no model was named"), "{missing}");
+        assert!(missing.contains("provider/model"), "{missing}");
     }
 
     #[cfg(unix)]

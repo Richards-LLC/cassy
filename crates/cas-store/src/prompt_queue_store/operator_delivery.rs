@@ -1245,6 +1245,7 @@ mod tests {
                 "summary",
                 "phone",
                 "status",
+                &[],
             )
             .unwrap()
             .unwrap();
@@ -1258,7 +1259,8 @@ mod tests {
                     payload,
                     "summary",
                     "phone",
-                    "status"
+                    "status",
+                    &[],
                 )
                 .unwrap()
                 .is_none()

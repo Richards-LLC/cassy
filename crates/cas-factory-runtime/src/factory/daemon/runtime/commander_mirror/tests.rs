@@ -1200,7 +1200,8 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
                 &payload,
                 "Ready",
                 "phone",
-                "answer"
+                "answer",
+                &[],
             )
             .unwrap()
             .is_some()
@@ -1215,7 +1216,8 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
                 &payload,
                 "Ready",
                 "phone",
-                "answer"
+                "answer",
+                &[],
             )
             .unwrap()
             .is_none()
@@ -1258,7 +1260,8 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
                 &mixed.to_string(),
                 "Ready",
                 "phone",
-                "answer"
+                "answer",
+                &[],
             )
             .unwrap()
             .is_none()
@@ -1279,7 +1282,8 @@ pub fn mirrored_history_is_idempotent_and_deduplicates_matching_explicit_reply()
                 &different,
                 "separate",
                 "phone",
-                "answer"
+                "answer",
+                &[],
             )
             .unwrap()
             .is_some()
@@ -1453,7 +1457,7 @@ pub fn concurrent_daemon_polls_create_one_reply() {
                 queue.mirror_supervisor_turn(
                     "factory-1", "same-turn", now - chrono::Duration::seconds(2), now,
                     r#"{"schema_version":2,"reply_to":null,"message":"done","summary":"done","device_id":"*","kind":"status","attachments":[]}"#,
-                    "done", "*", "status",
+                    "done", "*", "status", &[],
                 ).unwrap()
             })
         })
@@ -2475,5 +2479,187 @@ pub fn codex_transcript_shell_rejects_process_exited_nonzero_and_captures_code_m
             .unwrap_or_else(|| panic!("expected multi-command code-mode skill `{expected}` to be recorded"));
         assert_eq!(entry.invocation_count, 1);
         assert_eq!(entry.channels.get("transcript_shell").copied(), Some(1));
+    }
+}
+
+#[test]
+pub fn mirrored_supervisor_replies_bind_only_verified_inline_images_cas_678b3620() {
+    use cas_store::{ArtifactSessionPublisher, NewArtifact, SqliteArtifactStore};
+
+    // Candidate extractor matches Commander's Markdown dialect and ignores code.
+    let markdown = concat!(
+        "# QA Proof ![Header](artifact:art-head)\n\n",
+        "Paragraph ![Local](artifact:art-own-local) and **![Committed]( artifact:art-own-committed )**.\n",
+        "- List ![Dual](artifact:art-dual)\n",
+        "  ![IndentedContinuation](artifact:art-indented)\n\n",
+        "> [!NOTE]\n",
+        "> ![Callout](artifact:art-callout)\n",
+        "> ```\n",
+        "> ![CalloutFence](artifact:art-callout-fence)\n",
+        "> ```\n\n",
+        "```md\n",
+        "![Fenced](artifact:art-fenced)\n",
+        "```\n",
+        "Inline code `![InlineCode](artifact:art-inline)` and [Link](artifact:art-link) ",
+        "and bare artifact:art-bare and invalid ![Bad](artifact:../escape) ",
+        "and duplicate ![Again](artifact:art-own-local).\n",
+    );
+    assert_eq!(
+        inline_artifact_image_ids(markdown),
+        vec![
+            "art-head",
+            "art-own-local",
+            "art-own-committed",
+            "art-dual",
+            "art-callout",
+        ]
+    );
+
+    let start = Utc::now() + chrono::Duration::seconds(1);
+    let at = |offset: i64| (start + chrono::Duration::seconds(offset)).to_rfc3339();
+    let answer = concat!(
+        "QA screenshots ready.\n\n",
+        "![Own local](artifact:art-own-local)\n",
+        "![Own committed](artifact:art-own-committed)\n",
+        "![Dual reg pane](artifact:art-dual-pane)\n",
+        "![Foreign session](artifact:art-foreign-session)\n",
+        "![Other supervisor](artifact:art-other-supervisor)\n",
+        "![Unbound worker](artifact:art-unbound)\n",
+        "![Revoked before](artifact:art-revoked)\n",
+        "![Uploaded only](artifact:art-uploaded)\n",
+        "![Non image](artifact:art-html)\n",
+        "```md\n![Fenced own](artifact:art-fenced-own)\n```\n",
+        "`![Inline own](artifact:art-inline-own)`\n",
+    );
+    let turns = vec![
+        serde_json::json!({"timestamp": at(0), "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-img"}}),
+        serde_json::json!({"timestamp": at(1), "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Show QA proof"}]}}),
+        serde_json::json!({"timestamp": at(2), "type": "response_item", "payload": {"id": "note-img-1", "type": "message", "role": "assistant", "phase": "commentary", "content": [{"type": "output_text", "text": "Progress check ![Progress shot](artifact:art-progress-note)"}]}}),
+        serde_json::json!({"timestamp": at(3), "type": "response_item", "payload": {"type": "message", "role": "assistant", "phase": "final_answer", "content": [{"type": "output_text", "text": answer}]}}),
+        serde_json::json!({"timestamp": at(4), "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-img"}}),
+    ];
+
+    let (temp, root, queue) = terminal_session(turns);
+    // Second registration of the same pane sharing the same Codex transcript (cas-bfe3).
+    let agents_store = SqliteAgentStore::open(&root).unwrap();
+    let mut duplicate_pane = agents_store.get("supervisor-id").unwrap();
+    duplicate_pane.id = "supervisor-reconnected".into();
+    duplicate_pane.registered_at = Utc::now() + chrono::Duration::seconds(1);
+    agents_store.register(&duplicate_pane).unwrap();
+
+    let artifacts = SqliteArtifactStore::open(&root).unwrap();
+    let sha = "a".repeat(64);
+    let record = |id: &str, name: &str, mime: &str, publisher: Option<(&str, &str)>| {
+        let pub_auth = publisher.map(|(session, agent)| ArtifactSessionPublisher {
+            factory_session: session.into(),
+            publisher_agent_id: agent.into(),
+        });
+        artifacts
+            .record_local_with_publication(
+                &NewArtifact {
+                    id: id.into(),
+                    task_id: "cas-678b3620".into(),
+                    name: name.into(),
+                    mime: mime.into(),
+                    size_bytes: 128,
+                    sha256: sha.clone(),
+                },
+                None,
+                pub_auth.as_ref(),
+            )
+            .unwrap();
+    };
+    record("art-own-local", "own-local.png", "image/png", Some(("factory-1", "supervisor-id")));
+    record("art-own-committed", "own-committed.png", "image/png", Some(("factory-1", "supervisor-id")));
+    artifacts.mark_uploaded("art-own-committed", "cloud-own-committed").unwrap();
+    artifacts.mark_committed("art-own-committed", None).unwrap();
+    record("art-dual-pane", "dual-pane.png", "image/png", Some(("factory-1", "supervisor-reconnected")));
+    record("art-progress-note", "progress.png", "image/png", Some(("factory-1", "supervisor-id")));
+    record("art-foreign-session", "foreign.png", "image/png", Some(("factory-2", "supervisor-id")));
+    record("art-other-supervisor", "other-sup.png", "image/png", Some(("factory-1", "other-supervisor")));
+    record("art-unbound", "unbound.png", "image/png", None);
+    record("art-revoked", "revoked.png", "image/png", Some(("factory-1", "supervisor-id")));
+    artifacts.revoke("art-revoked", "supervisor-id", "superseded").unwrap();
+    record("art-uploaded", "uploaded.png", "image/png", Some(("factory-1", "supervisor-id")));
+    artifacts.mark_uploaded("art-uploaded", "cloud-uploaded").unwrap();
+    record("art-html", "page.html", "text/html", Some(("factory-1", "supervisor-id")));
+    artifacts.mark_uploaded("art-html", "cloud-html").unwrap();
+    artifacts.mark_committed("art-html", None).unwrap();
+    record("art-fenced-own", "fenced.png", "image/png", Some(("factory-1", "supervisor-id")));
+    record("art-inline-own", "inline.png", "image/png", Some(("factory-1", "supervisor-id")));
+
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+
+    let history = queue
+        .conversation_history("factory-1", "phone", None, 20)
+        .unwrap();
+    let replies: Vec<_> = history
+        .iter()
+        .filter(|row| row.target == "operator")
+        .collect();
+    assert_eq!(replies.len(), 2, "expected progress note and final answer");
+
+    let note_row = replies
+        .iter()
+        .find(|row| row.kind.as_deref() == Some("progress"))
+        .expect("mirrored progress note");
+    let note_payload: crate::factory::OperatorReplyPayload =
+        serde_json::from_str(&note_row.prompt).unwrap();
+    assert!(
+        note_payload.attachments.is_empty(),
+        "progress payload attachments must stay empty to avoid duplicate cards"
+    );
+    let note_ids: Vec<&str> = note_row
+        .attachments
+        .iter()
+        .map(|item| item.artifact_id.as_str())
+        .collect();
+    assert_eq!(note_ids, vec!["art-progress-note"]);
+
+    let answer_row = replies
+        .iter()
+        .find(|row| row.kind.as_deref() == Some("answer"))
+        .expect("mirrored final answer");
+    let answer_payload: crate::factory::OperatorReplyPayload =
+        serde_json::from_str(&answer_row.prompt).unwrap();
+    assert!(
+        answer_payload.attachments.is_empty(),
+        "answer payload attachments must stay empty to avoid duplicate cards"
+    );
+    let answer_ids: Vec<&str> = answer_row
+        .attachments
+        .iter()
+        .map(|item| item.artifact_id.as_str())
+        .collect();
+    assert_eq!(
+        answer_ids,
+        vec!["art-own-local", "art-own-committed", "art-dual-pane"]
+    );
+
+    // Unmodified get_for_session resolves only the bound same-session images.
+    for allowed in ["art-own-local", "art-own-committed", "art-dual-pane", "art-progress-note"] {
+        assert!(
+            artifacts.get_for_session(allowed, "factory-1").unwrap().is_some(),
+            "{allowed} must resolve in factory-1"
+        );
+        assert!(
+            artifacts.get_for_session(allowed, "factory-2").unwrap().is_none(),
+            "{allowed} must stay hidden in unrelated session"
+        );
+    }
+    for denied in [
+        "art-foreign-session",
+        "art-other-supervisor",
+        "art-unbound",
+        "art-revoked",
+        "art-uploaded",
+        "art-html",
+        "art-fenced-own",
+        "art-inline-own",
+    ] {
+        assert!(
+            artifacts.get_for_session(denied, "factory-1").unwrap().is_none(),
+            "{denied} must not be bound into prompt_queue.attachments"
+        );
     }
 }

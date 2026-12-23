@@ -252,6 +252,316 @@ async fn paired_session_previews_only_its_intact_local_publication() {
     assert_eq!(fetch().await.unwrap().status(), StatusCode::NOT_FOUND);
 }
 
+/// cas-678b3620: mirrored supervisor answers bind only verified same-supervisor
+/// same-session published images into `prompt_queue.attachments` while keeping
+/// `OperatorReplyPayload.attachments` empty (no duplicate attachment cards) and
+/// leaving `SqliteArtifactStore::get_for_session` untouched.
+#[cfg(unix)]
+#[tokio::test]
+async fn mirrored_supervisor_answer_serves_verified_published_png_only_to_originating_session_cas_678b3620() {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use cas_mcp::ArtifactRequest;
+    use cas_store::{AgentStore, PromptQueueStore, SqliteAgentStore, SqliteArtifactStore};
+    use cas_types::{Agent, AgentRole};
+    use crate::ui::factory::daemon::runtime::commander_mirror::{
+        MirrorScanState, scan_supervisor_replies,
+    };
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.remove("CAS_SESSION_ID");
+    env.remove("CAS_ROOT");
+    env.remove("CAS_CLONE_PATH");
+    let mut f = ops_fixture([Scope::SessionRead].into_iter().collect());
+    assert!(
+        crate::artifacts::cloud_client(&f.cas_dir).is_none(),
+        "synthetic fixture must never inherit live Cloud credentials"
+    );
+    let project_root = f.cas_dir.parent().unwrap().to_path_buf();
+    let artifacts_root = f._temp.path().join("artifacts");
+    std::fs::write(
+        f.cas_dir.join("config.toml"),
+        format!("[factory]\nartifacts_root = {:?}\n", artifacts_root.to_str().unwrap()),
+    )
+    .unwrap();
+    let png = include_bytes!("../../../../hub-web/e2e/media/evidence.png");
+    let roots = crate::artifacts::paths::PublishRoots::new(&f.cas_dir, &artifacts_root, OPS_TASK);
+    std::fs::create_dir_all(roots.task_artifacts_dir.join("screenshots")).unwrap();
+    let write_fixture = |rel: &str, bytes: &[u8]| {
+        let path = roots.task_artifacts_dir.join(rel);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let own_local_path = write_fixture("screenshots/own-local.png", png);
+    let own_committed_path = write_fixture("screenshots/own-committed.png", png);
+    let revoked_before_path = write_fixture("screenshots/revoked-before.png", png);
+    let revoked_after_path = write_fixture("screenshots/revoked-after.png", png);
+    let worker_unbound_path = write_fixture("screenshots/worker-unbound.png", png);
+    let foreign_path = write_fixture("screenshots/foreign.png", png);
+    let fenced_path = write_fixture("screenshots/fenced.png", png);
+
+    let agents = SqliteAgentStore::open(&f.cas_dir).unwrap();
+    agents.init().unwrap();
+    let account = f._temp.path().join("supervisor-codex-account");
+    let register = |id: &str, name: &str, role: AgentRole, session: &str, with_account: bool| {
+        let mut agent = Agent::new_with_role(id.into(), name.into(), role);
+        agent.factory_session = Some(session.into());
+        if with_account {
+            agent.metadata.insert("supervisor_cli".into(), "codex".into());
+            agent.metadata.insert(
+                "supervisor_account_dir".into(),
+                account.to_string_lossy().into_owned(),
+            );
+        }
+        agents.register(&agent).unwrap();
+        agent
+    };
+    let supervisor = register("sup-origin", "origin-supervisor", AgentRole::Supervisor, OPS_SESSION, true);
+    let worker = register("worker-origin", "origin-worker", AgentRole::Worker, OPS_SESSION, false);
+    let foreign_sup = register("sup-foreign", "foreign-supervisor", AgentRole::Supervisor, "another-session", false);
+
+    // An inherited/spoofed CAS_SESSION_ID without process ownership must not grant publication authority.
+    env.set("CAS_SESSION_ID", &supervisor.id);
+    assert!(
+        crate::mcp::CasCore::for_cli(f.cas_dir.clone())
+            .verified_supervisor_session_publisher()
+            .is_none(),
+        "env-inherited supervisor identity must never grant session publication authority"
+    );
+    env.remove("CAS_SESSION_ID");
+
+    let publish_as = |agent_id: &str, path: &std::path::Path| {
+        let cas_root = f.cas_dir.clone();
+        let agent_id = agent_id.to_owned();
+        let path = path.display().to_string();
+        async move {
+            let core = crate::mcp::CasCore::with_daemon(cas_root, None, None);
+            core.bind_agent_identity(agent_id, crate::mcp::AgentIdentitySource::ServerInternal)
+                .unwrap();
+            let result = core
+                .artifact_publish(rmcp::handler::server::wrapper::Parameters(ArtifactRequest {
+                    action: "publish".into(),
+                    task_id: Some(OPS_TASK.into()),
+                    path: Some(path),
+                    id: None,
+                    note_type: None,
+                    notes: None,
+                    reason: None,
+                    channel: None,
+                    reply_to: None,
+                    title: None,
+                    initial_comment: None,
+                }))
+                .await
+                .unwrap();
+            let text = result
+                .content
+                .iter()
+                .filter_map(|item| item.as_text().map(|text| text.text.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            text.split_whitespace()
+                .find(|token| token.starts_with("art-"))
+                .expect("artifact id in publish response")
+                .trim_end_matches(['.', ',', ':', ';'])
+                .to_owned()
+        }
+    };
+
+    let own_local_id = publish_as(&supervisor.id, &own_local_path).await;
+    let own_committed_id = publish_as(&supervisor.id, &own_committed_path).await;
+    let revoked_before_id = publish_as(&supervisor.id, &revoked_before_path).await;
+    let revoked_after_id = publish_as(&supervisor.id, &revoked_after_path).await;
+    let worker_unbound_id = publish_as(&worker.id, &worker_unbound_path).await;
+    let foreign_id = publish_as(&foreign_sup.id, &foreign_path).await;
+    let fenced_id = publish_as(&supervisor.id, &fenced_path).await;
+
+    let store = SqliteArtifactStore::open(&f.cas_dir).unwrap();
+    store.mark_uploaded(&own_committed_id, "cloud-own-committed").unwrap();
+    store.mark_committed(&own_committed_id, None).unwrap();
+    store.revoke(&revoked_before_id, &supervisor.id, "pre-mirror revoke").unwrap();
+
+    // Disposable synthetic Codex supervisor rollout containing the final answer.
+    let rollout_dir = account.join("sessions/2026/12/23");
+    std::fs::create_dir_all(&rollout_dir).unwrap();
+    let start = chrono::Utc::now() + chrono::Duration::seconds(1);
+    let at = |offset: i64| (start + chrono::Duration::seconds(offset)).to_rfc3339();
+    let answer_text = format!(
+        "Synthetic QA review.\n\n\
+         ![Own local](artifact:{own_local_id})\n\
+         ![Own committed](artifact:{own_committed_id})\n\
+         ![Revoked before](artifact:{revoked_before_id})\n\
+         ![Revoked after](artifact:{revoked_after_id})\n\
+         ![Worker unbound](artifact:{worker_unbound_id})\n\
+         ![Foreign session](artifact:{foreign_id})\n\
+         ![Existing local](screenshots/own-local.png)\n\
+         ```md\n![Fenced](artifact:{fenced_id})\n```"
+    );
+    let rollout_lines = [
+        serde_json::json!({"type":"session_meta","payload":{"cwd":project_root.to_str().unwrap(),"source":"cli"}}),
+        serde_json::json!({"timestamp":at(0),"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-qa"}}),
+        serde_json::json!({"timestamp":at(1),"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Share the QA screenshot"}]}}),
+        serde_json::json!({"timestamp":at(3),"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":answer_text}]}}),
+        serde_json::json!({"timestamp":at(4),"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-qa"}}),
+    ];
+    std::fs::write(
+        rollout_dir.join("rollout-2026-12-23T12-00-00-qa.jsonl"),
+        rollout_lines.iter().map(serde_json::Value::to_string).collect::<Vec<_>>().join("\n") + "\n",
+    )
+    .unwrap();
+
+    let queue = crate::store::open_prompt_queue_store(&f.cas_dir).unwrap();
+    let all_agents = agents.list(None).unwrap();
+    scan_supervisor_replies(
+        &f.cas_dir,
+        &project_root,
+        OPS_SESSION,
+        queue.as_ref(),
+        &all_agents,
+        &mut MirrorScanState::default(),
+    );
+
+    // Reload path (`conversation_history`): zero duplicate payload attachment cards.
+    let history = queue.conversation_history(OPS_SESSION, "phone", None, 20).unwrap();
+    let mirrored = history
+        .iter()
+        .find(|row| row.target == "operator")
+        .expect("mirrored supervisor reply in history");
+    let payload: crate::hub::factory_wire::OperatorReplyPayload =
+        serde_json::from_str(&mirrored.prompt).unwrap();
+    assert!(
+        payload.attachments.is_empty(),
+        "mirrored reply payload must not duplicate inline images as attachment cards"
+    );
+    let bound_ids: Vec<&str> = mirrored
+        .attachments
+        .iter()
+        .map(|item| item.artifact_id.as_str())
+        .collect();
+    assert_eq!(
+        bound_ids,
+        vec![own_local_id.as_str(), own_committed_id.as_str(), revoked_after_id.as_str()]
+    );
+
+    // Real hub router + mock Cloud upstream for the committed PNG.
+    let upstream = wiremock::MockServer::start().await;
+    let origin = upstream.uri();
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/api/artifacts/cloud-own-committed/url"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "artifact_id": "cloud-own-committed",
+            "url": format!("{origin}/blob/cloud-own-committed"),
+            "expires_at": (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339(),
+        })))
+        .mount(&upstream)
+        .await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/blob/cloud-own-committed"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(png.to_vec()))
+        .mount(&upstream)
+        .await;
+
+    let sessions = [OPS_SESSION, "another-session"].map(|name| {
+        let mut session = fixture_session(name);
+        session.project_dir = Some(project_root.display().to_string());
+        session
+    });
+    f.app = router(
+        HubState::new(
+            SessionCatalog::new(RecordingReadModel::with_sessions(sessions.to_vec())),
+            Arc::new(PreAuthAuthorizer),
+            MachineIdentity { id: "machine-test".into() },
+            DaemonConnector::new(SessionMultiplexer::new(4), f.events.clone()),
+            f.events.clone(),
+        )
+        .with_auth(f.auth.clone())
+        .with_effective_origin("https://controller.example")
+        .with_artifact_cloud_client(crate::artifacts::cloud::ArtifactUploadClient::new(
+            &upstream.uri(),
+            "fixture-cloud-token",
+        )),
+    );
+
+    // Same supervisor & session local + committed PNGs and existing local path resolve.
+    let existing_local_id = format!(
+        "local-{}",
+        URL_SAFE_NO_PAD.encode(format!("{OPS_TASK}/screenshots/own-local.png"))
+    );
+    for allowed_id in [own_local_id.as_str(), own_committed_id.as_str(), existing_local_id.as_str()] {
+        let ticket_uri = format!("/v1/sessions/{OPS_SESSION}/artifacts/{allowed_id}/ticket");
+        let (status, ticket) = f.call("POST", &ticket_uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{ticket_uri}");
+        let content_uri = format!(
+            "/v1/sessions/{OPS_SESSION}/artifacts/{allowed_id}/content?t={}",
+            ticket["ticket"].as_str().unwrap()
+        );
+        let response = f
+            .app
+            .clone()
+            .oneshot(Request::get(&content_uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{content_uri}");
+        assert_eq!(response.headers()["content-type"], "image/png");
+        assert_eq!(
+            &to_bytes(response.into_body(), png.len()).await.unwrap()[..],
+            &png[..]
+        );
+    }
+
+    // Unrelated session cannot see same-session images.
+    for id in [own_local_id.as_str(), own_committed_id.as_str(), revoked_after_id.as_str()] {
+        let foreign_uri = format!("/v1/sessions/another-session/artifacts/{id}/ticket");
+        assert_eq!(f.call("POST", &foreign_uri, None).await.0, StatusCode::NOT_FOUND, "{foreign_uri}");
+    }
+
+    // Foreign, unbound, pre-revoked, and code-fenced images stay unavailable.
+    for denied_id in [
+        revoked_before_id.as_str(),
+        worker_unbound_id.as_str(),
+        foreign_id.as_str(),
+        fenced_id.as_str(),
+    ] {
+        let uri = format!("/v1/sessions/{OPS_SESSION}/artifacts/{denied_id}/ticket");
+        assert_eq!(f.call("POST", &uri, None).await.0, StatusCode::NOT_FOUND, "{uri}");
+    }
+
+    // Revocation after mirroring immediately closes both new tickets and an already-minted ticket.
+    let (status, pre_revoke_ticket) = f
+        .call("POST", &format!("/v1/sessions/{OPS_SESSION}/artifacts/{revoked_after_id}/ticket"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let pre_revoke_content = format!(
+        "/v1/sessions/{OPS_SESSION}/artifacts/{revoked_after_id}/content?t={}",
+        pre_revoke_ticket["ticket"].as_str().unwrap()
+    );
+    assert_eq!(
+        f.app
+            .clone()
+            .oneshot(Request::get(&pre_revoke_content).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    store.revoke(&revoked_after_id, &supervisor.id, "post-mirror revoke").unwrap();
+    assert_eq!(
+        f.call("POST", &format!("/v1/sessions/{OPS_SESSION}/artifacts/{revoked_after_id}/ticket"), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        f.app
+            .clone()
+            .oneshot(Request::get(&pre_revoke_content).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
 /// Media elements need reusable, narrowly scoped capabilities instead of a
 /// pairing credential in a URL (cas-1b35). One table drives the public router.
 #[tokio::test]

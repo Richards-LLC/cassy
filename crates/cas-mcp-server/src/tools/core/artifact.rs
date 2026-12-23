@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use crate::artifacts::{
     PublishContext, PublishOutcome, StorageDisposition, cloud::ArtifactUploadClient,
-    paths::PublishRoots, publish,
+    paths::PublishRoots, publish_with_publisher,
 };
 
 // Match the CLI artifact listing, including decimal units and revoked status.
@@ -102,6 +102,37 @@ impl CasCore {
         Ok(result)
     }
 
+    /// Resolve verified live supervisor and factory session authority for local
+    /// artifact publication. Workers, unregistered callers, spoofed env vars,
+    /// and non-session callers return `None` so their artifacts stay unbound.
+    pub fn verified_supervisor_session_publisher(
+        &self,
+    ) -> Option<cas_store::ArtifactSessionPublisher> {
+        use super::task::lifecycle::close_ops::SupervisorAuthorityError;
+        match self.resolve_live_supervisor_authority() {
+            Ok(supervisor) => {
+                let factory_session = supervisor
+                    .factory_session
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|session| !session.is_empty())?;
+                Some(cas_store::ArtifactSessionPublisher {
+                    factory_session: factory_session.to_owned(),
+                    publisher_agent_id: supervisor.id,
+                })
+            }
+            Err(SupervisorAuthorityError::StoreBusy(detail))
+            | Err(SupervisorAuthorityError::Store(detail)) => {
+                tracing::warn!(
+                    %detail,
+                    "could not verify supervisor session authority during artifact publish"
+                );
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
     fn open_artifact_store(&self) -> Result<SqliteArtifactStore, McpError> {
         SqliteArtifactStore::open(&self.cas_root).map_err(|error| McpError {
             code: ErrorCode::INTERNAL_ERROR,
@@ -145,8 +176,10 @@ impl CasCore {
             task_id: task_id.clone(),
             cloud: upload_client(&self.cas_root),
         };
+        let publisher = self.verified_supervisor_session_publisher();
 
-        let outcome = publish(&context, &PathBuf::from(&path)).map_err(|error| {
+        let outcome = publish_with_publisher(&context, &PathBuf::from(&path), publisher.as_ref())
+            .map_err(|error| {
             // A refused path or an oversized file is the caller's mistake to
             // fix, not an internal fault; the message already says what to do.
             Self::error(ErrorCode::INVALID_PARAMS, error.to_string())

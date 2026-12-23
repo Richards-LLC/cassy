@@ -289,6 +289,7 @@ async fn terminal_question_and_mirrored_answer_relay_once_in_order_cas_5c89() {
             "Two fixes",
             "*",
             "answer",
+            &[],
         )
         .unwrap()
         .unwrap();
@@ -302,7 +303,8 @@ async fn terminal_question_and_mirrored_answer_relay_once_in_order_cas_5c89() {
                 &payload,
                 "Two fixes",
                 "*",
-                "answer"
+                "answer",
+                &[],
             )
             .unwrap()
             .is_none()

@@ -133,7 +133,7 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         let answer = serde_json::json!({"schema_version": 2, "reply_to": ship.0, "message": "Shipping.",
             "summary": "Shipping.", "device_id": "*", "kind": "answer"});
         let shipping = queue.mirror_supervisor_turn("old-session", "commander-mirror:old-session:ship", now, now,
-            &answer.to_string(), "Shipping.", "*", "answer").unwrap().unwrap();
+            &answer.to_string(), "Shipping.", "*", "answer", &[]).unwrap().unwrap();
         for (ask, kind, message) in [(hold.0, Some("receipt"), "Seen."), (refunds.0, None, "Exported.")] {
             let mut reply = serde_json::json!({"schema_version": 1, "reply_to": ask, "message": message,
                 "summary": message, "device_id": "*"});

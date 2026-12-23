@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::artifacts::{
     PublishContext, PublishOutcome, StorageDisposition, cloud::ArtifactUploadClient,
-    paths::PublishRoots, publish,
+    paths::PublishRoots, publish_with_publisher,
 };
 use crate::config::Config;
 use cas_store::{PublishedArtifact, SqliteArtifactStore};
@@ -168,6 +168,8 @@ fn execute_publish(args: &PublishArgs, cas_root: &Path, json: bool) -> anyhow::R
     let config = Config::load(cas_root).unwrap_or_default();
     let artifacts_root =
         crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
+    let publisher = crate::mcp::CasCore::for_cli(cas_root.to_path_buf())
+        .verified_supervisor_session_publisher();
     let context = PublishContext {
         store: &store,
         roots: PublishRoots::new(cas_root, &artifacts_root, &args.task),
@@ -175,7 +177,8 @@ fn execute_publish(args: &PublishArgs, cas_root: &Path, json: bool) -> anyhow::R
         cloud: upload_client(cas_root),
     };
 
-    let outcome = publish(&context, &args.path).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let outcome = publish_with_publisher(&context, &args.path, publisher.as_ref())
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
 
     if json {
         println!("{}", serde_json::to_string_pretty(&publish_json(&outcome))?);

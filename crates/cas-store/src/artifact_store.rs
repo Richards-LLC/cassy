@@ -78,6 +78,27 @@ pub const ARTIFACT_PREVIEW_SOURCE_SCHEMA: &[&str] = &[
     )",
 ];
 
+/// Local, non-portable authority binding a published artifact to the live
+/// supervisor and factory session that published it. Never serialized into
+/// synced proof notes.
+pub const ARTIFACT_SESSION_PUBLICATION_SCHEMA: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS artifact_session_publications (
+        artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+        factory_session TEXT NOT NULL CHECK (length(trim(factory_session)) > 0),
+        publisher_agent_id TEXT NOT NULL CHECK (length(trim(publisher_agent_id)) > 0),
+        published_at TEXT NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_artifact_session_publications_session
+        ON artifact_session_publications(factory_session, publisher_agent_id)",
+];
+
+/// Verified publishing supervisor authority for a local artifact publication.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactSessionPublisher {
+    pub factory_session: String,
+    pub publisher_agent_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactRevocation {
     pub artifact_id: String,
@@ -188,19 +209,31 @@ impl SqliteArtifactStore {
         for statement in ARTIFACT_PREVIEW_SOURCE_SCHEMA {
             conn.execute(statement, [])?;
         }
+        for statement in ARTIFACT_SESSION_PUBLICATION_SCHEMA {
+            conn.execute(statement, [])?;
+        }
         Ok(())
     }
 
     /// Record a hashed local file. The row lands as `local`; nothing about
     /// Cloud has happened yet.
     pub fn record_local(&self, artifact: &NewArtifact) -> Result<PublishedArtifact> {
-        self.record_local_with_preview(artifact, None)
+        self.record_local_with_publication(artifact, None, None)
     }
 
     pub fn record_local_with_preview(
         &self,
         artifact: &NewArtifact,
         task_relative_path: Option<&str>,
+    ) -> Result<PublishedArtifact> {
+        self.record_local_with_publication(artifact, task_relative_path, None)
+    }
+
+    pub fn record_local_with_publication(
+        &self,
+        artifact: &NewArtifact,
+        task_relative_path: Option<&str>,
+        publisher: Option<&ArtifactSessionPublisher>,
     ) -> Result<PublishedArtifact> {
         if artifact.id.trim().is_empty() {
             return Err(StoreError::Parse(
@@ -228,6 +261,20 @@ impl SqliteArtifactStore {
                 artifact.sha256.len()
             )));
         }
+        let publisher = match publisher {
+            Some(publisher) => {
+                let factory_session = publisher.factory_session.trim();
+                let publisher_agent_id = publisher.publisher_agent_id.trim();
+                if factory_session.is_empty() || publisher_agent_id.is_empty() {
+                    return Err(StoreError::Parse(
+                        "an artifact session publication requires a non-empty factory_session and publisher_agent_id"
+                            .to_string(),
+                    ));
+                }
+                Some((factory_session, publisher_agent_id))
+            }
+            None => None,
+        };
 
         let created_at = Utc::now().to_rfc3339();
         let mut conn = crate::shared_db::lock_connection_recovering(&self.conn)?;
@@ -251,6 +298,14 @@ impl SqliteArtifactStore {
             tx.execute(
                 "INSERT INTO artifact_preview_sources (artifact_id, task_relative_path) VALUES (?1, ?2)",
                 params![artifact.id, path],
+            )?;
+        }
+        if let Some((factory_session, publisher_agent_id)) = publisher {
+            tx.execute(
+                "INSERT INTO artifact_session_publications
+                     (artifact_id, factory_session, publisher_agent_id, published_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![artifact.id, factory_session, publisher_agent_id, created_at],
             )?;
         }
         tx.commit()?;
@@ -366,6 +421,45 @@ impl SqliteArtifactStore {
             artifact.revocation = revocation_with_conn(&conn, id)?;
         }
         Ok(row)
+    }
+
+    /// Return a published record only when it was locally recorded with
+    /// verified publication authority for `session` by one of
+    /// `publisher_agent_ids`. Foreign and unbound records return `Ok(None)`.
+    pub fn get_published_by_supervisor_session(
+        &self,
+        id: &str,
+        session: &str,
+        publisher_agent_ids: &[&str],
+    ) -> Result<Option<PublishedArtifact>> {
+        if id.trim().is_empty() || session.trim().is_empty() || publisher_agent_ids.is_empty() {
+            return Ok(None);
+        }
+        let conn = crate::shared_db::lock_connection_recovering(&self.conn)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT a.id, a.task_id, a.name, a.mime, a.size_bytes, a.sha256,
+                    a.cloud_artifact_id, a.status, a.cloud_url, a.slack_permalink,
+                    a.created_at, p.publisher_agent_id
+             FROM artifacts a
+             INNER JOIN artifact_session_publications p ON p.artifact_id = a.id
+             WHERE a.id = ?1 AND p.factory_session = ?2",
+        )?;
+        let Some((mut artifact, publisher_agent_id)) = stmt
+            .query_row(params![id, session], |row| {
+                Ok((row_to_artifact(row)?, row.get::<_, String>(11)?))
+            })
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        if !publisher_agent_ids
+            .iter()
+            .any(|allowed| *allowed == publisher_agent_id)
+        {
+            return Ok(None);
+        }
+        artifact.revocation = revocation_with_conn(&conn, id)?;
+        Ok(Some(artifact))
     }
 
     pub fn preview_source(&self, id: &str) -> Result<Option<String>> {
@@ -652,5 +746,65 @@ mod tests {
             matches!(error, rusqlite::Error::SqliteFailure(ref code, _) if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_CHECK),
             "the schema, not just the API, pins the lifecycle: {error}"
         );
+    }
+
+    #[test]
+    fn session_publication_authority_binds_only_same_supervisor_and_session() {
+        let (_dir, store) = store();
+        let publisher = ArtifactSessionPublisher {
+            factory_session: "factory-a".into(),
+            publisher_agent_id: "sup-a".into(),
+        };
+        store
+            .record_local_with_publication(&new_artifact("art-bound"), None, Some(&publisher))
+            .unwrap();
+        store.record_local(&new_artifact("art-unbound")).unwrap();
+
+        let found = store
+            .get_published_by_supervisor_session("art-bound", "factory-a", &["sup-a"])
+            .unwrap()
+            .expect("same supervisor and session must resolve");
+        assert_eq!(found.id, "art-bound");
+        assert!(found.revocation.is_none());
+
+        assert!(
+            store
+                .get_published_by_supervisor_session("art-bound", "factory-b", &["sup-a"])
+                .unwrap()
+                .is_none(),
+            "foreign session must not resolve"
+        );
+        assert!(
+            store
+                .get_published_by_supervisor_session("art-bound", "factory-a", &["sup-other"])
+                .unwrap()
+                .is_none(),
+            "different supervisor must not resolve"
+        );
+        assert!(
+            store
+                .get_published_by_supervisor_session("art-unbound", "factory-a", &["sup-a"])
+                .unwrap()
+                .is_none(),
+            "unbound artifact must not resolve"
+        );
+
+        store.revoke("art-bound", "sup-a", "superseded").unwrap();
+        let revoked = store
+            .get_published_by_supervisor_session("art-bound", "factory-a", &["sup-a"])
+            .unwrap()
+            .unwrap();
+        assert!(revoked.revocation.is_some());
+
+        let blank = ArtifactSessionPublisher {
+            factory_session: "  ".into(),
+            publisher_agent_id: "sup-a".into(),
+        };
+        assert!(
+            store
+                .record_local_with_publication(&new_artifact("art-bad"), None, Some(&blank))
+                .is_err()
+        );
+        assert!(store.get("art-bad").unwrap().is_none());
     }
 }

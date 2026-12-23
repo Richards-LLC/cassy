@@ -1,12 +1,8 @@
 //! Bounded preflight for OpenCode's local and hosted OpenAI-compatible routes.
 //!
-//! OpenCode's provider configuration is owned by the factory policy layer, so
-//! this module accepts explicit endpoint/model values and has no dependency on
-//! a particular TOML shape.  The environment names are only an interim input
-//! adapter for callers that have not yet resolved project configuration.
-//!
-//! Local and pay-as-you-go probes list models, then send a one-token chat
-//! completion. The Token Plan probe is intentionally smaller: the completion
+//! A local route is identified by the address the user's own OpenCode settings
+//! give its provider, and probed by listing the server's models. The
+//! pay-as-you-go probe also sends a one-token chat completion. The Token Plan probe is intentionally smaller: the completion
 //! itself is the remote auth/answerability check, and no model-list request is
 //! made. In particular, the Token Plan Anthropic endpoint has no model-list
 //! route and must never be probed here. No probe persists response data or
@@ -18,12 +14,6 @@ use cas_pty::{ServingIdentity, ServingRoute};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
-
-/// Interim environment input for the local OpenCode provider base URL.
-pub const LOCAL_ENDPOINT_ENV: &str = "CAS_OPENCODE_LOCAL_ENDPOINT";
-
-/// Interim environment input for the local OpenCode model selector.
-pub const MODEL_ENV: &str = "CAS_OPENCODE_MODEL";
 
 /// DashScope pay-as-you-go credentials. The value is read only at probe time
 /// and is never copied into a receipt, generated OpenCode config, or an error.
@@ -165,15 +155,11 @@ pub fn support_claim_for_selector(selector: &str) -> Result<OpenCodeSupportClaim
             let (provider, model) = selector.split_once('/').ok_or_else(|| {
                 format!("local OpenCode selector {selector:?} must be provider/model")
             })?;
-            let endpoint = std::env::var(LOCAL_ENDPOINT_ENV)
-                .ok()
-                .and_then(|raw| parse_endpoint(&raw).ok())
-                .map(|url| safe_endpoint_display(&url))
-                .unwrap_or_default();
+            let endpoint = parse_endpoint(&cas_pty::opencode_provider_endpoint(provider)?)?;
             ServingIdentity {
                 provider: provider.to_string(),
                 model: model.to_string(),
-                endpoint,
+                endpoint: safe_endpoint_display(&endpoint),
             }
         }
         ServingRoute::Hosted => {
@@ -213,13 +199,14 @@ pub fn require_supported_selector(selector: &str) -> Result<OpenCodeSupportClaim
         return Ok(claim);
     }
     Err(format!(
-        "OpenCode route {} for selector {selector:?} remains pending-conformance: no matching passing typed live receipt is embedded; factory spawn was not queued",
+        "OpenCode route {} for selector {selector:?} at {} remains pending-conformance: no matching passing typed live receipt is embedded; factory spawn was not queued",
         match claim.route {
             ServingRoute::Local => "local",
             ServingRoute::HostedTokenPlan => "hosted-token-plan",
             ServingRoute::HostedPayg => "hosted-payg",
             ServingRoute::Hosted => "hosted",
-        }
+        },
+        claim.serving_identity.endpoint,
     ))
 }
 
@@ -234,9 +221,6 @@ pub struct HostedEndpointPreflight {
     pub answerable: bool,
 }
 
-/// The local probe's default network bound.
-pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
-
 /// Classify a complete OpenCode provider/model selector into one explicit
 /// serving route. Requiring the provider prefix is important: a hosted
 /// failure must never silently fall back to a local endpoint (or vice versa).
@@ -244,7 +228,7 @@ pub fn opencode_route_for_selector(selector: &str) -> Result<ServingRoute, Strin
     let selector = selector.trim();
     let Some((provider, model)) = selector.split_once('/') else {
         return Err(format!(
-            "OpenCode model selector {selector:?} must explicitly name a route as provider/model; use local/<model> or alibaba/qwen3.8-max"
+            "OpenCode model selector {selector:?} must explicitly name a route as provider/model; use local-<name>/<model> or alibaba/qwen3.8-max"
         ));
     };
     let provider = provider.trim().to_ascii_lowercase();
@@ -255,6 +239,8 @@ pub fn opencode_route_for_selector(selector: &str) -> Result<ServingRoute, Strin
     }
     match provider.as_str() {
         "local" => Ok(ServingRoute::Local),
+        // One provider per local server: `local-qwen4`, `local-gemma`.
+        name if name.starts_with("local-") => Ok(ServingRoute::Local),
         QWENCLOUD_TOKEN_PLAN_PROVIDER | HOSTED_TOKEN_PLAN_PROVIDER => {
             Ok(ServingRoute::HostedTokenPlan)
         }
@@ -262,7 +248,7 @@ pub fn opencode_route_for_selector(selector: &str) -> Result<ServingRoute, Strin
             Ok(ServingRoute::HostedPayg)
         }
         _ => Err(format!(
-            "OpenCode provider {provider:?} is not a supported route; choose explicit local/<model>, qwencloud/qwen3.8-max, or alibaba/qwen3.8-max"
+            "OpenCode provider {provider:?} is not a supported route; choose explicit local-<name>/<model>, qwencloud/qwen3.8-max, or alibaba/qwen3.8-max"
         )),
     }
 }
@@ -568,105 +554,35 @@ pub fn preflight_hosted_from_env(
     preflight_hosted_endpoint(selector, key.as_deref(), timeout)
 }
 
-/// Evidence returned after both model discovery and a bounded answer probe.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalEndpointPreflight {
-    /// Endpoint with credentials/query fragments removed before display.
-    pub endpoint: String,
-    pub model: String,
-    pub loaded_models: Vec<String>,
-    pub answerable: bool,
-}
-
-/// Probe a configured local OpenAI-compatible endpoint and model.
+/// Check that a local OpenAI-compatible server is up and serves `model`.
 ///
-/// `endpoint` is the provider base URL (for example
-/// `http://127.0.0.1:8000/v1`), not a complete `/models` URL.  The endpoint
-/// must expose the standard `/models` and `/chat/completions` paths.  A caller
-/// can use a smaller timeout in tests; production callers should retain the
-/// bounded default.
-pub fn preflight_local_endpoint(
-    endpoint: &str,
-    model: &str,
-    timeout: Duration,
-) -> Result<LocalEndpointPreflight, String> {
+/// `endpoint` is the provider base URL, for example `http://127.0.0.1:8000/v1`.
+/// This only lists the models: a server with one slot answers that while
+/// another worker keeps it busy, and a completion would wait its turn.
+pub fn preflight_local_endpoint(endpoint: &str, model: &str, timeout: Duration) -> Result<(), String> {
     let endpoint_url = parse_endpoint(endpoint)?;
     let display_endpoint = safe_endpoint_display(&endpoint_url);
-    let model = model.trim();
-    if model.is_empty() {
-        return Err(format!(
-            "OpenCode local-model preflight cannot run against {display_endpoint}: model is empty"
-        ));
-    }
-    if timeout.is_zero() {
-        return Err(format!(
-            "OpenCode local-model preflight cannot run against {display_endpoint}: timeout must be positive"
-        ));
-    }
-
-    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-    let models_url = endpoint_path(&endpoint_url, "models");
-    let response = agent.get(&models_url).call().map_err(|error| {
-        format!(
-            "OpenCode local-model preflight could not reach {display_endpoint} at /models: {error_class} (start the local provider and verify the endpoint) ",
-            error_class = transport_error_class(&error)
-        )
-    })?;
-    let payload: Value = response.into_json().map_err(|error| {
-        format!(
-            "OpenCode local-model preflight reached {display_endpoint}, but /models returned invalid JSON: {error}"
-        )
-    })?;
-    let loaded_models = model_ids(&payload);
-    if !loaded_models.iter().any(|loaded| loaded == model) {
-        let listed = if loaded_models.is_empty() {
-            "none".to_string()
-        } else {
-            loaded_models.join(", ")
-        };
-        return Err(format!(
-            "OpenCode local-model preflight reached {display_endpoint}, but model {model:?} is not loaded; endpoint reports: {listed}"
-        ));
-    }
-
-    let completions_url = endpoint_path(&endpoint_url, "chat/completions");
-    let probe = serde_json::json!({
-        "model": model,
-        "messages": [{"role": "user", "content": "Reply with READY."}],
-        "max_tokens": 1,
-        "stream": false
-    });
-    let response = agent
-        .post(&completions_url)
-        .set("Content-Type", "application/json")
-        .send_json(probe)
+    let payload: Value = ureq::AgentBuilder::new()
+        .timeout(timeout)
+        .build()
+        .get(&endpoint_path(&endpoint_url, "models"))
+        .call()
         .map_err(|error| {
             format!(
-                "OpenCode local-model preflight found model {model:?} at {display_endpoint}, but the answer probe failed: {error_class} (check that the model is loaded and answerable)",
-                error_class = transport_error_class(&error)
+                "OpenCode's local model server at {display_endpoint} did not answer: {}. Start it, then spawn again",
+                transport_error_class(&error)
             )
-        })?;
-    let answer: Value = response.into_json().map_err(|error| {
-        format!(
-            "OpenCode local-model preflight found model {model:?} at {display_endpoint}, but the answer probe returned invalid JSON: {error}"
-        )
-    })?;
-    if !answer
-        .get("choices")
-        .and_then(Value::as_array)
-        .is_some_and(|choices| !choices.is_empty())
-    {
-        return Err(format!(
-            "OpenCode local-model preflight found model {model:?} at {display_endpoint}, but the answer probe returned no choices"
-        ));
+        })?
+        .into_json()
+        .map_err(|error| format!("{display_endpoint} did not list its models as JSON: {error}"))?;
+    let loaded = model_ids(&payload);
+    if loaded.iter().any(|id| id == model) {
+        return Ok(());
     }
-
-    Ok(LocalEndpointPreflight {
-        endpoint: display_endpoint,
-        model: model.to_string(),
-        loaded_models,
-        answerable: true,
-    })
+    Err(format!(
+        "the local model server at {display_endpoint} does not serve {model}. It serves: {}",
+        if loaded.is_empty() { "nothing".to_string() } else { loaded.join(", ") }
+    ))
 }
 
 /// Check a future cloud provider's environment-key path without ever exposing
@@ -833,32 +749,6 @@ mod tests {
     }
 
     #[test]
-    fn local_endpoint_probe_passes_against_stub_and_does_not_persist_data() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!(
-            "http://{}/v1?token=must-not-leak",
-            listener.local_addr().unwrap()
-        );
-        let thread = thread::spawn(move || {
-            let (models, _) = listener.accept().unwrap();
-            respond(models, r#"{"object":"list","data":[{"id":"qwen-local"}]}"#);
-            let (completion, _) = listener.accept().unwrap();
-            respond(
-                completion,
-                r#"{"choices":[{"message":{"content":"READY"}}]}"#,
-            );
-        });
-
-        let result =
-            preflight_local_endpoint(&endpoint, "qwen-local", Duration::from_secs(2)).unwrap();
-        thread.join().unwrap();
-        assert_eq!(result.model, "qwen-local");
-        assert_eq!(result.loaded_models, vec!["qwen-local"]);
-        assert!(result.answerable);
-        assert!(!result.endpoint.contains("token"));
-    }
-
-    #[test]
     fn unreachable_endpoint_names_remediation_without_secret_query() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -888,17 +778,19 @@ mod tests {
     }
 
     #[test]
-    fn model_must_be_reported_as_loaded() {
+    fn a_local_server_must_serve_the_model() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
         let thread = thread::spawn(move || {
-            let (models, _) = listener.accept().unwrap();
-            respond(models, r#"{"data":[{"id":"other-model"}]}"#);
+            for _ in 0..2 {
+                let (models, _) = listener.accept().unwrap();
+                respond(models, r#"{"data":[{"id":"qwen-local"}]}"#);
+            }
         });
-        let error =
-            preflight_local_endpoint(&endpoint, "qwen-local", Duration::from_secs(2)).unwrap_err();
+        preflight_local_endpoint(&endpoint, "qwen-local", Duration::from_secs(2)).unwrap();
+        let error = preflight_local_endpoint(&endpoint, "other", Duration::from_secs(2)).unwrap_err();
         thread.join().unwrap();
-        assert!(error.contains("qwen-local"), "{error}");
+        assert!(["other", "qwen-local"].iter().all(|part| error.contains(part)), "{error}");
     }
 
     #[test]
@@ -1094,23 +986,33 @@ mod tests {
         assert!(!error.contains("sk-sp-token"), "secret leaked: {error}");
     }
 
+    #[cfg(unix)]
     #[test]
-    fn support_claim_gate_accepts_only_the_receipted_token_plan_route() {
-        let token_plan = support_claim_for_selector("qwencloud/qwen3.8-max").unwrap();
-        assert_eq!(token_plan.route, ServingRoute::HostedTokenPlan);
-        assert_eq!(token_plan.status, SupportClaimStatus::Supported);
-        assert!(require_supported_selector("qwencloud/qwen3.8-max").is_ok());
-
-        let payg = support_claim_for_selector("alibaba/qwen3.8-max").unwrap();
-        assert_eq!(payg.route, ServingRoute::HostedPayg);
-        assert_eq!(payg.status, SupportClaimStatus::PendingConformance);
-        let error = require_supported_selector("alibaba/qwen3.8-max").unwrap_err();
-        assert!(error.contains("hosted-payg"), "{error}");
-        assert!(error.contains("pending-conformance"), "{error}");
-
-        let local = support_claim_for_selector("local/qwen3.8").unwrap();
-        assert_eq!(local.route, ServingRoute::Local);
-        assert_eq!(local.status, SupportClaimStatus::PendingConformance);
-        assert!(require_supported_selector("local/qwen3.8").is_err());
+    fn support_claim_gate_accepts_only_the_receipted_local_server() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let bin = tempfile::tempdir().unwrap();
+        env.set("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
+        // OpenCode's settings listing: the user's file, then the launch's own.
+        let settings_point_at = |endpoint: &str| {
+            let listing = serde_json::json!([
+                {"info": {"providers": {"local-qwen4": {"settings": {"baseURL": endpoint}}}}},
+                {"type": "document"}
+            ]);
+            let opencode = bin.path().join("opencode");
+            std::fs::write(&opencode, format!("#!/bin/sh\necho '{listing}'\n")).unwrap();
+            std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        settings_point_at("http://127.0.0.1:5003/v1");
+        assert_eq!(require_supported_selector("local-qwen4/qwen4-35b").unwrap().route, ServingRoute::Local);
+        // The 1.18.23 Token Plan receipt is history.
+        for refused in ["local-qwen4/other", "qwencloud/qwen3.8-max", "alibaba/qwen3.8-max"] {
+            let error = require_supported_selector(refused).unwrap_err();
+            assert!(error.contains("pending-conformance"), "{error}");
+        }
+        settings_point_at("http://10.0.0.9:5003/v1");
+        let moved = require_supported_selector("local-qwen4/qwen4-35b").unwrap_err();
+        assert!(moved.contains("10.0.0.9"), "{moved}");
+        assert!(require_supported_selector("deepseek/deepseek-flash").is_err());
     }
 }

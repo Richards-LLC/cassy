@@ -100,7 +100,7 @@ pub use conformance::{
     opencode_11823_token_plan_conformance_receipt,
 };
 pub use claude_binary::CLAUDE_AUTOCOMPACT_WINDOW;
-pub use opencode::{check_opencode_install, settle_opencode_launch};
+pub use opencode::{check_opencode_install, opencode_provider_endpoint, settle_opencode_launch};
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};
 pub use input_queue::{PTY_INPUT_BUFFER_CAP, PtyInput};

@@ -73,6 +73,22 @@ pub fn check_opencode_install() -> Result<(), String> {
     check_opencode_flags(&PtyConfig::opencode("flag-check", "worker", folder, None, None, None, None, None, None))
 }
 
+/// Where the user's own OpenCode settings send requests for `provider`.
+pub fn opencode_provider_endpoint(provider: &str) -> Result<String, String> {
+    let folder = std::env::current_dir().map_err(|error| error.to_string())?;
+    let config = PtyConfig::opencode("settings", "worker", folder, None, None, None, None, None, None);
+    let output = probe(&config, Some(&["debug", "config", "--standalone"]))?;
+    let sources: Vec<serde_json::Value> = serde_json::from_str(&output.stdout)
+        .map_err(|_| "OpenCode did not list its settings as JSON".to_string())?;
+    // Later sources win.
+    sources
+        .iter()
+        .rev()
+        .find_map(|source| source["info"]["providers"][provider]["settings"]["baseURL"].as_str())
+        .map(str::to_string)
+        .ok_or_else(|| format!("OpenCode's settings give no address (baseURL) for the provider {provider}"))
+}
+
 /// Make the launch run the model it names, or say why it cannot.
 ///
 /// OpenCode answers a missing model by quietly running another one, possibly a

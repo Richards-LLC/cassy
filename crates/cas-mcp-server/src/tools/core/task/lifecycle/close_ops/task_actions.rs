@@ -648,7 +648,14 @@ impl CasCore {
                     .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS,
                         format!("merge_source could not inspect delivery boundary: {error}")))?
                     .is_none()));
-        if !grant_only && !matches!(task.status, TaskStatus::AwaitingMerge | TaskStatus::Blocked) {
+        let observed_open = task.status == TaskStatus::Open
+            && task.deliverables.factory_branch_anchor.is_some()
+            && crate::pending_delivery::pending_branch(&self.cas_root, task_store.as_ref(), &task)
+                .is_some();
+        if !grant_only
+            && !observed_open
+            && !matches!(task.status, TaskStatus::AwaitingMerge | TaskStatus::Blocked)
+        {
             // cas-7305: an in-progress task has no park to decline. Its proof
             // invalidation, anchor clearing and repair round all bind to one,
             // and the worker already holds the task. Returning the findings
@@ -749,6 +756,7 @@ impl CasCore {
                 }
                 cas_store::request_changes_for_reviewed_delivery(
                     &self.cas_root, &task.id, &supervisor_id, reason, &source_commits, reviewed,
+                    observed_open.then_some(&task),
                 ).map_err(|error| super::super::super::repeat_review::transition_error(&self.cas_root, &task.id, error))
             },
         )?;

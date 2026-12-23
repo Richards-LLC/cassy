@@ -1712,6 +1712,12 @@ impl PtyConfig {
             ("CAS_OPENCODE_SESSION_ID".to_string(), opencode_session.clone()),
             // OpenCode offers its free hosted models unless told not to.
             ("OPENCODE_DISABLE_FREE_MODELS".to_string(), "1".to_string()),
+            // With machines on, a tool path may name another computer, which
+            // Cassy's guards cannot judge. The last entry wins.
+            (
+                "OPENCODE_FLAGS".to_string(),
+                format!("{},-machines", std::env::var("OPENCODE_FLAGS").unwrap_or_default()),
+            ),
         ];
         // Its own database, and its own state folder: that one holds the
         // operator's last effort pick, which would outrank this launch's.
@@ -7267,6 +7273,7 @@ echo SMOKE_DONE
         assert!(session.starts_with("ses_"));
         assert_eq!(config.args[1..], ["--standalone", "--auto", "--session", session]);
         assert_eq!(env_value("OPENCODE_DISABLE_FREE_MODELS"), Some("1"));
+        assert!(env_value("OPENCODE_FLAGS").is_some_and(|flags| flags.ends_with(",-machines")));
         let state = cwd.join(".cas/opencode/agents/open-worker");
         assert_eq!(env_value("OPENCODE_DB"), state.join("opencode.db").to_str());
         assert_eq!(env_value("XDG_STATE_HOME"), state.join("state").to_str());

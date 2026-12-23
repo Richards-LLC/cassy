@@ -11,3 +11,6 @@
 - **A patch cannot write a protected file, on Codex too** — Was: a patch could
   add or change `.env`, and an indented `*** Add File:` line was not checked at
   all. Now: both are refused like any other write.
+- **An OpenCode agent's paths stay on this computer** — Was: with OpenCode's
+  experimental machines feature on, a path such as `local:/etc/x` passed the
+  guards. Now: Cassy starts its OpenCode agents with that feature off.

@@ -1,4 +1,4 @@
-### Fixed — OpenCode quality ledger
+### Fixed — OpenCode
 
-Completed OpenCode turns now appear in the quality ledger with the model and
-input and output tokens summed across model steps.
+- **OpenCode model usage in the quality ledger** — Completed turns include the
+  model and input and output tokens summed across model steps.

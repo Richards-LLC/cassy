@@ -11,8 +11,8 @@ import type { AccountWindow, UsageSource } from "./accounts-model";
 // Wire contracts (cas-cli hub/projects.rs, hub/server.rs):
 //   GET  /v1/projects                  {projects[], browse_roots[]}
 //   GET  /v1/projects/browse?root&path {root, path, entries[], truncated}
-//   GET  /v1/launch/profiles?target   {claude, codex, grok, agy}; optional JSON LaunchTarget
-//   POST /v1/sessions {target, supervisor_cli, workers?}
+//   GET  /v1/launch/profiles?target   {claude, codex, grok, agy, opencode}; optional JSON LaunchTarget
+//   POST /v1/sessions {target, supervisor_cli, workers?, model?}
 //        202/200 {session, attached} · error {error, detail} · 403 scope_denied
 //   POST /v1/launch/timings {session, click_to_accepted_ms, click_to_close_ms}  best effort, once per landed launch
 import { escapeHtml, projectTitle } from "./cloud-brand";
@@ -27,13 +27,14 @@ import { canLaunch, SessionLaunchGrantError } from "./session-launch-access";
 import { countUsage } from "./usage";
 
 /** The supervisors POST /v1/sessions accepts (hub/server.rs launch_session_blocking). */
-export type SupervisorCli = "claude" | "codex" | "grok" | "agy";
+export type SupervisorCli = "claude" | "codex" | "grok" | "agy" | "opencode";
 
 export const SUPERVISOR_CLIS: ReadonlyArray<{ readonly id: SupervisorCli; readonly label: string }> = [
   { id: "claude", label: "Claude" },
   { id: "codex", label: "Codex" },
   { id: "grok", label: "Grok" },
   { id: "agy", label: "Antigravity" },
+  { id: "opencode", label: "OpenCode" },
 ];
 
 export type LaunchTarget = { readonly kind: "project"; readonly id: string } | { readonly kind: "browse"; readonly root_id: string; readonly path: string };
@@ -63,7 +64,7 @@ export interface BrowseEntry {
 export interface BrowseListing { root: BrowseRoot; path: string; entries: BrowseEntry[]; truncated: boolean }
 
 export type WorkerRoute = "direct" | "gateway";
-export interface LaunchRequest { target: LaunchTarget; supervisor_cli: SupervisorCli; workers?: number; profile?: string; routing?: WorkerRoute }
+export interface LaunchRequest { target: LaunchTarget; supervisor_cli: SupervisorCli; workers?: number; profile?: string; routing?: WorkerRoute; model?: string }
 
 /**
  * New Session's route for the chosen project (GET /v1/launch/profiles `gateway`). Never an address or key.
@@ -74,8 +75,11 @@ export interface GatewayRouteOption { available: boolean; reason?: string; prese
 /** One account profile a CLI can run as (GET /v1/launch/profiles, cas-7b52). */
 export interface LaunchProfile { name: string; logged_in: boolean; is_default: boolean; recommendation?: string; exclusion?: string; usage?: string; windows?: AccountWindow[]; usage_observed_at?: string | null; usage_source?: UsageSource; usage_last_read_at?: string }
 
-/** One CLI's accounts. A missing CLI is installed=false with no error; a failed check keeps installed=true and names the error. */
-export interface CliProfiles { installed: boolean; profiles: LaunchProfile[]; error?: string }
+/** One OpenCode model. `checked`: Cassy holds a passing check of it. `reason`: why it can't start now. */
+export interface LaunchModel { id: string; checked: boolean; reason?: string }
+
+/** One CLI's accounts, or OpenCode's models. A missing CLI is installed=false with no error; a failed check keeps installed=true and names the error. */
+export interface CliProfiles { installed: boolean; profiles: LaunchProfile[]; error?: string; detail?: string; models?: LaunchModel[] }
 
 export type LaunchProfiles = Partial<Record<SupervisorCli, CliProfiles>> & {
   gateway?: GatewayRouteOption | null;
@@ -104,7 +108,7 @@ export function routeStep(
   const enforced = option.preselected === "gateway";
   const supervisor = option.supervisor_clients?.includes(cli) ?? false;
   const workers = formatCliList(option.clients);
-  const allCarried = supervisor && option.clients.length >= SUPERVISOR_CLIS.length;
+  const allCarried = supervisor && SUPERVISOR_CLIS.every(({ id }) => id === "opencode" || option.clients.includes(id));
   const routed = allCarried
     ? `The ${supervisorCliLabel(cli)} supervisor and ${workers} workers go through the home gateway.`
     : supervisor
@@ -170,6 +174,9 @@ export interface LaunchRefusal { seat: 1 | 2 | 3 | "machine"; text: string; acti
 const NOT_LISTED = "not_listed";
 /** The project's route was never read, so a start would have gone direct unasked. */
 const ROUTE_UNKNOWN = "route_unknown";
+/** OpenCode starts on a model picked here: none is picked, or none can start. */
+const MODEL_MISSING = "model_missing";
+const NO_MODEL = "no_model";
 
 /**
  * A refused launch as its seat, a sentence and its buttons. Only `use-account`
@@ -191,6 +198,12 @@ export function launchRefusal(result: { status: number; code?: string }, context
       return { seat: 2, text: `${machine} couldn't check that ${name} is ready.`, actions: ["try-again", "use-supervisor"] };
     case "invalid_supervisor_cli":
       return { seat: 2, text: `${machine} doesn't know the ${name} supervisor.`, actions: ["use-supervisor"] };
+    case MODEL_MISSING:
+      return { seat: 2, text: `Choose a model for ${name} first.`, actions: ["use-supervisor"] };
+    case NO_MODEL:
+      return { seat: 2, text: `No ${name} model can start on ${machine} right now. The list below says why.`, actions: ["use-supervisor"] };
+    case "invalid_model": case "model_unavailable":
+      return { seat: 2, text: `That ${name} model can't start on ${machine} right now. The list below says why.`, actions: ["use-supervisor"] };
     case "gateway_unavailable":
       return {
         seat: 2,
@@ -416,6 +429,8 @@ export class LaunchSheet {
   private profiles: Load<LaunchProfiles> = { status: "idle" };
   /** The account chosen by hand per supervisor, so moving along the strip and back keeps it. */
   private accounts: Partial<Record<SupervisorCli, string>> = {};
+  /** The OpenCode model chosen by hand; there is no default. */
+  private model: string | undefined;
   /** Accounts the machine refused as signed out, as "cli:name", until its list is asked for again. */
   private signedOut = new Set<string>();
   private workers = 0;
@@ -464,6 +479,7 @@ export class LaunchSheet {
     // count or filter left from the last launch must never ride along
     // unseen (cas-0f51 QA F01).
     this.picked = undefined;
+    this.model = undefined;
     this.query = "";
     this.workers = 0;
     // Open first: what the machine line says on opening is spoken inside the dialog (cas-5e11).
@@ -552,6 +568,7 @@ export class LaunchSheet {
       const target = event.target as HTMLInputElement;
       if (target.name === "launch-cli") { this.setCli(target.value as SupervisorCli); return; }
       if (target.name === "launch-account") { this.accounts[this.cli] = target.value; this.clearRefusal(2); this.renderStep2(); return; }
+      if (target.name === "launch-model") { this.model = target.value; this.clearRefusal(2); this.renderStep2(); return; }
       if (target.name === "launch-route") { this.setRoute(target.value as WorkerRoute); return; }
       if (target.name === "launch-project" || target.name === "launch-folder") this.choose(target);
     });
@@ -661,8 +678,8 @@ export class LaunchSheet {
       const data = await this.host.profiles(machineId, signal, selection?.target);
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "ready", data };
-      // A hub from before Antigravity leaves it out; any other supervisor left out is unknown, not absent.
-      this.missing = new Set(SUPERVISOR_CLIS.map(({ id }) => id).filter((id) => data[id] ? !data[id].installed : id === "agy"));
+      // A hub from before Antigravity or OpenCode leaves it out; any other supervisor left out is unknown, not absent.
+      this.missing = new Set(SUPERVISOR_CLIS.map(({ id }) => id).filter((id) => data[id] ? !data[id].installed : id === "agy" || id === "opencode"));
       recommended = data.recommended_cli;
       if (selection) { selection.routed = data.gateway ?? null; selection.recommended = recommended; }
     } catch {
@@ -709,6 +726,32 @@ export class LaunchSheet {
     // A carried supervisor needs no sign-in, but a signed-out main may be only the first-login row, with no folder to run from.
     const named = offered.filter((profile) => profile.name !== "main");
     return defaultAccount({ installed: true, profiles: (named.length ? named : offered).map((profile) => ({ ...profile, logged_in: true })) });
+  }
+
+  /** The model to send: the one chosen by hand while it can still start. */
+  private chosenModel(): string | undefined {
+    return this.models().find((model) => model.id === this.model && !model.reason)?.id;
+  }
+
+  private models(): LaunchModel[] {
+    return (this.cli === "opencode" && this.profiles.status === "ready" && this.profiles.data.opencode?.models) || [];
+  }
+
+  /** OpenCode's models under the strip: the ones that can start, the ones that can't and why, and the unchecked rest folded. */
+  private modelsMarkup(): string {
+    const machine = escapeHtml(this.label());
+    const head = '<p class="launch-k" id="launch-model-k">Model</p>';
+    if (this.profiles.status === "loading" || this.profiles.status === "idle") return `${head}<p class="launch-aside"><span>Finding OpenCode's models on ${machine}…</span></p>`;
+    const again = quiet("retry-accounts", "Try again");
+    const entry = this.profiles.status === "ready" ? this.profiles.data.opencode : undefined;
+    if (!entry?.models) return `${head}<div class="launch-note"><p>${machine} couldn't list OpenCode's models.</p>${entry?.detail ? `<p>${proseMarkup(entry.detail)}</p>` : ""}<p class="launch-acts">${again}</p></div>`;
+    const chosen = this.chosenModel();
+    const unchecked = entry.models.filter((model) => !model.checked);
+    const rows = entry.models.filter((model) => model.checked).map((model) => model.reason
+      ? `<div class="launch-opt launch-opt-out"><span class="launch-opt-t"><span class="launch-opt-n">${escapeHtml(model.id)}</span><span class="launch-opt-m">${proseMarkup(model.reason)}</span></span>${again}</div>`
+      : optionMarkup(`name="launch-model" value="${escapeHtml(model.id)}"`, escapeHtml(model.id), "Checked with Cassy", model.id === chosen)).join("");
+    return `${head}<div class="launch-list" role="radiogroup" aria-labelledby="launch-model-k" aria-required="true">${rows || `<p class="launch-empty">OpenCode on ${machine} lists no model Cassy has checked.</p>`}${unchecked.length
+      ? `<details class="launch-detail"><summary>${unchecked.length} unavailable: not checked with Cassy yet</summary><pre>${unchecked.map((model) => escapeHtml(model.id)).join("\n")}</pre></details>` : ""}</div>`;
   }
 
   private routeState(): ReturnType<typeof routeStep> {
@@ -1013,16 +1056,17 @@ export class LaunchSheet {
     if (!this.dialog) return;
     for (const input of this.dialog.querySelectorAll<HTMLInputElement>("input[name=launch-cli]")) {
       input.checked = input.value === this.cli;
-      // Offered unless the machine doesn't have it; Antigravity waits for the machine to say it does.
+      // Offered unless the machine doesn't have it; Antigravity and OpenCode wait for the machine to say it does.
       const cli = input.value as SupervisorCli;
-      input.parentElement!.hidden = cli !== this.cli && (this.missing.has(cli) || (cli === "agy" && this.profiles.status !== "ready"));
+      input.parentElement!.hidden = cli !== this.cli && (this.missing.has(cli) || ((cli === "agy" || cli === "opencode") && this.profiles.status !== "ready"));
     }
     const body = this.$("[data-launch-accounts]");
     const state = this.accountState();
     const machine = escapeHtml(this.label());
     const name = escapeHtml(supervisorCliLabel(this.cli));
     body.dataset.state = state.kind;
-    if (state.kind === "hidden") this.fill(body, "");
+    if (this.cli === "opencode" && this.usable()) { body.dataset.state = "models"; this.fill(body, this.modelsMarkup()); }
+    else if (state.kind === "hidden") this.fill(body, "");
     else if (state.kind === "loading") this.fill(body, `<div class="launch-list" aria-hidden="true">${'<div class="launch-skeleton"><i></i><i></i></div>'.repeat(3)}</div><p class="launch-aside"><span>Finding accounts on ${machine}. Starting now uses its default account.</span></p>`);
     else if (state.kind === "unavailable") this.fill(body, `<div class="launch-note"><p>${escapeHtml(state.message)}</p><p class="launch-acts">${quiet("retry-accounts", "Try again")}${state.signIn ? quiet("sign-in", "Sign in") : ""}</p></div>`);
     else {
@@ -1139,8 +1183,9 @@ export class LaunchSheet {
     const selection = this.selection;
     const cli = this.cli;
     const profile = this.chosenAccount();
+    const model = this.chosenModel();
     const routing = this.chosenRoute();
-    const request: LaunchRequest = { target: selection.target, supervisor_cli: cli, ...(this.workers ? { workers: this.workers } : {}), ...(profile ? { profile } : {}), ...(routing ? { routing } : {}) };
+    const request: LaunchRequest = { target: selection.target, supervisor_cli: cli, ...(this.workers ? { workers: this.workers } : {}), ...(profile ? { profile } : {}), ...(routing ? { routing } : {}), ...(model ? { model } : {}) };
     const refuse = (result: { status: number; code?: string; detail?: string }) => {
       this.stopTicker();
       this.view = "form";
@@ -1151,11 +1196,13 @@ export class LaunchSheet {
       this.say(this.refusal.text, true);
       const seat = this.refusal.seat === "machine" ? "[data-testid=launch-machine]" : `[data-launch-note="${this.refusal.seat}"]`;
       // A machine that went offline meanwhile says so instead and may offer no button.
-      (this.dialog!.querySelector<HTMLElement>(`${seat} .launch-acts button`) ?? this.$("#launch-title")).focus();
+      const models = result.code === MODEL_MISSING ? this.dialog!.querySelector<HTMLElement>("input[name=launch-model]") : null;
+      (models ?? this.dialog!.querySelector<HTMLElement>(`${seat} .launch-acts button`) ?? this.$("#launch-title")).focus();
     };
     if (selection.routed === undefined) { refuse({ status: 0, code: ROUTE_UNKNOWN }); return; }
+    if (cli === "opencode" && !model) { refuse({ status: 0, code: this.models().some((entry) => !entry.reason) ? MODEL_MISSING : NO_MODEL }); return; }
     this.refusal = undefined;
-    this.showStarting(selection.name, machine.label, `${supervisorCliLabel(cli)}${profile ? ` · ${profile}` : ""}${this.carried() ? ", through the home gateway" : ""}`, routing);
+    this.showStarting(selection.name, machine.label, `${supervisorCliLabel(cli)}${profile ?? model ? ` · ${profile ?? model}` : ""}${this.carried() ? ", through the home gateway" : ""}`, routing);
     let result: LaunchResult;
     try {
       result = await this.host.launch(machine.id, request);
@@ -1174,8 +1221,8 @@ export class LaunchSheet {
         return;
       }
       refuse(result);
-      // An account that vanished or signed out, or a gateway that stopped: the step shows them as they are now.
-      if (result.code === "invalid_profile" || result.code === "not_logged_in" || result.code === "gateway_unavailable") void this.loadProfiles(machine.id, true);
+      // An account that vanished or signed out, or a gateway or model server that stopped: the step shows them as they are now.
+      if (result.code === "invalid_profile" || result.code === "not_logged_in" || result.code === "gateway_unavailable" || result.code === "model_unavailable" || result.code === "invalid_model") void this.loadProfiles(machine.id, true);
       return;
     }
     countUsage("session.launch");
@@ -1236,6 +1283,9 @@ export class LaunchSheet {
 }
 
 const projectName = (project: LaunchProject): string => project.name || projectTitle(project.path) || project.path;
+
+/** The machine's sentence, its `commands` set as code. */
+const proseMarkup = (text: string): string => escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
 
 /** One pickable row: a native radio, a name and one quiet line under it. */
 function optionMarkup(input: string, name: string, meta: string, checked: boolean, mono = false): string {

@@ -1,0 +1,14 @@
+### Added — OpenCode
+
+- **Start an OpenCode supervisor from Commander** — Was: New session did not
+  offer OpenCode. Now: pick OpenCode, then one of its models. A model Cassy has
+  not checked can't be picked, and when a local model's server is down the sheet
+  says so and names the command that starts it.
+- **Rewind and `!` commands for an OpenCode supervisor** — Was: Commander showed
+  both as unavailable. Now: Rewind opens OpenCode's timeline, and a `!` line runs
+  in its shell and shows the output.
+
+### Fixed — OpenCode
+
+- **A message waits while an OpenCode dialog is open** — Was: it could be typed
+  into the dialog. Now: it is delivered once the dialog closes.

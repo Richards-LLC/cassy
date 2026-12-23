@@ -4,13 +4,14 @@ import { journeyStamp } from "./clock";
 
 const HOUR = 3_600_000;
 const HARNESS_NAME: Record<string, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok", agy: "Antigravity", opencode: "OpenCode" };
-const COMMANDS = [["model", "Model"], ["usage", "Usage"], ["compact", "Compact"], ["mcp", "Reload Cassy"], ["clear", "Clear"], ["finish", "Finish"], ["standby", "Standby"], ["exit", "Exit"], ["shell", "Shell"]] as const;
+const COMMANDS = [["model", "Model"], ["usage", "Usage"], ["compact", "Compact"], ["mcp", "Reload Cassy"], ["clear", "Clear"], ["rewind", "Rewind"], ["finish", "Finish"], ["standby", "Standby"], ["exit", "Exit"], ["shell", "Shell"]] as const;
 const ALL: readonly string[] = COMMANDS.map(([id]) => id);
 const OFFERED: Record<string, readonly string[]> = {
   claude: ALL,
-  codex: ALL.filter(id => id !== "shell"),
+  codex: ALL.filter(id => id !== "shell" && id !== "rewind"),
   grok: ALL,
   agy: ALL.filter(id => id !== "shell"),
+  opencode: ALL.filter(id => !["model", "usage", "clear"].includes(id)),
 };
 
 /** The list a daemon puts on its Welcome frame: every command, each marked available or given its reason. */
@@ -18,7 +19,7 @@ export function commandList(harness: string | undefined) {
   const offered = OFFERED[harness ?? ""] ?? [];
   return COMMANDS.map(([id, label]) => ({
     id, label,
-    destructive: ["clear", "exit", "finish", "standby"].includes(id) || (harness !== "claude" && id === "mcp"),
+    destructive: ["clear", "rewind", "exit", "finish", "standby"].includes(id) || (harness !== "claude" && id === "mcp"),
     available: offered.includes(id),
     ...(offered.includes(id) ? {} : { reason: `${label} is not available for ${HARNESS_NAME[harness ?? ""] ?? "this harness"}.` }),
   }));

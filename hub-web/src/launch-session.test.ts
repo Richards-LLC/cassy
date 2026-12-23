@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   LaunchSheet, accountLoginCommand, accountStep, defaultAccount, defaultSupervisorCli,
   filterProjects, launchReachable, launchRefusal, launchSheetMarkup, routeStep, sortProjects, supervisorCliLabel,
-  type BrowseListing, type GatewayRouteOption, type LaunchHost, type LaunchMachine, type LaunchProfiles, type LaunchProject, type LaunchRefusal,
+  type BrowseListing, type GatewayRouteOption, type LaunchHost, type LaunchMachine, type LaunchModel, type LaunchProfiles, type LaunchProject, type LaunchRefusal,
   type LaunchRequest, type LaunchResult, type LaunchTarget, type LaunchTiming, type ProjectCatalog,
 } from "./launch-session";
 import { canEnableSessionLaunch, launchDropped, launchDroppedNotice, launchGrantCommand, parseGrantedScopes, repairCommand, repairStatus, scopeChoices } from "./pairing-scopes";
@@ -42,12 +42,13 @@ describe("launch model", () => {
 
   it("offers only the supervisors the hub launches", () => {
     document.body.innerHTML = launchSheetMarkup();
-    expect([...document.querySelectorAll<HTMLInputElement>("input[name=launch-cli]")].map((input) => input.value)).toEqual(["claude", "codex", "grok", "agy"]);
+    expect([...document.querySelectorAll<HTMLInputElement>("input[name=launch-cli]")].map((input) => input.value)).toEqual(["claude", "codex", "grok", "agy", "opencode"]);
   });
 
   it("defaults the supervisor to the machine's own CLI, else Claude", () => {
     expect(defaultSupervisorCli({ defaultCli: "codex" })).toBe("codex");
-    expect(defaultSupervisorCli({ defaultCli: "opencode" })).toBe("claude");
+    expect(defaultSupervisorCli({ defaultCli: "opencode" })).toBe("opencode");
+    expect(defaultSupervisorCli({ defaultCli: "other" })).toBe("claude");
     expect(defaultSupervisorCli(undefined)).toBe("claude");
   });
 
@@ -608,6 +609,35 @@ describe("accounts (cas-9666)", () => {
     expect(q(dialog(), "[data-launch-accounts]").dataset.state).toBe("hidden");
     submit(dialog());
     await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "agy" }));
+  });
+
+  it("starts OpenCode only on a model picked here, and says what to run while its server is down", async () => {
+    const down = "the local model server did not answer. Run `oc-qwen4` in a terminal of your own";
+    let models: LaunchModel[] = [{ id: "local-qwen4/qwen4-35b", checked: true, reason: down }, { id: "deepseek/flash", checked: false, reason: "Not checked with Cassy yet" }];
+    const { sheet: s, calls, dialog } = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: () => Promise.resolve({ ...ACCOUNTS, opencode: { installed: true, profiles: [], models } }) });
+    s.open();
+    await flush();
+    pick(dialog(), 'input[name="launch-project"]');
+    await flush();
+    pick(dialog(), 'input[name="launch-cli"][value="opencode"]');
+    const step = () => q(dialog(), "[data-launch-accounts]");
+    expect(step().textContent).toContain("deepseek/flash");
+    expect(step().querySelector("code")?.textContent).toBe("oc-qwen4");
+    expect(step().querySelector("input")).toBeNull();
+    submit(dialog());
+    await flush();
+    expect(q(dialog(), '[data-launch-note="2"]').textContent).toContain("No OpenCode model can start on Atlas");
+    models = [{ id: "local-qwen4/qwen4-35b", checked: true }];
+    step().querySelector<HTMLButtonElement>('[data-launch-action="retry-accounts"]')!.click();
+    await flush();
+    submit(dialog());
+    await flush();
+    expect(q(dialog(), '[data-launch-note="2"]').textContent).toContain("Choose a model");
+    expect((document.activeElement as HTMLInputElement).name).toBe("launch-model");
+    expect(calls.launches).toEqual([]);
+    pick(dialog(), 'input[name="launch-model"]');
+    submit(dialog());
+    await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", model: "local-qwen4/qwen4-35b" }));
   });
 
   it("moves a supervisor the next machine doesn't have to one it does, says so, and gives the choice back where it can run", async () => {

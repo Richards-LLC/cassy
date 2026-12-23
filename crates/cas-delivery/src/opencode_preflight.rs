@@ -1060,4 +1060,33 @@ mod tests {
         assert!(moved.contains("127.0.0.1:5004"), "{moved}");
         assert!(require_supported_selector("deepseek/deepseek-flash", &at).is_err());
     }
+
+    /// The hub's own PATH may lack OpenCode, so the launch's is the one asked.
+    #[cfg(unix)]
+    #[test]
+    fn a_launch_sheet_learns_which_models_can_start_and_what_to_run_for_the_rest() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        env.set("PATH", "/usr/bin:/bin");
+        let bin = tempfile::tempdir().unwrap();
+        let script = r#"#!/bin/sh
+case "$*" in
+  *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
+  debug*) echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:5003/v1"}}}}}]' ;;
+  models*) printf 'deepseek/flash\nlocal-qwen4/qwen4-35b\n' ;;
+esac
+"#;
+        let opencode = bin.path().join("opencode");
+        std::fs::write(&opencode, script).unwrap();
+        std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let at = OpenCodeAt { folder: bin.path().into(), path: Some(format!("{}:/usr/bin:/bin", bin.path().display())) };
+        let models = opencode_launch_models(&at).unwrap();
+        assert_eq!(models.iter().map(|model| (model.id.as_str(), model.checked)).collect::<Vec<_>>(),
+            [("local-qwen4/qwen4-35b", true), ("deepseek/flash", false)]);
+        assert!(models[1].reason.is_some());
+        // The operator's real server may be up; the sentence is only for when it isn't.
+        if std::net::TcpStream::connect("127.0.0.1:5003").is_err() {
+            assert!(models[0].reason.as_deref().is_some_and(|reason| reason.contains("oc-qwen4")), "{models:?}");
+        }
+    }
 }

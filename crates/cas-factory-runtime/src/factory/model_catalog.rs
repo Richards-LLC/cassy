@@ -83,6 +83,7 @@ pub fn model_list(cli: SupervisorCli, account_dir: Option<&Path>) -> Option<Mode
         SupervisorCli::Codex => read_json(&key.1.join("models_cache.json")).map(|json| (codex_models(&json), "Codex models cache")),
         SupervisorCli::Grok => read_json(&key.1.join("models_cache.json")).map(|json| (grok_models(&json), "Grok models cache")),
         SupervisorCli::Agy => cas_workflow::agy_cli::models_text().map(|text| (agy_models(&text), "agy models")),
+        // A launch turns off every model but its own, so there is nothing to switch to.
         SupervisorCli::OpenCode => return None,
     }
     .filter(|(models, _)| !models.is_empty());

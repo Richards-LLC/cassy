@@ -128,12 +128,30 @@ scripted stand-in model and a stand-in `cas` MCP server, isolated XDG folders an
 | Mouse wheel in the factory pane | PgUp and PgDn scroll the conversation and keep the draft. A wheel event at the column Cassy uses for Grok does nothing. | Live | **Done:** PgUp and PgDn. |
 | Agent files | OpenCode checks its own agent format, and Claude agent files do not fit it, so Cassy installs none. | Source | None: review runs through the supervisor. |
 | Transcript for Commander, delivery and the stalled alert | Conversations are only in OpenCode's database. The plugin's event stream carries every prompt, answer, turn end, interrupt and compaction; a 13-line paste arrived whole. | Live | **Done:** the plugin writes them, with each tool call's name and input, to its own transcript. Tool output is not recorded. |
-| Commander's supervisor commands | `/compact` and `/exit` work. `/clear` opens another session, which the plugin does not follow. | Live, with a stand-in model that does not act on the Finish and Standby skills | **Done** for Compact, Finish, Standby, Exit and Reload Cassy, which restarts the supervisor as for Codex. Clear is a limit: use Reload Cassy for a fresh context. Gap (cas-a7075bd3): Model, Usage, Rewind and the `!` shell are not offered. |
+| Commander's supervisor commands | `/compact`, `/exit`, `/timeline` and a typed `!` work. A **pasted** `!ls` goes to the model as a message. `/clear` opens another session, which the plugin does not follow. | Live, with a stand-in model that does not act on the Finish and Standby skills | **Done** for Compact, Finish, Standby, Exit, Rewind, Shell and Reload Cassy, which restarts the supervisor as for Codex. Limits: [Clear, Model and Usage](#commanders-commands). |
 | Typing `/clear` or `/new` in the pane | The pane moves to a session Cassy does not know. | Follows from the plugin's own-session rule | Limit: Cassy shows that worker as idle until it is recycled. |
 | Turns and token use in the quality ledger | `session.step.ended` carries tokens; Cassy does not read them. | Source | Gap (cas-4af23e24): OpenCode is the only harness whose turns the ledger does not hold. Needs token fields in the plugin's transcript and a reader in `quality_turns.rs`. |
-| Starting a supervisor from Commander | OpenCode has no default model, and Commander's launch sheet cannot name one, so it is not offered. | Source | Gap (cas-a7075bd3). Needs a default model for OpenCode, chosen by the operator, or a model field on the sheet; then the hub must accept `opencode` in its launch and reaper checks. Until then use `cas factory` with a model. |
-| Model list in Commander | `opencode models` could supply it; Cassy does not read it. | Source | Gap (cas-a7075bd3). Needs a reader for `opencode models` in `model_catalog.rs`. Until then name the model at launch. |
+| Starting a supervisor from Commander | The operator picks the model on the launch sheet; there is no default. | Live | **Done** (cas-a7075bd3). A model without a passing check, or whose server is down, is shown with the reason and can't be picked. |
+| Model list in Commander | `opencode models --standalone` lists 30 models here in 0.7 s. | Live | **Done** (cas-a7075bd3) on the launch sheet, read fresh each time. A running supervisor has no list: see [Model](#commanders-commands). |
 | Independent review | OpenCode was the only harness Cassy did not ask a review for. | Source | **Done:** required for both roles. Claude, Codex or Antigravity reviews a delivery; an OpenCode supervisor records an epic's verdict itself. |
+
+### Commander's commands
+
+What a running OpenCode supervisor cannot offer, and the 2.6.7 behaviour behind it:
+
+- **Model.** `/models` opens a picker and takes no argument (`tui/src/app.tsx`,
+  `tui/src/component/dialog-model.tsx`). In a Cassy session it lists one row, seen live: the launch
+  turns every other model off, because OpenCode answers a missing model with another one. Pick the
+  model on the launch sheet.
+- **Usage.** `/usage` covers OpenCode's Console plan only (`tui/src/component/usage.tsx`,
+  `tui/src/util/usage-limits.ts`). Live it showed "Sign in to OpenCode Console". A local model has
+  no such limit.
+- **Clear.** `/clear` opens another session, which Cassy does not follow. Reload Cassy gives a fresh
+  context.
+
+Rewind opens `/timeline`. Its Revert restored a changed file, deleted a new one and put the message
+back in the composer, live. OpenCode draws that dialog over a composer that still looks empty and
+sends it every key, so Cassy holds messages and commands while one is open.
 
 ### Smallest launch that works
 

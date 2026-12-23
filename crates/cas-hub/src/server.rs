@@ -1191,7 +1191,11 @@ mod launch_tests {
         );
         assert_eq!(args[5], std::ffi::OsString::from("/tmp/project; touch /tmp/escape"));
         assert_eq!(args[9], std::ffi::OsString::from("codex"));
-        assert!(!args.iter().any(|arg| arg == "--worker-cli"));
+        assert!(!args.iter().any(|arg| arg == "--worker-cli" || arg == "--supervisor-spec-json"));
+        let picked = super::launch::DaemonSupervisor { cli: cas_mux::SupervisorCli::OpenCode, model: Some("local/one") };
+        let args = factory_daemon_args(std::path::Path::new("/p"), "safe-session", 0, picked);
+        assert_eq!(args[args.len() - 2], "--supervisor-spec-json");
+        assert_eq!(args[args.len() - 1], r#"{"cli":"opencode","model":"local/one"}"#);
     }
 
     #[cfg(target_os = "linux")]

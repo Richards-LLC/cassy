@@ -103,7 +103,7 @@ pub(in super::super) fn launch_unlaunched_verification_dispatches(
 /// same oldest rows in front of newer ones. Returns how many expired
 /// dispatches have a persisted relay after this sweep.
 // gate[W-39 watchdog]: Expired verification dispatch relay (verification_dispatch_expired)
-pub(in super::super) fn escalate_expired_verification_dispatches(
+pub fn escalate_expired_verification_dispatches(
     cas_dir: &std::path::Path,
     now: chrono::DateTime<chrono::Utc>,
 ) -> usize {

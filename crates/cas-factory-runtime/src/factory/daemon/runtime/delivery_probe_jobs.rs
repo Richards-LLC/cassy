@@ -162,7 +162,7 @@ pub fn read_normal_probe(
         if let Some(path) = super::supervisor_commands::supervisor_transcript(
             cas_dir, session, &probe.pane, cli,
         ).filter(|path| path.is_file()) {
-            let latest = mcp().latest_turn_observations(
+            let latest = cas_observe::harness_observation::latest_turn_observations(
                 &path, cli,
             );
             let row_input = (cli == cas_mux::SupervisorCli::Agy)
@@ -468,7 +468,7 @@ pub fn normal_delivery_turn_evidence_io(
         prompt,
     );
     let latest =
-        mcp().latest_turn_observations(&path, cli);
+        cas_observe::harness_observation::latest_turn_observations(&path, cli);
     classify_normal_delivery_turn(
         delivered_at,
         message.wake.map(|observation| observation.at),
@@ -499,5 +499,5 @@ pub fn recipient_turn_completion_after_io(
     else {
         return None;
     };
-    mcp().turn_completion_after(&path, cli, after)
+    cas_observe::harness_observation::turn_completion_after(&path, cli, after)
 }

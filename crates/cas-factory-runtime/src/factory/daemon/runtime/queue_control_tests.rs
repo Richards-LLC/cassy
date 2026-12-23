@@ -25,7 +25,7 @@ fn assert_supervisor_transcript_decides_wake(
     assert_eq!(decision.is_some_and(|decision| decision.allowed), !busy);
 }
 
-// app-test #[test]
+#[test]
 pub fn codex_and_agy_supervisor_transcripts_release_idle_wake_and_keep_tool_calls_busy() {
     let env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (busy, synthetic) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -296,15 +296,15 @@ async fn assert_replacement_gets_fresh_grace(action: Option<PendingSpawn>, expec
     );
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_7b6b_round4_forget_pane_restarts_expired_grace_under_c6() {
     assert_replacement_gets_fresh_grace(None, true).await;
 }
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_7b6b_round4_respawn_forgets_expired_pane_grace() {
     assert_replacement_gets_fresh_grace(Some(PendingSpawn::Respawn("worker-a".into())), true).await;
 }
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_08e6_refused_recycle_preserves_existing_pane_grace() {
     assert_replacement_gets_fresh_grace(Some(PendingSpawn::Recycle {
         request_id: 1,
@@ -340,7 +340,7 @@ fn assert_unknown_sender_unresolvable(
 pub fn cas_7b6b_round3_missing_inputs_grace_expires_and_escalates_under_c6() {
     assert_unknown_grace_expires("missing");
 }
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_round3_unregistered_grace_expires_across_reads_and_escalates_under_c6() {
     assert_unknown_grace_expires("unregistered");
 }
@@ -540,7 +540,7 @@ pub fn cas_7b6b_round2_failed_reads_eventually_release_batch_with_unknown_eviden
     assert_unknown_sender_unresolvable(&root, preparation);
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_round2_slow_reads_eventually_release_batch_off_the_loop() {
     let (_temp, root, batch) = unusable_read_fixture();
     let mut jobs = super::super::prompt_queue_jobs::QueueJobs::start(root.clone(), None);
@@ -585,7 +585,7 @@ pub fn cas_7b6b_round2_slow_reads_eventually_release_batch_off_the_loop() {
     assert_unknown_sender_unresolvable(&root, preparation);
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_7b6b_round2_deliver_and_park_use_prepared_inputs_under_c6() {
     let temp = tempfile::tempdir().unwrap();
     let config = temp.path().join("claude-config");
@@ -966,7 +966,7 @@ pub fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
     assert_eq!(pending, [live], "ended sessions' rows, reported or not, are processed; a live session's row stays");
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_carried_batch_gets_fresh_authority_and_wait_inputs_off_control() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
@@ -1067,7 +1067,7 @@ pub fn cas_7b6b_carried_batch_gets_fresh_authority_and_wait_inputs_off_control()
     assert_eq!(wait_budget::store_access_violations(), before);
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_wake_snapshot_reuses_fresh_inputs_and_refreshes_after_cadence() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
@@ -1208,7 +1208,7 @@ pub fn cas_7b6b_wake_completion_remains_ready_after_another_owner_applies_result
     assert!(!jobs.has_ready());
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_failed_wake_read_retains_raw_batch_until_recovery() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;
@@ -1274,7 +1274,7 @@ pub fn cas_7b6b_failed_wake_read_retains_raw_batch_until_recovery() {
     assert!(!preparation.has_pending());
 }
 
-// app-test #[test]
+#[test]
 pub fn cas_7b6b_wake_inputs_prefer_active_registration_over_newer_stale_namesake() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};
     use super::super::queue_control_jobs::PromptPreparation;

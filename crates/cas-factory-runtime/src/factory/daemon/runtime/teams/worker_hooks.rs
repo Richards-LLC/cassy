@@ -195,7 +195,7 @@ exit 0
 ";
 
     /// Marker string that identifies a Cassy-installed guard hook (any version).
-    const GUARD_MARKER: &'static str = "Cassy factory worker guard";
+    pub const GUARD_MARKER: &'static str = "Cassy factory worker guard";
 
     /// The exact block header [`Self::write_guard_alongside`] appends when
     /// chaining the guard onto a pre-existing project hook. Also used by
@@ -209,7 +209,7 @@ exit 0
     /// (or `--git-dir`) invocation. Relative results (as returned for plain,
     /// non-worktree repos) are joined against `dir` so callers always get an
     /// absolute path regardless of the process's own CWD.
-    fn run_git_path(dir: &std::path::Path, args: &[&str]) -> anyhow::Result<std::path::PathBuf> {
+    pub fn run_git_path(dir: &std::path::Path, args: &[&str]) -> anyhow::Result<std::path::PathBuf> {
         let dir_str = dir.to_string_lossy();
         let mut full_args: Vec<&str> = vec!["-C", &dir_str];
         full_args.extend_from_slice(args);
@@ -255,7 +255,7 @@ exit 0
     /// `pre-commit-cas-guard` file — mirrors the historical merge behavior so
     /// project hooks (e.g. a committed `.githooks/pre-commit` lint gate)
     /// still run.
-    fn write_guard_alongside(
+    pub fn write_guard_alongside(
         hooks_dir: &std::path::Path,
         hook_path: &std::path::Path,
         existing_content: &str,

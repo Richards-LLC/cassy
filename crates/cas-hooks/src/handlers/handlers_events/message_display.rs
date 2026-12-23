@@ -1,3 +1,5 @@
+
+pub use cas_project::ai_enrichment::redact_secrets;
 use crate::handlers::*;
 
 // MessageDisplay Hook Handler
@@ -182,67 +184,6 @@ pub(crate) fn sanitize_nested_fences(text: String) -> String {
 // ============================================================================
 // Secret redaction
 // ============================================================================
-
-/// Common secret-shaped patterns matched against whitespace-delimited tokens.
-///
-/// Conservative — false negatives are safer than false positives when
-/// rewriting assistant output.
-static SECRET_PATTERNS: &[&str] = &[
-    // GitHub PATs
-    "ghp_",
-    "gho_",
-    "github_pat_",
-    // AWS access key ID prefix
-    "AKIA",
-    // Bearer tokens
-    "Bearer ",
-    // Generic API key assignments (common in config snippets)
-    "api_key=",
-    "apikey=",
-    "API_KEY=",
-    "APIKEY=",
-    // PEM block headers
-    "-----BEGIN ",
-];
-
-// A credential starts at a word boundary and has a long key run. Hyphens
-// and underscores also cover project/provider-prefixed SK credentials.
-static SK_KEY_PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"\bsk-[A-Za-z0-9_-]{20,}\b").expect("valid SK key pattern")
-});
-
-const REDACTION_PLACEHOLDER: &str = "[REDACTED]";
-
-/// Scan `text` for secret-shaped tokens and replace each matching
-/// whitespace-delimited word with `[REDACTED]`.
-///
-/// Returns `(possibly_modified_text, was_modified)`.
-pub fn redact_secrets(text: String) -> (String, bool) {
-    let result = redact_secret_tokens(&text);
-    let modified = result != text;
-    (result, modified)
-}
-
-/// Replace every whitespace-delimited token matching a secret shape with
-/// `[REDACTED]`, preserving the surrounding whitespace.
-fn redact_secret_tokens(text: &str) -> String {
-    // Split preserving whitespace separators so we can stitch back together.
-    text.split_inclusive(|c: char| c.is_whitespace())
-        .map(|chunk| {
-            // `chunk` ends with the whitespace separator (if any). Split the
-            // trailing separator off so we can check the word independently.
-            let word = chunk.trim_end_matches(|c: char| c.is_whitespace());
-            let suffix = &chunk[word.len()..];
-            if SK_KEY_PATTERN.is_match(word)
-                || SECRET_PATTERNS.iter().any(|pattern| word.contains(*pattern))
-            {
-                format!("{REDACTION_PLACEHOLDER}{suffix}")
-            } else {
-                chunk.to_string()
-            }
-        })
-        .collect()
-}
 
 // ============================================================================
 // Unit tests (internal helpers)

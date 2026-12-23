@@ -300,7 +300,7 @@ pub(super) fn terminal_inputs(values: &[Value], cli: cas_mux::SupervisorCli) -> 
         if prompt.is_empty() || !human_provenance(value)
             || value.get("payload").is_some_and(|payload| !human_provenance(payload))
             || value.get("attachment").is_some_and(|attachment| !human_provenance(attachment))
-            || hooks().is_harness_prompt(&prompt) {
+            || cas_workflow::mail_text::is_harness_prompt(&prompt) {
             continue;
         }
         // Claude can append a second text-only projection of a text/image
@@ -435,7 +435,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                         let ids = if human { commander_markers(&prompt) } else { Vec::new() };
                         if ids.is_empty() {
                             let input = ClaudeInput { key, at, commander_id: None, prompt };
-                            if !human || hooks().is_harness_prompt(&input.prompt) {
+                            if !human || cas_workflow::mail_text::is_harness_prompt(&input.prompt) {
                                 // A standalone worker wake still mirrors as status,
                                 // but a notification cannot take an operator's turn.
                                 if claude_inputs.is_empty() {

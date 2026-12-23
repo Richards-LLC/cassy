@@ -198,43 +198,6 @@ pub async fn accept(
     Ok((socket, trusted))
 }
 
-/// The application MCP calls the epic-worker app tests drive. `cas`
-/// implements it for its MCP service; those tests are generic over it.
-#[cfg(any(test, feature = "test-support"))]
-pub mod worker_tests {
-    use std::path::Path;
-
-    use cas_mcp::{CoordinationRequest, FactoryRequest, TaskRequest};
-    use cas_store::AgentStore;
-    use cas_types::Agent;
-    use rmcp::handler::server::wrapper::Parameters;
-    use rmcp::model::CallToolResult;
-
-    pub type Reply = Result<CallToolResult, rmcp::ErrorData>;
-
-    #[allow(async_fn_in_trait)]
-    pub trait EpicWorkerTestHooks: Sized {
-        fn new(root: &Path, agent: &str) -> Self;
-        fn recover_worker_vanished(
-            root: &Path,
-            agents: &dyn AgentStore,
-            agent: &Agent,
-            tasks: &[String],
-            reason: &str,
-        );
-        fn project_syncer(
-            cas_dir: &Path,
-            config: crate::cloud::CloudConfig,
-            project_id: &str,
-        ) -> crate::cloud::CloudSyncer;
-        async fn start(root: &Path, agent: &str, task: &str, brief: Option<bool>) -> Reply;
-        async fn task(&self, request: Parameters<TaskRequest>) -> Reply;
-        async fn coordination(&self, request: Parameters<CoordinationRequest>) -> Reply;
-        async fn factory(&self, request: Parameters<CoordinationRequest>) -> Reply;
-        async fn factory_request(&self, request: Parameters<FactoryRequest>) -> Reply;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

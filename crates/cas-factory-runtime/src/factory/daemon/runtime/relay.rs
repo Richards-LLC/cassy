@@ -45,7 +45,7 @@ impl PaneBuffer {
         Some(strip_ansi(&self.data.iter().skip(self.data.len() - len).copied().collect::<Vec<_>>()))
     }
 
-    pub(in crate::factory::daemon) fn append(&mut self, bytes: &[u8]) {
+    pub fn append(&mut self, bytes: &[u8]) {
         self.appended += bytes.len() as u64;
         self.data.extend(bytes);
         // Trim from the front if over capacity

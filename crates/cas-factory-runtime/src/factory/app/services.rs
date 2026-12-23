@@ -12,6 +12,7 @@ pub fn install<H: Host + 'static>(host: &'static H) {
     crate::host_slot::install(&HOST, host as &'static dyn Host, std::any::TypeId::of::<H>());
 }
 
+#[track_caller]
 pub fn services() -> &'static dyn Host {
     crate::host_slot::get(&HOST).expect("Cassy factory app host is not installed")
 }

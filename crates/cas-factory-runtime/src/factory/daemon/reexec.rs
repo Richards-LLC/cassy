@@ -447,7 +447,7 @@ fn restore_flags(originals: &[(RawFd, i32)]) {
         }
     }
 }
-pub(super) fn exec_image(
+pub fn exec_image(
     binary: &Path,
     manifest: RawFd,
     fallback: bool,

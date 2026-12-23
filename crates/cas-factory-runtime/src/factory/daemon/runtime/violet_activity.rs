@@ -657,7 +657,7 @@ impl WatchBook {
         sync_watch_directory(path)
     }
 
-    fn watch(&self, channel_id: &str, factory_session: &str) -> Option<&ChannelWatch> {
+    pub fn watch(&self, channel_id: &str, factory_session: &str) -> Option<&ChannelWatch> {
         self.watches
             .iter()
             .find(|w| w.channel_id == channel_id && w.factory_session == factory_session)
@@ -2364,7 +2364,7 @@ impl VioletWakeRuntime {
     }
 
     /// The owned sweep handle includes blocking apply, not just the read.
-    pub(super) async fn apply_sweep_results(&self, results: Vec<(String, Result<SweepRead, String>)>) -> Result<usize, String> {
+    pub async fn apply_sweep_results(&self, results: Vec<(String, Result<SweepRead, String>)>) -> Result<usize, String> {
         let state = std::sync::Arc::clone(&self.state);
         let cas_dir = self.cas_dir.clone();
         tokio::task::spawn_blocking(move || {

@@ -168,7 +168,7 @@ pub fn session_progress_named(session: &str) -> SessionProgressRead {
     }
 }
 
-pub(super) fn stall_session_progress_named(
+pub fn stall_session_progress_named(
     cas_dir: &std::path::Path,
     session: &str,
     focused_epic: Option<&str>,

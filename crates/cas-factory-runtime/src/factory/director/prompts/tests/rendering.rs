@@ -199,35 +199,6 @@ pub fn idle_notice_is_suppressed_by_an_assignment_only_the_fresh_snapshot_sees()
     );
 }
 
-// app-test #[test]
-pub fn gh1124_terminal_notice_uses_real_actor_without_assignee_echo() {
-    use crate::factory::director::integration::host;
-
-    host().for_each_terminal_notice(&|data, task, actor, shutdown| {
-        let status = task.status;
-        let inferred = DirectorEvent::TaskCompleted {
-            task_id: task.id.clone(),
-            task_title: task.title.clone(),
-            worker: task.assignee.clone().unwrap(),
-        };
-        let prompt = generate_prompt(
-            &inferred,
-            &data,
-            &data,
-            "supervisor",
-            &default_config(),
-            claude(),
-            codex(),
-            &HashSet::new(),
-            None,
-        );
-        assert!(
-            prompt.is_none(),
-            "{status:?} by {actor}, shutdown={shutdown}: actorless completion cannot credit the assignee or suggest assigning them: {prompt:?}"
-        );
-    });
-}
-
 #[test]
 pub fn test_task_assigned_prompt() {
     let task_title = "Implement feature X";

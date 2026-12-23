@@ -1,7 +1,7 @@
 //! Idle worker panes, process liveness and store contention for the shutdown tests.
 use super::super::super::imports::*;
 
-pub(super) fn idle_worker_pane(name: &str, harness: cas_mux::SupervisorCli) -> cas_mux::Pane {
+pub fn idle_worker_pane(name: &str, harness: cas_mux::SupervisorCli) -> cas_mux::Pane {
     let pty = cas_mux::Pty::spawn(
         name,
         cas_mux::PtyConfig {
@@ -19,7 +19,7 @@ pub(super) fn idle_worker_pane(name: &str, harness: cas_mux::SupervisorCli) -> c
 }
 
 /// Alive means the process exists and is not a zombie awaiting reaping.
-pub(super) fn alive(pid: u32) -> bool {
+pub fn alive(pid: u32) -> bool {
     if pid == 0 || pid > i32::MAX as u32 || !cas_runtime::process_liveness::pid_alive(pid) {
         return false;
     }
@@ -49,7 +49,7 @@ pub(super) fn alive(pid: u32) -> bool {
     }
 }
 
-pub(super) fn register_idle_worker(cas_dir: &std::path::Path, name: &str) {
+pub fn register_idle_worker(cas_dir: &std::path::Path, name: &str) {
     let mut agent = cas_types::Agent::new(format!("agent-{name}"), name.to_string());
     agent.role = cas_types::AgentRole::Worker;
     agent.agent_type = cas_types::AgentType::Worker;
@@ -58,7 +58,7 @@ pub(super) fn register_idle_worker(cas_dir: &std::path::Path, name: &str) {
 
 /// Hold a foreign SQLite write lock for `hold`, the contention a busy factory
 /// has. Returns once the lock is held.
-pub(super) fn hold_write_lock(cas_dir: &std::path::Path, hold: Duration) -> std::thread::JoinHandle<()> {
+pub fn hold_write_lock(cas_dir: &std::path::Path, hold: Duration) -> std::thread::JoinHandle<()> {
     let db = cas_dir.join("cas.db");
     let (held_tx, held_rx) = std::sync::mpsc::channel();
     let handle = std::thread::spawn(move || {

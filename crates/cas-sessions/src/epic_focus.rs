@@ -70,5 +70,5 @@ pub fn preferred_epic_id_from_session_metadata() -> Option<String> {
 /// and "who else is here" is only half the answer without "and what are they
 /// in the middle of".
 pub fn preferred_epic_id_from_session_metadata_named(session: &str) -> Option<String> {
-    preferred_epic_focus_from_session_metadata_named(session).epic_id
+    cas_runtime::factory_session::preferred_epic_id(session)
 }

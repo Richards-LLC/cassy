@@ -13,8 +13,8 @@
 
 #![cfg_attr(not(any(test, feature = "test-support")), deny(clippy::disallowed_methods))]
 #![cfg_attr(any(test, feature = "test-support"), allow(clippy::disallowed_methods))]
-// `cas` compiles this crate with `test-support` for the app tests it runs. The
-// tests this crate runs itself are not in that build, but their fixtures are.
+// `cas` compiles this crate with `test-support` so its `factory_app_tests` can
+// use these fixtures. The tests here are not in that build, so some go unused.
 #![cfg_attr(all(feature = "test-support", not(test)), allow(dead_code, unused_imports))]
 
 use cas_delivery::{

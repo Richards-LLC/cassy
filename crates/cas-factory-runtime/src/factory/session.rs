@@ -139,7 +139,7 @@ pub fn gui_socket_path(session_name: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-pub(super) fn bind_factory_socket(
+pub fn bind_factory_socket(
     path: &Path,
 ) -> std::io::Result<std::os::unix::net::UnixListener> {
     validate_socket_path(path, unix_socket_capacity(), "Factory")?;
@@ -288,7 +288,7 @@ pub mod tests {
     use super::session_fixtures::*;
     use crate::factory::session::*;
 
-    // app-test #[test]
+    #[test]
     pub fn stale_removal_retains_end_evidence() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
@@ -318,7 +318,7 @@ pub mod tests {
 
     }
 
-    // app-test #[test]
+    #[test]
     pub fn session_names_reread_only_on_change_and_retry_a_torn_record() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
@@ -344,7 +344,7 @@ pub mod tests {
         assert_eq!(names(&mut seen), None);
     }
 
-    // app-test #[test]
+    #[test]
     pub fn end_receipts_reread_only_when_the_ended_directory_changes() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
@@ -371,7 +371,7 @@ pub mod tests {
         assert_eq!(reasons(), ["again"], "a torn receipt leaves nothing cached");
     }
 
-    // app-test #[test]
+    #[test]
     pub fn failed_end_receipt_keeps_stale_metadata_for_retry() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();
@@ -390,7 +390,7 @@ pub mod tests {
     /// launches take, saved metadata without one, so a CAS_ROOT daemon's
     /// workers were never found. Daemon start paths save through
     /// `save_daemon_metadata`, which always records the store.
-    // app-test #[test]
+    #[test]
     pub fn daemon_metadata_names_the_daemons_store() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let store = tempfile::tempdir().unwrap();
@@ -406,7 +406,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn dead_cleanup_removes_both_sockets_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("dead", i32::MAX as u32);
@@ -436,7 +436,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn dead_record_cannot_unlink_live_listener_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("replaced", i32::MAX as u32);
@@ -449,7 +449,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn live_pid_preserves_even_unheld_sockets_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("alive", std::process::id());
@@ -486,7 +486,7 @@ pub mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    // app-test #[test]
+    #[test]
     pub fn readonly_discovery_retains_stale_sockets_cas_c636() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = recorded_session("inspect", i32::MAX as u32);
@@ -499,104 +499,7 @@ pub mod tests {
         assert!(metadata_path("inspect").exists());
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    // app-test #[test]
-    pub fn bind_and_cleanup_preserve_held_sockets_with_spaces_cas_c636() {
-        #[cfg(target_os = "macos")]
-        use socket_cleanup::macos::tests::with_empty_inventory;
-        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        use std::os::unix::ffi::OsStrExt;
-
-        // Darwin's sockaddr_un path is only 104 bytes; keep the disposable
-        // HOME short while still exercising spaces in the bound pathname.
-        let home = tempfile::tempdir_in("/tmp").unwrap();
-        let spaced_home = home.path().join("home with spaces");
-        fs::create_dir(&spaced_home).unwrap();
-        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
-            "HOME",
-            spaced_home.to_str().unwrap(),
-        )]);
-        let manager = SessionManager::new();
-        manager.ensure_dir().unwrap();
-        let path = socket_path("lease");
-        stale_socket(&path);
-        // Unrelated Darwin socket churn can invalidate every pair of reads.
-        // A conflicting pair must retain even this known-closed fixture.
-        #[cfg(target_os = "macos")]
-        assert_eq!(
-            with_empty_inventory(1, 2, || bind_factory_socket(&path))
-                .unwrap_err()
-                .kind(),
-            std::io::ErrorKind::AddrInUse
-        );
-        let inventory = cas_factory_ops::host::host().capture_runtime_inventory(false);
-        #[cfg(target_os = "macos")]
-        let live = with_empty_inventory(2, 2, || bind_factory_socket(&path)).unwrap();
-        #[cfg(target_os = "linux")]
-        let live = bind_factory_socket(&path).unwrap();
-        assert!(
-            inventory.validate().is_err(),
-            "socket binding invalidates inventory"
-        );
-        assert_eq!(
-            bind_factory_socket(&path).unwrap_err().kind(),
-            std::io::ErrorKind::AddrInUse
-        );
-        let datagram = std::os::unix::net::UnixDatagram::bind(gui_socket_path("lease")).unwrap();
-        let nonlistener_path = socket_path("bound");
-        // A bound stream socket need not listen. A refused connect must never
-        // be mistaken for proof that its filesystem entry has no holder.
-        // SAFETY: AF_UNIX and SOCK_STREAM are valid socket arguments; the
-        // return value is checked before it is used as a file descriptor.
-        let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
-        assert!(raw >= 0, "{}", std::io::Error::last_os_error());
-        // SAFETY: socket returned a fresh descriptor that is owned only here;
-        // this transfers it exactly once into OwnedFd.
-        let nonlistener = unsafe { OwnedFd::from_raw_fd(raw) };
-        // SAFETY: an all-zero sockaddr_un is a valid base for assigning its
-        // family, optional Darwin length, and NUL-terminated pathname below.
-        let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-        address.sun_family = libc::AF_UNIX as _;
-        let bytes = nonlistener_path.as_os_str().as_bytes();
-        assert!(bytes.len() < address.sun_path.len());
-        for (to, from) in address.sun_path.iter_mut().zip(bytes) {
-            *to = *from as _;
-        }
-        let length = std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1;
-        #[cfg(target_os = "macos")]
-        {
-            address.sun_len = length as _;
-        }
-        assert_eq!(
-            // SAFETY: nonlistener owns a live descriptor; address is initialized
-            // and length stays within sockaddr_un because bytes fit sun_path.
-            unsafe {
-                libc::bind(
-                    nonlistener.as_raw_fd(),
-                    (&address as *const libc::sockaddr_un).cast(),
-                    length as _,
-                )
-            },
-            0,
-            "{}",
-            std::io::Error::last_os_error()
-        );
-        assert!(std::os::unix::net::UnixStream::connect(&nonlistener_path).is_err());
-        manager.cleanup_stale().unwrap();
-        assert!(path.exists());
-        assert!(gui_socket_path("lease").exists());
-        assert!(nonlistener_path.exists());
-        drop((live, datagram, nonlistener));
-        #[cfg(target_os = "macos")]
-        with_empty_inventory(3, 3, || manager.cleanup_stale()).unwrap();
-        #[cfg(target_os = "linux")]
-        manager.cleanup_stale().unwrap();
-        assert!(!path.exists());
-        assert!(!gui_socket_path("lease").exists());
-        assert!(!nonlistener_path.exists());
-    }
-
-    // app-test #[test]
+    #[test]
     pub fn create_metadata_preserves_only_same_session_roster_holds_cas_60dd() {
         let home = tempfile::tempdir().unwrap();
         let _guard = crate::test_env_guard::TestEnvGuard::with_vars(&[(
@@ -663,7 +566,7 @@ pub mod tests {
         assert!(meta.to_string_lossy().contains("test-session.json"));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn test_create_metadata() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let meta = create_metadata(
@@ -686,7 +589,7 @@ pub mod tests {
         assert_eq!(meta.ws_port, Some(8080));
     }
 
-    // app-test #[test]
+    #[test]
     pub fn worker_count_uses_live_factory_registry_workers() {
         use crate::store::{AgentStore, SqliteAgentStore, init_cas_dir};
         use cas_types::{AgentRole, AgentStatus, AgentType};
@@ -788,7 +691,7 @@ pub mod tests {
     }
 
     /// cas-cef2: a session's pinned provisioner is removed with its metadata.
-    // app-test #[test]
+    #[test]
     pub fn removing_session_metadata_removes_its_pinned_provisioner_cas_cef2() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let manager = SessionManager::new();

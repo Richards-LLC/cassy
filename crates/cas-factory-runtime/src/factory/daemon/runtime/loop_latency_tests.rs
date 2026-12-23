@@ -469,7 +469,7 @@ pub async fn flv2_external_reminders_never_on_lane() {
 /// own lane (`LoopProgress::attach`) stays in report mode until C2c
 /// (cas-4491f): there the same calls are reported per site with their step
 /// and run as before.
-// app-test #[test]
+#[test]
 pub fn flv2_no_blocking_call_on_lanes() {
     use cas_runtime::agent_liveness::{ProcessTable as _, RealProcessTable};
     use cas_store::lane_guard::{self, BlockingKind, GuardMode, Lane};
@@ -497,7 +497,7 @@ pub fn flv2_no_blocking_call_on_lanes() {
             }
         }),
         (BlockingKind::Transcript, &|| {
-            let _ = test_hooks().transcript_has_in_flight_tool_call(
+            let _ = cas_observe::transcript_evidence::transcript_has_in_flight_tool_call(
                 &transcript,
                 cas_mux::SupervisorCli::Claude,
             );
@@ -599,7 +599,7 @@ pub fn flv2_no_blocking_call_on_lanes() {
 /// after earlier work in the pass has spent [`super::store_worker::PASS_STORE_WAIT_BUDGET`].
 /// Under brief write contention it must still enqueue and answer
 /// `MessageQueued`, not "semantic message enqueue failed" ("Not sent").
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn commander_send_queues_under_a_spent_pass_budget_and_brief_write_contention_cas_cd73() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
@@ -655,7 +655,7 @@ pub async fn commander_send_queues_under_a_spent_pass_budget_and_brief_write_con
 /// connection past the send's 2 s grant, and the operator saw "Not sent". The
 /// send now waits, with the client's next send behind it, and both are queued
 /// in order on the first pass after the store frees up.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn commander_send_outlasting_its_store_grant_is_retried_not_refused_cas_bcf50() {
     let dir = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();

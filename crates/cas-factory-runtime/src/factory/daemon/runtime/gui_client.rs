@@ -32,7 +32,7 @@ impl FactoryDaemon {
         }
     }
 
-    pub(super) fn finish_binding_intake_replies(&mut self) {
+    pub fn finish_binding_intake_replies(&mut self) {
         for (client, reply) in self.binding_intake.replies() {
             self.send_binding_intake_reply(client, reply);
         }
@@ -70,7 +70,7 @@ impl FactoryDaemon {
     }
 
     /// Accept new GUI client connections (non-blocking).
-    pub(super) fn accept_gui_clients(&mut self) -> bool {
+    pub fn accept_gui_clients(&mut self) -> bool {
         let mut any_new = false;
         loop {
             match self.gui_listener.accept() {
@@ -132,7 +132,7 @@ impl FactoryDaemon {
     }
 
     /// Process input from all GUI clients, returning whether any activity occurred.
-    pub(super) async fn process_gui_client_input(&mut self) -> bool {
+    pub async fn process_gui_client_input(&mut self) -> bool {
         self.finish_verifier_launches();
         let client_ids: Vec<usize> = self.gui_clients.keys().copied().collect();
         let mut disconnected = Vec::new();
@@ -212,7 +212,7 @@ impl FactoryDaemon {
     }
 
     /// Flush pending output to all GUI clients.
-    pub(super) fn flush_gui_client_output(&mut self) {
+    pub fn flush_gui_client_output(&mut self) {
         // A failed output write does not imply an empty input half. A sender
         // can send Input and close after this pass's input read (cas-b235).
         // Only process_gui_client_input may remove it, after draining frames.
@@ -321,7 +321,7 @@ impl FactoryDaemon {
     }
 
     /// Handle a single ClientMessage from a GUI client.
-    async fn handle_gui_message(&mut self, client_id: usize, msg: ClientMessage) {
+    pub async fn handle_gui_message(&mut self, client_id: usize, msg: ClientMessage) {
         // GH #1165: operator commands may touch the store under the pass
         // wait budget; terminal IO may not.
         let _operator_command = (!super::ws_client::is_terminal_io(&msg))
@@ -878,67 +878,4 @@ impl FactoryDaemon {
 #[cfg(any(test, feature = "test-support"))]
 pub mod verifier_tests {
     use super::*;
-
-    // app-test #[tokio::test]
-    pub async fn verifier_store_lookup_runs_outside_client_input_cas_d0f6() {
-        use super::super::lifecycle::lifecycle_test_hooks;
-        assert!(cas_review_facts::verdict::VERIFIER_FACTORY_STORE_BUDGET < lifecycle_test_hooks().verifier_factory_request_timeout());
-        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        let mut daemon = super::super::provisioning_tests::daemon(&root);
-        daemon.queue_jobs = super::super::prompt_queue_jobs::QueueJobs::start(
-            root.clone(), daemon.app.project_scope(),
-        );
-        let (stream, _peer) = UnixStream::pair().unwrap();
-        stream.set_nonblocking(true).unwrap();
-        daemon.gui_clients.insert(7, GuiConnection {
-            stream: tokio::io::unix::AsyncFd::with_interest(stream, tokio::io::Interest::READABLE).unwrap(),
-            read_buf: Vec::new(), write_buf: VecDeque::new(), pane_sizes: HashMap::new(),
-        });
-        use cas_store::{AgentStore, TaskStore};
-        let mut owner = cas_types::Agent::new_with_role(
-            "owner-d0f6".into(), "owner".into(), cas_types::AgentRole::Supervisor,
-        );
-        owner.factory_session = Some("different-session".into());
-        crate::store::open_agent_store(&root).unwrap().register(&owner).unwrap();
-        let task = cas_types::Task::new("cas-d0f6-review".into(), "Review".into());
-        crate::store::open_task_store(&root).unwrap().add(&task).unwrap();
-        let dispatch = cas_store::create_verification_dispatch_bound(
-            &root, &task.id, &owner.id, &owner.id,
-            &cas_types::VerificationProofBoundary::task(),
-            chrono::Utc::now() + chrono::Duration::minutes(5), false,
-        ).unwrap();
-        let shared = cas_store::shared_db::shared_connection(&root.join("cas.db")).unwrap();
-        let (held_tx, held_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let holder = std::thread::spawn(move || {
-            let _guard = shared.lock().unwrap();
-            held_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
-        });
-        held_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        {
-            let _budget = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
-            daemon.handle_gui_message(7, ClientMessage::LaunchVerifier {
-                dispatch_id: dispatch.id.clone(),
-            }).await;
-        }
-        // Release even on the red path, so an assertion never strands the lane.
-        release_tx.send(()).unwrap();
-        holder.join().unwrap();
-        // No reply is sent before the real store lookup has finished off-loop.
-        assert!(daemon.gui_clients[&7].write_buf.is_empty());
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                daemon.process_gui_client_input().await;
-                if !daemon.gui_clients[&7].write_buf.is_empty() { break; }
-                tokio::task::yield_now().await;
-            }
-        }).await.unwrap();
-        let bytes: Vec<_> = daemon.gui_clients.get_mut(&7).unwrap().write_buf.drain(..).collect();
-        let reply: DaemonMessage = serde_json::from_slice(&bytes[FRAME_HEADER_SIZE..]).unwrap();
-        assert!(matches!(reply, DaemonMessage::Error { client_ref: Some(id), message }
-            if id == dispatch.id && message.starts_with("verifier_factory_scope:")));
-    }
 }

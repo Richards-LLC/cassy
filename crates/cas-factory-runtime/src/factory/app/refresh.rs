@@ -588,7 +588,7 @@ impl FactoryApp {
         self.detect_supervisor_stall_at(Utc::now())
     }
 
-    pub(super) fn detect_supervisor_stall_at(&mut self, now: DateTime<Utc>) -> Option<DirectorEvent> {
+    pub fn detect_supervisor_stall_at(&mut self, now: DateTime<Utc>) -> Option<DirectorEvent> {
         if self.worker_host { return None; }
         use cas_store::ReminderStatus;
 
@@ -669,7 +669,7 @@ impl FactoryApp {
         }
     }
 
-    pub(super) fn supervisor_stall_event_is_current(
+    pub fn supervisor_stall_event_is_current(
         &self,
         event: &DirectorEvent,
         data: &DirectorData,

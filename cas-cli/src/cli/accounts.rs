@@ -62,10 +62,6 @@ impl TaskWorkflowHooks for Host {
         task::supervisor_decisions(root, task_id)
     }
 
-    fn notes_await_decision(&self, notes: &str) -> bool {
-        crate::ui::factory::notes_await_decision(notes)
-    }
-
     fn recorded_branches(&self, text: &str) -> Option<(String, Vec<(String, String)>)> {
         super::integrate::neon::recorded_branches(text)
     }

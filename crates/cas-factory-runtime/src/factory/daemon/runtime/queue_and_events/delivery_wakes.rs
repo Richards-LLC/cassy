@@ -950,7 +950,7 @@ impl FactoryDaemon {
     /// composers and drafts. A wake row remains pending until a handoff succeeds.
     /// cas-94a0: on standby only the operator and CAS lifecycle events wake the
     /// supervisor pane. Everything else stays queued in its inbox until resume.
-    pub(super) fn standby_denies(&self, sender: &WakeSender, source: &str, prompt: &str) -> bool {
+    pub fn standby_denies(&self, sender: &WakeSender, source: &str, prompt: &str) -> bool {
         crate::factory_standby::active(self.app.cas_dir(), &self.session_name)
             && Self::standby_wake_denied(sender, self.app.supervisor_name(), source, prompt)
     }
@@ -963,7 +963,7 @@ impl FactoryDaemon {
         )
     }
 
-    pub(super) fn row_is_supervisor_wake(
+    pub fn row_is_supervisor_wake(
         sender: &WakeSender,
         supervisor_name: &str,
         source: &str,
@@ -1334,7 +1334,7 @@ impl FactoryDaemon {
     /// original cas-893c behavior byte-for-byte, and a supervisor target is
     /// eligible only under [`Self::supervisor_wake_is_eligible`].
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn delivery_should_nudge_pane(
+    pub fn delivery_should_nudge_pane(
         data: &crate::factory::director::DirectorData,
         pane_target: &str,
         supervisor_name: &str,
@@ -1359,7 +1359,7 @@ impl FactoryDaemon {
 
     /// Reasoned form of [`Self::delivery_should_nudge_pane`] (cas-9e81) — the
     /// decision the delivery path actually records.
-    pub(super) fn delivery_wake_decision(
+    pub fn delivery_wake_decision(
         data: &crate::factory::director::DirectorData,
         pane_target: &str,
         supervisor_name: &str,

@@ -29,7 +29,7 @@ use cas_notices::director_prompt::DirectorPromptContext;
 pub use cas_notices::director_prompt::parse_director_prompt;
 pub use cas_runtime::factory_session::wake_daemon_after_enqueue;
 
-pub use provenance::{prepare_pty_machine_delivery, register_pty_machine_payload};
+pub use provenance::{origin_for_source, prepare_pty_machine_delivery, register_pty_machine_payload};
 
 /// cas-ac97 (GH #1153): wake detail for a PTY-channel delivery. The typed
 /// payload is the only wake this channel has, and it is not a turn until the
@@ -813,7 +813,7 @@ impl CommanderControl {
 /// connection, which presented this daemon's relay token. Every other
 /// client's `operator_verified` claim is dropped here, before the message is
 /// stamped and stored, so the queue column can be trusted by readers.
-pub(super) fn commander_control_from_message(
+pub fn commander_control_from_message(
     message: &crate::factory::protocol::ClientMessage,
     relay_trusted: bool,
 ) -> Option<CommanderControl> {
@@ -876,6 +876,7 @@ pub fn install<H: DeliveryHost + 'static>(host: &'static H) {
     crate::host_slot::install(&HOST, host as &'static dyn DeliveryHost, std::any::TypeId::of::<H>());
 }
 
+#[track_caller]
 pub fn delivery_host() -> &'static dyn DeliveryHost {
     crate::host_slot::get(&HOST).expect("Cassy delivery host is not installed")
 }
@@ -1033,7 +1034,7 @@ impl FactoryDaemon {
     /// cas-bea6: a `SendMessage` repeated with the same `client_ref` (a client
     /// resending after a lost receipt) is answered with the first receipt and
     /// enqueues nothing (`send_dedupe`).
-    pub(super) async fn dispatch_commander_control(
+    pub async fn dispatch_commander_control(
         &mut self,
         control: CommanderControl,
     ) -> anyhow::Result<Option<crate::factory::DaemonMessage>> {
@@ -2105,7 +2106,7 @@ fn log_director_delivery_metrics(
 pub mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
-// app-test #[test]
+#[test]
 pub fn commander_reply_queued_before_ask_confirmation_failure_is_not_retried() {
     let project = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(project.path()).unwrap();

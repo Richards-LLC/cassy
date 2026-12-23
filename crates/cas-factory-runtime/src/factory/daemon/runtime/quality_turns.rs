@@ -483,9 +483,9 @@ fn wake(
     queue: &dyn PromptQueueStore,
     agents: &[Agent],
 ) -> (WakeChannel, bool, Option<String>, Option<i64>) {
-    let ids = hooks().envelope_ids(prompt)
+    let ids = cas_workflow::mail_text::envelope_ids(prompt)
         .into_iter()
-        .chain(hooks().wake_named_ids(prompt));
+        .chain(cas_workflow::mail_text::wake_named_ids(prompt));
     let Some(row) = ids
         .filter_map(|id| queue.queued_prompt(id).ok().flatten())
         .find(|row| {

@@ -135,32 +135,32 @@ type TranscriptSource = (String, cas_mux::SupervisorCli, Option<String>);
 
 #[derive(Default)]
 pub struct MirrorScanState {
-    attachment: crate::factory_daemon_health::CommanderMirror,
-    turns: super::quality_turns::Scanner,
-    cursors: HashMap<String, TranscriptCursor>,
-    resolution_misses: HashMap<String, (TranscriptSource, Option<i64>, Instant, Duration)>,
+    pub attachment: crate::factory_daemon_health::CommanderMirror,
+    pub turns: super::quality_turns::Scanner,
+    pub cursors: HashMap<String, TranscriptCursor>,
+    pub resolution_misses: HashMap<String, (TranscriptSource, Option<i64>, Instant, Duration)>,
     /// Supervisors already warned about for this source (cas-ce9d).
-    unresolved_warned: HashMap<String, TranscriptSource>,
-    codex_ownership: RefCell<HashMap<PathBuf, RolloutOwnership>>,
-    activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
-    notes_activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
-    receipt_next_poll: HashMap<i64, Instant>,
-    published_inputs: HashSet<i64>,
-    published_answers: HashSet<String>,
-    published_notes: HashSet<String>,
-    pub(super) operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
-    pub(super) pending_operator_receipts: HashSet<i64>,
-    pub(super) finished_operator_receipts: Vec<i64>,
+    pub unresolved_warned: HashMap<String, TranscriptSource>,
+    pub codex_ownership: RefCell<HashMap<PathBuf, RolloutOwnership>>,
+    pub activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
+    pub notes_activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
+    pub receipt_next_poll: HashMap<i64, Instant>,
+    pub published_inputs: HashSet<i64>,
+    pub published_answers: HashSet<String>,
+    pub published_notes: HashSet<String>,
+    pub operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
+    pub pending_operator_receipts: HashSet<i64>,
+    pub finished_operator_receipts: Vec<i64>,
     #[cfg(any(test, feature = "test-support"))]
-    transcript_reads: usize,
+    pub transcript_reads: usize,
     #[cfg(any(test, feature = "test-support"))]
-    resolution_scans: usize,
+    pub resolution_scans: usize,
     #[cfg(any(test, feature = "test-support"))]
-    unresolved_warnings: usize,
+    pub unresolved_warnings: usize,
     #[cfg(any(test, feature = "test-support"))]
-    receipt_reads: usize,
+    pub receipt_reads: usize,
     #[cfg(any(test, feature = "test-support"))]
-    poll_clock: Option<std::time::Instant>,
+    pub poll_clock: Option<std::time::Instant>,
 }
 
 struct TranscriptCursor {
@@ -264,7 +264,7 @@ pub(super) fn unbound_codex_supervisor_rollout(
     )
 }
 
-pub(super) fn scan_supervisor_replies(
+pub fn scan_supervisor_replies(
     root: &Path,
     project_path: &Path,
     session: &str,
@@ -568,7 +568,7 @@ fn scan_transcripts(
             // completed before mirroring started; other turns are not
             // backfilled, so first activation never floods an old transcript.
             let terminal_question = match turn.prompt.as_deref()
-                .filter(|prompt| !hooks().is_harness_prompt(prompt))
+                .filter(|prompt| !cas_workflow::mail_text::is_harness_prompt(prompt))
                 .map(|prompt| queue.terminal_operator_turn_near(
                     session, prompt, turn.started_at, TERMINAL_TURN_MATCH_SECS,
                 )).transpose()
@@ -622,7 +622,7 @@ fn scan_transcripts(
                         .and_then(cas_store::QueueOrigin::verified_device_id)
                 })
                 .unwrap_or("*");
-            let text = bounded_reply(&hooks().redact_secrets(turn.text));
+            let text = bounded_reply(&crate::ai_enrichment::redact_secrets(turn.text).0);
             if text.is_empty()
                 || (prior.is_none() && terminal_question.is_none() && no_action_reply(&text)) {
                 continue;
@@ -726,7 +726,7 @@ fn mirror_note(
     if published.contains(&key) {
         return true;
     }
-    let text = bounded_reply(&hooks().redact_secrets(note.text));
+    let text = bounded_reply(&crate::ai_enrichment::redact_secrets(note.text).0);
     if !text.is_empty() && !no_action_reply(&text) {
         let kind = crate::factory::OperatorTurnKind::Progress;
         let summary: String = text.lines().next().unwrap_or("").chars().take(120).collect();

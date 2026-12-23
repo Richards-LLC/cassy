@@ -161,15 +161,9 @@ pub use cas_workflow::task_ownership;
 pub use cas_delivery::task_simulators;
 pub use cas_delivery::db_branch;
 pub use cas_delivery::deliverable;
-/// `cas_hooks` without its host seam, plus the provenance writer only this
-/// application's PTY delivery may call.
+/// `cas_hooks` without its host seam.
 pub mod hooks {
     pub use cas_hooks::*;
-
-    pub mod delivery_provenance {
-        pub use cas_hooks::delivery_provenance::{consume, origin_for_source};
-        pub(crate) use crate::ops::delivery_provenance::register;
-    }
 
     /// Shadows `cas_hooks::integration`, so `cas::hooks::integration` does not
     /// resolve; only `ops/hooks_adapter.rs` names the host seam.
@@ -263,6 +257,7 @@ mod hooks_app_tests {
     mod attribution;
     mod codemap;
     mod context;
+    mod delivery_provenance;
     mod demoted_guards;
     mod docs_freshness;
     mod factory_auto_approve;
@@ -411,6 +406,60 @@ mod workflow_app_tests {
     mod task_ownership;
     mod worker_lifecycle;
     mod worker_sandbox_profile;
+}
+
+/// Tests that drive `cas_factory_runtime` through this application host.
+#[cfg(test)]
+mod factory_app_tests {
+    mod app;
+    mod app_director_refresh;
+    mod busy_claude_delivery;
+    mod ci_watch;
+    mod commander;
+    mod commander_mirror;
+    mod communication_summary;
+    mod delivery;
+    mod delivery_evidence;
+    mod delivery_receipt;
+    mod director_refresh;
+    mod epic_workers;
+    mod gh_1153_idle_pty_delivery;
+    mod inject_command;
+    mod merge_alert;
+    mod merge_queue_return;
+    mod message_attention;
+    mod peer_mailbox_wake;
+    mod pending_delivery;
+    mod process;
+    mod progress_watchdog;
+    mod prompt_queue_jobs;
+    mod queue_and_events;
+    mod recipient_wake;
+    mod reexec;
+    mod relay_jobs;
+    mod reminder_dispatch;
+    mod reminder_lifecycle;
+    mod rendering;
+    mod session;
+    mod shutdown;
+    mod spawn_base;
+    mod spawn_readiness;
+    mod stall_nudge_rework;
+    mod supervisor_auto_clear;
+    mod supervisor_commands;
+    mod supervisor_decision_wake;
+    mod supervisor_notice;
+    mod supervisor_single_turn;
+    mod usage_limit_relay;
+    mod verifier;
+    mod violet_activity;
+    mod violet_intake;
+    mod worker_attention;
+    mod worker_hooks;
+    mod worker_idle;
+    mod worker_mcp;
+    mod worker_reply_wake;
+    mod worker_stall;
 }
 
 /// Tests that drive `cas_factory_ops` through this application host.

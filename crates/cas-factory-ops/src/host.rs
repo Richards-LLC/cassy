@@ -237,11 +237,11 @@ pub fn host() -> &'static dyn FactoryOpsHost {
     if let Some(host) = HOST.get() {
         return *host;
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         &UnitTestHost
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     panic!("cas-factory-ops host not installed; call cas_factory_ops::host::install first")
 }
 
@@ -249,15 +249,15 @@ pub fn host() -> &'static dyn FactoryOpsHost {
 /// instrumentation has no request, shared server or managed sync to consult,
 /// so those calls are neutral; every other call fails the test, which then
 /// belongs in the application's tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 struct UnitTestHost;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn needs_application(service: &str) -> ! {
     panic!("{service} needs the cas application host; test this path from cas-cli")
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl FactoryOpsHost for UnitTestHost {
     fn mutation_phase(&self, _name: &'static str) -> Box<dyn std::any::Any> {
         Box::new(())

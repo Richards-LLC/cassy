@@ -211,7 +211,7 @@ pub struct RelayOperatorAlert {
 /// relay whose task has already moved on is left alone. Returns only alerts
 /// created by this call.
 #[cfg(any(test, feature = "test-support"))]
-pub(in super::super) fn escalate_undelivered_supervisor_relays(
+pub fn escalate_undelivered_supervisor_relays(
     cas_dir: &std::path::Path,
     queue: &dyn cas_store::PromptQueueStore,
     factory_session: &str,
@@ -517,7 +517,7 @@ impl FactoryDaemon {
     /// each fallback once, durably; a failed write releases the claim so a
     /// later sweep retries. (A crash between claim and write leaves the claim
     /// held: the row is then read by `inbox_poll`, which the pointer names.)
-    pub(in super::super) async fn fallback_unsurfaced_teams_pointers(
+    pub async fn fallback_unsurfaced_teams_pointers(
         &mut self, _queue: &dyn cas_store::PromptQueueStore,
     ) {
         use super::super::relay_jobs::{Relay, RelayOutput};
@@ -780,7 +780,7 @@ impl FactoryDaemon {
     /// cas-4491f: the notice states and the candidates are read by a
     /// `RelayRead` job, and the alerts are written on the store worker; the
     /// notifications and the log line follow on the loop.
-    pub(in super::super) fn escalate_undelivered_supervisor_relays(&mut self) {
+    pub fn escalate_undelivered_supervisor_relays(&mut self) {
         use super::super::relay_jobs::{Relay, RelayOutput};
         self.drain_relay_jobs();
         let cas_dir = self.app.cas_dir().to_path_buf();

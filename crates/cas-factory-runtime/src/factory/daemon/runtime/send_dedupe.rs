@@ -360,7 +360,7 @@ pub mod tests {
     /// End to end on the real prompt queue: the daemon's enqueue behind the
     /// dedupe stores one row for a send and its resend, and both answers name
     /// that row.
-    // app-test #[test]
+    #[test]
     pub fn a_resend_through_the_real_queue_is_stored_once() {
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();

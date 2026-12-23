@@ -1,9 +1,115 @@
 //! Register machine prompt provenance before the harness submits a PTY turn.
+//!
+//! `cas_hooks::delivery_provenance::consume` takes the envelope in the
+//! recipient's prompt hook. The writer is private to this module, so nothing
+//! else can mint a machine envelope for an undelivered payload.
 
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+
+use cas_core::hooks::types::{MachinePromptOrigin, MachinePromptProvenance};
 use cas_mux::SupervisorCli;
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-use crate::factory::daemon::hooks;
 use super::frame_pty_payload;
+
+/// Classify a delivery source without looking at the delivered display text.
+pub fn origin_for_source(source: &str) -> MachinePromptOrigin {
+    if source.eq_ignore_ascii_case("director") {
+        MachinePromptOrigin::DirectorGenerated
+    } else if source.starts_with("lifecycle-wake:") {
+        MachinePromptOrigin::LifecycleRelay
+    } else {
+        MachinePromptOrigin::AgentAuthored
+    }
+}
+
+/// The directory and record `cas_hooks::delivery_provenance::consume` reads.
+const ENVELOPE_DIR: &str = "hook-delivery-provenance";
+const ENVELOPE_TTL_SECONDS: i64 = 30;
+
+#[derive(Serialize, Deserialize)]
+struct PendingEnvelope {
+    nonce: Uuid,
+    recipient: String,
+    payload: String,
+    provenance: MachinePromptProvenance,
+    expires_at: DateTime<Utc>,
+}
+
+/// Register one exact machine payload for its recipient at the sole PTY
+/// delivery boundary.
+///
+/// A random nonce makes identical payloads independently consumable. A crashed
+/// turn leaves at most a short-lived envelope, then expiry prevents a later
+/// operator prompt with the same text from being classified as a relay.
+fn write_envelope(
+    cas_root: &Path,
+    recipient: &str,
+    payload: &str,
+    source: &str,
+    notification_id: Option<i64>,
+) -> io::Result<()> {
+    let now = Utc::now();
+    let nonce = Uuid::new_v4();
+    let generated_id = now.timestamp_nanos_opt().unwrap_or_default();
+    let envelope = PendingEnvelope {
+        nonce,
+        recipient: recipient.to_string(),
+        payload: payload.to_string(),
+        provenance: MachinePromptProvenance {
+            notification_id: notification_id.unwrap_or(generated_id),
+            origin: origin_for_source(source),
+            queued_at: now.to_rfc3339(),
+            delivery: "first-delivery".to_string(),
+        },
+        expires_at: now + Duration::seconds(ENVELOPE_TTL_SECONDS),
+    };
+
+    let directory = cas_root.join(ENVELOPE_DIR);
+    fs::create_dir_all(&directory)?;
+    prune_expired(&directory, now);
+    let temporary = directory.join(format!("{nonce}.tmp"));
+    let path = directory.join(format!("{nonce}.json"));
+    let write_result = (|| -> io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        serde_json::to_writer(&mut file, &envelope).map_err(io::Error::other)?;
+        file.write_all(b"\n")?;
+        file.sync_data()?;
+        fs::rename(&temporary, path)
+    })();
+    if write_result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    write_result
+}
+
+fn prune_expired(directory: &Path, now: DateTime<Utc>) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let Ok(file) = OpenOptions::new().read(true).open(&path) else {
+            continue;
+        };
+        let remove = serde_json::from_reader::<_, PendingEnvelope>(file)
+            .map(|envelope| envelope.expires_at <= now)
+            .unwrap_or(true);
+        if remove {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
 
 /// Prepare the exact machine turn for PTY injection.
 ///
@@ -43,7 +149,7 @@ pub fn register_pty_machine_payload(
             source.to_string(),
         );
         move || {
-            if let Err(error) = hooks().register_provenance(
+            if let Err(error) = write_envelope(
                 &cas_dir,
                 &recipient,
                 &payload,

@@ -125,36 +125,6 @@ pub(super) fn context_notice_key(root: &std::path::Path, agent: &cas_types::Agen
     format!("{}|{}|{}", root.display(), agent.id, agent.cc_session_id.as_deref().unwrap_or_default())
 }
 
-pub fn worker_context_usage(
-    root: &std::path::Path,
-    agent: &cas_types::Agent,
-    path: &std::path::Path,
-) -> Option<ContextUsage> {
-    let cli = worker_cli_from_agent(agent);
-    if matches!(cli, cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex)
-        && let Some(boundary) = agent.factory_session.as_deref().and_then(|session| {
-            crate::factory_context_reset::worker_recycle_boundary(root, session, &agent.name)
-        })
-    {
-        // Registration can follow a valid current-session usage record.
-        // Only an actual stop/relaunch makes an older rollout predecessor data.
-        let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-        if chrono::DateTime::<chrono::Utc>::from(modified) < boundary {
-            return None;
-        }
-    }
-    let mut usage = read_context_usage_from_tail_for_cli(path, cli)?;
-    // cas-f030: Claude transcripts carry no window; its statusline input
-    // reports one per session, which the checkpoint limit is a percent of.
-    if usage.model_context_window.is_none() {
-        // A confirmed clear keeps the agent ID and moves cc_session_id.
-        let session = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
-        usage.model_context_window =
-            cas_workflow::supervisor_auto_clear::harness_window(root, session);
-    }
-    Some(usage)
-}
-
 pub(super) fn context_notice_buckets() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
     static BUCKETS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> = std::sync::OnceLock::new();
     BUCKETS.get_or_init(Default::default)
@@ -218,44 +188,4 @@ pub(crate) fn format_context_checkpoint_status(
         .map(String::as_str)
         .unwrap_or("unknown branch");
     format!("\n    state: compacting / heads-down — will resume {task} on {branch}")
-}
-
-/// Read the bounded tail of a JSONL session transcript and return the total
-/// input-token count from the most recent assistant message that carries usage.
-///
-/// **Why tail-only?** Session transcripts grow throughout a session and can
-/// reach tens of MB. Reading the full file on every `worker_status` poll
-/// would violate the latency AC (cas-573c). The tail approach reads a
-/// bounded slice (`read_transcript_tail`, 256 KB) and scans it
-/// backward for the latest assistant entry — the freshest usage snapshot.
-///
-/// Returns `None` when the file can't be opened, the tail has no parseable
-/// assistant entry with a `usage` field, or any I/O error occurs.
-pub(crate) fn read_context_usage_from_tail(path: &std::path::Path) -> Option<u64> {
-    read_context_usage_from_tail_for_cli(path, cas_mux::SupervisorCli::Claude)
-        .map(|usage| usage.input_tokens)
-}
-
-/// Harness-aware live-context reader. Without a reported window, observed
-/// input is deliberately not classified as remaining capacity. Codex
-/// reports both the latest prompt occupancy and its actual context window in
-/// each rollout `token_count` event. Grok rows carry the running context size;
-/// its window comes from the `signals.json` beside the transcript.
-pub(crate) fn read_context_usage_from_tail_for_cli(
-    path: &std::path::Path,
-    cli: cas_mux::SupervisorCli,
-) -> Option<ContextUsage> {
-    let buf = super::transcripts::read_transcript_tail(path)?;
-
-    for line in buf.lines().rev() {
-        if let Ok(value) = serde_json::from_str(line)
-            && let Some(mut usage) = context_usage(&value, cli)
-        {
-            if cli == cas_mux::SupervisorCli::Grok {
-                usage.model_context_window = grok_context_window(path);
-            }
-            return Some(usage);
-        }
-    }
-    None
 }

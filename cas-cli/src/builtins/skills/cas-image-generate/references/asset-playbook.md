@@ -1,8 +1,13 @@
 # Asset playbook
 
-Research basis: a provider survey compiled 2026-08-29. The hosted route in this
-skill is Google Nano Banana; the other surveyed providers are retained as
-explicitly unwired references in [providers.md](providers.md).
+Research basis: a provider survey compiled 2026-08-29. The default hosted route
+is Google Nano Banana; GPT Image 2 through the Home Gateway is the explicit
+alternative. Other surveyed providers stay unwired in [providers.md](providers.md).
+
+The table names Nano Banana tiers. With `--provider gateway`, read NB2 as
+`--tier draft` and NB Pro as `--tier final`; the `--aspect` and `--size` values
+stay the same. Keep one provider across a set, and check the dimensions the
+helper prints before cropping.
 
 ## Routing and presets
 

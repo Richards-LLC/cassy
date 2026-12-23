@@ -32,8 +32,8 @@ more legible at small sizes than a generated raster.
 | Painterly or complex illustration | Generate raster | Many irregular details would make hand-authored paths brittle. |
 | Organic mark, such as the Cassy ribbon-C | Generate approved raster, then raster-to-vector | A human checks the trace at target sizes and cleans its paths. |
 
-Do not ask Nano Banana to return production SVG. It is the raster route. Do not
-trace a raster merely because a file extension says `.svg`: an SVG containing a
+Do not ask an image model to return production SVG; both providers return
+rasters. Do not trace a raster merely because a file extension says `.svg`: an SVG containing a
 single embedded bitmap is still a raster asset and does not meet the vector
 requirement.
 
@@ -226,29 +226,44 @@ Verify actual alpha and rendered silhouettes at 16px, 24px, 32px, 48px,
 transparency. Preserve the SVG master even when a framework also asks for
 `favicon.ico`.
 
-For generated raster sets, keep a reviewed PNG master and create WebP only
-when the local encoder is available:
+For generated raster sets, keep a reviewed PNG master and derive WebP widths
+from its real size. This Pillow recipe never upscales and prints every file it
+writes:
 
 ```bash
-if command -v cwebp >/dev/null 2>&1; then
-  cwebp -q 82 public/assets/generated/hero.png \
-    -o public/assets/generated/hero.webp
-elif command -v magick >/dev/null 2>&1; then
-  magick public/assets/generated/hero.png -quality 82 \
-    public/assets/generated/hero.webp
-else
-  printf '%s\n' 'No cwebp or ImageMagick; retain the reviewed PNG'
-fi
+python3 - public/assets/generated/hero.png <<'PY'
+import sys
+from pathlib import Path
+from PIL import Image
+
+master = Path(sys.argv[1])
+image = Image.open(master).convert("RGBA")
+for width in sorted({w for w in (640, 1280, 1920) if w < image.width} | {image.width}):
+    height = round(image.height * width / image.width)
+    output = master.with_name(f"{master.stem}-{width}.webp")
+    image.resize((width, height), Image.Resampling.LANCZOS).save(output, quality=82)
+    print(output, f"{width}x{height}")
+PY
 ```
 
-Expose responsive variants with `srcset`, preserving the intrinsic fallback:
+Without Pillow, run `cwebp -q 82 -resize 640 0 hero.png -o hero-640.webp` once
+per width, or keep the PNG if neither is installed.
+
+List only the files the recipe printed, and set `width` and `height` to the
+size of the `src` file. For a 1536x1024 master:
 
 ```html
-<img src="/assets/generated/hero-1280.webp"
-     srcset="/assets/generated/hero-640.webp 640w, /assets/generated/hero-1280.webp 1280w, /assets/generated/hero-1920.webp 1920w"
+<img src="/assets/generated/hero-1536.webp"
+     srcset="/assets/generated/hero-640.webp 640w, /assets/generated/hero-1280.webp 1280w, /assets/generated/hero-1536.webp 1536w"
      sizes="(max-width: 800px) 100vw, 1280px"
+     width="1536" height="1024"
+     style="width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; object-position: 70% 50%"
      alt="Descriptive subject">
 ```
+
+Set `aspect-ratio` and `object-position` for the layout, then check the crop at
+phone and desktop widths: the subject stays in frame and the area behind the
+copy stays quiet. If one crop cannot do both, crop a separate phone master.
 
 Keep web-delivered files under `public/` when the framework serves that tree
 as-is. Keep source brand masters and token-driven SVG under `assets/brand/`

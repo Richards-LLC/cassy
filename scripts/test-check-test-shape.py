@@ -1051,7 +1051,7 @@ fn kept() {
             self.assertEqual(findings(header + moved, kept), (0, []))
             in_module = origin.read_text()
             origin.write_text('// rest\n')
-            self.assertEqual(findings(header.replace('legacy.rs', 'shared.rs') + shared, kept), (0, []))
+            self.assertEqual(findings(header.replace('legacy.rs', 'shared.rs') + '#[test]\n' + shared, kept), (0, []))
             origin.write_text(in_module)
             # The origin is also found by its new name after a rename.
             git('mv', 'server/src/legacy.rs', 'server/src/renamed.rs')

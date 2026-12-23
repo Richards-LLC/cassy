@@ -27,12 +27,10 @@ impl Backend for OpenCode {
             // Keep subagents disabled: the gated matrix did not request or
             // attribute a child OpenCode agent.
             supports_subagents: CapabilityState::Unknown,
-            // Ctrl+C cancellation needs output-quiescence polling before a
-            // follow-up submit; the immediate flat-sleep path lost the turn.
+            // Cancelling is a key sequence, so wait for the screen to settle
+            // before the follow-up.
             supports_textbox_submit: false,
-            // A 1,532-byte raw single-write prompt plus CR submitted and
-            // round-tripped in the exported 1.18.23 session. OpenCode does not
-            // need Codex's explicit bracketed-paste framing.
+            // 2.6.7 took a 33-line prompt exactly, written raw in one go.
             requires_bracketed_paste_injection: false,
             tool_prefix: "cas_",
         }
@@ -101,11 +99,38 @@ impl Backend for OpenCode {
         config
     }
 
+    fn settle_launch(&self, config: &mut PtyConfig) -> crate::error::Result<()> {
+        cas_pty::settle_opencode_launch(config)
+            .map_err(|reason| crate::error::Error::pty(format!("refusing to launch opencode: {reason}")))
+    }
+
+    /// 2.x cancels on a second Esc; Ctrl+C now quits it. With an empty composer
+    /// a cancel also puts the old prompt back there some time later, on top of
+    /// whatever was typed next, so a character stands in it meanwhile. The arm
+    /// that a first Esc sets can expire under the second (its timer runs from
+    /// an earlier cancel), hence the third. Live on 2.6.7: 28 of 28 cancels.
     fn turn_cancel_bytes(&self) -> &'static [u8] {
-        // Live 1.18.23 PTY evidence: Esc did not interrupt `bash sleep 20`
-        // and corrupted the first byte of the queued follow-up; Ctrl+C
-        // aborted the tool and retained the TUI process.
-        &[0x03]
+        b"\x1b"
+    }
+
+    fn turn_cancel_follow_up(&self) -> &'static [&'static [u8]] {
+        &[b".\x1b", b"\x1b", b"\x7f"]
+    }
+
+    /// Select to the start (Shift+Home), then Backspace: an operator's own Esc
+    /// Esc leaves the cancelled prompt in the composer.
+    fn composer_clear_bytes(&self) -> &'static [u8] {
+        b"\x1b[1;2H\x7f"
+    }
+
+    /// The footer names the agent only once the configured agents have loaded.
+    /// A prompt sent earlier runs as OpenCode's own `build` agent.
+    fn ready_marker(&self, kind: &crate::PaneKind) -> Option<&'static str> {
+        match kind {
+            crate::PaneKind::Worker => Some("Cassy-Worker"),
+            crate::PaneKind::Supervisor => Some("Cassy-Supervisor"),
+            _ => None,
+        }
     }
 }
 
@@ -200,7 +225,7 @@ mod tests {
             .expect("inline OpenCode config");
         let inline: serde_json::Value = serde_json::from_str(inline).expect("valid config JSON");
         assert_eq!(
-            inline["provider"]["qwencloud"]["options"]["baseURL"],
+            inline["providers"]["qwencloud"]["settings"]["baseURL"],
             "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
         );
         assert_eq!(inline["agent"]["cassy-worker"]["variant"], "xhigh");

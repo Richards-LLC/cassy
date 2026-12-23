@@ -632,13 +632,26 @@ fn opencode_support_claim_gate_refuses_unreceipted_routes_before_queueing() {
     let mut env = TestEnvGuard::temp_home();
     env.remove(OPENCODE_ACCEPTED_EFFORTS_ENV);
     env.remove(crate::opencode_preflight::DASHSCOPE_API_KEY_ENV);
-    for selector in ["local/qwen3.8", "alibaba/qwen3.8-max"] {
-        let json = build_spawn_spec_json(Some("opencode"), Some(selector), None)
-            .expect("selector remains syntactically valid");
-        let spec = decoded_spawn_spec(&json);
-        let error = preflight_hosted_opencode_specs(&[spec])
-            .expect_err("unreceipted route must fail before queue insertion");
-        assert!(error.contains("pending-conformance"), "{error}");
+    let bin = tempfile::tempdir().unwrap();
+    env.set("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
+    let install = |refused: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        let opencode = bin.path().join("opencode");
+        let answer: String = refused.split(' ').map(|flag| format!("echo '  Unrecognized flag: {flag} in command opencode' >&2\n")).collect();
+        std::fs::write(&opencode, format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9.9 && exit 0\n{answer}exit 1\n")).unwrap();
+        std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    // A broken upgrade is named as one, ahead of the missing receipt.
+    for (refused, reason) in [("--cassy-flag-check", "pending-conformance"), ("--standalone --cassy-flag-check", "9.9.9 refuses --standalone")] {
+        install(refused);
+        for selector in ["local/qwen3.8", "alibaba/qwen3.8-max"] {
+            let json = build_spawn_spec_json(Some("opencode"), Some(selector), None)
+                .expect("selector remains syntactically valid");
+            let spec = decoded_spawn_spec(&json);
+            let error = preflight_hosted_opencode_specs(&[spec])
+                .expect_err("the spawn must fail before queue insertion");
+            assert!(error.contains(reason), "{error}");
+        }
     }
 }
 

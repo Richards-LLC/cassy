@@ -1,11 +1,125 @@
-//! OpenCode account-root layout helpers.
+//! OpenCode launch check and account-root layout helpers.
 //!
 //! OpenCode's `OPENCODE_CONFIG_DIR` only relocates the project configuration.
 //! An isolated Cassy worker therefore scopes all four XDG roots under one
 //! account root.  These helpers only resolve and render environment entries;
 //! they deliberately do not create directories or copy credentials.
 
+use crate::PtyConfig;
+use crate::codex_hook_warning::{ProbeOutput, executable_in, probe_in};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Environment variable naming an agent's own OpenCode database file.
+pub(crate) const DATABASE_ENV: &str = "OPENCODE_DB";
+
+/// A flag no OpenCode has. OpenCode names every flag it does not know before it
+/// starts anything, so adding this one tests the real launch arguments without
+/// opening a session.
+const FLAG_CHECK: &str = "--cassy-flag-check";
+
+/// 2.6.7 answers the flag check in 0.05 s and lists models in 1.6 s.
+const PROBE_BUDGET: Duration = Duration::from_secs(15);
+
+/// Run the launch's own OpenCode, with `args` in place of the launch arguments.
+fn probe(config: &PtyConfig, args: Option<&[&str]>) -> Result<ProbeOutput, String> {
+    let command = config.effective_command();
+    // A worker may run under `nice`; keep that wrapper.
+    let wrapper = config.args.iter().position(|arg| config.command != command && arg == command);
+    let mut full = config.args.clone();
+    if let Some(args) = args {
+        full.truncate(wrapper.map_or(0, |index| index + 1));
+        full.extend(args.iter().map(|arg| arg.to_string()));
+    } else {
+        full.push(FLAG_CHECK.to_string());
+    }
+    executable_in(config)
+        .ok_or_else(|| "the `opencode` command was not found".to_string())
+        .and_then(|executable| {
+            probe_in(&executable, config, &full, PROBE_BUDGET)
+                .ok_or_else(|| format!("`opencode` did not answer within {} s", PROBE_BUDGET.as_secs()))
+        })
+}
+
+/// Check that the installed OpenCode accepts every flag this launch passes.
+fn check_opencode_flags(config: &PtyConfig) -> Result<(), String> {
+    let output = probe(config, None)?;
+    let refused: Vec<&str> = output
+        .stderr
+        .lines()
+        .filter_map(|line| line.split_once("Unrecognized flag: ")?.1.split_whitespace().next())
+        .collect();
+    if refused == [FLAG_CHECK] {
+        return Ok(());
+    }
+    let version = probe(config, Some(&["--version"])).map_or_else(
+        |_| "of unknown version".to_string(),
+        |output| output.stdout.trim().to_string(),
+    );
+    let refused: Vec<&str> = refused.into_iter().filter(|flag| *flag != FLAG_CHECK).collect();
+    let problem = if refused.is_empty() {
+        "does not check its launch flags the way OpenCode 2.x does".to_string()
+    } else {
+        format!("refuses {}, which Cassy starts it with", refused.join(", "))
+    };
+    Err(format!(
+        "the installed OpenCode {version} {problem}. Install a version Cassy supports (checked on 2.6.7)"
+    ))
+}
+
+/// The same check on a bare worker launch, for a caller with nothing to launch yet.
+pub fn check_opencode_install() -> Result<(), String> {
+    let folder = std::env::current_dir().map_err(|error| error.to_string())?;
+    check_opencode_flags(&PtyConfig::opencode("flag-check", "worker", folder, None, None, None, None, None, None))
+}
+
+/// Make the launch run the model it names, or say why it cannot.
+///
+/// OpenCode answers a missing model by quietly running another one, possibly a
+/// hosted one, so this refuses a model OpenCode does not list and turns off
+/// every other model it does.
+pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
+    for variable in [DATABASE_ENV, "XDG_STATE_HOME"] {
+        let folder = config.env.iter().rev().find(|(key, _)| key == variable);
+        if let Some(folder) = folder.and_then(|(_, path)| Path::new(path).parent()) {
+            std::fs::create_dir_all(folder)
+                .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
+        }
+    }
+    check_opencode_flags(config)?;
+
+    let inline = config
+        .env
+        .iter()
+        .rposition(|(key, _)| key == "OPENCODE_CONFIG_CONTENT")
+        .ok_or("the launch has no OpenCode configuration")?;
+    let mut settings: serde_json::Value = serde_json::from_str(&config.env[inline].1)
+        .map_err(|error| format!("the launch's OpenCode configuration is not JSON: {error}"))?;
+    let agent = settings["default_agent"].as_str().unwrap_or_default();
+    let model = settings["agent"][agent]["model"]
+        .as_str()
+        .ok_or("no model was named, and OpenCode would pick one itself. Name one as provider/model")?
+        .to_string();
+
+    let output = probe(config, Some(&["models", "--standalone"]))?;
+    if !output.success {
+        let reason = output.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
+        return Err(format!("OpenCode could not list its models: {}", reason.unwrap_or("no reason given")));
+    }
+    let listed: Vec<&str> = output.stdout.lines().map(str::trim).filter(|line| line.contains('/')).collect();
+    if !listed.contains(&model.as_str()) {
+        let available = if listed.is_empty() { "none".to_string() } else { listed.join(", ") };
+        return Err(format!(
+            "OpenCode does not offer the model {model}, and would run another in its place. Available from that provider: {available}"
+        ));
+    }
+    for other in listed.into_iter().filter(|other| *other != model) {
+        let (provider, id) = other.split_once('/').expect("listed models carry a provider");
+        settings["providers"][provider]["models"][id]["disabled"] = true.into();
+    }
+    config.env[inline].1 = settings.to_string();
+    Ok(())
+}
 
 /// Environment variable carrying the selected OpenCode account root.
 pub const ACCOUNT_ROOT_ENV: &str = "CAS_OPENCODE_ACCOUNT_DIR";
@@ -111,6 +225,60 @@ mod tests {
         env.iter()
             .find_map(|(candidate, value)| (candidate == key).then_some(value.as_str()))
             .unwrap_or_else(|| panic!("missing {key}"))
+    }
+
+    /// Launch `model` on a stand-in that answers like OpenCode 2.6.7, except
+    /// that it does not know the flags in `unknown`.
+    #[cfg(unix)]
+    fn settle(model: Option<&str>, unknown: &str) -> Result<serde_json::Value, String> {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = crate::test_env_guard::TestEnvGuard::new();
+        let root = TempRoot::new();
+        let binary = root.path().join("opencode");
+        let script = r#"#!/bin/sh
+case "$1" in
+  --version) echo 9.9.9; exit 0 ;;
+  models) [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\n'; exit 0 ;;
+esac
+code=0
+for flag in "$@"; do
+  case " UNKNOWN --cassy-flag-check " in *" $flag "*) echo "  Unrecognized flag: $flag in command opencode" >&2; code=1 ;; esac
+done
+exit $code
+"#;
+        std::fs::write(&binary, script.replace("UNKNOWN", unknown)).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut config = PtyConfig::opencode(
+            "worker", "worker", root.path().to_path_buf(), None, None, None, model, Some("high"), None,
+        );
+        config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", root.path().display())));
+        settle_opencode_launch(&mut config)?;
+        let inline = value(&config.env, "OPENCODE_CONFIG_CONTENT");
+        Ok(serde_json::from_str(inline).unwrap())
+    }
+
+    /// 2.6.7 ran `mock` when a launch named `mockp/nope`, and once sent a
+    /// prompt to a free hosted model.
+    #[cfg(unix)]
+    #[test]
+    fn a_launch_runs_the_model_it_names_or_stops() {
+        let settled = settle(Some("local/qwen3.8"), "").unwrap();
+        let disabled = |provider: &str, model: &str| settled["providers"][provider]["models"][model]["disabled"].clone();
+        assert_eq!(disabled("local", "other"), true);
+        assert_eq!(disabled("opencode", "free"), true);
+        assert!(disabled("local", "qwen3.8").is_null());
+
+        let wrong = settle(Some("local/qwen3.9"), "").unwrap_err();
+        assert!(wrong.contains("local/qwen3.9") && wrong.contains("local/other"), "{wrong}");
+        let missing = settle(None, "").unwrap_err();
+        assert!(missing.contains("no model was named"), "{missing}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_version_that_refuses_a_launch_flag_is_refused_with_its_name() {
+        let error = settle(Some("local/qwen3.8"), "--standalone --auto").unwrap_err();
+        assert!(error.contains("9.9.9") && error.contains("--standalone, --auto"), "{error}");
     }
 
     #[test]

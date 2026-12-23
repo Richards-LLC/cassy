@@ -116,7 +116,9 @@ const OPENCODE_WORKER_INSTRUCTIONS: &str = concat!(
     " Directed messages wake the recipient (the send result says whether it woke); receipts, acknowledgements, broadcasts and wake=false wait in the inbox on the next turn. Actionable updates: kind=status. For required supervisor review or approval: note the blocker, cas_task action=update id=<task-id> status=blocked, then cas_coordination action=message target=supervisor task_id=<task-id> blocker=true summary=\"Review required\" message=\"...\" with no kind; after the reply, cas_task action=update id=<task-id> status=open and cas_task action=start id=<task-id>. Evidence: cas-worker. Your close parks the delivery; the merge verdict closes it. Never re-close or ask anyone to close for you. The park relay is the completion signal; send merge_request=true only for local_merge. ",
     cassy_defects!()
 );
-const OPENCODE_WORKER_STARTUP_PROMPT: &str = "Cassy worker startup: call cas_coordination action=whoami, then cas_task action=mine. If assigned, choose exactly one task, call cas_task action=show and action=start, and add a progress note before implementation. If none is assigned, call cas_coordination action=message target=supervisor summary=\"ready\" message=\"ready for work\" to confirm readiness. Successful task action=start is authoritative assignment acceptance; no prose ACK is required.";
+/// Typed into the pane by the daemon once the worker is ready, when it has no
+/// assignment: `--prompt` starts a turn before the Cassy agent has loaded.
+pub const OPENCODE_WORKER_STARTUP_PROMPT: &str = "Cassy worker startup: call cas_coordination action=whoami, then cas_task action=mine. If assigned, choose exactly one task, call cas_task action=show and action=start, and add a progress note before implementation. If none is assigned, call cas_coordination action=message target=supervisor summary=\"ready\" message=\"ready for work\" to confirm readiness. Successful task action=start is authoritative assignment acceptance; no prose ACK is required.";
 
 // ===========================================================================
 // Canonical CAS role-instruction contract (cas-0263).
@@ -509,6 +511,8 @@ const OPENCODE_PAYG_ENDPOINT: &str = "https://dashscope-intl.aliyuncs.com/compat
 const OPENCODE_PAYG_CN_ENDPOINT: &str = "https://dashscope.aliyuncs.com/compatible-mode/v1";
 const OPENCODE_PAYG_KEY_ENV: &str = "DASHSCOPE_API_KEY";
 
+/// The provider entry in OpenCode 2.x's own shape. A `provider` (1.x) entry for
+/// the same id would make 2.x drop both.
 fn opencode_hosted_provider_config(model: &str) -> Option<serde_json::Value> {
     let (provider, model_id) = model.split_once('/')?;
     if model_id.trim() != "qwen3.8-max" {
@@ -540,21 +544,17 @@ fn opencode_hosted_provider_config(model: &str) -> Option<serde_json::Value> {
         "name": format!("{display_name} qwen3.8-max"),
     });
     if token_plan {
-        model_config["options"] = serde_json::json!({
-            "extra_body": {"enable_thinking": true}
-        });
+        model_config["body"] = serde_json::json!({"enable_thinking": true});
     }
     Some(serde_json::json!({
-        "provider": {
-            provider: {
-                "npm": "@ai-sdk/openai-compatible",
-                "name": display_name,
-                "options": {
-                    "baseURL": endpoint,
-                    "apiKey": format!("{{env:{key_env}}}"),
-                },
-                "models": {model_id: model_config},
-            }
+        provider: {
+            "package": "@ai-sdk/openai-compatible",
+            "name": display_name,
+            "settings": {
+                "baseURL": endpoint,
+                "apiKey": format!("{{env:{key_env}}}"),
+            },
+            "models": {model_id: model_config},
         }
     }))
 }
@@ -1177,11 +1177,6 @@ impl PtyConfig {
                 self.args.remove(index);
                 self.args.push(prompt.to_owned());
             }
-            "opencode" => {
-                if let Some(index) = self.args.iter().position(|arg| arg == "--prompt") {
-                    self.args[index + 1] = prompt.to_owned();
-                }
-            }
             // Both CLIs accept an initial positional prompt. End the options
             // first: Claude's --mcp-config and --disallowedTools are variadic
             // and would consume it, and both CLIs would parse a leading dash
@@ -1192,7 +1187,8 @@ impl PtyConfig {
             // the session interactive. The factory composes the worker contract
             // into this prompt, since agy has no rules/system-prompt flag.
             "agy" => self.args.extend(["-i".to_owned(), prompt.to_owned()]),
-            _ => unreachable!("unsupported worker harness"),
+            // OpenCode included: the daemon types its prompt into a ready pane.
+            _ => unreachable!("{backend} takes no startup prompt at launch"),
         }
     }
 
@@ -1677,11 +1673,12 @@ impl PtyConfig {
 
     /// Create config for an OpenCode TUI instance (cas-753a).
     ///
-    /// The worker launch contract is intentionally self-contained: an
-    /// absolute project argument selects the worktree, `--prompt` starts the
-    /// factory workflow, and `OPENCODE_CONFIG_CONTENT` injects both the
-    /// role-specific primary agent and the local `cas serve` MCP server.
-    /// Model selectors remain caller-owned full `provider/model` strings.
+    /// The absolute project argument selects the worktree, and
+    /// `OPENCODE_CONFIG_CONTENT` carries the role agent, its model and effort,
+    /// the provider allowlist and the local `cas serve` MCP server: OpenCode
+    /// 2.x takes none of these as flags. `--standalone` keeps two workers from
+    /// sharing one server, and with it one role and one Cassy identity.
+    /// [`crate::settle_opencode_launch`] checks the model before the spawn.
     #[allow(clippy::too_many_arguments)]
     pub fn opencode(
         name: &str,
@@ -1694,10 +1691,10 @@ impl PtyConfig {
         effort: Option<&str>,
         _teams: Option<&TeamsSpawnConfig>,
     ) -> Self {
-        // OpenCode creates its own fresh `ses_*` identity internally. CAS uses
-        // this synthetic id for MCP registration until the later session-
-        // mapping adapter persists the OpenCode id observed at runtime.
-        let session_id = format!("opencode-{name}-{}", uuid::Uuid::new_v4());
+        let launch_id = uuid::Uuid::new_v4();
+        let session_id = format!("opencode-{name}-{launch_id}");
+        // Chosen here, so the plugin can tell the worker's own session apart.
+        let opencode_session = format!("ses_{}", launch_id.simple());
         let cwd = std::path::absolute(cwd)
             .expect("OpenCode factory launch requires a resolvable working directory");
         let cwd_text = cwd.to_string_lossy().to_string();
@@ -1713,7 +1710,25 @@ impl PtyConfig {
             // Real worker construction passes `factory_worker_cli=None`, so
             // the process must identify itself unconditionally.
             ("CAS_FACTORY_WORKER_CLI".to_string(), "opencode".to_string()),
+            ("CAS_OPENCODE_SESSION_ID".to_string(), opencode_session.clone()),
+            // OpenCode offers its free hosted models unless told not to.
+            ("OPENCODE_DISABLE_FREE_MODELS".to_string(), "1".to_string()),
         ];
+        // Its own database, and its own state folder: that one holds the
+        // operator's last effort pick, which would outrank this launch's.
+        let state = cas_root
+            .cloned()
+            .unwrap_or_else(|| cwd.join(".cas"))
+            .join("opencode/agents")
+            .join(name);
+        env.push((
+            crate::opencode::DATABASE_ENV.to_string(),
+            state.join("opencode.db").to_string_lossy().to_string(),
+        ));
+        env.push((
+            "XDG_STATE_HOME".to_string(),
+            state.join("state").to_string_lossy().to_string(),
+        ));
         if let Some(root) = cas_root {
             env.push(("CAS_ROOT".to_string(), root.to_string_lossy().to_string()));
         }
@@ -1758,18 +1773,31 @@ impl PtyConfig {
         }
         let mut agents = serde_json::Map::new();
         agents.insert(agent_name.to_string(), serde_json::Value::Object(agent));
+        if let Some(model) = model {
+            // OpenCode otherwise picks a small model of its own for titles.
+            agents.insert("title".to_string(), serde_json::json!({"model": model}));
+        }
         let mut inline_config = serde_json::json!({
             "agent": serde_json::Value::Object(agents),
+            "default_agent": agent_name,
             "mcp": {
                 "cas": {
                     "type": "local",
                     "command": ["cas", "serve"],
-                    "enabled": true
+                    "enabled": true,
+                    // Otherwise the tools hide behind OpenCode's `execute`.
+                    "codemode": false
                 }
             }
         });
-        if let Some(provider_config) = model.and_then(opencode_hosted_provider_config) {
-            inline_config["provider"] = provider_config["provider"].clone();
+        if let Some((provider, _)) = model.and_then(|model| model.split_once('/')) {
+            inline_config["policies"] = serde_json::json!([
+                {"action": "provider.use", "resource": "*", "effect": "deny"},
+                {"action": "provider.use", "resource": provider, "effect": "allow"}
+            ]);
+        }
+        if let Some(providers) = model.and_then(opencode_hosted_provider_config) {
+            inline_config["providers"] = providers;
         }
         env.push((
             "OPENCODE_CONFIG_CONTENT".to_string(),
@@ -1777,18 +1805,13 @@ impl PtyConfig {
                 .expect("OpenCode inline config contains only serializable values"),
         ));
 
-        let mut args = vec![cwd_text];
-        if let Some(model) = model {
-            args.push("--model".to_string());
-            args.push(model.to_string());
-        }
-        args.push("--agent".to_string());
-        args.push(agent_name.to_string());
-        if role == "worker" {
-            args.push("--prompt".to_string());
-            args.push(OPENCODE_WORKER_STARTUP_PROMPT.to_string());
-        }
-        args.push("--auto".to_string());
+        let args = vec![
+            cwd_text,
+            "--standalone".to_string(),
+            "--auto".to_string(),
+            "--session".to_string(),
+            opencode_session,
+        ];
 
         let (command, args) = maybe_wrap_with_nice("opencode", args, role);
         Self {
@@ -3614,11 +3637,6 @@ mod tests {
                 "claude",
             ),
             ("grok", vec!["--model", "grok-code"], "grok"),
-            (
-                "opencode",
-                vec!["--prompt", OPENCODE_WORKER_STARTUP_PROMPT],
-                "opencode",
-            ),
         ] {
             let mut config = PtyConfig {
                 command: command.into(),
@@ -7231,19 +7249,6 @@ echo SMOKE_DONE
         assert_eq!(config.command, "opencode");
         assert_eq!(config.cwd, Some(cwd.clone()));
         assert_eq!(config.args[0], cwd.to_string_lossy());
-        assert_eq!(
-            &config.args[1..5],
-            ["--model", "local/qwen3.8", "--agent", "cassy-worker"]
-        );
-        let prompt = config
-            .args
-            .windows(2)
-            .find(|pair| pair[0] == "--prompt")
-            .map(|pair| pair[1].as_str())
-            .expect("worker launch must submit the startup workflow");
-        assert!(prompt.contains("cas_coordination") && prompt.contains("cas_task"));
-        assert_eq!(config.args.last().map(String::as_str), Some("--auto"));
-
         let env_value = |key: &str| {
             config
                 .env
@@ -7257,6 +7262,15 @@ echo SMOKE_DONE
         assert_eq!(env_value("CAS_SUPERVISOR_NAME"), Some("factory-lead"));
         assert_eq!(env_value("CAS_FACTORY_WORKER_MODEL"), Some("local/qwen3.8"));
         assert_eq!(env_value("CAS_FACTORY_WORKER_EFFORT"), Some("medium"));
+        // 2.x refuses --model and --agent, a shared server hands one worker
+        // another's role, and --prompt runs before the role has loaded.
+        let session = env_value("CAS_OPENCODE_SESSION_ID").expect("the session Cassy chose");
+        assert!(session.starts_with("ses_"));
+        assert_eq!(config.args[1..], ["--standalone", "--auto", "--session", session]);
+        assert_eq!(env_value("OPENCODE_DISABLE_FREE_MODELS"), Some("1"));
+        let state = cwd.join(".cas/opencode/agents/open-worker");
+        assert_eq!(env_value("OPENCODE_DB"), state.join("opencode.db").to_str());
+        assert_eq!(env_value("XDG_STATE_HOME"), state.join("state").to_str());
 
         let inline: serde_json::Value = serde_json::from_str(
             env_value("OPENCODE_CONFIG_CONTENT").expect("inline OpenCode config must exist"),
@@ -7274,6 +7288,17 @@ echo SMOKE_DONE
             serde_json::json!(["cas", "serve"])
         );
         assert_eq!(inline["mcp"]["cas"]["enabled"], true);
+        assert_eq!(inline["mcp"]["cas"]["codemode"], false);
+        assert_eq!(inline["default_agent"], "cassy-worker");
+        assert_eq!(inline["agent"]["cassy-worker"]["model"], "local/qwen3.8");
+        assert_eq!(inline["agent"]["title"]["model"], "local/qwen3.8");
+        assert_eq!(
+            inline["policies"],
+            serde_json::json!([
+                {"action": "provider.use", "resource": "*", "effect": "deny"},
+                {"action": "provider.use", "resource": "local", "effect": "allow"}
+            ])
+        );
     }
 
     #[test]
@@ -7323,12 +7348,12 @@ echo SMOKE_DONE
                 .find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT")
                 .map(|(_, value)| serde_json::from_str::<serde_json::Value>(value).unwrap())
                 .unwrap();
-            let provider = &inline["provider"][model.split_once('/').unwrap().0];
+            let provider = &inline["providers"][model.split_once('/').unwrap().0];
             assert_eq!(provider["name"], name);
-            assert_eq!(provider["options"]["baseURL"], endpoint);
-            assert_eq!(provider["options"]["apiKey"], format!("{{env:{key_env}}}"));
+            assert_eq!(provider["settings"]["baseURL"], endpoint);
+            assert_eq!(provider["settings"]["apiKey"], format!("{{env:{key_env}}}"));
             assert_eq!(
-                provider["models"]["qwen3.8-max"]["options"]["extra_body"]
+                provider["models"]["qwen3.8-max"]["body"]
                     .get("enable_thinking")
                     .and_then(serde_json::Value::as_bool),
                 token_plan.then_some(true)
@@ -7341,32 +7366,6 @@ echo SMOKE_DONE
                 "inline config must contain no key value"
             );
         }
-    }
-
-    #[test]
-    fn opencode_omits_unrequested_model_and_effort_without_a_default() {
-        let _env = TestEnvGuard::new();
-        let config = PtyConfig::opencode(
-            "open-worker",
-            "worker",
-            std::env::temp_dir().join("cas-opencode-no-default"),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        );
-
-        assert!(!config.args.iter().any(|arg| arg == "--model"));
-        let inline = config
-            .env
-            .iter()
-            .find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT")
-            .map(|(_, value)| serde_json::from_str::<serde_json::Value>(value).unwrap())
-            .unwrap();
-        assert!(inline["agent"]["cassy-worker"].get("model").is_none());
-        assert!(inline["agent"]["cassy-worker"].get("variant").is_none());
     }
 
     #[test]
@@ -7387,19 +7386,13 @@ echo SMOKE_DONE
         let worktree = PathBuf::from(&config.args[0]);
         assert!(worktree.is_absolute());
         assert_eq!(config.cwd.as_ref(), Some(&worktree));
-        assert!(
-            config
-                .args
-                .windows(2)
-                .any(|pair| { pair[0] == "--agent" && pair[1] == "cassy-supervisor" })
-        );
-        assert!(!config.args.iter().any(|arg| arg == "--prompt"));
         let inline = config
             .env
             .iter()
             .find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT")
             .map(|(_, value)| serde_json::from_str::<serde_json::Value>(value).unwrap())
             .unwrap();
+        assert_eq!(inline["default_agent"], "cassy-supervisor");
         let prompt = inline["agent"]["cassy-supervisor"]["prompt"]
             .as_str()
             .expect("OpenCode supervisor prompt");

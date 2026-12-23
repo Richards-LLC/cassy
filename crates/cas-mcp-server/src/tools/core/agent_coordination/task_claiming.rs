@@ -1393,7 +1393,8 @@ impl CasCore {
                 "\nDelivery {delivery} is already in {target}; no branch was adopted.",
             ),
         }).unwrap_or_default();
-        let adoption_note = format!("{adoption_note}{}", source_admission.notice);
+        let capability = crate::task_assignment::privileged_assignment_note(&self.cas_root, &task);
+        let adoption_note = format!("{adoption_note}{}{capability}", source_admission.notice);
         let launch_refresh = if task.status == TaskStatus::InProgress {
             crate::worker_sandbox_profile::refresh_worker_launch(&self.cas_root, &target_agent, &task.id)
                 .map(|notice| format!("\n{notice}")).unwrap_or_default()

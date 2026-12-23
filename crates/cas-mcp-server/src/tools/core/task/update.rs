@@ -2242,6 +2242,8 @@ impl CasCore {
             if !notice.is_empty() { warnings.push(notice.trim().to_string()); }
             let release = super::lifecycle::epic_lane::published_release_note(&self.cas_root, task_store.as_ref(), &task);
             if !release.is_empty() { warnings.push(release.trim().to_string()); }
+            let capability = crate::task_assignment::privileged_assignment_note(&self.cas_root, &task);
+            if !capability.is_empty() { warnings.push(capability.trim().to_string()); }
         }
 
         let qa_withdraw_reason = if demo_statement_cleared {

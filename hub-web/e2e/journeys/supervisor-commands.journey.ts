@@ -904,7 +904,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     };
     for (const harness of CONTROL_CASES) {
       test(`HUB-J27 ${harness.harness}: pick a model and read usage from the header`, journeyPart, async ({ page, journey }) => {
-        const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: harness.harness, ...currentModel(harness.harness), usage: sessionUsage(harness.harness) })) };
+        // The Codex header is a loaded one: its build badge shares the machine line with the pills.
+        const loaded = harness.harness === "codex" ? { mcp_version: "9.99.2", mcp_loaded_at: "2026-11-23T22:44:00Z" } : {};
+        const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: harness.harness, ...currentModel(harness.harness), usage: sessionUsage(harness.harness), ...loaded })) };
         const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
         const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
         const panel = (name: "Model" | "Usage") => page.getByRole("region", { name, exact: true });
@@ -1026,6 +1028,111 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           }
           expect(mutations()).toHaveLength(count);
         });
+        // cas-c4bbb3f7: one pixel of width (1418 to 1419) brought the actions' words back, which cost a row and the
+        // session name; at 1262 the actions came back beside the identity and stacked the pills, a row taller; the
+        // machine sat 14px above the pills beside it; and a 480px-tall window kept both pills as tab stops inside a
+        // clipped line. The rail's grip widened the pane with no refit, and a card open while the window shrank kept
+        // hanging from its hidden pill.
+        if (!phone && harness.harness === "codex") await journey.stage("Resize the window: the header keeps its session, its line and a visible way to Usage", async () => {
+          if (await panel("Usage").isVisible()) await page.keyboard.press("Escape");
+          const heading = page.getByTestId("conversation-heading");
+          const session = page.getByTestId("conversation-identity").getByTestId("codename");
+          const laidOut = () => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+          const textCentre = (selector: string) => page.locator(selector).evaluate(el => {
+            const range = document.createRange(); range.selectNodeContents(el);
+            const box = range.getBoundingClientRect();
+            return box.top + box.height / 2;
+          });
+          const focusDrawn = () => page.evaluate(() => {
+            const el = document.activeElement!, box = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            return box.width > 1 && box.height > 1 && !!hit && el.contains(hit);
+          });
+          for (const scheme of ["dark", "light"] as const) {
+            await page.emulateMedia({ colorScheme: scheme });
+            let rows = Infinity;
+            for (const width of [1240, 1280, 1366, 1418, 1419, 1536, 1920]) {
+              await page.setViewportSize({ width, height: 800 });
+              await laidOut();
+              await expect.poll(async () => ({
+                session: await session.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width > 24),
+                noTaller: (await heading.boundingBox())!.height <= rows,
+              }), { message: `a wider header keeps the session name and adds no row at ${width}px in ${scheme}` }).toEqual({ session: true, noTaller: true });
+              rows = (await heading.boundingBox())!.height;
+            }
+            // Wide enough for everything: the words are back on the actions, and the line shares one centre.
+            await expect(page.locator("#conversation-raw-output .action-label")).toBeVisible();
+            const centres = await Promise.all(["#conversation-model-pill .pill-text", "#conversation-usage-pill .pill-text", "[data-testid=host-machine]", "[data-testid=conversation-identity] [data-testid=codename]", "[data-testid=conversation-cassy]"].map(textCentre));
+            expect(Math.max(...centres) - Math.min(...centres), `model, usage, machine, session and version share a centre line in ${scheme}: ${centres.join(", ")}`).toBeLessThanOrEqual(2);
+            // The rail's grip widens the pane with no window resize: the same promise holds in the frame that drew
+            // it, not once a later catalog read happens to refit the header.
+            await page.setViewportSize({ width: 1418, height: 800 });
+            await laidOut();
+            const grip = page.getByRole("separator", { name: "Resize tasks and progress" });
+            await grip.focus();
+            rows = (await heading.boundingBox())!.height;
+            for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowLeft"]) {
+              const pane = (await heading.boundingBox())!.width;
+              await page.keyboard.press(key);
+              await laidOut();
+              const now = (await heading.boundingBox())!;
+              expect({
+                resized: now.width !== pane,
+                session: await session.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width > 24),
+                noTaller: key === "ArrowLeft" || now.height <= rows,
+              }, `the grip's ${key} resizes the pane, keeps the session name and adds no row to a wider header in ${scheme}`).toEqual({ resized: true, session: true, noTaller: true });
+              rows = now.height;
+            }
+            const raw = page.getByRole("button", { name: "Raw output", exact: true });
+            const commands = page.getByRole("button", { name: "Supervisor commands", exact: true });
+            const underCommands = async (name: "Model" | "Usage") => {
+              const [card, toggle] = [(await panel(name).boundingBox())!, (await commands.boundingBox())!];
+              return card.y >= toggle.y + toggle.height && card.y + card.height <= 480 && card.x + card.width <= 1280 && card.x + card.width > toggle.x;
+            };
+            // A card that is open when the window gets short follows to the control that is still drawn, at once.
+            await page.setViewportSize({ width: 1280, height: 800 });
+            await laidOut();
+            await page.locator("#conversation-usage-pill").click();
+            await expect(panel("Usage").locator(".meter")).toHaveCount(harness.windows);
+            await page.setViewportSize({ width: 1280, height: 480 });
+            await laidOut();
+            await expect(page.locator("#conversation-model-pill")).toBeHidden();
+            await expect(page.locator("#conversation-usage-pill")).toBeHidden();
+            expect(await underCommands("Usage"), `the open usage card moves under Supervisor commands in ${scheme}`).toBe(true);
+            await page.keyboard.press("Escape");
+            await expect(panel("Usage")).toBeHidden();
+            await expect(commands).toBeFocused();
+            await raw.focus();
+            await page.keyboard.press("Shift+Tab");
+            expect(await focusDrawn(), `the stop before Raw output is a control on screen in ${scheme}`).toBe(true);
+            await page.keyboard.press("Tab");
+            await expect(raw).toBeFocused();
+            await page.keyboard.press("Tab");
+            expect(await focusDrawn(), `Interrupt is on screen in ${scheme}`).toBe(true);
+            await page.keyboard.press("Tab");
+            await expect(commands).toBeFocused();
+            await page.keyboard.press("Tab");
+            await expect(page.getByRole("button", { name: "Show work", exact: true })).toBeFocused();
+            expect(await focusDrawn(), `Show work is on screen in ${scheme}`).toBe(true);
+            await page.keyboard.press("Shift+Tab");
+            await expect(commands).toBeFocused();
+            for (const [name, id] of [["Model", "model"], ["Usage", "usage"]] as const) {
+              await page.keyboard.press("Enter");
+              await expect(commandButton(page, "model")).toBeFocused();
+              if (id === "usage") await page.keyboard.press("ArrowDown");
+              await expect(commandButton(page, id)).toBeFocused();
+              await page.keyboard.press("Enter");
+              await expect(panel(name)).toBeVisible();
+              if (id === "usage") await expect(panel("Usage").locator(".meter")).toHaveCount(harness.windows);
+              else await expect(panel("Model").locator('[aria-current="true"]').first()).toBeFocused();
+              await expect.poll(() => underCommands(name), { message: `the ${id} card opens under Supervisor commands, inside the window, in ${scheme}` }).toBe(true);
+              await page.keyboard.press("Escape");
+              await expect(panel(name)).toBeHidden();
+              await expect(commands).toBeFocused();
+            }
+          }
+          await page.setViewportSize(viewport);
+        });
       });
     }
     test("HUB-J27 OpenCode offers its own commands and names what it lacks", journeyPart, async ({ page, journey }) => {
@@ -1056,7 +1163,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       });
     });
     test("HUB-J27 a harness nobody measured keeps a plain label and says so", journeyPart, async ({ page, journey }) => {
-      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(({ harness: _harness, ...session }) => session) };
+      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(({ harness: _harness, ...session }) => ({ ...session, model: "claude-opus-5-5", mcp_version: "9.99.2", mcp_loaded_at: "2026-11-23T22:44:00Z" })) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
       await journey.stage("Read one sentence in place of commands and no pills", async () => {
         await journey.open();
@@ -1066,6 +1173,31 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(commandPalette(page).getByRole("status")).toContainText("has not measured");
         await expect(commandButtons(page)).toHaveCount(0);
         await expect(page.locator("#conversation-model-pill, #conversation-usage-pill, #conversation-model-row, #conversation-usage-row")).toHaveCount(0);
+      });
+      // cas-c4bbb3f7: a plain label has no pills to stack, so the actions came back beside the identity one pixel past
+      // a 30rem pane and squeezed the session name out; in a narrower pane the label returned from aside and took the
+      // session's place.
+      if (!phone) await journey.stage("Widen the pane: a plain model label never takes the session's place or a row", async () => {
+        await page.keyboard.press("Escape");
+        const header = () => page.evaluate(() => new Promise<{ pane: number; shown: number; height: number; label: boolean }>(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
+          pane: document.querySelector("[data-testid=conversation-heading]")!.clientWidth,
+          shown: document.querySelector(".conversation-host .host-where")!.clientWidth,
+          height: document.querySelector("[data-testid=conversation-heading]")!.getBoundingClientRect().height,
+          label: document.querySelector(".conversation-host .conversation-model")!.getBoundingClientRect().width > 24,
+        })))));
+        // The header is fitted to its pane, and a wider window does not always mean a wider pane (the rail unfolds at
+        // 60rem), so the promise is read in the order of the pane's width.
+        const seen: (Awaited<ReturnType<typeof header>> & { width: number })[] = [];
+        for (let width = 900; width <= 1440; width += 20) {
+          await page.setViewportSize({ width, height: 800 });
+          seen.push({ width, ...await header() });
+        }
+        seen.sort((a, b) => a.pane - b.pane);
+        for (const [index, now] of seen.entries()) {
+          const last = seen[index - 1] ?? { pane: 0, shown: 0, height: Infinity, width: 0 };
+          expect({ label: now.label, session: now.shown >= last.shown, rows: now.height <= last.height || now.shown > last.shown }, `from a ${last.pane}px pane (${last.width}px window) to a ${now.pane}px pane (${now.width}px window) the label is drawn, and the header shows no less of its machine and session (${last.shown} to ${now.shown}) and is no taller (${last.height} to ${now.height}) unless it shows more`).toEqual({ label: true, session: true, rows: true });
+        }
+        await page.setViewportSize(viewport);
       });
     });
   });

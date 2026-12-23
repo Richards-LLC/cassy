@@ -2022,6 +2022,8 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 @container conversation-thread-heading (max-width: 40rem) {
   .conversation-header-actions .conversation-action .action-label { display: none; }
 }
+/* fitConversationHost: wider than that, the words still step aside until the model, machine, session and loaded badge fit on one line beside them. */
+.conversation-header-actions.labels-aside .conversation-action .action-label { display: none; }
 
 .conversation-action .action-icon { width: 16px; height: 16px; flex: none; }
 .conversation-identity { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-width: 0; }
@@ -2032,7 +2034,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 /* One line at every width (3.30.0 journey F9): a long codename ellipsises
    inside "machine · codename" (its title carries it whole) and the connection
    state after it stays visible, instead of the line wrapping to three. */
-.conversation-identity .conversation-host { display: flex; margin-top: 1px; font: var(--weight-regular) var(--fs-meta)/1.25 var(--font-mono); color: var(--ink-mid); white-space: nowrap; }
+.conversation-identity .conversation-host { display: flex; align-items: center; margin-top: 1px; font: var(--weight-regular) var(--fs-meta)/1.25 var(--font-mono); color: var(--ink-mid); white-space: nowrap; }
 .conversation-identity .host-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* cas-766c: the machine name says where a conversation runs, so it holds its
    place and the generated codename yields: the machine's OS word goes first
@@ -2065,6 +2067,10 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
     .conversation-header-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
   }
 }
+/* fitConversationHost: the same arrangement in a wider pane, while beside the identity the actions would cut the machine or codename or cost more rows. */
+.conversation-topline.actions-below { flex-wrap: wrap; row-gap: var(--space-2); }
+.conversation-topline.actions-below > .conversation-identity { flex: 1 0 100%; }
+.conversation-topline.actions-below > .conversation-header-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 @container conversation-thread-heading (max-width: 27rem) {
   .conversation-cassy-time { position: absolute; width: var(--line-width); height: var(--line-width); overflow: hidden; clip-path: inset(50%); }
 }
@@ -2826,6 +2832,8 @@ button.chip:disabled { cursor: default; }
   /* cas-8526: off the short landscape header, not out of its spoken name or
      its connection status. */
   .conversation-identity .conversation-host { position: absolute; width: var(--line-width); height: var(--line-width); min-width: 0; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; }
+  /* A clipped line holds no tab stop: Supervisor commands opens Model and Usage here. */
+  .conversation-identity .conversation-host .conversation-pill { display: none; }
   /* One row again, so the toast sits under 56 px (cas-002e). */
   body:has(.conversation-shell.thread-open) #toast { top: calc(env(safe-area-inset-top) + 56px + var(--space-2)); }
 
@@ -3567,7 +3575,6 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .conversation-pill .pill-text { overflow: hidden; text-overflow: ellipsis; }
 .conversation-pill .pill-chevron, .control-chevron { color: var(--ink-mid); }
 .conversation-pill[aria-expanded="true"] { background: var(--bg-hover); }
-.conversation-identity .conversation-host.model-aside .conversation-pill { display: none; }
 :root .conversation-more-menu .conversation-control-row { display: none; }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
   .conversation-model .conversation-pill { display: none; }
@@ -3906,10 +3913,9 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 }
 :root .conversation-identity .conversation-model { flex: none; margin-inline-end: var(--space-2); color: var(--ink); font: var(--weight-medium) var(--fs-meta)/1.25 var(--font-ui); }
 :root .conversation-identity .conversation-host { position: relative; min-width: 0; }
-/* fitConversationHost: the model label yields to the machine and the loaded badge in a header too narrow for all three. */
+/* fitConversationHost: the model's pills or plain label take the row under the machine when the line does not fit whole beside them. */
 :root .conversation-identity .conversation-host.controls-wrap { flex-wrap: wrap; row-gap: var(--space-1); }
 :root .conversation-identity .conversation-host.controls-wrap > .conversation-model { order: 2; flex: 0 0 100%; flex-wrap: wrap; min-width: 0; margin-inline-end: 0; }
-:root .conversation-identity .conversation-host.model-aside > .conversation-model { position: absolute; width: var(--line-width); height: var(--line-width); min-width: 0; margin: 0; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; }
 /* cas-8526: the short landscape header keeps its host line as a 1px clipped absolute box; the relative above must not undo it. */
 @media (max-height: 30rem) { :root .conversation-identity .conversation-host { position: absolute; } }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {

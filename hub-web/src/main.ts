@@ -574,6 +574,8 @@ function scheduleConversationLayout(): void {
     // on it forces layout of the visible thread, with no position to restore.
     if (list && !(phoneLayout() && selectedSession)) keepConversationListPlace(list, selectedMachineId && selectedSession ? sessionKey(selectedMachineId, selectedSession) : undefined);
     fitConversationHost(document);
+    // The fit moves the header's controls; an open Model or Usage card stays under one that is drawn.
+    controlsPanel?.follow();
   });
 }
 

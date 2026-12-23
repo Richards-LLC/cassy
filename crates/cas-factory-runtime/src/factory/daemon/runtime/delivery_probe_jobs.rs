@@ -152,9 +152,7 @@ pub fn read_normal_probe(
     };
     let supervisor_cli = match probe.startup_pane {
         Some(_) => Some(cas_mux::SupervisorCli::Claude),
-        None => supervisor_cli.filter(|cli| {
-            *cli != cas_mux::SupervisorCli::OpenCode && activity == RecipientActivity::Absent
-        }),
+        None => supervisor_cli.filter(|_| activity == RecipientActivity::Absent),
     };
     if let Some(cli) = supervisor_cli {
         // Supervisor registrations carry the project root/native session and
@@ -452,9 +450,6 @@ pub fn normal_delivery_turn_evidence_io(
         return unavailable;
     };
     let cli = cas_factory_ops::worker_cli::worker_cli_from_agent(&agent);
-    if cli == cas_mux::SupervisorCli::OpenCode {
-        return unavailable;
-    }
     let Some(path) =
         cas_observe::transcripts::worker_transcript_path_for_agent(cas_dir, &agent)
             .filter(|path| path.is_file())

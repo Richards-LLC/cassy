@@ -63,7 +63,7 @@ pub use opencode::{
     OPENCODE_PLUGIN_DIRECTORY, OPENCODE_STATE_DIRECTORY, OPENCODE_STATE_SCHEMA_VERSION,
     OpenCodeLiveness, OpenCodeLivenessVerdict, OpenCodeProjectionSpec, OpenCodeRole,
     OpenCodeSessionState, OpenCodeToolAttribution, load_opencode_session_state,
-    merge_opencode_projection, opencode_plugin_path, opencode_session_state_path,
+    merge_opencode_projection, opencode_plugin_path, opencode_session_state_path, opencode_session_transcript_path,
     opencode_supervisor_role_prompt, persist_opencode_plugin, persist_opencode_session_state,
     render_opencode_config,
 };

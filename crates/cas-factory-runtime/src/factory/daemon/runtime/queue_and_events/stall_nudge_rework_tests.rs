@@ -168,6 +168,26 @@ pub async fn stalled_nudge_successful_recheck_keeps_cadence_after_transport_retr
         "after the cadence expires, the premise is revalidated");
 }
 
+/// The daemon's claim takes one pass and the delivery a later one. The recheck
+/// cadence is longer than a claim lives, so it skipped every delivering pass.
+#[tokio::test]
+pub async fn stalled_nudge_reaches_an_idle_pane_when_its_claim_takes_a_pass() {
+    let (_root, cas_dir, _worker, id) = fixture(false);
+    let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
+    daemon.queue_jobs = super::super::prompt_queue_jobs::QueueJobs::start_with_private_writer(
+        cas_dir.clone(),
+        daemon.app.project_scope(),
+    );
+    make_worker_ready_for(&mut daemon, cas_mux::SupervisorCli::OpenCode).await;
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(4) && !daemon.app.mux.inject_pending("worker-a") {
+        daemon.process_prompt_queue().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let row = open_prompt_queue_store(&cas_dir).unwrap().queued_prompt(id).unwrap();
+    assert!(daemon.app.mux.inject_pending("worker-a"), "the nudge never reached the pane: {row:?}");
+}
+
 #[tokio::test]
 pub async fn stalled_nudge_store_errors_back_off_and_bound_warning_incident() {
     use tracing::instrument::WithSubscriber;

@@ -140,7 +140,8 @@ impl SupervisorCommand {
         match self {
             // Usage is Commander's own card, shown under the header pill for every measured harness;
             // only Grok also has a `/usage` to type (`mapping`).
-            Self::Model | Self::Usage | Self::Shell | Self::ReloadCassy => matches!(harness, Claude | Codex | Grok | Agy),
+            Self::Model | Self::Usage | Self::Shell => matches!(harness, Claude | Codex | Grok | Agy),
+            Self::ReloadCassy => true,
             _ => self.mapping(harness).is_some(),
         }
     }
@@ -150,15 +151,15 @@ impl SupervisorCommand {
     }
 
     pub fn restarts_on_reload(harness: cas_mux::SupervisorCli) -> bool {
-        matches!(harness, cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy)
+        harness != cas_mux::SupervisorCli::Claude
     }
 
     /// What the operator is told before confirming, where it differs by harness.
     pub fn consequence(self, harness: cas_mux::SupervisorCli) -> Option<String> {
-        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
         let name = harness.display_name();
         Some(match (self, harness) {
-            (Self::ReloadCassy, Codex) => format!("{name} reloads Cassy by restarting its supervisor on the installed build, with a fresh context; workers keep running."),
+            (Self::ReloadCassy, Codex | OpenCode) => format!("{name} reloads Cassy by restarting its supervisor on the installed build, with a fresh context; workers keep running."),
             (Self::ReloadCassy, Grok) => format!("{name} reloads Cassy by refreshing its MCP servers. If that starts no new Cassy process, its supervisor restarts on the installed build with a fresh context; workers keep running."),
             (Self::ReloadCassy, Agy) => format!("{name} reloads Cassy by restarting its Cassy server from the MCP panel. If that row cannot be selected, its supervisor restarts on the installed build with a fresh context; workers keep running."),
             (Self::Rewind, Claude) => format!("Rewind opens {name}'s rewind menu. Its options choose whether the conversation, the code or both go back to the message you pick."),
@@ -185,11 +186,12 @@ impl SupervisorCommand {
 
     /// Resolves from the daemon-owned pane's harness, never a client hint.
     pub fn mapping(self, harness: cas_mux::SupervisorCli) -> Option<&'static str> {
-        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
         match (harness, self) {
-            (Claude | Codex | Grok | Agy, Self::Compact) => Some("/compact"),
+            (_, Self::Compact) => Some("/compact"),
+            // OpenCode's `/clear` opens another session, which Cassy does not follow.
             (Claude | Codex | Grok | Agy, Self::Clear) => Some("/clear"),
-            (Claude | Codex | Grok | Agy, Self::Exit) => Some("/exit"),
+            (_, Self::Exit) => Some("/exit"),
             (Claude | Grok | Agy, Self::Rewind) => Some("/rewind"),
             (Grok, Self::Usage) => Some("/usage"),
             // Healthy-server reconnect verified in Claude Code 2.1.311, 2.1.316
@@ -201,11 +203,11 @@ impl SupervisorCommand {
             (Claude | Grok | Agy, Self::Finish) => Some("/finish"),
             // The native $skill picker consumes Enter; the supported spoken
             // invocation goes through the normal prompt path without a picker.
-            (Codex, Self::Finish) => Some("finish"),
+            (Codex | OpenCode, Self::Finish) => Some("finish"),
             // Same skill-invocation split as Finish: /standby runs the finish
             // flow by reference, then parks the session (cas-94a0).
             (Claude | Grok | Agy, Self::Standby) => Some("/standby"),
-            (Codex, Self::Standby) => Some("standby"),
+            (Codex | OpenCode, Self::Standby) => Some("standby"),
             _ => None,
         }
     }
@@ -304,9 +306,9 @@ mod tests {
         assert!(missing(Agy).is_empty());
         // The header's usage pill is offered on all four, so the Usage row never reads Unavailable beside it.
         assert!([Claude, Codex, Grok, Agy].into_iter().all(|cli| offered(cli).contains(&SupervisorCommand::Usage)));
-        assert!(offered(OpenCode).is_empty());
+        assert_eq!(missing(OpenCode), [SupervisorCommand::Model, SupervisorCommand::Usage, SupervisorCommand::Clear, SupervisorCommand::Rewind, SupervisorCommand::Shell]);
         let entry = |cli, id| entries(cli).into_iter().find(|entry| entry.id == id).unwrap();
-        for cli in [Codex, Grok, Agy] {
+        for cli in [Codex, Grok, Agy, OpenCode] {
             assert!(entry(cli, SupervisorCommand::ReloadCassy).destructive, "{cli:?} may restart its supervisor to reload");
         }
         assert!(!entry(Claude, SupervisorCommand::ReloadCassy).destructive);

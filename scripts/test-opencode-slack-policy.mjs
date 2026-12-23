@@ -164,13 +164,13 @@ test('hook opt-out and Violet proxy allow decisions are honored', async () => {
 test('shell commands and file edits are refused with the reason the guard gives', async () => {
   process.env.CASSY_TEST_DECISION = 'deny';
   for (const [tool, input] of [['shell', { command: 'git push origin main' }], ['edit', { path: '.env' }], ['write', { path: '.env' }], ['patch', { patchText: '*** Begin Patch' }]]) {
-    await assert.rejects(before(tool, input), /\[H-06\]/);
+    await assert.rejects(before(tool, input), /H-06/);
     const asked = JSON.parse(await readFile(captured, 'utf8'));
     assert.deepEqual([asked.tool_name, asked.tool_input, asked.cwd], [tool, input, process.env.PWD]);
   }
 });
 test('a guard that gives no answer refuses the call and says so', async () => {
-  const refused = () => assert.rejects(before('shell', { command: 'ls' }), /\[H-01\]/);
+  const refused = () => assert.rejects(before('shell', { command: 'ls' }), /H-01/);
   process.env.CASSY_TEST_DECISION = 'invalid';
   await refused();
   process.env.CASSY_TEST_DECISION = 'error';

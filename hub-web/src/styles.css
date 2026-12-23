@@ -3305,7 +3305,8 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
   :root .conversation-shell.context-open > .context-fold { display: inline-flex; position: absolute; z-index: 4; top: var(--space-3); right: calc(var(--space-2) + (var(--machine-rail-width) - var(--space-2)) / 2); transform: translateX(50%); }
   .conversation-shell.context-open:not(.context-unfolded) > .conversation-context { overflow: hidden; }
   .conversation-shell.context-open:not(.context-unfolded) > .conversation-context > * { visibility: hidden; }
-  .conversation-shell.context-open.context-unfolded > .conversation-context { position: absolute; z-index: 3; inset: 0 0 0 auto; width: 20rem; padding-top: calc(var(--space-12) + var(--space-3)); box-shadow: var(--shadow-overlay); }
+  /* Its own fill: the rail's panel tone is set only outside forced colours, and over the thread it must cover it there too. */
+  .conversation-shell.context-open.context-unfolded > .conversation-context { position: absolute; z-index: 3; inset: 0 0 0 auto; width: 20rem; padding-top: calc(var(--space-12) + var(--space-3)); background: var(--bg-panel); box-shadow: var(--shadow-overlay); }
 }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
   .conversation-shell.context-open { grid-template-columns: 1fr; }

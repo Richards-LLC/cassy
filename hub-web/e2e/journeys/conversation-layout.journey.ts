@@ -116,6 +116,13 @@ for (const colorScheme of ["light", "dark"] as const) {
         await fold.click();
         await expect(rail.getByRole("heading", { name: "Tasks & progress" })).toBeInViewport({ ratio: 1 });
         await expect(rail.getByText("young-otter-14")).toBeVisible();
+        // Forced colours drop the shadow and the panel tone: the open rail still covers the thread and keeps an edge.
+        await page.emulateMedia({ forcedColors: "active" });
+        const cover = await rail.evaluate((node) => { const style = getComputedStyle(node); return { fill: style.backgroundColor, edge: style.borderLeftStyle, line: style.borderLeftColor }; });
+        expect(cover.fill, `the open rail is opaque in forced colours, ${colorScheme}`).not.toMatch(/rgba\(.*, 0\)|transparent/);
+        expect(cover.edge, `the open rail keeps an edge in forced colours, ${colorScheme}`).toBe("solid");
+        expect(cover.line, `the edge stands out from the fill in forced colours, ${colorScheme}`).not.toBe(cover.fill);
+        await page.emulateMedia({ forcedColors: null });
         await page.keyboard.press("Escape");
         await expect(fold).toBeFocused();
         await expect(rail.getByRole("heading", { name: "Tasks & progress" })).toBeHidden();

@@ -62,8 +62,9 @@ pub fn wire_revision(raw: &serde_json::Value) -> Option<i64> {
 impl SyncQueue {
     /// Rejected writes of one entity type in this pull's scope, including
     /// exhausted rows. The bool requests one full inventory for a fresh
-    /// rejection or manual retry (for tasks, only a rejected park); other
-    /// writes retain their ordinary incremental-pull contract.
+    /// rejection or manual retry (for tasks, only a rejected park or close,
+    /// which outranks an older Cloud row); other writes retain their ordinary
+    /// incremental-pull contract.
     pub fn revision_conflicts(
         &self,
         entity_type: EntityType,
@@ -88,9 +89,10 @@ impl SyncQueue {
             let body = payload.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
             let origin = route.as_deref().or_else(|| body.as_ref()?.get("origin_project")?.as_str());
             if origin.is_none_or(|origin| crate::cloud::project_ids_match(origin, project_id)) {
-                let parked = entity_type != EntityType::Task || body.as_ref().is_some_and(|body|
-                    body.get("status").and_then(serde_json::Value::as_str) == Some("awaiting_merge"));
-                conflicts.push((id, replay && parked));
+                let delivered = entity_type != EntityType::Task || body.as_ref().is_some_and(|body| matches!(
+                    body.get("status").and_then(serde_json::Value::as_str),
+                    Some("awaiting_merge" | "closed" | "cancelled")));
+                conflicts.push((id, replay && delivered));
             }
         }
         Ok(conflicts)

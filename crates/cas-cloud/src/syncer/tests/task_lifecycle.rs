@@ -5,7 +5,7 @@ use super::fixtures::{
     pull_team_fixtures_with_delivery,
 };
 use super::team_task_fixture;
-use crate::SyncQueue;
+use crate::{EntityType, SyncQueue};
 use crate::syncer::*;
 use crate::store::TaskStore;
 use crate::types::{Task, TaskStatus};
@@ -17,7 +17,7 @@ use crate::types::{Task, TaskStatus};
 /// cloud revision, or the park never reaches the cloud.
 #[tokio::test]
 async fn one_pull_rebases_a_rejected_park_that_outranks_the_remote_open_row_gh_2318() {
-    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType};
+    use crate::{CloudConfig, CloudSyncer, CloudSyncerConfig};
     use std::sync::Mutex;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -200,5 +200,120 @@ async fn team_pull_authorized_reopen_requires_fresh_row_even_with_reopen_note() 
             }
         );
         assert_eq!(result.pulled_tasks, usize::from(fresh));
+    }
+}
+
+const TEAM_NOTE: &str = "a teammate's note";
+const CLOSE_NOTE: &str = "closed with proof";
+
+/// A closed team task whose upload Cloud refused: the revision last seen here
+/// (4) came from the personal scope, and the team row is at 1. A dependent
+/// edge waits for the task. The task was edited again after the refusal.
+/// `given_up`: an earlier full pull parked the row and moved the pull position
+/// past it, and an operator then retried the queue.
+async fn refused_team_close(given_up: bool) -> (
+    super::pull_rig::PullRig,
+    Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    serde_json::Value,
+) {
+    use super::pull_rig::PullRig;
+    use crate::types::{Dependency, DependencyType};
+    let rig = PullRig::new(true, &()).await;
+    let accepted = rig.accept_pushes(Some(1)).await;
+    let old = chrono::Utc::now() - chrono::Duration::hours(2);
+    let mut task = Task::new("cas-closed".into(), "closed here".into());
+    task.origin_project = Some(PullRig::PROJECT.into());
+    task.status = TaskStatus::InProgress;
+    (task.created_at, task.updated_at) = (old, old);
+    let next = Task { id: "cas-next".into(), title: "dependent".into(), ..task.clone() };
+    rig.tasks.add(&task).unwrap();
+    rig.tasks.add(&next).unwrap();
+    rig.queue.record_revision(EntityType::Task, &task.id, 4).unwrap();
+    let mut wire = PullRig::owned(&task);
+    wire["revision"] = serde_json::json!("1");
+    wire["notes"] = serde_json::json!(TEAM_NOTE);
+    rig.answer([serde_json::json!({
+        "tasks": [wire.clone(), PullRig::owned(&next)], "task_dependencies": [],
+        "pulled_at": "2026-12-01T01:00:00Z",
+    })]);
+
+    let writer = crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+        .with_cloud_config(rig.cloud_config());
+    writer.add_dependency(&Dependency::new(next.id, task.id.clone(), DependencyType::Blocks)).unwrap();
+    task.status = TaskStatus::Closed;
+    task.closed_at = Some(chrono::Utc::now());
+    task.notes = CLOSE_NOTE.into();
+    writer.update(&task).unwrap();
+    let refused = rig.push();
+    assert_eq!((refused.pushed_tasks, refused.pushed_task_dependencies), (0, 0));
+    let mut task = rig.tasks.get(&task.id).unwrap();
+    task.description = "edited after the refusal".into();
+    writer.update(&task).unwrap();
+    if given_up {
+        rig.queue.park_revision_conflicts(EntityType::Task, &task.id, 5).unwrap();
+        rig.queue.set_metadata(&rig.position_key(), "2026-12-01T00:00:00Z").unwrap();
+        assert_eq!(rig.queue.retry_failed(5).unwrap(), 2);
+    }
+    (rig, accepted, wire)
+}
+
+/// A pull kept the local close but not the team row's lower revision, so every
+/// later push of the close was refused and its dependents never left. With a
+/// pull position already past the row, no pull asked for it again either.
+#[tokio::test]
+async fn a_pull_settles_a_refused_close_on_the_lower_team_revision() {
+    for given_up in [false, true] {
+        let (rig, accepted, _) = refused_team_close(given_up).await;
+
+        let pulled = rig.pull();
+        assert_eq!(pulled.errors, Vec::<String>::new(), "given_up={given_up}");
+        assert!(!rig.pull_queries().await[0].contains("since="), "given_up={given_up}");
+        let local = rig.tasks.get("cas-closed").unwrap();
+        assert_eq!(local.status, TaskStatus::Closed);
+        assert_eq!(rig.queue.revision(EntityType::Task, "cas-closed").unwrap(), Some(1));
+
+        let pushed = rig.push();
+        assert_eq!(pushed.errors, Vec::<String>::new(), "given_up={given_up}");
+        assert_eq!((pushed.pushed_tasks, pushed.pushed_task_dependencies), (1, 1));
+        assert!(rig.queue.list_all(10).unwrap().is_empty());
+        let mut sent = accepted.lock().unwrap()[0].clone();
+        assert_eq!((&sent["status"], &sent["revision"]), (&"closed".into(), &"1".into()));
+        assert_eq!(sent["description"], "edited after the refusal");
+        assert_eq!(sent["notes"], serde_json::json!(local.notes));
+        let mut notes: Vec<_> = local.notes.split("\n\n").collect();
+        notes.sort_unstable();
+        assert_eq!(notes, [TEAM_NOTE, CLOSE_NOTE]);
+
+        // Cloud sends the accepted close back: nothing is left to upload.
+        sent["revision"] = "2".into();
+        sent["project_id"] = super::pull_rig::PullRig::PROJECT.into();
+        rig.answer([serde_json::json!({"tasks": [sent], "pulled_at": "2026-12-01T02:00:00Z"})]);
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        rig.push();
+        assert_eq!(accepted.lock().unwrap().len(), 1, "the close was uploaded twice");
+        assert_eq!(rig.tasks.get("cas-closed").unwrap().status, TaskStatus::Closed);
+    }
+}
+
+/// Only this scope's own row, with a revision, settles the refused close.
+#[tokio::test]
+async fn a_refused_close_stays_unresolved_without_authority() {
+    for case in ["foreign", "no revision", "other scope"] {
+        let (mut rig, _, mut wire) = refused_team_close(false).await;
+        match case {
+            "foreign" => wire["origin_project"] = "elsewhere".into(),
+            "no revision" => drop(wire.as_object_mut().unwrap().remove("revision")),
+            _ => rig.team = false,
+        }
+        rig.answer([serde_json::json!({"tasks": [wire], "pulled_at": "2026-12-01T01:00:00Z"})]);
+        rig.pull();
+        assert_eq!(rig.tasks.get("cas-closed").unwrap().status, TaskStatus::Closed, "{case}");
+        assert_eq!(rig.queue.revision(EntityType::Task, "cas-closed").unwrap(), Some(4), "{case}");
+        let row = rig.queue.list_all(10).unwrap().into_iter().find(|row| row.entity_id == "cas-closed").unwrap();
+        let outcome = if rig.team { "reconciliation_required" } else { "rejected" };
+        assert_eq!(
+            (row.last_reason.as_deref(), row.last_outcome.as_deref()),
+            (Some("revision_conflict"), Some(outcome)), "{case}",
+        );
     }
 }

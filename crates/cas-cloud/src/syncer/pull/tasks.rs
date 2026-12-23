@@ -730,8 +730,7 @@ impl CloudSyncer {
             ));
         } else {
             match self.settle_task_revision(
-                store, &remote, revision, &Ok(outcome), incoming_is_owner, pull.sync_id,
-                pull.source, result,
+                store, &remote, revision, &Ok(outcome), incoming_is_owner, pull, result,
             ) {
                 Ok(Some(applied)) => outcome = applied,
                 Ok(None) => {}
@@ -1201,10 +1200,12 @@ impl CloudSyncer {
         revision: Option<i64>,
         outcome: &Result<UpsertResult, CasError>,
         incoming_is_owner: bool,
-        sync_id: &str,
-        source: &str,
+        pull: &TaskPull,
         result: &mut SyncResult,
     ) -> Result<Option<UpsertResult>, CasError> {
+        let TaskPull { project_id, sync_id, source, .. } = *pull;
+        let pulled_team = self.pulled_team.lock().ok().and_then(|team| team.clone());
+        let pulled_team = pulled_team.as_deref();
         if revision.is_none() && !matches!(outcome, Ok(UpsertResult::Updated)) { return Ok(None) }
         let local = store.get(&remote.id)?;
         // GH #2318: a delivery regression is a settled local-wins decision,
@@ -1264,9 +1265,17 @@ impl CloudSyncer {
                 applied = Some(UpsertResult::Updated);
             }
         }
+        // The stored base can be above this scope's revision: the ledger is
+        // shared with the other scope. Lower it only where this scope refused
+        // an upload on it; any other lower revision is an old replay.
+        let rebase = can_reconcile
+            && self.queue.revision(EntityType::Task, &remote.id)? > revision
+            && self.queue.revision_conflicts(
+                EntityType::Task, pulled_team, project_id, self.config.max_retries,
+            )?.iter().any(|(id, _)| *id == remote.id);
         let team_id = crate::store::share_policy::resolve_team_id(&self.cloud_config);
         self.settle_pulled_revision(
-            EntityType::Task, &remote.id, revision, outcome, can_reconcile, false,
+            EntityType::Task, &remote.id, revision, outcome, can_reconcile, rebase,
             |previous_payload| {
                 // Scope is stored in the intent/queued wire body, not in the
                 // task table. Preserve that authority when loading canonical state.

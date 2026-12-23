@@ -15,26 +15,6 @@ use std::fs;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-fn task_summary(
-    id: &str,
-    title: &str,
-    epic: Option<&str>,
-    assignee: Option<&str>,
-) -> TaskSummary {
-    TaskSummary {
-        id: id.to_string(),
-        title: title.to_string(),
-        status: TaskStatus::Open,
-        priority: Priority::MEDIUM,
-        assignee: assignee.map(str::to_string),
-        task_type: TaskType::Task,
-        epic: epic.map(str::to_string),
-        branch: None,
-        updated_at: None,
-        epic_verification_owner: None,
-    }
-}
-
 /// cas-ee0a: overnight a ready backlog alone woke supervisors every 10-30
 /// minutes with "spawn worker(s) for ready/open task(s)". Ready work is
 /// the operator's call, not a stall; only the focused epic's exit steps

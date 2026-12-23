@@ -19,7 +19,6 @@ pub fn active_ready_epic(stores: &DirectorStores, task_id: &str) {
     )).unwrap();
 }
 
-// app-include: cas-cli/tests/factory_app/pending_delivery.rs
 
 #[cfg(unix)]
 pub fn pending_delivery_fixture(env: &mut crate::test_env_guard::TestEnvGuard) -> tempfile::TempDir {

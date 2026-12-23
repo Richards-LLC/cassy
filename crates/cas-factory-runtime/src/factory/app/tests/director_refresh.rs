@@ -1488,3 +1488,23 @@ pub fn keeps_loaded_changes_when_git_refresh_is_due() {
     assert_eq!(merged.changes.len(), 1);
     assert_eq!(merged.changes[0].source_name, "worker-1");
 }
+
+pub fn task_summary(
+    id: &str,
+    title: &str,
+    epic: Option<&str>,
+    assignee: Option<&str>,
+) -> TaskSummary {
+    TaskSummary {
+        id: id.to_string(),
+        title: title.to_string(),
+        status: TaskStatus::Open,
+        priority: Priority::MEDIUM,
+        assignee: assignee.map(str::to_string),
+        task_type: TaskType::Task,
+        epic: epic.map(str::to_string),
+        branch: None,
+        updated_at: None,
+        epic_verification_owner: None,
+    }
+}

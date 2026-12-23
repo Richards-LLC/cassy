@@ -32,7 +32,7 @@ pub enum ConformanceStatus {
 /// Existing Claude/Codex/Grok receipts omit this field for backwards
 /// compatibility; OpenCode receipts must set it. `Hosted` is retained only
 /// as a deserialization/fixture compatibility value from T8; new receipts
-/// must use one of the two named hosted lanes.
+/// must use one of the named hosted lanes.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum ServingRoute {
@@ -41,6 +41,9 @@ pub enum ServingRoute {
     HostedTokenPlan,
     #[serde(rename = "hosted-payg")]
     HostedPayg,
+    /// A hosted provider whose login OpenCode itself holds.
+    #[serde(rename = "hosted-login")]
+    HostedLogin,
     #[serde(rename = "hosted")]
     Hosted,
 }
@@ -172,6 +175,8 @@ const AGY_1526_RECEIPT: &str =
     include_str!("../conformance/antigravity-cli-1.5.26-2026-12-08.json");
 const OPENCODE_267_LOCAL_RECEIPT: &str =
     include_str!("../conformance/opencode-2.6.7-local-qwen4-2026-12-22.json");
+const OPENCODE_267_DEEPSEEK_RECEIPT: &str =
+    include_str!("../conformance/opencode-2.6.7-deepseek-flash-2026-12-23.json");
 
 pub fn codex_0149_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
     serde_json::from_str(CODEX_0149_RECEIPT)
@@ -216,6 +221,7 @@ pub fn harness_conformance_receipts() -> Result<Vec<HarnessConformanceReceipt>, 
         grok_0140_conformance_receipt()?,
         agy_1526_conformance_receipt()?,
         serde_json::from_str(OPENCODE_267_LOCAL_RECEIPT)?,
+        serde_json::from_str(OPENCODE_267_DEEPSEEK_RECEIPT)?,
     ])
 }
 
@@ -600,9 +606,12 @@ mod tests {
     }
 
     #[test]
-    fn latest_receipts_are_unique_by_harness() {
+    fn latest_receipts_are_unique_by_harness_and_model() {
         let receipts = harness_conformance_receipts().unwrap();
-        let unique: HashSet<Harness> = receipts.iter().map(|receipt| receipt.harness).collect();
+        let unique: HashSet<_> = receipts
+            .iter()
+            .map(|receipt| (receipt.harness, receipt.serving_identity.as_ref().map(|identity| &identity.model)))
+            .collect();
         assert_eq!(receipts.len(), unique.len());
     }
 
@@ -647,29 +656,34 @@ mod tests {
     }
 
     #[test]
-    fn opencode_is_receipted_for_the_local_server_and_1_18_23_is_history() {
+    fn opencode_is_receipted_for_two_models_and_1_18_23_is_history() {
         let current: Vec<_> = harness_conformance_receipts()
             .unwrap()
             .into_iter()
             .filter(|receipt| receipt.harness == Harness::OpenCode)
             .collect();
-        let [receipt] = current.as_slice() else { panic!("one current receipt") };
-        assert_eq!(receipt.route, Some(ServingRoute::Local));
-        assert_eq!(receipt.observed_default_matches_validated(), Some(true));
-        assert!(receipt.validates_pin());
-        assert_eq!(
-            receipt.serving_identity,
-            Some(ServingIdentity {
-                provider: "local-qwen4".to_string(),
-                model: "qwen4-35b".to_string(),
-                endpoint: "http://127.0.0.1:5003/v1".to_string(),
-            })
-        );
+        let [local, hosted] = current.as_slice() else { panic!("two current receipts") };
+        for (receipt, route, provider, model, endpoint) in [
+            (local, ServingRoute::Local, "local-qwen4", "qwen4-35b", "http://127.0.0.1:5003/v1"),
+            (hosted, ServingRoute::HostedLogin, "deepseek", "deepseek-flash", crate::DEEPSEEK_ENDPOINT),
+        ] {
+            assert_eq!(receipt.route, Some(route));
+            assert_eq!(receipt.observed_default_matches_validated(), Some(true));
+            assert!(receipt.validates_pin());
+            assert_eq!(
+                receipt.serving_identity,
+                Some(ServingIdentity {
+                    provider: provider.to_string(),
+                    model: model.to_string(),
+                    endpoint: endpoint.to_string(),
+                })
+            );
+        }
         let history: HarnessConformanceReceipt = serde_json::from_str(include_str!(
             "../conformance/opencode-1.18.23-hosted-token-plan-2026-08-27.json"
         ))
         .unwrap();
-        for receipt in [receipt, &history] {
+        for receipt in [local, hosted, &history] {
             let evidence: HashSet<&str> = receipt.evidence.iter().map(|item| item.id.as_str()).collect();
             assert!(receipt.checklist.iter().all(|check| {
                 !check.evidence_refs.is_empty()

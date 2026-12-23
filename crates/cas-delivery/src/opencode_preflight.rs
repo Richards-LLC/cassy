@@ -168,6 +168,14 @@ fn support_claim_for_selector(
                 endpoint: safe_endpoint_display(&endpoint),
             }
         }
+        ServingRoute::HostedLogin => {
+            let (provider, model) = selector.split_once('/').unwrap_or((selector, ""));
+            ServingIdentity {
+                provider: provider.to_string(),
+                model: model.to_string(),
+                endpoint: cas_pty::DEEPSEEK_ENDPOINT.to_string(),
+            }
+        }
         ServingRoute::Hosted => {
             return Err(
                 "legacy OpenCode hosted route has no billing identity and cannot carry a support claim"
@@ -214,6 +222,7 @@ pub fn require_supported_selector(
             ServingRoute::Local => "local",
             ServingRoute::HostedTokenPlan => "hosted-token-plan",
             ServingRoute::HostedPayg => "hosted-payg",
+            ServingRoute::HostedLogin => "hosted-login",
             ServingRoute::Hosted => "hosted",
         },
         claim.serving_identity.endpoint,
@@ -221,12 +230,28 @@ pub fn require_supported_selector(
 }
 
 /// Whether a launch from `at` can run `selector` now: its receipt, then its
-/// server or its hosted key.
+/// server, its hosted key or its login.
 pub fn preflight_opencode_model(selector: &str, at: &OpenCodeAt) -> Result<(), String> {
+    preflight_model(selector, at, || Ok(at.models()?.iter().any(|model| model == selector)))
+}
+
+fn preflight_model(
+    selector: &str,
+    at: &OpenCodeAt,
+    offered: impl FnOnce() -> Result<bool, String>,
+) -> Result<(), String> {
     let claim = require_supported_selector(selector, at, None)?;
     let identity = &claim.serving_identity;
     match claim.route {
         ServingRoute::Local => preflight_local_endpoint(&identity.endpoint, &identity.model, MODEL_PREFLIGHT_TIMEOUT),
+        ServingRoute::HostedLogin => {
+            at.check_deepseek_login()?;
+            if offered()? {
+                Ok(())
+            } else {
+                Err(format!("OpenCode does not offer {selector}. Check that it is enabled in your OpenCode settings"))
+            }
+        }
         _ => preflight_hosted_from_env(selector, MODEL_PREFLIGHT_TIMEOUT).map(|_| ()),
     }
 }
@@ -243,6 +268,7 @@ pub struct OpenCodeLaunchModel {
 }
 
 /// Every model OpenCode lists for a launch from `at`, the startable ones first.
+/// DeepSeek's checked model is there without a login too, with what is missing.
 pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel>, String> {
     at.check_install()?;
     let receipts = cas_pty::harness_conformance_receipts().map_err(|error| error.to_string())?;
@@ -251,10 +277,12 @@ pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel
             .filter_map(|receipt| receipt.serving_identity.as_ref())
             .any(|identity| id.split_once('/') == Some((identity.provider.as_str(), identity.model.as_str())))
     };
-    let mut models: Vec<OpenCodeLaunchModel> = at.models()?.into_iter().map(|id| {
+    let offered = at.models()?;
+    let missing = (!offered.iter().any(|id| id == cas_pty::DEEPSEEK_MODEL)).then(|| cas_pty::DEEPSEEK_MODEL.to_string());
+    let mut models: Vec<OpenCodeLaunchModel> = offered.iter().cloned().chain(missing).map(|id| {
         let checked = checked(&id);
         let reason = if checked {
-            preflight_opencode_model(&id, at).err()
+            preflight_model(&id, at, || Ok(offered.contains(&id))).err()
         } else {
             Some("Not checked with Cassy yet".to_string())
         };
@@ -299,8 +327,9 @@ pub fn opencode_route_for_selector(selector: &str) -> Result<ServingRoute, Strin
         HOSTED_PAYG_PROVIDER | HOSTED_QWEN_CN_PROVIDER | HOSTED_PAYG_SELECTOR_PROVIDER => {
             Ok(ServingRoute::HostedPayg)
         }
+        "deepseek" => Ok(ServingRoute::HostedLogin),
         _ => Err(format!(
-            "OpenCode provider {provider:?} is not a supported route; choose explicit local-<name>/<model>, qwencloud/qwen3.8-max, or alibaba/qwen3.8-max"
+            "OpenCode provider {provider:?} is not a supported route; choose explicit local-<name>/<model>, deepseek/deepseek-flash, qwencloud/qwen3.8-max, or alibaba/qwen3.8-max"
         )),
     }
 }
@@ -1039,7 +1068,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn support_claim_gate_accepts_only_the_receipted_local_server() {
+    fn support_claim_gate_accepts_only_the_receipted_models() {
         use std::os::unix::fs::PermissionsExt;
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let bin = tempfile::tempdir().unwrap();
@@ -1058,14 +1087,17 @@ mod tests {
         settings_point_at("http://127.0.0.1:5003/v1");
         assert_eq!(require_supported_selector("local-qwen4/qwen4-35b", &at, None).unwrap().route, ServingRoute::Local);
         // The 1.18.23 Token Plan receipt is history.
-        for refused in ["local-qwen4/other", "qwencloud/qwen3.8-max", "alibaba/qwen3.8-max"] {
+        for refused in ["local-qwen4/other", "deepseek/deepseek-v4-pro", "qwencloud/qwen3.8-max", "alibaba/qwen3.8-max"] {
             let error = require_supported_selector(refused, &at, None).unwrap_err();
             assert!(error.contains("pending-conformance"), "{error}");
         }
         settings_point_at("http://127.0.0.1:5004/v1");
         let moved = require_supported_selector("local-qwen4/qwen4-35b", &at, None).unwrap_err();
         assert!(moved.contains("127.0.0.1:5004"), "{moved}");
-        assert!(require_supported_selector("deepseek/deepseek-flash", &at, None).is_err());
+        assert_eq!(require_supported_selector("deepseek/deepseek-flash", &at, None).unwrap().route, ServingRoute::HostedLogin);
+        for refused in ["google/gemini-4-neon", "opencode/free", "openai/gpt-6.3-astra"] {
+            assert!(require_supported_selector(refused, &at, None).is_err());
+        }
     }
 
     /// The hub's own PATH may lack OpenCode, so the launch's is the one asked.
@@ -1084,10 +1116,14 @@ mod tests {
             output.stdout
         };
         git(&["init", "-q"]);
+        let scratch = tempfile::tempdir().unwrap();
+        env.set("TMPDIR", scratch.path());
+        // A configured provider lists its models even without credentials.
+        // Like 2.6.7, only a database it creates gets the user's logins.
         let script = r#"#!/bin/sh
 set -e
 mkdir -p "${OPENCODE_DB%/*}" "$XDG_STATE_HOME"
-touch "$OPENCODE_DB"
+[ -e "$OPENCODE_DB" ] || cp "$HOME/login" "$OPENCODE_DB" 2>/dev/null || touch "$OPENCODE_DB"
 case "$*" in
   *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
   debug*)
@@ -1096,7 +1132,15 @@ case "$*" in
     else
       echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:5004/v1"}}}}}]'
     fi ;;
-  models*) printf 'deepseek/flash\nlocal-qwen4/qwen4-35b\n' ;;
+  models*)
+    printf 'local-qwen4/qwen4-35b\ndeepseek/deepseek-flash\ndeepseek/flash\n' ;;
+  'auth list --format json --standalone')
+    test -n "$(find "${OPENCODE_DB%/*}" -prune -perm 700 -print)"
+    if [ -s "$OPENCODE_DB" ]; then
+      echo '[{"id":"deepseek","name":"DeepSeek","connections":[{"type":"credential","id":"fixture","label":"Default","method":"key"}]}]'
+    else
+      echo '[{"id":"deepseek","name":"DeepSeek","connections":[{"type":"env","name":"DEEPSEEK_API_KEY"}]}]'
+    fi ;;
 esac
 "#;
         let opencode = bin.path().join("opencode");
@@ -1105,8 +1149,14 @@ esac
         let at = OpenCodeAt { folder: repo.path().into(), path: Some(format!("{}:/usr/bin:/bin", bin.path().display())) };
         let models = opencode_launch_models(&at).unwrap();
         assert_eq!(models.iter().map(|model| (model.id.as_str(), model.checked)).collect::<Vec<_>>(),
-            [("local-qwen4/qwen4-35b", true), ("deepseek/flash", false)]);
-        assert!(models[1].reason.is_some());
+            [("local-qwen4/qwen4-35b", true), ("deepseek/deepseek-flash", true), ("deepseek/flash", false)]);
+        assert!(models[2].reason.is_some());
+        assert!(models[1].reason.as_deref().is_some_and(|reason| reason.contains("auth.json")), "{models:?}");
+        assert!(preflight_opencode_model(cas_pty::DEEPSEEK_MODEL, &at).unwrap_err().contains("auth.json"));
+        std::fs::write(dirs::home_dir().unwrap().join("login"), "key").unwrap();
+        let ready = &opencode_launch_models(&at).unwrap()[0];
+        assert_eq!((ready.id.as_str(), &ready.reason), ("deepseek/deepseek-flash", &None));
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0, "a copy of the login stayed behind");
         assert!(models[0].reason.as_deref().is_some_and(|reason| reason.contains("127.0.0.1:5004")), "{models:?}");
         assert!(!repo.path().join(".cas").exists());
         assert!(git(&["status", "--porcelain", "--untracked-files=all"]).is_empty());

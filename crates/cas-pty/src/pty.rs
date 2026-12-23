@@ -1801,7 +1801,7 @@ impl PtyConfig {
                 {"action": "provider.use", "resource": provider, "effect": "allow"}
             ]);
         }
-        if let Some(providers) = model.and_then(opencode_hosted_provider_config) {
+        if let Some(providers) = model.and_then(|model| crate::opencode::login_provider_config(model).or_else(|| opencode_hosted_provider_config(model))) {
             inline_config["providers"] = providers;
         }
         env.push((

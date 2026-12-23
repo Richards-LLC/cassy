@@ -160,6 +160,7 @@ pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>, fi
         cas_mcp_registration(&project_root, cas_root),
         &gateway,
     );
+    report.rows.extend(deepseek_row(&probes));
     report.rows.extend(worktree_config_row(&project_root, fix));
 
     if cli.json {
@@ -695,6 +696,34 @@ fn cas_mcp_row(project_root: &Path, required: bool, registered: bool) -> DoctorR
             remediation: Some("Run `cas update --sync` in a project with a `.codex/` directory (or register the project-local `cs` MCP server) and rerun `cas factory doctor`.".to_string()),
         }
     }
+}
+
+/// OpenCode's hosted model, beside the local one its own row checks.
+fn deepseek_row(probes: &BTreeMap<SupervisorCli, CliProbe>) -> Option<DoctorRow> {
+    let Some(CliProbe::Ok { version, .. }) = probes.get(&SupervisorCli::OpenCode) else {
+        return None;
+    };
+    let (_, evidence) = crate::capability::probe_harness(
+        Harness::OpenCode,
+        cas_pty::DEEPSEEK_MODEL,
+        None,
+        &crate::capability::BinaryObservation::Observed(version.clone()),
+        None,
+        CapabilitySnapshot::now_ms(),
+        Deadline::after(Duration::from_secs(6)),
+    );
+    let ready = evidence.availability == CapabilityAvailability::Available;
+    Some(DoctorRow {
+        name: "DeepSeek",
+        state: if ready { DoctorState::Ok } else { DoctorState::Warn },
+        required: false,
+        capability: evidence.availability,
+        capability_stale: false,
+        capability_observed_at_ms: None,
+        capability_expires_at_ms: None,
+        detail: evidence.reason.unwrap_or_default(),
+        remediation: evidence.remediation,
+    })
 }
 
 /// cas-31d0: `extensions.worktreeConfig` stops Antigravity (go-git) watching

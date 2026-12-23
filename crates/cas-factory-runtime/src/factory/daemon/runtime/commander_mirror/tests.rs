@@ -660,6 +660,33 @@ pub fn codex_final_excludes_tool_output_and_keeps_markdown_and_reply_id() {
     assert_eq!(turns[0].commander_id, Some(42));
 }
 
+/// Rows in the shape Cassy's plugin wrote on OpenCode 2.6.7.
+#[test]
+pub fn opencode_mirrors_prompts_notes_answers_and_failures_but_no_interrupted_turn() {
+    let rows = |second: u32, rows: &[Value]| rows.iter().cloned().map(|mut row| {
+        row["timestamp"] = format!("2026-12-23T02:34:{second:02}.207Z").into();
+        row
+    }).collect::<Vec<_>>();
+    let started = serde_json::json!({"type":"turn_started"});
+    let prompt = |id: &str, text: &str| serde_json::json!({"type":"prompt","id":id,"text":text});
+    let ended = |outcome: &str, text: &str| serde_json::json!({"type":"turn_ended","outcome":outcome,"text":text});
+    let values = [
+        rows(1, &[started.clone(), prompt("msg_1", "Message from operator: [cas #42 operator Alice@phone verified 0s first] first\n[cas #43 operator Alice@phone verified 0s first] second"),
+            serde_json::json!({"type":"note","id":"msg_a","text":"Checking."}), serde_json::json!({"type":"tool_started","id":"call_1","name":"shell"}),
+            serde_json::json!({"type":"tool_ended","id":"call_1"}), ended("succeeded", "Done.")]),
+        rows(2, &[started.clone(), prompt("msg_2", "stopped"), ended("interrupted", "")]),
+        rows(3, &[started.clone(), prompt("msg_3", "typed"), ended("failed", "no credit")]),
+        rows(4, &[started, serde_json::json!({"type":"compacted"}), ended("succeeded", "")]),
+    ].concat();
+    let cli = cas_mux::SupervisorCli::OpenCode;
+    let turns = completed_turns(&values, cli);
+    assert_eq!(turns.iter().map(|turn| (turn.key.as_str(), turn.text.as_str(), turn.commander_ids.clone())).collect::<Vec<_>>(),
+        [("msg_1", "Done.", vec![42, 43]), ("msg_3", "no credit", vec![])]);
+    assert_eq!(progress_notes(&values, cli).into_iter().map(|note| (note.key, note.text)).collect::<Vec<_>>(),
+        [("msg_a".to_owned(), "Checking.".to_owned())]);
+    assert_eq!(terminal_inputs(&values, cli).into_iter().map(|input| input.key).collect::<Vec<_>>(), ["msg_2", "msg_3"]);
+}
+
 #[test]
 pub fn claude_only_mirrors_completed_final_text() {
     let values = vec![

@@ -28,6 +28,21 @@ pub fn opencode_supervisor_idle_boundary_uses_its_projected_session() {
     assert_eq!(idle("factory-b"), None);
 }
 
+/// OpenCode 2.6.7's own screens: its start page, and a conversation with its composer below.
+#[test]
+pub fn opencode_takes_a_command_only_at_its_empty_composer() {
+    let rule = "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀";
+    let footer = "  ┃  Cassy-Supervisor auto · mock Stand-in";
+    let chat = |draft: &str, status: &str| format!("  ┃\n  ┃  hello there\n  ┃\n\n     MOCKOK hello there\n\n  ┃\n{draft}  ┃\n{footer}\n{rule}\n  {status}shift+tab agents  ctrl+p commands");
+    let start = format!("          ┃\n          ┃  Ask anything… \"Fix a TODO in the codebase\"\n          ┃\n{footer}\n{rule}\n\n\n  ⊙ 1 MCP /mcps");
+    assert!(opencode_prompt(&start, false));
+    assert!(opencode_prompt(&chat("", ""), false));
+    assert!(!opencode_prompt(&chat("  ┃  draft words\n", ""), true));
+    assert!(!opencode_prompt(&chat("  ┃ /compact      Compact session      ┃\n  ┃\n  ┃  /\n", ""), true));
+    assert!(!opencode_prompt(&chat("", "⬝⬝⬝⬝ esc interrupt   "), false));
+    assert!(!opencode_prompt("", true));
+}
+
 #[test]
 pub fn a_grok_turn_end_from_before_the_newest_turn_start_does_not_make_it_idle() {
     let dir = tempfile::tempdir().unwrap();

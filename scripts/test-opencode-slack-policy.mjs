@@ -47,7 +47,7 @@ const stop = await plugin.setup({
     }
   } },
 });
-const send = (type, sessionID) => new Promise((resolve) => { handled = resolve; deliver({ type, data: { sessionID } }); });
+const send = (type, sessionID, data = {}) => new Promise((resolve) => { handled = resolve; deliver({ type, data: { sessionID, ...data } }); });
 const before = (tool, input = {}, sessionID = 'ses_own', id = 'call_1') => hooks['execute.before']({ tool, sessionID, id, input });
 const state = async () => JSON.parse(await readFile(join(root, '.cas/opencode/sessions/opencode-test.json'), 'utf8'));
 after(async () => {
@@ -77,6 +77,41 @@ test('records busy, idle and tools of its own session only', async () => {
   assert.equal(idle.liveness, 'idle');
   assert.equal(idle.active_tool, null);
   assert.equal(idle.last_tool.success, false);
+});
+test('transcribes prompts, notes, tools and turn ends of its own session', async () => {
+  const file = join(root, '.cas/opencode/sessions/opencode-test.jsonl');
+  await rm(file, { force: true });
+  const own = (type, data) => send(`session.${type}`, 'ses_own', data);
+  const enqueue = (inboxID, text) => own('inbox.enqueued', { inboxID, item: { type: 'user', payload: { text } } });
+  await enqueue('msg_1', 'look');
+  await enqueue('msg_2', 'withdrawn');
+  await own('inbox.cancelled', { inboxID: 'msg_2' });
+  await own('execution.started');
+  await own('inbox.delivered', { inboxID: 'msg_1' });
+  await send('session.text.ended', 'ses_child', { text: 'a subagent speaking' });
+  await own('step.started');
+  await own('text.ended', { text: 'Checking.' });
+  await before('shell', {}, 'ses_own', 'call_2');
+  hooks['execute.after']({ tool: 'shell', sessionID: 'ses_own', id: 'call_2', status: 'completed' });
+  await own('step.ended', { assistantMessageID: 'msg_a', finish: 'tool-calls' });
+  await own('step.started');
+  await own('text.ended', { text: 'Done.' });
+  await own('step.ended', { assistantMessageID: 'msg_b', finish: 'stop' });
+  await own('execution.succeeded');
+  await own('execution.started');
+  await own('execution.failed', { error: { type: 'provider', message: 'no credit' } });
+  const rows = (await readFile(file, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(rows.every((row) => !Number.isNaN(Date.parse(row.timestamp))));
+  assert.deepEqual(rows.map(({ timestamp, ...row }) => row), [
+    { type: 'turn_started' },
+    { type: 'prompt', id: 'msg_1', text: 'look' },
+    { type: 'tool_started', id: 'call_2', name: 'shell' },
+    { type: 'tool_ended', id: 'call_2' },
+    { type: 'note', id: 'msg_a', text: 'Checking.' },
+    { type: 'turn_ended', outcome: 'succeeded', text: 'Done.' },
+    { type: 'turn_started' },
+    { type: 'turn_ended', outcome: 'failed', text: 'no credit' },
+  ]);
 });
 test("the main checkout's guidance is dropped only beside the worktree's own", async () => {
   const real = await realpath(root);

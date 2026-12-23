@@ -1,7 +1,7 @@
 // Cassy's OpenCode 2.x plugin: records what this worker's own session does and
 // holds the Slack rule. OpenCode runs it inside the worker's private server.
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const CAS_SESSION_ID = process.env.CAS_SESSION_ID || "";
@@ -11,6 +11,7 @@ const OWN_SESSION = process.env.CAS_OPENCODE_SESSION_ID || "";
 const DIRECTORY = process.env.PWD || process.cwd();
 const STATE_DIR = join(process.env.CAS_ROOT || join(DIRECTORY, ".cas"), "opencode", "sessions");
 const STATE_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.json`);
+const TRANSCRIPT_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.jsonl`);
 // Well inside Cassy's 30-second signal window, so a long turn or a quiet
 // worker stays a fresh signal for as long as this plugin is really running.
 const HEARTBEAT_MS = 10_000;
@@ -43,8 +44,43 @@ function record(change, activity = true) {
   } catch (error) { console.error("Cassy could not record OpenCode activity:", error); }
 }
 
+// OpenCode keeps its conversations in a private database, so this session's
+// prompts, answers and turn ends are also written as one JSON row each: the
+// transcript Cassy reads for Commander and for delivery evidence.
+function transcribe(type, fields = {}) {
+  try { appendFileSync(TRANSCRIPT_PATH, `${JSON.stringify({ timestamp: new Date().toISOString(), type, ...fields })}\n`, { mode: 0o600 }); }
+  catch (error) { console.error("Cassy could not record the OpenCode transcript:", error); }
+}
+
+// Prompts wait in OpenCode's inbox until the model takes them.
+const waiting = new Map();
+let written = [];
+
+function transcribeEvent({ type, data }) {
+  if (type === "session.inbox.enqueued" && data.item.type === "user") waiting.set(data.inboxID, data.item.payload.text);
+  else if (type === "session.inbox.cancelled") waiting.delete(data.inboxID);
+  else if (type === "session.inbox.delivered" && waiting.has(data.inboxID)) {
+    transcribe("prompt", { id: data.inboxID, text: waiting.get(data.inboxID) });
+    waiting.delete(data.inboxID);
+  } else if (type === "session.execution.started") {
+    written = [];
+    transcribe("turn_started");
+  } else if (type === "session.step.started") written = [];
+  else if (type === "session.text.ended") written.push(data.text);
+  else if (type === "session.step.ended" && data.finish === "tool-calls") {
+    if (written.length) transcribe("note", { id: data.assistantMessageID, text: written.join("\n") });
+    written = [];
+  } else if (type === "session.compaction.ended") transcribe("compacted");
+  else if (ENDINGS[type]) {
+    const outcome = type.slice(type.lastIndexOf(".") + 1);
+    transcribe("turn_ended", { outcome, text: outcome === "failed" ? data.error?.message : written.join("\n") });
+    written = [];
+  }
+}
+
 function onEvent(event) {
   if (event.data?.sessionID !== OWN_SESSION) return;
+  transcribeEvent(event);
   if (event.type === "session.execution.started") record(() => ({ liveness: "busy" }));
   else if (ENDINGS[event.type]) record(() => ({ liveness: ENDINGS[event.type], active_tool: null }));
 }
@@ -55,6 +91,7 @@ function toolStarted(event) {
     const tool = { name: event.tool, call_id: event.id, started_at: at, completed_at: null, success: null };
     return { liveness: "busy", active_tool: tool, last_tool: tool };
   });
+  transcribe("tool_started", { id: event.id, name: event.tool });
 }
 
 function toolEnded(event) {
@@ -64,6 +101,7 @@ function toolEnded(event) {
     const last_tool = { name: event.tool, call_id: event.id, started_at: active?.started_at ?? at, completed_at: at, success: event.status === "completed" };
     return { last_tool, active_tool: active ? null : state.active_tool };
   });
+  transcribe("tool_ended", { id: event.id });
 }
 
 // A worktree lives inside the main checkout, so OpenCode loads that checkout's

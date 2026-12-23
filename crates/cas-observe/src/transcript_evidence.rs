@@ -101,11 +101,11 @@ pub fn activity_fresh_window(cli: cas_mux::SupervisorCli) -> Duration {
     match cli {
         cas_mux::SupervisorCli::Codex => CODEX_TRANSCRIPT_FRESH_WINDOW,
         // agy appends a step per finished model response or tool call, as
-        // Claude does.
-        cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Agy => TRANSCRIPT_FRESH_WINDOW,
+        // Claude does, and so does Cassy's OpenCode plugin.
+        cas_mux::SupervisorCli::Claude
+        | cas_mux::SupervisorCli::Agy
+        | cas_mux::SupervisorCli::OpenCode => TRANSCRIPT_FRESH_WINDOW,
         cas_mux::SupervisorCli::Grok => GROK_TRANSCRIPT_FRESH_WINDOW,
-        // cas-7296 owns OpenCode liveness; zero never invents freshness.
-        cas_mux::SupervisorCli::OpenCode => Duration::ZERO,
     }
 }
 
@@ -220,9 +220,30 @@ pub fn has_in_flight_tool_call<R: Read>(
         cas_mux::SupervisorCli::Claude => claude_has_pending_tool_call(&lines),
         cas_mux::SupervisorCli::Codex => codex_has_pending_tool_call(&lines),
         cas_mux::SupervisorCli::Agy => agy_has_pending_tool_call(&lines),
-        // cas-7296 owns OpenCode tool-activity evidence.
-        cas_mux::SupervisorCli::OpenCode => false,
+        cas_mux::SupervisorCli::OpenCode => opencode_has_pending_tool_call(&lines),
     }
+}
+
+/// A turn start or end closes every call before it, as Claude's does.
+fn opencode_has_pending_tool_call(lines: &[String]) -> bool {
+    let mut open = std::collections::HashSet::new();
+    for line in lines {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let id = value["id"].as_str().unwrap_or_default().to_owned();
+        match crate::harness_observation::opencode_kind(&value) {
+            Some("tool_started") => {
+                open.insert(id);
+            }
+            Some("tool_ended") => {
+                open.remove(&id);
+            }
+            Some("turn_started" | "turn_ended") => open.clear(),
+            _ => {}
+        }
+    }
+    !open.is_empty()
 }
 
 /// agy steps carry no call ids (see
@@ -402,9 +423,8 @@ pub fn effective_transcript_age(
         cas_mux::SupervisorCli::Grok => grok_activity_age(path),
         cas_mux::SupervisorCli::Claude
         | cas_mux::SupervisorCli::Codex
-        | cas_mux::SupervisorCli::Agy => transcript_mtime_age(path),
-        // cas-7296 owns OpenCode session activity; shared DB mtime is invalid.
-        cas_mux::SupervisorCli::OpenCode => None,
+        | cas_mux::SupervisorCli::Agy
+        | cas_mux::SupervisorCli::OpenCode => transcript_mtime_age(path),
     }
 }
 
@@ -419,7 +439,6 @@ pub fn effective_transcript_age(
 pub fn effective_crash_signature(path: &Path, cli: cas_mux::SupervisorCli) -> bool {
     match cli {
         cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Codex => false,
-        // cas-7296 owns OpenCode crash evidence.
         cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => false,
         cas_mux::SupervisorCli::Claude => {
             transcript_has_crash_signature(path, CRASH_SIGNATURE_TAIL_LINES)

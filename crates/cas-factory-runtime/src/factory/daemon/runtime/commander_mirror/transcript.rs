@@ -249,6 +249,14 @@ fn agy_answer(value: &Value) -> Option<&str> {
         .filter(|text| !text.trim().is_empty())
 }
 
+/// The id and text of a `kind` row that Cassy's OpenCode plugin wrote.
+fn opencode_text(value: &Value, kind: &str) -> Option<(String, String)> {
+    let field = |name: &str| value.get(name).and_then(Value::as_str);
+    let text = field("text").filter(|text| !text.trim().is_empty())?;
+    (field("type") == Some(kind)).then_some(())?;
+    Some((field("id")?.to_owned(), text.to_owned()))
+}
+
 pub(super) struct TerminalInput {
     pub(super) key: String,
     pub(super) at: DateTime<Utc>,
@@ -293,8 +301,10 @@ pub(super) fn terminal_inputs(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                 Some(input) => input,
                 None => continue,
             },
-            // No Commander mirror reader for this transcript yet.
-            cas_mux::SupervisorCli::OpenCode => continue,
+            cas_mux::SupervisorCli::OpenCode => match opencode_text(value, "prompt") {
+                Some(input) => input,
+                None => continue,
+            },
         };
         let prompt = prompt.trim().to_owned();
         if prompt.is_empty() || !human_provenance(value)
@@ -336,6 +346,10 @@ pub(super) fn progress_notes(values: &[Value], cli: cas_mux::SupervisorCli) -> V
                     && field("/payload/type") == Some("message")
                     && field("/payload/phase") == Some("commentary") =>
                 (field("/payload/id")?, text_blocks(value, "/payload/content", "output_text")?),
+            cas_mux::SupervisorCli::OpenCode => {
+                let (key, text) = opencode_text(value, "note")?;
+                return Some(ProgressNote { key, at: timestamp(value)?, text });
+            }
             _ => return None,
         };
         Some(ProgressNote { key: key.to_owned(), at: timestamp(value)?, text })
@@ -633,7 +647,25 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                     });
                 }
             }
-            cas_mux::SupervisorCli::OpenCode => {}
+            cas_mux::SupervisorCli::OpenCode => {
+                match cas_observe::harness_observation::opencode_kind(value) {
+                    Some("turn_started") => claude_inputs.clear(),
+                    Some("prompt") => if let Some((key, prompt)) = opencode_text(value, "prompt") {
+                        // One delivery can carry several Commander sends.
+                        let ids = commander_markers(&prompt);
+                        let ids = if ids.is_empty() { vec![None] } else { ids.into_iter().map(Some).collect() };
+                        claude_inputs.extend(ids.into_iter().map(|commander_id|
+                            ClaudeInput { key: key.clone(), at, commander_id, prompt: prompt.clone() }));
+                    },
+                    Some("turn_ended") if value["outcome"] != "interrupted" => {
+                        let text = value["text"].as_str().unwrap_or_default().trim();
+                        if !text.is_empty() {
+                            settle_claude_turn(&mut turns, &mut claude_inputs, &mut claude_status, text.to_owned(), at);
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
     }
     turns

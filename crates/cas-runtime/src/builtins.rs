@@ -8464,8 +8464,8 @@ This is the body content."#;
                 if line.contains("factory action=spawn_workers") && !line.contains("lane=") {
                     for argument in ["cli=", "model=", "effort="] {
                         assert!(
-                            line.contains(argument),
-                            "{label}:{} spawn_workers recipe omits {argument}: {line:?}",
+                            line.contains(argument) || (argument == "effort=" && line.contains("cli=opencode model=local-")),
+                            "{label}:{} spawn_workers recipe omits {argument} (only a local OpenCode model may omit effort=: its spawn refuses one until accepted_efforts is set): {line:?}",
                             index + 1
                         );
                     }

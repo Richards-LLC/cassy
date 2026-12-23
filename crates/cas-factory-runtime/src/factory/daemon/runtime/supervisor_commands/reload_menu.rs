@@ -52,7 +52,7 @@ pub(super) struct Seen<'a> {
 
 /// The in-flight panel walk of one Reload Cassy receipt.
 pub struct Menu {
-    pub(super) stage: Stage,
+    pub stage: Stage,
     pub(super) started: Instant,
     pub(super) entered: Instant,
     pub acted: Instant,

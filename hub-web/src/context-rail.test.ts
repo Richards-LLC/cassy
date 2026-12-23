@@ -213,3 +213,19 @@ it("resizes the desktop panel with keyboard and pointer bounds, restores device 
   mountShell(); syncContextResize(shell(), options);
   expect(shell().querySelector('[role="separator"]')?.getAttribute("aria-valuenow")).toBe("240");
 });
+
+it("opens the folded rail from its track button, keeps the choice through a shell redraw, and folds on Escape (cas-4f27a099)", () => {
+  const button = () => shell().querySelector<HTMLButtonElement>(":scope > .context-fold")!;
+  mountShell(); syncContextRail(document, { progress: true, attention: 0 });
+  expect(button().nextElementSibling).toBe(shell().querySelector(".conversation-context"));
+  expect(button().getAttribute("aria-expanded")).toBe("false");
+  button().click();
+  expect(shell().classList.contains("context-unfolded")).toBe(true);
+  mountShell(); syncContextRail(document, { progress: true, attention: 0 }); syncContextRail(document, { progress: true, attention: 0 });
+  expect(shell().querySelectorAll(".context-fold")).toHaveLength(1);
+  expect(button().getAttribute("aria-expanded")).toBe("true");
+  expect(shell().classList.contains("context-unfolded")).toBe(true);
+  shell().querySelector(".conversation-context h2")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(shell().classList.contains("context-unfolded")).toBe(false);
+  expect(document.activeElement).toBe(button());
+});

@@ -1,5 +1,6 @@
 import { operatorActions } from "./progress-model";
 import { appendEmojiText } from "./emoji-text";
+import { syncContextFold } from "./context-fold";
 import { syncContextResize } from "./context-resize";
 import { plainTextMarkdown } from "./markdown-renderer";
 import { artifactHref, attachmentSize, attachmentTypeMark } from "./attachment-sheet";
@@ -204,6 +205,6 @@ export function syncContextRail(root: ParentNode, input: ContextRailInput): bool
   if (open) rail.removeAttribute("aria-hidden"); else rail.setAttribute("aria-hidden", "true");
   const shell = rail.closest<HTMLElement>(".conversation-shell");
   shell?.classList.toggle("context-open", open);
-  if (shell) syncContextResize(shell);
+  if (shell) { syncContextResize(shell); syncContextFold(shell); }
   return open;
 }

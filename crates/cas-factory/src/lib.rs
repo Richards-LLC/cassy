@@ -40,7 +40,7 @@ pub use routing::{
     resolve_lane_from_registry_with_preference, resolve_lane_specs,
     resolve_lane_with_preference, validate_explicit, validate_for_role, validate_lane_request,
     validate_model_matches_cli, is_claude_model_slug, validate_model_is_active,
-    validate_model_slug, validate_model_slug_with,
+    validate_model_slug, validate_model_slug_with, worker_defaults_for_cli,
 };
 pub use session::state::{AgentState, SessionId, SessionState, SessionSummary, SessionType};
 pub use spec_resolver::{

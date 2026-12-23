@@ -56,7 +56,6 @@ fn cli_and_commander_initial_workers_use_the_stock_model_under_every_supervisor(
     let root = project.path().join(".cas");
     std::fs::create_dir(&root).unwrap();
     for cli in [Codex, Claude, Grok, Agy, OpenCode] {
-        let stock = default_spec_for_harness(cli, true).unwrap();
         let name = cli.backend().name();
         let direct = parse_factory_flags(&["--supervisor-cli", name]);
         let (effective, _, explicit) = apply_config_cli_defaults(&direct, Some(&root));
@@ -74,9 +73,22 @@ fn cli_and_commander_initial_workers_use_the_stock_model_under_every_supervisor(
             cli_flag: Some(cli),
             ..Default::default()
         };
+        let expected = if cli == OpenCode {
+            let model = "local-qwen4/qwen4-35b";
+            let effort = cas_mux::Effort::Low;
+            assert!(resolve_supervisor_launch(&sources).is_err());
+            std::fs::write(
+                root.join("config.toml"),
+                format!("[llm.supervisor]\nmodel = \"{model}\"\nreasoning_effort = \"{effort}\"\n"),
+            ).unwrap();
+            (Some(model.to_string()), Some(effort))
+        } else {
+            let stock = default_spec_for_harness(cli, true).unwrap();
+            (stock.model, stock.effort)
+        };
         let supervisor = resolve_supervisor_launch(&sources).unwrap();
         assert_eq!(supervisor.cli, cli);
-        assert_eq!((supervisor.model, supervisor.effort), (stock.model, stock.effort));
+        assert_eq!((supervisor.model, supervisor.effort), expected);
 
         sources.cli_flag = worker_cli.as_deref().map(parse_supervisor_cli).transpose().unwrap();
         let workers = resolve_initial_worker_specs(2, &sources).unwrap();

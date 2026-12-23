@@ -75,71 +75,57 @@ pub fn probe_harness(
                 probe_grok_auth_and_pin(account_dir, receipt, binary, now_ms, deadline)
             }
             Harness::AntigravityCli => probe_agy_auth(now_ms, deadline),
-            Harness::OpenCode => {
-                let (_, evidence) = probe_key_presence(
-                    identity.clone(),
-                    crate::opencode_preflight::QWENCLOUD_TOKEN_PLAN_API_KEY_ENV,
-                    None,
-                    None,
-                    now_ms,
-                );
-                evidence
-            }
+            Harness::OpenCode => probe_opencode(model, now_ms, deadline),
         },
     };
     (identity, evidence)
 }
 
-/// Key-presence adapter for Qwen/OpenCode routes.
-///
-/// It intentionally reads only whether a configured environment variable or
-/// credential file exists and is non-empty. It never returns, logs, or stores
-/// the key value and never contacts the endpoint. `lane_pairing` is an
-/// optional human-readable route pairing check supplied by the caller.
-pub fn probe_key_presence(
-    identity: RouteIdentity,
-    key_env: &str,
-    credentials_path: Option<&Path>,
-    lane_pairing: Option<Result<(), String>>,
-    now_ms: u64,
-) -> (RouteIdentity, CapabilityEvidence) {
-    if let Some(Err(reason)) = lane_pairing {
-        return (
-            identity,
-            unavailable(
-                now_ms,
-                format!("route pairing is invalid: {reason}"),
-                format!("Use a {key_env} value matching the configured route."),
-            ),
+fn probe_opencode(model: &str, now_ms: u64, deadline: Deadline) -> CapabilityEvidence {
+    use crate::opencode_preflight::{preflight_local_endpoint, require_supported_selector};
+
+    if model.is_empty() {
+        return unavailable(
+            now_ms,
+            "No receipted local OpenCode route",
+            "Rerun conformance for the local route.",
         );
     }
-
-    let env_present = std::env::var(key_env)
-        .ok()
-        .is_some_and(|value| !value.trim().is_empty());
-    let file_present = credentials_path.is_some_and(|path| {
-        path.is_file()
-            && std::fs::metadata(path)
-                .ok()
-                .is_some_and(|metadata| metadata.len() > 0)
-    });
-    if env_present || file_present {
-        (
-            identity,
-            available(
+    let claim = match cas_pty::OpenCodeAt::here()
+        .and_then(|at| require_supported_selector(model, &at, Some(deadline.remaining())))
+    {
+        Ok(claim) => claim,
+        Err(reason) => {
+            return unavailable(
                 now_ms,
-                format!("{key_env} or the configured credentials file is present"),
-            ),
-        )
-    } else {
-        (
-            identity,
-            unavailable(
-                now_ms,
-                format!("{key_env} and the configured credentials file are absent"),
-                format!("Set {key_env} or generate a Token Plan key, then rerun doctor."),
-            ),
-        )
+                format!("{model}: {reason}"),
+                "Check the OpenCode provider settings.",
+            );
+        }
+    };
+    if claim.route != cas_pty::ServingRoute::Local {
+        return unknown(
+            now_ms,
+            format!("{model}: hosted route was not probed"),
+            "Run doctor to check the local route.",
+        );
+    }
+    let identity = claim.serving_identity;
+    let timeout = deadline.remaining().min(AUTH_PROBE_TIMEOUT);
+    if timeout.is_zero() {
+        return unknown(
+            now_ms,
+            format!("{model}: local model probe timed out"),
+            "Rerun doctor.",
+        );
+    }
+    match preflight_local_endpoint(&identity.endpoint, &identity.model, timeout) {
+        Ok(()) => available(now_ms, format!("{model} is served at {}", identity.endpoint)),
+        Err(reason) => unavailable(
+            now_ms,
+            format!("{model}: {reason}"),
+            "Rerun doctor when the local server is ready.",
+        ),
     }
 }
 
@@ -822,10 +808,7 @@ fn enable_path(harness: Harness) -> String {
         Harness::AntigravityCli => {
             "Launch `agy` once and sign in, then rerun doctor.".to_string()
         }
-        Harness::OpenCode => format!(
-            "Set {}, then rerun doctor.",
-            crate::opencode_preflight::QWENCLOUD_TOKEN_PLAN_API_KEY_ENV
-        ),
+        Harness::OpenCode => "Install OpenCode, then rerun doctor.".to_string(),
     }
 }
 
@@ -1163,28 +1146,5 @@ exit 1
         );
         assert_eq!(evidence.availability, CapabilityAvailability::Unknown);
         assert!(evidence.reason.is_some());
-    }
-
-    #[test]
-    fn key_presence_does_not_store_secret_value() {
-        let root = tempfile::tempdir().unwrap();
-        let credentials = root.path().join("credentials");
-        std::fs::write(&credentials, "secret-value").unwrap();
-        let identity = RouteIdentity::new(
-            "opencode",
-            "qwen",
-            "http://127.0.0.1:8000",
-            "qwen3",
-            "local",
-        );
-        let (identity, evidence) = probe_key_presence(
-            identity,
-            "CAS_TEST_MISSING_KEY",
-            Some(&credentials),
-            None,
-            1,
-        );
-        assert_eq!(evidence.availability, CapabilityAvailability::Available);
-        assert!(!format!("{identity:?}{evidence:?}").contains("secret-value"));
     }
 }

@@ -22,7 +22,7 @@ const FLAG_CHECK: &str = "--cassy-flag-check";
 const PROBE_BUDGET: Duration = Duration::from_secs(15);
 
 /// Run the launch's own OpenCode, with `args` in place of the launch arguments.
-fn probe(config: &PtyConfig, args: Option<&[&str]>) -> Result<ProbeOutput, String> {
+fn probe(config: &PtyConfig, args: Option<&[&str]>, budget: Duration) -> Result<ProbeOutput, String> {
     let command = config.effective_command();
     // A worker may run under `nice`; keep that wrapper.
     let wrapper = config.args.iter().position(|arg| config.command != command && arg == command);
@@ -36,14 +36,14 @@ fn probe(config: &PtyConfig, args: Option<&[&str]>) -> Result<ProbeOutput, Strin
     executable_in(config)
         .ok_or_else(|| "the `opencode` command was not found".to_string())
         .and_then(|executable| {
-            probe_in(&executable, config, &full, PROBE_BUDGET)
-                .ok_or_else(|| format!("`opencode` did not answer within {} s", PROBE_BUDGET.as_secs()))
+            probe_in(&executable, config, &full, budget)
+                .ok_or_else(|| format!("`opencode` did not answer within {} ms", budget.as_millis()))
         })
 }
 
 /// Check that the installed OpenCode accepts every flag this launch passes.
 fn check_opencode_flags(config: &PtyConfig) -> Result<(), String> {
-    let output = probe(config, None)?;
+    let output = probe(config, None, PROBE_BUDGET)?;
     let refused: Vec<&str> = output
         .stderr
         .lines()
@@ -52,7 +52,7 @@ fn check_opencode_flags(config: &PtyConfig) -> Result<(), String> {
     if refused == [FLAG_CHECK] {
         return Ok(());
     }
-    let version = probe(config, Some(&["--version"])).map_or_else(
+    let version = probe(config, Some(&["--version"]), PROBE_BUDGET).map_or_else(
         |_| "of unknown version".to_string(),
         |output| output.stdout.trim().trim_start_matches("opencode ").to_string(),
     );
@@ -92,8 +92,9 @@ impl OpenCodeAt {
     }
 
     /// Where a launch from here sends requests for a local `model`.
-    pub fn local_endpoint(&self, model: &str) -> Result<url::Url, String> {
-        local_endpoint(&self.config("settings", None, Some(model)), model)
+    pub fn local_endpoint(&self, model: &str, budget: Option<Duration>) -> Result<url::Url, String> {
+        let budget = budget.unwrap_or(PROBE_BUDGET).min(PROBE_BUDGET);
+        local_endpoint(&self.config("settings", None, Some(model)), model, budget)
     }
 
     /// Every model a launch from here could name, as `provider/model`. Its
@@ -111,8 +112,8 @@ pub fn is_local_provider(provider: &str) -> bool {
 
 /// Where the settings in force for `config` send requests for `model`.
 /// Refuses any address off this machine: a provider's name is only a claim.
-fn local_endpoint(config: &PtyConfig, model: &str) -> Result<url::Url, String> {
-    let output = probe(config, Some(&["debug", "config", "--standalone"]))?;
+fn local_endpoint(config: &PtyConfig, model: &str, budget: Duration) -> Result<url::Url, String> {
+    let output = probe(config, Some(&["debug", "config", "--standalone"]), budget)?;
     let sources: Vec<serde_json::Value> = serde_json::from_str(&output.stdout)
         .map_err(|_| "OpenCode did not list its settings as JSON".to_string())?;
     let (provider, id) = model.split_once('/').unwrap_or((model, ""));
@@ -127,6 +128,25 @@ fn local_endpoint(config: &PtyConfig, model: &str) -> Result<url::Url, String> {
     let raw = address(true)
         .or_else(|| address(false))
         .ok_or_else(|| format!("OpenCode's settings give no address (baseURL) for {model}"))?;
+    let url = require_loopback(raw, model)?;
+
+    // OpenCode merges the chosen variant's settings over the model's. Check
+    // the effective address of every variant before calling the model local.
+    let mut checked = std::collections::HashSet::new();
+    for source in sources.iter().rev() {
+        let variants = &source["info"]["providers"][provider]["models"][id]["variants"];
+        for variant in variants.as_array().into_iter().flatten() {
+            if let Some(raw) = variant["settings"]["baseURL"].as_str()
+                && variant["id"].as_str().is_none_or(|id| checked.insert(id))
+            {
+                require_loopback(raw, model)?;
+            }
+        }
+    }
+    Ok(url)
+}
+
+fn require_loopback(raw: &str, model: &str) -> Result<url::Url, String> {
     let url = url::Url::parse(raw)
         .map_err(|error| format!("OpenCode's address for {model} is not a URL: {error}"))?;
     let here = match url.host() {
@@ -164,7 +184,7 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
         }
         *inline = bare.to_string();
     }
-    let output = probe(&listing, Some(&["models", "--standalone"]))?;
+    let output = probe(&listing, Some(&["models", "--standalone"]), PROBE_BUDGET)?;
     if !output.success {
         let reason = output.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
         return Err(format!("OpenCode could not list its models: {}", reason.unwrap_or("no reason given")));
@@ -194,7 +214,7 @@ pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
         .to_string();
 
     if model.split_once('/').is_some_and(|(provider, _)| is_local_provider(provider)) {
-        local_endpoint(config, &model)?;
+        local_endpoint(config, &model, PROBE_BUDGET)?;
     }
     let listed = listed_models(config)?;
     if !listed.contains(&model) {
@@ -365,6 +385,7 @@ exit $code
         for source in [
             r#"{"info":{"providers":{"local":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}"#,
             r#"{"info":{"providers":{"local":{"models":{"qwen3.8":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}}}"#,
+            r#"{"info":{"providers":{"local":{"models":{"qwen3.8":{"variants":[{"id":"high","settings":{"baseURL":"https://api.example.com/v1"}}]}}}}}}"#,
         ] {
             let error = settle_at(source, Some("local/qwen3.8"), "").unwrap_err();
             assert!(error.contains("api.example.com"), "{error}");

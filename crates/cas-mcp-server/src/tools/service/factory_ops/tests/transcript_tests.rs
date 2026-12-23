@@ -366,8 +366,11 @@ fn worker_recipe_round_trips_for_every_harness_cas_033a() {
         SupervisorCli::Grok,
         SupervisorCli::OpenCode,
     ] {
-        let model = cas_factory::default_worker_model_for_cli(cli);
-        let effort = cas_factory::default_worker_effort_for_cli(cli);
+        let (model, effort) = if let Some(defaults) = cas_factory::worker_defaults_for_cli(cli) {
+            (defaults.model.as_str(), defaults.effort)
+        } else {
+            ("local-qwen4/qwen4-35b", cas_mux::Effort::Low)
+        };
         let account = format!("/accounts/{}", cli.backend().name());
         let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
             ("CAS_AGENT_ROLE", "worker"),

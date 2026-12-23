@@ -429,6 +429,33 @@ pub fn route_identity(
     )
 }
 
+fn opencode_local_serving_identity() -> Option<&'static cas_pty::ServingIdentity> {
+    static LOCAL: std::sync::OnceLock<Option<cas_pty::ServingIdentity>> = std::sync::OnceLock::new();
+    LOCAL.get_or_init(|| {
+        harness_conformance_receipts().ok()?.into_iter().find_map(|receipt| {
+            if receipt.harness == Harness::OpenCode
+                && receipt.route == Some(cas_pty::ServingRoute::Local)
+                && receipt.validates_pin()
+            {
+                receipt.serving_identity
+            } else {
+                None
+            }
+        })
+    }).as_ref()
+}
+
+/// The representative route for readiness checks. OpenCode has a receipted
+/// route to check, but no default model to insert into spawns.
+pub fn harness_probe_model(harness: Harness) -> String {
+    if harness == Harness::OpenCode {
+        return opencode_local_serving_identity()
+            .map(|identity| format!("{}/{}", identity.provider, identity.model))
+            .unwrap_or_default();
+    }
+    cas_factory::default_worker_model_for_cli(supervisor_harness(harness)).to_owned()
+}
+
 /// Build the canonical identity for one built-in harness route. Callers that
 /// display or consume evidence should use this exact key rather than matching
 /// on the harness name alone: model, endpoint, and account profile are route
@@ -438,6 +465,12 @@ pub fn harness_route_identity(
     model: &str,
     account_profile: &str,
 ) -> cas_factory::RouteIdentity {
+    if harness == Harness::OpenCode
+        && let Some(identity) = opencode_local_serving_identity()
+        && model.split_once('/') == Some((identity.provider.as_str(), identity.model.as_str()))
+    {
+        return route_identity(harness, &identity.provider, &identity.endpoint, &identity.model, account_profile);
+    }
     let (provider, endpoint) = match harness {
         Harness::ClaudeCode => ("anthropic", CLAUDE_ENDPOINT),
         Harness::CodexCli => ("openai", CODEX_ENDPOINT),
@@ -1186,8 +1219,7 @@ where
                 }
             }
         }
-        let default_model = cas_factory::default_worker_model_for_cli(supervisor_harness(harness));
-        let mut models = vec![default_model.to_string()];
+        let mut models = vec![harness_probe_model(harness)];
         for recipe in registry.recipes.values() {
             if recipe.harness == supervisor_harness(harness)
                 && !models.iter().any(|model| model == &recipe.model)
@@ -1319,9 +1351,9 @@ fn classify_harnesses(
                 VersionProbe::TimedOut => (None, ProbeState::TimedOut),
             };
             let harness_name = harness_name(harness).to_string();
-            let model = cas_factory::default_worker_model_for_cli(supervisor_harness(harness));
+            let model = harness_probe_model(harness);
             let account_profile = account_dir_for_harness(harness).unwrap_or_else(|| "default".into());
-            let identity = harness_route_identity(harness, model, &account_profile);
+            let identity = harness_route_identity(harness, &model, &account_profile);
             let capability_status = capability_snapshot.status_at(
                 &identity,
                 cas_factory::CapabilitySnapshot::now_ms(),

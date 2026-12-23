@@ -7,6 +7,43 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.27.0] - 2026-12-23
+
+### Changed — Factory
+
+- **One completion notice per background check sequence** — Was: worker guidance let a background command detach each inner check and poll its log, so the worker was woken by both Cassy and its harness. Now: a sequence runs as plain chained checks under the harness notice, and `--detach` is for a standalone or capacity-queued check.
+
+### Fixed — Factory
+
+- **Claude workers get each direct message once** — Was: an idle Claude Teams worker got the same message or detached check result twice, once typed into its pane and once as a teammate message, and answered both. Now: a busy worker reads it at its next tool call, and an idle worker gets one typed prompt. If a typed prompt starts no turn, Cassy types it again, then sends the full text as a teammate message after about three minutes, even if the factory restarted in between.
+- **Cassy's OpenCode model list follows your logins** — each listing starts from a new OpenCode database and deletes it. A kept one missed logins added later and held a copy of the key.
+- **Return an observed delivery for rework** — Supervisors can request changes on an unmerged factory delivery when its task still shows a recorded Open status. Cassy clears the declined delivery anchor so the task can be assigned to a worker again.
+- **Spawn briefs recover after SQLite contention** — A registered worker whose assignment is still open receives its initial brief once the database is available. If the task changes hands in the meantime, the retry skips the previous assignee.
+
+### Added — Skills
+
+- **Generate images with GPT Image 2 through the Home Gateway** — `cas-image-generate` accepts `--provider gateway`, with reference images, aspect and size. It needs no Gemini key or ChatGPT login, and it reports the image's real dimensions. Nano Banana stays the default.
+
+### Fixed — Skills
+
+- **Web image recipe matches its own markup** — Was: the recipe wrote one `hero.webp` while the example listed three files it never made. Now: it writes each listed width from the real source size, never upscales, and the example keeps the intrinsic size and a checked crop.
+
+### Fixed — Commander
+
+- **Delivered replies keep their device receipt** — Was: when another daemon read held the shared database connection, a phone's receipt for a reply was logged as invalid and dropped, so the reply was sent again. Now: the receipt is saved as soon as the connection frees up.
+- **Codex answers arrive after long turns** — When a Codex supervisor's turn produced more than 4 MiB of tool output, its answer never reached Commander. The answer now arrives once, on the device that asked. If that device asked several questions during the turn, all of them are marked answered.
+
+### Added — Factory
+
+- **DeepSeek Flash can run an OpenCode worker** — `deepseek/deepseek-flash` passed the live worker check on OpenCode 2.6.7, so a spawn that names it starts, and Commander's New session and `cas factory doctor` show it as checked. Without a DeepSeek login a new worker can use, all three say so and how to add it. It is no one's default, and project code sent to it leaves the machine.
+
+### Fixed — Factory Turn Ledger
+
+- **Starting a detached check counts as work** — Was: a worker turn that started
+  a detached `worker-check` was marked idle. Now: the runner records each launch
+  once its process starts, and the turn it falls in records a check. Refused or
+  failed launches, foreground runs, help and log reads don't count.
+
 ## [5.26.0] - 2026-12-23
 
 ### Fixed — Cassy

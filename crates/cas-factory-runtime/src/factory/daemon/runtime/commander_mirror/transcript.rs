@@ -53,10 +53,6 @@ pub(super) fn text_blocks(value: &Value, path: &str, block_type: &str) -> Option
 
 /// The provenance marker is only a hint. The queue row is independently
 /// checked for a hub-stamped paired-device origin before using its reply_to.
-fn commander_marker(text: &str) -> Option<i64> {
-    commander_markers(text).into_iter().next()
-}
-
 fn commander_markers(text: &str) -> Vec<i64> {
     let mut seen = HashSet::new();
     text.lines().enumerate().filter_map(|(index, line)| {
@@ -73,6 +69,36 @@ fn commander_markers(text: &str) -> Vec<i64> {
         marker[digits.len()..].starts_with(" operator ")
             .then(|| digits.parse::<i64>().ok()).flatten()
     }).filter(|id| seen.insert(*id)).collect()
+}
+
+/// The Commander questions a Codex message delivers. Hooks record the ones that
+/// waited as one `[incoming messages]` block (factory_inbox::render_rows), each
+/// under a header naming its id. The block runs in id order and a body can only
+/// quote older messages, so a quoted header never exceeds the ones before it.
+/// A message typed into the pane carries one envelope, on top.
+fn codex_commander_ids(row: &Value) -> Vec<i64> {
+    let Some(text) = text_blocks(row, "/payload/content", "input_text") else { return Vec::new() };
+    let typed = row.pointer("/payload/role").and_then(Value::as_str) == Some("user");
+    let mut ids = Vec::new();
+    if !typed || text.starts_with("[incoming messages]") {
+        let mut newest = 0;
+        let mut lines = text.lines().skip_while(|line| *line != "[incoming messages]").peekable();
+        while let Some(line) = lines.next() {
+            let Some((sender, id)) = line.strip_prefix("--- ").and_then(|line| line.strip_suffix(" ---"))
+                .and_then(|header| header.rsplit_once("message ")) else { continue };
+            let digits: String = id.chars().take_while(char::is_ascii_digit).collect();
+            let Some(id) = digits.parse::<i64>().ok().filter(|id| *id > newest) else { continue };
+            newest = id;
+            if sender.contains("from commander:")
+                && lines.peek().is_some_and(|next| next.starts_with(&format!("[cas #{id} operator "))) {
+                ids.push(id);
+            }
+        }
+    }
+    if typed && ids.is_empty() {
+        ids.extend(commander_markers(&text).first());
+    }
+    ids
 }
 
 pub(super) fn transcript_tail(path: &Path) -> std::io::Result<Vec<Value>> {
@@ -116,8 +142,9 @@ pub(super) struct CodexTurnHead {
 impl CodexTurnHead {
     fn advance(&mut self, path: &Path, cut: u64) -> std::io::Result<()> {
         // Quotes inside a JSON string are escaped, so quoted output never matches.
-        const KEPT: [&str; 6] = [r#""task_started""#, r#""turn_started""#, r#""task_complete""#,
-            r#""turn_completed""#, r#""final_answer""#, r#""role":"user""#];
+        const KEPT: [&str; 7] = [r#""task_started""#, r#""turn_started""#, r#""task_complete""#,
+            r#""turn_completed""#, r#""final_answer""#, r#""role":"user""#, r#""role":"developer""#];
+        let turn_id = |row: &Value| row.pointer("/payload/turn_id").and_then(Value::as_str).map(str::to_owned);
         let file = std::fs::File::open(path)?;
         let created = file.metadata()?.created().ok();
         if self.path != path || self.created != created || cut < self.offset {
@@ -135,9 +162,18 @@ impl CodexTurnHead {
             if !KEPT.iter().any(|kept| text.contains(kept)) { continue; }
             let Ok(mut row) = serde_json::from_str::<Value>(&text) else { continue };
             match row.pointer("/payload/type").and_then(Value::as_str) {
-                Some("task_started" | "turn_started") => self.rows = vec![row],
-                Some("task_complete" | "turn_completed") => self.rows.clear(),
+                Some("task_started" | "turn_started") if turn_id(&row).is_some() => self.rows = vec![row],
+                Some("task_complete" | "turn_completed") => {
+                    let ended = turn_id(&row);
+                    if ended.is_none() || ended == self.rows.first().and_then(turn_id) {
+                        self.rows.clear();
+                    }
+                }
                 Some("message" | "item_completed") if !self.rows.is_empty() => {
+                    if row.pointer("/payload/role").and_then(Value::as_str) == Some("developer")
+                        && codex_commander_ids(&row).is_empty() {
+                        continue;
+                    }
                     if let Some(blocks) = row.pointer_mut("/payload/content").and_then(Value::as_array_mut) {
                         blocks.retain(|block| block["type"] != "input_image");
                     }
@@ -246,7 +282,7 @@ fn claude_commander_hook(value: &Value) -> Option<String> {
     // The marker remains a hint: scan_supervisor_replies verifies the row's
     // paired-device origin, factory and recipient before using its reply_to.
     (context.lines().any(|line| line.trim() == "[incoming messages]")
-        && commander_marker(&context).is_some()).then_some(context)
+        && !commander_markers(&context).is_empty()).then_some(context)
 }
 
 fn human_provenance(value: &Value) -> bool {
@@ -594,17 +630,13 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                 }
                 if outer == Some("response_item") && kind == Some("message") {
                     let role = payload.and_then(|p| p.get("role")).and_then(Value::as_str);
-                    if role == Some("user") {
-                        if let Some(prompt) = text_blocks(value, "/payload/content", "input_text") {
-                            if started.is_some() {
-                                if let Some(id) = commander_marker(&prompt) {
-                                    codex_ids.retain(|prior| *prior != id);
-                                    codex_ids.push(id);
-                                }
-                                if started_prompt.is_none() {
-                                    started_prompt = Some(prompt);
-                                }
-                            }
+                    if started.is_some() && matches!(role, Some("user" | "developer")) {
+                        for id in codex_commander_ids(value) {
+                            codex_ids.retain(|prior| *prior != id);
+                            codex_ids.push(id);
+                        }
+                        if role == Some("user") && started_prompt.is_none() {
+                            started_prompt = text_blocks(value, "/payload/content", "input_text");
                         }
                     } else if role == Some("assistant")
                         && payload.and_then(|p| p.get("phase")).and_then(Value::as_str)

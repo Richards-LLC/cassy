@@ -8396,8 +8396,8 @@ This is the body content."#;
         for line in claude.content.lines() {
             if line.contains("action=spawn_workers") {
                 assert!(
-                    line.contains("effort="),
-                    "spawn_workers recipe omits explicit effort=: {line:?}"
+                    line.contains("effort=") || line.contains("cli=opencode model=local-"),
+                    "spawn_workers recipe omits explicit effort= (only a local OpenCode model may omit it: its spawn refuses one until accepted_efforts is set): {line:?}"
                 );
                 assert!(
                     !line.contains("model=sonnet"),

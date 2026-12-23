@@ -1,0 +1,208 @@
+{
+ "info": {
+  "id": "ses_cassyprobe000000000000a1",
+  "projectID": "75abc5e1d79addd980e18d8a08aa33d6fb543998",
+  "agent": "cassy-worker",
+  "model": {
+   "id": "mock",
+   "providerID": "mockp",
+   "variant": "default"
+  },
+  "cost": 0,
+  "tokens": {
+   "input": 0,
+   "output": 0,
+   "reasoning": 0,
+   "cache": {
+    "read": 0,
+    "write": 0
+   }
+  },
+  "outcome": "succeeded",
+  "time": {
+   "created": 1797986104205,
+   "updated": 1797986129838,
+   "busy": 1797986129789,
+   "idle": 1797986129840,
+   "viewed": 1797986129840
+  },
+  "title": "MOCKOK } </message>  Reply with only the title.",
+  "location": {
+   "directory": "/tmp/probe"
+  }
+ },
+ "messages": [
+  {
+   "id": "msg_2a052b3890018w1APKU2H2KgPS",
+   "time": {
+    "created": 1797986104268
+   },
+   "text": "CALL shell {\"command\":\"sleep 3; echo hi\",\"description\":\"x\"}",
+   "files": [],
+   "agents": [],
+   "type": "user"
+  },
+  {
+   "id": "msg_2a052b3da001BAVMnpKVmegHN1",
+   "time": {
+    "created": 1797986104283,
+    "firstToken": 1797986104295,
+    "streamed": 1797986104300,
+    "completed": 1797986107386
+   },
+   "type": "assistant",
+   "agent": "cassy-worker",
+   "model": {
+    "id": "mock",
+    "providerID": "mockp",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "tool",
+     "id": "call_1797986104287",
+     "name": "shell",
+     "executed": false,
+     "state": {
+      "status": "completed",
+      "input": {
+       "command": "sleep 3; echo hi",
+       "description": "x"
+      },
+      "content": [
+       {
+        "type": "text",
+        "text": "hi\n"
+       }
+      ],
+      "metadata": {
+       "status": "completed",
+       "truncated": false,
+       "exit": 0
+      }
+     },
+     "time": {
+      "created": 1797986104296,
+      "ran": 1797986104299,
+      "completed": 1797986107384
+     }
+    }
+   ],
+   "finish": "tool-calls",
+   "rawFinish": "tool_calls",
+   "cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  {
+   "id": "msg_2a052c004001lUchfzGAahjuhG",
+   "time": {
+    "created": 1797986107398,
+    "firstToken": 1797986107402,
+    "streamed": 1797986107405,
+    "completed": 1797986107406
+   },
+   "type": "assistant",
+   "agent": "cassy-worker",
+   "model": {
+    "id": "mock",
+    "providerID": "mockp",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "text",
+     "text": "MOCKOK tooldone"
+    }
+   ],
+   "finish": "stop",
+   "rawFinish": "stop",
+   "cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  {
+   "id": "msg_2a052c010001x11npywM4Ukp3L",
+   "time": {
+    "created": 1797986107408
+   },
+   "type": "idle",
+   "outcome": "succeeded"
+  },
+  {
+   "id": "msg_2a052ccf5001wPMl9eLM7nkjNG",
+   "time": {
+    "created": 1797986110725
+   },
+   "text": "CALL slack_send_message {\"text\":\"no\"}",
+   "files": [],
+   "agents": [],
+   "type": "user"
+  },
+  {
+   "id": "msg_2a052cd08001k7eUuDmby0z4fp",
+   "time": {
+    "created": 1797986110729,
+    "firstToken": 1797986110733,
+    "streamed": 1797986110736,
+    "completed": 1797986110788
+   },
+   "type": "assistant",
+   "agent": "cassy-worker",
+   "model": {
+    "id": "mock",
+    "providerID": "mockp",
+    "variant": "default"
+   },
+   "content": [
+    {
+     "type": "tool",
+     "id": "call_1797986110731",
+     "name": "slack_send_message",
+     "executed": false,
+     "state": {
+      "status": "error",
+      "input": {
+       "text": "no"
+      },
+      "error": {
+       "type": "unknown",
+       "message": "Slack writes through `slack_send_message` are denied by slack.transport=violet."
+      }
+     },
+     "time": {
+      "created": 1797986110734,
+      "ran": 1797986110735,
+      "completed": 1797986110786
+     }
+    }
+   ],
+   "finish": "tool-calls",
+   "rawFinish": "tool_calls",
+   "cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  }
+ ]
+}

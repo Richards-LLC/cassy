@@ -7,6 +7,7 @@
 //! SQLite/WAL mtimes and never synthesizes a Claude transcript path.
 
 use cas_mux::{OpenCodeLiveness, OpenCodeLivenessVerdict};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::time::Duration;
@@ -14,6 +15,8 @@ use std::time::Duration;
 pub use cas_observe::opencode_liveness::*;
 
 const MAX_EXPORT_BYTES: usize = 64 * 1024;
+/// One long message or tool result must not push the rest out of the tail.
+const MAX_ENTRY_BYTES: usize = 4 * 1024;
 const EXPORT_DEADLINE: Duration = Duration::from_secs(2);
 
 /// Session identity used for blame/export attribution. `None` means the
@@ -61,10 +64,13 @@ pub fn verdict_label(verdict: OpenCodeLivenessVerdict) -> &'static str {
     }
 }
 
-pub(crate) fn render_status(observation: Option<&OpenCodeObservation>) -> String {
+/// `not_loaded` says why a worker has no observation.
+pub(crate) fn render_status(
+    observation: Option<&OpenCodeObservation>,
+    not_loaded: impl FnOnce() -> String,
+) -> String {
     let Some(observation) = observation else {
-        return "\n    OpenCode session mapping: unavailable/delayed (process evidence only)"
-            .to_string();
+        return format!("\n    {}", not_loaded());
     };
     let session = mapped_session_id(observation).unwrap_or("<pending ses_* mapping>");
     format!(
@@ -108,7 +114,15 @@ fn export_session_with_deadline(
     }
 
     let mut command = Command::new(executable);
-    command.args(["export", session_id]).current_dir(&directory);
+    // A private server, never the shared one, and without an OpenCode caller's
+    // own launch config, whose plugin would act on that caller's session.
+    command
+        .args(["session", "export", session_id, "--standalone"])
+        .current_dir(&directory)
+        .env_remove("OPENCODE_CONFIG_CONTENT");
+    if let Some(database) = &observation.state.database {
+        command.env("OPENCODE_DB", database);
+    }
     if let Some(account_dir) = account_dir {
         let env = cas_pty::opencode::account_root_env(account_dir, None, None)
             .map_err(|error| format!("OpenCode account root rejected: {error}"))?;
@@ -124,37 +138,75 @@ fn export_session_with_deadline(
     .map_err(|error| format!("bounded OpenCode export failed: {error:?}"))?;
     if !output.status.success() {
         return Err(format!(
-            "opencode export exited with {}: {}",
+            "opencode session export exited with {}: {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let bytes = output.stdout.len().min(MAX_EXPORT_BYTES);
-    let mut rendered = String::from_utf8_lossy(&output.stdout[..bytes]).into_owned();
-    if output.stdout.len() > MAX_EXPORT_BYTES {
-        rendered.push_str("\n[OpenCode export truncated at 64 KiB]");
+    let export = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("opencode session export is not JSON: {error}"))?;
+    let rendered = render_transcript(&export)
+        .ok_or_else(|| "opencode session export has no messages list".to_string())?;
+    if rendered.len() <= MAX_EXPORT_BYTES {
+        return Ok(rendered);
     }
-    Ok(rendered)
+    let start = rendered.ceil_char_boundary(rendered.len() - MAX_EXPORT_BYTES);
+    Ok(format!("[older OpenCode messages omitted]\n{}", &rendered[start..]))
+}
+
+/// The conversation in an OpenCode 2.x export, oldest first. Message kinds
+/// without text or content (model and agent switches) carry nothing to show.
+fn render_transcript(export: &Value) -> Option<String> {
+    let clip = |text: &str| match text.len() {
+        0..=MAX_ENTRY_BYTES => text.to_string(),
+        _ => cas_runtime::tool_preview::head_tail(text, MAX_ENTRY_BYTES, "\n[…]\n"),
+    };
+    let mut out = String::new();
+    for message in export["messages"].as_array()? {
+        let role = message["type"].as_str().unwrap_or("unknown");
+        if let Some(text) = message["text"].as_str() {
+            out.push_str(&format!("[{role}] {}\n", clip(text)));
+        }
+        for part in message["content"].as_array().into_iter().flatten() {
+            if let Some(text) = part["text"].as_str() {
+                out.push_str(&format!("[{role}] {}\n", clip(text)));
+            } else if part["type"] == "tool" {
+                let state = &part["state"];
+                out.push_str(&format!(
+                    "[tool {}: {}] {}\n",
+                    part["name"].as_str().unwrap_or("unknown"),
+                    state["status"].as_str().unwrap_or("unknown"),
+                    clip(&state["input"].to_string()),
+                ));
+                let output = state["content"].as_array().into_iter().flatten();
+                for text in output
+                    .filter_map(|item| item["text"].as_str())
+                    .chain(state["error"]["message"].as_str())
+                {
+                    out.push_str(&format!("  {}\n", clip(text)));
+                }
+            }
+        }
+        if let Some(error) = message["error"]["message"].as_str() {
+            out.push_str(&format!("[{role} error] {}\n", clip(error)));
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use cas_mux::{
-        OpenCodeSessionEvent, OpenCodeSessionEventKind, OpenCodeSessionState, OpenCodeStatus,
-        opencode_session_state_path, persist_opencode_session_state,
+        OpenCodeSessionState, OpenCodeToolAttribution, opencode_session_state_path, persist_opencode_session_state,
     };
     use tempfile::TempDir;
 
     fn state(root: &TempDir, cas_id: &str, directory: &Path) -> OpenCodeSessionState {
         let mut state = OpenCodeSessionState::new(cas_id, directory.display().to_string());
-        state.apply(OpenCodeSessionEvent {
-            at: 1_000,
-            kind: OpenCodeSessionEventKind::RootCreated {
-                session_id: "ses_test-root".to_string(),
-                directory: directory.display().to_string(),
-            },
-        });
+        state.opencode_session_id = Some("ses_test-root".to_string());
+        state.liveness = OpenCodeLiveness::Idle;
+        state.last_event_at = 1_000;
         let path = opencode_session_state_path(root.path(), cas_id);
         persist_opencode_session_state(&path, &state).unwrap();
         state
@@ -166,28 +218,13 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let cas_id = "opencode-worker";
         let mut snapshot = state(&root, cas_id, directory.path());
-        snapshot.apply(OpenCodeSessionEvent {
-            at: 2_000,
-            kind: OpenCodeSessionEventKind::ToolBefore {
-                session_id: "ses_test-root".to_string(),
-                name: "bash".to_string(),
-                call_id: Some("call-1".to_string()),
-            },
-        });
-        snapshot.apply(OpenCodeSessionEvent {
-            at: 3_000,
-            kind: OpenCodeSessionEventKind::ToolAfter {
-                session_id: "ses_test-root".to_string(),
-                call_id: Some("call-1".to_string()),
-                success: false,
-            },
-        });
-        snapshot.apply(OpenCodeSessionEvent {
-            at: 4_000,
-            kind: OpenCodeSessionEventKind::Status {
-                session_id: "ses_test-root".to_string(),
-                status: OpenCodeStatus::Idle,
-            },
+        snapshot.last_event_at = 4_000;
+        snapshot.last_tool = Some(OpenCodeToolAttribution {
+            name: "shell".to_string(),
+            call_id: Some("call-1".to_string()),
+            started_at: 2_000,
+            completed_at: Some(3_000),
+            success: Some(false),
         });
         persist_opencode_session_state(
             &opencode_session_state_path(root.path(), cas_id),
@@ -205,13 +242,8 @@ mod tests {
             Some(false)
         );
 
-        snapshot.apply(OpenCodeSessionEvent {
-            at: 5_000,
-            kind: OpenCodeSessionEventKind::Status {
-                session_id: "ses_test-root".to_string(),
-                status: OpenCodeStatus::Error,
-            },
-        });
+        snapshot.last_event_at = 5_000;
+        snapshot.liveness = OpenCodeLiveness::Error;
         persist_opencode_session_state(
             &opencode_session_state_path(root.path(), cas_id),
             &snapshot,
@@ -248,11 +280,12 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let account = TempDir::new().unwrap();
         let cas_id = "opencode-isolated";
-        let state = state(&root, cas_id, directory.path());
+        let mut state = state(&root, cas_id, directory.path());
+        state.database = Some("/data/worker.db".to_string());
         let script = root.path().join("fake-opencode");
         crate::test_paths::warm_stub(
             &script,
-            "#!/bin/sh\nprintf '%s|%s|%s' \"$PWD\" \"$CAS_OPENCODE_ACCOUNT_DIR\" \"$2\"\n",
+            "#!/bin/sh\nprintf '{\"messages\":[{\"type\":\"user\",\"text\":\"%s|%s|%s|%s\"}]}' \"$PWD\" \"$CAS_OPENCODE_ACCOUNT_DIR\" \"$OPENCODE_DB\" \"$*\"\n",
         );
 
         let rendered = export_session_with_deadline(
@@ -265,10 +298,40 @@ mod tests {
             Duration::from_secs(30),
         )
         .unwrap();
-        assert!(rendered.starts_with(&format!(
-            "{}|{}|ses_test-root",
+        assert_eq!(rendered, format!(
+            "[user] {}|{}|/data/worker.db|session export ses_test-root --standalone\n",
             directory.path().canonicalize().unwrap().display(),
             account.path().display()
-        )));
+        ));
+    }
+
+    /// The fixture is OpenCode 2.6.7's own `session export` of a probe session,
+    /// cut to one completed and one refused tool call.
+    #[test]
+    fn a_real_2x_export_renders_as_the_conversation() {
+        let export: Value =
+            serde_json::from_str(include_str!("testdata/opencode-2.6.7-export.json")).unwrap();
+        let rendered = render_transcript(&export).unwrap();
+        // Every field the renderer reads, in conversation order. A pointer that
+        // is not in the real export fails here instead of rendering nothing.
+        let mut rest = rendered.as_str();
+        for field in [
+            "/messages/0/type",
+            "/messages/0/text",
+            "/messages/1/content/0/name",
+            "/messages/1/content/0/state/status",
+            "/messages/1/content/0/state/input/command",
+            "/messages/1/content/0/state/content/0/text",
+            "/messages/2/type",
+            "/messages/2/content/0/text",
+            "/messages/4/text",
+            "/messages/5/content/0/name",
+            "/messages/5/content/0/state/status",
+            "/messages/5/content/0/state/error/message",
+        ] {
+            let value = export.pointer(field).and_then(Value::as_str).unwrap_or_else(|| panic!("{field}"));
+            let at = rest.find(value).unwrap_or_else(|| panic!("{field} missing from {rendered}"));
+            rest = &rest[at + value.len()..];
+        }
     }
 }

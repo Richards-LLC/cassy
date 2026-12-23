@@ -1015,6 +1015,9 @@ impl CasService {
                         Some(cas_mux::OpenCodeLivenessVerdict::Signal(
                             cas_mux::OpenCodeLiveness::Deleted,
                         )) => " [OpenCode session deleted]",
+                        None if agent_process_is_alive(agent) => {
+                            " [OpenCode plugin not loaded]"
+                        }
                         _ => liveness_label,
                     }
                 } else {
@@ -1105,7 +1108,8 @@ impl CasService {
                         String::new()
                     } else {
                         opencode_observation.as_ref().map_or_else(
-                            || "\n    OpenCode export: mapping unavailable/delayed".to_string(),
+                            // The status line below gives the reason.
+                            || "\n    OpenCode export: no recorded session".to_string(),
                             |observation| {
                                 crate::tools::service::opencode_liveness::export_session(
                                     observation,
@@ -1558,6 +1562,13 @@ impl CasService {
                     let opencode_info =
                         crate::tools::service::opencode_liveness::render_status(
                             opencode_observation.as_ref(),
+                            || {
+                                crate::tools::service::opencode_liveness::plugin_not_loaded_reason(
+                                    &self.inner.cas_root,
+                                    session_uuid,
+                                    agent.metadata.get("worker_account_dir").map(String::as_str),
+                                )
+                            },
                         );
                     workers_section.push_str(opencode_info.trim_start_matches('\n'));
                     workers_section.push('\n');

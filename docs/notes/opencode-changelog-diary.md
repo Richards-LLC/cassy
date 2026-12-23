@@ -69,7 +69,7 @@ terminal settings (`tui.json` became `cli.json`). For Cassy the list is longer:
 - **Launch:** `PtyConfig::opencode` (`crates/cas-pty/src/pty.rs`): flags, `OPENCODE_CONFIG_CONTENT`,
   startup prompt, provider entries.
 - **Role projection and plugin:** `crates/cas-mux/src/opencode.rs`: role agents, permissions, MCP
-  entry, plugin source, session state file.
+  entry, session state file. The plugin is `crates/cas-mux/src/opencode_plugin/index.mjs`.
 - **Input and cancel:** `crates/cas-mux/src/backend/opencode.rs`: capabilities, paste framing,
   cancel byte, tool prefix `cas_`.
 - **Liveness and transcript:** `crates/cas-mcp-server/src/tools/service/opencode_liveness.rs`.
@@ -100,15 +100,15 @@ scripted stand-in model and a stand-in `cas` MCP server, isolated XDG folders an
 | Two workers at once | Two `--standalone` workers kept their own prompt, plugin and MCP identity. They share one SQLite file in the data folder: a first-ever simultaneous start on an empty folder killed one of the two (3 of 3); once the database existed, 2 and 6 at once all started. | Live | One data folder or `OPENCODE_DB` per worker, or create the database once before spawning. |
 | Killing the pane | The private server exits when its parent goes away; none were left behind. | Live | None. |
 | Session id minted by OpenCode | `--session <id>` now creates that id if it is missing. It must start with `ses`; `opencode-worker-…` is refused. | Live | Choose the id at spawn (`ses_…`) and record it, so the mapping no longer waits for the plugin. |
-| Lifecycle plugin file (`cassy-opencode-plugin.mjs`) | **Never loads.** A configured path must be a folder (the file is skipped with a log warning); in a folder it still fails: "Plugin must export a default definition with an id". | Live | Rewrite as a folder with `index.mjs` exporting `{ id, setup(ctx) }`. |
-| Plugin events `session.status`, `session.idle` | The run lifecycle is `session.execution.started`, `.succeeded`, `.failed`, `.interrupted`, with `session.tool.called/.success/.failed`. No `session.idle` or `session.status` was seen. `session.created` still fires. The payload is `event.data`, not `event.properties`. By the docs, events cover every session on that server, not only the worker's. | Live; docs | Map busy to `execution.started` and idle, error to the endings; filter on the chosen session id. |
-| Plugin tool hooks, including the Slack rule | `ctx.tool.hook("execute.before" / "execute.after")` with one event: `tool`, `sessionID`, `agent`, `id`, `input`; after adds `status`, `result` or `error`. Throwing in `before` still blocks the tool. | Live | Port both hooks. **Until then the Slack rule is not enforced on OpenCode.** |
+| Lifecycle plugin file (`cassy-opencode-plugin.mjs`) | **Never loads.** A configured path must be a folder (the file is skipped with a log warning); in a folder it still fails: "Plugin must export a default definition with an id". | Live | **Done:** ported, and it records and blocks live on 2.6.7. |
+| Plugin events `session.status`, `session.idle` | The run lifecycle is `session.execution.started`, `.succeeded`, `.failed`, `.interrupted`, with `session.tool.called/.success/.failed`. No `session.idle` or `session.status` was seen. `session.created` still fires. The payload is `event.data`, not `event.properties`. By the docs, events cover every session on that server, not only the worker's. | Live; docs | **Done.** The launcher must set `CAS_OPENCODE_SESSION_ID` to the `--session` id; the plugin follows only that session. |
+| Plugin tool hooks, including the Slack rule | `ctx.tool.hook("execute.before" / "execute.after")` with one event: `tool`, `sessionID`, `agent`, `id`, `input`; after adds `status`, `result` or `error`. Throwing in `before` still blocks the tool. | Live | **Done.** The rule also stops a Slack call made inside an `execute` script (live). |
 | MCP `cas` server and the `cas_` prefix | The V1 entry still connects and inherits the environment, but its tools are hidden behind the `execute` script tool (Code Mode). With `codemode: false` the model sees `cas_task` and `cas_coordination` directly. The first request waits at most 2 s for a slow server (docs). | Live; docs | Add `codemode: false`. |
 | Skills | `.opencode/skills`, `.claude/skills` and `.agents/skills` load from the worktree **and every parent folder** (`.agents/skills` is from the docs). Cassy's deny-all plus allow list still hides the rest. The `skill` tool takes `id`. | Live | None for the allow list. |
 | `AGENTS.md` | The worktree file and the global `~/.config/opencode/AGENTS.md` load. A `CLAUDE.md` beside an `AGENTS.md` is ignored, and an `@file` import is not expanded. Under the home folder, every `AGENTS.md` up to home also loads, so a worktree would get the main checkout's too. | Live; the home case is docs only | Decide whether workers should get the operator's global file; a per-worker config folder removes it. |
 | Built-in helpers | `subagent`, and through `execute` also session, worktree and automation tools, are on by default. | Live | Deny `subagent` and the `opencode_*` and `automation_*` tools for workers. |
-| Transcript through `opencode export <id>` (`opencode_liveness.rs`) | Removed; exits 1. It is `opencode session export <id>`, which took 0.46 s with `--standalone`. | Live | Change the command and add `--standalone`. The JSON shape was not compared with 1.x. |
-| Liveness state file | Written only by the plugin, so nothing is written today and Cassy sees only that the process is alive. | Follows from the plugin row | Fixed by the plugin port. |
+| Transcript through `opencode export <id>` (`opencode_liveness.rs`) | Removed; exits 1. It is `opencode session export <id>`, which took 0.46 s with `--standalone`. | Live | **Done.** Every field read is checked against a real 2.6.7 export. A worker with its own `OPENCODE_DB` is exported from that database. |
+| Liveness state file | Written only by the plugin, so nothing is written today and Cassy sees only that the process is alive. | Follows from the plugin row | **Done** with the plugin port. When the file is missing, Cassy reports the reason from OpenCode's log. |
 | Account folders (four XDG roots) | All four are honored. Sign-ins now live in the database and a new one imports `auth.json` from the data folder. So `OPENCODE_DB` alone separates workers and keeps a key held in `auth.json` (checked with a fake key). A key added later with `auth login` is only in the old database (source). | Live; source | Use `OPENCODE_DB` per worker for the simple case. |
 | Context reset | `/new` started a new session in the same pane, with a new id. | Live | Optional: a reset command is now possible, but the recorded session id must follow it. |
 
@@ -173,9 +173,9 @@ tool calls according to OpenCode's catalog. "Terms" is OpenCode's own published 
    worker starts under its own role and a wrong or missing model fails instead of falling back.
 2. **Cancel.** Replace Ctrl+C with Esc, gap, Esc. Until this lands, an urgent message would close the
    worker, so do not run real work before it.
-3. **Plugin.** Port it to a 2.x folder plugin: session id, busy and idle, tool activity, and the Slack
+3. **Plugin (done).** Port it to a 2.x folder plugin: session id, busy and idle, tool activity, and the Slack
    rule. This brings back liveness.
-4. **Transcript.** Move to `session export --standalone` and check the JSON fields Cassy reads.
+4. **Transcript (done).** Move to `session export --standalone` and check the JSON fields Cassy reads.
 5. **Proof.** Run the full worker matrix on the installed 2.x with the model the operator picks, two
    workers at once, record a new receipt, and update the version floor and the lane registry.
 

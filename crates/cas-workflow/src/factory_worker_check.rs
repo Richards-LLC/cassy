@@ -1276,13 +1276,20 @@ pub fn execute_detached_with(executable: &Path, cas_root: &Path, args: &[String]
             return Err(error);
         }
     };
-    if let Some(id) = run
-        && let Err(error) = crate::factory_worker_runs::bind(cas_root, &id, child.id())
+    if let Some(id) = &run
+        && let Err(error) = crate::factory_worker_runs::bind(cas_root, id, child.id())
     {
         // The unreaped session leader is ours, so its PID/PGID cannot be reused.
         unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL); }
         let _ = child.wait();
         return Err(error.context("registering the detached runner PID"));
+    }
+    if let Some(id) = &run
+        && let Err(error) = crate::factory_worker_runs::load(cas_root, id).and_then(|run| {
+            crate::factory_worker_runs::record_launch(cas_root, &run.worker_id, run.started_at)
+        })
+    {
+        eprintln!("worker-check: the turn ledger will miss this launch: {error}");
     }
     println!(
         "worker-check: detached pid {} in its own session; this log receives its output and receipt",

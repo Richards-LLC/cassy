@@ -267,8 +267,8 @@ fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
 
 /// cas-d511: 15 of 27 daemon "no-op" turns in one release merged, spawned, ran a
 /// verifier or launched a check through Codex code mode.
-/// cas-be9355a1: 45 worker turns in one day launched a detached check from a
-/// compound command, whose output shows only `rc=0`, and were marked idle.
+/// cas-be9355a1: 45 worker turns in one day launched a detached check whose
+/// output went to a log, and were marked idle.
 #[test]
 fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -304,14 +304,18 @@ fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
         for (index, (id, name, input, no_op)) in calls.into_iter().enumerate() {
             let second = index as u32 * 5;
             let at = format!("2026-11-02T12:00:{:02}Z", second + 1);
-            if id == "launched" {
-                // The runner records a launch only once it has accepted the arguments.
-                let started = DateTime::parse_from_rfc3339(&at).unwrap().with_timezone(&Utc);
-                crate::factory_worker_runs::register(&f.root, f.temp.path(), &log, started).unwrap().unwrap();
-            }
+            let started = DateTime::parse_from_rfc3339(&at).unwrap().with_timezone(&Utc);
             let output = match id {
-                "launched" => "rc=0",
-                "refused" => "rc=1",
+                "launched" => {
+                    crate::factory_worker_runs::record_launch(&f.root, "turn-agent", started).unwrap();
+                    "rc=0"
+                }
+                // A refused foreground check and a failed spawn both leave a run record.
+                "refused" => {
+                    crate::factory_worker_runs::attend(&f.root, f.temp.path(), None, std::process::id(), started).unwrap().unwrap();
+                    crate::factory_worker_runs::register(&f.root, f.temp.path(), &log, started).unwrap().unwrap();
+                    "rc=1"
+                }
                 "mentioned" => "worker-check: detached pid 41 in its own session; this log receives its output and receipt",
                 _ => "ok",
             };

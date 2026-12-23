@@ -203,6 +203,7 @@ fn detached_runs_in_a_worker_package_or_its_task_scratch_wake_it_cas_c152() {
     assert_eq!((run.worker.as_str(), run.task.as_deref()), ("run-worker", Some("cas-scratch")));
     assert!(run.pid.is_some() && run.finished_at.is_some() && run.exit_code.is_some(), "{run:?}\n{}",
         std::fs::read_to_string(&scratch_log).unwrap_or_default());
+    assert!(launched_during(&root, "run-worker-id", now, Utc::now()).unwrap(), "the real launch is on record");
     finish(&root, &package.unwrap(), 0, now).unwrap();
     reconcile(&root, Some("run-session"), now).unwrap();
     reconcile(&root, Some("run-session"), now).unwrap();

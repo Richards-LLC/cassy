@@ -89,14 +89,13 @@ struct Cursor {
 struct Pending {
     id: String,
     started: Option<DateTime<Utc>>,
+    /// The turn's end in milliseconds, where its row's own time is in seconds.
+    ended: Option<DateTime<Utc>>,
     wake: Option<WakeChannel>,
     notice_kind: Option<String>,
     may_answer: bool,
     actions: BTreeSet<TurnAction>,
     calls: HashMap<String, (TurnAction, bool)>,
-    /// A shell command named a detached worker-check; the runner's own record
-    /// decides at completion whether one launched.
-    names_detached_check: bool,
     tool_timing: ToolTiming,
     // Claude streams multiple rows with one message id; use its final usage once.
     messages: HashMap<String, (u64, u64)>,
@@ -765,12 +764,12 @@ impl Pending {
         Self {
             id: id.to_owned(),
             started: at,
+            ended: None,
             wake: None,
             notice_kind: None,
             may_answer: false,
             actions: BTreeSet::new(),
             calls: HashMap::new(),
-            names_detached_check: false,
             tool_timing: ToolTiming::default(),
             messages: HashMap::new(),
             usage: None,
@@ -807,12 +806,9 @@ impl Pending {
         if let Some(task_id) = extract_task_call_id(name, input) {
             self.observed_task_id = Some(task_id);
         }
-        let commands = extract_shell_commands(name, input);
-        self.names_detached_check |= commands.iter()
-            .any(|command| command.contains("factory worker-check ") && command.contains(" --detach"));
         if self.shell_skill_calls.len() < 4096 {
             let mut matched_commands = Vec::new();
-            for command in commands {
+            for command in extract_shell_commands(name, input) {
                 let reads = cas_store::extract_shell_skill_reads(&command, None, false);
                 if !reads.is_empty() {
                     matched_commands.push(PendingShellSkillCommand { command, reads });
@@ -954,21 +950,16 @@ impl Cursor {
         if self.since.is_some_and(|since| at < since) {
             return;
         }
-        // cas-be9355a1: a launch usually sends its output to a log, so its result
-        // proves nothing. The runner records a run only once it accepts one.
-        if turn.names_detached_check
-            && !turn.actions.contains(&TurnAction::Check)
-            && let Some(started) = turn.started
-        {
-            match crate::factory_worker_runs::spans(root) {
-                Ok(runs) => {
-                    if runs.iter().any(|(worker, _, launched, _)| {
-                        *worker == self.source.agent_id && (started..=at).contains(launched)
-                    }) {
-                        turn.actions.insert(TurnAction::Check);
-                    }
-                }
-                Err(error) => tracing::warn!(%error, "could not read detached worker runs"),
+        if let Some(started) = turn.started {
+            let until = turn.ended.unwrap_or(at);
+            let launched = std::iter::once(&self.source.agent_id).chain(&self.legacy_actors).any(|worker| {
+                crate::factory_worker_runs::launched_during(root, worker, started, until).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "could not read detached check launches");
+                    false
+                })
+            });
+            if launched {
+                turn.actions.insert(TurnAction::Check);
             }
         }
         let usage = if turn.messages.is_empty() {
@@ -1641,6 +1632,7 @@ impl Cursor {
                     return;
                 };
                 turn.id = id.to_owned();
+                turn.ended = meta["agentTimestampMs"].as_i64().and_then(DateTime::from_timestamp_millis);
                 turn.usage = update["usage"]["inputTokens"]
                     .as_u64()
                     .zip(update["usage"]["outputTokens"].as_u64());

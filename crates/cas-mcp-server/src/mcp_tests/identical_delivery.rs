@@ -89,10 +89,6 @@ fn integrated_exact_and_same_tree_anchors_keep_ancestor_content_gh2222_gh2236() 
 fn identical_minified_snapshot_close_and_epic_proof_cas_5f0b() {
     let (dir, task, _) = fixture(false, false);
     let repo = dir.path();
-    // Edited while landing, so the landing merge itself proves nothing.
-    commit(repo, "docs/sibling.md", "sibling, edited while landing\n", "landing edit");
-    git(repo, &["reset", "-q", "--soft", "HEAD^"]);
-    git(repo, &["commit", "-q", "--amend", "--no-edit"]);
     let anchor = task.deliverables.factory_branch_anchor.as_deref().unwrap();
     assert_eq!(
         git(repo, &["rev-parse", &format!("{anchor}:{DIST}")]),

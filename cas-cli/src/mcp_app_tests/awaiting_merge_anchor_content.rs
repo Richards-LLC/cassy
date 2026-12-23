@@ -205,7 +205,7 @@ fn superset_conflict_resolution_preserves_delivery_content_gh_495() {
     let req = base_req(&task.id);
     assert!(matches!(
         run_factory_branch_merge_gate(&task, &req, "main", p),
-        MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
+        MergeStateGateOutcome::Proceed
     ));
 }
 
@@ -432,7 +432,7 @@ fn reachable_anchor_with_later_refactor_proceeds_cas_b278() {
     assert!(
         matches!(
             run_factory_branch_merge_gate(&task, &req, "main", p),
-            MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
+            MergeStateGateOutcome::Proceed
         ),
         "an explicitly evolved delivery must not hard-reject close"
     );
@@ -496,7 +496,7 @@ fn reachable_anchor_with_descendant_refactor_merge_proceeds_cas_b278() {
     let req = base_req(&task.id);
     assert!(matches!(
         run_factory_branch_merge_gate(&task, &req, "main", p),
-        MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
+        MergeStateGateOutcome::Proceed
     ));
 }
 

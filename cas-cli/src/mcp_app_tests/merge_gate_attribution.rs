@@ -195,7 +195,7 @@ fn parked_delivery_survives_lane_fast_forward_to_supervisor_merge_without_receip
     assert!(
         matches!(
             run_factory_branch_merge_gate(&task, &req, "main", p),
-            MergeStateGateOutcome::Proceed
+            MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
         ),
         "a parked delivery must close from its recorded content commit even when the lane ref is a supervisor merge"
     );
@@ -217,7 +217,7 @@ fn parked_delivery_survives_lane_fast_forward_to_supervisor_merge_without_receip
         },
     );
     assert!(
-        matches!(out, MergeStateGateOutcome::Proceed),
+        matches!(out, MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)),
         "an original content commit receipt must be accepted when it is an ancestor of the merged target, got {out:?}"
     );
 
@@ -401,7 +401,7 @@ fn merge_tip_uses_task_content_commits_for_delivery_proof_cas_f7c8() {
     assert!(
         matches!(
             run_factory_branch_merge_gate(&task, &req, "main", p),
-            MergeStateGateOutcome::Proceed
+            MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
         ),
         "a target-sync merge tip must be proven from task content commits"
     );

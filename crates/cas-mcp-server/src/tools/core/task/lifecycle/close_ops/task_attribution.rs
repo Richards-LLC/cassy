@@ -1501,6 +1501,39 @@ pub(super) fn first_parent_delivery_content_presence(
     })
 }
 
+/// Whether the merges made inside `base..anchor` kept the delivery's own
+/// commits. Git's own merge drops nothing, so only the paths where a merge
+/// conflicted or was edited by hand are measured, commit by commit, up to
+/// `anchor`. `None` when Git cannot answer.
+pub(super) fn lane_merges_kept_content(
+    repo: &Path, base: &str, anchor: &str, identity: &TaskCommitIdentity,
+) -> Option<bool> {
+    let range = format!("{base}..{anchor}");
+    let merges = git_text(repo, &["rev-list", "--first-parent", "--merges", "--parents", &range])?;
+    let mut paths = Vec::new();
+    for merge in merges.lines() {
+        let [merge, ours, theirs] = merge.split_whitespace().collect::<Vec<_>>()[..] else { return None };
+        // Exit status 1 is a conflicted merge, whose paths follow its tree.
+        let output = Command::new("git")
+            .args(["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs])
+            .current_dir(repo).measurement_output().ok()?;
+        if !matches!(output.status.code(), Some(0 | 1)) { return None; }
+        let output = String::from_utf8(output.stdout).ok()?;
+        let mut fields = output.split('\0').filter(|field| !field.is_empty());
+        let edited = changed_paths(repo, fields.next()?, merge)?;
+        append_unique(&mut paths, fields.map(str::to_string).chain(edited).collect());
+    }
+    if paths.is_empty() { return Some(true); }
+    let mut own = vec!["--literal-pathspecs", "rev-list", "--first-parent", "--no-merges", "--reverse", &range, "--"];
+    own.extend(paths.iter().map(String::as_str));
+    let own: Vec<String> = git_text(repo, &own)?.lines().map(str::to_string).collect();
+    if own.is_empty() { return Some(true); }
+    let kept = merge_tip_content_presence_selected(
+        repo, anchor, anchor, None, identity, None, Some((own.as_slice(), paths.as_slice())),
+    )?;
+    Some(matches!(kept, DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. }))
+}
+
 /// One immutable plan drives measurement and prewalk enumeration; synced or
 /// foreign paths keep per-commit proof, while own-only paths use the net range.
 struct FirstParentDeliveryPlan {

@@ -1135,7 +1135,7 @@ fn pruned_local_lane_uses_origin_evidence_cas_3067() {
     assert!(
         matches!(
             run_factory_branch_merge_gate(&task, &base_req(&task.id), "main", p),
-            MergeStateGateOutcome::Proceed
+            MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
         ),
         "remote-only delivered lane must remain measurable"
     );
@@ -1607,7 +1607,7 @@ fn transferred_merged_delivery_resolves_remote_handoff_branch_gh1180() {
         "origin/factory/original",
     );
     let out = run_factory_branch_merge_gate(&task, &base_req(&task.id), "main", p);
-    assert!(matches!(out, MergeStateGateOutcome::Proceed), "{out:?}");
+    assert!(matches!(out, MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)), "{out:?}");
 }
 
 #[test]

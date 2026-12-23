@@ -883,7 +883,7 @@ fn immediate_close_after_local_epic_merge_proceeds_cas_ff65() {
     assert!(
         matches!(
             run_factory_branch_merge_gate(&task, &req, parent, p),
-            MergeStateGateOutcome::Proceed
+            MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
         ),
         "the close immediately following a local epic merge must see the live ref"
     );

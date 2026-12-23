@@ -117,7 +117,7 @@ fn worker_merge_resolution_supersedes_earlier_content_without_drop_gh_840() {
     assert!(
         matches!(
             run_factory_branch_merge_gate(&task, &req, "main", p),
-            MergeStateGateOutcome::Proceed
+            MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
         ),
         "a worker-owned merge resolution must count as delivered task content"
     );
@@ -138,7 +138,7 @@ fn worker_merge_resolution_supersedes_earlier_content_without_drop_gh_840() {
                 window: Some(&receipt_window),
             },
         ),
-        MergeStateGateOutcome::Proceed
+        MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
     ));
 }
 
@@ -207,7 +207,7 @@ fn a_hunk_the_same_task_later_rewrote_is_not_dropped_content_cas_3f8c() {
     let req = base_req(&task.id);
     let outcome = run_factory_branch_merge_gate(&task, &req, "main", p);
     assert!(
-        matches!(outcome, MergeStateGateOutcome::Proceed),
+        matches!(outcome, MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)),
         "a hunk the task rewrote itself must not read as dropped: {outcome:?}"
     );
 }
@@ -556,6 +556,49 @@ fn content_gate_past_its_budget_refuses_instead_of_guessing_cas_24d8() {
     );
 }
 
+/// cas-96c27d31: a landing that is exactly Git's own merge is accepted from
+/// that merge, whatever the delivery's size, and a later edit beside a
+/// delivered line does not undo it. A landing resolution, or a later commit,
+/// that removes a delivered line is still refused.
+#[test]
+fn a_delivery_that_landed_whole_is_proven_from_its_landing_merge_cas_96c27d31() {
+    let judge = |landing_edit: Option<&str>, later_edit: Option<&str>| {
+        let dir = init_factory_repo("worker");
+        let p = dir.path();
+        std::fs::write(p.join("kept.rs"), "kept();\n").unwrap();
+        std::fs::write(p.join("work.rs"), "first();\nsecond();\n").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-qm", "cas-test1: delivery"]);
+        let anchor = head_sha(p);
+        git(p, &["checkout", "-q", "main"]);
+        git(p, &["commit", "-q", "--allow-empty", "-m", "advance target"]);
+        git(p, &["merge", "-q", "--no-ff", "--no-commit", "factory/worker"]);
+        if let Some(content) = landing_edit {
+            std::fs::write(p.join("work.rs"), content).unwrap();
+        }
+        git(p, &["commit", "-qam", "land factory/worker"]);
+        let landing = head_sha(p);
+        if let Some(content) = later_edit {
+            std::fs::write(p.join("work.rs"), content).unwrap();
+            git(p, &["commit", "-qam", "chore: later edit"]);
+        }
+        let mut task = worker_task("worker");
+        task.status = TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some(anchor);
+        (run_factory_branch_merge_gate(&task, &base_req(&task.id), "main", p), landing)
+    };
+    for later in [None, Some("first();\nsecond();\nbeside();\n")] {
+        let (outcome, landing) = judge(None, later);
+        assert!(matches!(&outcome, MergeStateGateOutcome::ProceedWithNote(note) if note.contains(&landing)),
+            "{later:?}: {outcome:?}");
+    }
+    for (landing, later) in [(Some("first();\n"), None), (None, Some("first();\n"))] {
+        let (outcome, _) = judge(landing, later);
+        assert!(matches!(&outcome, MergeStateGateOutcome::Reject(message) if message.contains("Dropped path(s): work.rs")),
+            "{landing:?} {later:?}: {outcome:?}");
+    }
+}
+
 /// cas-24d8: the cas-cee5 shape. A delivered line followed by a long
 /// ancestry of commits that never touch its file (built with one
 /// fast-import) is proven present well inside a tight measurement budget.
@@ -888,7 +931,7 @@ fn historical_delivery_replay_cas_0930() {
     let mut failures = Vec::new();
     for (id, anchor, target) in [("cas-3400", "df25d701", v34), ("cas-bf07", "3d004014", v34),
         ("cas-d636", "92554045", v34), ("cas-598e", "04ba55c1", v34),
-        ("cas-f29b8d6b", "14d345158b", "c28c4da3bda375b230c92083a9295fd98d6bb1a5")] {
+        ("cas-f29b8d6b", "14d345158b", "dca6e2f90dae7afcce3456d4ee9e10220e48a3b0")] {
         let anchor = resolve_task_commit_receipt_sha(repo, anchor).expect("historical anchor");
         let mut task = worker_task("historical");
         task.id = id.into();
@@ -910,7 +953,7 @@ fn historical_delivery_replay_cas_0930() {
             if !only_journey || !matches!(reviewed, Some(MergeStateGateOutcome::ProceedWithNote(_))) {
                 failures.push(format!("{id}: without receipt={outcome:?}; reviewed={reviewed:?}"));
             }
-        } else if outcome.is_some() {
+        } else if !matches!(outcome, None | Some(MergeStateGateOutcome::ProceedWithNote(_))) {
             failures.push(format!("{id}: {outcome:?}"));
         }
     }
@@ -1403,7 +1446,10 @@ fn reviewed_content_settles_undecidable_merge_resolution_delivery_cas_b412() {
     git(p, &["commit", "-q", "-m", "merge main; round-2 fix in the resolution"]);
     let merge_tip = rev_parse_local(p, "HEAD");
     git(p, &["checkout", "-q", "main"]);
-    git(p, &["merge", "-q", "--no-ff", "factory/worker", "-m", "ship delivery"]);
+    // Edited while landing, so the landing merge itself proves nothing.
+    git(p, &["merge", "-q", "--no-ff", "--no-commit", "factory/worker"]);
+    std::fs::write(p.join("target.rs"), "// target, edited while landing\n").unwrap();
+    git(p, &["commit", "-qam", "ship delivery"]);
 
     let mut task = worker_task("worker");
     task.status = TaskStatus::AwaitingMerge;
@@ -1489,7 +1535,7 @@ fn shipped_unnamed_content_under_merge_tip_closes_gh_1018() {
                 window: Some(&window),
             },
         ),
-        MergeStateGateOutcome::Proceed
+        MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
     ));
 }
 

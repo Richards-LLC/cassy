@@ -145,7 +145,7 @@ fn frozen_epic_review_uses_shipped_integration_cas_161f() {
         if dropped {
             assert!(matches!(judge(None), Some(MergeStateGateOutcome::Reject(_))));
         } else {
-            assert!(judge(None).is_none());
+            assert!(matches!(judge(None), None | Some(MergeStateGateOutcome::ProceedWithNote(_))));
         }
         if integration != "main" {
             git(repo, &["checkout", "-qb", integration]);
@@ -192,7 +192,7 @@ fn frozen_epic_review_uses_shipped_integration_cas_161f() {
                 let (presence, _) = epic_anchor_content_presence(&reviewed, &[], repo, anchor, EPIC);
                 assert!(matches!(presence, DeliveryContentPresence::Superseded { .. }), "{presence:?}");
             } else {
-                assert!(judge(None).is_none(), "ordinary evolution needs no review");
+                assert!(matches!(judge(None), None | Some(MergeStateGateOutcome::ProceedWithNote(_))), "ordinary evolution needs no review");
                 let (presence, _) = epic_anchor_content_presence(&task, &[], repo, anchor, EPIC);
                 assert!(matches!(presence, DeliveryContentPresence::Superseded { .. }), "{presence:?}");
             }

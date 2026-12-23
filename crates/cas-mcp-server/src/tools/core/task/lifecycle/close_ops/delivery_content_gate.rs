@@ -112,6 +112,9 @@ pub(super) fn epic_anchor_content_presence_inner(
     let owners = std::iter::once(task.id.as_str())
         .chain(children.iter().map(|child| child.id.as_str()))
         .collect::<Vec<_>>();
+    if let Some((presence, note)) = delivery_landed_whole(repo, anchor, target, &identity, &owners) {
+        return (presence, Some(note));
+    }
     let presence = if git_commit_parent_count(repo, anchor) >= 2 {
         task_attribution::merge_tip_content_presence(repo, target, anchor, None, &identity, None)
             .unwrap_or_else(|| delivery_content_presence_in_parent(repo, anchor, target, &owners))
@@ -527,6 +530,78 @@ pub(super) fn delivery_gate_timeout(gate: &'static str, message: String) -> Merg
     MergeStateGateOutcome::Unresolved(crate::gates::tag(gate, message))
 }
 
+/// Exact proof that a delivery landed whole, at a cost that does not grow with
+/// its size. The merge that brought `anchor` onto the target must have the tree
+/// Git's own merge of its two parents gives, so the landing dropped nothing,
+/// and a delivered path no target commit has touched since is still delivered.
+/// Only the touched paths (a release consumes every changelog fragment) are
+/// measured line by line, over the delivery's net change. `None` proves nothing
+/// either way and the caller makes the full measurement. That covers a delivery
+/// holding a revert, only other tasks' commits or a sync that lost its content,
+/// and a task the target already named before this landing, whose earlier
+/// content this merge says nothing about.
+fn delivery_landed_whole(
+    repo: &std::path::Path,
+    anchor: &str,
+    parent_branch: &str,
+    identity: &TaskCommitIdentity,
+    owners: &[&str],
+) -> Option<(DeliveryContentPresence, String)> {
+    use super::content_presence::in_parent_target;
+    use crate::delivery_identity::{changed_paths, merged_tree};
+    let anchor = resolve_branch_sha(repo, &format!("{anchor}^{{commit}}"))?;
+    let target = resolve_branch_sha(repo, &in_parent_target(repo, &anchor, parent_branch)?)?;
+    let merges = crate::git_evidence::git_text(repo, &[
+        "rev-list", "--first-parent", "--merges", "--parents", &format!("{anchor}..{target}"),
+    ])?;
+    let (landing, before) = merges.lines().find_map(|line| {
+        match line.split_whitespace().collect::<Vec<_>>()[..] {
+            [landing, before, merged] if merged == anchor => Some((landing, before)),
+            _ => None,
+        }
+    })?;
+    if resolve_branch_sha(repo, &format!("{landing}^{{tree}}"))? != merged_tree(repo, before, &anchor)? {
+        return None;
+    }
+    let base = crate::git_evidence::git_text(repo, &["merge-base", before, &anchor])?;
+    let messages = crate::git_evidence::git_text(repo, &["log", "--format=%B%x1e", &format!("{base}..{anchor}")])?;
+    if messages.split('\u{1e}').any(delivery_evolution::is_revert_message)
+        || !crate::git_evidence::git_text(repo, &["log", "-1", "--format=%H", "-i", "-F", "--grep", owners.first()?, &base])?.is_empty()
+        || task_attribution::lane_commits_all_claim_other_tasks(repo, &anchor, &base, identity, None) != Some(false)
+        || task_attribution::lane_merges_kept_content(repo, &base, &anchor, identity) != Some(true)
+    {
+        return None;
+    }
+    let delivered = changed_paths(repo, &base, &anchor)?;
+    if delivered.is_empty() {
+        return None;
+    }
+    // Every touch counts, so a path removed and recreated is not "unchanged".
+    let since = crate::git_evidence::git_text(repo, &[
+        "log", "--first-parent", "-m", "--no-renames", "--name-only", "-z", "--format=", &format!("{landing}..{target}"),
+    ])?;
+    let since: std::collections::HashSet<&str> = since.split('\0').map(str::trim).collect();
+    let changed: Vec<String> = delivered.iter().filter(|path| since.contains(path.as_str())).cloned().collect();
+    let presence = if changed.is_empty() {
+        DeliveryContentPresence::Present { paths: delivered.clone() }
+    } else {
+        delivery_content_presence_on_target_for_paths(
+            repo, &anchor, &target, Some(&changed), false, owners, ContentBoundary::Recorded(base),
+        )
+    };
+    if !matches!(presence, DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. }) {
+        return None;
+    }
+    let mut note = format!(
+        "landing merge {landing} has exactly the tree Git's own merge of its parents gives, and {} of {} delivered path(s) are untouched since on {parent_branch} at {target}",
+        delivered.len() - changed.len(), delivered.len(),
+    );
+    if !changed.is_empty() {
+        note.push_str(&format!("; the rest passed the line measurement: {}", changed.join(", ")));
+    }
+    Some((presence, note))
+}
+
 // gate[G-56 close-after-merge integrity]: Delivery content presence (content dropped, unverifiable, timed out, review rejected)
 pub fn anchored_delivery_content_gate(
     task: &Task,
@@ -569,7 +644,7 @@ pub fn anchored_delivery_content_gate(
         // error as dropped content. Never report a verdict measured past the
         // budget: refuse with the retry instead.
         return Some(delivery_gate_timeout("G-56", format!(
-            "DELIVERY CONTENT CHECK TIMED OUT: proving task {}'s delivery {anchor} on {parent_branch} exhausted the remaining delivery proof budget ({elapsed_ms} ms in this check). No close or park was authorized. Retry the close when the host is less loaded.",
+            "DELIVERY CONTENT CHECK TIMED OUT: proving task {}'s delivery {anchor} on {parent_branch} exhausted the remaining delivery proof budget ({elapsed_ms} ms in this check). No close or park was authorized. The time needed grows with the files delivered and the commits landed since, so a retry of a large delivery is likely to end the same way.",
             task.id
         )));
     }
@@ -635,6 +710,11 @@ pub(super) fn anchored_delivery_content_gate_unbounded(
                 "DECISION: current delivery anchor {active} for task {task_id} exactly matches {target}'s tree after supervisor recovery; declined anchors remain attribution history, not current content proof."
             )));
         }
+    }
+    if let Some((_, note)) = delivery_landed_whole(repo_path, anchor, parent_branch, content_identity, &[task_id]) {
+        return Some(MergeStateGateOutcome::ProceedWithNote(format!(
+            "DECISION: delivery content accepted for task {task_id}: {note}."
+        )));
     }
     // cas-f7c8 / GH #819: a worker may merge the integration target into its
     // factory branch before handing it back. The resulting merge tip can have

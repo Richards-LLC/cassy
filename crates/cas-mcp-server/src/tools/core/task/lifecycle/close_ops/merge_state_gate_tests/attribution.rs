@@ -302,7 +302,7 @@ fn merged_per_task_branch_is_measured_and_proceeds_cas_73b8() {
         },
     );
     assert!(
-        matches!(out, MergeStateGateOutcome::Proceed),
+        matches!(out, MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)),
         "a merged per-task branch strands nothing, got {out:?}"
     );
 }
@@ -413,7 +413,7 @@ fn supervisor_override_requires_receipt_for_pre_task_delivery_gh_1028() {
     git(p, &["checkout", "-q", "main"]);
     git(p, &["merge", "-q", "--no-ff", "factory/worker", "-m", "merge delivery"]);
     git(p, &["checkout", "-q", "factory/worker"]);
-    assert!(matches!(close_gate(&req, &window), MergeStateGateOutcome::Proceed));
+    assert!(matches!(close_gate(&req, &window), MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)));
     assert!(
         task_attribution::paths(p, "main", &window, Some(&receipt))
             .is_some_and(|paths| paths.iter().any(|path| path == "delivery.rs")),
@@ -768,7 +768,7 @@ fn request_changes_fresh_cycle_still_rejects_prior_unmerged_delivery_gh_849() {
                     window: Some(&window),
                 },
             ),
-            MergeStateGateOutcome::Proceed
+            MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)
         ),
         "after the target merge, the fresh-cycle task must pass the merge gate"
     );
@@ -1199,7 +1199,7 @@ fn serial_second_task_on_same_branch_does_not_restrand_first_tasks_close() {
     let req = base_req(&task_a.id);
     let out = run_factory_branch_merge_gate(&task_a, &req, "main", p);
     assert!(
-        matches!(out, MergeStateGateOutcome::Proceed),
+        matches!(out, MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)),
         "task A's close must succeed once its OWN commits are merged, \
              regardless of task B's later unmerged work on the same branch, \
              got {out:?}"
@@ -1330,7 +1330,7 @@ fn recorded_delivery_survives_worker_ref_advanced_to_supervisor_merge_gh_846() {
         },
     );
     assert!(
-        matches!(out, MergeStateGateOutcome::Proceed),
+        matches!(out, MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)),
         "a recorded delivery receipt must survive a worker ref move to the supervisor merge, got {out:?}"
     );
 }

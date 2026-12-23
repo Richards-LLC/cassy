@@ -1781,13 +1781,15 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 .cloud-brand-mark { display: block; width: var(--space-8); height: var(--space-8); flex: none; }
 .project-badge { display: inline-block; max-width: 100%; width: fit-content; padding: var(--space-1) var(--space-2); background: var(--bg-active); color: var(--color-action); font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); border-radius: var(--radius-control); overflow-wrap: anywhere; }
 /* The context rail (P10) folds to the 48px context track until it has
- * something the header does not; .context-open gives it its 240px back. */
-.conversation-shell { display: grid; grid-template-columns: var(--conversation-rail-width) minmax(0, 1fr) var(--machine-rail-width); height: var(--keyboard-viewport-height, 100dvh); overflow: hidden; color: var(--ink); background: var(--canvas); }
-.conversation-shell.context-open { grid-template-columns: var(--conversation-rail-width) minmax(0, 1fr) var(--worker-collapsed-width); }
+ * something the header does not; .context-open gives it its 240px back.
+ * cas-4f27a099: the list gives width back in a narrow window, 34vw down to
+ * 20rem, the least its heading row fits in. */
+.conversation-shell { display: grid; grid-template-columns: min(var(--conversation-rail-width), max(20rem, 34vw)) minmax(0, 1fr) var(--machine-rail-width); height: var(--keyboard-viewport-height, 100dvh); overflow: hidden; color: var(--ink); background: var(--canvas); }
+.conversation-shell.context-open { grid-template-columns: min(var(--conversation-rail-width), max(20rem, 34vw)) minmax(0, 1fr) var(--worker-collapsed-width); }
 /* No thread open: no context track at all, not even the folded 48px strip,
    so the welcome centres in the whole canvas, the same on first load and
    after coming back (journey F15, cas-9225). */
-.conversation-shell:not(.thread-open) { grid-template-columns: var(--conversation-rail-width) minmax(0, 1fr); }
+.conversation-shell:not(.thread-open) { grid-template-columns: min(var(--conversation-rail-width), max(20rem, 34vw)) minmax(0, 1fr); }
 .conversation-shell:not(.thread-open) > .conversation-context { display: none; }
 .conversation-shell button, .context-sheet button { min-height: var(--rail-item-min); }
 .conversation-sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; z-index: 1; background: var(--panel); }
@@ -3267,7 +3269,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 
 /* Release ledger: one completion strip, quiet ruled groups, device-local width. */
 .conversation-shell { position: relative; }
-.conversation-shell.context-open { grid-template-columns: var(--conversation-rail-width) minmax(0, 1fr) var(--worker-collapsed-width); }
+.conversation-shell.context-open { grid-template-columns: min(var(--conversation-rail-width), max(20rem, 34vw)) minmax(0, 1fr) var(--worker-collapsed-width); }
 .context-resize { display: none; }
 @media (min-width: 53.001rem) {
   .conversation-shell.context-open > .context-resize:not([hidden]) { display: block; position: absolute; z-index: 4; top: var(--space-4); bottom: var(--space-4); right: calc(var(--worker-collapsed-width) - var(--space-1)); width: var(--space-2); cursor: col-resize; touch-action: none; border-radius: var(--radius-pill); }
@@ -3298,9 +3300,25 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
   .release-progress progress::-moz-progress-bar { background: Highlight; }
   .context-resize:focus-visible { outline-color: Highlight; }
 }
+/* cas-4f27a099: a desktop window under 60rem wide, or under 74rem and no
+   taller than 40rem, has no room for three columns (at 849 x 500 the thread
+   was 227px wide and its heading and composer took the whole height). The
+   open rail folds to its 48px track there, and .context-fold
+   (context-fold.ts) opens it over the thread instead of beside it. */
+:root .conversation-shell > .context-fold { display: none; } /* over :root .btn */
+@media (min-width: 53.001rem) and (max-width: 60rem), (min-width: 53.001rem) and (max-width: 74rem) and (max-height: 40rem) {
+  .conversation-shell.context-open { grid-template-columns: min(var(--conversation-rail-width), max(20rem, 34vw)) minmax(0, 1fr) var(--machine-rail-width); }
+  .conversation-shell.context-open > .context-resize:not([hidden]) { display: none; }
+  /* Centred on the track, whatever height a coarse pointer gives the button. */
+  :root .conversation-shell.context-open > .context-fold { display: inline-flex; position: absolute; z-index: 4; top: var(--space-3); right: calc(var(--space-2) + (var(--machine-rail-width) - var(--space-2)) / 2); transform: translateX(50%); }
+  .conversation-shell.context-open:not(.context-unfolded) > .conversation-context { overflow: hidden; }
+  .conversation-shell.context-open:not(.context-unfolded) > .conversation-context > * { visibility: hidden; }
+  /* Its own fill: the rail's panel tone is set only outside forced colours, and over the thread it must cover it there too. */
+  .conversation-shell.context-open.context-unfolded > .conversation-context { position: absolute; z-index: 3; inset: 0 0 0 auto; width: 20rem; padding-top: calc(var(--space-12) + var(--space-3)); background: var(--bg-panel); box-shadow: var(--shadow-overlay); }
+}
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
   .conversation-shell.context-open { grid-template-columns: 1fr; }
-  .context-resize { display: none !important; }
+  .context-resize, .context-fold { display: none !important; }
 }
 
 /* Project-first register: the project owns the boundary; its supervisors
@@ -3589,6 +3607,21 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
   /* A pane too narrow for every control in one row wraps them: flex-end alone spills the first ones back over the attach button. */
   .conversation-composer:has(#message-emoji) .composer-actions { justify-content: flex-end; flex-wrap: wrap; }
   .conversation-composer:has(#message-emoji) .composer-clip { align-self: start; }
+}
+/* cas-4f27a099: a short desktop window (40rem or less; a phone on its side
+   keeps the phone layout) spends its height on the thread. The pane keeps a
+   readable floor: a composer wide enough goes back to one row with Send as its
+   glyph, and under that the heading yields and scrolls its own controls, so
+   the thread is never squeezed to nothing and Send never leaves the window. */
+@media (min-width: 53.001rem) and (max-height: 40rem) and ((min-height: 30.001rem) or (not (pointer: coarse))) {
+  .conversation-pane-slot { min-height: min(7.5rem, 36%); }
+  .conversation-heading { min-height: var(--space-16); overflow-y: auto; }
+  @container emoji-composer (min-width: 28rem) and (max-width: 44rem) {
+    .conversation-composer:has(#message-emoji):not(:has(.composer-uploads:not([hidden]))) { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "clip field send" "status status status"; }
+    .conversation-composer:has(#message-emoji):not(:has(.composer-uploads:not([hidden]))) .composer-clip { align-self: center; }
+    .conversation-composer #message-send.send { width: var(--btn-h); padding: 0; }
+    .conversation-composer .send-label { display: none; } /* the button's aria-label carries "Send to <supervisor>" */
+  }
 }
 .conversation-composer textarea { font-family: var(--font-ui), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Android Emoji"; }
 

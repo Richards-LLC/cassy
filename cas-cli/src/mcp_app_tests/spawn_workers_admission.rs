@@ -198,6 +198,7 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
 #[tokio::test]
 async fn staffing_privileged_production_work_warns_the_supervisor() {
     use cas_types::{Agent, AgentRole, Task};
+    use rmcp::handler::server::wrapper::Parameters;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_SESSION_ID", "privileged-staffing");
     let temp = tempfile::tempdir().expect("temp project");

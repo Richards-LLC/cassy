@@ -63,7 +63,7 @@ fn run_with_unresolved_process(cli: SupervisorCli, text: &str) -> Observation {
 #[test]
 fn recorded_codex_completion_beats_fresh_heartbeat_and_file_write() {
     let fixture =
-        include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/codex-completed.jsonl");
+        include_str!("../../../../cas-cli/tests/fixtures/worker-liveness/codex-completed.jsonl");
     let mut agent = cas_types::Agent::new("test".into(), "worker".into());
     agent.last_heartbeat = now();
     let got = run(SupervisorCli::Codex, fixture, true);
@@ -354,7 +354,7 @@ fn bounded_tail_recovers_after_large_utf8_record_and_ignores_sidechain() {
 
 #[test]
 fn recorded_claude_tool_use_can_execute_stall_or_die() {
-    let fixture = include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/claude-turn.jsonl");
+    let fixture = include_str!("../../../../cas-cli/tests/fixtures/worker-liveness/claude-turn.jsonl");
     let last = fixture.lines().last().unwrap();
     let mut value: Value = serde_json::from_str(last).unwrap();
     value["timestamp"] = Value::String("2026-09-10T19:00:59Z".into());
@@ -379,7 +379,7 @@ fn recorded_claude_tool_use_can_execute_stall_or_die() {
     assert_eq!(
         run(
             SupervisorCli::Claude,
-            include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/claude-completed.jsonl"),
+            include_str!("../../../../cas-cli/tests/fixtures/worker-liveness/claude-completed.jsonl"),
             true
         )
         .state,
@@ -390,9 +390,9 @@ fn recorded_claude_tool_use_can_execute_stall_or_die() {
 #[test]
 fn recorded_agy_turns_execute_wait_stall_or_die() {
     let parallel =
-        include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
+        include_str!("../../../../cas-cli/tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
     let background =
-        include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/agy-background-task.jsonl");
+        include_str!("../../../../cas-cli/tests/fixtures/worker-liveness/agy-background-task.jsonl");
     // The first `lines` records of a live agy transcript, seen at `at`.
     let state = |text: &str, lines: usize, alive: bool, at: &str| {
         let dir = tempfile::tempdir().unwrap();
@@ -442,7 +442,7 @@ fn shared_codex_observation_recognizes_recorded_completion() {
     let path = dir.path().join("rollout.jsonl");
     std::fs::write(
         &path,
-        include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/codex-completed.jsonl"),
+        include_str!("../../../../cas-cli/tests/fixtures/worker-liveness/codex-completed.jsonl"),
     )
     .unwrap();
     let observed = crate::harness_observation::latest_turn_observations(

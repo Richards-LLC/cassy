@@ -1,6 +1,6 @@
 //! Who a queued message is from, how old it is, and how its reader answers it.
 
-pub use cas_workflow::mail_text::{SUPERVISOR_STARTUP_SOURCE, parse_peer_copy, peer_copy_text};
+pub use cas_workflow::mail_text::{SUPERVISOR_STARTUP_SOURCE, operator_clock_at, parse_peer_copy, peer_copy_text};
 use cas_observe::orphan_recovery::LIFECYCLE_WAKE_SOURCE_PREFIX;
 
 
@@ -82,37 +82,6 @@ pub const LIFECYCLE_SOURCE_PREFIX: &str = "lifecycle:";
 /// Whether a queued prompt's `source` marks it as a supervisor wake signal.
 pub fn is_lifecycle_wake_source(source: &str) -> bool {
     source.starts_with(LIFECYCLE_WAKE_SOURCE_PREFIX)
-}
-
-/// The operator's host-local clock, including its actual zone abbreviation.
-/// Chrono's Local offset formats `%Z` as a numeric offset; libc retains the
-/// host/TZ zone name and DST rules. Keep the numeric offset as a truthful fallback.
-pub fn operator_clock_at(observed_at: chrono::DateTime<chrono::Utc>) -> String {
-    #[cfg(unix)]
-    {
-        let timestamp = observed_at.timestamp() as libc::time_t;
-        let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
-        let mut buffer = [0u8; 80];
-        // SAFETY: timestamp is valid for this call, local points to writable tm
-        // storage, and strftime reads it only after localtime_r initializes it.
-        // The output buffer and NUL-terminated format have their stated lengths.
-        let len = unsafe {
-            if libc::localtime_r(&timestamp, local.as_mut_ptr()).is_null() {
-                0
-            } else {
-                libc::strftime(buffer.as_mut_ptr().cast(), buffer.len(), c"%I:%M %p %Z".as_ptr(), local.as_ptr())
-            }
-        };
-        if len > 0 && let Ok(clock) = std::str::from_utf8(&buffer[..len]) {
-            let clock = clock.trim_start_matches('0');
-            // ET names the same operator zone in standard and daylight time.
-            if let Some(time) = clock.strip_suffix(" EST").or_else(|| clock.strip_suffix(" EDT")) {
-                return format!("{time} ET");
-            }
-            return clock.to_owned();
-        }
-    }
-    observed_at.with_timezone(&chrono::Local).format("%-I:%M %p %:z").to_string()
 }
 
 fn message_provenance_at(

@@ -1331,7 +1331,6 @@ dependencies = [
  "chrono",
  "dirs",
  "fs2",
- "libc",
  "serde",
  "serde_json",
  "tempfile",

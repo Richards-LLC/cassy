@@ -959,7 +959,6 @@ pub mod host {
     use std::sync::{Arc, Mutex};
 
     pub trait SnapshotHooks {
-        fn operator_clock(&self) -> String;
         fn owns_factory_inbox(&self, input: &HookInput) -> bool;
         /// The worker transcript a wake report reads token usage from.
         fn wake_transcript_path(&self, root: &Path, agent: &Agent) -> Option<std::path::PathBuf>;
@@ -982,7 +981,7 @@ pub mod host {
     /// cas-7aca: the snapshot text a pane wake carries, or why it is unavailable.
     pub fn for_pane(root: &Path, session: &str, recipient: &str) -> String {
         super::render(root, session, recipient).map_or_else(unavailable, |snapshot| {
-            snapshot.stamped_text(&Application.operator_clock())
+            snapshot.stamped_text(&crate::mail_text::operator_clock_at(Utc::now()))
         })
     }
 
@@ -1008,7 +1007,7 @@ pub mod host {
             root,
             &input.session_id,
             super::render,
-            || Application.operator_clock(),
+            || crate::mail_text::operator_clock_at(Utc::now()),
         )
         .unwrap_or_else(|error| Some(unavailable(error)))
     }

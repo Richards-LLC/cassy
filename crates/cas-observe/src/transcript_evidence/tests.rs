@@ -320,9 +320,9 @@ fn claude_malformed_lines_are_skipped_not_treated_as_in_flight() {
 #[test]
 fn agy_in_flight_tool_call_follows_the_recorded_calls() {
     let parallel =
-        include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
+        include_str!("../../../../cas-cli/tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
     let background =
-        include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/agy-background-task.jsonl");
+        include_str!("../../../../cas-cli/tests/fixtures/worker-liveness/agy-background-task.jsonl");
     let in_flight = |text: &str, lines: usize| {
         let prefix: String = text
             .lines()

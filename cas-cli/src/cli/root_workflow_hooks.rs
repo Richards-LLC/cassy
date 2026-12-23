@@ -274,13 +274,9 @@ impl crate::factory_target_cache::TargetCacheHooks for crate::ops::workflow_host
 mod snapshot {
     use super::*;
     use crate::hooks::handlers::handlers_middle::factory_inbox;
-    use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
+    use crate::mcp::tools::service::factory_ops;
 
     impl crate::state_snapshot::host::SnapshotHooks for crate::ops::workflow_host::Host {
-        fn operator_clock(&self) -> String {
-            message::operator_clock_at(chrono::Utc::now())
-        }
-
         fn owns_factory_inbox(&self, input: &HookInput) -> bool {
             factory_inbox::owns_factory_inbox(input)
         }

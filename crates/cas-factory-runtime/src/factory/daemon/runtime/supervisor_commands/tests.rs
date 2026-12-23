@@ -808,7 +808,7 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
 }
 #[test]
 pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_reply() {
-    use cas_mux::SupervisorCli::{Claude, Codex};
+    use cas_mux::SupervisorCli::{Claude, Codex, OpenCode};
     use serde_json::json;
     let at = Utc::now();
     for (cli, prompt, done) in [
@@ -816,6 +816,8 @@ pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_repl
             json!({"type":"assistant","timestamp":at,"message":{"stop_reason":"end_turn"}})),
         (Codex, json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"finish"}]}}),
             json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_complete"}})),
+        (OpenCode, json!({"type":"prompt","timestamp":at,"id":"msg_1","text":"finish"}),
+            json!({"type":"turn_ended","timestamp":at,"outcome":"succeeded","text":"Done."})),
     ] {
         assert!(!finish_turn_handled(&[prompt.clone()], cli, at, "finish"));
         assert!(!finish_turn_handled(&[done.clone()], cli, at, "finish"));

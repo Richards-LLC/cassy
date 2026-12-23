@@ -1404,6 +1404,7 @@ pub(super) fn bash_in_place_edit_targets(command: &str) -> Vec<String> {
 }
 
 /// cas-3147: [`apply_patch_write_targets`] with the change each header makes.
+/// Codex and OpenCode both accept an indented header.
 pub(super) fn apply_patch_write_targets_with_modes(
     patch: &str,
 ) -> Vec<(String, super::super::write_roots::WriteMode)> {
@@ -1418,7 +1419,8 @@ pub(super) fn apply_patch_write_targets_with_modes(
         .lines()
         .filter_map(|line| {
             HEADERS.iter().find_map(|(header, mode)| {
-                line.strip_prefix(header)
+                line.trim_start()
+                    .strip_prefix(header)
                     .map(str::trim)
                     .filter(|path| !path.is_empty())
                     .map(|path| (path.to_string(), *mode))

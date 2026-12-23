@@ -71,19 +71,23 @@ pub fn handle_pre_tool_use(
     let canonical_input = tool_alias::canonical(input);
     let input: &HookInput = &canonical_input;
     let turn_cwd = Path::new(&input.cwd);
-    // Codex 0.163 reports the turn cwd and drops exec_command's workdir.
-    // Honor the execution directory when a newer projection supplies it.
+    // OpenCode's shell runs in `workdir`. Codex 0.163 reports the turn cwd and
+    // drops exec_command's workdir; honor it when a newer projection supplies it.
     let mut execution_input = None;
     if input.tool_name.as_deref() == Some("Bash")
-        && cas_core::env_overlay::var("CAS_HOOK_HARNESS")
-            .is_ok_and(|harness| harness.eq_ignore_ascii_case("codex"))
-        && let Some(tool_input) = input.tool_input.as_ref()
+        && let Some(workdir) = input.tool_input.as_ref()
+            .and_then(|tool_input| tool_input.get("workdir"))
+            .and_then(|value| value.as_str())
+            .filter(|path| !path.is_empty())
     {
-        if let Some(workdir) = tool_input.get("workdir").and_then(|value| value.as_str()).filter(|path| !path.is_empty()) {
-            let mut resolved = input.clone();
-            resolved.cwd = Path::new(&input.cwd).join(workdir).display().to_string();
-            execution_input = Some(resolved);
-        }
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let workdir = match (workdir.strip_prefix('~'), home) {
+            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+            _ => turn_cwd.join(workdir),
+        };
+        let mut resolved = input.clone();
+        resolved.cwd = workdir.display().to_string();
+        execution_input = Some(resolved);
     }
     let input = execution_input.as_ref().unwrap_or(input);
 

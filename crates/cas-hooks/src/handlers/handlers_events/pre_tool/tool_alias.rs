@@ -2,12 +2,13 @@
 //!
 //! The guards judge a call by Claude's tool names (`Bash`, `Write`, `Edit`).
 //! Grok sends `run_terminal_command`, `write` and `search_replace`;
-//! Antigravity `run_command`, `write_file` and `edit_file`; Codex's
-//! `exec_command` carries its command in `cmd`. [`canonical`] renames such a
-//! call to the Claude tool it is, so every guard sees it. No name table can
-//! keep up with the harnesses, so an unlisted tool is classified by what it
-//! carries: a command makes it `Bash`, a path makes it a write. An unknown tool
-//! is evaluated, never waved through.
+//! Antigravity `run_command`, `write_file` and `edit_file`; OpenCode `shell`,
+//! `write`, `edit` and `patch`; Codex's `exec_command` carries its command in
+//! `cmd`. [`canonical`] renames such a call to the Claude tool it is, so every
+//! guard sees it. No name table can keep up with the harnesses, so an unlisted
+//! tool is classified by what it carries: a command makes it `Bash`, a patch
+//! `apply_patch`, a path makes it a write. An unknown tool is evaluated, never
+//! waved through.
 use super::*;
 use std::borrow::Cow;
 
@@ -88,6 +89,8 @@ pub(super) fn canonical(input: &HookInput) -> Cow<'_, HookInput> {
     };
     let (tool, key, value) = if let Some(command) = carried(COMMAND_KEYS) {
         ("Bash", "command", command)
+    } else if let Some(patch) = carried(&["patchtext"]) {
+        ("apply_patch", "command", patch)
     } else if let Some(path) = carried(PATH_KEYS) {
         (
             if carried(&["oldstring"]).is_some() {

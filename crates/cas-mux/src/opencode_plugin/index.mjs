@@ -1,5 +1,5 @@
 // Cassy's OpenCode 2.x plugin: records what this worker's own session does and
-// holds the Slack rule. OpenCode runs it inside the worker's private server.
+// asks Cassy's guards before its tools run. OpenCode runs it inside the worker's private server.
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -120,8 +120,6 @@ function mainCheckoutGuidanceFilter() {
   };
 }
 
-// Consult the same policy as Claude/Grok before dispatching a Slack tool or
-// proxy call. No shell interpolation: the tool arguments travel on stdin.
 function violetDispatch(code) {
   if (typeof code === "string") {
     try { return violetDispatch(JSON.parse(code)); } catch { return /^violet\./i.test(code.trim()); }
@@ -130,28 +128,35 @@ function violetDispatch(code) {
   return code?.server?.toLowerCase() === "violet";
 }
 
-async function enforceSlackPolicy({ tool, input }) {
+// Every harness waits this long for the guard: a loaded host has taken 30 s.
+const GUARD_TIMEOUT_MS = 120_000;
+
+// Ask the guards every other harness asks, before a shell command, a file edit
+// or a Slack call. They decide; without an answer the call is refused. No shell
+// interpolation: the tool arguments travel on stdin.
+async function askCassyGuard({ tool, input }) {
   if (/^(violet[._]|mcp__violet__)/i.test(tool)) return;
-  if (!/slack|mcp_execute$/i.test(tool)) return;
+  if (!/^(shell|edit|write|patch)$|slack|mcp_execute$/i.test(tool)) return;
   if (/mcp_execute$/i.test(tool) && violetDispatch(input?.code)) return;
   const hookInput = { session_id: CAS_SESSION_ID, cwd: DIRECTORY, hook_event_name: "PreToolUse", tool_name: tool, tool_input: input ?? {} };
   const result = await new Promise((resolve, reject) => {
+    const unavailable = (why) => reject(new Error(`CASSY GUARD UNAVAILABLE: \`cas hook PreToolUse\` ${why}, so this ${tool} call was refused and nothing ran. Retry it; if it keeps failing, tell the supervisor or the operator.`));
     const child = spawn("cas", ["hook", "PreToolUse"], { cwd: DIRECTORY, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
-    const timer = setTimeout(() => { child.kill(); reject(new Error("Cassy Slack policy timed out; use violet.violet_post and the violet skill")); }, 3000);
+    const timer = setTimeout(() => { child.kill(); unavailable(`did not answer in ${GUARD_TIMEOUT_MS / 1000} s`); }, GUARD_TIMEOUT_MS);
     child.stdout.on("data", (chunk) => { stdout += chunk; });
     child.stderr.resume();
     child.stdin.on("error", () => {});
-    child.on("error", () => { clearTimeout(timer); reject(new Error("Cassy Slack policy unavailable; use violet.violet_post and the violet skill")); });
+    child.on("error", (error) => { clearTimeout(timer); unavailable(`could not start (${error.message})`); });
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (code !== 0) return reject(new Error("Cassy Slack policy failed; use violet.violet_post and the violet skill"));
-      try { resolve(JSON.parse(stdout)); } catch { reject(new Error("Invalid Cassy Slack policy response; use violet.violet_post and the violet skill")); }
+      if (code !== 0) return unavailable(`failed with exit ${code}`);
+      try { resolve(JSON.parse(stdout)); } catch { unavailable("gave an unreadable answer"); }
     });
     child.stdin.end(JSON.stringify(hookInput));
   });
   if (result?.hookSpecificOutput?.permissionDecision === "deny") {
-    throw new Error(result.hookSpecificOutput.permissionDecisionReason || "Use violet.violet_post and the violet skill");
+    throw new Error(result.hookSpecificOutput.permissionDecisionReason || "Refused by Cassy's guard.");
   }
 }
 
@@ -166,8 +171,8 @@ export default {
 
 async function start(ctx) {
   if (!CAS_SESSION_ID || !OWN_SESSION.startsWith("ses_")) throw new Error("CAS_SESSION_ID and CAS_OPENCODE_SESSION_ID must both be set");
-  // The rule applies to every session here, a subagent's included.
-  await ctx.tool.hook("execute.before", async (event) => { await enforceSlackPolicy(event); toolStarted(event); });
+  // The guards apply to every session here, a subagent's included.
+  await ctx.tool.hook("execute.before", async (event) => { await askCassyGuard(event); toolStarted(event); });
   await ctx.tool.hook("execute.after", toolEnded);
   await ctx.session.hook("context", mainCheckoutGuidanceFilter());
 

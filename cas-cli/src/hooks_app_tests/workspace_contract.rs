@@ -1462,12 +1462,18 @@ fn cas_f9be_every_harness_write_and_shell_tool_meets_the_workspace_guard() {
         ("Antigravity run_command", "run_command", "CommandLine", "shell"),
         ("Antigravity write_file", "write_file", "Path", "write"),
         ("Antigravity edit_file", "edit_file", "Path", "edit"),
+        ("OpenCode shell", "shell", "command", "shell"),
+        ("OpenCode write", "write", "path", "write"),
+        ("OpenCode edit", "edit", "path", "edit"),
+        ("OpenCode patch", "patch", "patchText", "patch"),
         ("an unlisted tool with a command", "frobnicate", "command", "shell"),
         ("an unlisted tool with a path", "frobnicate", "file_path", "write"),
     ];
     let call = |kind: &str, key: &str, target: &str| match kind {
         "shell" => json!({ key: format!("echo x > {target}") }),
         "edit" => json!({ key: target, "old_string": "a", "new_string": "b" }),
+        // OpenCode and Codex trim the header line, so an indented one still writes.
+        "patch" => json!({ key: format!("*** Begin Patch\n  *** Add File: {target}\n+x\n*** End Patch") }),
         _ => json!({ key: target, "content": "x" }),
     };
     let decide = |tool: &str, payload: Value| {
@@ -1488,6 +1494,11 @@ fn cas_f9be_every_harness_write_and_shell_tool_meets_the_workspace_guard() {
         assert!(meets_workspace_contract(&outcome), "{case}: a write outside the worktree must meet the workspace contract: {outcome:?}");
         let outcome = decide(tool, call(kind, key, &inside));
         assert_ne!(outcome.0, "deny", "{case}: the same call inside the worktree is free: {outcome:?}");
+    }
+    // OpenCode's shell runs in `workdir`, which may start with `~/`.
+    for (workdir, refused) in [("~/projects", true), ("../..", true), ("src", false)] {
+        let outcome = decide("shell", json!({ "command": "echo x > probe.txt", "workdir": workdir }));
+        assert_eq!(meets_workspace_contract(&outcome), refused, "a write in workdir {workdir}: {outcome:?}");
     }
     for (case, tool, input) in [
         ("Claude Read", "Read", json!({ "file_path": outside })),

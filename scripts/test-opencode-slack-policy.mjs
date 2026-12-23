@@ -5,11 +5,7 @@ import { after, test } from 'node:test';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
-const source = await readFile(new URL('../crates/cas-mux/src/opencode.rs', import.meta.url), 'utf8');
-const pluginSource = source.match(/pub const OPENCODE_PLUGIN_SOURCE: &str = r#"([\s\S]*?)"#;/)?.[1];
-assert.ok(pluginSource, 'plugin is embedded in cas-mux');
 const root = await mkdtemp(join(tmpdir(), 'cas-slack-policy-'));
 const bin = join(root, 'bin');
 await mkdir(bin);
@@ -27,22 +23,58 @@ else console.log('{}');
 // Node treats the extensionless executable as CommonJS; use a CJS wrapper.
 await writeFile(join(bin, 'hook.mjs'), stub.split('\n').slice(1).join('\n'));
 await writeFile(join(bin, 'cas'), `#!${process.execPath}\nimport('file://' + __dirname + '/hook.mjs');\n`, { mode: 0o755 });
-const previous = Object.fromEntries(['PATH', 'CAS_SESSION_ID', 'CAS_ROOT', 'CASSY_TEST_DECISION', 'CASSY_TEST_CAPTURE'].map((key) => [key, process.env[key]]));
+const previous = Object.fromEntries(['PATH', 'CAS_SESSION_ID', 'CAS_OPENCODE_SESSION_ID', 'CAS_ROOT', 'CASSY_TEST_DECISION', 'CASSY_TEST_CAPTURE'].map((key) => [key, process.env[key]]));
 process.env.PATH = bin;
-process.env.CAS_SESSION_ID = '';
+process.env.CAS_SESSION_ID = 'opencode-test';
+process.env.CAS_OPENCODE_SESSION_ID = 'ses_own';
 process.env.CAS_ROOT = root;
 process.env.CASSY_TEST_CAPTURE = captured;
-await writeFile(join(root, 'plugin.mjs'), pluginSource);
-const { CassyPlugin } = await import(pathToFileURL(join(root, 'plugin.mjs')).href);
-const hooks = await CassyPlugin();
-const before = (tool, args = {}) => hooks['tool.execute.before']({ tool, sessionID: 'ses_test' }, { args });
+const { default: plugin } = await import('../crates/cas-mux/src/opencode_plugin/index.mjs');
+// OpenCode 2.x's plugin context: tool hooks by name, and one event stream for
+// every session on the server.
+const hooks = {};
+let deliver;
+let handled;
+const stop = await plugin.setup({
+  tool: { hook: async (name, callback) => { hooks[name] = callback; } },
+  event: { async *subscribe() {
+    for (;;) {
+      const event = await new Promise((resolve) => { deliver = resolve; handled?.(); });
+      yield event;
+    }
+  } },
+});
+const send = (type, sessionID) => new Promise((resolve) => { handled = resolve; deliver({ type, data: { sessionID } }); });
+const before = (tool, input = {}, sessionID = 'ses_own', id = 'call_1') => hooks['execute.before']({ tool, sessionID, id, input });
+const state = async () => JSON.parse(await readFile(join(root, 'opencode/sessions/opencode-test.json'), 'utf8'));
 after(async () => {
+  stop();
   for (const [key, value] of Object.entries(previous)) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
   await rm(root, { recursive: true, force: true });
 });
 
+test('records busy, idle and tools of its own session only', async () => {
+  assert.equal((await state()).opencode_session_id, 'ses_own');
+  assert.equal((await state()).liveness, 'idle');
+  await send('session.execution.started', 'ses_child');
+  await before('shell', {}, 'ses_child');
+  assert.equal((await state()).liveness, 'idle');
+  assert.equal((await state()).last_tool, null);
+  await send('session.execution.started', 'ses_own');
+  await before('shell');
+  assert.equal((await state()).liveness, 'busy');
+  assert.equal((await state()).active_tool.name, 'shell');
+  hooks['execute.after']({ tool: 'shell', sessionID: 'ses_own', id: 'call_1', status: 'error' });
+  await send('session.execution.succeeded', 'ses_child');
+  assert.equal((await state()).liveness, 'busy');
+  await send('session.execution.succeeded', 'ses_own');
+  const idle = await state();
+  assert.equal(idle.liveness, 'idle');
+  assert.equal(idle.active_tool, null);
+  assert.equal(idle.last_tool.success, false);
+});
 test('denial propagates before the Slack tool can run', async () => {
   process.env.CASSY_TEST_DECISION = 'deny';
   await assert.rejects(before('slack_send_message', { text: 'release note' }), /violet\.violet_post/);

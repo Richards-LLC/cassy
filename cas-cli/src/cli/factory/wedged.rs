@@ -612,9 +612,20 @@ pub(crate) fn execute_is_wedged(cas_root: Option<&Path>, worker: &str, json: boo
         } else {
             None
         };
+        let plugin_not_loaded = (w.cli == cas_mux::SupervisorCli::OpenCode
+            && opencode_observation.is_none())
+        .then(|| {
+            opencode_liveness::plugin_not_loaded_reason(
+                cas_root,
+                &w.session_id,
+                w.account_dir.as_deref(),
+            )
+        });
         let state = if let Some(observation) = opencode_observation.as_ref() {
             evidence.in_flight_tool_call = opencode_liveness::active_tool(observation);
             overlay_opencode_liveness(fallback, observation.verdict, evidence.pid_alive)
+        } else if plugin_not_loaded.is_some() && evidence.pid_alive {
+            WorkerLivenessState::Unverified
         } else {
             fallback
         };
@@ -624,6 +635,11 @@ pub(crate) fn execute_is_wedged(cas_root: Option<&Path>, worker: &str, json: boo
                     "{}",
                     format_state_json_with_opencode(&state, &evidence, observation)
                 );
+            } else if let Some(reason) = plugin_not_loaded.as_ref() {
+                let mut body: serde_json::Value =
+                    serde_json::from_str(&format_state_json(&state, &evidence))?;
+                body["opencode_liveness"] = reason.as_str().into();
+                println!("{body}");
             } else {
                 println!("{}", format_state_json(&state, &evidence));
             }
@@ -639,8 +655,8 @@ pub(crate) fn execute_is_wedged(cas_root: Option<&Path>, worker: &str, json: boo
                     opencode_liveness::mapped_session_id(observation)
                         .unwrap_or("<pending ses_* mapping>")
                 );
-            } else if w.cli == cas_mux::SupervisorCli::OpenCode {
-                println!("OpenCode session: <mapping unavailable/delayed>");
+            } else if let Some(reason) = plugin_not_loaded.as_ref() {
+                println!("{reason}");
             }
         }
         state.exit_code()
@@ -674,10 +690,11 @@ pub(crate) fn execute_debug(cas_root: Option<&Path>, worker: &str, tail: usize) 
             process_alive,
         )
         .ok_or_else(|| {
-            anyhow!(
-                "OpenCode session mapping unavailable/delayed for CAS session {}; no Claude transcript fallback",
-                w.session_id
-            )
+            anyhow!(opencode_liveness::plugin_not_loaded_reason(
+                cas_root,
+                &w.session_id,
+                w.account_dir.as_deref(),
+            ))
         })?;
         let session_id = opencode_liveness::mapped_session_id(&observation).ok_or_else(|| {
             anyhow!(
@@ -692,7 +709,7 @@ pub(crate) fn execute_debug(cas_root: Option<&Path>, worker: &str, tail: usize) 
             "# liveness: {}",
             opencode_liveness::verdict_label(observation.verdict)
         );
-        println!("# tail: bounded export ({} bytes)\n", export.len());
+        println!("# tail: bounded transcript ({} bytes)\n", export.len());
         print!("{export}");
         return Ok(());
     }

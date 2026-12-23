@@ -84,7 +84,7 @@ class Selection(unittest.TestCase):
             'test-codex-cargo-admission.py': '.codex/hooks.json',
             'test-factory-client-terminal.py': 'crates/cas-factory-runtime/src/factory/client.rs',
             'test-journey-bundles.py': 'scripts/journey-bundles.py',
-            'test-opencode-slack-policy.mjs': 'crates/cas-mux/src/opencode.rs',
+            'test-opencode-slack-policy.mjs': 'crates/cas-mux/src/opencode_plugin/index.mjs',
             'test-release-budget-breach.py': 'scripts/release-metrics.py',
             'test-release-breakup-contracts.py': 'cas-cli/build.rs',
             'test-release-report-post.py': 'scripts/release-report-post.py',

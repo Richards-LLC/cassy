@@ -1823,9 +1823,10 @@ fn build_add_worker_config_propagates_factory_session_for_dynamic_spawns() {
         pty_config.args
     );
     // Exercise the same config builder and backend selection used by launch.
+    // OpenCode is absent: its prompt goes through the daemon's queue, never the launch.
     let assignment = "Assigned task cas-abcd: show, start and implement it";
     mux.set_worker_startup_prompt("dynamic-worker", Some(assignment.into()));
-    for cli in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Grok, SupervisorCli::OpenCode] {
+    for cli in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Grok] {
         let mut spec = WorkerSpec::codex_default("dynamic-worker");
         spec.cli = cli;
         let config = mux.build_add_worker_config("dynamic-worker", PathBuf::from("/tmp/test"),
@@ -1833,9 +1834,7 @@ fn build_add_worker_config_propagates_factory_session_for_dynamic_spawns() {
         assert!(!config.args.iter().any(|arg| arg.contains(assignment)),
             "the assigned launch must keep the brief out of argv for {cli:?}");
         assert_eq!(env_value(&config, "CAS_INTERNAL_WORKER_STARTUP_BRIEF"), Some(assignment));
-
     }
-
 }
 
 #[test]

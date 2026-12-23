@@ -541,7 +541,8 @@ pub fn enqueue_recycle_resume_brief(
 /// How a new worker's first assignment reaches its harness. A Codex or agy worker's
 /// Cassy tools may not exist when it launches (GH #2128; cas-6527: agy's `-i` turn
 /// ran on its built-in tools alone), so it starts with no actionable prompt and its
-/// assignment travels the readiness-gated prompt queue.
+/// assignment travels the readiness-gated prompt queue. OpenCode runs a launch
+/// prompt before Cassy's agent has loaded, so it takes the same route.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StartupHandoff {
     LaunchArgument,
@@ -550,7 +551,7 @@ pub enum StartupHandoff {
 
 pub fn startup_handoff(cli: cas_mux::SupervisorCli) -> StartupHandoff {
     match cli {
-        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Agy => StartupHandoff::GatedQueue,
+        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Agy | cas_mux::SupervisorCli::OpenCode => StartupHandoff::GatedQueue,
         _ => StartupHandoff::LaunchArgument,
     }
 }

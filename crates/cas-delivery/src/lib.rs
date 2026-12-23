@@ -99,3 +99,11 @@ pub mod supervisor_branch_recovery;
 pub mod task_simulators;
 pub mod theme;
 pub mod tools_manifest;
+
+/// Tests that need nothing from the `cas` application.
+#[cfg(test)]
+mod delivery_tests;
+
+/// Fixtures `cas` shares with these tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixtures;

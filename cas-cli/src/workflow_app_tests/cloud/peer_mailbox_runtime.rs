@@ -1,84 +1,13 @@
 //! Daemon peer mailbox through the real HTTP client and application hooks.
 
 use crate::cloud::peer_mailbox::*;
-use cas_types::{Agent, AgentRole, AgentStatus};
+use cas_types::AgentStatus;
 use serde_json::{Value, json};
-use std::path::Path;
 use std::time::{Duration, Instant};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
-
-const REPO: &str = "github.com/acme/widgets";
-const SESSION: &str = "factory-mailbox";
-const CLAIM: &str = "/api/peer-messages/claim";
+pub(super) use cas_workflow::test_fixtures::cloud_peer_mailbox_runtime::*;
 const ACK: &str = "/api/peer-messages/ack";
-
-fn mailbox_fixture(home: &Path, server: &MockServer) -> std::path::PathBuf {
-    let root = crate::store::init_cas_dir(home).unwrap();
-    crate::cloud::set_canonical_id_in_config_toml(&root, REPO).unwrap();
-    crate::cloud::CloudConfig {
-        endpoint: server.uri(),
-        token: Some("test-token".into()),
-        ..Default::default()
-    }
-    .save_to_cas_dir(&root)
-    .unwrap();
-    register(&root, "supervisor");
-    root
-}
-
-fn register(root: &Path, id: &str) -> Agent {
-    let mut agent = Agent::new_with_role(id.into(), id.into(), AgentRole::Supervisor);
-    agent.pid = Some(std::process::id());
-    cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
-    agent.factory_session = Some(SESSION.into());
-    crate::store::open_agent_store(root)
-        .unwrap()
-        .register(&agent)
-        .unwrap();
-    agent
-}
-
-async fn completed(poller: &mut PeerMailboxPoller, now: impl Fn() -> Instant) -> DeliveryReport {
-    let mut tick = tokio::time::interval(Duration::from_millis(5));
-    loop {
-        tick.tick().await;
-        if let Some(report) = poller.poll(now()) {
-            return report;
-        }
-    }
-}
-
-#[tokio::test]
-async fn cas_4ac8_mailbox_poller_honors_retry_after_outside_http_budget() {
-    let env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path(CLAIM))
-        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "600"))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let root = mailbox_fixture(env.home(), &server);
-    let mut poller = PeerMailboxPoller::new(&root, SESSION);
-    let report = tokio::time::timeout(Duration::from_secs(5), completed(&mut poller, Instant::now))
-        .await
-        .unwrap();
-    assert!(
-        report
-            .errors
-            .iter()
-            .any(|cause| cause.contains("rate limited"))
-    );
-    let early = Instant::now() + Duration::from_secs(30);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(100), completed(&mut poller, || early))
-            .await
-            .is_err(),
-        "retried before Retry-After"
-    );
-    assert_eq!(server.received_requests().await.unwrap().len(), 1);
-}
 
 #[tokio::test]
 async fn cas_62de_waiting_mailbox_admits_and_acks_live_recipient_while_maintenance_runs() {
@@ -225,58 +154,4 @@ async fn cas_62de_waiting_mailbox_admits_and_acks_live_recipient_while_maintenan
         "supported fixture enqueue-to-ACK: {} ms; claims: 1; ACKs: 1; label GETs: 0",
         elapsed.as_millis()
     );
-}
-
-#[tokio::test]
-async fn cas_62de_mailbox_idle_cadence_handles_legacy_and_early_empty_responses() {
-    let env = crate::test_env_guard::TestEnvGuard::temp_home();
-    for (case, capability, elapsed_seconds, restart_seconds) in [
-        ("legacy", None, 1, 16),
-        ("fallback", Some(false), 1, 16),
-        ("early supported empty", Some(true), 1, 15),
-        ("full supported wait", Some(true), 25, 25),
-    ] {
-        let server = MockServer::start().await;
-        let project = tempfile::tempdir_in(env.home()).unwrap();
-        let root = mailbox_fixture(project.path(), &server);
-        let mut response = json!({"messages":[]});
-        if let Some(capability) = capability {
-            response["wait_supported"] = json!(capability);
-        }
-        Mock::given(method("POST"))
-            .and(path(CLAIM))
-            .respond_with(ResponseTemplate::new(200).set_body_json(response))
-            .expect(2)
-            .mount(&server)
-            .await;
-
-        let mut poller = PeerMailboxPoller::new(&root, SESSION);
-        let started = Instant::now();
-        assert!(poller.poll(started).is_none());
-        let finished = started + Duration::from_secs(elapsed_seconds);
-        let first =
-            tokio::time::timeout(Duration::from_secs(5), completed(&mut poller, || finished))
-                .await
-                .unwrap();
-        assert!(first.errors.is_empty(), "{case}: {first:?}");
-        let restart = started + Duration::from_secs(restart_seconds);
-        if restart > finished {
-            let early = restart - Duration::from_millis(1);
-            assert!(
-                tokio::time::timeout(Duration::from_millis(100), completed(&mut poller, || early))
-                    .await
-                    .is_err(),
-                "{case}: claimed too early"
-            );
-            assert_eq!(server.received_requests().await.unwrap().len(), 1, "{case}");
-        }
-
-        let second =
-            tokio::time::timeout(Duration::from_secs(5), completed(&mut poller, || restart))
-                .await
-                .unwrap();
-        assert!(second.errors.is_empty(), "{case}: {second:?}");
-        assert_eq!(server.received_requests().await.unwrap().len(), 2, "{case}");
-        println!("{case}: one idle request before the simulated {restart_seconds}s rearm deadline");
-    }
 }

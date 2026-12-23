@@ -73,7 +73,10 @@ pub use pty::{
     ContractRole, agy_supervisor_contract, agy_worker_contract, claude_supervisor_contract,
     claude_worker_contract, rendered_contract_surface,
 };
-pub use pty::{Pty, PtyConfig, PtyEvent, TeamsSpawnConfig};
+pub use pty::{
+    OPENCODE_WORKER_STARTUP_PROMPT, Pty, PtyConfig, PtyEvent, TeamsSpawnConfig,
+    check_opencode_install,
+};
 pub use spec::{Effort, WorkerSpec};
 
 #[cfg(test)]

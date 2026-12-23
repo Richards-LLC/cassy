@@ -5,11 +5,11 @@
 
 use crate::factory_worker_check::*;
 use crate::bounded_process::Command;
-use fs2::FileExt;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+pub(super) use cas_workflow::test_fixtures::factory_worker_check::*;
 
 mod capacity;
 
@@ -420,82 +420,6 @@ else:
     std::fs::write(root.join("retry"), "").unwrap();
     let args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(cancel)"].map(str::to_owned);
     execute_at_with_scope(&root, &args, &repo, &root.join("cargo"), None, None).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn worker_check_lane_refusal_reports_live_and_stale_owner() {
-    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
-        "CAS_FACTORY_BUILD_GUARD",
-        "off",
-    )]);
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join(".cas");
-    let repo = root.join("worktrees/worker");
-    fixture_commit(&repo);
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(
-        root.join("config.toml"),
-        "[factory]\nmax_concurrent_builders=1\n",
-    )
-    .unwrap();
-    let fake = dir.path().join("fake-cargo");
-    fake_cargo(&fake, "exit 0");
-    let args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(waiting)"]
-        .map(str::to_string);
-
-    let path = lane_lock_path(&root, &repo).unwrap();
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let lock = lock_file(&path).unwrap();
-    lock.lock_exclusive().unwrap();
-    let started = chrono::Utc::now() - chrono::Duration::seconds(210);
-    std::fs::write(
-        &path,
-        serde_json::json!({
-            "pid": std::process::id(),
-            "command": "cargo nextest run -p cas --lib -E test(waiting)",
-            "started_at": started.to_rfc3339(),
-        })
-        .to_string(),
-    )
-    .unwrap();
-
-    let live = execute_at(&root, &args, &repo, &fake).unwrap_err().to_string();
-    assert!(live.contains(&format!("pid {}", std::process::id())), "{live}");
-    assert!(
-        live.contains("cargo nextest run -p cas --lib -E test(waiting)"),
-        "{live}"
-    );
-
-    std::fs::write(
-        &path,
-        serde_json::json!({
-            "pid": u32::MAX,
-            "command": "cargo nextest run -p cas --lib -E test(waiting)",
-            "started_at": started.to_rfc3339(),
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let stale = execute_at(&root, &args, &repo, &fake).unwrap_err().to_string();
-
-    assert!(
-        stale.contains("cargo nextest run -p cas --lib -E test(waiting)"),
-        "{stale}"
-    );
-    FileExt::unlock(&lock).unwrap();
-    let acquired = try_lock_lane_with_command(
-        &root,
-        &repo,
-        "cargo nextest run -p cas --lib -E test(waiting)",
-    )
-    .unwrap()
-    .unwrap();
-    let stale = acquired.stale_holder.as_ref().unwrap();
-    assert_eq!(stale.pid, u32::MAX);
-
-    drop(acquired);
-    drop(lock);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1023,103 +947,6 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
 
 #[cfg(unix)]
 #[test]
-fn live_headful_profile_requires_reason_and_preserves_credentials_cas_7e12() {
-    let mut env = crate::test_env_guard::TestEnvGuard::new();
-    env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
-    env.set("CAS_HEADFUL_E2E", "1");
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join(".cas");
-    let repo = root.join("worktrees/worker");
-    fixture_commit(&repo);
-    std::fs::create_dir_all(repo.join("tests")).unwrap();
-    std::fs::write(repo.join("Cargo.toml"), "[package]\nname='cas'\nversion='0.1.0'\n[[test]]\nname='e2e_test'\npath='tests/e2e.rs'\n").unwrap();
-    std::fs::write(repo.join("tests/e2e.rs"), "").unwrap();
-    fixture_commit_as(&repo, "explicit e2e harness");
-    let cargo = dir.path().join("cargo");
-    fake_cargo(&cargo, "printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\\n'");
-    let args = ["nextest", "run", "-p", "cas", "--test", "e2e_test", "-E",
-        "test(=e2e::factory_tui_headful::factory_tui_headful_reuse_window)"].map(str::to_string);
-    let error = execute_at(&root, &args, &repo, &cargo).unwrap_err().to_string();
-    assert!(error.contains("CAS_WORKER_TEST_ALLOW_HOST_PATH"), "{error}");
-    env.set(HOST_PATH_OPT_OUT, "operator live headful credential proof");
-    let xdg = dir.path().join("private-config");
-    std::fs::create_dir(&xdg).unwrap();
-    let error = execute_at_with_scope(&root, &args, &repo, &cargo, None, Some(&xdg)).unwrap_err().to_string();
-
-    let lib_args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(selected)"].map(str::to_string);
-    let error = execute_at(&root, &lib_args, &repo, &cargo).unwrap_err().to_string();
-
-    if !cfg!(target_os = "macos") { return; }
-    env.set("CLAUDE_CONFIG_DIR", "/fixture/selected-account");
-    env.set("CLAUDE_CODE_OAUTH_TOKEN", "fixture-token");
-    env.set("XDG_CONFIG_HOME", &xdg);
-    fake_cargo(&cargo, r#"[ "$CAS_HEADFUL_E2E" = 1 ] || exit 21
-[ "$CLAUDE_CONFIG_DIR" = /fixture/selected-account ] || exit 22
-[ "$CLAUDE_CODE_OAUTH_TOKEN" = fixture-token ] || exit 23
-[ -d "$XDG_CONFIG_HOME" ] || exit 24
-[ "$CARGO_TARGET_DIR" = "$PWD/target" ] || exit 25
-case "$*" in *'--success-output immediate'*) ;; *) exit 26 ;; esac
-printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
-    execute_at(&root, &args, &repo, &cargo).unwrap();
-    assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo))[0].contains("operator live headful credential proof"));
-}
-
-/// cas-f0ce5d07: Dec 22, one live worker's folder reached 135 GB and stopped
-/// every build on the machine. Sparse files stand in for the sizes.
-#[cfg(unix)]
-#[test]
-fn live_worker_build_folder_is_cleared_after_the_build_that_passes_its_limit() {
-    let mut env = crate::test_env_guard::TestEnvGuard::new();
-    env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
-    env.set("CAS_FACTORY_BUILD_GUARD", "off");
-    const OVER: u64 = crate::factory_target_cache::parked::LIVE_DEBUG_LIMIT_BYTES + 1;
-    // (incremental bytes, dependency bytes, still running) -> (incremental kept, dependencies kept)
-    for (incremental, deps, running, kept) in [
-        (1, 1, "", (true, true)),
-        (OVER, 1, "", (false, true)),
-        (1, OVER, "", (false, false)),
-        (OVER, OVER, ".cargo-lock", (true, true)),
-        (OVER, OVER, ".cargo-build-lock", (true, true)),
-        // A failed test left its child running from the folder.
-        (OVER, OVER, "leftover", (false, false)),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join(".cas");
-        let repo = root.join("worktrees/worker");
-        fixture_commit(&repo);
-        let debug = repo.join("target/debug");
-        let files = [("incremental/cas-1/query.bin", incremental), ("deps/libcas-1.rlib", deps)].map(|(name, bytes)| {
-            let path = debug.join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::File::create(&path).unwrap().set_len(bytes).unwrap();
-            path
-        });
-        let leftover = (running == "leftover").then(|| {
-            let binary = debug.join("deps/sleep");
-            std::fs::copy("/bin/sleep", &binary).unwrap();
-            Command::new(binary).arg("600").spawn().unwrap()
-        });
-        let _cargo = running.starts_with(".cargo").then(|| {
-            let lock = std::fs::File::create(debug.join(running)).unwrap();
-            fs2::FileExt::lock_exclusive(&lock).unwrap();
-            lock
-        });
-        let cargo = dir.path().join("cargo");
-        fake_cargo(&cargo, "exit 0");
-        execute_at(&root, &["-p".into(), "cas".into(), "--lib".into()], &repo, &cargo).unwrap();
-        let left = (files[0].exists(), files[1].exists());
-        if let Some(mut child) = leftover {
-            let running = child.try_wait().unwrap().is_none();
-            child.kill().unwrap();
-            child.wait().unwrap();
-            assert!(running, "the leftover process must outlive the clear");
-        }
-        assert_eq!(left, kept, "{incremental} {deps} {running}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
 fn worker_memory_scope_runs_cargo_with_limit_and_preserves_context() {
     let mut env = crate::test_env_guard::TestEnvGuard::new();
     env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
@@ -1166,7 +993,7 @@ fn scratch_root_worker_check_builds_into_relocated_target() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&actual).unwrap().permissions().mode() & 0o777, 0o700);
         let _socket = std::os::unix::net::UnixListener::bind(actual.join("native-probe.sock")).unwrap();
-        for name in ["hub::idle_sync::tests::store_with_a_live_serve_is_skipped",
+        for name in ["factory_ops_app_tests::agent_model::session_start_records_native_model_over_launch_default",
             #[cfg(target_os = "linux")]
             "delivery_app_tests::factory_candidate_queue::hung_build_kills_detached_children_releases_locks_and_reports_timeout"] {
             let result = Command::new(std::env::current_exe().unwrap())
@@ -1648,25 +1475,6 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
     }
 }
 
-#[cfg(unix)]
-/// cas-84b3: the fixture's HEAD, measured without the runner's own
-/// `clean_head`. Expectations built with `clean_head` agreed with any
-/// receipt it wrote, even one naming a short or wrong commit.
-fn fixture_head(repo: &Path) -> String {
-    let out = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(repo)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "git rev-parse HEAD failed");
-    let head = String::from_utf8(out.stdout).unwrap().trim().to_string();
-    assert!(
-        head.len() == 40 && head.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "fixture HEAD must be a full commit id: {head}"
-    );
-    head
-}
-
 fn passing_test_identities(
     root: &Path,
     repo: &Path,
@@ -1679,56 +1487,11 @@ fn passing_test_identities(
         .collect()
 }
 
-fn fixture_commit(repo: &Path) {
-    std::fs::create_dir_all(repo).unwrap();
-    git(repo, &["init", "-q"]).unwrap();
-    std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
-    git(repo, &["add", "."]).unwrap();
-    git(
-        repo,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "fixture",
-        ],
-    )
-    .unwrap();
-}
-
-fn fixture_commit_as(repo: &Path, message: &str) {
-    git(repo, &["add", "-A"]).unwrap();
-    git(
-        repo,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "-qm",
-            message,
-        ],
-    )
-    .unwrap();
-}
-
 #[cfg(unix)]
 fn fake_scope(path: &Path, body: &str) {
     fake_cargo(path, &format!(
         "if [ \"$1\" = --version ]; then printf 'systemd 259\\n'; exit 0; fi\n{body}"
     ));
-}
-
-#[cfg(unix)]
-fn fake_cargo(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[cfg(unix)]
@@ -2187,6 +1950,60 @@ fn runner_checks_clean_commit_and_invalidates_failed_retry() {
             .unwrap_err()
             .to_string();
     assert!(execute_at(&root, &args, dir.path(), &fake).is_err());
+}
+
+/// cas-f0ce5d07: Dec 22, one live worker's folder reached 135 GB and stopped
+/// every build on the machine. Sparse files stand in for the sizes.
+#[cfg(unix)]
+#[test]
+fn live_worker_build_folder_is_cleared_after_the_build_that_passes_its_limit() {
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
+    env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
+    env.set("CAS_FACTORY_BUILD_GUARD", "off");
+    const OVER: u64 = crate::factory_target_cache::parked::LIVE_DEBUG_LIMIT_BYTES + 1;
+    // (incremental bytes, dependency bytes, still running) -> (incremental kept, dependencies kept)
+    for (incremental, deps, running, kept) in [
+        (1, 1, "", (true, true)),
+        (OVER, 1, "", (false, true)),
+        (1, OVER, "", (false, false)),
+        (OVER, OVER, ".cargo-lock", (true, true)),
+        (OVER, OVER, ".cargo-build-lock", (true, true)),
+        // A failed test left its child running from the folder.
+        (OVER, OVER, "leftover", (false, false)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".cas");
+        let repo = root.join("worktrees/worker");
+        fixture_commit(&repo);
+        let debug = repo.join("target/debug");
+        let files = [("incremental/cas-1/query.bin", incremental), ("deps/libcas-1.rlib", deps)].map(|(name, bytes)| {
+            let path = debug.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(&path).unwrap().set_len(bytes).unwrap();
+            path
+        });
+        let leftover = (running == "leftover").then(|| {
+            let binary = debug.join("deps/sleep");
+            std::fs::copy("/bin/sleep", &binary).unwrap();
+            Command::new(binary).arg("600").spawn().unwrap()
+        });
+        let _cargo = running.starts_with(".cargo").then(|| {
+            let lock = std::fs::File::create(debug.join(running)).unwrap();
+            fs2::FileExt::lock_exclusive(&lock).unwrap();
+            lock
+        });
+        let cargo = dir.path().join("cargo");
+        fake_cargo(&cargo, "exit 0");
+        execute_at(&root, &["-p".into(), "cas".into(), "--lib".into()], &repo, &cargo).unwrap();
+        let left = (files[0].exists(), files[1].exists());
+        if let Some(mut child) = leftover {
+            let running = child.try_wait().unwrap().is_none();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(running, "the leftover process must outlive the clear");
+        }
+        assert_eq!(left, kept, "{incremental} {deps} {running}");
+    }
 }
 
 // Keep the application tests in this harness for private fixtures and exact child test names.

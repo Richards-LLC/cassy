@@ -1357,12 +1357,8 @@ fn unrelated_hooks_still_track_their_own_flags() {
 // sessions with zero Cassy hooks.
 // ---------------------------------------------------------------------------
 
-use crate::cli::hook::config_gen::{
-    all_config_dirs_have_cas_hooks, config_dir_has_cas_hooks, config_dirs_missing_cas_hooks,
-    known_claude_config_dirs_from,
-};
+use crate::cli::hook::config_gen::{config_dir_has_cas_hooks, config_dirs_missing_cas_hooks};
 use crate::cli::hook::configure_claude_hooks_with_config_dirs;
-use std::path::PathBuf;
 
 /// Write a settings.json containing Cassy hooks into `config_dir`.
 fn write_global_hooks(config_dir: &std::path::Path) {
@@ -1386,46 +1382,6 @@ fn project_has_cas_hooks(project_root: &std::path::Path) -> bool {
         std::fs::read_to_string(project_root.join(".claude/settings.json")).unwrap();
     let settings: serde_json::Value = serde_json::from_str(&content).unwrap();
     has_cas_hook_entries(&settings)
-}
-
-#[test]
-fn known_config_dirs_defaults_to_home_claude() {
-    let home = PathBuf::from("/fake/home");
-    let dirs = known_claude_config_dirs_from(Some(&home), None);
-    assert_eq!(dirs, vec![home.join(".claude")]);
-}
-
-#[test]
-fn known_config_dirs_adds_env_dir_and_expands_tilde() {
-    let home = PathBuf::from("/fake/home");
-
-    let dirs = known_claude_config_dirs_from(Some(&home), Some("~/.claude-alt"));
-    assert_eq!(
-        dirs,
-        vec![home.join(".claude"), home.join(".claude-alt")],
-        "CLAUDE_CONFIG_DIR must be expanded against home and added"
-    );
-
-    let absolute = known_claude_config_dirs_from(Some(&home), Some("/elsewhere/claude"));
-    assert_eq!(
-        absolute,
-        vec![home.join(".claude"), PathBuf::from("/elsewhere/claude")]
-    );
-}
-
-#[test]
-fn known_config_dirs_dedupes_and_ignores_blank_env() {
-    let home = PathBuf::from("/fake/home");
-
-    // Env pointing at the default dir must not duplicate it.
-    let dirs = known_claude_config_dirs_from(Some(&home), Some("~/.claude"));
-    assert_eq!(dirs, vec![home.join(".claude")]);
-
-    // Empty / whitespace env is treated as unset.
-    assert_eq!(
-        known_claude_config_dirs_from(Some(&home), Some("   ")),
-        vec![home.join(".claude")]
-    );
 }
 
 #[test]

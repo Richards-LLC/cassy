@@ -15,9 +15,9 @@ pub use cas_delivery::factory_wire::protocol::{DaemonWelcome, SupervisorCommandR
 pub use cas_delivery::factory_wire::protocol::{
     ConversationHistoryMessage, PaneBootstrap, PaneInfo, SessionState,
 };
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use cas_delivery::factory_wire::protocol::{
     OperatorReplyPayload, PROTOCOL_VERSION, WORK_EVENT_SCHEMA_VERSION, WorkEvent,
 };
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use cas_delivery::factory_wire::supervisor_commands::SupervisorCommand;

@@ -4648,7 +4648,7 @@ invariants:
     bug: {task: cas-54f2}
   HUB-J26-WORKER-BRIEF-PRIVATE:
     statement: Worker task text is delivered through a private file inside the worker worktree, so OpenCode external_directory denial permits reading it, never through process argv; unrelated process-name cleanup cannot match workers by words in their assignment. Initial and resumed workers receive the same brief and teardown removes it.
-    check: Run cas-pty pty::tests::copied_worker_sessions_use_resume_selectors_and_keep_startup_prompt; inspect live PTY argv with ps and the child-scoped pgrep full-command matcher, verify the path is inside the worktree plus exact brief bytes, mode 0600 and removal after teardown. Claude and Codex cover initial and resumed selectors; Grok and OpenCode cover initial launch.
+    check: Run cas-pty pty::tests::copied_worker_sessions_use_resume_selectors_and_keep_startup_prompt; inspect live PTY argv with ps and the child-scoped pgrep full-command matcher, verify the path is inside the worktree plus exact brief bytes, mode 0600 and removal after teardown. Claude and Codex cover initial and resumed selectors; Grok covers initial launch. OpenCode takes no launch prompt; its brief is typed into the ready pane.
     bug: {task: cas-2453}
   HUB-J26-SAME-STATE:
     statement: Among workers sharing a liveness state, reported blocked tasks and stalled workers lead as agent staffing details; task titles distinguish the remaining lanes. Agent trouble never contributes to the operator action count.

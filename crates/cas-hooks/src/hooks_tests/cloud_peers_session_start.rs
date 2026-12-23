@@ -1,5 +1,4 @@
-//! `cloud::peers_session_start` through the `cas` application: the block is
-//! measured against the application's SessionStart budget.
+//! `cloud_peers_session_start` tests that need nothing from the `cas` application.
 
 use crate::cloud::coordinator::AgentInfo;
 use crate::cloud::peers_detail::{PeerReport, assemble_peer_details};
@@ -8,6 +7,7 @@ use chrono::{Duration, Utc};
 use serde_json::json;
 
 const REPO: &str = "github.com/acme/widgets";
+
 const PREFIX: &str = "mcp__cas__";
 
 fn agent(id: &str, role: &str, machine: &str, age: i64) -> serde_json::Value {
@@ -78,7 +78,7 @@ fn cas_97ff_block_fits_the_session_start_budget() {
     let full = render_session_start_peers(&report, PREFIX).unwrap();
     assert!(full.len() <= SESSION_START_PEERS_MAX_BYTES, "{} bytes", full.len());
     assert!(
-        SESSION_START_PEERS_MAX_BYTES * 4 <= crate::hooks::handlers::session_budget::SESSION_START_BUDGET_BYTES,
+        SESSION_START_PEERS_MAX_BYTES * 4 <= crate::handlers::session_budget::SESSION_START_BUDGET_BYTES,
         "the block stays a small share of the payload"
     );
     assert_eq!(

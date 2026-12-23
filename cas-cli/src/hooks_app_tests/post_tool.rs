@@ -6,7 +6,7 @@ use crate::hooks::{HookInput, handle_post_tool_use};
 use crate::test_env_guard::TestEnvGuard;
 use crate::hooks::HookOutput;
 use crate::hooks::handlers::handlers_middle::{handle_post_tool_use_with_test_guardrail, post_tool_context};
-use std::cell::Cell;
+pub(super) use crate::hooks::test_fixtures::post_tool::*;
 
 #[test]
 fn supervisor_post_tool_use_resets_factory_progress_clock() {
@@ -55,10 +55,6 @@ fn write_input() -> HookInput {
 
 fn context(output: &HookOutput) -> String {
     post_tool_context(output).unwrap_or_default().to_string()
-}
-
-fn warning_output() -> HookOutput {
-    HookOutput::with_post_tool_context("TMPFS WARNING".to_string())
 }
 
 #[test]
@@ -123,38 +119,6 @@ fn post_tool_guardrail_warning_survives_capture_disabled() {
     .unwrap();
 
     assert_eq!(context(&output), "TMPFS WARNING");
-}
-
-#[test]
-fn post_tool_does_not_run_guardrail_for_read_hot_path() {
-    let _env = super::fixtures::home_env();
-    let tmp = tempfile::tempdir().unwrap();
-    let called = Cell::new(false);
-    let input = HookInput {
-        session_id: "post-tool-test".to_string(),
-        cwd: tmp.path().to_string_lossy().to_string(),
-        hook_event_name: "PostToolUse".to_string(),
-        tool_name: Some("Read".to_string()),
-        tool_input: Some(json!({ "file_path": "src/lib.rs" })),
-        ..Default::default()
-    };
-
-    let output = handle_post_tool_use_with_test_guardrail(
-        &input,
-        Some(tmp.path()),
-        |_cas_root, _input| {
-            called.set(true);
-            Some(warning_output())
-        },
-    )
-    .unwrap();
-
-    assert!(!called.get(), "Read must not enter tmpfs guardrail");
-    assert!(post_tool_context(&output).is_none());
-    assert!(
-        !tmp.path().join("tmpfs_guardrail").exists(),
-        "Read hot path must not touch guardrail state"
-    );
 }
 
 #[test]

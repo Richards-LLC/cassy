@@ -54,7 +54,9 @@ use cas_workflow::{
 };
 
 #[cfg(test)]
-use cas_runtime::{test_env_guard, test_paths};
+use cas_runtime::test_paths;
+#[cfg(any(test, feature = "test-support"))]
+use cas_runtime::test_env_guard;
 
 #[cfg(test)]
 #[path = "../../cas-core/src/test_child.rs"]
@@ -517,3 +519,11 @@ mod internal_llm_tests {
 // NOTE: the canonical `test_env_lock` is defined once above (before `handle_hook`).
 // A duplicate copy landed here via the cross-branch epic merge (guards A2 + surface R2
 // both added it independently); the redundant definition was removed during assembly.
+
+/// Tests that need nothing from the `cas` application.
+#[cfg(test)]
+mod hooks_tests;
+
+/// Fixtures `cas` shares with these tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixtures;

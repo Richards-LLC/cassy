@@ -489,3 +489,53 @@ pub fn local_unix(timestamp: i64) -> Option<String> {
         .single()
         .map(|time| time.with_timezone(&Utc).to_rfc3339())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_usage_without_native_snapshot_is_unknown_not_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".credentials.json"), "{}").unwrap();
+        let report = collect_claude("fixture", dir.path());
+        assert_eq!(report.state, "unavailable");
+
+        let usage = account_usage(crate::accounts::Provider::Claude, dir.path());
+        assert!(!usage.rejected && !usage.authenticated);
+    }
+
+    #[test]
+    fn limits_rows_format_resets_in_eastern_twelve_hour_time() {
+        let now = "2026-10-27T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        for (reset, expected) in [
+            (Some("2026-10-27T18:00:00Z"), "5h 34%, resets Tue 2:00 PM ET (in 6h)"),
+            (Some("2026-10-28T02:00:00Z"), "5h 34%, resets Tue 10:00 PM ET (in 14h)"),
+            (Some("2026-10-28T13:00:00Z"), "5h 34%, resets Wed 9:00 AM ET (in 1d 1h)"),
+            (Some("2026-10-31T13:00:00Z"), "5h 34%, resets Sat Oct 31 9:00 AM ET (in 4d 1h)"),
+            (Some("2026-10-28T11:59:00Z"), "5h 34%, resets Wed 7:59 AM ET (in 24h)"),
+            (Some("2026-10-28T12:00:00Z"), "5h 34%, resets Wed 8:00 AM ET (in 1d)"),
+            (Some("2026-10-29T11:56:00Z"), "5h 34%, resets Thu Oct 29 7:56 AM ET (in 1d 23h)"),
+            (Some("2026-11-03T11:00:00Z"), "5h 34%, resets Tue Nov 3 6:00 AM ET (in 6d 23h)"),
+            (Some("2026-11-01T18:00:00Z"), "5h 34%, resets Sun Nov 1 1:00 PM ET (in 5d 6h)"),
+            (Some("2026-10-27T11:00:00Z"), "5h reset, usage unknown until next session"),
+            (None, "5h 34%, reset time unknown"),
+        ] {
+            let window = crate::account_registry::UsageWindow {
+                name: "5h".into(),
+                used_percent: Some(34.0),
+                resets_at: reset.map(|value| value.parse().unwrap()),
+            };
+            assert_eq!(window_summary(&window, now), expected);
+        }
+    }
+
+    #[test]
+    fn finds_nested_codex_rate_limits() {
+        let value: Value = serde_json::json!({"payload":{"rate_limits":{"primary":{"used_percent":1.0,"window_minutes":300,"resets_at":100}}}});
+        assert_eq!(
+            parse_codex_limits(find_rate_limits(&value).unwrap()).len(),
+            1
+        );
+    }
+}

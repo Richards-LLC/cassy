@@ -69,6 +69,8 @@ enum CliProbe {
     Ok { path: PathBuf, version: String },
     Missing,
     TimedOut { path: PathBuf },
+    /// Installed, but it refuses the flags Cassy starts it with.
+    Refused { path: PathBuf, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,7 +140,7 @@ pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>, fi
     let probes = catalog
         .iter()
         .copied()
-        .map(|harness| (harness, probe_cli(harness_binary(harness))))
+        .map(|harness| (harness, probe_harness(harness)))
         .collect::<BTreeMap<_, _>>();
     let effective_cas_root = cas_root
         .map(Path::to_path_buf)
@@ -510,7 +512,7 @@ fn collect_capability_snapshot_with_gateway(
                 crate::capability::BinaryObservation::Observed(version.clone())
             }
             Some(CliProbe::TimedOut { .. }) => crate::capability::BinaryObservation::TimedOut,
-            Some(CliProbe::Missing) | None => crate::capability::BinaryObservation::Unavailable,
+            Some(CliProbe::Missing | CliProbe::Refused { .. }) | None => crate::capability::BinaryObservation::Unavailable,
         };
         let model = cas_factory::default_worker_model_for_cli(harness).to_string();
         let account_dir = account_dir_for_harness(pty);
@@ -628,6 +630,17 @@ fn cli_row(
             detail: format!("missing {name} on PATH"),
             remediation: Some(missing_remediation.to_string()),
         },
+        CliProbe::Refused { path, reason } => DoctorRow {
+            name,
+            state: DoctorState::Missing,
+            required,
+            capability: CapabilityAvailability::Unavailable,
+            capability_stale: false,
+            capability_observed_at_ms: None,
+            capability_expires_at_ms: None,
+            detail: format!("{}: {reason}", path.display()),
+            remediation: Some(format!("Change the {name} version, then rerun `cas factory doctor`.")),
+        },
         CliProbe::TimedOut { path } => DoctorRow {
             name,
             state: DoctorState::Stale,
@@ -695,6 +708,16 @@ fn worktree_config_row(project_root: &Path, fix: bool) -> Option<DoctorRow> {
         detail: report.detail,
         remediation: report.step,
     })
+}
+
+fn probe_harness(harness: SupervisorCli) -> CliProbe {
+    match (harness, probe_cli(harness_binary(harness))) {
+        (SupervisorCli::OpenCode, CliProbe::Ok { path, version }) => match cas_mux::check_opencode_install() {
+            Ok(()) => CliProbe::Ok { path, version },
+            Err(reason) => CliProbe::Refused { path, reason },
+        },
+        (_, probe) => probe,
+    }
 }
 
 fn probe_cli(program: &str) -> CliProbe {

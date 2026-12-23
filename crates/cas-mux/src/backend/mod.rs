@@ -51,6 +51,9 @@ pub struct SupervisorLaunchConfig<'a> {
     pub teams: Option<&'a TeamsSpawnConfig>,
 }
 
+/// Long enough that a TUI reads a lone Esc as a key, not as the start of a sequence.
+pub(crate) const TURN_CANCEL_GAP: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// All behavior that varies between interactive CLI backends.
 ///
 /// To add a fourth backend, add `backend/<name>.rs` with one [`Backend`]
@@ -81,6 +84,12 @@ pub trait Backend: Sync {
         Ok(())
     }
 
+    /// Check a finished launch against the installed CLI, and settle whatever
+    /// only that CLI can answer. An error refuses the launch.
+    fn settle_launch(&self, _config: &mut PtyConfig) -> Result<()> {
+        Ok(())
+    }
+
     /// Prepare any on-disk half of a worker's role-scoped skill listing.
     fn prepare_worker_catalog(&self, _cwd: &Path) {}
 
@@ -91,6 +100,22 @@ pub trait Backend: Sync {
 
     /// Bytes that cancel the current in-flight turn for this CLI.
     fn turn_cancel_bytes(&self) -> &'static [u8];
+
+    /// Keys that finish the cancel, each sent [`TURN_CANCEL_GAP`] after the last.
+    fn turn_cancel_follow_up(&self) -> &'static [&'static [u8]] {
+        &[]
+    }
+
+    /// Keys that empty the composer, sent ahead of every injected prompt.
+    fn composer_clear_bytes(&self) -> &'static [u8] {
+        &[]
+    }
+
+    /// What the screen shows once `kind`'s prompt would run under its own role.
+    /// `None` when any output will do.
+    fn ready_marker(&self, _kind: &crate::PaneKind) -> Option<&'static str> {
+        None
+    }
 
     /// Whether this backend exposes the `events.jsonl` turn-completion stream.
     fn has_turn_event_stream(&self) -> bool {

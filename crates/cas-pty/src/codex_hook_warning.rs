@@ -43,7 +43,7 @@ fn effective_env(config: &PtyConfig, name: &str) -> Option<std::ffi::OsString> {
         .or_else(|| std::env::var_os(name))
 }
 
-fn executable_in(config: &PtyConfig) -> Option<PathBuf> {
+pub(crate) fn executable_in(config: &PtyConfig) -> Option<PathBuf> {
     let command = Path::new(&config.command);
     if command.is_absolute() {
         return command.is_file().then(|| command.to_path_buf());
@@ -142,7 +142,7 @@ fn detect_with_budget(config: &PtyConfig, budget: Duration) -> CodexCapabilityEv
         return evidence;
     }
     let deadline = Instant::now() + budget;
-    evidence.version = probe_in(executable, config, &["--version".to_string()], budget)
+    evidence.version = probe_stdout(executable, config, &["--version".to_string()], budget)
         .map(|version| version.trim().to_string());
     // The feature vocabulary was reviewed at 0.163.0. A newer Codex is read the
     // same way (an unrecognised row stays Unknown in `feature_state`); an older
@@ -155,7 +155,7 @@ fn detect_with_budget(config: &PtyConfig, budget: Duration) -> CodexCapabilityEv
     }
     let mut args = config_overrides(&config.args);
     args.extend(["features".to_string(), "list".to_string()]);
-    if let Some(output) = probe_in(
+    if let Some(output) = probe_stdout(
         executable,
         config,
         &args,
@@ -175,7 +175,7 @@ fn known_fail_open(version: &str) -> bool {
 }
 
 fn probe(executable: &Path, budget: Duration) -> Option<String> {
-    probe_in(
+    probe_stdout(
         executable,
         &PtyConfig::default(),
         &["--version".to_string()],
@@ -183,13 +183,42 @@ fn probe(executable: &Path, budget: Duration) -> Option<String> {
     )
 }
 
+/// What a finished probe printed.
+pub(crate) struct ProbeOutput {
+    pub(crate) success: bool,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+type ProbeText = std::sync::mpsc::Receiver<Option<String>>;
+
+fn read_bounded(pipe: Option<impl Read + Send + 'static>) -> Option<ProbeText> {
+    let pipe = pipe?;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let mut text = String::new();
+            let result = pipe
+                .take(65_537)
+                .read_to_string(&mut text)
+                .ok()
+                .filter(|_| text.len() <= 65_536)
+                .map(|_| text);
+            let _ = sender.send(result);
+        })
+        .ok()?;
+    Some(receiver)
+}
+
+/// Run `args` in the environment `config` would launch in. `None` when it
+/// cannot start, outlives `budget` or prints more than 64 KiB.
 #[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
-fn probe_in(
+pub(crate) fn probe_in(
     executable: &Path,
     config: &PtyConfig,
     args: &[String],
     budget: Duration,
-) -> Option<String> {
+) -> Option<ProbeOutput> {
     if budget.is_zero() {
         return None;
     }
@@ -207,40 +236,28 @@ fn probe_in(
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .ok()?;
-    let stdout = child.stdout.take()?;
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    if std::thread::Builder::new()
-        .spawn(move || {
-            let mut text = String::new();
-            let result = stdout
-                .take(65_537)
-                .read_to_string(&mut text)
-                .ok()
-                .filter(|_| text.len() <= 65_536)
-                .map(|_| text);
-            let _ = sender.send(result);
-        })
-        .is_err()
-    {
+    let pipes = read_bounded(child.stdout.take()).zip(read_bounded(child.stderr.take()));
+    let Some((stdout, stderr)) = pipes else {
         let _ = child.kill();
         let _ = child.wait();
         return None;
-    }
+    };
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                return status
-                    .success()
-                    .then(|| {
-                        receiver
-                            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                            .ok()
-                            .flatten()
-                    })
-                    .flatten();
+                let text = |pipe: ProbeText| {
+                    pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .ok()
+                        .flatten()
+                };
+                return Some(ProbeOutput {
+                    success: status.success(),
+                    stdout: text(stdout)?,
+                    stderr: text(stderr)?,
+                });
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             _ => {
@@ -252,11 +269,23 @@ fn probe_in(
     }
 }
 
+/// The standard output of a probe that succeeded.
+fn probe_stdout(
+    executable: &Path,
+    config: &PtyConfig,
+    args: &[String],
+    budget: Duration,
+) -> Option<String> {
+    probe_in(executable, config, args, budget)
+        .filter(|output| output.success)
+        .map(|output| output.stdout)
+}
+
 /// `codex --version` of the executable `config` would launch, run in its
 /// environment; `None` when it is absent, fails or times out.
 fn codex_version_in(config: &PtyConfig) -> Option<String> {
     let executable = executable_in(config)?;
-    probe_in(
+    probe_stdout(
         &executable,
         config,
         &["--version".to_string()],

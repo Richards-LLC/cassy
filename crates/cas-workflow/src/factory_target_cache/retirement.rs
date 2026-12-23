@@ -154,7 +154,13 @@ pub fn prepare_task_slot_for_launch(
         return owner::assign_slot(&cas_root, &worktree, Some(task_id));
     }
     let previous = owner::assigned_predecessor(&cas_root, &worktree, task_id);
-    if displaced_owner.is_none() && previous.is_none() {
+    // A live predecessor keeps its slot, so a fresh successor starts on its own.
+    if displaced_owner.is_none()
+        && match &previous {
+            Some(previous) => registered_live_owner(&cas_root, previous)?,
+            None => true,
+        }
+    {
         return owner::assign_slot(&cas_root, &worktree, Some(task_id));
     }
     let artifacts = retirement_artifacts(&cas_root)?;

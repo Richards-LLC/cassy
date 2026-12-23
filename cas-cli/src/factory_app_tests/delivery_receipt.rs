@@ -44,7 +44,7 @@ fn unverified_commander_messages_are_unattributed_and_render_unverified() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
-    let mut unpaired = crate::ui::factory::protocol::MessageAttribution {
+    let mut unpaired = cas_delivery::factory_wire::protocol::MessageAttribution {
         device_id: None,
         credential_id: None,
         device_label: Some("Pippenz phone".to_string()),
@@ -54,7 +54,7 @@ fn unverified_commander_messages_are_unattributed_and_render_unverified() {
         scopes: Vec::new(),
         operator_verified: false,
     };
-    let unpaired_id = crate::ui::factory::daemon::runtime::delivery::enqueue_commander_message(
+    let unpaired_id = cas_sessions::commander_message::enqueue_commander_message(
         &cas_dir,
         "factory-1",
         "supervisor",
@@ -70,7 +70,7 @@ fn unverified_commander_messages_are_unattributed_and_render_unverified() {
     unpaired.operator_verified = true;
     let ask = queue.enqueue_with_session("supervisor", "operator", "Proceed?", "factory-1").unwrap();
     queue.stamp_operator_reply(ask, "ask", &[]).unwrap();
-    let claimed_id = crate::ui::factory::daemon::runtime::delivery::enqueue_commander_message(
+    let claimed_id = cas_sessions::commander_message::enqueue_commander_message(
         &cas_dir,
         "factory-1",
         "supervisor",

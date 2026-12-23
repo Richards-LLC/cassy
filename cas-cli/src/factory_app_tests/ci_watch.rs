@@ -1,5 +1,6 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::ci_watch` through hosts only this application installs.
 
+use crate::ui::factory::daemon::runtime::ci_watch::recent_runs_key;
 use crate::ui::factory::daemon::runtime::ci_watch::tests::*;
 use crate::ui::factory::daemon::runtime::ci_watch::*;
 use cas_store::{PromptQueueStore, SqlitePromptQueueStore};

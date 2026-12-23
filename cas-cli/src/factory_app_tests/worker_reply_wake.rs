@@ -84,7 +84,7 @@ async fn a_landed_worker_ready_stays_state_after_the_alarm_threshold_cas_2961() 
     let cas_dir = daemon.app.cas_dir().to_path_buf();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
     let supervisor = daemon.app.supervisor_name().to_string();
-    let alarm = || crate::ui::factory::daemon::runtime::queue_and_events::escalate_undelivered_supervisor_relays(
+    let alarm = || crate::ui::factory::daemon::runtime::queue_and_events::delivery_attention::escalate_undelivered_supervisor_relays(
         &cas_dir, queue.as_ref(), &daemon.session_name, &supervisor, "Claude", chrono::Utc::now());
     assert!(alarm().is_empty());
     assert_eq!(wake_attempt(&mut daemon, id).await, cas_store::WakeAttempt::NotAttempted);

@@ -1,5 +1,7 @@
 // Drives `cas_factory_runtime::factory::director::events` through hosts only this application installs.
 
+use crate::ui::factory::director::DirectorData;
+use crate::ui::factory::director::integration;
 use crate::ui::factory::director::events::*;
 use crate::ui::factory::director::events::tests::*;
 use cas_store::{AgentStore, EventStore, PromptQueueStore, TaskStore};

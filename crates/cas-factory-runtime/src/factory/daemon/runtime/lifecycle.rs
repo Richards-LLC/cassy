@@ -231,9 +231,9 @@ pub(super) fn record_session_operator_page(
     true
 }
 
-mod attention_relays;
+pub mod attention_relays;
 mod daemon_loop;
-mod delivery_ci;
+pub mod delivery_ci;
 mod director_delivery;
 mod verification_dispatches;
 
@@ -279,7 +279,7 @@ pub mod worker_attention_tests {
     use super::*;
     use cas_types::{Agent, AgentRole, AgentStatus};
 
-    pub(crate) fn deliver_stall(cas_dir: &std::path::Path, event: &crate::factory::director::DirectorEvent) {
+    pub fn deliver_stall(cas_dir: &std::path::Path, event: &crate::factory::director::DirectorEvent) {
         assert!(matches!(
             enqueue_worker_attention_relay(cas_dir, event),
             WorkerAttentionRelayOutcome::Persisted { .. }
@@ -295,11 +295,11 @@ pub mod worker_attention_tests {
         agents.register(&supervisor).unwrap();
     }
 
-    pub(in super::super) fn record_bound_rejection(root: &std::path::Path, task_id: &str, verdict_id: &str) {
+    pub fn record_bound_rejection(root: &std::path::Path, task_id: &str, verdict_id: &str) {
         record_bound_verdict(root, task_id, verdict_id, cas_types::VerificationStatus::Rejected);
     }
 
-    pub(super) fn record_bound_verdict(root: &std::path::Path, task_id: &str, verdict_id: &str, status: cas_types::VerificationStatus) {
+    pub fn record_bound_verdict(root: &std::path::Path, task_id: &str, verdict_id: &str, status: cas_types::VerificationStatus) {
         let owner = "supervisor-id";
         let dispatch = cas_store::create_verification_dispatch_bound(
             root, task_id, owner, owner, &cas_types::VerificationProofBoundary::task(),

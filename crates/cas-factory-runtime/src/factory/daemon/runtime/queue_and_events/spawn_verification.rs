@@ -990,7 +990,7 @@ impl FactoryDaemon {
             .then(|| format!("Another recycle request already launched a replacement for {name}"))
     }
 
-    pub(in super::super) async fn reconcile_spawn_verifications(&mut self) {
+    pub async fn reconcile_spawn_verifications(&mut self) {
         if self.spawn_verifications.is_empty() {
             return;
         }

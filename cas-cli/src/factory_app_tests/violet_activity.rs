@@ -16,7 +16,7 @@ async fn cas_9021_drain_waits_for_tick_and_nested_sweep_apply_without_resuming()
     use std::io::{Read, Write};
     use crate::coordination::binding_intake::{IntakeJournal, IntakeScope};
     use crate::ui::factory::daemon::runtime::violet_intake::{CurrentRuntimeIdentity, PauseRequest, RuntimeIdentity};
-    use crate::ui::factory::protocol::{ClientMessage, DaemonMessage, ProtocolCapability, encode_message};
+    use cas_delivery::factory_wire::protocol::{ClientMessage, DaemonMessage, ProtocolCapability, encode_message};
     fn receive(stream: &mut std::os::unix::net::UnixStream) -> DaemonMessage {
         let mut length = [0; 4]; stream.read_exact(&mut length).unwrap();
         let mut bytes = vec![0; u32::from_be_bytes(length) as usize];

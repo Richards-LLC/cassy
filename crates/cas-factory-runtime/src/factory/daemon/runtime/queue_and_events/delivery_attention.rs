@@ -517,7 +517,7 @@ impl FactoryDaemon {
     /// each fallback once, durably; a failed write releases the claim so a
     /// later sweep retries. (A crash between claim and write leaves the claim
     /// held: the row is then read by `inbox_poll`, which the pointer names.)
-    pub(in super::super) async fn fallback_unsurfaced_teams_pointers(
+    pub async fn fallback_unsurfaced_teams_pointers(
         &mut self, _queue: &dyn cas_store::PromptQueueStore,
     ) {
         use super::super::relay_jobs::{Relay, RelayOutput};

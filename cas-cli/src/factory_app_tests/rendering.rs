@@ -1,5 +1,10 @@
 // Drives `cas_factory_runtime::factory::director::prompts` through hosts only this application installs.
 
+use crate::ui::factory::director::DirectorEvent;
+use crate::ui::factory::director::prompts::tests::claude;
+use crate::ui::factory::director::prompts::tests::codex;
+use crate::ui::factory::director::prompts::tests::default_config;
+use std::collections::HashSet;
 use crate::ui::factory::director::prompts::*;
 use crate::ui::factory::director::prompts::tests::*;
 

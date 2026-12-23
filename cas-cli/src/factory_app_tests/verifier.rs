@@ -3,7 +3,7 @@
 use crate::ui::factory::daemon::runtime::gui_client::*;
 use crate::store::{AgentStore, TaskStore, open_agent_store};
 use crate::ui::factory::daemon::GuiConnection;
-use crate::ui::factory::protocol::{ClientMessage, DaemonMessage, FRAME_HEADER_SIZE};
+use cas_delivery::factory_wire::protocol::{ClientMessage, DaemonMessage, FRAME_HEADER_SIZE};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;

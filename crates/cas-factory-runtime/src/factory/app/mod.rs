@@ -35,7 +35,7 @@ type Observation = super::director::Observation;
 
 mod epic_focus;
 mod refresh;
-mod session_metadata;
+pub mod session_metadata;
 mod startup_prompts;
 mod target_seed;
 mod worker_spawn;
@@ -94,7 +94,7 @@ pub mod delivery_evidence;
 #[cfg(any(test, feature = "test-support"))]
 pub mod pending_delivery_tests;
 pub mod director_refresh;
-mod imports;
+pub mod imports;
 pub mod services;
 #[cfg(unix)]
 pub mod handoff;
@@ -182,7 +182,7 @@ pub struct FactoryApp {
     /// The terminal multiplexer
     pub mux: Mux,
     /// Cassy directory for data loading
-    cas_dir: PathBuf,
+    pub cas_dir: PathBuf,
     /// Cached store handles (avoid re-opening on every 2s refresh)
     director_stores: Option<DirectorStores>,
     /// cas-207e: lane CI of parked deliveries by (branch, tip). A settled
@@ -191,7 +191,7 @@ pub struct FactoryApp {
     /// cas-8c4f: the supervisor's live Cassy MCP build and when it loaded,
     /// refreshed off the render path; the status bar shows it until a reload.
     pub supervisor_cassy_badge: Option<String>,
-    merge_alert_retries: merge_alert::Retries,
+    pub merge_alert_retries: merge_alert::Retries,
     /// Cached full epic-status containment, keyed by delivery and target tips.
     delivery_containment: delivery_evidence::DeliveryContainmentCache,
     /// Factory loop v2 (cas-223f): the store half of the supervisor-stall
@@ -204,11 +204,11 @@ pub struct FactoryApp {
     git_evidence: delivery_evidence::StallExternalEvidence,
     /// cas-3b16: the session metadata the supervisor-stall check reads, from
     /// the latest director snapshot job (never read on the loop).
-    session_progress: SessionProgressRead,
+    pub session_progress: SessionProgressRead,
     /// The supervisor-stall tracker this process last computed. Only this
     /// daemon writes it, and its write lands off the loop, so a snapshot read
     /// before the write lands must not roll it back.
-    supervisor_stall_tracker: Option<crate::factory::director::SupervisorStallTracker>,
+    pub supervisor_stall_tracker: Option<crate::factory::director::SupervisorStallTracker>,
     /// A changed tracker waiting to be written to the session metadata
     /// ([`Self::take_supervisor_stall_write`]).
     pending_supervisor_stall_write:
@@ -235,7 +235,7 @@ pub struct FactoryApp {
     /// tick — scoped to the currently-tracked epic for TUI display purposes.
     /// Do NOT feed this to `DirectorEventDetector::detect_changes` (see
     /// `unfiltered_director_data`).
-    director_data: DirectorData,
+    pub director_data: DirectorData,
     /// Canonical, NEVER-epic-filtered snapshot of the same load that seeds
     /// `director_data`. Refreshed alongside `director_data` on every
     /// `db_changed` tick but never mutated by the epic-scoping filter.
@@ -253,7 +253,7 @@ pub struct FactoryApp {
     /// detection and the `TaskCompleted` render-time safety net
     /// (`generate_prompt`, cas-6aaf) must always read the true, unfiltered
     /// task state via this field instead.
-    unfiltered_director_data: DirectorData,
+    pub unfiltered_director_data: DirectorData,
     /// Wall-clock instant `director_data` was last actually read from the task
     /// store (cas-ae6d / GH #100).
     ///
@@ -310,9 +310,9 @@ pub struct FactoryApp {
     /// Refresh interval for Cassy data
     refresh_interval: Duration,
     /// Last observed Cassy DB file fingerprint used for cheap change detection
-    last_db_fingerprint: Option<CasDbFingerprint>,
+    pub last_db_fingerprint: Option<CasDbFingerprint>,
     /// Last git refresh time
-    last_git_refresh: Instant,
+    pub last_git_refresh: Instant,
     /// Interval for expensive git refresh operations
     git_refresh_interval: Duration,
     /// Whether any client renders this factory. Git status and branch labels
@@ -323,16 +323,16 @@ pub struct FactoryApp {
     /// Theme for rendering
     theme: ActiveTheme,
     /// Worker names (for reference)
-    worker_names: Vec<String>,
+    pub worker_names: Vec<String>,
     /// Supervisor name (for reference)
-    supervisor_name: String,
+    pub supervisor_name: String,
     worker_host: bool,
     /// Factory session name (for prompt queue isolation)
-    factory_session: Option<String>,
+    pub factory_session: Option<String>,
     /// Factory session creation timestamp for elapsed-time display.
     session_created_at: Option<DateTime<Utc>>,
     /// Silence threshold before supervisor-owned forward motion becomes a stall.
-    supervisor_stall_after_secs: u64,
+    pub supervisor_stall_after_secs: u64,
     /// Supervisor CLI mode (claude/codex)
     supervisor_cli: cas_mux::SupervisorCli,
     /// Worker CLI mode (claude/codex)

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use cas_mux::SupervisorCli::{self, Agy, Grok};
 
 /// Between keys, so the harness has redrawn before the screen is read again.
-pub(super) const KEY_PACE: Duration = Duration::from_millis(400);
+pub const KEY_PACE: Duration = Duration::from_millis(400);
 const STEP_DEADLINE: Duration = Duration::from_secs(8);
 /// Grok and agy reconnect Cassy asynchronously; the panel stays open this long first.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -19,14 +19,14 @@ pub(super) const STRAY_GRACE: Duration = Duration::from_secs(30);
 pub(super) const MENU_DEADLINE: Duration = Duration::from_secs(60);
 /// A restart the registry never shows is replaced by the supervisor restart after this long.
 pub(super) const VERIFY_WAIT: Duration = Duration::from_secs(15);
-pub(super) const VERIFY_POLL: Duration = Duration::from_secs(1);
+pub const VERIFY_POLL: Duration = Duration::from_secs(1);
 pub(super) const ESC: &[u8] = b"\x1b";
 const ENTER: &[u8] = b"\r";
 const DOWN: &[u8] = b"\x1b[B";
 const UP: &[u8] = b"\x1b[A";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stage { Opening, Confirming, Working, Closing, Verifying }
+pub enum Stage { Opening, Confirming, Working, Closing, Verifying }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Move { Wait, Press(&'static [u8], Stage), Again(&'static [u8]), Done, Fail }
@@ -51,7 +51,7 @@ pub(super) struct Seen<'a> {
 }
 
 /// The in-flight panel walk of one Reload Cassy receipt.
-pub(super) struct Menu {
+pub struct Menu {
     pub(super) stage: Stage,
     pub(super) started: Instant,
     pub(super) entered: Instant,

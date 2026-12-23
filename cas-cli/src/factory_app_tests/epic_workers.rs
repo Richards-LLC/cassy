@@ -1,5 +1,8 @@
 // Drives `cas_factory_runtime::factory::app::render_and_ops::epic_workers` through hosts only this application installs.
 
+use crate::ui::factory::app::FactoryApp;
+use crate::worktree::WorktreeConfig;
+use crate::worktree::WorktreeManager;
 use crate::ui::factory::app::render_and_ops::epic_workers::tests::*;
 use crate::ui::factory::app::imports::*;
 use crate::ui::factory::app::render_and_ops::epic_workers::*;

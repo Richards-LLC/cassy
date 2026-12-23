@@ -374,7 +374,7 @@ fn sync_active_check(
 /// and the CI workflow, which takes about half a second under load. A delivery
 /// that changed this recently may still be inside its own park (GH #2332), so
 /// the check waits it out; an unarmed delivery is reported once the grace ends.
-const ARMING_GRACE: chrono::Duration = chrono::Duration::seconds(60);
+pub const ARMING_GRACE: chrono::Duration = chrono::Duration::seconds(60);
 
 fn find_unwatched(cas_dir: &Path, actionable: &[cas_types::Task], now: DateTime<Utc>) -> anyhow::Result<Vec<(String, String, cas_types::Agent)>> {
     let mut unwatched = Vec::new();

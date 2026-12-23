@@ -85,7 +85,7 @@ impl FactoryDaemon {
     }
 
     /// Process prompt queue
-    pub(in super::super) async fn process_prompt_queue(&mut self) -> anyhow::Result<()> {
+    pub async fn process_prompt_queue(&mut self) -> anyhow::Result<()> {
         // cas-786a6: urgent injects whose pane has settled type their payload
         // and apply their outcome; none is awaited inline.
         self.advance_urgent_injects().await;

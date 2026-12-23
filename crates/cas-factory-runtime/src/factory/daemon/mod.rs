@@ -20,13 +20,13 @@ use tokio::task::JoinHandle;
 
 /// Special escape sequence prefix for control messages from client
 /// Using OSC (Operating System Command) private sequence: ESC ] 777 ;
-const CONTROL_PREFIX: &[u8] = b"\x1b]777;";
-const CONTROL_SUFFIX: u8 = 0x07; // BEL
+pub const CONTROL_PREFIX: &[u8] = b"\x1b]777;";
+pub const CONTROL_SUFFIX: u8 = 0x07; // BEL
 
 /// Max buffered output per client before forcing a full redraw.
 const MAX_CLIENT_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 /// Seconds before another client can take input ownership.
-const INPUT_OWNER_IDLE_SECS: u64 = 2;
+pub const INPUT_OWNER_IDLE_SECS: u64 = 2;
 /// How long a client's frame may stay open. A nonblocking writer that dropped its tail never sends
 /// the BEL, and later keys are indistinguishable from the lost tail, so the stream is retired.
 const PENDING_INPUT_LIMIT: Duration = Duration::from_secs(10);
@@ -88,7 +88,7 @@ struct PendingInput {
 }
 
 /// A connected GUI client (cas-desktop) using length-prefixed JSON protocol
-struct GuiConnection {
+pub struct GuiConnection {
     /// Socket stream
     stream: tokio::io::unix::AsyncFd<UnixStream>,
     /// Buffer for accumulating incoming bytes until a complete message is available
@@ -100,7 +100,7 @@ struct GuiConnection {
 }
 
 /// A connected WebSocket client using tokio-tungstenite
-struct WsConnection {
+pub struct WsConnection {
     /// Sink half of the split WebSocketStream (for sending messages)
     sink: futures_util::stream::SplitSink<
         tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
@@ -175,7 +175,7 @@ enum PendingSpawn {
 /// the daemon. Registration is not the end of verification: a harness can
 /// register its MCP child and then immediately die while rejecting its model.
 #[derive(Debug, Clone)]
-struct SpawnVerification {
+pub struct SpawnVerification {
     request_id: Option<i64>,
     launched_at: Instant,
     /// When registration was first observed. Retaining this record for the
@@ -198,11 +198,11 @@ struct SpawnVerification {
 /// Factory daemon state
 pub struct FactoryDaemon {
     /// Session name
-    session_name: String,
+    pub session_name: String,
     /// The factory app (owns the mux)
-    app: FactoryApp,
+    pub app: FactoryApp,
     /// Socket listener
-    listener: UnixListener,
+    pub listener: UnixListener,
     /// Connected clients
     clients: HashMap<usize, ClientConnection>,
     /// Next client ID
@@ -212,9 +212,9 @@ pub struct FactoryDaemon {
     /// Last time the owner sent input
     owner_last_activity: Instant,
     /// Session manager
-    session_manager: SessionManager,
+    pub session_manager: SessionManager,
     /// Shutdown flag
-    shutdown: Arc<AtomicBool>,
+    pub shutdown: Arc<AtomicBool>,
     /// Terminal size (full mode)
     cols: u16,
     rows: u16,
@@ -226,8 +226,8 @@ pub struct FactoryDaemon {
     compact_cols: u16,
     compact_rows: u16,
     /// Pending spawn/shutdown actions (processed one per tick to avoid blocking TUI)
-    pending_spawns: VecDeque<PendingSpawn>,
-    binding_intake: runtime::violet_intake::IntakeController,
+    pub pending_spawns: VecDeque<PendingSpawn>,
+    pub binding_intake: runtime::violet_intake::IntakeController,
     /// In-flight background spawn task: (worker_name, queue request id, per-spawn
     /// spec override, task_id to pre-assign (cas-6913), join_handle).
     /// One at a time, runs git worktree ops off main thread.
@@ -241,40 +241,40 @@ pub struct FactoryDaemon {
         JoinHandle<anyhow::Result<crate::factory::app::provisioning::ProvisionedWorker>>,
     )>,
     /// Workers whose CLI was launched but whose Cassy registration is not confirmed yet.
-    spawn_verifications: HashMap<String, SpawnVerification>,
+    pub spawn_verifications: HashMap<String, SpawnVerification>,
     /// Per-pane ring buffer of raw PTY bytes for replay on attach
-    pane_buffers: HashMap<String, runtime::relay::PaneBuffer>,
+    pub pane_buffers: HashMap<String, runtime::relay::PaneBuffer>,
     /// One opt-in summarizer per factory session; requests run once here and
     /// the resulting card is broadcast to every observer.
     session_summarizer: runtime::session_summarizer::SessionSummarizer,
     /// GUI socket listener (for desktop GUI clients using JSON protocol)
-    gui_listener: UnixListener,
+    pub gui_listener: UnixListener,
     /// Connected GUI clients
-    gui_clients: HashMap<usize, GuiConnection>,
+    pub gui_clients: HashMap<usize, GuiConnection>,
     /// Next GUI client ID
     next_gui_client_id: usize,
     /// WebSocket listener for network clients
-    ws_listener: Option<tokio::net::TcpListener>,
+    pub ws_listener: Option<tokio::net::TcpListener>,
     /// Connected WebSocket clients
-    ws_clients: HashMap<usize, WsConnection>,
+    pub ws_clients: HashMap<usize, WsConnection>,
     /// Pending keyframes and the snapshot/delta exchange for WebSocket clients.
     terminal_exchange: runtime::terminal_exchange::TerminalExchange,
     /// Next WebSocket client ID
     next_ws_client_id: usize,
     /// cas-ca22: this daemon's Commander relay token; only a WebSocket client
     /// presenting it (the hub relay) may carry `operator_verified`.
-    relay_token: Option<String>,
+    pub relay_token: Option<String>,
     /// Native Agent Teams manager for inter-agent messaging.
     /// When present, messages are delivered via Teams inbox files instead of PTY injection.
-    teams: Option<runtime::teams::TeamsManager>,
+    pub teams: Option<runtime::teams::TeamsManager>,
     /// Notification socket for instant prompt queue wakeup.
     /// Falls back to pure polling if socket creation fails.
     notify_rx: Option<cas_factory::DaemonNotifier>,
     /// Workers that have been shut down or crashed — their queued messages are dropped.
-    dead_workers: std::collections::HashSet<String>,
+    pub dead_workers: std::collections::HashSet<String>,
     /// cas-2ffe (GH #915): harness exits from the last few seconds, oldest
     /// first, kept to flag simultaneous deaths as one incident.
-    recent_worker_exits: Vec<crate::factory::daemon::runtime::ObservedWorkerExit>,
+    pub recent_worker_exits: Vec<crate::factory::daemon::runtime::ObservedWorkerExit>,
     /// cas-0098b: when the director snapshot last changed for autostaff.
     autostaff: crate::factory_autostaff::Trigger,
     /// Workers whose harness has reported a terminal unavailable state in the
@@ -298,14 +298,14 @@ pub struct FactoryDaemon {
     /// cas-4143: permission request ids already relayed to the supervisor.
     reported_permission_requests: std::collections::HashSet<String>,
     /// cas-4491f: the relays' read and write jobs (`runtime::relay_jobs`).
-    relay_jobs: crate::factory::daemon::runtime::relay_jobs::RelayJobs,
+    pub relay_jobs: crate::factory::daemon::runtime::relay_jobs::RelayJobs,
     /// Bounded supervisor transcript scan for Commander mirroring.
-    last_commander_mirror_scan: Option<Instant>,
+    pub last_commander_mirror_scan: Option<Instant>,
     /// cas-8f88: Commander work-event indexes and in-flight requests.
     work_events: runtime::work_events::WorkEventService,
     /// Factory loop v2 C3 (cas-d2a2): the prompt queue's selection, stamps,
     /// in-flight rows, inbox retraction and Commander mirror scan as jobs.
-    queue_jobs: runtime::prompt_queue_jobs::QueueJobs,
+    pub queue_jobs: runtime::prompt_queue_jobs::QueueJobs,
     /// cas-8a55: workers whose harness refused a turn for an account reason
     /// (revoked Codex token, expired Claude session). Agent id -> evidence
     /// occurrence, so the supervisor is told once per failure rather than once
@@ -357,7 +357,7 @@ pub struct FactoryDaemon {
     /// the cas-f02b wake contract exists to deliver. Pane output after the
     /// write is the consume signal now.
     /// Entries are dropped when the row is consumed, suppressed or abandoned.
-    inbox_deferred_writes: HashMap<i64, crate::factory::daemon::runtime::InboxDeferredWrite>,
+    pub inbox_deferred_writes: HashMap<i64, crate::factory::daemon::runtime::InboxDeferredWrite>,
     /// cas-ac7e (GH #130): urgent rows whose interrupt-and-inject has been
     /// written to the PTY but whose wake has not yet been corroborated by pane
     /// output. Keyed by `prompt_queue.id`.
@@ -383,11 +383,11 @@ pub struct FactoryDaemon {
     /// WebSocket client, in arrival order. Each is retried on a later pass
     /// until it is enqueued; the sender is never told "Not sent" for it.
     deferred_commander_sends: Vec<(usize, runtime::delivery::CommanderControl)>,
-    supervisor_commands: runtime::supervisor_commands::CommandState,
+    pub supervisor_commands: runtime::supervisor_commands::CommandState,
     /// cas-6e76 (GH #224): normal PTY writes are transport receipts, not proof
     /// that an idle harness surfaced a turn.  Keep a bounded probe until pane
     /// output corroborates it, then retry once and make residual silence loud.
-    normal_delivery_probes: HashMap<i64, crate::factory::daemon::runtime::NormalDeliveryProbe>,
+    pub normal_delivery_probes: HashMap<i64, crate::factory::daemon::runtime::NormalDeliveryProbe>,
     /// cas-f02b (GH #101): last observed PTY output byte count per pane, sampled
     /// when a supervisor wake is evaluated. Equality across two evaluations is
     /// the evidence that the pane is not mid-render and is safe to type into.
@@ -395,13 +395,13 @@ pub struct FactoryDaemon {
     /// cas-45c4 (GH #102): when each pane's current run of PTY silence began.
     /// Wall-clock, because the queue poll is 100ms — counting polls would make
     /// "sustained silence" mean a third of a second.
-    pane_silent_since: HashMap<String, std::time::Instant>,
+    pub pane_silent_since: HashMap<String, std::time::Instant>,
     /// cas-d5ab: when a busy-recipient gate decline was last recorded as
     /// each worker's activity.
     gate_activity_recorded_at: HashMap<String, std::time::Instant>,
     /// Last bounded sweep that terminalized aged prompts for targets no
     /// longer belonging to this factory session.
-    last_prompt_poison_sweep: Option<std::time::Instant>,
+    pub last_prompt_poison_sweep: Option<std::time::Instant>,
     /// Epic IDs already logged as "resuming" (prevents log spam every refresh cycle)
     resumed_epic_ids: std::collections::HashSet<String>,
     /// cas-2702: when the current `spawn_task` started provisioning. Bounds the

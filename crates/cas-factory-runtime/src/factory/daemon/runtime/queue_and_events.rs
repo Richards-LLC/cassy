@@ -2,7 +2,7 @@ use crate::factory::daemon::imports::*;
 #[cfg(any(test, feature = "test-support"))]
 use message_attention::MessageAttention;
 
-mod commander;
+pub mod commander;
 mod delivery_attention;
 mod delivery_probes;
 mod delivery_receipts;

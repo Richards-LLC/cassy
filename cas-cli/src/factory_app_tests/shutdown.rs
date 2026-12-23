@@ -162,7 +162,7 @@ fn factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac1() 
 #[cfg(unix)]
 #[test]
 fn detached_factory_attach_and_later_resize_use_the_owner_terminal_cas_9631() {
-    use crate::ui::factory::protocol::{DaemonMessage, FRAME_HEADER_SIZE, decode_length};
+    use cas_delivery::factory_wire::protocol::{DaemonMessage, FRAME_HEADER_SIZE, decode_length};
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
     use std::process::Child;

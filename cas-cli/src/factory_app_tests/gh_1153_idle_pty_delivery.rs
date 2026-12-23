@@ -63,7 +63,7 @@ async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered
     assert_eq!(daemon.normal_delivery_probes.get(&row).unwrap().nudges, 2);
 
     let probe = daemon.normal_delivery_probes.get_mut(&row).unwrap();
-    probe.nudges = crate::ui::factory::daemon::runtime::queue_and_events::NORMAL_DELIVERY_MAX_NUDGES;
+    probe.nudges = crate::ui::factory::daemon::runtime::queue_and_events::delivery_probes::NORMAL_DELIVERY_MAX_NUDGES;
     probe.next_check_at = Instant::now().checked_sub(Duration::from_secs(1));
     daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
 
@@ -72,7 +72,7 @@ async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered
     assert_eq!(report.wake, cas_store::ObservationStatus::Unobserved);
     assert_eq!(
         report.wake_attempt_detail,
-        Some(crate::ui::factory::daemon::runtime::queue_and_events::normal_delivery_watchdog_flag_detail(crate::ui::factory::daemon::runtime::queue_and_events::NormalDeliveryTurnEvidence::NoTurn, false, true)),
+        Some(crate::ui::factory::daemon::runtime::queue_and_events::delivery_probes::normal_delivery_watchdog_flag_detail(crate::ui::factory::daemon::runtime::queue_and_events::NormalDeliveryTurnEvidence::NoTurn, false, true)),
         "the flag after a typed nudge says it followed that nudge"
     );
     let narrative = subdir_hooks().wake_attempt_narrative(report.wake_attempt, report.wake);

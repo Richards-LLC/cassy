@@ -120,7 +120,7 @@ impl FactoryDaemon {
     }
 
     /// Accept new WebSocket client connections (non-blocking).
-    pub(super) async fn accept_ws_clients(&mut self) -> bool {
+    pub async fn accept_ws_clients(&mut self) -> bool {
         let listener = match self.ws_listener {
             Some(ref listener) => listener,
             None => return false,
@@ -185,7 +185,7 @@ impl FactoryDaemon {
     }
 
     /// Process input from all WebSocket clients, returning whether any activity occurred.
-    pub(super) async fn process_ws_client_input(&mut self) -> bool {
+    pub async fn process_ws_client_input(&mut self) -> bool {
         let client_ids: Vec<usize> = self.ws_clients.keys().copied().collect();
         let mut disconnected = Vec::new();
         let mut messages: Vec<(usize, ClientMessage)> = Vec::new();
@@ -283,7 +283,7 @@ impl FactoryDaemon {
     }
 
     /// Flush pending output to all WebSocket clients.
-    pub(super) async fn flush_ws_client_output(&mut self) {
+    pub async fn flush_ws_client_output(&mut self) {
         let mut disconnected = Vec::new();
 
         let client_ids: Vec<usize> = self.ws_clients.keys().copied().collect();
@@ -343,7 +343,7 @@ impl FactoryDaemon {
     /// cas-e1d3: answers are collected on every pass, connected or not. An
     /// answer whose client has gone is dropped rather than held until some
     /// client reconnects; a reconnecting client asks again. Nothing waits.
-    pub(super) async fn serve_ws_clients(&mut self) {
+    pub async fn serve_ws_clients(&mut self) {
         self.deliver_work_events();
         if !self.ws_clients.is_empty() {
             self.flush_ws_client_output().await;
@@ -381,7 +381,7 @@ impl FactoryDaemon {
 
     /// Handle a single ClientMessage from a WebSocket client.
     /// Reuses handle_gui_message logic but routes responses to the WS client.
-    pub(super) async fn handle_ws_message(&mut self, client_id: usize, msg: ClientMessage) {
+    pub async fn handle_ws_message(&mut self, client_id: usize, msg: ClientMessage) {
         // GH #1165: operator commands (replies, history, spawn, inject) may
         // touch the store under the pass wait budget; terminal IO may not.
         let _operator_command =

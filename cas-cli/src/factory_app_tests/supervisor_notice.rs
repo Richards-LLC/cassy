@@ -1,9 +1,10 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::supervisor_notice_tests` through hosts only this application installs.
 
+use crate::ui::factory::daemon::runtime::lifecycle::attention_relays::WorkerAttentionRelayOutcome;
+use crate::ui::factory::daemon::runtime::lifecycle::delivery_ci::enqueue_merge_queue_ejection_relay;
 use cas_types::{Agent, AgentRole, AgentStatus, Task};
 use crate::store::{open_agent_store, open_prompt_queue_store, open_task_store};
 use crate::ui::factory::daemon::mcp_hooks::mcp;
-use crate::ui::factory::daemon::runtime::lifecycle::{WorkerAttentionRelayOutcome, enqueue_merge_queue_ejection_relay};
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::{LifecyclePushResult, LifecycleTransition, test_hooks};
 
 #[test]
@@ -117,7 +118,7 @@ fn ct2_p3_dead_owner_notice_rerouted() {
             12,
             Some(stage),
             &format!("run-{stage}"),
-            Some("Fast Validation › publication fixture"), crate::ui::factory::daemon::runtime::lifecycle::MergeQueueExit::default()
+            Some("Fast Validation › publication fixture"), crate::ui::factory::daemon::runtime::lifecycle::delivery_ci::MergeQueueExit::default()
         );
         if stage == 3 {
             // The ejection outlives its factory. Reuse the existing Commander
@@ -165,7 +166,7 @@ fn ct2_p3_dead_owner_notice_rerouted() {
     for _ in 0..2 {
         let replay = enqueue_merge_queue_ejection_relay(
             &root, "cas-route-1", "", 12, Some(1), "run-1",
-            Some("Fast Validation › publication fixture"), crate::ui::factory::daemon::runtime::lifecycle::MergeQueueExit::default()
+            Some("Fast Validation › publication fixture"), crate::ui::factory::daemon::runtime::lifecycle::delivery_ci::MergeQueueExit::default()
         );
         assert!(matches!(replay, WorkerAttentionRelayOutcome::Persisted { .. }));
         crate::supervisor_notices::adopt_operator_notices(&root, "connected-observer-session")

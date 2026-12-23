@@ -1,5 +1,6 @@
 // Drives `cas_factory_runtime::factory::app::delivery_evidence` through hosts only this application installs.
 
+use crate::ui::factory::director::SupervisorStallDetector;
 use crate::ui::factory::app::delivery_evidence::tests::*;
 use crate::ui::factory::app::delivery_evidence::*;
 use chrono::Utc;

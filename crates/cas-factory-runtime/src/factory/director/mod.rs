@@ -7,10 +7,10 @@
 pub mod activity;
 pub mod agent_helpers;
 pub mod changes;
-mod data;
+pub mod data;
 pub mod events;
 pub mod factory_radar;
-mod integration;
+pub mod integration;
 pub use cas_workflow::decision_notes::{blocker_note_after_park, hold_decision_after_park, notes_await_decision};
 pub use integration::{DirectorHost, Liveness, Observation, install};
 pub mod mission_epic;

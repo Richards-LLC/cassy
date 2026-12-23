@@ -32,7 +32,7 @@ impl FactoryDaemon {
         }
     }
 
-    pub(super) fn finish_binding_intake_replies(&mut self) {
+    pub fn finish_binding_intake_replies(&mut self) {
         for (client, reply) in self.binding_intake.replies() {
             self.send_binding_intake_reply(client, reply);
         }
@@ -70,7 +70,7 @@ impl FactoryDaemon {
     }
 
     /// Accept new GUI client connections (non-blocking).
-    pub(super) fn accept_gui_clients(&mut self) -> bool {
+    pub fn accept_gui_clients(&mut self) -> bool {
         let mut any_new = false;
         loop {
             match self.gui_listener.accept() {
@@ -132,7 +132,7 @@ impl FactoryDaemon {
     }
 
     /// Process input from all GUI clients, returning whether any activity occurred.
-    pub(super) async fn process_gui_client_input(&mut self) -> bool {
+    pub async fn process_gui_client_input(&mut self) -> bool {
         self.finish_verifier_launches();
         let client_ids: Vec<usize> = self.gui_clients.keys().copied().collect();
         let mut disconnected = Vec::new();
@@ -212,7 +212,7 @@ impl FactoryDaemon {
     }
 
     /// Flush pending output to all GUI clients.
-    pub(super) fn flush_gui_client_output(&mut self) {
+    pub fn flush_gui_client_output(&mut self) {
         // A failed output write does not imply an empty input half. A sender
         // can send Input and close after this pass's input read (cas-b235).
         // Only process_gui_client_input may remove it, after draining frames.
@@ -321,7 +321,7 @@ impl FactoryDaemon {
     }
 
     /// Handle a single ClientMessage from a GUI client.
-    async fn handle_gui_message(&mut self, client_id: usize, msg: ClientMessage) {
+    pub async fn handle_gui_message(&mut self, client_id: usize, msg: ClientMessage) {
         // GH #1165: operator commands may touch the store under the pass
         // wait budget; terminal IO may not.
         let _operator_command = (!super::ws_client::is_terminal_io(&msg))

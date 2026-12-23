@@ -1,12 +1,12 @@
 // Drives `cas_factory_runtime::factory::app` through hosts only this application installs.
 
+use crate::ui::factory::director::DirectorEvent;
 use crate::ui::factory::app::tests::*;
 use cas_factory::TaskSummary;
 use cas_types::{Priority, Task, TaskStatus, TaskType};
 use chrono::{DateTime, Utc};
 use crate::store::open_prompt_queue_store;
 use crate::test_env_guard::TestEnvGuard;
-use crate::ui::factory::app::DirectorEvent;
 use crate::ui::factory::app::session_metadata::stall_session_progress_named;
 use crate::ui::factory::daemon::runtime::queue_and_events::commander_tests::answer_ask;
 use crate::ui::factory::director::DirectorStores;
@@ -134,7 +134,7 @@ fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     };
     assert!(!app.supervisor_stall_event_is_current(
         &already_detected, &app.unfiltered_director_data, &Default::default(),
-        &crate::ui::factory::app::stall_session_progress_named(&cas, session, Some(&epic.id)),
+        &crate::ui::factory::app::session_metadata::stall_session_progress_named(&cas, session, Some(&epic.id)),
     ));
     answer_ask(&cas, session, ask, "Proceed");
 
@@ -167,7 +167,7 @@ fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     assert!(refresh(&mut app).is_empty(), "pending release watch quiets assembly");
     assert!(!app.supervisor_stall_event_is_current(
         &already_detected, &app.unfiltered_director_data, &Default::default(),
-        &crate::ui::factory::app::stall_session_progress_named(&cas, session, Some(&epic.id)),
+        &crate::ui::factory::app::session_metadata::stall_session_progress_named(&cas, session, Some(&epic.id)),
     ));
 
     // Unrelated actions still wake while the epic's release watch is pending.
@@ -612,7 +612,7 @@ fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
         occurrence: chrono::Utc::now().to_rfc3339(), actionable_idle_secs: 600,
         operator_page_episode: None,
     };
-    let mut progress = crate::ui::factory::app::stall_session_progress_named(&cas, session, None);
+    let mut progress = crate::ui::factory::app::session_metadata::stall_session_progress_named(&cas, session, None);
     assert!(app.supervisor_stall_event_is_current(
         &event, &app.unfiltered_director_data, &Default::default(), &progress,
     ));
@@ -633,7 +633,7 @@ fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
         operator_page_episode: None,
     };
     let current = |app: &crate::ui::factory::app::FactoryApp, event: &DirectorEvent| {
-        let progress = crate::ui::factory::app::stall_session_progress_named(&cas, session, None);
+        let progress = crate::ui::factory::app::session_metadata::stall_session_progress_named(&cas, session, None);
         app.supervisor_stall_event_is_current(event, &app.unfiltered_director_data, &Default::default(), &progress)
     };
     holder.expires_at = now + chrono::Duration::minutes(10);

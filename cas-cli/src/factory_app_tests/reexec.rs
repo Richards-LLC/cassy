@@ -91,11 +91,11 @@ fn reexec_adopts_two_panes_and_rolls_back_failed_candidate() {
                     use std::io::Write;
                     // Replay the real transport seam: a preceding output frame
                     // was only partly written when the reexec request arrived.
-                    let frame = crate::ui::factory::protocol::encode_message(
-                        &crate::ui::factory::protocol::DaemonMessage::Output {
+                    let frame = cas_delivery::factory_wire::protocol::encode_message(
+                        &cas_delivery::factory_wire::protocol::DaemonMessage::Output {
                             pane_id: "kept-0".into(), data: b"queued before exec".to_vec(),
                         }).unwrap();
-                    let cut = crate::ui::factory::protocol::FRAME_HEADER_SIZE + 2;
+                    let cut = cas_delivery::factory_wire::protocol::FRAME_HEADER_SIZE + 2;
                     for client in daemon.gui_clients.values_mut() {
                         client.stream.get_mut().write_all(&frame[..cut]).unwrap();
                         client.write_buf.extend(&frame[cut..]);

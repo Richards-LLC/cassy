@@ -46,8 +46,8 @@ async fn cas_9021_ws_and_trusted_relay_refuse_local_intake_control() {
         expected_generation: 0,
     };
     assert!(
-        !crate::ui::factory::protocol::daemon_capabilities().contains(
-            &crate::ui::factory::protocol::ProtocolCapability::BindingIntakeControlV1
+        !cas_delivery::factory_wire::protocol::daemon_capabilities().contains(
+            &cas_delivery::factory_wire::protocol::ProtocolCapability::BindingIntakeControlV1
         )
     );
     for trusted in [false, true] {

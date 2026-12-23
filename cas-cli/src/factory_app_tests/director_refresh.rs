@@ -1,9 +1,10 @@
 //! cas-ee9ab: a slow store never extends a daemon loop pass.
 // Drives `cas_factory_runtime::factory::daemon::runtime::director_refresh` through hosts only this application installs.
 
+use cas_observe::worker_liveness::Liveness;
 use crate::ui::factory::daemon::runtime::director_refresh::tests::*;
 use crate::store::{AgentStore, TaskStore, open_agent_store, open_prompt_queue_store};
-use crate::ui::factory::daemon::mcp_hooks::{Liveness, mcp};
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use crate::ui::factory::daemon::runtime::director_refresh::DirectorRefresh;
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::{LifecycleTransition, test_hooks};
 use std::io::{Read, Write};
@@ -354,7 +355,7 @@ async fn r1_verification_wait_wakes(release: &str) {
         chrono::Utc::now()
     };
     if release == "sweep-before-close-timeout" {
-        crate::ui::factory::daemon::runtime::lifecycle::escalate_expired_verification_dispatches(
+        crate::ui::factory::daemon::runtime::lifecycle::verification_dispatches::escalate_expired_verification_dispatches(
             &root, released_at,
         );
     }
@@ -366,7 +367,7 @@ async fn r1_verification_wait_wakes(release: &str) {
     }
     for _ in 0..3 {
         mcp().reconcile_blocked_task_alert(&root, &task.id, released_at).unwrap();
-        crate::ui::factory::daemon::runtime::lifecycle::escalate_expired_verification_dispatches(
+        crate::ui::factory::daemon::runtime::lifecycle::verification_dispatches::escalate_expired_verification_dispatches(
             &root,
             released_at,
         );
@@ -386,7 +387,7 @@ async fn r1_verification_wait_wakes(release: &str) {
             "approval gives the supervisor a bounded chance to complete recovery");
         for _ in 0..3 {
             mcp().reconcile_blocked_task_alert(&root, &task.id, close_deadline).unwrap();
-            crate::ui::factory::daemon::runtime::lifecycle::escalate_expired_verification_dispatches(
+            crate::ui::factory::daemon::runtime::lifecycle::verification_dispatches::escalate_expired_verification_dispatches(
                 &root, close_deadline,
             );
         }

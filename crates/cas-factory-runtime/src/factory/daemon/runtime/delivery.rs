@@ -813,7 +813,7 @@ impl CommanderControl {
 /// connection, which presented this daemon's relay token. Every other
 /// client's `operator_verified` claim is dropped here, before the message is
 /// stamped and stored, so the queue column can be trusted by readers.
-pub(super) fn commander_control_from_message(
+pub fn commander_control_from_message(
     message: &crate::factory::protocol::ClientMessage,
     relay_trusted: bool,
 ) -> Option<CommanderControl> {
@@ -1034,7 +1034,7 @@ impl FactoryDaemon {
     /// cas-bea6: a `SendMessage` repeated with the same `client_ref` (a client
     /// resending after a lost receipt) is answered with the first receipt and
     /// enqueues nothing (`send_dedupe`).
-    pub(super) async fn dispatch_commander_control(
+    pub async fn dispatch_commander_control(
         &mut self,
         control: CommanderControl,
     ) -> anyhow::Result<Option<crate::factory::DaemonMessage>> {

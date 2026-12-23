@@ -605,7 +605,7 @@ impl FactoryDaemon {
     /// then surface the residual failure to the supervisor.  The retry uses
     /// `Mux::inject`, never `interrupt_and_inject`: this watchdog is evidence
     /// and visibility, not permission to auto-escalate a normal message.
-    pub(super) async fn resolve_normal_delivery_probes(&mut self, _queue: &dyn cas_store::PromptQueueStore) {
+    pub async fn resolve_normal_delivery_probes(&mut self, _queue: &dyn cas_store::PromptQueueStore) {
         use super::super::relay_jobs::{Relay, RelayOutput};
         let now = Instant::now();
         self.queue_jobs

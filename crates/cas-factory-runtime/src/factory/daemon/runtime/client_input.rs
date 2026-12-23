@@ -32,7 +32,7 @@ fn may_take_input(owner: Option<usize>, owner_last_activity: Instant, client_id:
 }
 
 impl FactoryDaemon {
-    pub(super) fn accept_clients(&mut self) -> anyhow::Result<bool> {
+    pub fn accept_clients(&mut self) -> anyhow::Result<bool> {
         let mut any_new = false;
         loop {
             match self.listener.accept() {

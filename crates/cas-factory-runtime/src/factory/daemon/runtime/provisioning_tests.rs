@@ -31,7 +31,7 @@ pub(super) async fn await_ready_fixture_pane(daemon: &mut FactoryDaemon, name: &
     daemon.app.mux.pane_bytes_received(name).unwrap()
 }
 
-pub(super) fn daemon(cas_dir: &Path) -> FactoryDaemon {
+pub fn daemon(cas_dir: &Path) -> FactoryDaemon {
     let app = FactoryApp::for_test_at(cas_dir.to_path_buf());
     let listener = UnixListener::bind(cas_dir.join("test.sock")).unwrap();
     let gui_listener = UnixListener::bind(cas_dir.join("gui.sock")).unwrap();

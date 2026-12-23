@@ -1,5 +1,6 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::lifecycle::worker_attention_tests` through hosts only this application installs.
 
+use crate::ui::factory::daemon::runtime::lifecycle::enqueue_worker_attention_relay;
 use crate::ui::factory::daemon::runtime::lifecycle::worker_attention_tests::*;
 use crate::ui::factory::daemon::runtime::lifecycle::*;
 use cas_types::{Agent, AgentRole, AgentStatus};

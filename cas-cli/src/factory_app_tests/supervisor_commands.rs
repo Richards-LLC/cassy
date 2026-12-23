@@ -1,5 +1,12 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::supervisor_commands` through hosts only this application installs.
 
+use crate::ui::factory::daemon::runtime::supervisor_commands::COMMAND_SETTLE;
+use crate::ui::factory::daemon::runtime::supervisor_commands::PendingRestart;
+use crate::ui::factory::daemon::runtime::supervisor_commands::registered_cassy_server;
+use crate::ui::factory::daemon::runtime::supervisor_commands::registered_cassy_servers;
+use crate::ui::factory::daemon::runtime::supervisor_commands::reload_observation;
+use crate::ui::factory::daemon::runtime::supervisor_commands::start_clock_at;
+use crate::ui::factory::daemon::runtime::supervisor_commands::verify_claude_reload_version;
 use crate::ui::factory::daemon::runtime::supervisor_commands::tests::*;
 use crate::ui::factory::daemon::runtime::supervisor_commands::*;
 use chrono::Utc;

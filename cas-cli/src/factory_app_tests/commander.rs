@@ -12,7 +12,7 @@ async fn cas_3f40_accepted_send_keeps_live_receipt_on_both_devices_history_cab9(
     let temp = tempfile::TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = crate::ui::factory::daemon::runtime::provisioning_tests::daemon(&root);
-    let attribution = crate::ui::factory::protocol::MessageAttribution {
+    let attribution = cas_delivery::factory_wire::protocol::MessageAttribution {
         device_id: Some("phone".into()),
         credential_id: Some("phone-credential".into()),
         device_label: Some("Ben's phone".into()),
@@ -485,16 +485,16 @@ async fn cas_5c2c_review_operator_fallback_is_consumed_and_acknowledged() {
         .add(&Task::new("cas-ejected".into(), "Ejected".into()))
         .unwrap();
     assert!(matches!(
-        crate::ui::factory::daemon::runtime::lifecycle::enqueue_merge_queue_ejection_relay(
+        crate::ui::factory::daemon::runtime::lifecycle::delivery_ci::enqueue_merge_queue_ejection_relay(
             &root,
             "cas-ejected",
             "",
             42,
             Some(7),
             "once",
-            None, crate::ui::factory::daemon::runtime::lifecycle::MergeQueueExit::default()
+            None, crate::ui::factory::daemon::runtime::lifecycle::delivery_ci::MergeQueueExit::default()
         ),
-        crate::ui::factory::daemon::runtime::lifecycle::WorkerAttentionRelayOutcome::Persisted { .. }
+        crate::ui::factory::daemon::runtime::lifecycle::attention_relays::WorkerAttentionRelayOutcome::Persisted { .. }
     ));
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
     daemon.process_operator_replies(queue.as_ref()).unwrap();
@@ -667,7 +667,7 @@ fn cas_948d7_a_repeat_of_a_settled_secret_request_is_not_forwarded_live() {
     };
     let first = request("Prod needs it.");
     assert_eq!(forwarded(), [first]);
-    let attribution = crate::ui::factory::protocol::MessageAttribution {
+    let attribution = cas_delivery::factory_wire::protocol::MessageAttribution {
         device_id: Some("phone".into()),
         credential_id: Some("phone-credential".into()),
         device_label: Some("Ben's phone".into()),
@@ -677,7 +677,7 @@ fn cas_948d7_a_repeat_of_a_settled_secret_request_is_not_forwarded_live() {
         scopes: vec!["message:send".into()],
         operator_verified: true,
     };
-    crate::ui::factory::daemon::runtime::delivery::enqueue_commander_message(
+    cas_sessions::commander_message::enqueue_commander_message(
         &root, "factory-1", "supervisor", "Declined the secret SOB_KEY. Nothing was saved.",
         Some("Secret SOB_KEY declined"), false, Some(first), &attribution,
     )

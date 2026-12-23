@@ -144,13 +144,13 @@ pub struct MirrorScanState {
     codex_ownership: RefCell<HashMap<PathBuf, RolloutOwnership>>,
     activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
     notes_activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
-    receipt_next_poll: HashMap<i64, Instant>,
+    pub receipt_next_poll: HashMap<i64, Instant>,
     published_inputs: HashSet<i64>,
     published_answers: HashSet<String>,
     published_notes: HashSet<String>,
-    pub(super) operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
-    pub(super) pending_operator_receipts: HashSet<i64>,
-    pub(super) finished_operator_receipts: Vec<i64>,
+    pub operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
+    pub pending_operator_receipts: HashSet<i64>,
+    pub finished_operator_receipts: Vec<i64>,
     #[cfg(any(test, feature = "test-support"))]
     transcript_reads: usize,
     #[cfg(any(test, feature = "test-support"))]
@@ -264,7 +264,7 @@ pub(super) fn unbound_codex_supervisor_rollout(
     )
 }
 
-pub(super) fn scan_supervisor_replies(
+pub fn scan_supervisor_replies(
     root: &Path,
     project_path: &Path,
     session: &str,

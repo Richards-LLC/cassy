@@ -21,13 +21,13 @@ async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19
         let session = daemon.session_name.clone();
         env.set("CAS_ROOT", &cas);
         env.set("CAS_FACTORY_SESSION", &session);
-        let attribution = crate::ui::factory::protocol::MessageAttribution {
+        let attribution = cas_delivery::factory_wire::protocol::MessageAttribution {
             device_id: Some("fixture-device".into()), credential_id: Some("fixture-credential".into()),
             device_label: Some("Fixture".into()), operator_label: Some("Operator".into()),
             request_id: Some(format!("claim-{handling}")), scopes: vec!["message:send".into()],
             operator_verified: true, ..Default::default()
         };
-        let id = crate::ui::factory::daemon::runtime::delivery::enqueue_commander_message(&cas, "ended-session", "ended-supervisor",
+        let id = cas_sessions::commander_message::enqueue_commander_message(&cas, "ended-session", "ended-supervisor",
             "COMMANDER-CLAIM-4F19", None, false, None, &attribution).unwrap().id();
         let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
         assert_eq!(queue.retarget_operator_rows_to_successor("ended-supervisor", Some("ended-session"),
@@ -59,9 +59,9 @@ async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19
             }
             assert_eq!(queue.recipient_receipt(id, &name).unwrap(), Some(SurfacingSource::InboxPoll));
         }
-        let control = crate::ui::factory::daemon::runtime::delivery::enqueue_commander_message(&cas, &session, &name,
+        let control = cas_sessions::commander_message::enqueue_commander_message(&cas, &session, &name,
             "COMMANDER-CONTROL-4F19", None, false, None,
-            &crate::ui::factory::protocol::MessageAttribution { request_id:Some(format!("control-{handling}")), ..attribution }).unwrap().id();
+            &cas_delivery::factory_wire::protocol::MessageAttribution { request_id:Some(format!("control-{handling}")), ..attribution }).unwrap().id();
         let typed = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 daemon.process_prompt_queue().await.unwrap();

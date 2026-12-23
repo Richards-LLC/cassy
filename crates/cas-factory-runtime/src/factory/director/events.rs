@@ -1120,7 +1120,7 @@ pub struct DirectorEventDetector {
     /// Requests the daemon has not collected yet.
     health_probe_requests: Vec<WorkerHealthRequest>,
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) stall_probe_count: usize,
+    pub stall_probe_count: usize,
     /// Transcript/tool evidence remains activity after a call closes.
     observed_worker_activity: HashMap<String, DateTime<chrono::Utc>>,
     /// Seconds of no observable activity (with a fresh heartbeat and an

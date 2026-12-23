@@ -251,7 +251,7 @@ impl FactoryDaemon {
         Command::entries(harness)
     }
 
-    fn restore_supervisor_commands(&mut self) -> anyhow::Result<()> {
+    pub fn restore_supervisor_commands(&mut self) -> anyhow::Result<()> {
         if self.supervisor_commands.restored { return Ok(()); }
         let rows = durable::load(self.app.cas_dir(), &self.session_name, self.app.supervisor_name())?;
         for row in rows {
@@ -380,7 +380,7 @@ impl FactoryDaemon {
 
     /// Start the replacement once the old pane has gone. The armed state clears
     /// first; if launch fails, another attach can retry without stopping workers.
-    pub(super) async fn advance_supervisor_restart(&mut self) {
+    pub async fn advance_supervisor_restart(&mut self) {
         let Some(pending) = &self.supervisor_commands.restart else { return };
         if !pending.exited && pending.killed_at.elapsed() < RESTART_EXIT_DEADLINE { return; }
         if let Err(error) = self.restore_supervisor_commands() { tracing::warn!(%error, "command restore deferred before supervisor restart"); return; }
@@ -722,7 +722,7 @@ fn registered_supervisor(cas_dir: &std::path::Path, session: &str, supervisor: &
         .max_by_key(|agent| (agent.status == cas_types::AgentStatus::Active, agent.registered_at))
 }
 
-pub(super) fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli) -> Option<std::path::PathBuf> {
+pub fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli) -> Option<std::path::PathBuf> {
     let agent = registered_supervisor(cas_dir, session, supervisor)?;
     if cli == cas_mux::SupervisorCli::Codex {
         if let Some(native) = agent.cc_session_id.as_deref().filter(|id| !id.starts_with("codex-")) {
@@ -921,7 +921,7 @@ fn hook_observation(cas_dir: &std::path::Path, session: &str, supervisor: &str, 
 impl FactoryDaemon {
     /// Keep the status bar's supervisor build badge current. The registry read
     /// runs off the loop; the badge changes only when a new process loads.
-    pub(super) fn refresh_supervisor_cassy_badge(&mut self) {
+    pub fn refresh_supervisor_cassy_badge(&mut self) {
         if let Some(job) = self.supervisor_commands.badge.take_if(|job| job.is_finished()) {
             if let Some(Ok(badge)) = futures_util::FutureExt::now_or_never(job) { self.app.supervisor_cassy_badge = badge; }
         }
@@ -934,7 +934,7 @@ impl FactoryDaemon {
     /// Reconnect a Claude supervisor still on an older Cassy MCP at its next quiet
     /// moment (cas-cc14): the same idle gates as a queued command, no receipt, and it
     /// yields to any operator command or restart in flight.
-    pub(super) fn advance_auto_reload(&mut self) {
+    pub fn advance_auto_reload(&mut self) {
         let claude = self.app.mux.supervisor()
             .is_some_and(|pane| !pane.has_exited() && pane.harness() == cas_mux::SupervisorCli::Claude);
         let auto = &mut self.supervisor_commands.auto_reload;
@@ -978,7 +978,7 @@ impl FactoryDaemon {
     }
     /// Keep an authenticated queued command until the current native turn ends.
     /// This runs independently of browser polling and never waits on the daemon loop.
-    pub(super) fn advance_queued_command(&mut self) {
+    pub fn advance_queued_command(&mut self) {
         if let Err(error) = self.restore_supervisor_commands() { tracing::warn!(%error, "command restore deferred"); return; }
         if self.app.mux.supervisor().is_some_and(|pane| pane.has_exited()) {
             if let Err(error) = self.abandon_queued_supervisor_commands() { tracing::warn!(%error, "command abandonment deferred"); }
@@ -1124,7 +1124,7 @@ impl FactoryDaemon {
     /// the pane only while `Menu::lost` says so; the moment it does not, it sends nothing more.
     /// A panel that does not behave, or a restart the registry never shows, queues the supervisor
     /// restart behind the same idle gate as any command and never kills at once.
-    pub(super) async fn advance_reload_menu(&mut self) {
+    pub async fn advance_reload_menu(&mut self) {
         enum Then { Wait, Save, Queue }
         let walking = self.supervisor_commands.records.values().any(|record| record.menu.as_ref().is_some_and(|menu| menu.stage != Stage::Verifying));
         let Some(pane) = self.app.mux.supervisor().filter(|pane| !pane.has_exited()) else {
@@ -1276,7 +1276,7 @@ impl FactoryDaemon {
     /// Reserve a receipt that types nothing now: queued work, or an outcome
     /// already known at admission. The queued command it `replaces` ends only once
     /// the reservation holds, and before the queue advances (cas-47995).
-    fn record_command(&mut self, owner: Owner, command: Command, reload_before: Vec<u32>, phase: Phase, detail: String, replaces: Option<&Owner>) -> anyhow::Result<DaemonMessage> {
+    pub fn record_command(&mut self, owner: Owner, command: Command, reload_before: Vec<u32>, phase: Phase, detail: String, replaces: Option<&Owner>) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
         let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
         let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: None, hook: None, last_key: None, output_from: 0, reload_before, sent: None, birth: current_birth(), shell: None, model_pick: None, menu: None, reload_restart: false };
@@ -1342,7 +1342,7 @@ impl FactoryDaemon {
             model_line(cli, &pick, &models)
         }).await?.map_err(|reason| anyhow::anyhow!(reason))
     }
-    pub(super) async fn dispatch_supervisor_command(&mut self, request: Request, client_ref: String, attribution: MessageAttribution) -> anyhow::Result<DaemonMessage> {
+    pub async fn dispatch_supervisor_command(&mut self, request: Request, client_ref: String, attribution: MessageAttribution) -> anyhow::Result<DaemonMessage> {
         anyhow::ensure!(attribution.operator_verified, "Commands require an authenticated hub relay.");
         self.restore_supervisor_commands()?;
         let result = self.dispatch_supervisor_command_inner(request, client_ref, attribution).await;

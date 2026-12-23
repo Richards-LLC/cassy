@@ -550,7 +550,7 @@ pub(super) fn take_unverified_spawn_on_exit(
 }
 
 impl FactoryDaemon {
-    pub(in super::super) async fn handle_mux_event(&mut self, event: cas_mux::MuxEvent) {
+    pub async fn handle_mux_event(&mut self, event: cas_mux::MuxEvent) {
         match event {
             cas_mux::MuxEvent::PaneOutput { pane_id, data } => {
                 // Always buffer raw PTY bytes (warm buffer for future viewers)
@@ -1013,7 +1013,7 @@ impl FactoryDaemon {
     /// every worker and exit status, so the common cause (the host, the
     /// harness, the account) is investigated instead of three separate
     /// respawns.
-    pub(in super::super) fn relay_correlated_worker_deaths(&mut self) {
+    pub fn relay_correlated_worker_deaths(&mut self) {
         // cas-4491f: the relays are written on the store worker.
         self.drain_relay_jobs();
         // cas-58a3 N1: only after the drain, never inside a batch.

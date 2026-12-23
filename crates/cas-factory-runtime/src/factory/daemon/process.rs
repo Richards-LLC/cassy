@@ -28,7 +28,7 @@ pub fn daemonize(config: DaemonConfig) -> anyhow::Result<()> {
 
 /// One spawn boundary for the production re-exec and subprocess lifecycle tests.
 #[cfg(unix)]
-pub(super) fn spawn_daemon_process(
+pub fn spawn_daemon_process(
     mut cmd: Command,
     log_file: std::fs::File,
 ) -> std::io::Result<std::process::Child> {

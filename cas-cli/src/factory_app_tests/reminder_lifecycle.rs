@@ -28,7 +28,7 @@ async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1()
     assert_eq!(pending[0].ttl_secs, 0, "a filtered task wait must outlive a one-hour phase");
     rusqlite::Connection::open(cas.join("cas.db")).unwrap().execute(
         "UPDATE reminders SET created_at = datetime('now', '-2 hours')", []).unwrap();
-    let scan = || crate::ui::factory::daemon::runtime::queue_and_events::run_reminder_scan(crate::ui::factory::daemon::runtime::queue_and_events::ReminderScanInput {
+    let scan = || crate::ui::factory::daemon::runtime::queue_and_events::reminders::run_reminder_scan(crate::ui::factory::daemon::runtime::queue_and_events::reminders::ReminderScanInput {
         cas_dir: cas.to_path_buf(), session_name: "owner-session".into(), supervisor_name: owner.name.clone(),
         agent_id_to_name: HashMap::from([(owner.id.clone(), owner.name.clone())]),
         events: vec![], external_ready: vec![], ci_wakes: vec![],
@@ -73,5 +73,5 @@ async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1()
         &owner.name, &notices[0].source, &notices[0].prompt).is_some());
     // A concurrent pass can retain this same stale snapshot after another
     // daemon cancelled it: cancellation must be idempotent at that seam.
-    crate::ui::factory::daemon::runtime::queue_and_events::cancel_task_reminder(reminders.as_ref(), &stale).unwrap();
+    crate::ui::factory::daemon::runtime::queue_and_events::reminders::cancel_task_reminder(reminders.as_ref(), &stale).unwrap();
 }

@@ -1,7 +1,6 @@
 use std::path::Path;
 
 use crate::cloud::CloudWorkflowHooks;
-use crate::cloud::peer_mailbox::ClaimedPeerMessage;
 use crate::mcp::tools::service::{factory_ops, mutation_receipt};
 use crate::ops::workflow_host::Host;
 
@@ -23,19 +22,11 @@ impl CloudWorkflowHooks for Host {
         .map(|owner| owner.name)
     }
 
-    fn preferred_epic_id(&self, session: &str) -> Option<String> {
-        crate::ui::factory::preferred_epic_id_from_session_metadata_named(session)
-    }
-
     fn supervisor_auth_failure_message(&self, root: &Path, agent: &cas_types::Agent) -> String {
         match crate::mcp::tools::service::factory_ops::supervisor_auth_failure_evidence(root, agent) {
             crate::factory_auth_health::AuthFailureEvidence::Failed { message, .. } => message,
             _ => String::new(),
         }
-    }
-
-    fn peer_legacy_approval(&self, message: &ClaimedPeerMessage) -> bool {
-        crate::mcp::tools::core::workflow::premerge_verification::legacy_peer_approval(message)
     }
 
     fn peer_message_committed(&self, reference: &str) {
@@ -70,7 +61,4 @@ impl CloudWorkflowHooks for Host {
         Some((path, cli))
     }
 
-    fn peer_redact_secrets(&self, text: String) -> String {
-        crate::hooks::handlers::handlers_events::message_display::redact_secrets(text).0
-    }
 }

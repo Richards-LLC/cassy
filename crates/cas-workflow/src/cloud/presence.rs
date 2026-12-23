@@ -22,7 +22,6 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{Application, CloudWorkflowHooks};
 use crate::cloud::coordinator::HeartbeatError;
 use crate::cloud::{CloudConfig, CloudCoordinator};
 use crate::types::Agent;
@@ -141,7 +140,7 @@ pub fn current_focus(agent: &Agent) -> Option<String> {
     agent
         .factory_session
         .as_deref()
-        .and_then(|session| Application.preferred_epic_id(session))
+        .and_then(cas_runtime::factory_session::preferred_epic_id)
 }
 
 /// Publish the focused epic's title beside its id (cas-8522), so peers can

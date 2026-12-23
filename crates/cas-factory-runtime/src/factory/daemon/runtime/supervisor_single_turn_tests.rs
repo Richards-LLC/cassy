@@ -6,232 +6,22 @@ use crate::factory::daemon::FactoryDaemon;
 use cas_store::SurfacingSource;
 use std::time::{Duration, Instant};
 
-pub(super) fn known_build_hash() -> Option<&'static str> {
+pub fn known_build_hash() -> Option<&'static str> {
     let hash = crate::factory::session::build_hash();
     (hash != "unknown").then_some(hash)
 }
 
-/// GH #2264: successor mail can be polled after a transport job took its
-/// claim but before the control loop uses the returned selection.
-// app-test #[tokio::test(flavor = "current_thread")]
-pub async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19() {
-    use rmcp::handler::server::wrapper::Parameters;
-    if !fixture_child("commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19") { return; }
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    for handling in ["unread", "polled", "acknowledged"] {
-        let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
-        let cas = daemon.app.cas_dir().to_path_buf();
-        let name = daemon.app.supervisor_name().to_string();
-        let session = daemon.session_name.clone();
-        env.set("CAS_ROOT", &cas);
-        env.set("CAS_FACTORY_SESSION", &session);
-        let attribution = crate::factory::protocol::MessageAttribution {
-            device_id: Some("fixture-device".into()), credential_id: Some("fixture-credential".into()),
-            device_label: Some("Fixture".into()), operator_label: Some("Operator".into()),
-            request_id: Some(format!("claim-{handling}")), scopes: vec!["message:send".into()],
-            operator_verified: true, ..Default::default()
-        };
-        let id = super::delivery::enqueue_commander_message(&cas, "ended-session", "ended-supervisor",
-            "COMMANDER-CLAIM-4F19", None, false, None, &attribution).unwrap().id();
-        let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
-        assert_eq!(queue.retarget_operator_rows_to_successor("ended-supervisor", Some("ended-session"),
-            &name, Some(&session)).unwrap(), [id]);
-        daemon.queue_jobs = super::prompt_queue_jobs::QueueJobs::start_with_private_writer(
-            cas.clone(), daemon.app.project_scope(),
-        );
-        daemon.queue_jobs.store(&cas).unwrap();
-        // Run the real selection AND readiness preparation. Stop at the
-        // asynchronous claim boundary, before any physical payload starts.
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while !daemon.queue_jobs.has_claim(id, &name) {
-                daemon.process_prompt_queue().await.unwrap();
-                tokio::task::yield_now().await;
-            }
-            assert!(!daemon.app.mux.has_pending_injects());
-            while !daemon.queue_jobs.claim_ready(id, &name) {
-                daemon.queue_jobs.apply_completions();
-                tokio::task::yield_now().await;
-            }
-        }).await.expect("relay selection and claim complete before the inbox poll");
-        if handling != "unread" {
-            let service = test_hooks().service_for(&cas, "single-sup".into());
-            for action in if handling == "acknowledged" { vec!["inbox_poll", "message_ack"] } else { vec!["inbox_poll"] } {
-                let result = service.coordination(Parameters(serde_json::from_value(serde_json::json!({
-                    "action":action,"notification_id":id,
-                })).unwrap())).await.unwrap();
-                assert_ne!(result.is_error, Some(true), "{result:?}");
-            }
-            assert_eq!(queue.recipient_receipt(id, &name).unwrap(), Some(SurfacingSource::InboxPoll));
-        }
-        let control = super::delivery::enqueue_commander_message(&cas, &session, &name,
-            "COMMANDER-CONTROL-4F19", None, false, None,
-            &crate::factory::protocol::MessageAttribution { request_id:Some(format!("control-{handling}")), ..attribution }).unwrap().id();
-        let typed = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                daemon.process_prompt_queue().await.unwrap();
-                let typed = std::fs::read_to_string(root.path().join("input")).unwrap();
-                if typed.contains("COMMANDER-CONTROL-4F19") && typed.ends_with('\r')
-                    && !daemon.app.mux.has_pending_injects()
-                    && !daemon.queue_jobs.has_claim(id, &name) { break typed; }
-                tokio::task::yield_now().await;
-            }
-        }).await.expect("the unobserved control reaches the real consumer");
-        assert!(daemon.queue_jobs.drain_for_shutdown(&cas, Duration::from_secs(5)));
-        let report = queue.message_delivery_report(id).unwrap().unwrap();
-        assert_eq!(typed.contains("COMMANDER-CLAIM-4F19"), handling == "unread", "{handling}: {typed:?}; {report:?}");
-        if handling != "unread" {
-            assert_eq!(report.recipient_receipt, Some(SurfacingSource::InboxPoll));
-            assert_eq!(report.confirmation_source, if handling == "acknowledged" {
-                cas_store::ConfirmationSource::ExplicitAck
-            } else { cas_store::ConfirmationSource::Unconfirmed });
-        }
-        assert!(queue.message_delivery_report(control).unwrap().unwrap().delivered_at.is_some());
-    }
-}
-
-/// The real hub must reach the live composer while its local viewer reads history.
-// app-test #[tokio::test(flavor = "current_thread")]
-pub async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_reply() {
-    use crate::factory::{ClientMessage, DaemonMessage, MessageAttribution};
-    use crate::factory::supervisor_commands::{SupervisorCommand, SupervisorCommandPhase};
-    use cas_store::HistoryStore;
-    use chrono::Utc;
-    use futures_util::{SinkExt, StreamExt};
-    use std::io::Write;
-    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
-    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
-
-    if !fixture_child("cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_reply") { return; }
-    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let (root, mut daemon) = fixture().await;
-    daemon.teams = None;
-    let name = daemon.app.supervisor_name().to_owned();
-    let session = daemon.session_name.clone();
-    let cas = daemon.app.cas_dir().to_path_buf();
-    let agents = crate::store::open_agent_store(&cas).unwrap();
-    let mut agent = agents.get("single-sup").unwrap();
-    agent.cc_session_id = Some("idle-hub".into());
-    agent.pid = Some(std::process::id());
-    cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
-    agents.update(&agent).unwrap();
-    let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339(), known_build_hash());
-    epoch.pid = Some(std::process::id().into());
-    cas_store::SqliteHistoryStore::open(&cas).unwrap().record_epoch(&epoch).unwrap();
-    let projects = dirs::home_dir().unwrap().join(".claude/projects/fixture");
-    std::fs::create_dir_all(&projects).unwrap();
-    let transcript = projects.join("idle-hub.jsonl");
-    let now = Utc::now();
-    std::fs::write(&transcript, format!("{}\n{}\n",
-        serde_json::json!({"type":"user","version":"2.1.318","timestamp":now-chrono::Duration::seconds(2),"message":{"role":"user","content":"Prior turn"}}),
-        serde_json::json!({"type":"system","subtype":"turn_duration","timestamp":now-chrono::Duration::seconds(1)}),
-    )).unwrap();
-    let pane = daemon.app.mux.get_mut(&name).unwrap();
-    pane.feed(format!("{}\x1b[2J\x1b[19;1H────────────────────\r\n❯\r\n────────────────────", "historical output\r\n".repeat(60)).as_bytes()).unwrap();
-    pane.scroll(-40).unwrap();
-    let offset = pane.scroll_offset();
-    assert!(offset > 0);
-
-    let daemon_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let daemon_port = daemon_listener.local_addr().unwrap().port();
-    daemon.ws_listener = Some(daemon_listener);
-    let origin = "https://controller.example";
-    let endpoint = format!("/v1/sessions/{session}/attach");
-    let (relay_token, ticket, app) = test_hooks().idle_hub(
-        &session, &name, root.path(), daemon_port, now, origin, &endpoint,
-    );
-    daemon.relay_token = Some(relay_token);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let hub_address = listener.local_addr().unwrap();
-    let hub = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
-    let stopped = Arc::new(AtomicBool::new(false));
-    let driver_stop = Arc::clone(&stopped);
-    let driver = async {
-        while !driver_stop.load(Ordering::Acquire) {
-            daemon.accept_ws_clients().await;
-            daemon.process_ws_client_input().await;
-            daemon.last_commander_mirror_scan = None;
-            daemon.process_prompt_queue().await.unwrap();
-            daemon.serve_ws_clients().await;
-            tokio::task::yield_now().await;
-        }
-    };
-    let client = async {
-        async fn next(socket: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>) -> DaemonMessage {
-            loop {
-                let frame = tokio::time::timeout(Duration::from_secs(10), socket.next()).await.unwrap().unwrap().unwrap();
-                if frame.is_text() || frame.is_binary() {
-                    return serde_json::from_slice(&frame.into_data()).unwrap();
-                }
-            }
-        }
-        let mut request = format!("ws://{hub_address}{endpoint}?ticket={ticket}").into_client_request().unwrap();
-        request.headers_mut().insert("origin", origin.parse().unwrap());
-        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-        while !matches!(next(&mut socket).await, DaemonMessage::Welcome { .. }) {}
-        socket.send(Message::Text(serde_json::to_string(&ClientMessage::SupervisorCommand {
-            command: SupervisorCommand::ReloadCassy, client_ref: "idle-command".into(), confirmed: false, input: None, model: None,
-            attribution: MessageAttribution::default(),
-        }).unwrap().into())).await.unwrap();
-        let command_accepted = loop {
-            match next(&mut socket).await {
-                DaemonMessage::SupervisorCommandReceipt { receipt } => break receipt.phase == SupervisorCommandPhase::Submitted,
-                DaemonMessage::Error { message, .. } => { eprintln!("command_refusal={message}"); break false; }
-                _ => {}
-            }
-        };
-        let sent = Instant::now();
-        socket.send(Message::Text(serde_json::to_string(&ClientMessage::SendMessage {
-            target: name.clone(), text: "idle-hub-probe".into(), summary: None, urgent: false,
-            client_ref: Some("idle-message".into()), in_reply_to: None, attribution: MessageAttribution::default(),
-        }).unwrap().into())).await.unwrap();
-        while !matches!(next(&mut socket).await, DaemonMessage::MessageQueued { .. }) {}
-        let reached_pane = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if std::fs::read(root.path().join("input")).unwrap().windows(b"idle-hub-probe".len()).any(|part| part == b"idle-hub-probe") { break; }
-                tokio::task::yield_now().await;
-            }
-        }).await.is_ok();
-        let elapsed = sent.elapsed();
-        let at = Utc::now();
-        let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
-        // Real Claude settles every answer with Stop-hook verdict records.
-        writeln!(file, "{}\n{}\n{}", serde_json::json!({"type":"user","uuid":"terminal-checkpoint","timestamp":at,"message":{"role":"user","content":"Terminal checkpoint"}}),
-            serde_json::json!({"type":"assistant","timestamp":at+chrono::Duration::milliseconds(1),"message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Fixture supervisor answer"}]}}),
-            serde_json::json!({"type":"system","subtype":"turn_duration","timestamp":at+chrono::Duration::milliseconds(2)})).unwrap();
-        let reply = loop {
-            if let DaemonMessage::OperatorReply { notification_id, device_id, message, .. } = next(&mut socket).await {
-                assert_eq!(device_id, "*");
-                assert_eq!(message, "Fixture supervisor answer");
-                break notification_id;
-            }
-        };
-        socket.send(Message::Text(serde_json::json!({"OperatorReplyPersisted":{"notification_id":reply,"device_id":""}}).to_string().into())).await.unwrap();
-        // Wildcard receipt settlement is owned by cas-c271 on the train.
-        stopped.store(true, Ordering::Release);
-        (command_accepted, reached_pane, elapsed)
-    };
-    let (_, (command_accepted, reached_pane, elapsed)) = tokio::join!(driver, client);
-    hub.abort();
-    assert_eq!(daemon.app.mux.get(&name).unwrap().scroll_offset(), offset);
-    eprintln!("command_accepted={command_accepted}; reached_pane={reached_pane}; message_elapsed={elapsed:?}");
-    assert!(command_accepted, "command admission must use the live input screen");
-    assert!(reached_pane && elapsed < Duration::from_secs(10), "operator message must reach the live composer within 10 seconds");
-    let input = std::fs::read_to_string(root.path().join("input")).unwrap();
-    assert_eq!(input.matches("/mcp reconnect cas").count(), 1);
-    assert_eq!(input.matches("idle-hub-probe").count(), 1);
-}
-
 // PTY preflight reads ambient PATH. Re-exec with a private harmless cas;
 // changing PATH globally would race other tests and depend on the host runtime.
-pub(super) fn fixture_child(test: &str) -> bool {
+pub fn fixture_child(test: &str) -> bool {
     if std::env::var_os("CAS_SINGLE_TURN_CHILD").is_some() {
         return true;
     }
     let cas = fake_cas_on_path();
-    let name = if test.starts_with("ui::") {
+    let name = if test.contains("::") {
         test.to_string()
     } else {
-        format!("ui::{}::{test}", module_path!().split_once("::").unwrap().1)
+        format!("{}::{test}", module_path!().split_once("::").unwrap().1)
     };
     let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &name, "--nocapture"])
@@ -245,14 +35,16 @@ pub(super) fn fixture_child(test: &str) -> bool {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    // A name that matches no test exits 0, so prove the child ran it.
+    crate::test_child::assert_passed(&String::from_utf8_lossy(&output.stdout), &name);
     false
 }
 
-pub(super) async fn fixture() -> (tempfile::TempDir, FactoryDaemon) {
+pub async fn fixture() -> (tempfile::TempDir, FactoryDaemon) {
     fixture_for(cas_mux::SupervisorCli::Claude).await
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn automatic_context_reset_preserves_drafts_and_newer_turns() {
     if !fixture_child("automatic_context_reset_preserves_drafts_and_newer_turns") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -336,11 +128,11 @@ pub async fn automatic_context_reset_preserves_drafts_and_newer_turns() {
 }
 
 /// [`fixture`] with the supervisor launched under `cli`.
-pub(super) async fn fixture_for(cli: cas_mux::SupervisorCli) -> (tempfile::TempDir, FactoryDaemon) {
+pub async fn fixture_for(cli: cas_mux::SupervisorCli) -> (tempfile::TempDir, FactoryDaemon) {
     fixture_with_readiness(cli, true).await
 }
 
-async fn fixture_with_readiness(cli: cas_mux::SupervisorCli, ready: bool) -> (tempfile::TempDir, FactoryDaemon) {
+pub async fn fixture_with_readiness(cli: cas_mux::SupervisorCli, ready: bool) -> (tempfile::TempDir, FactoryDaemon) {
     let root = tempfile::tempdir().unwrap();
     let cas = crate::store::init_cas_dir(root.path()).unwrap();
     let mut daemon = super::provisioning_tests::daemon(&cas);
@@ -349,7 +141,7 @@ async fn fixture_with_readiness(cli: cas_mux::SupervisorCli, ready: bool) -> (te
 }
 
 /// The same registered, input-ready consumer for queue and director fixtures.
-pub(super) async fn attach_supervisor_pty(
+pub async fn attach_supervisor_pty(
     daemon: &mut FactoryDaemon,
     root: &std::path::Path,
     cli: cas_mux::SupervisorCli,
@@ -430,7 +222,7 @@ pub(super) async fn attach_supervisor_pty(
     daemon.app.refresh_data().unwrap();
 }
 
-fn enqueue(daemon: &FactoryDaemon, source: &str, body: &str, origin: cas_store::QueueOrigin) -> i64 {
+pub fn enqueue(daemon: &FactoryDaemon, source: &str, body: &str, origin: cas_store::QueueOrigin) -> i64 {
     let queue = crate::store::open_prompt_queue_store(daemon.app.cas_dir()).unwrap();
     match queue
         .enqueue_idempotent(source, "supervisor", body, Some(&daemon.session_name), None, None, body, Some(&origin))
@@ -441,7 +233,7 @@ fn enqueue(daemon: &FactoryDaemon, source: &str, body: &str, origin: cas_store::
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn candidate_completion_reaches_idle_supervisor_without_another_event_cas_2ba4() {
     if !fixture_child("candidate_completion_reaches_idle_supervisor_without_another_event_cas_2ba4") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -450,14 +242,14 @@ pub async fn candidate_completion_reaches_idle_supervisor_without_another_event_
 
 /// cas-5a84: a merge_outcome was stored as state, so the idle supervisor read
 /// it 47-64 min later, only when an unrelated event woke it.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn merge_outcome_reaches_idle_supervisor_without_another_event_cas_5a84() {
     if !fixture_child("merge_outcome_reaches_idle_supervisor_without_another_event_cas_5a84") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     notice_reaches_idle_supervisor("merge_outcome", 0).await;
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn named_supervisor_notice_without_a_turn_requests_one_guarded_restart_cas_00c6() {
     if !fixture_child("named_supervisor_notice_without_a_turn_requests_one_guarded_restart_cas_00c6") { return; }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -584,7 +376,7 @@ async fn notice_reaches_idle_supervisor(kind: &str, age_secs: i64) -> (tempfile:
 /// verification_dispatch_expired relay was parked as a quiet event for 10.6 h
 /// because the wake gate did not know its kind. The production producer and an
 /// idle pane: the row is typed within the test's 5 s bound.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn expired_verification_dispatch_reaches_idle_supervisor_cas_b51b7() {
     if !fixture_child("expired_verification_dispatch_reaches_idle_supervisor_cas_b51b7") { return; }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -610,121 +402,12 @@ pub async fn expired_verification_dispatch_reaches_idle_supervisor_cas_b51b7() {
     assert!(delivered.is_ok(), "{:?}", queue.message_delivery_report(id).unwrap());
 }
 
-fn event(daemon: &FactoryDaemon, body: &str) -> i64 {
+pub fn event(daemon: &FactoryDaemon, body: &str) -> i64 {
     enqueue(daemon, "lifecycle-wake:ci-red-run:factory/test:abc", body, cas_store::QueueOrigin::Daemon)
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
-pub async fn codex_dirty_composer_keeps_relay_and_escalates_without_touching_draft() {
-    use crate::factory::{DaemonMessage, OperatorTurnKind};
-
-    if !fixture_child("codex_dirty_composer_keeps_relay_and_escalates_without_touching_draft") {
-        return;
-    }
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    for unread_watchdog in [false, true] {
-        let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
-        env.set("CAS_FACTORY_SESSION", &daemon.session_name);
-        let cas = daemon.app.cas_dir().to_path_buf();
-        let name = daemon.app.supervisor_name().to_string();
-        let draft = "operator draft: keep this text";
-        daemon.app.mux.get(&name).unwrap()
-            .deliver_user_input(draft.as_bytes(), cas_mux::UserInputKind::KeyStream).await.unwrap();
-        let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
-        let id = if unread_watchdog {
-            assert!(matches!(super::lifecycle::enqueue_supervisor_unread_relay(
-                &cas, "waiting-worker", 1400, 1,
-            ), super::lifecycle::WorkerAttentionRelayOutcome::Persisted { .. }));
-            queue.peek_all(10).unwrap().into_iter()
-                .find(|row| row.source.starts_with("lifecycle-wake:worker-attention:")).unwrap().id
-        } else {
-            let body = lifecycle_body(&daemon, cas_types::TaskStatus::AwaitingMerge,
-                "task_awaiting_merge", "in_progress", 2231, "Waiting for merge.");
-            enqueue(&daemon, "lifecycle-wake:2231", &body, cas_store::QueueOrigin::Daemon)
-        };
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while queue.message_delivery_report(id).unwrap().unwrap().stage != cas_store::DeliveryStage::Gated {
-                daemon.process_prompt_queue().await.unwrap();
-                settle_injected_writes(&mut daemon).await;
-                tokio::task::yield_now().await;
-            }
-        }).await.expect("the live draft reaches its durable hold");
-
-        daemon.escalate_undelivered_supervisor_relays();
-        assert!(daemon.app.supervisor_draft_hold_notice().is_none());
-        assert!(queue.peek_operator_replies(&daemon.session_name, 10).unwrap().is_empty());
-
-        let conn = rusqlite::Connection::open(cas.join("cas.db")).unwrap();
-        for age in [3, 16] {
-            let now = chrono::Utc::now();
-            let created = now - chrono::Duration::minutes(age);
-            conn.execute(
-                "UPDATE prompt_queue SET created_at=?1, first_attempt_at=?1, next_attempt_at=?2,
-                    delivery_attempts=119 WHERE id=?3",
-                rusqlite::params![created.to_rfc3339(), now.to_rfc3339(), id],
-            ).unwrap();
-            daemon.queue_jobs.inline_parked.get_mut(&id).unwrap().1 = created;
-            daemon.last_prompt_poison_sweep = Some(Instant::now() - Duration::from_secs(61));
-            tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
-                    daemon.process_prompt_queue().await.unwrap();
-                    settle_injected_writes(&mut daemon).await;
-                    if daemon.app.supervisor_draft_hold_notice().is_some()
-                        && daemon.queue_jobs.inline_parked.contains_key(&id)
-                        && daemon.relay_jobs.idle()
-                        && !queue.peek_operator_replies(&daemon.session_name, 10).unwrap().is_empty()
-                    {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            }).await.unwrap_or_else(|_| {
-                let notice_visible = daemon.app.supervisor_draft_hold_notice().is_some();
-                let replies = queue.peek_operator_replies(&daemon.session_name, 10).unwrap().len();
-                let report = queue.message_delivery_report(id).unwrap();
-                panic!("wake {id} at {age}m, unread watchdog {unread_watchdog}: pane notice {notice_visible}, Commander replies {replies}, delivery {report:?}");
-            });
-            let DaemonMessage::ConversationHistory { replies, .. } =
-                daemon.conversation_history_page("history".into(), "device", None, 10).unwrap()
-            else { panic!("expected Commander history"); };
-            assert_eq!(replies.len(), 1, "one escalation for the same pending wake across sweeps");
-            assert_eq!(replies[0].kind, OperatorTurnKind::Blocker);
-            let notice = replies[0].notice.as_ref().unwrap();
-            assert_eq!(notice.subject, Some(id));
-            assert!(!notice.resolved);
-
-            let report = queue.message_delivery_report(id).unwrap().unwrap();
-            assert_eq!(report.stage, cas_store::DeliveryStage::Gated, "{report:?}");
-            assert!(report.delivered_at.is_none() && report.confirmed_at.is_none());
-            assert!(queue.queued_prompt(id).unwrap().unwrap().processed_at.is_none());
-            let (attempts, next): (i64, Option<String>) = conn.query_row(
-                "SELECT delivery_attempts,next_attempt_at FROM prompt_queue WHERE id=?", [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            ).unwrap();
-            assert_eq!(attempts, 119, "a draft hold spends no transport attempts");
-            assert!(next.is_some(), "the durable hold must schedule its next check");
-        }
-        assert_eq!(daemon.lifecycle_redelivery_counts.get(&id).copied().unwrap_or(0), 0);
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while std::fs::read_to_string(root.path().join("input")).unwrap() != draft {
-                tokio::task::yield_now().await;
-            }
-        }).await.expect("only the operator's draft reaches the PTY while held");
-        assert!(daemon.app.mux.get(&name).unwrap().is_composer_dirty());
-
-        daemon.app.mux.get(&name).unwrap()
-            .deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
-        typed_once(&root, &mut daemon, &format!("(msg {id})")).await;
-        settle_injected_writes(&mut daemon).await;
-        assert!(daemon.app.supervisor_draft_hold_notice().is_none());
-        let delivered = queue.message_delivery_report(id).unwrap().unwrap();
-        assert!(delivered.delivered_at.is_some());
-        assert!(delivered.confirmed_at.is_none(), "PTY submit is not an observed Codex model turn");
-    }
-}
-
 /// A task-lifecycle wake body for a freshly stored task.
-fn lifecycle_body(daemon: &FactoryDaemon, status: cas_types::TaskStatus, transition: &str, old: &str, notification: u32, text: &str) -> String {
+pub fn lifecycle_body(daemon: &FactoryDaemon, status: cas_types::TaskStatus, transition: &str, old: &str, notification: u32, text: &str) -> String {
     let mut task = cas_types::Task::new(format!("cas-{notification}"), text.into());
     task.status = status;
     crate::store::open_task_store_local(daemon.app.cas_dir()).unwrap().add(&task).unwrap();
@@ -738,7 +421,7 @@ fn lifecycle_body(daemon: &FactoryDaemon, status: cas_types::TaskStatus, transit
 
 /// Advance only already-admitted write commands, never select another row.
 /// A queued payload is deliberately not a completed transport handoff.
-pub(super) async fn settle_injected_writes(daemon: &mut FactoryDaemon) {
+pub async fn settle_injected_writes(daemon: &mut FactoryDaemon) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while daemon.app.mux.has_pending_injects() {
             daemon.advance_urgent_injects().await;
@@ -752,7 +435,7 @@ pub(super) async fn settle_injected_writes(daemon: &mut FactoryDaemon) {
 
 /// The supervisor PTY received exactly one submitted turn containing `needle`
 /// and no Teams relay was written.
-pub(super) async fn typed_once(root: &tempfile::TempDir, daemon: &mut FactoryDaemon, needle: &str) -> String {
+pub async fn typed_once(root: &tempfile::TempDir, daemon: &mut FactoryDaemon, needle: &str) -> String {
     // cas_f265: queue admission, PTY write completion and the shell consuming
     // those bytes happen on different turns/threads. A single pass followed by
     // a file read can observe an empty/partial turn even after a fixed delay.
@@ -778,7 +461,7 @@ pub(super) async fn typed_once(root: &tempfile::TempDir, daemon: &mut FactoryDae
 /// A completed write to the PTY is not a completed read by the fixture's cat.
 /// Hold that consumer until the queue receipts submit, then let it run on the
 /// next Tokio turn, as a loaded host can naturally do (cas-470e1 / cas_f265).
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn typed_once_waits_for_the_submitted_turn_to_reach_the_consumer() {
     if !fixture_child("typed_once_waits_for_the_submitted_turn_to_reach_the_consumer") {
         return;
@@ -810,13 +493,13 @@ pub async fn typed_once_waits_for_the_submitted_turn_to_reach_the_consumer() {
     resume.await.unwrap();
 }
 
-fn nothing_typed_or_relayed(root: &tempfile::TempDir, daemon: &FactoryDaemon) {
+pub fn nothing_typed_or_relayed(root: &tempfile::TempDir, daemon: &FactoryDaemon) {
     assert!(teams_messages(daemon).is_empty());
     assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
 }
-const BODY: &str = "<ci-red-run branch=\"factory/test\" head_sha=\"abc\" run_id=\"42\">CI failed; review the lane.</ci-red-run>";
+pub const BODY: &str = "<ci-red-run branch=\"factory/test\" head_sha=\"abc\" run_id=\"42\">CI failed; review the lane.</ci-red-run>";
 
-pub(super) fn teams_messages(daemon: &FactoryDaemon) -> Vec<serde_json::Value> {
+pub fn teams_messages(daemon: &FactoryDaemon) -> Vec<serde_json::Value> {
     let path = daemon
         .teams
         .as_ref()
@@ -829,7 +512,7 @@ pub(super) fn teams_messages(daemon: &FactoryDaemon) -> Vec<serde_json::Value> {
 /// cas-979e: on the daemon's job lanes a fresh claim comes back a pass after
 /// it is submitted. A fresh Codex supervisor's startup brief must be typed on
 /// that pass, not held by the re-nudge cadence its claim-only pass reserved.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_979e_codex_startup_brief_is_typed_once_on_job_lanes() {
     if !fixture_child("cas_979e_codex_startup_brief_is_typed_once_on_job_lanes") {
         return;
@@ -860,93 +543,10 @@ pub async fn cas_979e_codex_startup_brief_is_typed_once_on_job_lanes() {
     typed_once(&root, &mut daemon, needle).await;
 }
 
-/// cas-dd2e: sturdy-lion-37 wrote its startup brief while Claude was still
-/// starting. Its transport reservation then hid the pending wake forever.
-/// The private PTY only captures input: it never reads Teams or replies for us.
-// app-test #[tokio::test(flavor = "current_thread")]
-pub async fn claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready() {
-    if !fixture_child("claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready") {
-        return;
-    }
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    // The operator selected a named Claude profile. That launch includes the
-    // real SessionStart fallback bundle, too large for the inline-body path.
-    let profile = env.home().join("claude-profile");
-    std::fs::create_dir_all(&profile).unwrap();
-    env.set("CLAUDE_CONFIG_DIR", &profile);
-    let (root, mut daemon) = fixture_with_readiness(cas_mux::SupervisorCli::Claude, false).await;
-    let cas = daemon.app.cas_dir().to_path_buf();
-    let name = daemon.app.supervisor_name().to_string();
-    // Keep the first pass inside the real harness startup-readiness window.
-    daemon.queue_jobs = super::prompt_queue_jobs::QueueJobs::start_with_private_writer(
-        cas.clone(), daemon.app.project_scope(),
-    );
-    // The real incident's startup contained project context (11,962 chars).
-    // A saved handoff exercises the same context builder without copying the
-    // operator's private project text into the regression.
-    let mut handoff = cas_types::Entry::new(
-        "startup-handoff".into(), cas_mux::claude_supervisor_contract("(none)"),
-    );
-    handoff.tags = vec!["handoff".into(), "role:supervisor".into()];
-    let author = cas_types::Agent::new_with_role(name.clone(), name.clone(), cas_types::AgentRole::Supervisor);
-    cas_core::memory::handoff::HandoffLineage::for_agent(&author).stamp(&mut handoff);
-    crate::store::open_store(&cas).unwrap().add(&handoff).unwrap();
-    crate::factory::queue_supervisor_intro_prompt(
-        &cas, &name, cas_mux::SupervisorCli::Claude, &[], None, None,
-    );
-    let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
-    let row = queue.peek_for_targets(&[&name], None, 10).unwrap().remove(0);
-    assert!(row.prompt.contains("<cas-session-start-fallback>"), "named-profile startup carries context: {}", row.prompt);
-    assert!(!cas_store::fits_hook_surface(&row.prompt), "startup with its handoff takes the Teams body path ({} chars)", row.prompt.chars().count());
-    tokio::time::timeout(Duration::from_secs(4), async {
-        loop {
-            daemon.process_prompt_queue().await.unwrap();
-            if queue.deferred_inbox_state(row.id).unwrap().is_some() { break; }
-            tokio::task::yield_now().await;
-        }
-    }).await.expect("startup must reach Teams while its pane is not ready");
-    assert!(queue.queued_prompt(row.id).unwrap().unwrap().processed_at.is_none());
-    assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
-    let held = teams_messages(&daemon);
-    assert_eq!(held.len(), 1);
-    assert!(held[0]["text"].as_str().unwrap().contains(&row.prompt));
-
-    // Claude's file watcher can ingest the Teams copy before its composer
-    // is ready. Ingestion is not a turn. Advance the existing observation
-    // window explicitly, rather than making the test sleep for 15 seconds.
-    std::fs::write(daemon.teams.as_ref().unwrap().teams_dir().join("inboxes/supervisor.json"), "[]").unwrap();
-    daemon.inbox_deferred_writes.get_mut(&row.id).unwrap().written_at =
-        Instant::now() - Duration::from_secs(16);
-    // The normal Claude retry cadence is durable wall-clock state. Make its
-    // existing next offer due as well, without a 30-second test sleep.
-    rusqlite::Connection::open(cas.join("cas.db")).unwrap().execute(
-        "UPDATE prompt_queue SET wake_attempt_at = ?1 WHERE id = ?2",
-        rusqlite::params![(chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(), row.id],
-    ).unwrap();
-    daemon.app.mux.get_mut(&name).unwrap().backdate_spawn_for_test(Duration::from_secs(6));
-    let retried = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            daemon.process_prompt_queue().await.unwrap();
-            let typed = std::fs::read_to_string(root.path().join("input")).unwrap();
-            if typed.ends_with('\r') && queue.queued_prompt(row.id).unwrap().unwrap().processed_at.is_some() {
-                break typed;
-            }
-            tokio::task::yield_now().await;
-        }
-    }).await;
-    assert!(retried.is_ok(), "a ready supervisor must receive its deferred startup wake: {:?}",
-        queue.message_delivery_report(row.id).unwrap().map(|report|
-            (report.stage, report.pending_detail, report.recipient_receipt)));
-    let typed = retried.unwrap();
-    assert_eq!(typed.matches('\r').count(), 1, "exactly one submitted wake");
-    assert!(typed.contains(&format!("inbox_poll notification_id={}", row.id)), "wake identifies its startup body: {typed:?}");
-    assert!(teams_messages(&daemon).is_empty(), "retry must not append another Teams body after ingestion");
-}
-
 /// cas-aa10: replay first boot with a swallowed submit. The real queue and
 /// PTY capture run normally; native transcript records are supplied only after
 /// the fixture observes the recovery CR, never from PTY echo or dispatch.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn claude_first_boot_requires_native_turn_and_retries_only_submit_cas_aa10() {
     if !fixture_child("claude_first_boot_requires_native_turn_and_retries_only_submit_cas_aa10") {
         return;
@@ -1064,7 +664,7 @@ pub async fn claude_first_boot_requires_native_turn_and_retries_only_submit_cas_
 
 /// GH #1269: the asynchronous claim is not a submitted reminder/reply, and a
 /// physical submit is not evidence that the real Codex harness accepted a turn.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn codex_reminder_and_peer_reply_confirm_submit_after_async_claim_cas_353b() {
     if !fixture_child("codex_reminder_and_peer_reply_confirm_submit_after_async_claim_cas_353b") {
         return;
@@ -1155,62 +755,7 @@ pub async fn codex_reminder_and_peer_reply_confirm_submit_after_async_claim_cas_
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
-pub async fn cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy() {
-    if !fixture_child("cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy") {
-        return;
-    }
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let (root, mut daemon) = fixture().await;
-    let id = event(&daemon, BODY);
-    daemon.process_prompt_queue().await.unwrap();
-    // cas-7aca: one wake line naming the row; the body stays in the store.
-    let typed = typed_once(&root, &mut daemon, &format!("(msg {id})")).await;
-    assert!(!typed.contains(BODY), "{typed:?}");
-    assert!(typed.chars().count() <= 120 + "\x1b[200~\x1b[201~\r".len(), "{typed:?}");
-    let queue = crate::store::open_prompt_queue_store(daemon.app.cas_dir()).unwrap();
-    let receipt = || queue.message_delivery_report(id).unwrap().unwrap().recipient_receipt;
-    assert!(!receipt().is_some_and(SurfacingSource::is_surfaced), "typing is not proof of rendering");
-    // A full-body PTY handoff must never enter the timed Teams-pointer
-    // fallback, even if no hook has run and the transport receipt ages.
-    rusqlite::Connection::open(daemon.app.cas_dir().join("cas.db"))
-        .unwrap()
-        .execute(
-            "UPDATE prompt_queue_recipient_seen SET seen_at = ?1 WHERE prompt_id = ?2",
-            rusqlite::params![(chrono::Utc::now() - chrono::Duration::minutes(2)).to_rfc3339(), id],
-        )
-        .unwrap();
-    daemon.fallback_unsurfaced_teams_pointers(&*queue).await;
-    assert!(teams_messages(&daemon).is_empty(), "inline delivery is not a Teams pointer");
-    // The actual prompt hook receipts the body already in the submitted
-    // turn. It must not add that body again or leave it for the next turn.
-    env.set("CAS_AGENT_ROLE", "supervisor");
-    env.set("CAS_AGENT_NAME", daemon.app.supervisor_name());
-    env.set("CAS_FACTORY_SESSION", &daemon.session_name);
-    env.set("CAS_FACTORY_SUPERVISOR_CLI", "claude");
-    let hook = cas_core::hooks::types::HookInput {
-        session_id: "single-turn-supervisor".into(),
-        cwd: root.path().to_string_lossy().into_owned(),
-        hook_event_name: "UserPromptSubmit".into(),
-        user_prompt: Some(format!("<pasted_content id=\"1\">{}</pasted_content>",
-            typed.trim_end_matches('\r').trim_start_matches("\x1b[200~").trim_end_matches("\x1b[201~"))),
-        agent_role: Some("supervisor".into()),
-        ..Default::default()
-    };
-    let context =
-        test_hooks().handle_user_prompt_submit(&hook, Some(daemon.app.cas_dir())).unwrap();
-    let rendered = context.user_prompt_context().unwrap_or_default();
-    assert!(!rendered.contains(BODY), "a carried wake must not render its body: {rendered}");
-    assert!(rendered.contains("<cas-state>"), "the hook adds the snapshot: {rendered}");
-    assert_eq!(receipt(), Some(SurfacingSource::HookSurfaced));
-    assert!(queue.poll_unseen_for_recipient("supervisor", Some(&daemon.session_name), 20).unwrap().is_empty());
-    daemon.process_prompt_queue().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(std::fs::read_to_string(root.path().join("input")).unwrap(), typed, "no second turn");
-    assert_eq!(receipt(), Some(SurfacingSource::HookSurfaced));
-}
-
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_rendered_receipt_retires_pending_redelivery() {
     if !fixture_child("cas_3f90_rendered_receipt_retires_pending_redelivery") {
         return;
@@ -1231,7 +776,7 @@ pub async fn cas_3f90_rendered_receipt_retires_pending_redelivery() {
     nothing_typed_or_relayed(&root, &daemon);
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_busy_event_waits_without_a_held_relay_then_wakes_once() {
     if !fixture_child("cas_3f90_busy_event_waits_without_a_held_relay_then_wakes_once") {
         return;
@@ -1269,7 +814,7 @@ pub async fn cas_3f90_busy_event_waits_without_a_held_relay_then_wakes_once() {
     assert!(typed.ends_with("\x1b[201~\r"));
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_fyi_and_forged_wake_stay_quiet_and_readable() {
     if !fixture_child("cas_3f90_fyi_and_forged_wake_stay_quiet_and_readable") {
         return;
@@ -1298,78 +843,6 @@ pub async fn cas_3f90_fyi_and_forged_wake_stay_quiet_and_readable() {
     assert_eq!(explicit[0].prompt, body);
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
-pub async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
-    use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
-
-    if !fixture_child("cas_4760_replayed_close_reaches_idle_and_busy_supervisors") { return; }
-    for (busy, late) in [(false, false), (true, false), (true, true)] {
-        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
-        let cas = daemon.app.cas_dir().to_path_buf();
-        let name = daemon.app.supervisor_name().to_string();
-        let agents = crate::store::open_agent_store(&cas).unwrap();
-        let mut worker = Agent::new_with_role("closing-worker".into(), "closer".into(), AgentRole::Worker);
-        worker.factory_session = Some(daemon.session_name.clone());
-        agents.register(&worker).unwrap();
-        if busy {
-            let mut supervisor = agents.get("single-sup").unwrap();
-            let native = "019f84af-3121-7950-ba14-b01db2daa152";
-            let account = root.path().canonicalize().unwrap().join("codex-account");
-            supervisor.status = AgentStatus::Active;
-            supervisor.cc_session_id = Some(native.into());
-            supervisor.metadata.insert("supervisor_cli".into(), "codex".into());
-            supervisor.metadata.insert("supervisor_account_dir".into(), account.display().to_string());
-            agents.register(&supervisor).unwrap();
-            let transcript = account.join("sessions/rollout-lifecycle.jsonl");
-            std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-            let now = chrono::Utc::now();
-            std::fs::write(&transcript, format!("{}\n{}\n{}\n",
-                serde_json::json!({"timestamp":now,"type":"session_meta","payload":{"session_id":native,"cwd":root.path(),"originator":"codex-tui","source":"cli","thread_source":"user"}}),
-                serde_json::json!({"timestamp":now,"type":"event_msg","payload":{"type":"task_started","turn_id":"busy"}}),
-                serde_json::json!({"timestamp":now,"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"still-running","arguments":"{}"}}),
-            )).unwrap();
-            assert!(test_hooks().transcript_has_in_flight_tool_call(&transcript, cas_mux::SupervisorCli::Codex));
-            assert_eq!(super::supervisor_commands::supervisor_transcript(&cas, &daemon.session_name, &name, cas_mux::SupervisorCli::Codex), Some(transcript));
-            daemon.app.refresh_data().unwrap();
-        }
-        let mut task = Task::new("cas-replayed-lifecycle".into(), "Lifecycle replay".into());
-        let (old, new) = (TaskStatus::InProgress, TaskStatus::Closed);
-        task.status = new;
-        if late { task.updated_at -= chrono::Duration::seconds(65); }
-        crate::store::open_task_store_local(&cas).unwrap().add(&task).unwrap();
-        let outbox = crate::store::open_supervisor_queue_store(&cas).unwrap();
-        assert!(test_hooks().emit_task_lifecycle_transition(outbox.as_ref(), None, agents.as_ref(),
-            &task.id, &task.title, old, new, &worker.id,
-            None, LifecycleTransition::Closed, &task.updated_at.to_rfc3339(),
-        ).is_err());
-        let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
-        assert_eq!(mcp().drain_lifecycle_outbox_with_agents(outbox.as_ref(), queue.as_ref(), agents.as_ref(), 10).unwrap().recovered, 1);
-        let [row]: [cas_store::QueuedPrompt; 1] = queue.peek_for_targets(&["supervisor", &name], Some(&daemon.session_name), 10).unwrap().try_into().unwrap();
-        if late {
-            daemon.app.mux.get_mut(&name).unwrap()
-                .feed("\x1b[2J\x1b[1;1H›\r\nPress Enter to continue".as_bytes()).unwrap();
-            daemon.process_prompt_queue().await.unwrap();
-            assert!(!daemon.app.mux.has_pending_injects());
-            let report = queue.message_delivery_report(row.id).unwrap().unwrap();
-            assert_eq!(report.pending_reason, Some(cas_store::PendingReason::GatedNotReady));
-            assert!(report.holding_detail.is_some());
-            assert!(report.delivered_at.is_none());
-            daemon.app.mux.get_mut(&name).unwrap().feed("\x1b[2J\x1b[1;1H›".as_bytes()).unwrap();
-        }
-        typed_once(&root, &mut daemon, &format!("(msg {})", row.id)).await;
-        let report = queue.message_delivery_report(row.id).unwrap().unwrap();
-        let elapsed = report.delivered_at.unwrap() - task.updated_at;
-        assert_eq!(elapsed.num_seconds() >= 60, late);
-        let shown = queue.poll_named_for_recipient(&row.target, Some(&daemon.session_name), &[row.id]).unwrap();
-        assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].prompt, row.prompt);
-        assert_eq!(shown[0].summary != row.summary, late);
-        if late { assert!(report.holding_detail.is_some()); }
-        daemon.app.mux.get_mut(&name).unwrap().kill_tree(true).await;
-    }
-}
-
 /// A blocker body over the hook budget, or one that fits alone but not with
 /// row framing, takes the Teams relay with the body untruncated (cas-7aca:
 /// blockers stay whole).
@@ -1388,14 +861,14 @@ async fn over_budget_event_relays_the_whole_body(padding: impl Fn(usize) -> Stri
     assert!(queue.queued_prompt(id).unwrap().unwrap().processed_at.is_some());
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_over_hook_budget_event_relays_the_whole_body() {
     if fixture_child("cas_3f90_over_hook_budget_event_relays_the_whole_body") {
         over_budget_event_relays_the_whole_body(|_| "detail".repeat(cas_store::HOOK_SURFACE_BUDGET_CHARS), false).await;
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_framing_over_cap_event_relays_the_whole_body() {
     if fixture_child("cas_3f90_framing_over_cap_event_relays_the_whole_body") {
         let framed = |base: usize| "x".repeat(cas_store::HOOK_SURFACE_BUDGET_CHARS - cas_store::HOOK_SURFACE_ROW_OVERHEAD_CHARS - base);
@@ -1403,7 +876,7 @@ pub async fn cas_3f90_framing_over_cap_event_relays_the_whole_body() {
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_lifecycle_action_has_one_submit_and_no_duplicate_relay() {
     if !fixture_child("cas_3f90_lifecycle_action_has_one_submit_and_no_duplicate_relay") {
         return;
@@ -1418,7 +891,7 @@ pub async fn cas_3f90_lifecycle_action_has_one_submit_and_no_duplicate_relay() {
     assert_eq!(queue.message_delivery_report(id).unwrap().unwrap().wake_attempt, cas_store::WakeAttempt::Fired);
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_3f90_quiet_batch_does_not_starve_a_later_action() {
     if !fixture_child("cas_3f90_quiet_batch_does_not_starve_a_later_action") {
         return;
@@ -1447,7 +920,7 @@ pub async fn cas_3f90_quiet_batch_does_not_starve_a_later_action() {
 /// supervisor was parked as a "quiet supervisor event" and never typed; the
 /// supervisor ended 67 minutes later without seeing it. The operator's own
 /// message must start the idle supervisor's turn.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_bf20_verified_commander_send_wakes_an_idle_supervisor() {
     if !fixture_child("cas_bf20_verified_commander_send_wakes_an_idle_supervisor") {
         return;
@@ -1503,7 +976,7 @@ pub async fn cas_bf20_verified_commander_send_wakes_an_idle_supervisor() {
 }
 
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn non_claude_commander_send_waits_through_dialogs() {
     if !fixture_child("non_claude_commander_send_waits_through_dialogs") { return; }
     for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok] {
@@ -1532,7 +1005,7 @@ pub async fn non_claude_commander_send_waits_through_dialogs() {
 
 /// cas-aa152: exercise queue dispatch and physical PTY admission, rather than
 /// only the wake classifier. A running Codex tool is not a message boundary.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_idle() {
     if !fixture_child("cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_idle") { return; }
     use cas_store::QueueOrigin;
@@ -1575,7 +1048,7 @@ pub async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_id
                         serde_json::json!({"timestamp":at,"type":"event_msg","payload":{"type":"task_complete","turn_id":"aa152"}})));
                 }
                 std::fs::write(&path, transcript).unwrap();
-                assert_eq!(test_hooks().transcript_has_in_flight_tool_call(
+                assert_eq!(cas_observe::transcript_evidence::transcript_has_in_flight_tool_call(
                     &path, cas_mux::SupervisorCli::Codex), busy);
                 assert_eq!(super::supervisor_commands::supervisor_transcript(&cas, &daemon.session_name, &name, cas_mux::SupervisorCli::Codex), Some(path));
                 daemon.app.refresh_data().unwrap();
@@ -1656,7 +1129,7 @@ pub async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_id
 }
 
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_bc4d_directed_batches_preserve_budget_and_legacy_guards() {
     if !fixture_child("cas_bc4d_directed_batches_preserve_budget_and_legacy_guards") { return; }
     for guard in ["budget", "codex-budget", "held-leader", "held-passenger", "memory-leader", "memory-passenger"] {
@@ -1737,7 +1210,7 @@ pub async fn cas_bc4d_directed_batches_preserve_budget_and_legacy_guards() {
     }
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_bc4d_staggered_arrivals_share_one_deadline_and_turn() {
     if !fixture_child("cas_bc4d_staggered_arrivals_share_one_deadline_and_turn") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1793,121 +1266,11 @@ pub async fn cas_bc4d_staggered_arrivals_share_one_deadline_and_turn() {
         "no separate turn for staggered passengers");
 }
 
-// app-test #[tokio::test(flavor = "current_thread")]
-pub async fn cas_1e7e2_directed_burst_debounces_into_one_body_turn() {
-    if !fixture_child("cas_1e7e2_directed_burst_debounces_into_one_body_turn") {
-        return;
-    }
-    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    // Both harnesses use the same body, claim and completion path.
-    for cli in [
-        cas_mux::SupervisorCli::Claude,
-        cas_mux::SupervisorCli::Codex,
-    ] {
-        let (root, mut daemon) = fixture_for(cli).await;
-        let cas = daemon.app.cas_dir().to_path_buf();
-        if cli == cas_mux::SupervisorCli::Codex {
-            daemon.queue_jobs = super::prompt_queue_jobs::QueueJobs::start_with_private_writer(cas.clone(), daemon.app.project_scope());
-            daemon.queue_jobs.store(&cas).unwrap();
-        }
-        let peer = cas_types::Agent::new_with_role(
-            "burst-peer".into(),
-            "peer".into(),
-            cas_types::AgentRole::Supervisor,
-        );
-        crate::store::open_agent_store(&cas)
-            .unwrap()
-            .register(&peer)
-            .unwrap();
-        let bodies = [
-            "First field report",
-            "Second field report",
-            "Third field report",
-        ];
-        let ids: Vec<_> = bodies
-            .iter()
-            .map(|body| {
-                enqueue(
-                    &daemon,
-                    "peer",
-                    body,
-                    cas_store::QueueOrigin::RegisteredAgent {
-                        agent_id: peer.id.clone(),
-                    },
-                )
-            })
-            .collect();
-        let queue=crate::store::open_prompt_queue_store(&cas).unwrap();
-        tokio::time::timeout(Duration::from_secs(5),async {
-            loop {
-                daemon.process_prompt_queue().await.unwrap();
-                if ids.iter().all(|id|queue.message_delivery_report(*id).unwrap().unwrap().pending_detail.as_deref()==Some("directed supervisor message burst debounce")) { break; }
-                tokio::task::yield_now().await;
-            }
-        }).await.expect("fresh burst reaches debounce without typing");
-        nothing_typed_or_relayed(&root, &daemon);
-        // Advance the durable queue clock, without sleeping for the debounce.
-        rusqlite::Connection::open(cas.join("cas.db"))
-            .unwrap()
-            .execute(
-                "UPDATE prompt_queue SET created_at=?1,next_attempt_at=?1",
-                [(chrono::Utc::now() - chrono::Duration::seconds(21)).to_rfc3339()],
-            )
-            .unwrap();
-        let typed = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                daemon.process_prompt_queue().await.unwrap();
-                settle_injected_writes(&mut daemon).await;
-                let text = std::fs::read_to_string(root.path().join("input")).unwrap();
-                if text.ends_with('\r') && ids.iter().all(|id|
-                    queue.message_delivery_report(*id).unwrap().unwrap().stage == cas_store::DeliveryStage::Delivered) {
-                    break text;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("one submitted burst body");
-        assert_eq!(typed.matches('\r').count(), 1, "one turn: {typed:?}");
-        for body in bodies {
-            assert!(!typed.contains(body), "cas-7aca: wake lines, not bodies: {typed:?}");
-        }
-        assert!(
-            teams_messages(&daemon).is_empty(),
-            "no duplicate Teams copy"
-        );
-        let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
-        for id in &ids {
-            assert_eq!(
-                typed.matches(&format!("(msg {id})")).count(),
-                1,
-                "each row retains its identity"
-            );
-            assert_eq!(
-                queue.message_delivery_report(*id).unwrap().unwrap().stage,
-                cas_store::DeliveryStage::Delivered
-            );
-        }
-        assert!(
-            crate::supervisor_message_wakes::report(&cas, daemon.app.supervisor_name())
-                .unwrap()
-                .contains("directed_message_wakes_last_hour: 1")
-        );
-        daemon.process_prompt_queue().await.unwrap();
-        settle_injected_writes(&mut daemon).await;
-        assert_eq!(
-            std::fs::read_to_string(root.path().join("input")).unwrap(),
-            typed,
-            "no second turn for batch passengers"
-        );
-    }
-}
-
 /// cas-062b: on 2026-11-03 Daniel's Commander message waited 107 s for an
 /// idle supervisor behind a pane draft he had already erased. A live draft
 /// still holds the message, now with a notice outside the composer; once the
 /// draft is erased the next pass types the message once.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     use std::io::Write;
     if !fixture_child("cas_062b_commander_send_waits_only_for_a_live_pane_draft") {
@@ -2141,7 +1504,7 @@ impl super::jobs::WriteExecutor for StalledWriter {
 /// dropped as nobody's, then re-selected and re-claimed behind the same
 /// writer. Replay that: every claim is held past the timeout. The operator's
 /// message must be typed into the idle pane once its claim lands.
-// app-test #[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread")]
 pub async fn cas_9594c_operator_message_reaches_idle_supervisor_when_claims_outlast_the_inject_timeout() {
     if !fixture_child("cas_9594c_operator_message_reaches_idle_supervisor_when_claims_outlast_the_inject_timeout") {
         return;

@@ -6,7 +6,7 @@ use super::{
 /// cas-2ffe (GH #915): the relay's exit cause keeps code and signal
 /// apart, and redacts secrets from the harness tail before it leaves the
 /// daemon.
-// app-test #[test]
+#[test]
 pub fn worker_exit_cause_is_structured_and_redacted_cas_2ffe() {
     let cause = worker_exit_cause(
         Some(0),
@@ -29,7 +29,7 @@ pub fn worker_exit_cause_is_structured_and_redacted_cas_2ffe() {
 /// worker's last words, not the TUI. Spinner frames, box drawing and
 /// status-bar chrome are stripped and the tail is capped well below the
 /// ~2.9K-char bodies seen in the cas-447d storm.
-// app-test #[test]
+#[test]
 pub fn ct2_p2_pane_tail_clean_and_capped_cas_b06f() {
     let mut pane = String::from("╭──────────────────────────╮\n│ > Try \"fix the bug\"     │\n╰──────────────────────────╯\n");
     for frame in ["✻", "✶", "✳", "✢", "·", "✽", "⠋", "⠙", "⠹"] {

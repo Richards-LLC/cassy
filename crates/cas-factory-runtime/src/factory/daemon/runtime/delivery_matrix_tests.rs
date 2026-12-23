@@ -805,7 +805,7 @@ pub mod supervisor_claude_delivery {
     /// without calling `message_ack`, so a pending queue row must be retried
     /// with bounded exponential spacing and never flood the next turn. The
     /// transcript reaction is the message-specific consumption evidence.
-    // app-test #[test]
+    #[test]
     pub fn gh_751_non_acking_claude_harness_has_bounded_redelivery() {
         let qdir = TempDir::new().unwrap();
         let queue = open_queue(qdir.path());

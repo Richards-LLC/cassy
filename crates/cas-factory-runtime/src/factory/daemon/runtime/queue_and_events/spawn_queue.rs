@@ -289,7 +289,7 @@ impl FactoryDaemon {
     /// Instead of spawning workers synchronously (which blocks the TUI for seconds),
     /// this converts spawn requests into individual PendingSpawn items that are
     /// processed one-per-tick in the main loop.
-    pub(in super::super) fn enqueue_spawn_requests(&mut self) -> anyhow::Result<()> {
+    pub fn enqueue_spawn_requests(&mut self) -> anyhow::Result<()> {
         let now = Instant::now();
         let scan_stalls = self.last_spawn_queue_stall_scan.is_none_or(|last| {
             now.saturating_duration_since(last) >= SPAWN_QUEUE_STALL_SCAN_INTERVAL
@@ -577,7 +577,7 @@ impl FactoryDaemon {
         }
     }
 
-    pub(in super::super) async fn process_pending_spawns(&mut self) {
+    pub async fn process_pending_spawns(&mut self) {
         self.poll_worker_cleanup_jobs_at(Instant::now());
         // Step 1: Check if in-flight background spawn completed
         let spawn_finished = self

@@ -2,18 +2,18 @@ use crate::factory::daemon::imports::*;
 #[cfg(any(test, feature = "test-support"))]
 use message_attention::MessageAttention;
 
-mod commander;
-mod delivery_attention;
-mod delivery_probes;
+pub mod commander;
+pub mod delivery_attention;
+pub mod delivery_probes;
 mod delivery_receipts;
 mod delivery_wakes;
 mod event_dispatch;
 mod prompt_queue;
 mod queue_selection;
-mod reminders;
+pub mod reminders;
 mod shutdown;
 mod spawn_queue;
-mod spawn_verification;
+pub mod spawn_verification;
 mod worker_relays;
 
 pub use cas_notices::provenance::SUPERVISOR_STARTUP_SOURCE;
@@ -297,7 +297,6 @@ pub mod subdir_test_hooks {
             session: &crate::factory::SessionInfo,
         ) -> Vec<crate::agent_model::AgentModel>;
         fn queued_message_provenance(&self, message: &QueuedPrompt) -> String;
-        fn peer_copy_text(&self, from: &str, to: &str, message: &str) -> String;
         fn wake_attempt_narrative(&self, attempt: WakeAttempt, wake: ObservationStatus) -> String;
         fn consume_provenance(
             &self,

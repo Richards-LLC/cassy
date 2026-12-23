@@ -1,3 +1,4 @@
+pub use cas_workflow::mail_text::is_harness_prompt;
 use crate::handlers::*;
 use cas_store::PromptQueueStore;
 
@@ -29,57 +30,6 @@ pub(crate) fn is_operator_terminal_prompt(input: &HookInput, prompt: &str) -> bo
         return false;
     }
     !is_harness_prompt(prompt)
-}
-
-/// cas-8737: a prompt carrying a harness envelope (relayed messages, wakes,
-/// reminders, lifecycle relays) on any line. Shared with the Commander reply
-/// mirror (cas-5c89), so the two agree on what an operator question is.
-pub fn is_harness_prompt(prompt: &str) -> bool {
-    const MACHINE_PREFIXES: &[&str] = &[
-        "Another Claude session sent a message:",
-        "CAS wake:",
-        "CAS provenance:",
-        "[cas #",
-        "[supervisor reminder]",
-        "[lifecycle",
-        "[system-reminder]",
-        "<task-notification",
-        "<teammate-message",
-        "<system-reminder",
-    ];
-    prompt.lines().any(|line| {
-        let line = line.trim_start();
-        // cas-7aca: a typed supervisor wake line starts its line, after any
-        // paste wrapper (the shared anchored parse).
-        MACHINE_PREFIXES.iter().any(|prefix| line.starts_with(prefix))
-            || super::factory_inbox::wake_line_id(line).is_some()
-    }) || is_harness_whole_message(prompt.trim())
-}
-
-/// cas-7cd1: Codex records its launch context as user turns of their own
-/// (`# AGENTS.md instructions for …`, or a whole `<environment_context>`
-/// block), and the factory daemon types agent mail into a pane as
-/// `Message from <sender>: [cas #…]` (`delivery::attribute_for_pty`) and its
-/// wakes as `Message from lifecycle-…: …`. These shapes are classified on the
-/// whole trimmed message, never per line, so an operator who pastes one of
-/// them inside their own text still reaches Commander.
-fn is_harness_whole_message(message: &str) -> bool {
-    if message.starts_with("# AGENTS.md instructions for ")
-        || (message.starts_with("<environment_context>")
-            && message.ends_with("</environment_context>"))
-    {
-        return true;
-    }
-    message
-        .strip_prefix("Message from ")
-        .and_then(|rest| rest.split_once(": "))
-        .is_some_and(|(sender, body)| {
-            !sender.is_empty()
-                && !sender.contains(char::is_whitespace)
-                && (body.starts_with("[cas #")
-                    || sender.starts_with("lifecycle-")
-                    || sender.starts_with("lifecycle:"))
-        })
 }
 
 /// cas-131a: an hour of work was due at a meeting the supervisor treated as

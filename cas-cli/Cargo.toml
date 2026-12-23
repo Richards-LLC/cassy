@@ -270,6 +270,7 @@ pretty_assertions = "1.4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
 futures = "0.3"
 cas-tui-test = { path = "../crates/cas-tui-test" }
+cas-landing = { path = "../crates/cas-landing" }
 # Test hooks and hermetic gates inside the runtime crate.
 cas-runtime = { path = "../crates/cas-runtime", features = ["test-support"] }
 cas-project = { path = "../crates/cas-project", features = ["test-support"] }

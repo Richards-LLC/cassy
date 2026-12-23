@@ -1,4 +1,4 @@
-// app-test #[test]
+#[test]
 pub fn ct2_p3_operator_mirror_unchanged_transcript_is_not_read() {
     let (temp, root, queue) = terminal_session(codex_turn_at(
         "status",
@@ -34,7 +34,7 @@ pub fn ct2_p3_operator_mirror_unchanged_transcript_is_not_read() {
     assert_eq!(operator_replies(&queue).len(), 1);
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p3_operator_mirror_toggle_between_polls_excludes_private_turn() {
     let (temp, root, queue) = terminal_session(vec![]);
     let mut config = crate::config::Config::default();
@@ -85,7 +85,7 @@ pub fn ct2_p3_operator_mirror_toggle_between_polls_excludes_private_turn() {
     assert_eq!(replies[0].message, "Public reply");
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p3_operator_mirror_resume_starts_at_config_save() {
     let (temp, root, queue) = terminal_session(vec![]);
     let mut config = crate::config::Config::default();
@@ -125,7 +125,7 @@ pub fn ct2_p3_operator_mirror_resume_starts_at_config_save() {
     assert_eq!(replies[0].message, "Reply before first enabled poll.");
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p3_operator_mirror_excludes_workers_and_other_sessions() {
     for (role, status, session) in [
         (AgentRole::Worker, cas_types::AgentStatus::Idle, "factory-1"),
@@ -183,7 +183,7 @@ pub fn ct2_p3_operator_mirror_defaults_on_when_unset() {
     );
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p3_operator_mirror_cursor_invalidates_on_source_and_file_changes() {
     let (temp, root, queue) = terminal_session(codex_turn_at(
         "status",
@@ -282,7 +282,7 @@ pub fn ct2_p3_operator_mirror_cursor_invalidates_on_source_and_file_changes() {
     assert_eq!(operator_replies(&queue).len(), 2);
 }
 
-// app-test #[test]
+#[test]
 pub fn terminal_operator_prompt_is_captured_before_the_supervisor_finishes() {
     let mut env = crate::test_env_guard::TestEnvGuard::new();
     for (cli, queued) in [
@@ -408,7 +408,7 @@ pub fn terminal_operator_prompt_is_captured_before_the_supervisor_finishes() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p3_operator_mirror_without_prior_send() {
     let (temp, root, queue) = terminal_session(codex_turn_at(
         "unsolicited-status",
@@ -436,7 +436,7 @@ pub fn ct2_p3_operator_mirror_without_prior_send() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p3_operator_mirror_survives_supervisor_state_changes() {
     for status in [
         cas_types::AgentStatus::Idle,
@@ -468,7 +468,7 @@ pub fn ct2_p3_operator_mirror_survives_supervisor_state_changes() {
     }
 }
 
-// app-test #[test]
+#[test]
 pub fn ct2_p3_operator_mirror_opt_out_does_not_backfill_disabled_turns() {
     let question = "Keep this terminal turn private.";
     let (temp, root, queue) = terminal_session(codex_turn_at(

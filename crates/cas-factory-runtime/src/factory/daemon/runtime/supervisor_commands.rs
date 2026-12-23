@@ -26,17 +26,17 @@ const COMMAND_OUTCOME_DEADLINE: Duration = Duration::from_secs(90);
 #[derive(Default)]
 pub struct CommandState {
     restored: bool,
-    records: HashMap<Owner, Record>,
+    pub records: HashMap<Owner, Record>,
     /// Native turn evidence is read off-loop; footer repaint is not a turn.
-    readiness: Option<tokio::task::JoinHandle<Option<bool>>>,
-    readiness_polled: Option<Instant>,
+    pub readiness: Option<tokio::task::JoinHandle<Option<bool>>>,
+    pub readiness_polled: Option<Instant>,
     /// A deliberate restart between the kill and the replacement pane.
-    restart: Option<PendingRestart>,
+    pub restart: Option<PendingRestart>,
     /// The status bar's loaded-build badge, read off-loop (cas-8c4f).
     badge: Option<tokio::task::JoinHandle<Option<String>>>,
     badge_polled: Option<Instant>,
     /// Reload Cassy without a click once an install leaves the supervisor behind (cas-cc14).
-    auto_reload: AutoReload,
+    pub auto_reload: AutoReload,
     /// An MCP panel on screen that no Reload Cassy walk owns: the pane's input count and when it was
     /// first seen at that count. Nothing else closes such a panel, and it holds the pane (cas-1837).
     stray_panel: Option<(u64, Instant)>,
@@ -51,24 +51,24 @@ const AUTO_RELOAD_SCAN: Duration = Duration::from_secs(15);
 #[derive(Default)]
 pub struct AutoReload {
     scan: Option<tokio::task::JoinHandle<Option<String>>>,
-    scanned: Option<Instant>,
+    pub scanned: Option<Instant>,
     /// The installed build the supervisor's MCP lags behind, as of the last scan.
-    lagging: Option<String>,
-    idle: Option<tokio::task::JoinHandle<Option<bool>>>,
+    pub lagging: Option<String>,
+    pub idle: Option<tokio::task::JoinHandle<Option<bool>>>,
     idle_polled: Option<Instant>,
     /// A reconnect that lands on some other build is reported, never retried in a loop.
     attempted: Option<String>,
 }
 /// How often the status bar re-reads which build the supervisor's MCP loaded.
 const BADGE_POLL: Duration = Duration::from_secs(15);
-struct PendingRestart { killed_at: Instant, exited: bool }
+pub struct PendingRestart { pub killed_at: Instant, pub exited: bool }
 /// Replace the pane this long after the kill even if no exit was reported: a
 /// descendant holding the PTY open must not leave the factory without a supervisor.
 const RESTART_EXIT_DEADLINE: Duration = Duration::from_secs(10);
 /// Fallback PTY silence when native turn completion is unavailable. Codex hides its busy text
 /// while it streams a reply, so an idle-looking screen alone is insufficient;
 /// Codex's own turn markers are the busy signal, this is a second guard.
-const COMMAND_SETTLE: Duration = Duration::from_secs(2);
+pub const COMMAND_SETTLE: Duration = Duration::from_secs(2);
 /// A completed reply may still be inside the silence window when its operator
 /// sends a command. Give it time to settle, without waiting on a running turn.
 const COMMAND_SETTLE_WAIT: Duration = Duration::from_secs(3);
@@ -90,9 +90,9 @@ impl CommandState {
         });
     }
 }
-struct Record {
-    receipt: Receipt,
-    started: Instant,
+pub struct Record {
+    pub receipt: Receipt,
+    pub started: Instant,
     at: DateTime<Utc>,
     before: String,
     // Keep the pre-command history when chooser navigation replaces `before`.
@@ -105,7 +105,7 @@ struct Record {
     /// Pane output stream position when the command was typed.
     output_from: u64,
     /// Reload Cassy's live registry PIDs at admission, newest first. The store keeps the newest.
-    reload_before: Vec<u32>,
+    pub reload_before: Vec<u32>,
     /// What sent Reload Cassy, once it is sent ([`Record::reload_sent`]).
     sent: Option<Sent>,
     /// The daemon process that recorded this command.
@@ -116,7 +116,7 @@ struct Record {
     /// observed outcomes across all harnesses persist to agent metadata and mux launch.
     model_pick: Option<ModelPick>,
     /// Reload Cassy's walk through Grok's or agy's MCP panel.
-    menu: Option<Menu>,
+    pub menu: Option<Menu>,
     /// The harness's own reload did not start a new Cassy: the supervisor restarts once its prompt is quiet.
     reload_restart: bool,
 }
@@ -146,7 +146,7 @@ impl Record {
     /// When Reload Cassy was sent, on the process-start clock. While its Enter or panel key is
     /// pending, after either failed, or before the old supervisor is torn down, nothing was sent
     /// and no Cassy proves the reload (cas-b8ab).
-    fn reload_sent(&self) -> Option<u64> {
+    pub fn reload_sent(&self) -> Option<u64> {
         self.sent.as_ref().and_then(Sent::mark)
     }
     fn saved(&self) -> anyhow::Result<serde_json::Value> {
@@ -159,7 +159,7 @@ impl Record {
 /// The supervisor's live Cassy MCP processes with a recorded version, newest first: none when
 /// it is disconnected, several when a stale one outlives its replacement. `None` only when the
 /// registry cannot be read.
-fn registered_cassy_servers(root: &std::path::Path, session: &str, supervisor: &str) -> Option<Vec<crate::factory_binary_skew::ServerVersion>> {
+pub fn registered_cassy_servers(root: &std::path::Path, session: &str, supervisor: &str) -> Option<Vec<crate::factory_binary_skew::ServerVersion>> {
     // No PATH/version probe: the observation is the live process's binary epoch.
     let snapshot = crate::factory_binary_skew::snapshot_with_installed(root, "", Utc::now()).ok()?;
     let mut servers = snapshot.servers.into_iter().filter(|server| {
@@ -173,7 +173,7 @@ fn registered_cassy_servers(root: &std::path::Path, session: &str, supervisor: &
 }
 
 /// The supervisor's one live Cassy MCP, if it has exactly one.
-fn registered_cassy_server(root: &std::path::Path, session: &str, supervisor: &str) -> Option<crate::factory_binary_skew::ServerVersion> {
+pub fn registered_cassy_server(root: &std::path::Path, session: &str, supervisor: &str) -> Option<crate::factory_binary_skew::ServerVersion> {
     let mut servers = registered_cassy_servers(root, session, supervisor)?;
     (servers.len() == 1).then(|| servers.remove(0))
 }
@@ -183,7 +183,7 @@ fn registered_cassy_server(root: &std::path::Path, session: &str, supervisor: &s
 /// than `at`. macOS: the wall microseconds read at `at`, so a later clock change never moves it.
 /// `None` where no comparable start is readable.
 #[cfg(target_os = "linux")]
-fn start_clock_at((at, _): Stamp) -> Option<u64> {
+pub fn start_clock_at((at, _): Stamp) -> Option<u64> {
     // Read the age first: the clock read after it only moves the mark later.
     let ago = u64::try_from(at.elapsed().as_nanos()).ok()?;
     let mut now = std::mem::MaybeUninit::<libc::timespec>::uninit();
@@ -228,7 +228,7 @@ pub fn loaded_badge(server: &crate::factory_binary_skew::ServerVersion) -> Optio
 /// A replacement process proves a reconnect; only the installed build proves a reload. The
 /// replacement is the newest live Cassy MCP outside `before` born strictly after the reload was
 /// `sent` ([`Record::reload_sent`]): no Cassy born before then, registered or not, ever stands in for it.
-fn reload_observation(root: &std::path::Path, session: &str, supervisor: &str, before: &[u32], sent: Option<u64>) -> Option<(Phase, String)> {
+pub fn reload_observation(root: &std::path::Path, session: &str, supervisor: &str, before: &[u32], sent: Option<u64>) -> Option<(Phase, String)> {
     let sent = sent?;
     let server = registered_cassy_servers(root, session, supervisor)?.into_iter().find(|server| !before.contains(&server.pid)
         && cas_runtime::process_liveness::read_pid_starttime(server.pid).is_some_and(|started| started > sent))?;
@@ -251,7 +251,7 @@ impl FactoryDaemon {
         Command::entries(harness)
     }
 
-    fn restore_supervisor_commands(&mut self) -> anyhow::Result<()> {
+    pub fn restore_supervisor_commands(&mut self) -> anyhow::Result<()> {
         if self.supervisor_commands.restored { return Ok(()); }
         let rows = durable::load(self.app.cas_dir(), &self.session_name, self.app.supervisor_name())?;
         for row in rows {
@@ -308,7 +308,7 @@ impl FactoryDaemon {
     /// and worker panes keep running. SIGKILL is deliberate. A SessionEnd hook
     /// would announce the supervisor's epics as orphaned and race its successor,
     /// whose registration already records this session's end and retires its row.
-    pub(super) fn take_supervisor_restart_request(&mut self) {
+    pub fn take_supervisor_restart_request(&mut self) {
         let Some(request) = crate::factory_daemon_health::take_supervisor_restart(self.app.cas_dir(), &self.session_name, Utc::now()) else { return };
         let name = self.app.supervisor_name();
         let watchdog = request.requester == super::delivery_probe_jobs::SUPERVISOR_RESTART_REQUESTER;
@@ -380,7 +380,7 @@ impl FactoryDaemon {
 
     /// Start the replacement once the old pane has gone. The armed state clears
     /// first; if launch fails, another attach can retry without stopping workers.
-    pub(super) async fn advance_supervisor_restart(&mut self) {
+    pub async fn advance_supervisor_restart(&mut self) {
         let Some(pending) = &self.supervisor_commands.restart else { return };
         if !pending.exited && pending.killed_at.elapsed() < RESTART_EXIT_DEADLINE { return; }
         if let Err(error) = self.restore_supervisor_commands() { tracing::warn!(%error, "command restore deferred before supervisor restart"); return; }
@@ -722,7 +722,7 @@ fn registered_supervisor(cas_dir: &std::path::Path, session: &str, supervisor: &
         .max_by_key(|agent| (agent.status == cas_types::AgentStatus::Active, agent.registered_at))
 }
 
-pub(super) fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli) -> Option<std::path::PathBuf> {
+pub fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli) -> Option<std::path::PathBuf> {
     let agent = registered_supervisor(cas_dir, session, supervisor)?;
     if cli == cas_mux::SupervisorCli::Codex {
         if let Some(native) = agent.cc_session_id.as_deref().filter(|id| !id.starts_with("codex-")) {
@@ -757,7 +757,7 @@ pub(super) fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, su
 
 /// Read the running session, not `claude --version`: an install can replace
 /// that executable while an older supervisor is still alive.
-fn verify_claude_reload_version(root: &std::path::Path, session: &str, supervisor: &str) -> anyhow::Result<()> {
+pub fn verify_claude_reload_version(root: &std::path::Path, session: &str, supervisor: &str) -> anyhow::Result<()> {
     const MINIMUM: [u64; 3] = [2, 1, 311];
     let observed = supervisor_transcript(root, session, supervisor, cas_mux::SupervisorCli::Claude)
         .and_then(|path| cas_observe::worker_liveness::read_jsonl_tail(&path, 256 * 1024))
@@ -823,7 +823,7 @@ pub(super) fn command_turn_idle(root: &std::path::Path, session: &str, superviso
 
 fn native_turn_idle(path: &std::path::Path, cli: cas_mux::SupervisorCli) -> Option<bool> {
     if cli == cas_mux::SupervisorCli::Codex { return codex_turn_open(path).map(|open| !open); }
-    let turns = mcp().latest_turn_observations(path, cli);
+    let turns = cas_observe::harness_observation::latest_turn_observations(path, cli);
     if turns.completion.is_some() { Some(true) }
     else if turns.wake.is_some() { Some(false) }
     else { None }
@@ -921,7 +921,7 @@ fn hook_observation(cas_dir: &std::path::Path, session: &str, supervisor: &str, 
 impl FactoryDaemon {
     /// Keep the status bar's supervisor build badge current. The registry read
     /// runs off the loop; the badge changes only when a new process loads.
-    pub(super) fn refresh_supervisor_cassy_badge(&mut self) {
+    pub fn refresh_supervisor_cassy_badge(&mut self) {
         if let Some(job) = self.supervisor_commands.badge.take_if(|job| job.is_finished()) {
             if let Some(Ok(badge)) = futures_util::FutureExt::now_or_never(job) { self.app.supervisor_cassy_badge = badge; }
         }
@@ -934,7 +934,7 @@ impl FactoryDaemon {
     /// Reconnect a Claude supervisor still on an older Cassy MCP at its next quiet
     /// moment (cas-cc14): the same idle gates as a queued command, no receipt, and it
     /// yields to any operator command or restart in flight.
-    pub(super) fn advance_auto_reload(&mut self) {
+    pub fn advance_auto_reload(&mut self) {
         let claude = self.app.mux.supervisor()
             .is_some_and(|pane| !pane.has_exited() && pane.harness() == cas_mux::SupervisorCli::Claude);
         let auto = &mut self.supervisor_commands.auto_reload;
@@ -978,7 +978,7 @@ impl FactoryDaemon {
     }
     /// Keep an authenticated queued command until the current native turn ends.
     /// This runs independently of browser polling and never waits on the daemon loop.
-    pub(super) fn advance_queued_command(&mut self) {
+    pub fn advance_queued_command(&mut self) {
         if let Err(error) = self.restore_supervisor_commands() { tracing::warn!(%error, "command restore deferred"); return; }
         if self.app.mux.supervisor().is_some_and(|pane| pane.has_exited()) {
             if let Err(error) = self.abandon_queued_supervisor_commands() { tracing::warn!(%error, "command abandonment deferred"); }
@@ -1124,7 +1124,7 @@ impl FactoryDaemon {
     /// the pane only while `Menu::lost` says so; the moment it does not, it sends nothing more.
     /// A panel that does not behave, or a restart the registry never shows, queues the supervisor
     /// restart behind the same idle gate as any command and never kills at once.
-    pub(super) async fn advance_reload_menu(&mut self) {
+    pub async fn advance_reload_menu(&mut self) {
         enum Then { Wait, Save, Queue }
         let walking = self.supervisor_commands.records.values().any(|record| record.menu.as_ref().is_some_and(|menu| menu.stage != Stage::Verifying));
         let Some(pane) = self.app.mux.supervisor().filter(|pane| !pane.has_exited()) else {
@@ -1276,7 +1276,7 @@ impl FactoryDaemon {
     /// Reserve a receipt that types nothing now: queued work, or an outcome
     /// already known at admission. The queued command it `replaces` ends only once
     /// the reservation holds, and before the queue advances (cas-47995).
-    fn record_command(&mut self, owner: Owner, command: Command, reload_before: Vec<u32>, phase: Phase, detail: String, replaces: Option<&Owner>) -> anyhow::Result<DaemonMessage> {
+    pub fn record_command(&mut self, owner: Owner, command: Command, reload_before: Vec<u32>, phase: Phase, detail: String, replaces: Option<&Owner>) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
         let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
         let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: None, hook: None, last_key: None, output_from: 0, reload_before, sent: None, birth: current_birth(), shell: None, model_pick: None, menu: None, reload_restart: false };
@@ -1342,7 +1342,7 @@ impl FactoryDaemon {
             model_line(cli, &pick, &models)
         }).await?.map_err(|reason| anyhow::anyhow!(reason))
     }
-    pub(super) async fn dispatch_supervisor_command(&mut self, request: Request, client_ref: String, attribution: MessageAttribution) -> anyhow::Result<DaemonMessage> {
+    pub async fn dispatch_supervisor_command(&mut self, request: Request, client_ref: String, attribution: MessageAttribution) -> anyhow::Result<DaemonMessage> {
         anyhow::ensure!(attribution.operator_verified, "Commands require an authenticated hub relay.");
         self.restore_supervisor_commands()?;
         let result = self.dispatch_supervisor_command_inner(request, client_ref, attribution).await;

@@ -423,7 +423,7 @@ impl FactoryDaemon {
     /// Inject a re-checked prompt batch, in order: a prompt the fresh read
     /// retracted is dropped, and an assignment wake uses the task state the
     /// job read with it (cas-4491f).
-    pub(in super::super) async fn inject_rechecked_batch(
+    pub async fn inject_rechecked_batch(
         &mut self,
         batch: runtime::factory_jobs::DeliverabilityBatch,
         store_worker: &runtime::store_worker::StoreWorker,
@@ -492,7 +492,7 @@ impl FactoryDaemon {
     /// every queued store write land, each step bounded by `timeout` so a
     /// wedged write cannot hang shutdown (cas-54a2). Returns whether the
     /// store worker went idle.
-    pub(in super::super) fn finish_shutdown_writes(
+    pub fn finish_shutdown_writes(
         &mut self,
         store_worker: &runtime::store_worker::StoreWorker,
         timeout: Duration,

@@ -1,6 +1,6 @@
 use super::*;
 
-// app-test #[test]
+#[test]
 pub fn owner_notices_wake_only_with_daemon_authority() {
     // cas-5a84: merge_outcome and batch_receipt_offer reached an idle
     // supervisor 47-64 min late because only listed kinds woke.

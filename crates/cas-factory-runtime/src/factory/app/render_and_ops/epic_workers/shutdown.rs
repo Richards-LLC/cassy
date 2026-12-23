@@ -594,7 +594,7 @@ impl FactoryApp {
         });
     }
 
-    pub(super) fn start_worker_cleanup(&mut self, request: DeferredWorkerCleanup) {
+    pub fn start_worker_cleanup(&mut self, request: DeferredWorkerCleanup) {
         let name = request.agent.name.clone();
         let cas_dir = self.cas_dir().to_path_buf();
         let recovery_path = request.path(&cas_dir);

@@ -76,7 +76,7 @@ fn fixture(
     (temp, daemon, queue, row)
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_031e_normal_probe_runs_under_enforced_daemon_step() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, mut daemon, queue, row) = fixture(true);
@@ -107,7 +107,7 @@ pub async fn cas_031e_normal_probe_runs_under_enforced_daemon_step() {
     );
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_031e_poison_idle_probe_runs_under_enforced_daemon_step() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, mut daemon, queue, row) = fixture(false);
@@ -175,7 +175,7 @@ pub fn cas_031e_old_probe_read_panics_under_enforcement_control() {
     );
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_031e_superseded_message_discards_its_held_probe_result() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, mut daemon, queue, row) = fixture(true);
@@ -251,7 +251,7 @@ pub async fn cas_031e_superseded_message_discards_its_held_probe_result() {
     );
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_cc89_whole_poison_sweep_runs_under_enforced_daemon_step() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, mut daemon, queue, row) = fixture(false);
@@ -434,7 +434,7 @@ async fn setup_pointer(
         .join("inboxes/worker-a.json")
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_cc89_pointer_failure_releases_claim_and_retry_delivers_once() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, mut daemon, queue, row) = fixture(false);
@@ -511,7 +511,7 @@ pub async fn cas_cc89_pointer_failure_releases_claim_and_retry_delivers_once() {
     );
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_cc89_idle_validation_discards_acked_replaced_and_dead_rows() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for change in ["ack", "replace", "death"] {
@@ -595,7 +595,7 @@ pub async fn cas_cc89_idle_validation_discards_acked_replaced_and_dead_rows() {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_cc89_slow_flag_revalidation_does_not_hold_the_store_writer() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, mut daemon, queue, row) = fixture(false);
@@ -665,7 +665,7 @@ pub async fn cas_cc89_slow_flag_revalidation_does_not_hold_the_store_writer() {
     );
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_cc89_reset_cancels_a_claimed_pointer_before_file_delivery() {
     for acknowledged in [false, true] {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -735,7 +735,7 @@ pub async fn cas_cc89_reset_cancels_a_claimed_pointer_before_file_delivery() {
     }
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_cc89_shutdown_releases_a_pointer_claim_waiting_on_the_writer() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, mut daemon, queue, row) = fixture(false);
@@ -780,7 +780,7 @@ pub fn cas_cc89_old_sweep_shape_panics_under_enforcement_control() {
         .unwrap();
 }
 
-// app-test #[tokio::test]
+#[tokio::test]
 pub async fn cas_cc89_stopped_worker_does_not_starve_pointer_or_bounce() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, mut daemon, queue, row) = fixture(false);

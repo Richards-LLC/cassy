@@ -3,8 +3,8 @@
 //! Harness hook JSON carries only the submitted prompt. The factory delivery
 //! authority persists a short-lived envelope *before* it injects the exact
 //! payload. Hook dispatch atomically consumes that envelope, keeping sender
-//! authority out of rendered prompt text. Only the `cas` application's PTY
-//! delivery writes envelopes (`cas-cli/src/ops/delivery_provenance.rs`);
+//! authority out of rendered prompt text. Only the factory runtime's
+//! PTY delivery writes envelopes (`daemon/runtime/delivery/provenance.rs`);
 //! this crate reads them.
 
 use std::fs::{self, OpenOptions};
@@ -14,9 +14,9 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use cas_core::hooks::types::{MachinePromptOrigin, MachinePromptProvenance};
+use cas_core::hooks::types::MachinePromptProvenance;
 
-/// The directory and record `cas-cli/src/ops/delivery_provenance.rs` writes.
+/// The directory and record the factory runtime's `delivery/provenance.rs` writes.
 const ENVELOPE_DIR: &str = "hook-delivery-provenance";
 
 #[derive(Deserialize)]
@@ -30,17 +30,6 @@ struct PendingEnvelope {
 
 fn envelope_dir(cas_root: &Path) -> PathBuf {
     cas_root.join(ENVELOPE_DIR)
-}
-
-/// Classify a delivery source without looking at the delivered display text.
-pub fn origin_for_source(source: &str) -> MachinePromptOrigin {
-    if source.eq_ignore_ascii_case("director") {
-        MachinePromptOrigin::DirectorGenerated
-    } else if source.starts_with("lifecycle-wake:") {
-        MachinePromptOrigin::LifecycleRelay
-    } else {
-        MachinePromptOrigin::AgentAuthored
-    }
 }
 
 /// Consume exactly one envelope for `payload`, if the delivery authority made

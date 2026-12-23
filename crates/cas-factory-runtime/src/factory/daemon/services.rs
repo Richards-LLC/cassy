@@ -1,9 +1,9 @@
 //! The factory supplies the same callbacks to daemon startup, the event loop
 //! and detached jobs that run without a FactoryDaemon instance.
 
-use cas_store::{QueuedPrompt, Reminder};
+use cas_store::Reminder;
 use chrono::{DateTime, Local};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -13,6 +13,7 @@ pub fn install<H: Host + 'static>(host: &'static H) {
     crate::host_slot::install(&HOST, host as &'static dyn Host, std::any::TypeId::of::<H>());
 }
 
+#[track_caller]
 pub fn hooks() -> &'static dyn Host {
     crate::host_slot::get(&HOST).expect("Cassy daemon runtime host is not installed")
 }
@@ -30,7 +31,6 @@ pub trait Host: Send + Sync {
     fn hub_root(&self) -> anyhow::Result<PathBuf>;
     fn released_requests(&self, root: &Path, session: &str) -> HashSet<i64>;
 
-    fn transcript_has_in_flight_tool_call(&self, path: &Path, cli: cas_mux::SupervisorCli) -> bool;
     fn promotion_from_reminder(&self, root: &Path, reminder: &Reminder) -> anyhow::Result<()>;
     fn record_grok_usage(&self, home: &Path, screen: &str, now: DateTime<Local>) -> Option<String>;
     #[cfg(feature = "mcp-proxy")]
@@ -48,23 +48,4 @@ pub trait Host: Send + Sync {
         deadline: crate::bounded_process::Deadline,
         call: &mut dyn FnMut(&str, serde_json::Value) -> Result<serde_json::Value, VioletFailure>,
     ) -> anyhow::Result<()>;
-
-    fn redact_secrets(&self, text: String) -> String;
-    fn is_harness_prompt(&self, prompt: &str) -> bool;
-    fn envelope_ids(&self, prompt: &str) -> Vec<i64>;
-    fn wake_named_ids(&self, prompt: &str) -> Vec<i64>;
-    fn inbox_label(
-        &self,
-        row: &QueuedPrompt,
-        senders: &HashMap<String, String>,
-        aliases: &[String],
-    ) -> &'static str;
-    fn register_provenance(
-        &self,
-        root: &Path,
-        recipient: &str,
-        payload: &str,
-        source: &str,
-        id: Option<i64>,
-    ) -> std::io::Result<()>;
 }

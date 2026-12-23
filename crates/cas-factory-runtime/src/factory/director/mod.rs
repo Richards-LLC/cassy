@@ -7,11 +7,12 @@
 pub mod activity;
 pub mod agent_helpers;
 pub mod changes;
-mod data;
+pub mod data;
 pub mod events;
 pub mod factory_radar;
-mod integration;
-pub use integration::{DirectorHost, Liveness, Observation, StallEvidence, install};
+pub mod integration;
+pub use cas_workflow::decision_notes::{blocker_note_after_park, hold_decision_after_park, notes_await_decision};
+pub use integration::{DirectorHost, Liveness, Observation, install};
 pub mod mission_epic;
 pub mod mission_workers;
 pub mod panel;
@@ -35,8 +36,7 @@ pub use events::{
 // idle-nudge decision (queue_and_events.rs) so the "is this worker really
 // idle, not just between turns" heuristic has one definition.
 pub use events::{
-    beside_crown, blocker_note_after_park, delivery_marked_ready, hold_decision_after_park,
-    notes_await_decision, merge_target_for_task,
+    beside_crown, delivery_marked_ready, merge_target_for_task,
     supervisor_actionable_state_with_classifiers, supervisor_reminder_watches_epic_release,
     task_delivery_ref, DeliveryHold,
     FRESH_HEARTBEAT_SECS, RECENT_ACTIVITY_SECS,

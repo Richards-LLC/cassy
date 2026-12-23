@@ -361,7 +361,7 @@ struct Retry {
 }
 
 #[derive(Default)]
-pub(super) struct Retries {
+pub struct Retries {
     pub(super) probes: ProbeCache,
     entries: HashMap<String, Retry>,
     /// One relay per unchanged worker/task/delivery/completed-run episode.

@@ -2,6 +2,10 @@
 
 use super::*;
 pub use cas_observe::transcripts::*;
+pub use cas_observe::usage_limits::{
+    auth_failure_evidence_at, read_transcript_tail, supervisor_auth_failure_evidence,
+    worker_auth_failure_evidence,
+};
 
 /// `~/.claude/projects` — Claude Code's per-user transcript root.
 /// Returns `None` if the user's home dir isn't resolvable.
@@ -128,104 +132,6 @@ pub(crate) fn worker_reports_usage_limit(
         worker_usage_limit_evidence(cas_root, agent),
         UsageLimitEvidence::Limited { .. }
     )
-}
-
-/// Account health read from the worker's own transcript.
-///
-/// The sibling of [`worker_usage_limit_evidence`] for the failure that hides
-/// even better than an exhausted account: a harness that cannot authenticate
-/// ends its first turn in about a second and then heartbeats forever, so the
-/// worker reads as live, assigned and merely slow (cas-8a55).
-pub fn worker_auth_failure_evidence(
-    cas_root: &std::path::Path,
-    agent: &cas_types::Agent,
-) -> crate::factory_auth_health::AuthFailureEvidence {
-    auth_failure_evidence_at(
-        worker_transcript_path_for_agent(cas_root, agent).as_deref(),
-        worker_cli_from_agent(agent),
-    )
-}
-
-/// GH #1319: account health of a supervisor's own harness, read from its
-/// transcript. A logged-out supervisor heartbeats like a healthy one while
-/// every turn it is given ends in "Login expired · Please run /login".
-pub fn supervisor_auth_failure_evidence(
-    cas_root: &std::path::Path,
-    agent: &cas_types::Agent,
-) -> crate::factory_auth_health::AuthFailureEvidence {
-    let cli = supervisor_cli_from_agent(agent);
-    let project = agent
-        .metadata
-        .get("clone_path")
-        .filter(|path| !path.trim().is_empty())
-        .cloned()
-        .or_else(|| cas_root.parent().map(|path| path.to_string_lossy().into_owned()));
-    let transcript = resolve_worker_transcript_path_for_account(
-        project.as_deref(),
-        agent.cc_session_id.as_deref().unwrap_or(&agent.id),
-        cli,
-        agent.metadata.get("supervisor_account_dir").map(String::as_str),
-    );
-    // cas-2db0: this runs on every presence heartbeat. Re-read the tail only
-    // when the transcript's mtime or size moved since the last beat.
-    type Seen = (std::time::SystemTime, u64, crate::factory_auth_health::AuthFailureEvidence);
-    static SCANS: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Seen>>,
-    > = std::sync::LazyLock::new(Default::default);
-    let Some(path) = transcript else {
-        return auth_failure_evidence_at(None, cli);
-    };
-    let stamp = std::fs::metadata(&path)
-        .ok()
-        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-    if let Some((modified, len)) = stamp
-        && let Some((seen_modified, seen_len, evidence)) =
-            SCANS.lock().ok().and_then(|scans| scans.get(&path).cloned())
-        && (seen_modified, seen_len) == (modified, len)
-    {
-        return evidence;
-    }
-    let evidence = auth_failure_evidence_at(Some(&path), cli);
-    if let (Some((modified, len)), Ok(mut scans)) = (stamp, SCANS.lock()) {
-        // cas-ceeb: one entry per supervisor transcript this process has
-        // seen; a session churn past the bound starts the cache afresh.
-        const MAX_SCANS: usize = 64;
-        if scans.len() >= MAX_SCANS && !scans.contains_key(&path) {
-            scans.clear();
-        }
-        scans.insert(path, (modified, len, evidence.clone()));
-    }
-    evidence
-}
-
-pub(super) fn auth_failure_evidence_at(
-    transcript: Option<&std::path::Path>,
-    cli: cas_mux::SupervisorCli,
-) -> crate::factory_auth_health::AuthFailureEvidence {
-    use crate::factory_auth_health::AuthFailureEvidence;
-    let Some(tail) = transcript.and_then(read_transcript_tail) else {
-        return AuthFailureEvidence::Unavailable;
-    };
-    match cli {
-        cas_mux::SupervisorCli::Codex => {
-            crate::factory_auth_health::codex_rollout_auth_failure(&tail)
-        }
-        cas_mux::SupervisorCli::Claude => {
-            crate::factory_auth_health::claude_transcript_auth_failure(&tail)
-        }
-        cas_mux::SupervisorCli::Agy => {
-            crate::factory_auth_health::agy_transcript_auth_failure(&tail)
-        }
-        // Harnesses without a transcript reader must not be reported as
-        // failing on evidence nobody collected.
-        _ => AuthFailureEvidence::Unavailable,
-    }
-}
-
-/// Bounded tail read shared by the transcript scanners. A transcript can grow
-/// without limit; the terminal records that matter are always at its end.
-pub(super) fn read_transcript_tail(path: &std::path::Path) -> Option<String> {
-    super::super::worker_liveness::read_jsonl_tail(path, 256 * 1024).map(|(_, tail)| tail)
 }
 
 pub(super) fn codex_rollout_reports_usage_limit(

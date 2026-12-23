@@ -3350,9 +3350,6 @@ mod workflow_bindings {
             Ok(Box::new(serde_json::from_slice::<SessionMetadata>(bytes)?))
         }
 
-        fn valid_session_name(&self, session: &str) -> bool {
-            ui::valid_session_name(session)
-        }
     }
 
     /// One autostaff pass's operator-authority spawner.

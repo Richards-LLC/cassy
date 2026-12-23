@@ -1237,7 +1237,7 @@ impl FactoryDaemon {
     }
 
     /// Release daemon-owned resources and end this factory session.
-    pub(super) async fn cleanup(&mut self) -> anyhow::Result<()> {
+    pub async fn cleanup(&mut self) -> anyhow::Result<()> {
         // Teardown ends every queued command. Recording that is best-effort:
         // a failing receipt store must never skip the teardown below.
         if let Err(error) = self.abandon_queued_supervisor_commands() {

@@ -221,14 +221,6 @@ impl SqliteArtifactStore {
         self.record_local_with_publication(artifact, None, None)
     }
 
-    pub fn record_local_with_preview(
-        &self,
-        artifact: &NewArtifact,
-        task_relative_path: Option<&str>,
-    ) -> Result<PublishedArtifact> {
-        self.record_local_with_publication(artifact, task_relative_path, None)
-    }
-
     pub fn record_local_with_publication(
         &self,
         artifact: &NewArtifact,

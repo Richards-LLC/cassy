@@ -712,6 +712,10 @@ pub fn pointer_wake_payload_at(
 /// cas-1f0c (contract v2 P1.4): what the daemon writes to a Claude Teams inbox
 /// for queued message `notification_id`. A pointer, never the body.
 ///
+/// cas-02e81c1a: a directed worker row gets no Teams copy at first; its one
+/// input is typed into the pane. This text serves broadcasts, supervisor rows
+/// and rows an earlier daemon already copied.
+///
 /// Claude Code takes an inbox row into its own pending store as soon as it is
 /// written and renders it as a `<teammate-message>` at the recipient's next
 /// turn boundary; a written body cannot be withdrawn. Meanwhile the CAS hooks

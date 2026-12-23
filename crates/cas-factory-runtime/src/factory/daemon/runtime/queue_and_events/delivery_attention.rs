@@ -512,8 +512,9 @@ impl FactoryDaemon {
     /// renders the row for that recipient, and the teammate turn that carries
     /// the body records it (cas-7bfa).
     ///
-    /// Only rows this daemon wrote a pointer for qualify: a non-urgent row to
-    /// a Claude Teams recipient whose body a hook can show. The store claims
+    /// Only a non-urgent row to a Claude Teams worker qualifies, sent as a
+    /// pointer or, when no hook can show its body, typed whole into the pane
+    /// (cas-02e81c1a). The store claims
     /// each fallback once, durably; a failed write releases the claim so a
     /// later sweep retries. (A crash between claim and write leaves the claim
     /// held: the row is then read by `inbox_poll`, which the pointer names.)
@@ -553,7 +554,7 @@ impl FactoryDaemon {
         let workers = self.app.worker_names().to_vec();
         let supervisor = self.app.supervisor_name().to_string();
         for (row, recipient) in rows {
-            if !recipients.contains(&recipient) || !cas_store::fits_hook_surface(&row.prompt) { continue; }
+            if !recipients.contains(&recipient) { continue; }
             let key = format!("teams-fallback:{}:{recipient}", row.id);
             if self.queue_jobs.poison_jobs.pointers.contains_key(&key) { continue; }
             // Failed phases remain owned until they settle; cap admission, not retries.

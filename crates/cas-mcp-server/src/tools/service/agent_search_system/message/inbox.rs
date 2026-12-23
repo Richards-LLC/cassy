@@ -424,8 +424,16 @@ impl CasService {
                 // transport's own copy (`claude_teams_inbox_text`), which shows
                 // at the recipient's next turn boundary. A poll right after the
                 // wake names it instead of paying for the body twice.
+                // cas-02e81c1a: a body typed into the pane has no such copy;
+                // a poll for it means it did not arrive.
                 InboxRedelivery::MarkRedelivery
                     if !cas_store::fits_hook_surface(&message.prompt)
+                        && !queue
+                            .message_delivery_report(message.id)
+                            .ok()
+                            .flatten()
+                            .and_then(|report| report.wake_attempt_detail)
+                            .is_some_and(|detail| detail.starts_with(cas_store::PANE_DELIVERY_DETAIL_PREFIX))
                         && message.processed_at.is_some_and(|at| {
                             (now - at).num_seconds() <= INBOX_REPLAY_AFTER_SECS
                         }) =>

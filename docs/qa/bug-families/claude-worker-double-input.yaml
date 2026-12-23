@@ -1,0 +1,3 @@
+title: A directed message or detached check reaches a Claude Teams worker as one input, and a second is sent only when the worker has no receipt for the first
+tasks: [cas-02e81c1a]
+journeys: [FACTORY-SUPERVISE]

@@ -72,7 +72,7 @@ async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered
     assert_eq!(report.wake, cas_store::ObservationStatus::Unobserved);
     assert_eq!(
         report.wake_attempt_detail,
-        Some(crate::ui::factory::daemon::runtime::queue_and_events::delivery_probes::normal_delivery_watchdog_flag_detail(crate::ui::factory::daemon::runtime::queue_and_events::NormalDeliveryTurnEvidence::NoTurn, false, true)),
+        Some(crate::ui::factory::daemon::runtime::queue_and_events::delivery_probes::normal_delivery_watchdog_flag_detail(crate::ui::factory::daemon::runtime::queue_and_events::NormalDeliveryTurnEvidence::NoTurn, false, true, true)),
         "the flag after a typed nudge says it followed that nudge"
     );
     let narrative = subdir_hooks().wake_attempt_narrative(report.wake_attempt, report.wake);

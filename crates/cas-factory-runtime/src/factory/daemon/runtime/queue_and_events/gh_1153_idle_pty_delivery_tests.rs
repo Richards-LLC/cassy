@@ -184,6 +184,7 @@ pub async fn deliver_to_idle_worker_from(source: &str, origin: Option<&cas_store
             nudges: 0,
             next_check_at: None,
             startup_pane: None,
+            typed: true,
         },
     );
     Fixture {
@@ -205,15 +206,24 @@ pub async fn cas_47cb_completion_watchdog_keeps_sender_and_delivery_facts() {
     ] {
         let Fixture { _tmp, mut daemon, queue, row, .. } =
             deliver_to_idle_worker_from(source, origin.as_ref()).await;
-        let before = queue.message_delivery_report(row).unwrap().unwrap();
-        daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
+        // The delivery's own bookkeeping decides which rows are watched.
+        let watch = daemon.normal_delivery_probes.remove(&row).unwrap();
+        daemon.finish_direct_delivery(
+            super::super::inject_commands::DirectDelivery {
+                message_batch: Vec::new(), message_senders: Vec::new(),
+                queued: queue.queued_prompt(row).unwrap().unwrap(),
+                pane_target: WORKER.into(), generation: 0, wake_deferred: false,
+                prior_copy_unread: false, nudge_only: false, renudge_granted: false,
+                urgent_wake_probe_opened: false, delivery_started_at_utc: watch.delivered_at_utc,
+            },
+            Ok(super::super::delivery::NudgeReport::pty_delivered(InjectOutcome::Delivered)),
+        );
         if origin == Some(cas_store::QueueOrigin::Daemon) {
             assert!(!daemon.normal_delivery_probes.contains_key(&row));
-            let after = queue.message_delivery_report(row).unwrap().unwrap();
-            assert_eq!(after.wake_attempt, before.wake_attempt);
-            assert_eq!(after.delivered_at, before.delivered_at);
             assert!(queue.queued_prompt(row).unwrap().unwrap().acked_at.is_none());
         } else {
+            daemon.normal_delivery_probes.get_mut(&row).unwrap().delivered_at = watch.delivered_at;
+            daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
             assert_eq!(daemon.normal_delivery_probes[&row].nudges, 1);
             // Sender IDs are machine identities, not a pin on human wording.
             let deadline = Instant::now() + Duration::from_secs(3);
@@ -483,8 +493,8 @@ pub async fn draft_held_watchdog_nudges_are_never_reported_sent_cas_1568() {
     daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
     let flag = queue.message_delivery_report(row).unwrap().unwrap().wake_attempt_detail;
     let evidence = super::NormalDeliveryTurnEvidence::NoTurn;
-    assert_eq!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, false)));
-    assert_ne!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, true)));
+    assert_eq!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, false, true)));
+    assert_ne!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, true, true)));
     assert!(!daemon.normal_delivery_probes.contains_key(&row), "the supervisor was told instead");
 }
 
@@ -577,6 +587,7 @@ pub async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas
             nudges: 0,
             next_check_at: None,
             startup_pane: None,
+            typed: true,
         });
     }
     daemon.resolve_normal_delivery_probes(queue.as_ref()).await;

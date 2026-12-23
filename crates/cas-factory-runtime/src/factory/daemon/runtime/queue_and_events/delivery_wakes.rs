@@ -1562,6 +1562,19 @@ impl FactoryDaemon {
         }
     }
 
+    /// cas-02e81c1a: a directed row whose one input is typed into a Claude
+    /// Teams worker's pane. No Stop hook shows inbox rows and there is no
+    /// Teams copy to open a turn, so once the transcript shows the turn ended
+    /// the row wakes the worker, whoever sent it. A parked harness repaints,
+    /// so pane silence is not required. `None` keeps the ordinary policy.
+    pub(super) fn turn_ended_wake(&self, pane_target: &str, pane: PaneWakeState) -> Option<WakeDecision> {
+        self.prepared_turn_completed(pane_target).then(|| {
+            Self::parked_worker_veto(pane).unwrap_or_else(|| {
+                WakeDecision::allow("worker transcript shows its turn ended; pane repaint is not work")
+            })
+        })
+    }
+
     /// The hard vetoes for waking a parked worker: an operator draft, a pane
     /// not ready for injection, or a tool call the submit CR would answer.
     fn parked_worker_veto(pane: PaneWakeState) -> Option<WakeDecision> {

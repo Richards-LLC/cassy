@@ -1166,6 +1166,7 @@ pub async fn cas_58a3_worker_exit_writes_nothing_inside_the_enforced_step() {
         nudges: 0,
         next_check_at: None,
         startup_pane: None,
+        typed: true,
     };
     let live = daemon.queue_jobs.normal_probe_jobs.track(42, &probe);
     daemon.normal_delivery_probes.insert(42, probe);

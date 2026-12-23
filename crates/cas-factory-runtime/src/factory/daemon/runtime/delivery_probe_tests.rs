@@ -71,6 +71,7 @@ fn fixture(
             nudges: 0,
             next_check_at: None,
             startup_pane: None,
+            typed: true,
         },
     );
     (temp, daemon, queue, row)

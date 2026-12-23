@@ -317,19 +317,21 @@ pub fn watchdog_row_records_are_truthful_gh_1153() {
         normal_delivery_watchdog_nudge_record,
     };
 
-    let (attempt, detail) = normal_delivery_watchdog_nudge_record(
-        &Ok(cas_mux::InjectOutcome::Delivered),
-        NormalDeliveryTurnEvidence::NoTurn,
-    );
-    assert_eq!(attempt, cas_store::WakeAttempt::Fired);
-
-    let (attempt, detail) = normal_delivery_watchdog_nudge_record(
-        &Ok(cas_mux::InjectOutcome::DeferredComposerDirty),
-        NormalDeliveryTurnEvidence::NoTurn,
-    );
-    assert_eq!(attempt, cas_store::WakeAttempt::Failed);
-
-    let flag = normal_delivery_watchdog_flag_detail(NormalDeliveryTurnEvidence::NoTurn, false, true);
+    // cas-02e81c1a: a record never changes which transport carried the row.
+    for typed in [true, false] {
+        for (nudge, expected) in [
+            (Ok(cas_mux::InjectOutcome::Delivered), cas_store::WakeAttempt::Fired),
+            (Ok(cas_mux::InjectOutcome::DeferredComposerDirty), cas_store::WakeAttempt::Failed),
+        ] {
+            let (attempt, detail) = normal_delivery_watchdog_nudge_record(
+                &nudge, NormalDeliveryTurnEvidence::NoTurn, typed,
+            );
+            assert_eq!(attempt, expected);
+            assert_eq!(detail.starts_with(cas_store::PANE_DELIVERY_DETAIL_PREFIX), typed);
+        }
+        let flag = normal_delivery_watchdog_flag_detail(NormalDeliveryTurnEvidence::NoTurn, false, true, typed);
+        assert_eq!(flag.starts_with(cas_store::PANE_DELIVERY_DETAIL_PREFIX), typed);
+    }
 }
 
 #[test]

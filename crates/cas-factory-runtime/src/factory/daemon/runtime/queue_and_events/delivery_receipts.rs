@@ -211,6 +211,8 @@ impl FactoryDaemon {
             .as_ref()
             .map(|report| report.wake)
             .unwrap_or_default();
+        let typed = inject_result.as_ref()
+            .is_ok_and(|report| report.channel == super::super::delivery::DeliveryChannel::Pty);
         let inject_result = inject_result.map(|report| report.outcome);
         if !matches!(&inject_result, Ok(cas_mux::InjectOutcome::Delivered)) {
             self.queue_jobs.release_inject_claim(
@@ -601,7 +603,15 @@ impl FactoryDaemon {
             // proves transport.  Preserve its output baseline after
             // retiring prior row state so this fresh watchdog probe is not
             // immediately forgotten.
-            if claude_startup || !queued.urgent {
+            // A detached check's completion typed whole into a pane needs no
+            // second wake. A Claude Teams worker got a pointer, so a lost
+            // submit must still be noticed (cas-02e81c1a).
+            let check_body_typed = queued.origin == Some(cas_store::QueueOrigin::Daemon)
+                && queued.source == "worker-check"
+                && super::super::delivery::choose_channel(
+                    self.app.harness_for(&pane_target), self.teams.is_some(),
+                ) == super::super::delivery::DeliveryChannel::Pty;
+            if claude_startup || (!queued.urgent && !check_body_typed) {
                 let normal_delivery_pane = if queued.target == "supervisor" {
                     self.app.supervisor_name().to_string()
                 } else {
@@ -626,6 +636,7 @@ impl FactoryDaemon {
                         nudges: 0,
                         next_check_at: claude_startup.then(|| Instant::now() + Duration::from_secs(1)),
                         startup_pane: claude_startup.then(|| self.app.mux.get(&pane_target).unwrap().spawned_at()),
+                        typed,
                     },
                 );
             }

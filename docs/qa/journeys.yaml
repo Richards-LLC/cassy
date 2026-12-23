@@ -3933,6 +3933,18 @@ bug_families:
   opencode-2x-launch:
     title: OpenCode 2.x refused Cassy's launch, or ran without its role or on another model
     tasks: [cas-d9c5f237]
+  claude-worker-double-input:
+    title: A directed message or detached check reaches a Claude Teams worker as one input, and a second is sent only when the worker has no receipt for the first
+    tasks: [cas-02e81c1a]
+    journeys: [FACTORY-SUPERVISE]
+  codex-long-turn-reply:
+    title: A Codex turn longer than the transcript tail delivers its answer once to the asking device and settles that device's earlier questions in the turn
+    tasks: [cas-594373e1]
+    journeys: [FACTORY-SUPERVISE]
+  single-spawn-brief-contention:
+    title: A committed single-task spawn delivers one brief and one wake after SQLite contention clears, provided the worker still owns the open task
+    tasks: [cas-b853]
+    journeys: [FACTORY-SPAWN]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

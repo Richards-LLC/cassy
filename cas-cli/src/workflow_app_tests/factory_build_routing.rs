@@ -747,6 +747,7 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
             true,
         ),
         ("absent", vec![], false, "", false),
+        ("pinned-here", vec![], false, "", false),
         ("stale", vec![peer("best", 3, 4.0, 91)], false, "", false),
         // cas-25ad: Dec 16 8:12 AM, a peer gone 1,131 s is no receiver to wait for.
         ("departed", vec![peer("best", 3, 4.0, 1131)], false, "", false),
@@ -791,6 +792,9 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         let mut task = cas_types::Task::new(format!("cas-{case}"), "Compile change".into());
         task.description = "Full task description".into();
         task.notes = note.into();
+        if case == "pinned-here" {
+            task.title = format!("{}: compile change", std::env::consts::OS);
+        }
         tasks.add(&task).unwrap();
         if case != "unpushed" { synced(&root, &task.id); }
         let config: crate::config::Config =

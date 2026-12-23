@@ -122,6 +122,14 @@ impl Receiver {
         self.typed().split('\r').filter(|turn| named(turn)).count()
             + self.teams().iter().filter(|text| named(text)).count()
     }
+
+    /// Waits for the pane's reader to catch up, then checks the exact count.
+    async fn expect_inputs(&self, id: i64, expected: usize) {
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            while self.inputs(id) < expected { tokio::task::yield_now().await; }
+        }).await;
+        assert_eq!(self.inputs(id), expected, "id {id} typed {:?} teams {:?}", self.typed(), self.teams());
+    }
 }
 
 /// Ten passes, with the pane reading as silent for `silent`.
@@ -132,7 +140,15 @@ async fn passes(daemon: &mut FactoryDaemon, silent: Duration) {
         daemon.pane_silent_since.insert(WORKER.into(), Instant::now() - silent);
         daemon.process_prompt_queue().await.unwrap();
         super::supervisor_single_turn_tests::settle_injected_writes(daemon).await;
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        // Every store write and probe read this pass started has finished.
+        let cas_dir = daemon.app.cas_dir().to_path_buf();
+        daemon.queue_jobs.flush_for_reexec(&cas_dir, Duration::from_secs(10)).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !daemon.relay_jobs.idle() {
+                daemon.drain_relay_jobs();
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("relay jobs finish");
     }
 }
 
@@ -156,6 +172,7 @@ pub async fn a_directed_row_reaches_a_claude_teams_worker_as_one_input_cas_02e81
         }
     };
     let turn_started = chrono::Utc::now() - chrono::Duration::minutes(20);
+    let mut sent = Vec::new();
 
     for (source, body) in [
         ("worker-check", "Detached job a1 exited with 101: 2 failed."),
@@ -165,16 +182,18 @@ pub async fn a_directed_row_reaches_a_claude_teams_worker_as_one_input_cas_02e81
         // Busy: nothing is sent, and the next tool boundary shows the body.
         let busy = send(source, body, &format!("busy {body}"));
         passes(&mut factory.daemon, BUSY).await;
-        assert_eq!(receiver.inputs(busy), 0, "typed {:?} teams {:?}", receiver.typed(), receiver.teams());
+        receiver.expect_inputs(busy, 0).await;
         let shown = queue.surface_unseen_for_recipient_delivered_after(WORKER, Some(SESSION), 10, turn_started).unwrap();
         assert_eq!(shown.iter().map(|row| (row.id, row.prompt.as_str())).collect::<Vec<_>>(), [(busy, body)]);
         passes(&mut factory.daemon, IDLE).await;
-        assert_eq!(receiver.inputs(busy), 0, "a row its hook showed starts no turn");
+        // A row its hook showed starts no turn.
+        receiver.expect_inputs(busy, 0).await;
 
         // Idle: one typed pointer, which the turn-start hook expands.
         let idle = send(source, body, &format!("idle {body}"));
         passes(&mut factory.daemon, IDLE).await;
-        assert_eq!(receiver.inputs(idle), 1, "typed {:?} teams {:?}", receiver.typed(), receiver.teams());
+        receiver.expect_inputs(idle, 1).await;
+        sent.extend([(busy, 0), (idle, 1)]);
         assert!(receiver.teams().is_empty());
         let expanded = queue.surface_wake_named_for_recipient(WORKER, Some(SESSION), &[idle]).unwrap();
         assert_eq!(expanded.iter().map(|row| row.prompt.as_str()).collect::<Vec<_>>(), [body]);
@@ -184,7 +203,7 @@ pub async fn a_directed_row_reaches_a_claude_teams_worker_as_one_input_cas_02e81
     let long = "One numbered detail of the brief. ".repeat(320);
     let long_id = send("supervisor", &long, "long");
     passes(&mut factory.daemon, IDLE).await;
-    assert_eq!(receiver.inputs(long_id), 1);
+    receiver.expect_inputs(long_id, 1).await;
     assert_eq!(receiver.typed().matches(long.trim()).count(), 1);
     assert!(receiver.teams().is_empty());
 
@@ -193,12 +212,15 @@ pub async fn a_directed_row_reaches_a_claude_teams_worker_as_one_input_cas_02e81
     factory.daemon.app.mux.get(WORKER).unwrap()
         .deliver_user_input(b"half a thought", cas_mux::UserInputKind::KeyStream).await.unwrap();
     passes(&mut factory.daemon, IDLE).await;
-    assert_eq!(receiver.inputs(drafted), 0);
+    receiver.expect_inputs(drafted, 0).await;
     assert!(queue.queued_prompt(drafted).unwrap().unwrap().processed_at.is_none());
     factory.daemon.app.mux.get(WORKER).unwrap()
         .deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
     passes(&mut factory.daemon, IDLE).await;
-    assert_eq!(receiver.inputs(drafted), 1);
+    receiver.expect_inputs(drafted, 1).await;
+    // The pane is read in order, so by now a late repeat would show.
+    for (id, expected) in sent { receiver.expect_inputs(id, expected).await; }
+    receiver.expect_inputs(long_id, 1).await;
 }
 
 /// cas-02e81c1a: typing proves nothing was read. An idle worker that starts no
@@ -215,7 +237,7 @@ pub async fn a_lost_check_pointer_is_recovered_live_and_after_a_restart_cas_02e8
         .enqueue_idempotent("worker-check", WORKER, body, Some(SESSION), None, None, "lost", Some(&cas_store::QueueOrigin::Daemon))
         .unwrap() else { panic!() };
     passes(&mut factory.daemon, IDLE).await;
-    assert_eq!(receiver.inputs(id), 1);
+    receiver.expect_inputs(id, 1).await;
     assert_eq!(queue.recipient_receipt(id, WORKER).unwrap().map(cas_store::SurfacingSource::is_surfaced), Some(false));
     let detail = "One numbered detail of the brief. ".repeat(320);
     let lost_brief = format!("Lost brief. {detail}");
@@ -232,12 +254,12 @@ pub async fn a_lost_check_pointer_is_recovered_live_and_after_a_restart_cas_02e8
     for lost in [id, long] {
         factory.daemon.normal_delivery_probes.get_mut(&lost).expect("a typed row is watched").next_check_at = Some(Instant::now());
         passes(&mut factory.daemon, IDLE).await;
-        assert_eq!(receiver.inputs(lost), 2, "one retry: {:?}", receiver.typed());
+        receiver.expect_inputs(lost, 2).await;
         // The next retry waits for this one's submit.
         while !receiver.typed().ends_with('\r') { tokio::time::sleep(Duration::from_millis(5)).await; }
         passes(&mut factory.daemon, IDLE).await;
     }
-    assert_eq!(receiver.inputs(read), 1);
+    for (row, expected) in [(id, 2), (long, 2), (read, 1)] { receiver.expect_inputs(row, expected).await; }
     // What the turn-start hook records for a prompt that carries the body.
     queue.surface_wake_named_for_recipient(WORKER, Some(SESSION), &[read]).unwrap();
 

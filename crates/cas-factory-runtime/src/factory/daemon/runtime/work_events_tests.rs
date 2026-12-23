@@ -642,7 +642,7 @@ pub fn an_opencode_turn_and_its_tools_become_events_and_a_phase() {
     ]);
     let ended = index.supervisor_phase(&scope, &resolve).unwrap();
     assert_eq!((ended.lifecycle.stage.as_str(), ended.lifecycle.outcome.as_deref()), ("end", Some("cancelled")));
-    let stores = WorkEventStores::open(temp.path());
+    let stores = WorkEventStores::default();
     let (events, ..) = page(&mut index, &scope, &stores, &path, None, 10);
     let tool = events.iter().find(|event| event.kind == WorkEventKind::Tool).unwrap();
     assert!(tool.error, "{tool:?}");

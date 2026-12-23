@@ -1612,6 +1612,64 @@ pub fn codex_boot_mirror_waits_for_its_own_rollout_in_a_reused_project() {
     assert_eq!(state.transcript_reads, reads, "owned unchanged rollout remains cached");
 }
 
+/// cas-594373e1: one Codex turn outgrew the 4 MiB tail, so its start was
+/// gone by the time it finished and its answer reached nobody. The answer
+/// also has to settle every question its device asked during the turn.
+#[test]
+pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_594373e1() {
+    let (temp, root, queue) = terminal_session(vec![]);
+    let agents = SqliteAgentStore::open(&root).unwrap().list(None).unwrap();
+    let path = temp.path().join("account/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl");
+    let ask = |device: &str, session: &str| queue.enqueue_operator_message(
+        &format!("commander:Alice@{device}"), "supervisor", "Status?", Some(session), None, None, false, None,
+        &OperatorStamp { operator: "Alice".into(), device_id: device.into(), device_label: device.into(),
+            scopes: vec!["message:send".into()], verified: true },
+    ).unwrap().id();
+    let input = |id: i64| codex_turn_at("", &format!("[cas #{id} operator Alice@phone verified 0s first] Status?"),
+        "", Utc::now()).remove(1);
+    let start = |turn: &str| codex_turn_at(turn, "", "", Utc::now()).remove(0);
+    let end = |turn: &str, answer: &str| codex_turn_at(turn, "", answer, Utc::now()).split_off(2);
+    let tool = || serde_json::json!({"timestamp":Utc::now().to_rfc3339(),"type":"response_item",
+        "payload":{"type":"function_call_output","output":"x".repeat(TRANSCRIPT_TAIL_BYTES as usize)}});
+    let append = |rows: Vec<Value>| {
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        for row in rows { writeln!(file, "{row}").unwrap(); }
+    };
+    let mut state = MirrorScanState::default();
+    // The same daemon's next poll, then a restarted daemon's first one.
+    let mut replies = || {
+        scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut state);
+        scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut MirrorScanState::default());
+        ["phone", "tablet"].map(|device| queue.conversation_history("factory-1", device, None, 50).unwrap().iter()
+            .filter(|row| row.target == "operator")
+            .map(|row| serde_json::from_str::<crate::factory::OperatorReplyPayload>(&row.prompt).unwrap())
+            .map(|reply| (reply.message, reply.reply_to, reply.answered_ids)).collect::<Vec<_>>())
+    };
+
+    let (early, foreign, other_device, late) =
+        (ask("phone", "factory-1"), ask("phone", "factory-2"), ask("tablet", "factory-1"), ask("phone", "factory-1"));
+    append(vec![start("long"), input(early), input(foreign), input(other_device), tool(), input(late)]);
+    assert_eq!(replies(), [vec![], vec![]], "an unfinished turn answers nobody");
+    append(end("long", "All green."));
+    let answered = ("All green.".to_owned(), Some(late), vec![early]);
+    assert_eq!(replies(), [vec![answered.clone()], vec![]],
+        "one reply, to the last question, settling only its own device's earlier one");
+    assert!(queue.supervisor_answered("factory-1", early).unwrap());
+    assert!(!queue.supervisor_answered("factory-1", other_device).unwrap());
+    assert!(!queue.supervisor_answered("factory-2", foreign).unwrap());
+
+    let before_output = ask("tablet", "factory-1");
+    append(vec![start("early-question"), input(before_output), tool()]);
+    append(end("early-question", "Still green."));
+    let to_tablet = ("Still green.".to_owned(), Some(before_output), vec![]);
+    assert_eq!(replies(), [vec![answered.clone()], vec![to_tablet.clone()]],
+        "a question older than the tail is answered on the device that asked it");
+
+    append(vec![start("interrupted"), input(ask("phone", "factory-1")), tool()]);
+    append(end("another-turn", "Not this turn's answer."));
+    assert_eq!(replies(), [vec![answered], vec![to_tablet]], "a completion binds only its own turn");
+}
+
 #[test]
 pub fn unresolved_codex_resolution_does_not_poll_every_tick() {
     let (temp, root, queue) = terminal_session(vec![]);

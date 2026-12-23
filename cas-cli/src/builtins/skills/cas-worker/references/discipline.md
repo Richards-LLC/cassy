@@ -41,10 +41,25 @@ for Node tests to avoid starting the CLI's IPC server.
 ## Run and wait
 
 Background commands expected to take more than two minutes and keep their log.
-Use the background completion notice, or a single delayed reminder if the
-command has no completion notice. A capacity queue stays InProgress. If
-admission refuses a foreground run and prints a background command, run that
-command once and wait for its result. Escalate only a capacity issue that needs
+Each has one completion owner; never poll its log.
+
+- **The harness reports background completion:** put the whole sequence in one
+  background command and chain plain checks. The first failure or admission
+  refusal ends the chain and shows in its output.
+
+  ```bash
+  cas factory worker-check --cas-root "$CAS_ROOT" -- -p <crate-a> --lib &&
+    cas factory worker-check --cas-root "$CAS_ROOT" -- -p <crate-b> --lib
+  ```
+
+- **It does not, or admission refused a check:** launch one check with
+  `--detach` and its output redirected to a log, as a foreground call. It
+  returns at once, queues for capacity and wakes you once with its exit status.
+  A refusal prints this command; run it once, end the turn, then run the checks
+  left in the chain after a passing wake.
+
+For another command with no completion notice, set a single delayed reminder. A
+capacity queue stays InProgress. Escalate only a capacity issue that needs
 supervisor action.
 
 When waiting on CI, register one cross-session `ci_completed` reminder for the

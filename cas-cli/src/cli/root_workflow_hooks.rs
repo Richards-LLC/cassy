@@ -276,20 +276,8 @@ mod snapshot {
     use super::*;
     use crate::hooks::handlers::handlers_middle::factory_inbox;
     use crate::mcp::tools::service::{agent_search_system::message, factory_ops};
-    use crate::ui::factory::daemon::runtime::progress_watchdog;
 
     impl crate::state_snapshot::host::SnapshotHooks for crate::ops::workflow_host::Host {
-        fn stall_windows(&self) -> &'static [(&'static str, i64)] {
-            const STALL_WINDOWS: &[(&str, i64)] = &[
-                (
-                    "supervisor_stalled",
-                    crate::ui::factory::SUPERVISOR_STALL_REFIRE_SECS,
-                ),
-                ("progress_stalled", progress_watchdog::QUIET_SECS),
-            ];
-            STALL_WINDOWS
-        }
-
         fn operator_clock(&self) -> String {
             message::operator_clock_at(chrono::Utc::now())
         }

@@ -728,33 +728,6 @@ pub async fn an_operator_urgent_inject_queues_behind_a_settling_one() {
     assert!(first < second, "in order");
 }
 
-/// cas-786a6 review M5 / round 2 L1: on a daemon lane the provenance envelope
-/// is written off the lane, and the pane's next submit CR is held until it
-/// is, so the hook that reads it at submit always finds it.
-#[test]
-pub fn provenance_is_written_off_the_lane_before_the_submit() {
-    use cas_store::lane_guard::{self, Lane};
-    let root = tempfile::tempdir().unwrap();
-    let payload = {
-        let _lane = super::loop_watchdog::enforce_test_lane(Lane::Control);
-        super::delivery::prepare_pty_machine_delivery(
-            root.path(),
-            "gated-worker",
-            cas_mux::SupervisorCli::Claude,
-            "supervisor",
-            "redirect C4A-PROVENANCE",
-            Some(4242),
-        )
-    };
-    let gate = cas_mux::submit_gate::pending_submit_gate("gated-worker")
-        .expect("the next submit on this pane is held for the envelope");
-    assert!(gate.wait(Duration::from_secs(5)), "the envelope write opens the gate");
-    let provenance =
-        test_hooks().consume_provenance(root.path(), "gated-worker", &payload)
-            .expect("the envelope is written before the submit is let go");
-    assert_eq!(provenance.notification_id, 4242);
-}
-
 /// Each pass, as `passes_until`, but keeps every pane's output apart.
 async fn passes_per_pane(
     daemon: &mut FactoryDaemon,

@@ -1,15 +1,14 @@
-// Included into the `cas` unit tests by the mirror of `factory::app::render_and_ops::epic_workers::spawn_base_tests`
-// (scripts/gen-factory-app-tests.py): app tests that drive `cas` hosts.
+// Drives `cas_factory_runtime::factory::app::render_and_ops::epic_workers::spawn_base_tests` through hosts only this application installs.
 
-use rmcp::handler::server::wrapper::Parameters;
-use tempfile::TempDir;
-
+use crate::ui::factory::app::render_and_ops::epic_workers::spawn_base_tests::*;
+use crate::ui::factory::app::imports::*;
+use crate::ui::factory::app::render_and_ops::epic_workers::*;
 use crate::bounded_process::Command;
 use crate::store::{open_agent_store, open_task_store_cached};
 use crate::test_env_guard::TestEnvGuard;
-use crate::ui::factory::app::render_and_ops::epic_workers::{
-    SpawnBaseSource, assign_task_to_new_worker, resolve_spawn_base, task_epic_base,
-};
+use crate::ui::factory::app::render_and_ops::epic_workers::{SpawnBaseSource, assign_task_to_new_worker, resolve_spawn_base, task_epic_base};
+use rmcp::handler::server::wrapper::Parameters;
+use tempfile::TempDir;
 
 #[tokio::test]
 async fn replacement_spawn_checks_structured_target_before_queueing_gh2137() {

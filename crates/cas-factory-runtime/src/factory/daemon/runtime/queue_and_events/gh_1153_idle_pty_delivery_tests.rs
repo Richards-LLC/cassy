@@ -6,13 +6,13 @@ use cas_types::{Agent, AgentRole};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const WORKER: &str = "idle-codex-1153";
+pub const WORKER: &str = "idle-codex-1153";
 
-fn rfc3339(at: chrono::DateTime<chrono::Utc>) -> String {
+pub fn rfc3339(at: chrono::DateTime<chrono::Utc>) -> String {
     at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-fn turn_event(kind: &str, turn: &str, at: chrono::DateTime<chrono::Utc>) -> String {
+pub fn turn_event(kind: &str, turn: &str, at: chrono::DateTime<chrono::Utc>) -> String {
     format!(
         "{}\n",
         serde_json::json!({
@@ -24,7 +24,7 @@ fn turn_event(kind: &str, turn: &str, at: chrono::DateTime<chrono::Utc>) -> Stri
 }
 
 /// An idle Codex worker: its last turn completed before the delivery.
-fn write_idle_rollout(account: &Path, clone: &Path) -> PathBuf {
+pub fn write_idle_rollout(account: &Path, clone: &Path) -> PathBuf {
     let rollout = account
         .join("sessions/2026/10/09")
         .join("rollout-2026-10-09T12-00-00-gh1153.jsonl");
@@ -56,7 +56,7 @@ fn write_idle_rollout(account: &Path, clone: &Path) -> PathBuf {
     rollout
 }
 
-fn register_agents(cas_dir: &Path, account: &Path, clone: &Path) {
+pub fn register_agents(cas_dir: &Path, account: &Path, clone: &Path) {
     let store = crate::store::open_agent_store(cas_dir).unwrap();
     let mut worker = Agent::new_with_role(
         "gh1153-worker-id".to_string(),
@@ -87,7 +87,7 @@ fn register_agents(cas_dir: &Path, account: &Path, clone: &Path) {
 
 /// A pane whose child never reads input: the kernel still echoes what
 /// Cassy types, so pane output grows while no turn ever starts.
-fn idle_echo_pane() -> Pane {
+pub fn idle_echo_pane() -> Pane {
     let config = PtyConfig {
         command: "/bin/sh".to_string(),
         args: vec![
@@ -105,7 +105,7 @@ fn idle_echo_pane() -> Pane {
         .expect("wrap pty in pane")
 }
 
-async fn drain_for(daemon: &mut crate::factory::daemon::FactoryDaemon, span: Duration) {
+pub async fn drain_for(daemon: &mut crate::factory::daemon::FactoryDaemon, span: Duration) {
     let deadline = Instant::now() + span;
     while Instant::now() < deadline {
         let _ = daemon.app.mux.poll_batch();
@@ -113,22 +113,22 @@ async fn drain_for(daemon: &mut crate::factory::daemon::FactoryDaemon, span: Dur
     }
 }
 
-struct Fixture {
-    _tmp: tempfile::TempDir,
-    daemon: crate::factory::daemon::FactoryDaemon,
-    queue: std::sync::Arc<dyn cas_store::PromptQueueStore>,
-    rollout: PathBuf,
-    row: i64,
+pub struct Fixture {
+    pub _tmp: tempfile::TempDir,
+    pub daemon: crate::factory::daemon::FactoryDaemon,
+    pub queue: std::sync::Arc<dyn cas_store::PromptQueueStore>,
+    pub rollout: PathBuf,
+    pub row: i64,
 }
 
 /// Deliver one normal message over the real PTY to an idle worker and
 /// open the watchdog probe exactly as the delivery arm does, aged so its
 /// first observe window has elapsed.
-async fn deliver_to_idle_worker() -> Fixture {
+pub async fn deliver_to_idle_worker() -> Fixture {
     deliver_to_idle_worker_from("supervisor", None).await
 }
 
-async fn deliver_to_idle_worker_from(source: &str, origin: Option<&cas_store::QueueOrigin>) -> Fixture {
+pub async fn deliver_to_idle_worker_from(source: &str, origin: Option<&cas_store::QueueOrigin>) -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let cas_dir = tmp.path().join(".cas");
     std::fs::create_dir_all(&cas_dir).unwrap();
@@ -439,102 +439,6 @@ pub async fn gh_1163_recipient_note_after_delivery_retires_the_watchdog() {
             .unwrap()
             .confirmation_source,
         cas_store::ConfirmationSource::Unconfirmed
-    );
-}
-
-#[tokio::test]
-pub async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered() {
-    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[(
-        "CAS_FACTORY_SESSION",
-        "provision-test",
-    )]);
-    let Fixture {
-        _tmp,
-        mut daemon,
-        queue,
-        row,
-        ..
-    } = deliver_to_idle_worker().await;
-
-    daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
-    let report = queue.message_delivery_report(row).unwrap().unwrap();
-    assert_eq!(
-        report.wake_attempt,
-        cas_store::WakeAttempt::Fired,
-        "echo growth must not retire the watchdog: no turn started, so one normal \
-         nudge is owed (detail: {:?})",
-        report.wake_attempt_detail
-    );
-    assert!(report.wake_attempt_detail.is_some());
-    let probe = daemon
-        .normal_delivery_probes
-        .get(&row)
-        .expect("the probe stays open after the nudge");
-    assert!(probe.nudge_sent_at.is_some());
-
-    assert_eq!(probe.nudges, 1);
-
-    // cas-badb: every nudge lands only as echo until they run out.
-    drain_for(&mut daemon, Duration::from_millis(800)).await;
-
-    // cas-765e: a repeat with nothing changed since that nudge types
-    // nothing; it is one inbox-only state row, not a second wake.
-    let nudged_at = report.wake_attempt_at;
-    daemon.normal_delivery_probes.get_mut(&row).unwrap().next_check_at =
-        Instant::now().checked_sub(Duration::from_secs(1));
-    daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
-    let report = queue.message_delivery_report(row).unwrap().unwrap();
-    assert_eq!(report.wake_attempt_at, nudged_at, "an unchanged repeat types no second nudge");
-    let unchanged: Vec<_> = queue
-        .peek_all(30)
-        .unwrap()
-        .into_iter()
-        .filter(|queued| queued.source == "delivery-watchdog-unchanged")
-        .collect();
-    assert_eq!(unchanged.len(), 1, "the repeat is recorded as state");
-    assert_eq!(unchanged[0].target, WORKER);
-    assert_eq!(
-        queue.queued_prompt(unchanged[0].id).unwrap().unwrap().kind.as_deref(),
-        Some("state:delivery-watchdog-unchanged"),
-        "inbox-only: it must not wake the recipient"
-    );
-    assert_eq!(daemon.normal_delivery_probes.get(&row).unwrap().nudges, 2);
-
-    let probe = daemon.normal_delivery_probes.get_mut(&row).unwrap();
-    probe.nudges = super::NORMAL_DELIVERY_MAX_NUDGES;
-    probe.next_check_at = Instant::now().checked_sub(Duration::from_secs(1));
-    daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
-
-    let report = queue.message_delivery_report(row).unwrap().unwrap();
-    assert_eq!(report.wake_attempt, cas_store::WakeAttempt::Failed);
-    assert_eq!(report.wake, cas_store::ObservationStatus::Unobserved);
-    assert_eq!(
-        report.wake_attempt_detail,
-        Some(super::normal_delivery_watchdog_flag_detail(super::NormalDeliveryTurnEvidence::NoTurn, false, true)),
-        "the flag after a typed nudge says it followed that nudge"
-    );
-    let narrative = subdir_hooks().wake_attempt_narrative(report.wake_attempt, report.wake);
-    assert!(
-        narrative.contains("FAILED wake")
-            && narrative.contains("no message-specific turn receipt is recorded")
-            && !narrative.contains("was injected into a turn"),
-        "message_status must report the failed wake without inventing a recipient turn: {narrative}"
-    );
-    assert!(!daemon.normal_delivery_probes.contains_key(&row));
-    let relays = queue.peek_all(20).unwrap();
-    assert_eq!(
-        relays
-            .iter()
-            .filter(|queued| queued.prompt.contains("worker_delivery_stalled"))
-            .count(),
-        1,
-        "a genuinely idle worker still reaches the supervisor"
-    );
-    assert!(
-        relays
-            .iter()
-            .all(|queued| queued.source != "delivery-watchdog"),
-        "the durable incident must not create a redundant system notice"
     );
 }
 

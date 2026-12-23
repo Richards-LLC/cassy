@@ -14,20 +14,20 @@ use super::super::queue_and_events::{QUEUE_SELECT_REPLIES_HOP, QUEUE_SELECT_ROWS
 use super::super::teams::InboxPruner;
 use super::*;
 
-type WriterJob = Box<dyn FnOnce() + Send + 'static>;
+pub type WriterJob = Box<dyn FnOnce() + Send + 'static>;
 
 /// A single writer thread, like the StoreWorker, that records job entry before
 /// the job can publish completion. With `gated`, jobs wait until [`TestWriter::open`].
-pub(in super::super) struct TestWriter {
-    sender: Mutex<mpsc::Sender<(&'static str, WriterJob)>>,
-    ran: Arc<Mutex<Vec<(&'static str, String)>>>,
+pub struct TestWriter {
+    pub sender: Mutex<mpsc::Sender<(&'static str, WriterJob)>>,
+    pub ran: Arc<Mutex<Vec<(&'static str, String)>>>,
     /// How long each job held the writer (cas-b355).
-    held: Arc<Mutex<Vec<(&'static str, Duration)>>>,
-    gate: Arc<(Mutex<bool>, Condvar)>,
+    pub held: Arc<Mutex<Vec<(&'static str, Duration)>>>,
+    pub gate: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl TestWriter {
-    pub(in super::super) fn start(gated: bool) -> Arc<Self> {
+    pub fn start(gated: bool) -> Arc<Self> {
         let (sender, receiver) = mpsc::channel::<(&'static str, WriterJob)>();
         let ran = Arc::new(Mutex::new(Vec::new()));
         let gate = Arc::new((Mutex::new(!gated), Condvar::new()));
@@ -62,24 +62,24 @@ impl TestWriter {
         })
     }
 
-    pub(in super::super) fn open(&self) {
+    pub fn open(&self) {
         let (open, ready) = &*self.gate;
         *open.lock().unwrap() = true;
         ready.notify_all();
     }
 
-    pub(in super::super) fn ran(&self) -> Vec<(&'static str, String)> {
+    pub fn ran(&self) -> Vec<(&'static str, String)> {
         self.ran.lock().unwrap().clone()
     }
 
     /// The longest any `label` job held the writer.
-    pub(in super::super) fn max_held(&self, label: &str) -> Duration {
+    pub fn max_held(&self, label: &str) -> Duration {
         self.held.lock().unwrap().iter().filter(|(ran, _)| *ran == label)
             .map(|(_, held)| *held).max().unwrap_or_default()
     }
 }
 
-struct SharedWriter(Arc<TestWriter>);
+pub struct SharedWriter(pub Arc<TestWriter>);
 
 impl WriteExecutor for SharedWriter {
     fn execute(&self, label: &'static str, job: Box<dyn FnOnce() + Send + 'static>) -> bool {
@@ -87,14 +87,14 @@ impl WriteExecutor for SharedWriter {
     }
 }
 
-pub(in super::super) fn jobs_on(writer: &Arc<TestWriter>) -> QueueJobs {
+pub fn jobs_on(writer: &Arc<TestWriter>) -> QueueJobs {
     QueueJobs::start_with(LaneWiring {
         reader: None,
         writer: Arc::new(SharedWriter(Arc::clone(writer))),
     })
 }
 
-fn project() -> (tempfile::TempDir, PathBuf) {
+pub fn project() -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(root.path()).unwrap();
     (root, cas_dir)
@@ -157,7 +157,7 @@ pub fn failed_relay_escalation_keeps_original_pending_cas_f66d() {
     assert!(queue.queued_prompt(row).unwrap().unwrap().processed_at.is_some());
 }
 
-fn request(cas_dir: &Path) -> QueueSelectRequest {
+pub fn request(cas_dir: &Path) -> QueueSelectRequest {
     QueueSelectRequest {
         cas_dir: cas_dir.to_path_buf(),
         session_name: "s".into(),
@@ -213,7 +213,7 @@ pub fn recycle_queued_after_selection_snapshot_preserves_mail_until_failure_cas_
 }
 
 /// Apply completions until `done` holds or ten seconds pass.
-fn settle(jobs: &mut QueueJobs, mut done: impl FnMut(&mut QueueJobs) -> bool) {
+pub fn settle(jobs: &mut QueueJobs, mut done: impl FnMut(&mut QueueJobs) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         jobs.apply_completions();
@@ -1172,47 +1172,6 @@ pub fn queue_select_reads_row_facts_off_the_store_writer_cas_b355() {
         .open(std::env::temp_dir().join("cas-b355-writer-holds.log")).unwrap(), line.as_bytes());
     assert!(free, "a selection reading its rows' facts held the store writer");
     assert!(held < Duration::from_secs(1), "QueueSelect held the writer {held:?}");
-}
-
-/// cas-1d2a (soundwave gabber, Nov 21): with Commander connected every
-/// selection took a second QueueSelect writer hop to read operator replies and
-/// adopt notices (two uncached store opens), whether or not any existed. An
-/// idle selection takes one hop; a pending notice brings the second back.
-#[test]
-pub fn an_idle_selection_with_commander_connected_skips_the_operator_writer_hop_cas_1d2a() {
-    let (_root, cas_dir) = project();
-    let writer = TestWriter::start(false);
-    let mut jobs = jobs_on(&writer);
-    let connected = |cas_dir: &Path| QueueSelectRequest {
-        operator_replies: true,
-        adopt_operator_notices: true,
-        ..request(cas_dir)
-    };
-    let hops = |writer: &TestWriter| writer.ran().iter().map(|(label, _)| *label).collect::<Vec<_>>();
-
-    jobs.submit_select(connected(&cas_dir), super::super::queue_and_events::run_queue_select);
-    settle(&mut jobs, |jobs| !jobs.select_in_flight());
-    jobs.take_selection().expect("the idle selection lands");
-    assert_eq!(hops(&writer), [QUEUE_SELECT_ROWS_HOP], "nothing to read or adopt: no operator hop");
-
-    crate::store::open_supervisor_queue_store(&cas_dir).unwrap()
-        .notify(
-            "operator",
-            "supervisor_notice",
-            r#"{"kind":"blocker","detail":"a PR was ejected","summary":"PR ejected"}"#,
-            cas_store::NotificationPriority::High,
-        )
-        .unwrap();
-    jobs.submit_select(connected(&cas_dir), super::super::queue_and_events::run_queue_select);
-    settle(&mut jobs, |jobs| !jobs.select_in_flight());
-    jobs.take_selection().expect("the selection with a pending notice lands");
-    assert_eq!(
-        hops(&writer),
-        [QUEUE_SELECT_ROWS_HOP, QUEUE_SELECT_ROWS_HOP, QUEUE_SELECT_REPLIES_HOP],
-        "a pending notice brings the operator hop back"
-    );
-    let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
-    assert!(queue.peek_all(10).unwrap().iter().any(|row| row.target == "operator"), "the notice was adopted");
 }
 
 /// cas-4272 review L3, cas-9594c: a queued Retry stamp holds its row out of

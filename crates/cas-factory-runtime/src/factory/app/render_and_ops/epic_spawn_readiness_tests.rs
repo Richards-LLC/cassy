@@ -160,8 +160,6 @@ pub fn with_fixture_env(extra_env: &[(&str, &str)], check: impl FnOnce(&mut Fixt
     });
 }
 
-// app-include: cas-cli/tests/factory_app/epic_spawn_readiness.rs
-
 #[test]
 pub fn cas_bfa1_spawn_first_use_publishes_and_checks_out_current_base() {
     // Equal, behind and ahead lanes need no delivery inventory. An unrelated
@@ -779,7 +777,7 @@ pub fn cas_bfa1_round3_live_epic_preferred_over_terminal_duplicate_lane() {
 
 // These adapters only construct persisted inputs and invoke the real spawn
 // preparation path; ancestry and parent selection remain production code.
-fn make_app(repo: &Path, root: &Path) -> FactoryApp {
+pub fn make_app(repo: &Path, root: &Path) -> FactoryApp {
     let manager = WorktreeManager::new(
         &repo,
         WorktreeConfig {

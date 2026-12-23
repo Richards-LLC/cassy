@@ -11,12 +11,12 @@ use cas_store::PromptQueueStore;
 use crate::store::{open_agent_store, open_prompt_queue_store};
 use crate::factory::daemon::FactoryDaemon;
 
-const WORKER: &str = "worker-a";
-const SESSION: &str = "provision-test";
+pub const WORKER: &str = "worker-a";
+pub const SESSION: &str = "provision-test";
 
 /// A Claude worker pane that is ready for input but has just printed output,
 /// as a pane does throughout a working turn.
-async fn busy_claude_worker_pane(daemon: &mut FactoryDaemon) {
+pub async fn busy_claude_worker_pane(daemon: &mut FactoryDaemon) {
     let pty = cas_mux::Pty::spawn(
         WORKER,
         cas_mux::PtyConfig {
@@ -250,17 +250,17 @@ fn gate_activity_events(cas_dir: &std::path::Path) -> i64 {
 
 /// A factory with one busy Claude worker on a 30-minute-old task whose last
 /// recorded activity is that old, so the stall detector reports it.
-struct BusyWorkerFactory {
-    _root: tempfile::TempDir,
-    claude_config: std::path::PathBuf,
-    cas_dir: std::path::PathBuf,
-    clone_path: std::path::PathBuf,
-    daemon: FactoryDaemon,
-    _env: crate::test_env_guard::TestEnvGuard,
+pub struct BusyWorkerFactory {
+    pub _root: tempfile::TempDir,
+    pub claude_config: std::path::PathBuf,
+    pub cas_dir: std::path::PathBuf,
+    pub clone_path: std::path::PathBuf,
+    pub daemon: FactoryDaemon,
+    pub _env: crate::test_env_guard::TestEnvGuard,
 }
 
 impl BusyWorkerFactory {
-    async fn new(env: &[(&str, Option<&str>)]) -> Self {
+    pub async fn new(env: &[(&str, Option<&str>)]) -> Self {
         use cas_store::EventStore;
         let root = tempfile::tempdir().unwrap();
         let claude_config = root.path().join("claude-config");
@@ -315,7 +315,7 @@ impl BusyWorkerFactory {
     }
 
     /// The worker's transcript shows a tool call that has not come back.
-    fn tool_call_in_flight(&self) {
+    pub fn tool_call_in_flight(&self) {
         let slug = crate::factory_context_reset::claude_project_slug(&self.clone_path.to_string_lossy());
         let dir = self.claude_config.join("projects").join(slug);
         std::fs::create_dir_all(&dir).unwrap();
@@ -329,7 +329,7 @@ impl BusyWorkerFactory {
         .unwrap();
     }
 
-    fn queue(&self) -> std::sync::Arc<dyn PromptQueueStore> {
+    pub fn queue(&self) -> std::sync::Arc<dyn PromptQueueStore> {
         open_prompt_queue_store(&self.cas_dir).unwrap()
     }
 }
@@ -399,73 +399,6 @@ pub async fn a_stall_nudges_own_decline_never_withdraws_it() {
     assert!(row.processed_at.is_none(), "the busy hold keeps the nudge, never supersedes it");
 }
 
-/// cas-d5ab (communication contract v2, P1.6): a send to a busy recipient
-/// returns the deferral reason in one line, through the real daemon's stamps.
-/// In session cassy-swift-gazelle-77, 102 of 183 supervisor→worker messages
-/// were deferred within 0.05 s of the send, yet every send result read
-/// "queued … (enqueued)".
-#[tokio::test(flavor = "current_thread")]
-pub async fn ct2_p1_send_returns_named_outcome() {
-    use rmcp::handler::server::wrapper::Parameters;
-    let mut factory = BusyWorkerFactory::new(&[
-        ("CAS_AGENT_ROLE", Some("supervisor")),
-        ("CAS_AGENT_NAME", Some("supervisor")),
-        ("CAS_FACTORY_SESSION", Some(SESSION)),
-    ])
-    .await;
-    factory.tool_call_in_flight();
-    // Review N1: unread rows elsewhere in the project (other sessions, other
-    // recipients) never stop the send from waiting for its own decision.
-    let queue = factory.queue();
-    for n in 0..15 {
-        queue
-            .enqueue_with_session("supervisor", &format!("other-{n}"), "elsewhere", "another-session")
-            .unwrap();
-        queue.enqueue_with_session("supervisor", "unregistered", "backlog", SESSION).unwrap();
-    }
-    assert!(queue.pending_count().unwrap() > 10);
-    let service = test_hooks().service_for(&factory.cas_dir, "supervisor-id".into());
-    // The running daemon listens on its notify socket.
-    let _socket = cas_factory::DaemonNotifier::bind(&factory.cas_dir).unwrap();
-    let request: cas_mcp::types::CoordinationRequest = serde_json::from_value(serde_json::json!({
-        "action": "message",
-        "target": WORKER,
-        "summary": "decision",
-        "message": "Decision: ONE daemon JobRuntime. Drop FactoryJobs.",
-    }))
-    .unwrap();
-
-    let send = service.coordination(Parameters(request));
-    let daemon = &mut factory.daemon;
-    let passes = async {
-        for _ in 0..200 {
-            daemon.process_prompt_queue().await.unwrap();
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::pin!(send);
-    tokio::pin!(passes);
-    let result = tokio::select! {
-        result = &mut send => result,
-        _ = &mut passes => panic!("the send never returned"),
-    };
-    let text: String = result
-        .unwrap()
-        .content
-        .into_iter()
-        .filter_map(|content| match content {
-            rmcp::model::ContentBlock::Text(text) => Some(text.text),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.starts_with("deferred #"), "{text}");
-    assert!(
-        text.ends_with("recipient mid tool call; surfaces at its next tool call or turn start"),
-        "{text}"
-    );
-}
-
 /// cas-d5ab: only an observed tool call in flight counts as activity.
 #[test]
 pub fn only_a_tool_call_in_flight_counts_as_activity() {
@@ -484,59 +417,4 @@ pub fn only_a_tool_call_in_flight_counts_as_activity() {
     ] {
         assert_eq!(gate_decline_activity(deny(reason), evidence), None, "{reason}");
     }
-}
-
-/// cas-5463 (GH #2275, notification 2597724): an urgent send to a Claude
-/// worker mid tool call is held by design for that call (cas-73f7), reported
-/// as stage=gated, nudge_not_attempted. The send must say it is held and
-/// when Cassy interrupts, not fail as an unconfirmed interrupt.
-#[tokio::test(flavor = "current_thread")]
-pub async fn urgent_send_to_a_worker_mid_tool_call_reports_the_hold_gh2275() {
-    use rmcp::handler::server::wrapper::Parameters;
-    let mut factory = BusyWorkerFactory::new(&[
-        ("CAS_AGENT_ROLE", Some("supervisor")),
-        ("CAS_AGENT_NAME", Some("supervisor")),
-        ("CAS_FACTORY_SESSION", Some(SESSION)),
-    ])
-    .await;
-    factory.tool_call_in_flight();
-    let service = test_hooks().service_for(&factory.cas_dir, "supervisor-id".into());
-    let _socket = cas_factory::DaemonNotifier::bind(&factory.cas_dir).unwrap();
-    let request: cas_mcp::types::CoordinationRequest = serde_json::from_value(serde_json::json!({
-        "action": "message",
-        "target": WORKER,
-        "summary": "stop",
-        "message": "Stop and rebase onto the train tip.",
-        "urgent": true,
-    }))
-    .unwrap();
-    let queue = factory.queue();
-    let send = service.coordination(Parameters(request));
-    let daemon = &mut factory.daemon;
-    let passes = async {
-        for _ in 0..1500 {
-            daemon.process_prompt_queue().await.unwrap();
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::pin!(send);
-    tokio::pin!(passes);
-    let result = tokio::select! {
-        result = &mut send => result,
-        _ = &mut passes => panic!("the send never returned"),
-    };
-    let text: String = result
-        .unwrap_or_else(|error| panic!("a held interrupt is not a failed send: {error:?}"))
-        .content
-        .into_iter()
-        .filter_map(|content| match content {
-            rmcp::model::ContentBlock::Text(text) => Some(text.text),
-            _ => None,
-        })
-        .collect();
-    assert!(text.starts_with("held #"), "{text}");
-    let id: i64 = text["held #".len()..].split(' ').next().unwrap().parse().unwrap();
-    let report = queue.message_delivery_report(id).unwrap().unwrap();
-    assert_eq!(report.pending_reason, Some(cas_store::PendingReason::AwaitingBusyRecipient), "{report:?}");
-    assert!(report.recipient_transport_at.is_none(), "nothing was typed into the call: {report:?}");
 }

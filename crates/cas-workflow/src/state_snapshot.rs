@@ -924,10 +924,26 @@ pub fn wake(row: &cas_store::QueuedPrompt) -> Option<String> {
     Some(wake_line(row))
 }
 
+/// Minimum cadence between repeated supervisor forward-motion wakes.
+///
+/// The configurable silence threshold controls when an episode first becomes
+/// actionable; once it does, repeated wakes stay capped at one per ten minutes
+/// so a silent supervisor is nudged without producing a notification storm.
+pub const SUPERVISOR_STALL_REFIRE_SECS: i64 = 10 * 60;
+
+/// How long unchanged progress goes before the watchdog first says so.
+pub const PROGRESS_QUIET_SECS: i64 = 45 * 60;
+
+/// Stall notices and the seconds after which each restates itself.
+const STALL_WINDOWS: &[(&str, i64)] = &[
+    ("supervisor_stalled", SUPERVISOR_STALL_REFIRE_SECS),
+    ("progress_stalled", PROGRESS_QUIET_SECS),
+];
+
 /// Wire the snapshot and wake decisions to the hook, daemon and MCP services.
 pub mod host {
     use super::{
-        Path, Snapshot, harness_policy, is_shown_whole, render_snapshot, reset_receipt,
+        Path, STALL_WINDOWS, Snapshot, harness_policy, is_shown_whole, render_snapshot, reset_receipt,
         surface_result, unavailable,
     };
     use crate::factory_build_routing::Application;
@@ -943,8 +959,6 @@ pub mod host {
     use std::sync::{Arc, Mutex};
 
     pub trait SnapshotHooks {
-        /// Stall notices and the seconds after which each restates itself.
-        fn stall_windows(&self) -> &'static [(&'static str, i64)];
         fn operator_clock(&self) -> String;
         fn owns_factory_inbox(&self, input: &HookInput) -> bool;
         /// The worker transcript a wake report reads token usage from.
@@ -956,7 +970,7 @@ pub mod host {
             root,
             session,
             recipient,
-            Application.stall_windows(),
+            STALL_WINDOWS,
             cas_factory_ops::answered_blocker::answered_blocker_alert,
             |root| {
                 crate::provider_quota::read_for_root(Some(root), true)

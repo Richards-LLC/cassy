@@ -11,6 +11,7 @@ pub use crown::beside_crown;
 pub use event::DirectorEvent;
 pub use reminders::{supervisor_reminder_watches_delivery, supervisor_reminder_watches_epic_release};
 
+pub use cas_workflow::state_snapshot::SUPERVISOR_STALL_REFIRE_SECS;
 use cas_observe::transcript_evidence::{activity_fresh_window, transcript_has_in_flight_tool_call};
 use cas_workflow::decision_notes::{DECISION_NOTE_MARKER, opens_note_entry, words_lowercase};
 use std::collections::{HashMap, HashSet};
@@ -21,13 +22,6 @@ use crate::factory::director::data::{AgentSummary, DirectorData, TaskSummary};
 use cas_factory::effective_stall_threshold_secs;
 use cas_types::TaskStatus;
 use chrono::{DateTime, Utc};
-
-/// Minimum cadence between repeated supervisor forward-motion wakes.
-///
-/// The configurable silence threshold controls when an episode first becomes
-/// actionable; once it does, repeated wakes stay capped at one per ten minutes
-/// so a silent supervisor is nudged without producing a notification storm.
-pub const SUPERVISOR_STALL_REFIRE_SECS: i64 = 10 * 60;
 
 /// cas-7456 (GH #1302 D): silence after which an unanswered supervisor-idle
 /// page also reaches the operator, once per silence episode. Two supervisors

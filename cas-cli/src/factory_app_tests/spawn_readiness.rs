@@ -1,7 +1,9 @@
-// Included into the `cas` unit tests by the mirror of `factory::app::render_and_ops::epic_workers::spawn_readiness_tests`
-// (scripts/gen-factory-app-tests.py): app tests that drive `cas` hosts.
+// Drives `cas_factory_runtime::factory::app::render_and_ops::epic_workers::spawn_readiness_tests` through hosts only this application installs.
 
-use crate::store::open_task_store_cached;
+use crate::ui::factory::app::render_and_ops::epic_workers::spawn_readiness_tests::*;
+use crate::ui::factory::app::imports::*;
+use crate::ui::factory::app::render_and_ops::epic_workers::*;
+use crate::store::{open_agent_store, open_task_store_cached};
 use crate::ui::factory::app::render_and_ops::epic_workers::preflight_spawn_base;
 
 fn peer_epic_creator(f: &Fixture) -> impl Fn(&str, Option<&str>) -> cas_types::Task {
@@ -340,7 +342,7 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
         let epic = git(&f.repo, &["rev-parse", "epic/round2"]);
         f.advance_parent();
         let prep = f.prepare().expect("a clean divergence spawns");
-        super::spawn_base_tests::without_spawn_disk_floor(&f.repo);
+        crate::ui::factory::app::render_and_ops::epic_workers::spawn_base_tests::without_spawn_disk_floor(&f.repo);
         let checkout = prep.run().expect("the worker is cut from the merge").cwd;
         let merge = git(&checkout, &["rev-parse", "HEAD"]);
         assert_eq!(git(&checkout, &["rev-parse", "HEAD^1", "HEAD^2"]), format!("{epic}\n{}", f.base));

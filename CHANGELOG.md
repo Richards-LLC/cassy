@@ -7,6 +7,36 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.24.0] - 2026-12-23
+
+### Changed — Developer tests
+
+- **Tests run in the crate that owns the code they check** — Was: 248 hub, MCP
+  server, hook, workflow, delivery and runtime tests that need nothing from the
+  application still ran inside the `cas` test build. Now: each runs in its own
+  crate, so a change to the hub or another crate selects fewer unrelated tests.
+
+### Fixed — OpenCode
+
+- **OpenCode 2.x starts as a worker and as a supervisor** — Was: 2.x refused
+  Cassy's launch flags, and with those removed a worker started without its
+  Cassy role. Now: it starts under its own role, with its own session and
+  database, and gets its first prompt once it is ready.
+- **The model you name is the one that runs** — Was: OpenCode answered a wrong
+  or missing model by quietly running another, once a free hosted one. Now: the
+  launch stops and says which models are available. Session titles use the same
+  model.
+- **An urgent message no longer closes an OpenCode worker** — Was: Cassy
+  cancelled with Ctrl+C, which quits 2.x. Now: the running turn stops, the
+  worker stays, and the message arrives on its own.
+- **A version that refuses Cassy's flags is reported** — Was: the worker's pane
+  just exited. Now: `cas factory doctor` and the spawn name the refused flags.
+
+### Changed — Developer builds
+
+- **Daemon tests run beside the daemon** — Was: about 660 factory daemon tests lived in `cas-factory-runtime` but could only run from `cas-cli`, through a generator and its 209 generated files. Now: they run in `cas-factory-runtime`. The ones that need the whole installed program are ordinary hand-written tests in `cas-cli/src/factory_app_tests/`, and the generator is gone.
+- **A relaunched daemon test must really run** — Was: a daemon test that starts itself again in a child process passed when the child matched no test. Now: it fails unless the child ran that exact test and passed.
+
 ## [5.23.0] - 2026-12-23
 
 ### Fixed — Factory builds

@@ -3930,6 +3930,9 @@ bug_families:
     title: A worker's ready after a merge held for missing tests wakes the supervisor
     tasks: [cas-cd3f2570]
     journeys: [FACTORY-MERGE]
+  opencode-2x-launch:
+    title: OpenCode 2.x refused Cassy's launch, or ran without its role or on another model
+    tasks: [cas-d9c5f237]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

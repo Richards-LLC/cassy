@@ -117,7 +117,6 @@ impl Icons {
     // Agent types
     pub const AGENT_PRIMARY: &'static str = "P";
     pub const AGENT_SUB: &'static str = "S";
-    pub const AGENT_WORKER: &'static str = "W";
     pub const AGENT_CI: &'static str = "C";
 }
 
@@ -129,8 +128,4 @@ impl MinionsIcons {
     pub const AGENT_ACTIVE: &'static str = "\u{1F34C}";  // 🍌
     pub const AGENT_IDLE: &'static str = "\u{1F441}";    // 👁
     pub const AGENT_DEAD: &'static str = "\u{1F4A4}";    // 💤
-
-    // Agent types
-    pub const AGENT_WORKER: &'static str = "\u{1F34C}";  // 🍌
-    pub const AGENT_SUPERVISOR: &'static str = "\u{1F576}"; // 🕶 (Gru's glasses)
 }

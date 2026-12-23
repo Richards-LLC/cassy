@@ -1,5 +1,5 @@
 //! Refusal must leave the running session's handles and terminal untouched.
-// Drives `cas_factory_runtime::factory::daemon::runtime::reexec_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/reexec_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use cas_mux::{Pane, PaneKind, Pty, PtyConfig, SupervisorCli};
 use crate::ui::factory::daemon::runtime::provisioning_tests::daemon;

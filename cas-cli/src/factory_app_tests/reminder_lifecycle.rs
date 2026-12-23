@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::queue_and_events::reminder_lifecycle_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/reminder_lifecycle_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use cas_types::{Task, TaskStatus};
 use crate::ui::factory::daemon::FactoryDaemon;

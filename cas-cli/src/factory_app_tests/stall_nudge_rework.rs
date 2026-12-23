@@ -1,6 +1,6 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::queue_and_events::stall_nudge_rework_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/stall_nudge_rework_tests.rs` keeps the fixtures; these tests need the installed program.
 
-use crate::ui::factory::daemon::runtime::queue_and_events::stall_nudge_rework_tests::*;
+use crate::ui::factory::daemon::runtime::queue_and_events::stall_nudge_rework_tests::{self, *};
 use crate::store::open_prompt_queue_store;
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
@@ -16,7 +16,7 @@ async fn make_recording_worker_ready(daemon: &mut FactoryDaemon, input: &std::pa
 /// server has not listed its tools; it goes out once the server reports it did.
 #[tokio::test]
 async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
-    let (root, cas_dir, _worker, _nudge) = fixture(false);
+    let (root, cas_dir, _worker, _nudge) = stall_nudge_rework_tests::fixture(false);
     let mut daemon = crate::ui::factory::daemon::runtime::provisioning_tests::daemon(&cas_dir);
     let typed = root.path().join("worker-input");
     make_recording_worker_ready(&mut daemon, &typed).await;

@@ -1,25 +1,15 @@
 //! Bind the factory app's callbacks to Cassy's production services.
 use std::path::Path;
-use std::time::Duration;
 
-use cas_mux::SupervisorCli;
-use cas_types::{Agent, Task};
-use chrono::{DateTime, Utc};
+use cas_types::Task;
 
 use super::app::services::{self, Host, SpawnAdoption};
 use super::director::{self, DirectorHost};
-use crate::cli::factory::wedged;
 use crate::hooks::{self, handlers::session_budget::SessionContextAssembler};
-use crate::mcp::tools::{
-    core::{
-        self,
-        task::{
-            self,
-            lifecycle::close_ops,
-        },
-        workflow,
-    },
-    service,
+use crate::mcp::tools::core::{
+    self,
+    task::{self, lifecycle::close_ops},
+    workflow,
 };
 
 struct CliHost;
@@ -47,7 +37,7 @@ mod load_time_install {
 
 impl DirectorHost for CliHost {
     #[cfg(test)]
-    fn assert_codex_rollout(&self, root: &tempfile::TempDir, worker: &Agent, rollout: &Path) {
+    fn assert_codex_rollout(&self, root: &tempfile::TempDir, worker: &cas_types::Agent, rollout: &Path) {
         crate::cli::director_integration_tests::assert_codex_rollout(root, worker, rollout);
     }
 

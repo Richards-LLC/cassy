@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::delivery` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/delivery/tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::delivery::tests::*;
 use crate::ui::factory::daemon::runtime::delivery::*;

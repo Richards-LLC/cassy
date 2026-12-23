@@ -1,5 +1,5 @@
 //! cas-ee9ab: a slow store never extends a daemon loop pass.
-// Drives `cas_factory_runtime::factory::daemon::runtime::director_refresh` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/director_refresh_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use cas_observe::worker_liveness::Liveness;
 use crate::ui::factory::daemon::runtime::director_refresh::tests::*;

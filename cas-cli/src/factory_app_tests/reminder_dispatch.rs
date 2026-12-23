@@ -1,9 +1,9 @@
 //! cas-f265: real reminder dispatcher -> queue -> supervisor PTY and alarms.
-// Drives `cas_factory_runtime::factory::daemon::runtime::queue_and_events::reminder_dispatch_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/reminder_dispatch_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::queue_and_events::reminder_dispatch_tests::*;
 use crate::store::open_prompt_queue_store;
-use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture, teams_messages, typed_once};
+use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture, fixture_child, teams_messages, typed_once};
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::test_hooks;
 use std::time::{Duration, Instant};
 
@@ -81,21 +81,21 @@ async fn idle_supervisor_reminder_wakes_once(ci: bool) {
 
 #[tokio::test(flavor = "current_thread")]
 async fn cas_6e355_ci_reminder_wakes_once_when_supervisor_becomes_idle() {
-    if child("cas_6e355_ci_reminder_wakes_once_when_supervisor_becomes_idle") {
+    if fixture_child("factory_app_tests::reminder_dispatch::cas_6e355_ci_reminder_wakes_once_when_supervisor_becomes_idle") {
         idle_supervisor_reminder_wakes_once(true).await;
     }
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn cas_f265_idle_supervisor_time_reminder_wakes_once_even_with_recent_checkpoint() {
-    if child("cas_f265_idle_supervisor_time_reminder_wakes_once_even_with_recent_checkpoint") {
+    if fixture_child("factory_app_tests::reminder_dispatch::cas_f265_idle_supervisor_time_reminder_wakes_once_even_with_recent_checkpoint") {
         idle_supervisor_reminder_wakes_once(false).await;
     }
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn cas_f265_busy_supervisor_reads_reminder_once_at_next_turn() {
-    if !child("cas_f265_busy_supervisor_reads_reminder_once_at_next_turn") {
+    if !fixture_child("factory_app_tests::reminder_dispatch::cas_f265_busy_supervisor_reads_reminder_once_at_next_turn") {
         return;
     }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

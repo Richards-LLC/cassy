@@ -7121,7 +7121,6 @@ journeys:
   - cas-cli/src/cli/factory/wedged.rs
   - cas-cli/src/cli/factory/wedged/**
   - crates/cas-mcp-server/src/tools/service/worker_liveness.rs
-  - crates/cas-mcp-server/src/tools/service/worker_liveness/**
   - crates/cas-observe/src/worker_git.rs
   - crates/cas-observe/src/worker_liveness.rs
   - crates/cas-observe/src/workers.rs

@@ -1,6 +1,6 @@
 //! cas-4491f (factory loop v2 C2c): the relays and the director-prompt
 //! inject read and write nothing on the loop.
-// Drives `cas_factory_runtime::factory::daemon::runtime::relay_jobs_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/relay_jobs_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::relay_jobs_tests::*;
 use crate::ui::factory::daemon::FactoryDaemon;

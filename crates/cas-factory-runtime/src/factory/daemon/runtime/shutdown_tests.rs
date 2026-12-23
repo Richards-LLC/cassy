@@ -1313,7 +1313,7 @@ pub async fn recover_worker(recycle: bool, death: Option<cas_types::AgentStatus>
         std::fs::write(&log, "").unwrap();
         let run = crate::factory_worker_runs::register(&cas, &package, &log, chrono::Utc::now()).unwrap().unwrap();
         let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "factory::daemon::runtime::shutdown_tests::recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6", "--test-threads=1"])
+            .args(["--exact", "factory_app_tests::shutdown::recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6", "--test-threads=1"])
             .env("CAS_63ED_BUILD", &cas).env("CAS_63ED_WORKTREE", &worker).env("CAS_63ED_RUN", &run)
             .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null())
             .spawn().unwrap();
@@ -1464,6 +1464,11 @@ pub async fn recover_worker(recycle: bool, death: Option<cas_types::AgentStatus>
 /// Keep harness discovery local to a child process, including the CAS binary
 /// required by the Codex PTY preflight. Neither stand-in uses the host install.
 pub fn run_hermetic_recycle_child(test_name: &str) -> bool {
+    let test_name = if test_name.contains("::") {
+        test_name.to_owned()
+    } else {
+        format!("factory::daemon::runtime::shutdown_tests::{test_name}")
+    };
     use std::os::unix::fs::PermissionsExt;
 
     if std::env::var_os("CAS_C1A2_RECYCLE_CHILD").is_some() {
@@ -1494,9 +1499,7 @@ pub fn run_hermetic_recycle_child(test_name: &str) -> bool {
         .env("XDG_CONFIG_HOME", dir.path().join(".config"))
         .env("PATH", path)
         .env("CAS_C1A2_RECYCLE_CHILD", "1")
-        .arg(format!(
-            "factory::daemon::runtime::shutdown_tests::{test_name}"
-        ))
+        .arg(&test_name)
         .arg("--exact")
         .arg("--test-threads=1")
         .output()
@@ -1507,7 +1510,7 @@ pub fn run_hermetic_recycle_child(test_name: &str) -> bool {
         output.status.success(),
         "hermetic {test_name}:\n{stdout}\n{stderr}"
     );
-    crate::test_child::assert_passed(&stdout, &format!("factory::daemon::runtime::shutdown_tests::{test_name}"));
+    crate::test_child::assert_passed(&stdout, &test_name);
     true
 }
 

@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::commander_mirror` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/commander_mirror/tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::commander_mirror::scan_supervisor_replies;
 use crate::ui::factory::daemon::runtime::commander_mirror::tests::*;

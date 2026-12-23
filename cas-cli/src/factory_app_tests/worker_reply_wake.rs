@@ -4,7 +4,7 @@
 //! that had already landed, and its `status: ready` named a new tip (PR #4200).
 //! CAS bound the reply to the parked anchor, filed it as a supervisor digest,
 //! and nothing woke the supervisor for 8 h.
-// Drives `cas_factory_runtime::factory::daemon::runtime::worker_reply_wake_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/worker_reply_wake_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::test_hooks;

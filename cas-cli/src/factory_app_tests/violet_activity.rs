@@ -1,7 +1,7 @@
 //! cas-e753 (GH #1145): Violet push-wake against a contract-faithful double of
 //! the Cloud relay (petra-stella-cloud `docs/API-REFERENCE.md`, "Violet
 //! Activity Relay"), with an injected clock.
-// Drives `cas_factory_runtime::factory::daemon::runtime::violet_activity` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/violet_activity_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::violet_activity::tests::*;
 use crate::ui::factory::daemon::runtime::violet_activity::*;

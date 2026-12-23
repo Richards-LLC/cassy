@@ -1,5 +1,5 @@
 //! cas-f9c7: the wake gate for cloud-relayed peer supervisor messages.
-// Drives `cas_factory_runtime::factory::daemon::runtime::peer_mailbox_wake_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/peer_mailbox_wake_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::peer_mailbox_wake_tests::*;
 use chrono::Utc;

@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::app::pending_delivery_tests` through hosts only this application installs.
+//! From `cas-cli/tests/factory_app/pending_delivery.rs`; these tests need the installed program.
 
 use cas_store::TaskStore;
 use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType};

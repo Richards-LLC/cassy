@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::queue_and_events::message_attention_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/message_attention_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::queue_and_events::message_attention_tests::*;
 use crate::ui::factory::daemon::runtime::queue_and_events::*;

@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::app` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/app/mod.rs` keeps the fixtures; these tests need the installed program.
 
 use cas_types::{Entry, Task, TaskStatus};
 use crate::test_env_guard::TestEnvGuard;

@@ -1,5 +1,5 @@
 //! An ejection from the merge queue after a delivery was rejected twice.
-// Drives `cas_factory_runtime::factory::daemon::runtime::lifecycle::merge_queue_return_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/lifecycle/merge_queue_return_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::lifecycle::*;
 use cas_types::{Agent, AgentRole};

@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::app::delivery_evidence` through hosts only this application installs.
+//! From `cas-cli/tests/factory_app/delivery_evidence.rs`; these tests need the installed program.
 
 use crate::ui::factory::director::SupervisorStallDetector;
 use crate::ui::factory::app::delivery_evidence::tests::*;

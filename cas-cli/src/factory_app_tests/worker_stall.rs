@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::director::events` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/director/events_tests/worker_stall.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::director::integration;
 use std::time::Duration;

@@ -1,7 +1,7 @@
 //! GH #1231: real queue, Teams tree and PTY input, with a private harness.
-// Drives `cas_factory_runtime::factory::daemon::runtime::supervisor_single_turn_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_single_turn_tests.rs` keeps the fixtures; these tests need the installed program.
 
-use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::*;
+use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{self, *};
 use cas_store::SurfacingSource;
 use crate::ui::factory::daemon::mcp_hooks::mcp;
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::{LifecycleTransition, test_hooks};
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 #[tokio::test(flavor = "current_thread")]
 async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19() {
     use rmcp::handler::server::wrapper::Parameters;
-    if !fixture_child("commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19") { return; }
+    if !fixture_child("factory_app_tests::supervisor_single_turn::commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19") { return; }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     for handling in ["unread", "polled", "acknowledged"] {
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
@@ -97,9 +97,9 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
     use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
     use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
-    if !fixture_child("cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_reply") { return; }
+    if !fixture_child("factory_app_tests::supervisor_single_turn::cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_reply") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let (root, mut daemon) = fixture().await;
+    let (root, mut daemon) = supervisor_single_turn_tests::fixture().await;
     daemon.teams = None;
     let name = daemon.app.supervisor_name().to_owned();
     let session = daemon.session_name.clone();
@@ -222,7 +222,7 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
 /// The private PTY only captures input: it never reads Teams or replies for us.
 #[tokio::test(flavor = "current_thread")]
 async fn claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready() {
-    if !fixture_child("claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready") {
+    if !fixture_child("factory_app_tests::supervisor_single_turn::claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready") {
         return;
     }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -302,11 +302,11 @@ async fn claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready() 
 
 #[tokio::test(flavor = "current_thread")]
 async fn cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy() {
-    if !fixture_child("cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy") {
+    if !fixture_child("factory_app_tests::supervisor_single_turn::cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy") {
         return;
     }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let (root, mut daemon) = fixture().await;
+    let (root, mut daemon) = supervisor_single_turn_tests::fixture().await;
     let id = event(&daemon, BODY);
     daemon.process_prompt_queue().await.unwrap();
     // cas-7aca: one wake line naming the row; the body stays in the store.
@@ -359,7 +359,7 @@ async fn cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy() {
 async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
     use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
 
-    if !fixture_child("cas_4760_replayed_close_reaches_idle_and_busy_supervisors") { return; }
+    if !fixture_child("factory_app_tests::supervisor_single_turn::cas_4760_replayed_close_reaches_idle_and_busy_supervisors") { return; }
     for (busy, late) in [(false, false), (true, false), (true, true)] {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
@@ -429,7 +429,7 @@ async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn cas_1e7e2_directed_burst_debounces_into_one_body_turn() {
-    if !fixture_child("cas_1e7e2_directed_burst_debounces_into_one_body_turn") {
+    if !fixture_child("factory_app_tests::supervisor_single_turn::cas_1e7e2_directed_burst_debounces_into_one_body_turn") {
         return;
     }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

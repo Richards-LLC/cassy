@@ -1373,7 +1373,7 @@ def rust_module_functions(source, test_file):
                 attrs = ''.join(t.value for t in ts[first:i] if not t.string)
                 body = i + 2
                 if token.value == 'mod' and ts[body].value == '{':
-                    visit(body + 1, ps[body], in_tests or '#[cfg(test)]' in attrs)
+                    visit(body + 1, ps[body], in_tests or '#[cfg(test)]' in attrs or '#[cfg(any(test,' in attrs)
                     i = body
                 elif token.value == 'fn' and ts[body].value in ('(', '<'):
                     while body < end and (ts[body].string or ts[body].value not in ('{', ';')):

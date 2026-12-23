@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::violet_intake` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/violet_intake.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::violet_intake::*;
 use crate::coordination::binding_intake::{IntakeJournal, IntakeScope};

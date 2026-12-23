@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::supervisor_commands` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands/tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::supervisor_commands::COMMAND_SETTLE;
 use crate::ui::factory::daemon::runtime::supervisor_commands::PendingRestart;

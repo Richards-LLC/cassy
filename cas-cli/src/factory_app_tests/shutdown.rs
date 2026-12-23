@@ -5,7 +5,7 @@
 //! "this thread's store wait budget is spent", and the shutdown bailed before
 //! it signalled the pane. These tests drive the real queue row, the real
 //! pending-spawn consumer and real PTY processes under that condition.
-// Drives `cas_factory_runtime::factory::daemon::runtime::shutdown_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/shutdown_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::shutdown_tests::*;
 use cas_store::SpawnLifecycleState;
@@ -611,14 +611,14 @@ async fn processed_shutdown_stops_idle_claude_and_codex_workers_under_a_spent_bu
 /// This is the successful control for the deliberately unregistered child.
 #[tokio::test(flavor = "current_thread")]
 async fn long_transcript_recycle_registers_fresh_session_cas_c1a2() {
-    if !run_hermetic_recycle_child("long_transcript_recycle_registers_fresh_session_cas_c1a2") {
+    if !run_hermetic_recycle_child("factory_app_tests::shutdown::long_transcript_recycle_registers_fresh_session_cas_c1a2") {
         long_transcript_recycle(true, cas_mux::SupervisorCli::Codex).await;
     }
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn claude_no_worktree_recycle_preserves_two_lanes_and_recipe_cas_08e6() {
-    if !run_hermetic_recycle_child("claude_no_worktree_recycle_preserves_two_lanes_and_recipe_cas_08e6") {
+    if !run_hermetic_recycle_child("factory_app_tests::shutdown::claude_no_worktree_recycle_preserves_two_lanes_and_recipe_cas_08e6") {
         long_transcript_recycle(true, cas_mux::SupervisorCli::Claude).await;
     }
 }
@@ -627,7 +627,7 @@ async fn claude_no_worktree_recycle_preserves_two_lanes_and_recipe_cas_08e6() {
 /// has a live pane but has not registered its new identity yet.
 #[tokio::test(flavor = "current_thread")]
 async fn dead_recycle_refuses_unregistered_live_replacement_cas_35f6() {
-    const TEST: &str = "dead_recycle_refuses_unregistered_live_replacement_cas_35f6";
+    const TEST: &str = "factory_app_tests::shutdown::dead_recycle_refuses_unregistered_live_replacement_cas_35f6";
     if run_hermetic_recycle_child(TEST) { return; }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", SESSION);
@@ -694,7 +694,7 @@ async fn recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6() {
         crate::factory_worker_runs::finish(&root, &run, 0, chrono::Utc::now()).unwrap();
         return;
     }
-    if !run_hermetic_recycle_child("recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6") {
+    if !run_hermetic_recycle_child("factory_app_tests::shutdown::recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6") {
         for status in [cas_types::AgentStatus::Stale, cas_types::AgentStatus::Shutdown] {
             for ownership in ["own", "own-stuck", "foreign-session", "unregistered", "completed"] {
                 recover_worker(true, Some(status), ownership).await;
@@ -707,7 +707,7 @@ async fn recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6() {
 /// recycled, and the replacement runs on the same branch and HEAD.
 #[tokio::test(flavor = "current_thread")]
 async fn recycle_keeps_a_live_workers_local_commits_gh_2185() {
-    if !run_hermetic_recycle_child("recycle_keeps_a_live_workers_local_commits_gh_2185") {
+    if !run_hermetic_recycle_child("factory_app_tests::shutdown::recycle_keeps_a_live_workers_local_commits_gh_2185") {
         recover_worker(true, None, "lost-package-run").await;
     }
 }
@@ -717,7 +717,7 @@ async fn recycle_keeps_a_live_workers_local_commits_gh_2185() {
 /// process, row and lease across either requested restart or native exit (cas-382b).
 #[tokio::test(flavor = "current_thread")]
 async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
-    const TEST: &str = "supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b";
+    const TEST: &str = "factory_app_tests::shutdown::supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b";
     if run_hermetic_recycle_child(TEST) {
         return;
     }

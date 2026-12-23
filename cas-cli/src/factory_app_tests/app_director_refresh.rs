@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::app` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/app/tests/director_refresh.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::director::DirectorEvent;
 use crate::ui::factory::app::tests::*;

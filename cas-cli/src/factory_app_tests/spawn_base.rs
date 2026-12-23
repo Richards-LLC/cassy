@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::app::render_and_ops::epic_workers::spawn_base_tests` through hosts only this application installs.
+//! From `cas-cli/tests/factory_app/spawn_base.rs`; these tests need the installed program.
 
 use crate::ui::factory::app::render_and_ops::epic_workers::spawn_base_tests::*;
 use crate::bounded_process::Command;

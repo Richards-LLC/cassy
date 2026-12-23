@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::queue_and_events` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/queue_and_events/spawn_lifecycle_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::queue_and_events::spawn_verification::deliver_worker_task_brief;
 use cas_types::{Task, TaskStatus};

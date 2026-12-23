@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::lifecycle::communication_summary_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/lifecycle.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::lifecycle::lifecycle_test_hooks;
 

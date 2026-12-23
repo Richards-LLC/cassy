@@ -5,11 +5,9 @@ use std::path::{Path, PathBuf};
 use cas_store::Reminder;
 use chrono::{DateTime, Local};
 
-use super::daemon::runtime::{
-    delivery::{self, DeliveryHost},
-};
+use super::daemon::runtime::delivery::{self, DeliveryHost};
 use super::daemon::services::{self, Host};
-use crate::cli::{self, factory::wedged};
+use crate::cli;
 use crate::hub;
 use crate::ops::fleet;
 

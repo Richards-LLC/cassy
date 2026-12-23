@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::supervisor_notice_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_notice_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::lifecycle::attention_relays::WorkerAttentionRelayOutcome;
 use crate::ui::factory::daemon::runtime::lifecycle::delivery_ci::enqueue_merge_queue_ejection_relay;

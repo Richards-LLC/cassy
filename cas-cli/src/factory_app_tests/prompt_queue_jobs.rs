@@ -1,5 +1,5 @@
 //! Factory loop v2 C3 gate tests (cas-d2a2, spec-4c5b §7).
-// Drives `cas_factory_runtime::factory::daemon::runtime::prompt_queue_jobs` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/prompt_queue_jobs_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::prompt_queue_jobs::tests::*;
 use crate::ui::factory::daemon::runtime::prompt_queue_jobs::*;

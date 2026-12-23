@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::lifecycle::worker_attention_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/lifecycle.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::lifecycle::enqueue_worker_attention_relay;
 use crate::ui::factory::daemon::runtime::lifecycle::worker_attention_tests::*;

@@ -1,5 +1,5 @@
 //! Real delivery read → WorkerIdle prompt regressions; only GitHub is stubbed.
-// Drives `cas_factory_runtime::factory::app::merge_alert_tests` through hosts only this application installs.
+//! From `cas-cli/tests/factory_app/merge_alert.rs` and `crates/cas-factory-runtime/src/factory/app/merge_alert_tests.rs`; these tests need the installed program.
 
 use crate::ui::factory::app::merge_alert_tests::*;
 use cas_types::{Task, TaskStatus};

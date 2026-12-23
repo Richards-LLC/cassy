@@ -1024,7 +1024,14 @@ fn kept() {
 '''
             legacy = root / 'server/src/legacy.rs'
             legacy.parent.mkdir(parents=True)
+            # A test module another crate compiles, whose test ran only there.
+            shared = '''pub fn shared_contract() {
+    assert_eq!(prompt, "When a run stalls, name the responsible worker and preserve its last message.");
+}
+'''
             legacy.write_text(moved + kept)
+            origin = root / 'server/src/shared.rs'
+            origin.write_text('#[cfg(any(test, feature = "test-support"))]\npub mod shared {\n' + shared + '}\n')
             git('add', '.')
             git('commit', '-qm', 'legacy prose pin')
             command = ['python3', str(Path(shape.__file__).resolve()), '--changed-since', 'HEAD']
@@ -1042,6 +1049,10 @@ fn kept() {
 
             # The moved test keeps its legacy pin when the new file names its origin.
             self.assertEqual(findings(header + moved, kept), (0, []))
+            in_module = origin.read_text()
+            origin.write_text('// rest\n')
+            self.assertEqual(findings(header.replace('legacy.rs', 'shared.rs') + shared, kept), (0, []))
+            origin.write_text(in_module)
             # The origin is also found by its new name after a rename.
             git('mv', 'server/src/legacy.rs', 'server/src/renamed.rs')
             legacy = root / 'server/src/renamed.rs'

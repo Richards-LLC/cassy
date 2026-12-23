@@ -1,6 +1,6 @@
 //! cas-5f67: the automatic supervisor handoff and clear, through the daemon's
 //! real turn scanner.
-// Drives `cas_factory_runtime::factory::daemon::runtime::supervisor_auto_clear_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_auto_clear_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::supervisor_auto_clear_tests::*;
 use cas_store::{AgentStore, PromptQueueStore, SqliteAgentStore};

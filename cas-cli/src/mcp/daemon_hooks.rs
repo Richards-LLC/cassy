@@ -4,8 +4,6 @@
 //! before any test thread, so the daemon never runs without it.
 use std::path::Path;
 
-use cas_mux::SupervisorCli;
-use cas_observe::harness_observation::HarnessObservations;
 use cas_store::{
     AgentStore, PromptQueueStore, RequestChangesOutcome, SupervisorQueueStore,
 };
@@ -22,7 +20,6 @@ use super::tools::core::{
 use super::tools::service::{
     self,
     factory_ops,
-    harness_observation,
 };
 use crate::ui::factory::daemon::mcp_hooks::{self as hooks, DaemonMcpHooks};
 

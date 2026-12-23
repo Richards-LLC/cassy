@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::app::render_and_ops::epic_workers::spawn_readiness_tests` through hosts only this application installs.
+//! From `cas-cli/tests/factory_app/epic_spawn_readiness.rs`; these tests need the installed program.
 
 use crate::ui::factory::app::render_and_ops::epic_workers::spawn_readiness_tests::*;
 use crate::store::open_task_store_cached;

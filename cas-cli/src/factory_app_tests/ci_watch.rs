@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::ci_watch` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/ci_watch/tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::ci_watch::recent_runs_key;
 use crate::ui::factory::daemon::runtime::ci_watch::tests::*;

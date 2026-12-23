@@ -1,7 +1,7 @@
 //! Factory loop v2 C4a (cas-786a6, spec §4.3 and §7): an urgent inject is a
 //! command on the loop. Its 1.2 s settle is a per-pane state, so no control
 //! pass waits for it.
-// Drives `cas_factory_runtime::factory::daemon::runtime::inject_command_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/inject_command_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::test_hooks;
 use std::time::Duration;

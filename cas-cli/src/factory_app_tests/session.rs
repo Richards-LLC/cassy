@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::session` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/session.rs` keeps the fixtures; these tests need the installed program.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::ui::factory::session::bind_factory_socket;

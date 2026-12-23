@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::director::prompts` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/director/prompts/tests/rendering.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::director::DirectorEvent;
 use crate::ui::factory::director::prompts::tests::claude;

@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::progress_watchdog` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/progress_watchdog.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::progress_watchdog::tests::*;
 use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};

@@ -18,7 +18,7 @@ pub fn fixture_child(test: &str) -> bool {
         return true;
     }
     let cas = fake_cas_on_path();
-    let name = if test.starts_with("factory::") {
+    let name = if test.contains("::") {
         test.to_string()
     } else {
         format!("{}::{test}", module_path!().split_once("::").unwrap().1)
@@ -35,6 +35,8 @@ pub fn fixture_child(test: &str) -> bool {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    // A name that matches no test exits 0, so prove the child ran it.
+    crate::test_child::assert_passed(&String::from_utf8_lossy(&output.stdout), &name);
     false
 }
 

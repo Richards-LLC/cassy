@@ -3,7 +3,7 @@
 //! The pane-silence gate decides only whether the daemon types a PTY nudge.
 //! The Teams inbox write, and the row's visibility at the worker's next tool
 //! boundary, must not wait on it.
-// Drives `cas_factory_runtime::factory::daemon::runtime::busy_claude_delivery_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/busy_claude_delivery_tests.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::runtime::busy_claude_delivery_tests::*;
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::test_hooks;

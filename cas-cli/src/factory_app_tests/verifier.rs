@@ -1,4 +1,4 @@
-// Drives `cas_factory_runtime::factory::daemon::runtime::gui_client::verifier_tests` through hosts only this application installs.
+//! `crates/cas-factory-runtime/src/factory/daemon/runtime/gui_client.rs` keeps the fixtures; these tests need the installed program.
 
 use crate::ui::factory::daemon::GuiConnection;
 use cas_delivery::factory_wire::protocol::{ClientMessage, DaemonMessage, FRAME_HEADER_SIZE};

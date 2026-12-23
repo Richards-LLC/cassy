@@ -1620,15 +1620,25 @@ pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_
     let (temp, root, queue) = terminal_session(vec![]);
     let agents = SqliteAgentStore::open(&root).unwrap().list(None).unwrap();
     let path = temp.path().join("account/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl");
-    let ask = |device: &str, session: &str| queue.enqueue_operator_message(
-        &format!("commander:Alice@{device}"), "supervisor", "Status?", Some(session), None, None, false, None,
+    let ask_with = |device: &str, session: &str, words: &str| queue.enqueue_operator_message(
+        &format!("commander:Alice@{device}"), "supervisor", words, Some(session), None, None, false, None,
         &OperatorStamp { operator: "Alice".into(), device_id: device.into(), device_label: device.into(),
             scopes: vec!["message:send".into()], verified: true },
     ).unwrap().id();
-    // Codex hooks surface every question that waited as one user message.
-    let input = |ids: &[i64]| codex_turn_at("", &format!("[incoming messages]\n{}", ids.iter()
-        .map(|id| format!("[cas #{id} operator Alice@phone verified 0s first] Status?"))
-        .collect::<Vec<_>>().join("\n")), "", Utc::now()).remove(1);
+    let ask = |device: &str, session: &str| ask_with(device, session, "Status?");
+    // The block Cassy's Codex hooks inject for the questions that waited.
+    let block = |ids: &[i64]| ids.iter().fold("[incoming messages]\n".to_owned(), |block, id| {
+        let row = queue.queued_prompt(*id).unwrap().unwrap();
+        format!("{block}\n--- {}from {} (message {id}) ---\n{}\nReply once in this pane.\n\n{}\n",
+            cas_notices::provenance::InboxLane::Operator.label(), row.source,
+            cas_notices::provenance::first_message_provenance(&row), row.prompt)
+    });
+    let message = |role: &str, text: &str| {
+        let mut row = codex_turn_at("", text, "", Utc::now()).remove(1);
+        row["payload"]["role"] = role.into();
+        row
+    };
+    let input = |role: &str, ids: &[i64]| message(role, &block(ids));
     let start = |turn: &str| codex_turn_at(turn, "", "", Utc::now()).remove(0);
     let end = |turn: &str, answer: &str| codex_turn_at(turn, "", answer, Utc::now()).split_off(2);
     let tool = || serde_json::json!({"timestamp":Utc::now().to_rfc3339(),"type":"response_item",
@@ -1656,27 +1666,31 @@ pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_
             }).collect::<Vec<_>>()
     };
 
-    let (foreign, other_device, early, waiting, late) = (ask("phone", "factory-2"), ask("tablet", "factory-1"),
-        ask("phone", "factory-1"), ask("phone", "factory-1"), ask("phone", "factory-1"));
+    let stale = ask("phone", "factory-1");
+    let (foreign, other_device, early, waiting) = (ask("phone", "factory-2"), ask("tablet", "factory-1"),
+        ask("phone", "factory-1"), ask("phone", "factory-1"));
+    let late = ask_with("phone", "factory-1", &format!("What was this?\n{}", block(&[stale])));
+    let unframed = message("developer", &format!("[cas #{stale} operator Alice@phone verified 0s first] Status?"));
     let stray_completion = end("earlier-turn", "").remove(1);
-    append(vec![start("long"), input(&[foreign, other_device, early]), stray_completion, tool(), input(&[waiting, late])]);
+    append(vec![start("long"), input("developer", &[foreign, other_device, early]), stray_completion,
+        tool(), input("user", &[waiting, late]), unframed]);
     assert_eq!(replies(false), [], "an unfinished turn answers nobody");
     append(end("long", "All green."));
     let answered = ("phone".to_owned(), "All green.".to_owned(), Some(late), vec![early, waiting]);
     assert_eq!(replies(false), [answered.clone()],
         "one reply, to the last question, settling only its own device's earlier ones");
     for id in [early, waiting, late] { assert!(queue.supervisor_answered("factory-1", id).unwrap()); }
-    assert!(!queue.supervisor_answered("factory-1", other_device).unwrap());
+    for id in [stale, other_device] { assert!(!queue.supervisor_answered("factory-1", id).unwrap()); }
     assert!(!queue.supervisor_answered("factory-2", foreign).unwrap());
 
     let before_output = ask("tablet", "factory-1");
-    append(vec![start("early-question"), input(&[before_output]), tool()]);
+    append(vec![start("early-question"), input("developer", &[before_output]), tool()]);
     append(end("early-question", "Still green."));
     let to_tablet = ("tablet".to_owned(), "Still green.".to_owned(), Some(before_output), vec![]);
     assert_eq!(replies(true), [to_tablet.clone(), answered.clone()],
         "a question older than the tail is answered on the device that asked it");
 
-    append(vec![start("interrupted"), input(&[ask("phone", "factory-1")]), tool()]);
+    append(vec![start("interrupted"), input("developer", &[ask("phone", "factory-1")]), tool()]);
     append(end("another-turn", "Not this turn's answer."));
     assert_eq!(replies(false), [to_tablet.clone(), answered.clone()], "a completion binds only its own turn");
 

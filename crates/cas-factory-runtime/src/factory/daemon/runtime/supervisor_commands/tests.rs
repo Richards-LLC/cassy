@@ -28,6 +28,21 @@ pub fn opencode_supervisor_idle_boundary_uses_its_projected_session() {
     assert_eq!(idle("factory-b"), None);
 }
 
+/// OpenCode 2.6.7's own screens: its start page, and a conversation with its composer below.
+#[test]
+pub fn opencode_takes_a_command_only_at_its_empty_composer() {
+    let rule = "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀";
+    let footer = "  ┃  Cassy-Supervisor auto · mock Stand-in";
+    let chat = |draft: &str, status: &str| format!("  ┃\n  ┃  hello there\n  ┃\n\n     MOCKOK hello there\n\n  ┃\n{draft}  ┃\n{footer}\n{rule}\n  {status}shift+tab agents  ctrl+p commands");
+    let start = format!("          ┃\n          ┃  Ask anything… \"Fix a TODO in the codebase\"\n          ┃\n{footer}\n{rule}\n\n\n  ⊙ 1 MCP /mcps");
+    assert!(opencode_prompt(&start, false));
+    assert!(opencode_prompt(&chat("", ""), false));
+    assert!(!opencode_prompt(&chat("  ┃  draft words\n", ""), true));
+    assert!(!opencode_prompt(&chat("  ┃ /compact      Compact session      ┃\n  ┃\n  ┃  /\n", ""), true));
+    assert!(!opencode_prompt(&chat("", "⬝⬝⬝⬝ esc interrupt   "), false));
+    assert!(!opencode_prompt("", true));
+}
+
 #[test]
 pub fn a_grok_turn_end_from_before_the_newest_turn_start_does_not_make_it_idle() {
     let dir = tempfile::tempdir().unwrap();
@@ -793,7 +808,7 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
 }
 #[test]
 pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_reply() {
-    use cas_mux::SupervisorCli::{Claude, Codex};
+    use cas_mux::SupervisorCli::{Claude, Codex, OpenCode};
     use serde_json::json;
     let at = Utc::now();
     for (cli, prompt, done) in [
@@ -801,6 +816,8 @@ pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_repl
             json!({"type":"assistant","timestamp":at,"message":{"stop_reason":"end_turn"}})),
         (Codex, json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"finish"}]}}),
             json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_complete"}})),
+        (OpenCode, json!({"type":"prompt","timestamp":at,"id":"msg_1","text":"finish"}),
+            json!({"type":"turn_ended","timestamp":at,"outcome":"succeeded","text":"Done."})),
     ] {
         assert!(!finish_turn_handled(&[prompt.clone()], cli, at, "finish"));
         assert!(!finish_turn_handled(&[done.clone()], cli, at, "finish"));
@@ -1324,5 +1341,58 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
         .collect();
     assert!(spawned_args.iter().any(|arg| arg == "gpt-6.3-astra"), "{spawned_args:?}");
     assert!(spawned_args.iter().any(|arg| arg == "model_reasoning_effort=xhigh"), "{spawned_args:?}");
+    daemon.app.mux.remove_pane(&name);
+}
+
+/// OpenCode has no SessionStart hook. Its killed predecessor kept the name, so
+/// the restarted supervisor's Cassy server was refused and never registered.
+#[tokio::test(flavor = "current_thread")]
+pub async fn a_restarted_opencode_supervisor_replaces_the_one_it_killed() {
+    use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
+    use cas_types::AgentStatus::Active;
+    use std::os::unix::fs::PermissionsExt;
+
+    if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::a_restarted_opencode_supervisor_replaces_the_one_it_killed") { return; }
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let bin = env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for (name, body) in [
+        ("cas", "exit 0"),
+        ("opencode", r#"[ "$1" = models ] && { echo local/one; exit 0; }
+for flag; do [ "$flag" = --cassy-flag-check ] && { echo "Unrecognized flag: $flag" >&2; exit 1; }; done
+exec /bin/sleep 30"#),
+    ] {
+        std::fs::write(bin.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    env.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+
+    let cli = cas_mux::SupervisorCli::OpenCode;
+    let (root, mut daemon) = fixture_for(cli).await;
+    let (name, cas) = (daemon.app.supervisor_name().to_owned(), daemon.app.cas_dir().to_path_buf());
+    daemon.app.set_factory_session(daemon.session_name.clone());
+    daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch {
+        name: name.clone(),
+        cwd: root.path().to_path_buf(),
+        cas_root: Some(cas.clone()),
+        cli,
+        worker_cli: cli,
+        model: Some("local/one".into()),
+        effort: None,
+        teams: None,
+        gateway_routed: false,
+    });
+    // The row the running supervisor's own server wrote.
+    let store = crate::store::open_agent_store(&cas).unwrap();
+    let mut running = cas_types::Agent::new_with_role("killed".into(), name.clone(), cas_types::AgentRole::Supervisor);
+    running.factory_session = Some(daemon.session_name.clone());
+    running.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
+    store.register(&running).unwrap();
+    daemon.app.restart_supervisor_pane("replacement").unwrap();
+
+    let session = daemon.app.mux.get(&name).unwrap().harness_session_id().unwrap();
+    let live: Vec<_> = store.list(Some(Active)).unwrap()
+        .into_iter().filter(|agent| agent.name == name).map(|agent| (agent.id, agent.machine_id)).collect();
+    assert_eq!(live, [(session, None)], "a named machine would refuse the new server its own row");
     daemon.app.mux.remove_pane(&name);
 }

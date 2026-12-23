@@ -906,6 +906,18 @@ impl FactoryApp {
                     .ok()
                     .map(|dt| dt.with_timezone(&Utc))
             });
+        self.stamp_supervisor_pane(&name);
+
+        self.factory_session = Some(name);
+        self.apply_session_metadata_worker_holds();
+        for worker in self.worker_names.clone() {
+            self.track_worker_process_group(&worker);
+        }
+    }
+
+    /// Register the supervisor pane's own session under this factory. It also
+    /// retires the supervisor that pane replaced.
+    fn stamp_supervisor_pane(&self, name: &str) {
         if let Some(supervisor_session_id) = self
             .mux
             .get(&self.supervisor_name)
@@ -918,7 +930,7 @@ impl FactoryApp {
                         agent_store.as_ref(),
                         &supervisor_session_id,
                         &self.supervisor_name,
-                        &name,
+                        name,
                     ) {
                         tracing::error!(
                             supervisor = %self.supervisor_name,
@@ -943,12 +955,6 @@ impl FactoryApp {
                 factory_session = %name,
                 "factory supervisor pane has no harness session id to stamp"
             );
-        }
-
-        self.factory_session = Some(name);
-        self.apply_session_metadata_worker_holds();
-        for worker in self.worker_names.clone() {
-            self.track_worker_process_group(&worker);
         }
     }
 

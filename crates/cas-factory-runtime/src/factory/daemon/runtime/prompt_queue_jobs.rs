@@ -2266,8 +2266,7 @@ impl QueueJobs {
     }
 
     /// Whether a claim job for `(row, recipient)` is out or came back
-    /// untaken (tests).
-    #[cfg(any(test, feature = "test-support"))]
+    /// untaken.
     pub fn has_claim(&self, row: i64, recipient: &str) -> bool {
         self.claims.contains_key(&(row, recipient.to_string()))
     }

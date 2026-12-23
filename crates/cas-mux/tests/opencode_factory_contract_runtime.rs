@@ -238,3 +238,28 @@ fn a_worker_takes_its_task_and_parks_it_untouched() {
     assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "opencode-live-probe");
     eprintln!("{}", factory.cas("task", json!({"action": "show", "id": task, "full": true})));
 }
+
+/// Prints what `worker_status` says of one worker that is idle, in a tool call
+/// and dead, and checks the plugin's own record of each.
+#[test]
+#[ignore = "runs a real opencode against the model you name"]
+fn status_follows_a_worker_from_idle_to_its_death() {
+    let _serial = real_pty_serial::lock();
+    let mut factory = Factory::launch();
+    let one = WORKERS[0];
+    let status = |factory: &Factory, when: &str| {
+        eprintln!("== {when}\n{}", factory.cas("factory", json!({"action": "worker_status"})));
+    };
+    assert_eq!(factory.state(one).unwrap()["liveness"], "idle");
+    status(&factory, "idle");
+    factory.inject(one, &run_shell("sleep 60"));
+    factory.wait(one, 180, |factory| factory.state(one).unwrap()["active_tool"]["name"] == "shell");
+    status(&factory, "in a tool call");
+    factory.mux.get_mut(one).unwrap().kill_tree_force();
+    factory.wait(one, 30, |factory| factory.mux.get(one).unwrap().has_exited());
+    status(&factory, "killed");
+    let session = factory.mux.get(one).unwrap().harness_session_id().unwrap().to_string();
+    let transcript = std::fs::read_to_string(factory.cas_root().join(format!("opencode/sessions/{session}.jsonl"))).unwrap();
+    let last: Value = serde_json::from_str(transcript.lines().last().unwrap()).unwrap();
+    assert_eq!(last["type"], "tool_started", "{transcript}");
+}

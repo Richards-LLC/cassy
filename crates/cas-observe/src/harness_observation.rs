@@ -70,9 +70,9 @@ pub fn observations_after_delivery(
             scan_codex_message(artifact_path, delivered_at, prompt, None)
         }
         cas_mux::SupervisorCli::Grok => scan_grok_completion(artifact_path, delivered_at),
-        // OpenCode has no artifact transcript. Its mapped session observation
-        // is resolved by factory_ops/message.rs with the CAS projection.
-        cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
+        cas_mux::SupervisorCli::OpenCode => {
+            scan_opencode_message(artifact_path, delivered_at, prompt, None)
+        }
         // agy steps carry no message correlation (cas-ef31 owns delivery), so
         // a per-message observation stays unknown rather than implying a turn.
         cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
@@ -96,6 +96,9 @@ pub fn observations_for_queued_message(
         }
         cas_mux::SupervisorCli::Codex => {
             scan_codex_message(artifact_path, created_at, prompt, Some(notification_id))
+        }
+        cas_mux::SupervisorCli::OpenCode => {
+            scan_opencode_message(artifact_path, created_at, prompt, Some(notification_id))
         }
         _ => HarnessObservations::default(),
     }
@@ -541,9 +544,9 @@ pub fn latest_turn_observations(
         cas_mux::SupervisorCli::Claude => scan_claude_turns(artifact_path, None, true),
         cas_mux::SupervisorCli::Codex => scan_codex_turns(artifact_path),
         cas_mux::SupervisorCli::Grok => scan_grok(artifact_path, None, true),
-        // OpenCode has no artifact transcript. Its mapped session observation
-        // is resolved by factory_ops/message.rs with the CAS projection.
-        cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
+        cas_mux::SupervisorCli::OpenCode => {
+            scan_opencode(artifact_path, true, |value| opencode_kind(value) == Some("turn_started"))
+        }
         cas_mux::SupervisorCli::Agy => scan_agy_turns(artifact_path),
     }
 }
@@ -814,6 +817,66 @@ fn scan_agy_turns(path: &Path) -> HarnessObservations {
                 }
             }
             AgyStep::ToolResult | AgyStep::Other => {}
+        }
+    });
+    observations
+}
+
+/// One row of the transcript Cassy's OpenCode plugin writes:
+/// `session_started` (the plugin loaded), `turn_started`,
+/// `prompt`, `note` (text before a tool call), `tool_started`, `tool_ended`,
+/// `compacted` or `turn_ended`.
+pub fn opencode_kind(value: &Value) -> Option<&str> {
+    value.get("type").and_then(Value::as_str)
+}
+
+fn scan_opencode_message(
+    path: &Path,
+    delivered_at: DateTime<Utc>,
+    prompt: &str,
+    notification_id: Option<i64>,
+) -> HarnessObservations {
+    if prompt.is_empty() {
+        return HarnessObservations::default();
+    }
+    scan_opencode(path, false, |value| {
+        opencode_kind(value) == Some("prompt")
+            && json_timestamp(value).is_some_and(|at| at >= delivered_at)
+            && value.get("text").and_then(Value::as_str)
+                .is_some_and(|text| text_matches_queued_prompt(text, prompt, notification_id))
+    })
+}
+
+/// What followed the row `starts` accepts: the newest such row with `latest`,
+/// otherwise the first. Rows are read in file order, because a turn can start,
+/// answer and end within one millisecond.
+fn scan_opencode(path: &Path, latest: bool, starts: impl Fn(&Value) -> bool) -> HarnessObservations {
+    let mut observations = HarnessObservations::default();
+    for_each_turn_jsonl(path, latest, |value| {
+        let Some(at) = json_timestamp(value) else {
+            return;
+        };
+        let observed = |what: &str| ArtifactObservation {
+            at,
+            evidence: format!("OpenCode transcript {} contains {what}", path.display()),
+        };
+        if (latest || observations.wake.is_none()) && starts(value) {
+            observations = HarnessObservations {
+                wake: Some(observed("the turn start or matching prompt")),
+                ..HarnessObservations::default()
+            };
+            return;
+        }
+        if observations.wake.is_none() {
+            return;
+        }
+        let ended = opencode_kind(value) == Some("turn_ended");
+        let answered = ended && value["text"].as_str().is_some_and(|text| !text.is_empty());
+        if answered || matches!(opencode_kind(value), Some("note" | "tool_started")) {
+            record(&mut observations.reaction, observed("model output after it"), latest);
+        }
+        if ended {
+            record(&mut observations.completion, observed("the turn end after it"), latest);
         }
     });
     observations

@@ -620,6 +620,35 @@ pub fn supervisor_phase_follows_the_native_turn_across_its_tools() {
     }
 }
 
+/// Rows in the shape Cassy's plugin wrote on OpenCode 2.6.7.
+#[test]
+pub fn an_opencode_turn_and_its_tools_become_events_and_a_phase() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("s.jsonl");
+    let scope = scope(cas_mux::SupervisorCli::OpenCode);
+    let resolve = |_: &SupervisorSource| Some(path.clone());
+    let mut index = WorkEventIndex::default();
+    write_lines(&path, &[
+        json!({"timestamp":at(0),"type":"session_started"}),
+        json!({"timestamp":at(1),"type":"turn_started"}),
+        json!({"timestamp":at(1),"type":"prompt","id":"msg_1","text":"look"}),
+        json!({"timestamp":at(2),"type":"tool_started","id":"call_1","name":"shell","input":{"command":"ls missing"}}),
+    ]);
+    let running = index.supervisor_phase(&scope, &resolve).unwrap();
+    assert_eq!((running.lifecycle.stage.as_str(), running.step.as_deref()), ("start", Some("shell")));
+    write_lines(&path, &[
+        json!({"timestamp":at(3),"type":"tool_ended","id":"call_1","error":true}),
+        json!({"timestamp":at(4),"type":"turn_ended","outcome":"interrupted","text":""}),
+    ]);
+    let ended = index.supervisor_phase(&scope, &resolve).unwrap();
+    assert_eq!((ended.lifecycle.stage.as_str(), ended.lifecycle.outcome.as_deref()), ("end", Some("cancelled")));
+    let stores = WorkEventStores::default();
+    let (events, ..) = page(&mut index, &scope, &stores, &path, None, 10);
+    let tool = events.iter().find(|event| event.kind == WorkEventKind::Tool).unwrap();
+    assert!(tool.error, "{tool:?}");
+    assert_eq!(tool.tool.as_ref().and_then(|tool| tool.command.as_deref()), Some("ls missing"));
+}
+
 #[test]
 pub fn v2_reasoning_publishes_only_recorded_summary_and_detail() {
     let temp = tempfile::tempdir().unwrap();

@@ -6224,8 +6224,8 @@ async fn test_clear_context_confirms_reset_from_new_session_transcript() {
     assert!(briefs[0].prompt.contains(&format!("#{answer_id}")));
 }
 
-/// Current recorded harness wins over a same-name Active ghost: Codex
-/// recycles, while Grok/OpenCode retain their unsupported-reset refusal.
+/// Current recorded harness wins over a same-name Active ghost: Codex and
+/// OpenCode recycle, while Grok keeps its unsupported-reset refusal.
 /// cas-24f3: a Codex row misrecorded as `claude` beside its Codex model
 /// resets as Codex too, as recycle_worker already reads it.
 #[tokio::test]
@@ -6235,14 +6235,14 @@ async fn test_clear_context_uses_current_idle_harness_cas_1114() {
         ("codex", None),
         ("claude", Some(codex_model())),
         ("grok", None),
-        ("opencode", None),
+        ("opencode", Some("local-qwen4/qwen4-35b")),
     ] {
         let (guard, mut fixture) = clear_context_fixture("badger", cli, "0");
         write_codex_account_fixture(&guard._guard.home().join(".codex"), &[codex_model()]);
         if let Some(model) = model {
             fixture.worker.metadata.insert("worker_model".into(), model.into());
         }
-        let cli = if model.is_some() { "codex" } else { cli };
+        let cli = if model == Some(codex_model()) { "codex" } else { cli };
         let env = FactoryTestEnv::with_agent_id_and_env("test-sup", Some(guard));
 
         let store = env.agent_store();
@@ -6265,23 +6265,23 @@ async fn test_clear_context_uses_current_idle_harness_cas_1114() {
             .service
             .factory_request(Parameters(req))
             .await;
-        if cli != "codex" {
+        if cli == "grok" {
             let error = result.expect_err("an unverified reset must remain unsupported");
             assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
             assert!(env.spawn_queue().peek(10).unwrap().is_empty());
             assert!(env.prompt_queue().peek_all(10).unwrap().is_empty());
             continue;
         }
-        result.expect("Idle Codex clear_context should recycle the current worker");
+        result.expect("clear_context should recycle the current idle worker");
 
         let requests = env.spawn_queue().peek(10).expect("peek recycle queue");
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].action, cas_store::SpawnAction::Recycle);
         let spec: cas_mux::WorkerSpec = serde_json::from_str(requests[0].worker_spec.as_deref().unwrap()).unwrap();
-        assert_eq!(spec.cli, SupervisorCli::Codex, "reset must preserve the current Codex recipe");
+        assert_eq!(spec.cli.backend().name(), cli, "reset must preserve the current recipe");
         assert!(
             env.prompt_queue().peek_all(10).expect("peek").is_empty(),
-            "Codex recycle must not queue readable prompt text"
+            "a recycle must not queue readable prompt text"
         );
     }
 }

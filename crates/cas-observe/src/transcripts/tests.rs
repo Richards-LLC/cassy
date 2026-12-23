@@ -483,6 +483,24 @@ fn codex_worker_account_dir_resolves_its_own_rollout_not_supervisor_home() {
     );
 }
 
+/// The stalled alert asks `resolve_worker` for a transcript and stays silent
+/// without one, so an OpenCode worker never raised it.
+#[test]
+fn an_opencode_workers_transcript_reaches_the_stalled_alert_and_delivery() {
+    let project = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(project.path()).unwrap();
+    let mut agent = cas_types::Agent::new_with_role(
+        "opencode-one".into(), "one".into(), cas_types::AgentRole::Worker,
+    );
+    agent.metadata.insert("worker_cli".into(), "opencode".into());
+    crate::store::open_agent_store(&root).unwrap().register(&agent).unwrap();
+    let path = cas_mux::opencode_session_transcript_path(&root, &agent.id);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "").unwrap();
+    assert_eq!(crate::workers::resolve_worker(&root, "one").unwrap().transcript_path, Some(path.clone()));
+    assert_eq!(worker_transcript_path_for_agent(&root, &agent), Some(path));
+}
+
 /// cas-7b23 (GH #2295): delivery reads a Claude worker's transcript under
 /// its spawn-time account; `is-wedged` ran from a supervisor on another
 /// account and reported it `<unresolved>` with no call in flight. Both must

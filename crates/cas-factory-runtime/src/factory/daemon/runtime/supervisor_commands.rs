@@ -489,9 +489,21 @@ fn pane_prompt(pane: &cas_mux::Pane, native_idle: bool) -> bool {
         Agy => &['>'],
         Claude => &['❯', '>'],
         Grok => &['❯'],
-        OpenCode => &['❯', '›', '>'],
+        OpenCode => return opencode_prompt(&screen(pane), native_idle),
     };
     prompt_shown(&screen(pane), native_idle, glyphs, |_, at| codex_live_placeholder(pane, at))
+}
+
+/// OpenCode draws its composer as a `┃` box closed by a `╹▀▀` rule, with the agent and model in the
+/// last row. It is empty when every other row is, or when the start screen shows its placeholder.
+fn opencode_prompt(text: &str, native_idle: bool) -> bool {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let Some(rule) = lines.iter().rposition(|line| line.starts_with("╹▀")) else { return false };
+    let mut rows = lines[..rule].iter().rev().map_while(|line| line.strip_prefix('┃')).map(str::trim);
+    let footer = rows.next().is_some_and(|row| row.contains(" · "));
+    let mut rows = rows.peekable();
+    (native_idle || !text.to_lowercase().contains("esc interrupt")) && footer && rows.peek().is_some()
+        && rows.all(|row| row.is_empty() || row.starts_with("Ask anything… \""))
 }
 
 /// Whether the composer, the last line in the bottom 12 that starts with one of the harness's
@@ -707,6 +719,10 @@ fn finish_turn_handled(rows: &[serde_json::Value], cli: cas_mux::SupervisorCli, 
                 }
                 if requested && row["type"] == "event_msg" && row["payload"]["type"] == "task_complete" { return true; }
             }
+            cas_mux::SupervisorCli::OpenCode => {
+                if row["type"] == "prompt" { requested = row["text"].as_str().is_some_and(|text| text.trim() == skill); }
+                if requested && row["type"] == "turn_ended" && row["outcome"] == "succeeded" { return true; }
+            }
             _ => return false,
         }
     }
@@ -750,8 +766,10 @@ pub fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, superviso
             cas_dir.parent()?.to_str(), agent.cc_session_id.as_deref()?, cli,
         ));
     }
-    cas_observe::transcripts::resolve_worker_transcript_path_for_account(
-        cas_dir.parent()?.to_str(), agent.cc_session_id.as_deref()?, cli,
+    // OpenCode's plugin writes under the Cassy session id, which every registration has.
+    let native = agent.cc_session_id.as_deref().or((cli == cas_mux::SupervisorCli::OpenCode).then_some(&agent.id))?;
+    cas_observe::transcripts::session_transcript_path(
+        cas_dir, cas_dir.parent()?.to_str(), native, cli,
         agent.metadata.get("supervisor_account_dir").map(String::as_str))
 }
 
@@ -844,6 +862,12 @@ fn transcript_rows(cas_dir: &std::path::Path, session: &str, supervisor: &str, c
 fn finish_observation(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> Option<String> {
     let rows = transcript_rows(cas_dir, session, supervisor, cli)?;
     finish_turn_handled(&rows, cli, after, skill).then(|| format!("The harness completed the {skill} request. Review its reply for the wrap-up result; this does not imply the session exited."))
+}
+
+fn opencode_compacted(cas_dir: &std::path::Path, session: &str, supervisor: &str, after: DateTime<Utc>) -> Option<String> {
+    transcript_rows(cas_dir, session, supervisor, cas_mux::SupervisorCli::OpenCode)?.iter()
+        .any(|row| row["type"] == "compacted" && cas_observe::harness_observation::json_timestamp(row).is_some_and(|at| at >= after))
+        .then(|| "Context compaction confirmed by the supervisor's harness.".into())
 }
 
 /// Claude Code's bash mode records the typed line, then its output, as two user
@@ -1004,7 +1028,7 @@ impl FactoryDaemon {
         let command = self.supervisor_commands.records[&owner].receipt.command;
         let rerun = self.supervisor_commands.records[&owner].reload_restart;
         let reload = command == Command::ReloadCassy;
-        let restart = reload && (pane.harness() == cas_mux::SupervisorCli::Codex || rerun);
+        let restart = reload && (matches!(pane.harness(), cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode) || rerun);
         let walks = reload && !restart && matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy);
         let text = command.mapping(pane.harness());
         if text.is_none() && !restart { return; }
@@ -1043,7 +1067,7 @@ impl FactoryDaemon {
         }
         if restart {
             self.restart_to_reload(&owner, if rerun { "The harness's own reload did not start a new Cassy process. Restarting the supervisor on the installed build; workers keep running." }
-                else { "Restarting the Codex supervisor on the installed build; workers keep running." });
+                else { "Restarting the supervisor on the installed build; workers keep running." });
             return;
         }
         let Some(text) = text else { return };
@@ -1293,7 +1317,7 @@ impl FactoryDaemon {
     /// build needs nothing. Otherwise the reload waits for a quiet moment,
     /// never a running turn. Claude reconnects natively; Grok and agy restart
     /// Cassy from their own MCP panel; Codex 0.166 has no MCP reconnect
-    /// (`/mcp [verbose | login <name>]`), so its supervisor restarts on the
+    /// (`/mcp [verbose | login <name>]`), and OpenCode is treated the same, so the supervisor restarts on the
     /// installed build while workers keep running, as does any other
     /// supervisor whose panel did not start a new Cassy process. The MCP front
     /// cannot do it: it refuses any swap whose tool schemas changed (front.rs
@@ -1593,7 +1617,8 @@ impl FactoryDaemon {
                         let output = shell_output(&rows, after, shell?.as_str())?;
                         return Some((Phase::Observed, shell_detail(&output, true), super::work_events::redact(&output).chars().take(8 * 1024).collect::<String>()));
                     }
-                    let detail = if command == Command::Finish { finish_observation(&root, &session, &supervisor, cli, after, "finish") }
+                    let detail = if command == Command::Compact && cli == cas_mux::SupervisorCli::OpenCode { opencode_compacted(&root, &session, &supervisor, after) }
+                    else if command == Command::Finish { finish_observation(&root, &session, &supervisor, cli, after, "finish") }
                     else if command == Command::Standby { finish_observation(&root, &session, &supervisor, cli, after, "standby") }
                     else { hook_observation(&root, &session, &supervisor, command, after) };
                     detail.map(|detail| (Phase::Observed, detail, String::new()))

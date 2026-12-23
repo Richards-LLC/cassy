@@ -201,18 +201,19 @@ async fn staffing_privileged_production_work_warns_the_supervisor() {
     use rmcp::handler::server::wrapper::Parameters;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_SESSION_ID", "privileged-staffing");
+    env.set("CAS_AGENT_ROLE", "supervisor");
     let temp = tempfile::tempdir().expect("temp project");
     let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
     let core = CasCore::with_daemon(cas_root.clone(), None, None);
     let task_store = core.open_task_store().expect("open task store");
     task_store.init().expect("init task store");
     let agents = crate::store::open_agent_store(&cas_root).unwrap();
-    for (name, role) in [("calm-owl-1", AgentRole::Supervisor), ("quiet-wren-12", AgentRole::Worker), ("swift-hawk-3", AgentRole::Worker)] {
-        let id = if role == AgentRole::Supervisor { "privileged-staffing" } else { name };
+    let register = |id: &str, name: &str, role: AgentRole| {
         let mut agent = Agent::new(id.into(), name.into());
         agent.role = role;
         agents.register(&agent).unwrap();
-    }
+    };
+    register("privileged-staffing", "calm-owl-1", AgentRole::Supervisor);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
@@ -244,26 +245,27 @@ async fn staffing_privileged_production_work_warns_the_supervisor() {
         assert_eq!(warns(service.factory_spawn_workers(request).await.unwrap()), expected, "{title}: {brief}");
     }
 
-    for (title, assignee, expected) in [
-        (incident, "quiet-wren-12", true), (ordinary, "quiet-wren-12", false), (incident, "calm-owl-1", false),
-    ] {
-        let created = service.task(Parameters(serde_json::from_value(serde_json::json!({
-            "action": "create", "title": title, "risk": "none", "confirm_warning": true, "assignee": assignee,
-        })).unwrap())).await.unwrap();
-        assert_eq!(warns(created), expected, "create {title} for {assignee}");
-        let id = format!("cas-assign-{assignee}-{expected}");
+    // A worker owns one task, so every step staffs a fresh one.
+    for (row, title, expected) in [("quiet", incident, true), ("swift", ordinary, false)] {
+        let [created, assigned, moved] = ["wren", "hawk", "otter"].map(|name| format!("{row}-{name}-12"));
+        for worker in [&created, &assigned, &moved] {
+            register(worker, worker, AgentRole::Worker);
+        }
+        let id = format!("cas-assign-{row}");
         task_store.add(&Task::new(id.clone(), title.into())).unwrap();
-        let assigned = service.task(Parameters(serde_json::from_value(serde_json::json!({
-            "action": "update", "id": id, "assignee": assignee,
-        })).unwrap())).await.unwrap();
-        assert_eq!(warns(assigned), expected, "assign {title} to {assignee}");
-        if assignee == "quiet-wren-12" {
-            let moved = service.task(Parameters(serde_json::from_value(serde_json::json!({
-                "action": "transfer", "id": id, "to_agent": "swift-hawk-3", "supervisor_override": true, "reason": "fixture",
-            })).unwrap())).await.unwrap();
-            assert_eq!(warns(moved), expected, "transfer {title}");
+        for request in [
+            serde_json::json!({"action": "create", "title": title, "risk": "none", "confirm_warning": true, "assignee": created}),
+            serde_json::json!({"action": "update", "id": id, "assignee": assigned}),
+            serde_json::json!({"action": "transfer", "id": id, "to_agent": moved, "supervisor_override": true, "reason": "fixture"}),
+        ] {
+            let response = service.task(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
+            assert_eq!(warns(response), expected, "{request}");
         }
     }
+    let own = service.task(Parameters(serde_json::from_value(serde_json::json!({
+        "action": "create", "title": incident, "risk": "none", "confirm_warning": true, "assignee": "calm-owl-1",
+    })).unwrap())).await.unwrap();
+    assert!(!warns(own), "a supervisor may own privileged work");
 }
 
 /// GH #257: spawning is another planning write moment. Its ordinary queue

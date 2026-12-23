@@ -653,6 +653,8 @@ pub fn factory_start_retires_worktree_config_before_preparing_worktrees() {
     assert_eq!(git_ok(repo, &["config", "--list", "--local"]).matches("extensions.worktreeconfig").count(), 0);
     assert_eq!(git_ok(repo, &["config", "core.hooksPath"]), ".githooks");
     assert_eq!(git_ok(&cwds["w1"], &["rev-parse", "--abbrev-ref", "HEAD"]), "factory/w1");
+    let hooks = git_ok(&cwds["w1"], &["config", "core.hooksPath"]);
+    assert!(std::path::Path::new(&hooks).join("pre-push").is_file());
     git_ok(repo, &["worktree", "remove", "--force", &cwds["w1"].to_string_lossy()]);
 }
 

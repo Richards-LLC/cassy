@@ -1,4 +1,5 @@
 use super::*;
+use crate::factory::daemon::runtime::teams::worker_hooks::prepare_worker_hooks;
 
 /// Worktree preparation data (can be sent to background thread)
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -307,11 +308,7 @@ impl WorkerSpawnPrep {
                 prepare_worker_build_slot(&wt, task_id)?;
                 // Ensure gitignored config is available (may be missing from prior run)
                 crate::worktree::provision_worker_project_config(&wt.repo_root, &wt.worktree_path, &self.worker_name);
-                // (Re-)install the worker commit/push guards on reuse — hooks may have
-                // been removed if the main repo was cloned fresh (cas-bea2 LAYER 2).
-                if let Err(e) = crate::factory::daemon::runtime::teams::TeamsManager::install_worker_pre_commit_hook(&wt.worktree_path) {
-                    tracing::warn!("Failed to install worker pre-commit guard on reuse: {e}");
-                }
+                prepare_worker_hooks(&wt.worktree_path);
                 let worktree = Worktree::new(
                     Worktree::generate_id(),
                     reused_branch,
@@ -402,13 +399,7 @@ impl WorkerSpawnPrep {
             // Symlink .mcp.json and .claude/ so workers get MCP access
             crate::worktree::provision_worker_project_config(&wt.repo_root, &wt.worktree_path, &self.worker_name);
 
-            // Install worker commit/push guards (cas-bea2/cas-07bb LAYER 2) —
-            // hard backstops that block protected commits and off-branch pushes
-            // even via raw `git` invocations that bypass the PreToolUse hook.
-            // Non-fatal: LAYER 1 + LAYER 3 cover model-visible and SessionStart paths.
-            if let Err(e) = crate::factory::daemon::runtime::teams::TeamsManager::install_worker_pre_commit_hook(&wt.worktree_path) {
-                tracing::warn!("Failed to install worker pre-commit guard: {e}");
-            }
+            prepare_worker_hooks(&wt.worktree_path);
 
             let worktree = Worktree::new(
                 Worktree::generate_id(),

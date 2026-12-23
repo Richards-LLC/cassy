@@ -1290,6 +1290,10 @@ impl Cursor {
             self.agy(value, at, root, agent, session, queue, agents);
             return;
         }
+        if self.source.cli == cas_mux::SupervisorCli::OpenCode {
+            self.opencode(value, at, root, agent, session, queue, agents);
+            return;
+        }
         if self.source.cli != cas_mux::SupervisorCli::Codex {
             return;
         }
@@ -1435,6 +1439,78 @@ impl Cursor {
         if step == AgyStep::TurnEnd {
             turn.reply(&value["content"]);
             self.complete(at, root);
+        }
+    }
+
+    fn opencode(
+        &mut self,
+        value: &Value,
+        at: Option<DateTime<Utc>>,
+        root: &Path,
+        agent: &Agent,
+        session: &str,
+        queue: &dyn PromptQueueStore,
+        agents: &[Agent],
+    ) {
+        let kind = value["type"].as_str().unwrap_or_default();
+        if kind == "turn_started" {
+            // Older plugin transcripts had a timestamp but no native event ID.
+            let Some(id) = value["id"].as_str().or_else(|| value["timestamp"].as_str()) else {
+                return;
+            };
+            self.pending = Some(Pending::new(id, at, (0, 0)));
+        }
+        let Some(turn) = &mut self.pending else {
+            return;
+        };
+        match kind {
+            "prompt" => turn.attribute(
+                root, value["text"].as_str().unwrap_or_default(), None, agent, session, queue, agents,
+            ),
+            "step_usage" => {
+                let tokens = &value["tokens"];
+                if let (Some(id), Some(input), Some(output)) =
+                    (value["id"].as_str(), tokens["input"].as_u64(), tokens["output"].as_u64())
+                {
+                    // OpenCode separates cached input and reasoning from visible tokens.
+                    let read = tokens["cache"]["read"].as_u64().unwrap_or_default();
+                    let write = tokens["cache"]["write"].as_u64().unwrap_or_default();
+                    let reasoning = tokens["reasoning"].as_u64().unwrap_or_default();
+                    turn.messages.insert(
+                        id.to_owned(),
+                        (input.saturating_add(read).saturating_add(write), output.saturating_add(reasoning)),
+                    );
+                    turn.cached.insert(id.to_owned(), read);
+                }
+                let model = &value["model"];
+                if let (Some(provider), Some(id)) = (model["providerID"].as_str(), model["id"].as_str()) {
+                    turn.model = Some(format!("{provider}/{id}"));
+                    turn.effort = model["variant"].as_str().map(str::to_owned);
+                }
+            }
+            "tool_started" => {
+                // The transcript reports hook completion but has no shell exit code.
+                if let (Some(id), Some(name)) = (value["id"].as_str(), value["name"].as_str())
+                    && let Some(action) = candidate(name, &value["input"])
+                {
+                    turn.calls.insert(id.to_owned(), action);
+                }
+            }
+            "tool_ended" => {
+                if let Some(id) = value["id"].as_str()
+                    && let Some((action, false)) = turn.calls.remove(id)
+                    && value["error"].as_bool() == Some(false)
+                {
+                    turn.actions.insert(action);
+                }
+            }
+            "turn_ended" => {
+                if value["outcome"] == "succeeded" {
+                    turn.reply(&value["text"]);
+                }
+                self.complete(at, root);
+            }
+            _ => {}
         }
     }
 
@@ -1730,6 +1806,7 @@ impl Scanner {
                     | cas_mux::SupervisorCli::Codex
                     | cas_mux::SupervisorCli::Grok
                     | cas_mux::SupervisorCli::Agy
+                    | cas_mux::SupervisorCli::OpenCode
             ) {
                 continue;
             }
@@ -1800,6 +1877,8 @@ impl Scanner {
                             },
                         )
                     })
+                } else if source.cli == cas_mux::SupervisorCli::OpenCode {
+                    cas_observe::opencode_liveness::transcript_path(root, &source.harness_session)
                 } else if let Some(account) = source.account_dir.as_deref()
                     // agy keeps one state directory; only its hooks' record names the conversation.
                     .filter(|_| source.cli != cas_mux::SupervisorCli::Agy)

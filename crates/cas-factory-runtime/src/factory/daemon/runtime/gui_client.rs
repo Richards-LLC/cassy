@@ -365,9 +365,9 @@ impl FactoryDaemon {
                     lane: Lane::External,
                     criticality: Criticality::Critical,
                     generation: 0,
-                    budget: mcp().verifier_factory_store_budget(),
+                    budget: cas_review_facts::verdict::VERIFIER_FACTORY_STORE_BUDGET,
                 }, move || {
-                    let _budget = cas_store::wait_budget::bound_waits_for(mcp().verifier_factory_store_budget());
+                    let _budget = cas_store::wait_budget::bound_waits_for(cas_review_facts::verdict::VERIFIER_FACTORY_STORE_BUDGET);
                     Box::new(mcp().launch_factory_verifier(
                         &root, &session, &dispatch,
                     ).map(|_| ()))
@@ -882,8 +882,7 @@ pub mod verifier_tests {
     // app-test #[tokio::test]
     pub async fn verifier_store_lookup_runs_outside_client_input_cas_d0f6() {
         use super::super::lifecycle::lifecycle_test_hooks;
-        use crate::factory::daemon::mcp_hooks::mcp;
-        assert!(mcp().verifier_factory_store_budget() < lifecycle_test_hooks().verifier_factory_request_timeout());
+        assert!(cas_review_facts::verdict::VERIFIER_FACTORY_STORE_BUDGET < lifecycle_test_hooks().verifier_factory_request_timeout());
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();

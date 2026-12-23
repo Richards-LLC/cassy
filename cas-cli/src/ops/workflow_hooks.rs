@@ -7,13 +7,9 @@ use cas_recovery::close_guards;
 use cas_store::{AgentStore, TaskStore};
 use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
-use rmcp::ErrorData as McpError;
 
 use crate::mcp::CasCore;
-use crate::mcp::tools::core::task::{
-    lifecycle::{review_tier, supervisor_push},
-    repeat_review,
-};
+use crate::mcp::tools::core::task::lifecycle::{review_tier, supervisor_push};
 use crate::mcp::tools::service::factory_ops;
 use crate::ops::workflow_host::Host;
 use crate::supervisor_auto_clear::AutoClearHooks;
@@ -62,10 +58,6 @@ impl QueueHooks for Host {
     fn supervisor_id(&self, agents: &dyn AgentStore, session: &str) -> Option<String> {
         supervisor_push::resolve_worker_supervisor(agents, Some(session))
             .map(|owner| owner.agent_id)
-    }
-
-    fn lease_claim_error(&self, cause: cas_store::StoreError) -> McpError {
-        repeat_review::lease_claim_error(cause, |e| McpError::invalid_params(e.to_string(), None))
     }
 }
 

@@ -35,7 +35,7 @@ mod epic_selfclose;
 mod epic_spec_acceptance;
 mod release_parent;
 mod scoped_proof;
-use scoped_proof::{ScopedProofTargetCache, proof_target_matches_module, proof_target_segments, required_scoped_proof_targets, scoped_proof_base_matches, scoped_proof_note_covers, scoped_proof_note_head, scoped_proof_receipt_field, suggested_scoped_proof_command, uncovered_blast_radius_scope};
+use scoped_proof::{ScopedProofTargetCache, proof_target_matches_module, proof_target_segments, required_scoped_proof_targets, scoped_proof_base_matches, scoped_proof_note_covers, scoped_proof_note_head, suggested_scoped_proof_command, uncovered_blast_radius_scope};
 pub use scoped_proof::scoped_proof_note_base;
 #[cfg(test)]
 use scoped_proof::{canonical_scoped_proof_targets, legacy_required_scoped_proof_targets, parse_scoped_proof_target_args, proof_validation_targets, proof_validation_targets_within, resolve_scoped_proof_targets_without_cache, scoped_proof_command, scoped_proof_note_receipt, scoped_proof_test_inventory, scoped_proof_test_target};
@@ -80,12 +80,13 @@ use close_context::{
     terminal_close_lock, validate_completion_artifact_path, verdict_close_owner,
 };
 pub use close_context::{close_cycle_verdict};
-pub use close_context::{required_verification_type};
+pub use cas_review_facts::verdict::required_verification_type;
 pub(crate) use close_context::{ALREADY_CLOSED_PREFIX, as_cassy_merge_close, as_contained_reconcile_close, as_verdict_owner_close, delivery_audit_text_rejection, escape_close_reason_for_quoted_command, light_skip_decision_note, SupervisorAuthorityError};
 pub(super) use close_context::gate_supervisor_authority_error;
 pub use close_context::ParkSource;
 pub mod close_proofs;
-pub use close_proofs::{assembly_proof_line};
+pub use cas_review_facts::assembly_proof::assembly_proof_line;
+use cas_review_facts::assembly_proof::scoped_proof_receipt_field;
 pub(crate) use close_proofs::{platform_risk_implausibility, retire_no_code_delivery_scope, shared_checkout_has_reviewable_changes, SharedCheckoutReviewScope, validate_supervisor_override};
 pub use close_proofs::VerificationSkipReason;
 use close_proofs::{

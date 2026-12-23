@@ -1486,6 +1486,11 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("crates/cas-landing/src/verification_cycle.rs", "close gate"),
     ("crates/cas-landing/src/branch_ci.rs", "merge gate"),
     ("crates/cas-landing/src/merge_target.rs", "merge gate"),
+    // The review facts those gates and merge_close read.
+    ("crates/cas-review-facts/src/assembly_proof.rs", "close gate"),
+    ("crates/cas-review-facts/src/verdict.rs", "close gate"),
+    ("crates/cas-review-facts/src/check_runs.rs", "merge gate"),
+    ("crates/cas-review-facts/src/pushed_delivery.rs", "merge gate"),
 ];
 
 /// The skills, guards, rules and gates touched between a release's tags:
@@ -1866,6 +1871,8 @@ mod tests {
             ("crates/cas-landing/src/commit_identity/tests.rs", Some("close gate")),
             ("crates/cas-landing/src/branch_ci.rs", Some("merge gate")),
             ("crates/cas-landing/src/project_ownership.rs", None),
+            ("crates/cas-review-facts/src/pushed_delivery/tests.rs", Some("merge gate")),
+            ("crates/cas-review-facts/src/epic_branch.rs", None),
         ] {
             let file = repo.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();

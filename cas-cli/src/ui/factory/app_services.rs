@@ -11,12 +11,11 @@ use super::director::{self, DirectorHost, Liveness, Observation, StallEvidence};
 use crate::cli::factory::wedged;
 use crate::hooks::{self, handlers::session_budget::SessionContextAssembler};
 use crate::mcp::tools::{
-    self,
     core::{
         self,
         task::{
             self,
-            lifecycle::{close_ops, merge_close},
+            lifecycle::close_ops,
         },
         workflow,
     },
@@ -148,10 +147,6 @@ impl Host for CliHost {
         assembler.render()
     }
 
-    fn epic_branch_name(&self, title: &str, epic_id: &str) -> String {
-        tools::epic_branch_name(title, epic_id)
-    }
-
     fn adopt_delivery(
         &self,
         root: &Path,
@@ -190,24 +185,6 @@ impl Host for CliHost {
                 },
             },
         })
-    }
-
-    fn require_review(&self, root: &Path, id: &str) -> Result<Option<String>, String> {
-        task::repeat_review::require_review(root, id).map_err(|error| error.message.into_owned())
-    }
-
-    fn assembly_proof_line(&self, notes: &str) -> Option<String> {
-        close_ops::assembly_proof_line(notes)
-    }
-
-    fn pushed_delivery(
-        &self,
-        repo: &Path,
-        task: &Task,
-        branch: &str,
-        tip: &str,
-    ) -> Result<(), String> {
-        merge_close::pushed_delivery_tip(repo, task, branch, tip)
     }
 
     fn ci_pending(&self, root: &Path, branch: &str, target: &str, repo: &Path) -> bool {

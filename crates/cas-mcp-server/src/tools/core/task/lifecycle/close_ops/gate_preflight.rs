@@ -132,25 +132,12 @@ pub fn cut_to_fit(advisory: &str, limit: usize) -> Option<String> {
     }
 }
 
-pub(crate) trait ReturnedDeliveryHistory {
-    fn returned_delivery_tips(
-        &self,
-        git: &crate::worktree::GitOperations,
-        task: &Task,
-        tip: &str,
-    ) -> Vec<String>;
-}
-
 impl CasCore {
     /// The close requirements knowable at task start, for the start context.
     /// Each line is conditional on the same inputs its gate reads, so a project
     /// or task the gate would skip does not list it.
     // gate[N-36 notice]: Task-note context blocks (start close checks, test principle, QA impact)
-    pub(crate) fn close_requirements_with_history(
-        &self,
-        task: &Task,
-        history: &impl ReturnedDeliveryHistory,
-    ) -> String {
+    pub fn close_requirements(&self, task: &Task) -> String {
         if std::env::var_os("CAS_FACTORY_MODE").is_none()
             || matches!(task.task_type, TaskType::Epic | TaskType::Gate)
             || task.execution_note.as_deref() == Some("no-code")
@@ -201,7 +188,7 @@ impl CasCore {
         let git = crate::worktree::GitOperations::new(repo.clone());
         let returned = [branch.clone(), format!("origin/{branch}")].iter()
             .find_map(|name| git.resolve_commit(name))
-            .map(|tip| history.returned_delivery_tips(&git, task, &tip))
+            .map(|tip| cas_review_facts::returned_delivery::returned_delivery_tips(&git, task, &tip))
             .unwrap_or_default();
         if !returned.is_empty() {
             lines.push(format!(

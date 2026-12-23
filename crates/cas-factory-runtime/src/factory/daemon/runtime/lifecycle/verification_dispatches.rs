@@ -110,7 +110,7 @@ pub(in super::super) fn escalate_expired_verification_dispatches(
     /// New relays written per sweep; the sweep runs every 60 s.
     const RELAYS_PER_SWEEP: usize = 20;
     const KIND: &str = "verification_dispatch_expired";
-    if let Err(error) = mcp().settle_repeated_rejections(cas_dir, now) {
+    if let Err(error) = cas_review_facts::rejections::settle_repeated_rejections(cas_dir, now) {
         tracing::warn!(%error, "repeat-review notice sweep unsuccessful");
     }
     extend_progressing_verification_dispatches(cas_dir, now);
@@ -132,7 +132,7 @@ pub(in super::super) fn escalate_expired_verification_dispatches(
             tasks.get(&dispatch.task_id).is_ok_and(|task| task.is_terminal())
         }) && !cas_store::get_verification_for_dispatch(cas_dir, &dispatch.id)
             .ok().flatten().as_ref().is_some_and(
-                |verification| mcp().waiting_on_exhausted_accounts(verification),
+                cas_review_facts::verdict::waiting_on_exhausted_accounts,
             )
     });
     let session = std::env::var("CAS_FACTORY_SESSION").ok();
@@ -163,7 +163,7 @@ pub(in super::super) fn escalate_expired_verification_dispatches(
                     dispatch.id,
                     dispatch.task_id,
                     dispatch.deadline_at.to_rfc3339(),
-                    mcp().direct_verdict(dispatch),
+                    cas_review_facts::verdict::direct_verdict(dispatch),
                 )
             } else {
                 // cas-aeda: deadlines move only on observed progress, up to one

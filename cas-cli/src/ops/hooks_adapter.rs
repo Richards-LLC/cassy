@@ -22,7 +22,6 @@ use crate::mcp;
 use crate::mcp::tools::core::task::lifecycle::close_ops::gate_text;
 use crate::mcp::tools::service::factory_ops;
 use crate::mcp::{daemon, socket};
-use crate::ui::factory;
 
 struct Host;
 
@@ -180,12 +179,6 @@ impl HooksHost for Host {
         }
     }
 
-    fn session_delivery_mode(&self, session: &str) -> Option<cas_types::DeliveryMode> {
-        read_session_metadata(session)
-            .ok()
-            .map(|metadata| metadata.delivery_mode)
-    }
-
     #[cfg(feature = "mcp-proxy")]
     fn cli_caller(&self, root: Option<&Path>) -> ProxyCaller {
         cli::violet_hub::cli_caller(root)
@@ -214,9 +207,4 @@ impl HooksHost for Host {
     fn read_proxy_catalog_cache(&self, root: &Path) -> io::Result<Vec<u8>> {
         mcp::read_proxy_catalog_cache(root)
     }
-}
-
-fn read_session_metadata(session: &str) -> anyhow::Result<factory::SessionMetadata> {
-    let data = std::fs::read_to_string(factory::metadata_path(session))?;
-    Ok(serde_json::from_str(&data)?)
 }

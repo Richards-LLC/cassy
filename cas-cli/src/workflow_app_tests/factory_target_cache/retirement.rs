@@ -133,6 +133,72 @@ fn preassigned_worker_gets_own_slot_beside_live_predecessor_cas_e83b() {
     assert_eq!(fs::read(predecessor.join("untracked")).unwrap(), b"unsaved file");
 }
 
+/// Two workers hold slots for one task and either one closes: the next worker
+/// finds the closed slot whatever order the directory lists them in.
+#[test]
+fn closed_predecessor_slot_is_found_beside_a_live_one_cas_e83b() {
+    use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
+
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (temp, root, first, _) = fixture();
+    let root = root.canonicalize().unwrap();
+    let first = first.canonicalize().unwrap();
+    let second = root.join("worktrees/second");
+    let third = root.join("worktrees/third");
+    for (path, branch) in [(&second, "factory/second"), (&third, "factory/third")] {
+        git(root.parent().unwrap(), &["worktree", "add", "-qb", branch, path.to_str().unwrap()]);
+    }
+    fs::write(root.join("config.toml"), format!(
+        "[factory]\nartifacts_root = {:?}\n", temp.path().join("artifacts"),
+    )).unwrap();
+    let task_id = "cas-fixture";
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    let register = |path: &Path, status: AgentStatus| {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let mut agent = Agent::new_with_role(format!("{name}-id"), name.into(), AgentRole::Worker);
+        agent.status = status;
+        agent.factory_session = Some("session".into());
+        agent.metadata.insert("clone_path".into(), path.to_str().unwrap().into());
+        agents.register(&agent).unwrap();
+        agents.update(&agent).unwrap();
+    };
+    register(&first, AgentStatus::Active);
+    for worker in [&first, &second] {
+        prepare_task_slot_for_launch(&root, worker, task_id).unwrap();
+    }
+    let slot = |worker: &Path| crate::factory_scratch::worker_target_dir(worker);
+    let (first_slot, second_slot) = (slot(&first), slot(&second));
+    assert_ne!(first_slot, second_slot);
+
+    let orders = [(&second, &first), (&first, &second)];
+    for (live, closed) in orders {
+        register(live, AgentStatus::Active);
+        register(closed, AgentStatus::Shutdown);
+        let _build = owner::acquire(&root, closed).unwrap().unwrap();
+        let refused = prepare_task_slot_for_launch(&root, &third, task_id).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::WouldBlock, "closed slot still in use: {refused}");
+    }
+
+    register(&third, AgentStatus::Active);
+    owner::assign_slot(&root, &third, None).unwrap();
+    let mut task = Task::new(task_id.into(), "Handed-off task".into());
+    task.assignee = Some("third".into());
+    task.status = TaskStatus::InProgress;
+    crate::store::open_task_store(&root).unwrap().add(&task).unwrap();
+    for (live, closed) in [orders[1], orders[0]] {
+        register(live, AgentStatus::Active);
+        register(closed, AgentStatus::Shutdown);
+        assert!(owner::bind_task(&root, &third, task_id).unwrap(), "closed slot is available");
+    }
+    // A recycle stops the old harness before it hands the slot over.
+    register(&third, AgentStatus::Shutdown);
+    prepare_recycled_worker_slot(&root, &third, "session", "third").unwrap();
+    assert_eq!(slot(&third), first_slot);
+    assert_eq!(slot(&second), second_slot, "live owner keeps its slot");
+    assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap().is_empty(),
+        "no handoff-blocked alert");
+}
+
 /// Park, shut the worker down, request changes, respawn: a leftover process
 /// naming the old checkout must not strand the task's slot.
 #[cfg(any(target_os = "linux", target_os = "macos"))]

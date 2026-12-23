@@ -2147,7 +2147,15 @@ impl CasService {
         let native_recipient = resolved_target_agent.as_ref().is_some_and(|agent| {
             agent.metadata.get("native_extension").is_some_and(|value| value == "true")
         });
+        // The daemon never selects a state row, so no decision is coming.
+        let stored_state = queue.queued_prompt(message_id).ok().flatten()
+            .and_then(|row| row.kind)
+            .is_some_and(|kind| cas_store::is_state_kind(&kind));
+        let passive_status = stored_state
+            && !quiet_message
+            && worker_action_kind == Some(crate::prompt_revalidation::WorkerActionKind::Status);
         let awaits_decision = target_is_registered
+            && !stored_state
             && !urgent
             && !duplicate_suppressed
             && !native_recipient
@@ -2246,6 +2254,11 @@ impl CasService {
                     "partial #{message_id} → {resolved_target} ({report_detail}).\
                      Check message_status notification_id={message_id} for details.\
                      {supervisor_copy_suffix}"
+                ),
+                // GH #2949: a worker waiting on this status must know nobody was woken.
+                _ if passive_status => format!(
+                    "queued #{message_id} → {resolved_target}: no wake requested; read at its next turn. \
+                     If the supervisor must act, send that step with kind=ask{supervisor_copy_suffix}"
                 ),
                 // Review L6: the settle window ended before the daemon decided.
                 _ if no_decision_yet => format!(

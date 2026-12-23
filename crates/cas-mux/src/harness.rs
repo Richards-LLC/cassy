@@ -134,6 +134,16 @@ pub fn injection_payload_bytes(harness: SupervisorCli, text: &str) -> Vec<u8> {
     }
 }
 
+/// The bytes that put a `!` line in the composer. OpenCode enters its shell mode
+/// on a typed `!` only: a pasted `!ls` goes to the model as a message.
+pub fn shell_payload_bytes(harness: SupervisorCli, command: &str) -> Vec<u8> {
+    if harness == SupervisorCli::OpenCode {
+        [b"!", injection_payload_bytes(harness, command).as_slice()].concat()
+    } else {
+        injection_payload_bytes(harness, &format!("!{command}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! cas-9a31 (EPIC cas-8888, Phase 1): Grok harness-core coverage.

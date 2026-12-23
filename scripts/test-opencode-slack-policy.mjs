@@ -101,6 +101,7 @@ test('transcribes prompts, notes, tools and turn ends of its own session', async
   await own('execution.succeeded');
   await own('execution.started');
   await own('execution.failed', { error: { type: 'provider', message: 'no credit' } });
+  await own('shell.ended', { shell: { command: 'echo hi' }, output: { output: 'hi\n', cursor: 3, size: 3, truncated: false } });
   const rows = (await readFile(file, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(rows.every((row) => !Number.isNaN(Date.parse(row.timestamp))));
   assert.deepEqual(rows.map(({ timestamp, ...row }) => row), [
@@ -112,6 +113,7 @@ test('transcribes prompts, notes, tools and turn ends of its own session', async
     { type: 'turn_ended', outcome: 'succeeded', text: 'Done.' },
     { type: 'turn_started' },
     { type: 'turn_ended', outcome: 'failed', text: 'no credit' },
+    { type: 'shell', command: 'echo hi', output: 'hi\n' },
   ]);
 });
 test("the main checkout's guidance is dropped only beside the worktree's own", async () => {

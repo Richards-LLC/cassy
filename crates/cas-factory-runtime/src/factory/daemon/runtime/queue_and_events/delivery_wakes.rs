@@ -1700,6 +1700,9 @@ impl FactoryDaemon {
                 && self.prepared_tool_call_evidence(pane_id) == ToolCallEvidence::InFlight {
                 return false;
             }
+            if cli == cas_mux::SupervisorCli::OpenCode && super::super::supervisor_commands::opencode_dialog(&rows.join("\n")) {
+                return false;
+            }
             // Native dialog footers are complete rows below the composer.
             // Assistant prose above that row cannot hold the next send.
             let composer = rows.iter().rposition(|row| matches!(row.trim(), ">" | "›" | "❯"));

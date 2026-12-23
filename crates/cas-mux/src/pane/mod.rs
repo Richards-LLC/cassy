@@ -1872,10 +1872,17 @@ impl Pane {
     /// payload's bytes were written to the PTY, or failed (cas-786a6 review
     /// L1: a queued write is not yet a written one).
     pub fn inject_prompt_tracked(&self, prompt: &str) -> Result<PayloadWrite> {
+        self.inject_framed(crate::harness::injection_payload_bytes(self.harness, prompt.trim()))
+    }
+
+    /// Submit the operator's own `!` line in the harness's shell mode.
+    pub fn inject_shell_tracked(&self, command: &str) -> Result<PayloadWrite> {
+        self.inject_framed(crate::harness::shell_payload_bytes(self.harness, command.trim()))
+    }
+
+    fn inject_framed(&self, framed: Vec<u8>) -> Result<PayloadWrite> {
         match &self.backend {
             PaneBackend::Pty(pty) => {
-                let text = prompt.trim();
-                let framed = crate::harness::injection_payload_bytes(self.harness, text);
                 let receipt = PayloadWrite::default();
                 let written = receipt.clone();
                 pty.input().write_then(

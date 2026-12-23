@@ -71,6 +71,7 @@ function transcribeEvent({ type, data }) {
     if (written.length) transcribe("note", { id: data.assistantMessageID, text: written.join("\n") });
     written = [];
   } else if (type === "session.compaction.ended") transcribe("compacted");
+  else if (type === "session.shell.ended") transcribe("shell", { command: data.shell.command, output: data.output.output.slice(0, 32768) });
   else if (ENDINGS[type]) {
     const outcome = type.slice(type.lastIndexOf(".") + 1);
     transcribe("turn_ended", { outcome, text: outcome === "failed" ? data.error?.message : written.join("\n") });

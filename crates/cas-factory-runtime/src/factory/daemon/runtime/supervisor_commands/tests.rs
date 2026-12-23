@@ -41,6 +41,22 @@ pub fn opencode_takes_a_command_only_at_its_empty_composer() {
     assert!(!opencode_prompt(&chat("  ┃ /compact      Compact session      ┃\n  ┃\n  ┃  /\n", ""), true));
     assert!(!opencode_prompt(&chat("", "⬝⬝⬝⬝ esc interrupt   "), false));
     assert!(!opencode_prompt("", true));
+    // Its timeline, as opened and with text typed to search it, over an empty composer.
+    for title in ["Search timeline", "zzz"] {
+        let open = chat("", "").replace("MOCKOK hello there", &format!("MOCKOK hel    {title}                         esc"));
+        assert!(!opencode_prompt(&open, true), "{title}");
+        assert!(native_observation(Command::Rewind, &chat("", ""), &open, "").is_some_and(|(_, open)| open), "{title}");
+    }
+    assert!(native_observation(Command::Rewind, "", &chat("", ""), "").is_none());
+}
+
+#[test]
+pub fn opencode_shell_output_is_the_row_of_that_line() {
+    let at = Utc::now();
+    let rows = [serde_json::json!({"type":"shell","timestamp":at,"command":"echo hi","output":"hi\n"})];
+    assert_eq!(opencode_shell_output(&rows, at, "echo hi").as_deref(), Some("hi"));
+    assert_eq!(opencode_shell_output(&rows, at, "echo other"), None);
+    assert_eq!(opencode_shell_output(&rows, at + chrono::Duration::seconds(1), "echo hi"), None);
 }
 
 #[test]

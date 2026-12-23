@@ -557,9 +557,9 @@ impl FactoryDaemon {
             Ok(true) => self.queue_jobs.operator_reply_retries.clear(),
             Ok(false) => {},
             Err(error) => {
-                let busy = matches!(error.downcast_ref::<cas_store::StoreError>(),
-                    Some(cas_store::StoreError::Database(sqlite)) if cas_store::shared_db::is_busy_error(sqlite));
-                if !busy { return Err(error); }
+                // Opening the queue wraps the busy error in `CasError`, so the
+                // whole chain is checked, not only the outermost type.
+                if !super::super::delivery::lost_store_to_contention(&error) { return Err(error); }
                 // A real device already kept this reply. The loop's spent
                 // SQLite budget must not discard its receipt.
                 let deferred = super::super::store_worker::defer("operator reply receipt", &error.to_string(),

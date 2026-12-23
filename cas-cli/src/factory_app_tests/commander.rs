@@ -446,6 +446,28 @@ async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
     let delivered = queue.message_delivery_report(id).unwrap().unwrap();
     assert_eq!(delivered.stage, cas_store::DeliveryStage::Delivered);
     assert!(delivered.retry.delivery_attempts > 0);
+    // cas-485d0cd3: RelayRead held the shared connection itself, so opening
+    // the queue failed before the receipt write was reached.
+    let held = queue
+        .enqueue_with_session("supervisor", "operator", &phone_payload.to_string(), "provision-test")
+        .unwrap();
+    queue.stamp_recipient_device(held, "phone").unwrap();
+    let shared = cas_store::shared_db::shared_connection(&root.join("cas.db")).unwrap();
+    {
+        let _relay_read = shared.lock().unwrap();
+        let _spent = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
+        daemon.persist_operator_reply_receipt(held, "phone").unwrap();
+    }
+    assert!(crate::ui::factory::daemon::runtime::store_worker::global().wait_idle(Duration::from_secs(5)));
+    let delivered = queue.message_delivery_report(held).unwrap().unwrap();
+    assert_eq!(delivered.stage, cas_store::DeliveryStage::Delivered);
+    assert!(
+        !crate::ui::factory::daemon::runtime::queue_and_events::commander::read_operator_replies(&root, queue.as_ref(), "provision-test", false, &Default::default())
+            .unwrap()
+            .iter()
+            .any(|row| row.queued.id == held),
+        "a deferred receipt closes the row without a second forward"
+    );
 }
 
 #[tokio::test]

@@ -2,11 +2,13 @@
 
 ## Workspace Layout
 
-The root `Cargo.toml` defines a workspace. `cas-cli/` is the main binary crate; `crates/` contains library crates.
+The root `Cargo.toml` defines a workspace. `cas-cli/` is the main binary crate; `crates/` contains library crates. Dependencies point one way, through five layers: foundation, services, workflow, transports (`cas-mcp-server`, `cas-factory-runtime`, `cas-hub`) and `cas` on top. `scripts/crate-architecture-policy.toml` lists every crate's layer, and `scripts/check-crate-architecture.py` enforces it in CI.
 
-**Core data flow**: CLI commands and MCP tool calls both go through the store trait abstractions in `crates/cas-project/src/store/`, which wraps `cas-store` (SQLite) with notification and sync layers.
+A lower crate that needs the application calls a host trait that `cas` fills in. `python3 scripts/check-crate-architecture.py --callbacks` lists those functions, and the policy file caps their number.
 
-On Unix, `cas serve` owns a stable, bounded JSON-line front in `mcp/server/front.rs` and a private backend child in `mcp/server/backend.rs`. Standby backends negotiate initialize and the complete paginated tool catalog without starting the active runtime. A private, parent-validated control socket authorizes activation, idle acknowledgements and retirement. Replacement waits for both request directions and partial frames, confirms the new backend before retiring the old child, and never replays client calls. The front owns real session shutdown and records separate front/serving versions under `.cas/mcp-fronts/`; `factory_binary_skew.rs` accepts only live fingerprinted serving receipts. The existing factory identity guard and daemon SessionStart/startup/heartbeat adoption validate the original harness rather than treating the front as the harness. Startup and compatibility deferrals wait for a later installed identity; a drain timeout retries the same image at a later idle boundary. Schema mismatch diagnostics name the changed tool.
+**Core data flow**: CLI commands and MCP tool calls both go through the store trait abstractions in `crates/cas-project/src/store/`, which wraps `cas-store` (SQLite) with sync layers.
+
+On Unix, `cas serve` owns a stable, bounded JSON-line front in `crates/cas-mcp-server/src/server/front.rs` and a private backend child in `crates/cas-mcp-server/src/server/backend.rs`. Standby backends negotiate initialize and the complete paginated tool catalog without starting the active runtime. A private, parent-validated control socket authorizes activation, idle acknowledgements and retirement. Replacement waits for both request directions and partial frames, confirms the new backend before retiring the old child, and never replays client calls. The front owns real session shutdown and records separate front/serving versions under `.cas/mcp-fronts/`; `factory_binary_skew.rs` accepts only live fingerprinted serving receipts. The existing factory identity guard and daemon SessionStart/startup/heartbeat adoption validate the original harness rather than treating the front as the harness. Startup and compatibility deferrals wait for a later installed identity; a drain timeout retries the same image at a later idle boundary. Schema mismatch diagnostics name the changed tool.
 
 Automatic project-store discovery requires `.cas/cas.db` or `.cas/config.toml`
 as a file, or the legacy `.cas/entries/` directory. `~/.cas/` also holds factory
@@ -26,16 +28,16 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 |--------|---------|
 | `main.rs` / `lib.rs` | Entry point, module declarations |
 | `cli/` | Clap command definitions and handlers. `mod.rs` has the `Commands` enum — add new subcommands here. |
-| `mcp/` | MCP server: `server/` (CasCore with cached OnceLock stores), `tools/` — 13 action-dispatched meta-tools (`memory`, `task`, `rule`, `skill`, `coordination`, `search`, `system`, `verification`, `knowledge`, `team`, `pattern`, `spec`, `artifact`; plus `mcp_search`/`mcp_execute` when a proxy is configured), each fanning out to handlers in `core/` and `service/` — `daemon.rs` (embedded background maintenance), `socket.rs` (notification socket) |
-| `store/` | Re-exports from `cas-store` + wrappers: `notifying_*.rs` (emit change notifications), `syncing_*.rs` (sync to `.claude/` filesystem), `detect.rs` (find `.cas/` root) |
+| `mcp/` | Re-exports `cas-mcp-server` and binds it to the application: `host.rs` implements `McpAppHost`, `daemon_hooks.rs` the factory daemon's MCP callbacks. The server, its tools and its embedded daemon live in `crates/cas-mcp-server/` |
 | `hooks` | Re-exports `cas-hooks` (`pub use cas_hooks::*`), so `crate::hooks` and `cas::hooks` paths resolve unchanged, except the `#[doc(hidden)]` host seam `integration`, which only `cas-cli/src/ops/hooks_adapter.rs` names as `cas_hooks::integration` |
-| `migration/` | Forward-only schema migrations. `migrations/` has individual migration files (m001–m218). `detector.rs` introspects existing schema. |
-| `knowledge/` | LLM distillation pipeline for the project wiki: `sources.rs` (what is distillable), `chunk.rs`, `prompt.rs` (role-isolation armor), `llm.rs` (provider-CLI runner + `ScriptedLlm` mock), `merge.rs` (cost-tiered merge), `pipeline.rs` (`run_distillation`) |
-| `ui/` | Ratatui TUI components for factory view: `factory/`, `components/`, `widgets/`, `theme/`, `markdown/` |
+| `store`, `migration`, `knowledge`, `sync`, `history`, `hybrid_search`, `memory_migration`, `memory_recall`, `memory_secrets`, `ai_enrichment`, `duplicate_check`, `temp_hygiene` | Re-exported from `cas-project` at their old paths |
+| `ui/` | Adapters that bind the factory runtime, the hub and message delivery to the application (`factory/`, `message_delivery.rs`, `server_ops_adapter.rs`). The TUI, its `components`, `widgets`, `theme` and `markdown` live in `cas-factory-runtime` and are re-exported here |
+| `hub/` | Re-exports `cas_hub::hub`; the tests here need the installed application |
+| `*_app_tests/` | Unit tests of the lower crates that need the whole installed application, one directory per crate |
 | `config`, `builtins`, `bounded_process`, `logging`, `tracing`, `telemetry` and 18 other foundation modules | Re-exported from `cas-runtime` at their old paths, so `crate::config` and friends resolve unchanged |
-| `worktree`, `artifacts`, `daemon`, `gates`, `qa_evidence`, `qa_pass`, `qa_registry`, `factory_preflight`, `prompt_revalidation`, `orchestration`, `consolidation`, `extraction` and the other factory operations | Re-exported from `cas-factory-ops` at their old paths. `coordination` and `qa_ledger` are facades that add the CLI-only pieces (binding runtime, source reactions, ledger test hooks) |
+| `worktree`, `artifacts`, `daemon`, `gates`, `qa_evidence`, `qa_pass`, `qa_registry`, `factory_preflight`, `prompt_revalidation`, `orchestration`, `consolidation`, `extraction` and the other factory operations | Re-exported from `cas-factory-ops` at their old paths. `coordination` is a facade that adds the CLI-only pieces (binding runtime, source reactions) |
 | `cas-cli/src/ops/factory_ops_host.rs` | The `cas-factory-ops` host: implements `FactoryOpsHost` with the MCP, hook, UI, account and QA batch services the factory operations call back into, and installs it at load time and first thing in `main` |
-| `accounts`, `account_registry`, `agent_id`, `worker_lifecycle`, `worker_task_queue`, `task_assignment`, `supervisor_notices`, `supervisor_continuity`, `state_snapshot`, `factory_worker_check`, `factory_target_cache`, `factory_delivery_wake`, `qa_batch`, `qa_impact`, `qa_post_release`, `quality_ledger`, `release_reconcile` and the other workflow modules | Re-exported from `cas-workflow` at their old paths |
+| `accounts`, `account_registry`, `agent_id`, `worker_lifecycle`, `worker_task_queue`, `task_assignment`, `supervisor_notices`, `supervisor_continuity`, `state_snapshot`, `factory_worker_check`, `factory_target_cache`, `factory_delivery_wake`, `qa_batch`, `qa_impact`, `qa_ledger`, `qa_post_release`, `quality_ledger`, `release_reconcile` and the other workflow modules | Re-exported from `cas-workflow` at their old paths |
 | `cas-cli/src/ops/workflow_host.rs` | The `cas-workflow` host: `Host` implements `WorkflowHost`, and each workflow module's hooks are implemented for it beside the CLI, MCP, hook and UI services they call. It installs at load time and first thing in `main` |
 | `deliverable`, `theme`, `fixy`, `fast_lane`, `peer_ask_gate`, `epic_design_review`, `pending_delivery`, `pinned_lane`, `factory_autostaff`, `factory_candidate_queue`, `factory_standby`, `qa_traffic`, `qa_upkeep`, `retrieval_eval`, `retrieval_parity`, `sentry`, `supervisor_branch_recovery` and the other delivery modules | Re-exported from `cas-delivery` at their old paths |
 | `cas-cli/src/ops/delivery_host.rs` | The `cas-delivery` host: `Host` implements `DeliveryHost`, and each delivery module's hooks are implemented for it beside the CLI, MCP, hook and UI services they call. It installs at load time and first thing in `main` |
@@ -43,7 +45,6 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `crates/cas-factory-runtime/src/factory/daemon/runtime/delivery/provenance.rs` | Writes the one-shot provenance envelope the factory's PTY delivery registers before it injects a machine prompt; `cas_hooks::delivery_provenance::consume` reads it. The writer is private to that module and only `cas` may depend on the crate, so no other package can mark an undelivered prompt as machine-sent |
 | `bridge/` | Local helper server for external tool integration |
 | `cloud` | Cassy Cloud (optional): re-exports `cas-cloud` and the `cas-workflow` peer coordination modules (claims, crown, presence, peers, peer mailbox, shutdown) at their old `crate::cloud` paths; `CloudSyncer` adds the CLI pull hooks |
-| `sync/` | Filesystem sync to `.claude/rules/` and `.claude/skills/` |
 
 ### Workspace Crates — `crates/`
 
@@ -55,6 +56,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `cas-core` | Core business logic, hooks framework, temporal/artifact search types, skill/rule syncing |
 | `cas-cloud` | Cassy Cloud client below the composition root: push/pull sync (`syncer/`), agent coordination, auth, device identity, embeddings drains, project aliases, team registration and task proposals. CLI-only pull work (proof notes, QA receipts) plugs in through `syncer::pull::PullHooks`. |
 | `cas-repo-facts` | Which repository and branch a task belongs to: the bounded repository probe, work-target resolution, epic lanes, the project scope, a task's evidence directory and cited bundle, release and review-finding labels. `cas-factory-ops` and the crates above it read them directly, with no host. |
+| `cas-project` | The project layer: `store/` (finding the `.cas/` root in `detect.rs`, `syncing_*.rs` wrappers that queue entry, skill and task changes for Cloud sync, `syncing.rs` that also writes rules to `.claude/`, saves committed with their queued push), `migration/` (forward-only schema migrations, `migrations/m001` to `m317`; `detector.rs` introspects the existing schema), `knowledge/` (the project wiki's distillation: `sources.rs`, `chunk.rs`, `prompt.rs`, `llm.rs` with the `ScriptedLlm` mock, `merge.rs`, and `run_distillation` in `pipeline.rs`), `sync/` (rules and skills to `.claude/`), `hybrid_search/`, `history/`, memory recall and secrets, and the Cloud configuration, embeddings and sync queue in `cloud/`. |
 | `cas-factory-ops` | Factory operations below the composition root: worker worktrees and git, artifacts and proof publication, binding coordination, the background daemon, approval gates, QA evidence, passes and registry, factory preflight, prompt revalidation, scratch and orchestration names. Calls into the application (MCP handlers, hooks, UI, accounts) go through `host::FactoryOpsHost`, which `cas` installs; its own unit tests get a neutral host, and tests that need the application live in `cas-cli/src/factory_ops_app_tests/`. |
 | `cas-landing` | What landing a delivery reads: a tip's CI from GitHub check runs, the declared merge target and close target, which commits are a task's own or another task's, the delivery branch and published tip, the verification cycle, the recorded close refusal and the review tier of a set of paths. `cas-workflow`, `cas-delivery`, the MCP server and the daemon call these directly, with no host; the merge, close and worktree handlers stay in `cas-mcp-server`. |
 | `cas-review-facts` | What reviewing a delivery reads: its verdicts and the verifier dispatch text, the ruling repeated rejections owe and the notice that holds the task, the failing tests CI named, an epic's assembly proof, whether a tip is the worker's own pushed delivery, tips a task returned, check-runs still holding a wake, the operator's own Commander message and an epic's branch name. The MCP server, the daemon and the CLI call these directly, with no host; the review engine that runs the verifier and records its verdict stays in `cas-mcp-server`. |
@@ -62,12 +64,17 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `cas-delivery` | Delivery above the workflow: deliverable reports and captures, themes, Fixy sync, the fast lane, peer-ask and design-review gates, pending delivery, pinned lanes, factory autostaff, candidate queue, standby, permission relay, context reset and tool readiness, QA seed, traffic and upkeep, retrieval evaluation and parity, Sentry, supervisor branch recovery, account links, DB branches, model evaluation and the other delivery modules. Calls into the application go through `host::DeliveryHost`, which `cas` installs; each module's `Application` dereferences to it. Unit tests that need the application live in `cas-cli/src/delivery_app_tests/`. |
 | `cas-notices` | Messages, wakes and holds: which supervisor hears about a task, why a task is held, close recovery wording, message provenance, and the teams inbox, reminder, CI run and director prompt forms their writers and readers share, with the delivery deadlines. The daemon, MCP server, hub, hooks and CLI call it directly, with no host. Sending a message, waking a pane and closing a task stay above it. |
 | `cas-observe` | What each worker is doing: its registry row and transcript by name or account, the Codex, Claude, Grok, agy and OpenCode turn records, context use, usage-limit evidence, child-process progress, and parking a dead worker's tasks with the notice to its supervisor. The daemon, MCP server, hooks and CLI call it directly, with no host. Starting, stopping and registering workers stays above it. |
-| `cas-recovery` | Records about dead and retired workers: the lock a worker's close shares and its shutdown holds alone, retiring a dead worker's registration, leases and mail, parking the tasks of a worker stopped on request, and relaying or folding its death notices. The daemon and MCP server call it directly, with no host. Stopping a process stays above it. |
+| `cas-recovery` | Records about dead and retired workers: the lock a worker's close shares and its shutdown holds alone, retiring a dead worker's registration, leases and mail, parking the tasks of a worker stopped on request, and relaying or folding its death notices. The daemon, MCP server and CLI call it directly, with no host. Stopping a process stays above it. |
 | `cas-sessions` | Session, server and process records: factory session files and names, session metadata, registered servers, worker process groups, cgroups, the orphan scan, relay tokens, the provisioner build and queued Commander messages. The daemon, MCP server, hub, hooks and CLI read them directly, with no host. Records and reads only: starting, stopping or killing a process stays in `cas-factory-runtime`. |
-| `cas-factory-runtime` | The factory daemon and its client, the director, supervisor commands and the factory TUI. Only `cas` may depend on it. Its tests run in this crate; a test that needs the whole installed program is written in `cas-cli/src/factory_app_tests/` and borrows this crate's fixtures through the `test-support` feature. |
 | `cas-hooks` | Harness hook handling above the workflow and delivery crates: hook event dispatch (SessionStart, Stop, PreToolUse, PostToolUse, UserPromptSubmit and the rest), the tool guards in `handlers/handlers_events/` (`pre_tool`, `publication_gate`, `worker_denied_tools`, the workspace contract), the Stop flow, prompt capture, session context and its `scorer.rs` ranking, turn context and factory inbox surfacing. Calls into the application go through `integration::HooksHost`, which `cas` installs. Unit tests that need the application live in `cas-cli/src/hooks_app_tests/`. |
+| `cas-mcp-server` | The MCP server behind `cas serve`: `server/` (`CasCore` with cached `OnceLock` stores, the front and backend), `tools/` (16 action-dispatched tools: `memory`, `task`, `rule`, `skill`, `coordination`, `factory`, `search`, `system`, `verification`, `knowledge`, `team`, `pattern`, `spec`, `artifact`, `theme`, `fixy`; plus `mcp_search` and `mcp_execute` when a proxy is configured) with handlers in `core/` and `service/`, `daemon.rs` (embedded maintenance) and `socket.rs` (the socket hooks use to reach the daemon). The merge, close, review and worktree handlers are here. Calls into the application go through `host::McpAppHost`. Only `cas` may depend on it. Unit tests that need the application live in `cas-cli/src/mcp_app_tests/`. |
+| `cas-factory-runtime` | The factory daemon and its client, the director, supervisor commands and the factory TUI. Only `cas` may depend on it. Its tests run in this crate; a test that needs the whole installed program is written in `cas-cli/src/factory_app_tests/` and borrows this crate's fixtures through the `test-support` feature. |
+| `cas-hub` | Commander's machine hub: the local HTTP and WebSocket routes, pairing and device auth (`auth/`), project discovery, launches, conversations and usage. `cas` installs its service hosts. |
 | `cas-runtime` | Runtime foundation below the composition root: configuration (`.cas/config.toml` is the only format written; a legacy `.cas/config.yaml` is migrated once and renamed to `config.yaml.bak`), the builtin catalogs (assets stay in `cas-cli/src/builtins/`), bounded processes, git and GitHub primitives, logging, tracing and telemetry |
 | `cas-mcp` | MCP protocol types and request/response models |
+| `cas-mcp-proxy` (package `code-mode-mcp`) | Connects to upstream MCP servers, catalogs their tools and dispatches calls |
+| `cas-claude` | Headless Claude Code client: runs `claude --print` and reads its JSON stream |
+| `cas-operator-crypto` | HPKE envelopes for the Commander operator inbox |
 | `cas-factory` | Factory config, director, routing, notifications |
 | `cas-factory-protocol` | Row, snapshot and style types for rendered panes |
 | `cas-mux` | Terminal multiplexer layout and rendering (side-by-side/tabbed agent views) |
@@ -122,7 +129,7 @@ must preserve distinct rows before they reach the client.
 | Concern | Owner |
 |---|---|
 | Pages, bodies, provenance, the `locked` bit | **Local** — SQLite + markdown on disk. Fully functional with no account, no network, no cloud build. |
-| Embedding vectors | **Cloud computes, local caches.** `cloud/embeddings.rs` posts page text to `/api/embeddings` and stores the vectors in an LMDB cache under `.cas/index/knowledge-vectors/`. |
+| Embedding vectors | **Cloud computes, local caches.** `crates/cas-project/src/cloud/embeddings.rs` posts page text to `/api/embeddings` and stores the vectors in an LMDB cache under `.cas/index/knowledge-vectors/`. |
 | Team distribution of pages | **Cloud transports.** `crates/cas-cloud/src/syncer/knowledge.rs` pushes/pulls pages over the existing `/api/sync` endpoints. |
 
 Rules that keep that boundary honest:
@@ -169,7 +176,7 @@ errors and leaves the pull successful (cas-963f).
 
 ### Key Patterns
 
-**Store trait hierarchy**: `cas-store` defines traits (`Store`, `TaskStore`, `RuleStore`, `SkillStore`, `EntityStore`, `AgentStore`, `VerificationStore`, `WorktreeStore`). `SqliteStore` implements all of them. `crates/cas-project/src/store/` wraps these with notification and sync decorators.
+**Store trait hierarchy**: `cas-store` defines traits (`Store`, `TaskStore`, `RuleStore`, `SkillStore`, `EntityStore`, `AgentStore`, `VerificationStore`, `WorktreeStore`). Each has its own SQLite type: `SqliteStore` implements `Store`, `SqliteTaskStore` implements `TaskStore`, and so on. `crates/cas-project/src/store/` wraps these with sync decorators.
 
 **CasCore (MCP server)**: Lives in `crates/cas-mcp-server/src/server/mod.rs`. Caches all store instances in `OnceLock` fields — each store type opened exactly once per server lifetime. Has an embedded daemon for background maintenance: code re-index every 60s, agent heartbeat every 30s, full maintenance every 30min, cloud sync on its own interval. It does **not** generate embeddings — `daemon::indexing::run_embedding_cycle` is a no-op stub kept for signature compatibility.
 
@@ -233,7 +240,7 @@ transcripts do not authorize context delivery. Custom PostToolUse matcher
 filters still apply, while the generated default covers all tools.
 
 Project matcher defaults and their compatibility projection live in
-`config/hooks.rs`. The hook writer used by `cas init`, `cas hook configure`
+`crates/cas-runtime/src/config/hooks.rs`. The hook writer used by `cas init`, `cas hook configure`
 and `cas update --sync` recognizes saved legacy default sets and emits the
 current defaults in canonical order, without rewriting `.cas/config.toml`.
 The old PostToolUse set (`Write`, `Edit`, `Bash`) becomes `*` so the first
@@ -413,7 +420,7 @@ release, not by modifying real repositories during worker development.
 
 ### Hub auth state and audit durability
 
-`hub/auth/cache.rs` holds durable pairing/device snapshots behind an `RwLock`.
+`crates/cas-hub/src/auth/cache.rs` holds durable pairing/device snapshots behind an `RwLock`.
 Each read checks mtime, size and inode; only a changed file is parsed. Durable
 mutations still take `auth.lock` before reading and atomically replace
 `auth.json`, so independent CLI revocations and pairing writes serialize.
@@ -423,7 +430,7 @@ and pre-existing credentials cannot use proofs from the boot second or earlier.
 Device activity is checkpointed at most once per five minutes; a crash may
 lose that much `last_used_at` activity. Socket lease refreshes stay in memory.
 
-`hub/auth/audit.rs` owns one bounded writer thread per store, independent of the
+`crates/cas-hub/src/auth/audit.rs` owns one bounded writer thread per store, independent of the
 auth lock and usable without a Tokio runtime. A request waits for its append
 result; fsync runs once per batch of 64 rows or 250 ms. An abrupt process exit
 can lose the current batch. Append and background-sync failures retain the

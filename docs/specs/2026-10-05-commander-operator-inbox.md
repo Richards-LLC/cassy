@@ -438,6 +438,10 @@ revisions, measurements and uncertainties with each proof.
 
 ## Phase 2b contract adapter boundary
 
+Update, 2026-12-23: the hub keeps only `MachineRelay`. `DeviceInbox` and the
+Phase 2a `OperatorDeliveryTransport` below were never used and are removed; the
+browser reads the feed itself.
+
 `cas-cli/src/hub/operator_inbox` adds role-specific `MachineRelay` and
 `DeviceInbox` operations over an injected authenticated transport. It does not
 supply a network implementation, enrollment, sealer, browser projection or

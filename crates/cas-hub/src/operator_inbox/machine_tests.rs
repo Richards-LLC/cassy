@@ -528,11 +528,15 @@ async fn the_machine_transport_never_carries_a_device_request() {
     let cloud = FakeCloud::new();
     let principal = enrolled(&cloud);
     let http: Arc<dyn HttpClient> = Arc::new(Client(Arc::clone(&cloud)));
-    let inbox = crate::hub::operator_inbox::DeviceInbox::new(
-        MachineTransport::new(http, principal, None).unwrap(),
-    );
-    let refused = inbox
-        .replay(Position::new(1).unwrap(), Position::new(0).unwrap(), 10)
+    let refused = MachineTransport::new(http, principal, None)
+        .unwrap()
+        .exchange(Request {
+            role: Role::Device,
+            path: "/api/operator/feed/events".into(),
+            body: Vec::new(),
+            body_digest: String::new(),
+            max_response_bytes: 1,
+        })
         .await
         .err();
     assert_eq!(

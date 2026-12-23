@@ -115,18 +115,6 @@ impl MultiLanguageParser {
                 | Language::Elixir
         )
     }
-
-    /// Get all supported languages.
-    pub fn supported_languages(&self) -> Vec<Language> {
-        vec![
-            Language::Rust,
-            Language::TypeScript,
-            Language::JavaScript,
-            Language::Python,
-            Language::Go,
-            Language::Elixir,
-        ]
-    }
 }
 
 impl Default for MultiLanguageParser {
@@ -148,17 +136,5 @@ mod tests {
         assert!(parser.supports(Language::Python));
         assert!(parser.supports(Language::Go));
         assert!(parser.supports(Language::Elixir));
-    }
-
-    #[test]
-    fn test_multi_parser_supported_languages() {
-        let parser = MultiLanguageParser::new().unwrap();
-        let langs = parser.supported_languages();
-        assert!(langs.contains(&Language::Rust));
-        assert!(langs.contains(&Language::TypeScript));
-        assert!(langs.contains(&Language::JavaScript));
-        assert!(langs.contains(&Language::Python));
-        assert!(langs.contains(&Language::Go));
-        assert!(langs.contains(&Language::Elixir));
     }
 }

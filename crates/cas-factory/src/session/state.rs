@@ -207,14 +207,6 @@ impl SessionSummary {
     pub fn is_recording(&self) -> bool {
         self.session_type == SessionType::Recording
     }
-
-    /// Get count of active agents (not exited)
-    pub fn active_agent_count(&self) -> usize {
-        self.agent_states
-            .values()
-            .filter(|s| **s != AgentState::Exited)
-            .count()
-    }
 }
 
 impl Default for SessionSummary {

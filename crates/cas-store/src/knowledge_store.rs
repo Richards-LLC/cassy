@@ -3308,12 +3308,6 @@ mod tests {
     }
 
     #[test]
-    fn hash_source_file_propagates_a_missing_path() {
-        let temp = TempDir::new().unwrap();
-        assert!(hash_source_file(&temp.path().join("nope.txt")).is_err());
-    }
-
-    #[test]
     fn generated_ids_are_unique() {
         let (_temp, store) = store();
         let mut seen = HashSet::new();

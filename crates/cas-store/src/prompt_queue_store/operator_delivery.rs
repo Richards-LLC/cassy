@@ -1,8 +1,8 @@
-//! Local operator-turn recording and replayable delivery claims (cas-4c78).
+//! Local operator-turn recording (cas-4c78).
 //!
-//! Phase 2a has no remote implementation, account enrollment or encryption.
-//! Snapshots are local plaintext, like prompt history. A future remote adapter
-//! must verify enrollment and seal them before crossing the machine boundary.
+//! Each turn commits with one immutable local plaintext snapshot. The enrolled
+//! cloud lane (`operator_cloud`) seals and sends it; nothing sends from here,
+//! so the table's lease and relay receipt columns stay empty.
 
 use super::*;
 
@@ -77,65 +77,6 @@ pub struct OperatorDeliveryEvent {
     pub audience_state: String,
     pub payload_snapshot: String,
     pub created_at: String,
-}
-
-pub struct OperatorDeliveryClaim {
-    pub event: OperatorDeliveryEvent,
-    pub lease_token: String,
-    pub lease_until: DateTime<Utc>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OperatorRelayReceipt {
-    pub event_id: String,
-    pub receipt_id: String,
-}
-
-/// Transport seam, currently exercised only by an in-process fake. There is
-/// deliberately no daemon scheduling or plaintext network adapter in Phase 2a.
-/// Implementations must idempotently retain by event ID and reject conflicting
-/// content. Phase 2b adds scoped enrollment/sealing and authenticated receipts.
-pub trait OperatorDeliveryTransport {
-    fn retain(&self, event: &OperatorDeliveryEvent) -> Result<OperatorRelayReceipt>;
-}
-
-#[derive(Clone, Copy)]
-pub struct OperatorDrainLimits {
-    pub max_events: usize,
-    pub max_payload_bytes: usize,
-    pub lease_seconds: i64,
-}
-
-impl Default for OperatorDrainLimits {
-    fn default() -> Self {
-        Self {
-            max_events: 100,
-            max_payload_bytes: 1024 * 1024,
-            lease_seconds: 30,
-        }
-    }
-}
-
-impl OperatorDrainLimits {
-    fn validate(self) -> Result<()> {
-        if !(1..=100).contains(&self.max_events)
-            || !(1..=1024 * 1024).contains(&self.max_payload_bytes)
-            || !(1..=120).contains(&self.lease_seconds)
-        {
-            return Err(StoreError::Other(
-                "operator drain limits exceed the bounded batch/lease policy".into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Default, Debug, PartialEq, Eq)]
-pub struct OperatorDrainReport {
-    pub claimed: usize,
-    pub retained: usize,
-    pub retry_scheduled: usize,
-    pub fenced: usize,
 }
 
 fn random_identity() -> String {
@@ -557,157 +498,11 @@ impl SqlitePromptQueueStore {
             created_at: row.get(5)?,
         })
     }
-
-    pub fn claim_operator_delivery(
-        &self,
-        now: DateTime<Utc>,
-        limits: OperatorDrainLimits,
-    ) -> Result<Vec<OperatorDeliveryClaim>> {
-        limits.validate()?;
-        let lease_until = now
-            .checked_add_signed(chrono::Duration::seconds(limits.lease_seconds))
-            .ok_or_else(|| StoreError::Other("operator lease exceeds timestamp range".into()))?;
-        crate::shared_db::with_write_retry(|| {
-            let conn = crate::shared_db::lock_connection(&self.conn)?;
-            let tx = ImmediateTx::new(&conn)?;
-            // Read lengths first; a caller cannot allocate an unbounded batch
-            // merely by leaving large local prompt snapshots in this queue.
-            let candidates = {
-                let mut stmt = tx.prepare("SELECT event_id, length(CAST(payload_snapshot AS BLOB)) FROM operator_delivery_outbox
-                    WHERE retained_at IS NULL AND retry_at_ms <= ?1 AND (lease_until_ms IS NULL OR lease_until_ms <= ?1)
-                    ORDER BY created_at,event_id LIMIT ?2")?;
-                stmt.query_map(
-                    params![now.timestamp_millis(), limits.max_events as i64],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-                )?
-                .collect::<std::result::Result<Vec<_>, _>>()?
-            };
-            let mut bytes = 0usize;
-            let mut claims = Vec::new();
-            for (event_id, length) in candidates {
-                let length = usize::try_from(length)
-                    .map_err(|_| StoreError::Other("invalid operator snapshot length".into()))?;
-                if length > limits.max_payload_bytes && claims.is_empty() {
-                    return Err(StoreError::Other(
-                        "operator event exceeds the drain byte budget; event remains pending"
-                            .into(),
-                    ));
-                }
-                if length > limits.max_payload_bytes.saturating_sub(bytes) {
-                    break;
-                }
-                let event = tx.query_row("SELECT event_id,prompt_id,factory_session,audience_state,payload_snapshot,created_at
-                    FROM operator_delivery_outbox WHERE event_id = ?", [&event_id], Self::operator_event_from_row)?;
-                let token = random_identity();
-                tx.execute("UPDATE operator_delivery_outbox SET lease_token = ?1, lease_until_ms = ?2, attempts = attempts + 1
-                    WHERE event_id = ?3", params![token, lease_until.timestamp_millis(), event_id])?;
-                bytes += length;
-                claims.push(OperatorDeliveryClaim {
-                    event,
-                    lease_token: token,
-                    lease_until,
-                });
-            }
-            tx.commit()?;
-            Ok(claims)
-        })
-    }
-
-    /// A stale lease cannot settle a newer worker's claim. Only a matching
-    /// retained receipt ends retry; this does not touch prompt/read ACK state.
-    pub fn retain_operator_delivery(
-        &self,
-        claim: &OperatorDeliveryClaim,
-        receipt: &OperatorRelayReceipt,
-        now: DateTime<Utc>,
-    ) -> Result<bool> {
-        if receipt.event_id != claim.event.event_id || receipt.receipt_id.trim().is_empty() {
-            return Err(StoreError::Other(
-                "operator storage receipt does not match the claimed event".into(),
-            ));
-        }
-        let receipt = serde_json::to_string(receipt)?;
-        crate::shared_db::with_write_retry(|| {
-            let conn = crate::shared_db::lock_connection(&self.conn)?;
-            Ok(conn.execute("UPDATE operator_delivery_outbox SET relay_receipt = ?1, retained_at = ?2,
-                    lease_token = NULL, lease_until_ms = NULL
-                WHERE event_id = ?3 AND lease_token = ?4 AND lease_until_ms > ?5 AND retained_at IS NULL
-                    AND payload_snapshot = ?6",
-                params![receipt, now.to_rfc3339(), claim.event.event_id, claim.lease_token, now.timestamp_millis(), claim.event.payload_snapshot])? > 0)
-        })
-    }
-
-    pub fn retry_operator_delivery(
-        &self,
-        claim: &OperatorDeliveryClaim,
-        now: DateTime<Utc>,
-    ) -> Result<bool> {
-        crate::shared_db::with_write_retry(|| {
-            let conn = crate::shared_db::lock_connection(&self.conn)?;
-            let tx = ImmediateTx::new(&conn)?;
-            let attempts: Option<u32> = tx.query_row("SELECT attempts FROM operator_delivery_outbox
-                WHERE event_id = ?1 AND lease_token = ?2 AND lease_until_ms > ?3 AND retained_at IS NULL",
-                params![claim.event.event_id, claim.lease_token, now.timestamp_millis()], |row| row.get(0)).optional()?;
-            let Some(attempts) = attempts else {
-                return Ok(false);
-            };
-            let seconds = (1_i64 << attempts.saturating_sub(1).min(6)).min(60);
-            let retry_at = now
-                .checked_add_signed(chrono::Duration::seconds(seconds))
-                .ok_or_else(|| {
-                    StoreError::Other("operator retry exceeds timestamp range".into())
-                })?;
-            tx.execute("UPDATE operator_delivery_outbox SET retry_at_ms = ?1, lease_token = NULL, lease_until_ms = NULL
-                WHERE event_id = ?2 AND lease_token = ?3", params![retry_at.timestamp_millis(), claim.event.event_id, claim.lease_token])?;
-            tx.commit()?;
-            Ok(true)
-        })
-    }
-
-    /// One bounded batch, with no transport operation under a SQLite lock.
-    /// The clock is consulted after each retain to fence elapsed leases too.
-    pub fn drain_operator_delivery(
-        &self,
-        transport: &dyn OperatorDeliveryTransport,
-        limits: OperatorDrainLimits,
-        clock: impl Fn() -> DateTime<Utc>,
-    ) -> Result<OperatorDrainReport> {
-        let claims = self.claim_operator_delivery(clock(), limits)?;
-        let mut report = OperatorDrainReport {
-            claimed: claims.len(),
-            ..Default::default()
-        };
-        for claim in claims {
-            match transport.retain(&claim.event) {
-                Ok(receipt)
-                    if receipt.event_id == claim.event.event_id
-                        && !receipt.receipt_id.trim().is_empty() =>
-                {
-                    if self.retain_operator_delivery(&claim, &receipt, clock())? {
-                        report.retained += 1;
-                    } else {
-                        report.fenced += 1;
-                    }
-                }
-                // Refused/invalid ACKs never retire an event or leak raw
-                // transport failures into diagnostics or a persisted prompt.
-                _ => {
-                    if self.retry_operator_delivery(&claim, clock())? {
-                        report.retry_scheduled += 1;
-                    } else {
-                        report.fenced += 1;
-                    }
-                }
-            }
-        }
-        Ok(report)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
     use tempfile::TempDir;
 
     fn fixture() -> (TempDir, SqlitePromptQueueStore) {
@@ -715,6 +510,13 @@ mod tests {
         let store = SqlitePromptQueueStore::open(dir.path()).unwrap();
         store.init().unwrap();
         (dir, store)
+    }
+
+    fn outbox_rows(store: &SqlitePromptQueueStore) -> i64 {
+        crate::shared_db::lock_connection(&store.conn)
+            .unwrap()
+            .query_row("SELECT count(*) FROM operator_delivery_outbox", [], |row| row.get(0))
+            .unwrap()
     }
 
     fn reply<'a>(payload: &'a str, key: Option<&'a str>) -> OperatorTurn<'a> {
@@ -732,32 +534,6 @@ mod tests {
                 dedupe_key: key,
                 ..Default::default()
             },
-        }
-    }
-
-    #[derive(Default)]
-    struct InProcessRelay {
-        events: RefCell<HashMap<String, String>>,
-        lose_ack: Cell<bool>,
-    }
-
-    impl OperatorDeliveryTransport for InProcessRelay {
-        fn retain(&self, event: &OperatorDeliveryEvent) -> Result<OperatorRelayReceipt> {
-            let mut events = self.events.borrow_mut();
-            if let Some(prior) = events.get(&event.event_id) {
-                if prior != &event.payload_snapshot {
-                    return Err(StoreError::Other("event_conflict".into()));
-                }
-            } else {
-                events.insert(event.event_id.clone(), event.payload_snapshot.clone());
-            }
-            if self.lose_ack.replace(false) {
-                return Err(StoreError::Other("fixture_ack_lost".into()));
-            }
-            Ok(OperatorRelayReceipt {
-                event_id: event.event_id.clone(),
-                receipt_id: format!("retained:{}", event.event_id),
-            })
         }
     }
 
@@ -798,13 +574,7 @@ mod tests {
             "legacy mutable row stamps cannot alter a frozen event"
         );
         assert_eq!(store.record_operator_turn(&turn).unwrap().id(), id);
-        assert_eq!(
-            store
-                .claim_operator_delivery(Utc::now(), OperatorDrainLimits::default())
-                .unwrap()
-                .len(),
-            1
-        );
+        assert_eq!(outbox_rows(&store), 1);
     }
 
     #[test]
@@ -837,12 +607,7 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(
-            store
-                .claim_operator_delivery(Utc::now(), OperatorDrainLimits::default())
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(outbox_rows(&store), 0);
         crate::shared_db::lock_connection(&store.conn)
             .unwrap()
             .execute_batch("DROP TRIGGER fixture_fail_outbox")
@@ -889,12 +654,7 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(
-            store
-                .claim_operator_delivery(Utc::now(), OperatorDrainLimits::default())
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(outbox_rows(&store), 0);
     }
 
     #[test]
@@ -950,251 +710,7 @@ mod tests {
             .unwrap()
             .id();
         assert!(store.operator_delivery_event(id).unwrap().is_none());
-        assert_eq!(
-            store
-                .claim_operator_delivery(Utc::now(), OperatorDrainLimits::default())
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn restart_after_commit_before_drain_recovers_same_event_and_lease() {
-        let (dir, store) = fixture();
-        let id = store
-            .record_operator_turn(&reply("answer", None))
-            .unwrap()
-            .id();
-        let before = store.operator_delivery_event(id).unwrap().unwrap();
-        let now = Utc::now();
-        let first = store
-            .claim_operator_delivery(now, OperatorDrainLimits::default())
-            .unwrap()
-            .pop()
-            .unwrap();
-        drop(store);
-        let reader = SqlitePromptQueueStore::open_read_only(dir.path()).unwrap();
-        assert_eq!(
-            reader
-                .operator_delivery_event(id)
-                .unwrap()
-                .unwrap()
-                .event_id,
-            before.event_id
-        );
-        let reopened = SqlitePromptQueueStore::open(dir.path()).unwrap();
-        reopened.init().unwrap();
-        assert!(
-            reopened
-                .claim_operator_delivery(now, OperatorDrainLimits::default())
-                .unwrap()
-                .is_empty()
-        );
-        let reclaimed = reopened
-            .claim_operator_delivery(first.lease_until, OperatorDrainLimits::default())
-            .unwrap()
-            .pop()
-            .unwrap();
-        assert_eq!(reclaimed.event.event_id, before.event_id);
-        assert_eq!(reclaimed.event.payload_snapshot, before.payload_snapshot);
-        assert_ne!(reclaimed.lease_token, first.lease_token);
-        let receipt = OperatorRelayReceipt {
-            event_id: before.event_id,
-            receipt_id: "receipt".into(),
-        };
-        assert!(
-            !reopened
-                .retain_operator_delivery(&first, &receipt, first.lease_until)
-                .unwrap()
-        );
-        assert!(
-            !reopened
-                .retry_operator_delivery(&first, first.lease_until)
-                .unwrap()
-        );
-        assert!(
-            reopened
-                .retain_operator_delivery(&reclaimed, &receipt, first.lease_until)
-                .unwrap()
-        );
-    }
-
-    #[test]
-    fn expired_lease_cannot_accept_a_late_ack_without_reclaim() {
-        let (_dir, store) = fixture();
-        store.record_operator_turn(&reply("answer", None)).unwrap();
-        let claim = store
-            .claim_operator_delivery(Utc::now(), OperatorDrainLimits::default())
-            .unwrap()
-            .pop()
-            .unwrap();
-        let receipt = OperatorRelayReceipt {
-            event_id: claim.event.event_id.clone(),
-            receipt_id: "receipt".into(),
-        };
-        assert!(
-            !store
-                .retain_operator_delivery(&claim, &receipt, claim.lease_until)
-                .unwrap()
-        );
-        assert_eq!(
-            store
-                .claim_operator_delivery(claim.lease_until, OperatorDrainLimits::default())
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn lost_relay_ack_and_duplicate_drain_retain_exactly_one_event() {
-        let (_dir, store) = fixture();
-        let id = store
-            .record_operator_turn(&reply("answer", None))
-            .unwrap()
-            .id();
-        let relay = InProcessRelay::default();
-        relay.lose_ack.set(true);
-        let now = Utc::now();
-        let first = store
-            .drain_operator_delivery(&relay, OperatorDrainLimits::default(), || now)
-            .unwrap();
-        assert_eq!(first.retry_scheduled, 1);
-        assert_eq!(relay.events.borrow().len(), 1);
-        assert_eq!(
-            store
-                .drain_operator_delivery(&relay, OperatorDrainLimits::default(), || now)
-                .unwrap()
-                .claimed,
-            0
-        );
-        let retry = now + chrono::Duration::seconds(1);
-        assert_eq!(
-            store
-                .drain_operator_delivery(&relay, OperatorDrainLimits::default(), || retry)
-                .unwrap()
-                .retained,
-            1
-        );
-        assert_eq!(
-            store
-                .drain_operator_delivery(&relay, OperatorDrainLimits::default(), || retry)
-                .unwrap()
-                .claimed,
-            0
-        );
-        assert_eq!(relay.events.borrow().len(), 1);
-        // Storage ACK is neither prompt delivery nor operator read.
-        let prompt = store.queued_prompt(id).unwrap().unwrap();
-        assert!(prompt.acked_at.is_none());
-        assert!(prompt.processed_at.is_none());
-    }
-
-    #[test]
-    fn mismatched_receipt_retries_and_time_spent_in_transport_fences_ack() {
-        let (_dir, store) = fixture();
-        store.record_operator_turn(&reply("answer", None)).unwrap();
-        struct WrongReceipt;
-        impl OperatorDeliveryTransport for WrongReceipt {
-            fn retain(&self, _event: &OperatorDeliveryEvent) -> Result<OperatorRelayReceipt> {
-                Ok(OperatorRelayReceipt {
-                    event_id: "another-event".into(),
-                    receipt_id: "receipt".into(),
-                })
-            }
-        }
-        let now = Utc::now();
-        assert_eq!(
-            store
-                .drain_operator_delivery(&WrongReceipt, OperatorDrainLimits::default(), || now)
-                .unwrap()
-                .retry_scheduled,
-            1
-        );
-        let relay = InProcessRelay::default();
-        let call = Cell::new(0);
-        let limits = OperatorDrainLimits {
-            lease_seconds: 1,
-            ..Default::default()
-        };
-        let report = store
-            .drain_operator_delivery(&relay, limits, || {
-                let step = call.get();
-                call.set(step + 1);
-                now + chrono::Duration::seconds(1 + step)
-            })
-            .unwrap();
-        assert_eq!(report.fenced, 1);
-        assert_eq!(report.retained, 0);
-        assert_eq!(relay.events.borrow().len(), 1);
-    }
-
-    #[test]
-    fn concurrent_connections_cannot_claim_the_same_unexpired_event() {
-        let (dir, store) = fixture();
-        store.record_operator_turn(&reply("answer", None)).unwrap();
-        // An independent connection, not the process-local shared pool.
-        let conn = Connection::open(dir.path().join("cas.db")).unwrap();
-        conn.busy_timeout(crate::SQLITE_BUSY_TIMEOUT).unwrap();
-        let peer = SqlitePromptQueueStore {
-            conn: Arc::new(Mutex::new(conn)),
-        };
-        let now = Utc::now();
-        let (left, right) = std::thread::scope(|scope| {
-            let left = scope.spawn(|| {
-                store
-                    .claim_operator_delivery(now, OperatorDrainLimits::default())
-                    .unwrap()
-                    .len()
-            });
-            let right = scope.spawn(|| {
-                peer.claim_operator_delivery(now, OperatorDrainLimits::default())
-                    .unwrap()
-                    .len()
-            });
-            (left.join().unwrap(), right.join().unwrap())
-        });
-        assert_eq!(left + right, 1);
-    }
-
-    #[test]
-    fn batch_byte_and_count_limits_preserve_unclaimed_events() {
-        let (_dir, store) = fixture();
-        let first = store
-            .record_operator_turn(&reply("first", None))
-            .unwrap()
-            .id();
-        store.record_operator_turn(&reply("second", None)).unwrap();
-        let now = Utc::now();
-        let small = OperatorDrainLimits {
-            max_payload_bytes: 1,
-            ..Default::default()
-        };
-        assert!(store.claim_operator_delivery(now, small).is_err());
-        let too_many = OperatorDrainLimits {
-            max_events: 101,
-            ..Default::default()
-        };
-        assert!(store.claim_operator_delivery(now, too_many).is_err());
-        let bytes = store
-            .operator_delivery_event(first)
-            .unwrap()
-            .unwrap()
-            .payload_snapshot
-            .len();
-        let limits = OperatorDrainLimits {
-            max_payload_bytes: bytes,
-            ..Default::default()
-        };
-        assert_eq!(store.claim_operator_delivery(now, limits).unwrap().len(), 1);
-        assert_eq!(
-            store
-                .claim_operator_delivery(now, OperatorDrainLimits::default())
-                .unwrap()
-                .len(),
-            1
-        );
+        assert_eq!(outbox_rows(&store), 1);
     }
 
     #[test]
@@ -1304,12 +820,6 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
-        assert_eq!(
-            store
-                .claim_operator_delivery(Utc::now(), OperatorDrainLimits::default())
-                .unwrap()
-                .len(),
-            2
-        );
+        assert_eq!(outbox_rows(&store), 2);
     }
 }

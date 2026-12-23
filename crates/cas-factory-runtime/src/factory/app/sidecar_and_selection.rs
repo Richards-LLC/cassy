@@ -872,80 +872,6 @@ impl FactoryApp {
         None
     }
 
-    /// Get the selected task (if any).
-    pub fn get_selected_task(&self) -> Option<&crate::factory::director::TaskSummary> {
-        let selected = self.panels.tasks.list_state.selected()?;
-        use crate::factory::director::tasks::task_matches_agent_filter;
-
-        let scoped = crate::factory::director::tasks::ScopedTaskView::new(
-            &self.director_data,
-            self.current_epic_id.as_deref(),
-        );
-        let agent_filter = self.agent_filter.as_deref();
-        let mut idx = 0;
-
-        for group in &scoped.epic_groups {
-            let filtered_subtask_indices: Vec<usize> = group
-                .subtasks
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| task_matches_agent_filter(t, &self.director_data, agent_filter))
-                .map(|(i, _)| i)
-                .collect();
-
-            if agent_filter.is_some() && filtered_subtask_indices.is_empty() {
-                continue;
-            }
-
-            if idx == selected {
-                return None; // epic header, not a task
-            }
-            idx += 1;
-
-            if !self.collapsed_epics.contains(&group.epic.id) {
-                for &task_idx in &filtered_subtask_indices {
-                    if idx == selected {
-                        let task = &group.subtasks[task_idx];
-                        return self
-                            .director_data
-                            .in_progress_tasks
-                            .iter()
-                            .chain(self.director_data.ready_tasks.iter())
-                            .find(|t| t.id == task.id);
-                    }
-                    idx += 1;
-                }
-            }
-        }
-
-        let filtered_standalone: Vec<_> = scoped
-            .standalone
-            .iter()
-            .filter(|t| task_matches_agent_filter(t, &self.director_data, agent_filter))
-            .collect();
-
-        if idx > 0 && !filtered_standalone.is_empty() {
-            if idx == selected {
-                return None; // separator
-            }
-            idx += 1;
-        }
-
-        for task in &filtered_standalone {
-            if idx == selected {
-                return self
-                    .director_data
-                    .in_progress_tasks
-                    .iter()
-                    .chain(self.director_data.ready_tasks.iter())
-                    .find(|t| t.id == task.id);
-            }
-            idx += 1;
-        }
-
-        None
-    }
-
     /// Scroll detail view up
     pub fn detail_scroll_up(&mut self) {
         self.detail_scroll = self.detail_scroll.saturating_sub(1);
@@ -1216,33 +1142,20 @@ pub mod tests {
 
         app.panels.tasks.list_state.select(Some(0));
         assert_eq!(app.get_selected_task_id(), Some("cas-focused".to_string()));
-        assert!(
-            app.get_selected_task().is_none(),
-            "epic header is not a task"
-        );
 
         app.panels.tasks.list_state.select(Some(1));
         assert_eq!(
             app.get_selected_task_id(),
             Some("cas-focused-child".to_string())
         );
-        assert_eq!(
-            app.get_selected_task().map(|task| task.id.as_str()),
-            Some("cas-focused-child")
-        );
 
         app.panels.tasks.list_state.select(Some(2));
         assert_eq!(app.get_selected_task_id(), None, "separator row");
-        assert!(app.get_selected_task().is_none());
 
         app.panels.tasks.list_state.select(Some(3));
         assert_eq!(
             app.get_selected_task_id(),
             Some("cas-standalone".to_string())
-        );
-        assert_eq!(
-            app.get_selected_task().map(|task| task.id.as_str()),
-            Some("cas-standalone")
         );
     }
 

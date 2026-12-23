@@ -37,9 +37,7 @@ pub use operator_cloud::{
 };
 mod operator_delivery;
 pub use operator_delivery::{
-    OPERATOR_DELIVERY_SCHEMA_STATEMENTS, OperatorDeliveryClaim, OperatorDeliveryEvent,
-    OperatorDeliveryTransport, OperatorDrainLimits, OperatorDrainReport, OperatorRelayReceipt,
-    OperatorTurn, OperatorTurnMetadata,
+    OPERATOR_DELIVERY_SCHEMA_STATEMENTS, OperatorDeliveryEvent, OperatorTurn, OperatorTurnMetadata,
 };
 
 /// Retry policy for daemon-owned prompt delivery.

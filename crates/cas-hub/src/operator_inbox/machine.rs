@@ -452,7 +452,6 @@ impl TransportInner {
             return Err(Failure::Http {
                 status: response.status,
                 code: error_code(&response.body).unwrap_or_else(|| "unknown_error".into()),
-                recovery: None,
             });
         }
         let value: Value =
@@ -505,10 +504,9 @@ impl AuthenticatedTransport for MachineTransport {
             if request.role != Role::Machine {
                 return Err(Failure::Protocol("hub holds no device grant"));
             }
-            let method = request.method.as_str();
             let max_response_bytes = request.max_response_bytes;
             let result = tokio::task::spawn_blocking(move || {
-                inner.exchange(method, &request.path, &request.body)
+                inner.exchange("POST", &request.path, &request.body)
             })
             .await
             .map_err(|_| Failure::Unavailable)??;

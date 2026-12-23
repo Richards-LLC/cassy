@@ -675,114 +675,6 @@ fn parked_local_delivery_merges_without_origin_proof_gh2151() {
     assert_eq!(git(&["rev-parse", "HEAD"]), anchor);
 }
 
-#[test]
-fn test_cleanup_worker_branches_after_merge() {
-    let (_temp, repo_path) = create_test_repo();
-    let config = WorktreeConfig::default();
-
-    let mut manager = WorktreeManager::new(&repo_path, config).unwrap();
-
-    let epic_branch = manager.create_epic_branch("Cleanup Test").unwrap();
-
-    let worktree = manager.create_for_worker("cleanup-worker").unwrap();
-    let worker_branch = worktree.branch.clone();
-
-    std::fs::write(worktree.path.join("cleanup-file.txt"), "cleanup content").unwrap();
-    Command::new("git")
-        .args(["add", "cleanup-file.txt"])
-        .current_dir(&worktree.path)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "Cleanup commit"])
-        .current_dir(&worktree.path)
-        .output()
-        .unwrap();
-
-    manager.merge_workers_to_epic(&epic_branch).unwrap();
-
-    assert!(
-        manager.git.branch_exists(&worker_branch).unwrap(),
-        "Worker branch should exist"
-    );
-
-    assert!(
-        manager
-            .is_branch_merged(&worker_branch, &epic_branch)
-            .unwrap(),
-        "Worker branch should be merged into epic branch"
-    );
-
-    manager.remove_worker("cleanup-worker", true).unwrap();
-
-    assert!(
-        !manager.git.branch_exists(&worker_branch).unwrap(),
-        "Worker branch should be deleted by remove_worker"
-    );
-}
-
-#[test]
-fn test_is_branch_merged() {
-    let (_temp, repo_path) = create_test_repo();
-    let config = WorktreeConfig::default();
-
-    let manager = WorktreeManager::new(&repo_path, config).unwrap();
-
-    let current = manager.git.current_branch().unwrap();
-    Command::new("git")
-        .args(["checkout", "-b", "test-merged"])
-        .current_dir(&repo_path)
-        .output()
-        .unwrap();
-    std::fs::write(repo_path.join("merged-file.txt"), "merged").unwrap();
-    Command::new("git")
-        .args(["add", "merged-file.txt"])
-        .current_dir(&repo_path)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "Merged commit"])
-        .current_dir(&repo_path)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["checkout", &current])
-        .current_dir(&repo_path)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["merge", "test-merged", "--no-ff", "-m", "Merge test-merged"])
-        .current_dir(&repo_path)
-        .output()
-        .unwrap();
-
-    assert!(manager.is_branch_merged("test-merged", &current).unwrap());
-
-    Command::new("git")
-        .args(["checkout", "-b", "test-unmerged"])
-        .current_dir(&repo_path)
-        .output()
-        .unwrap();
-    std::fs::write(repo_path.join("unmerged-file.txt"), "unmerged").unwrap();
-    Command::new("git")
-        .args(["add", "unmerged-file.txt"])
-        .current_dir(&repo_path)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "Unmerged commit"])
-        .current_dir(&repo_path)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["checkout", &current])
-        .current_dir(&repo_path)
-        .output()
-        .unwrap();
-
-    assert!(!manager.is_branch_merged("test-unmerged", &current).unwrap());
-}
-
 /// cas-2879 (QA cas-881f): a clean worktree whose branch holds a commit on
 /// no remote or other branch keeps that commit on a rescue ref before the
 /// branch is deleted, and the outcome names it.
@@ -892,17 +784,6 @@ fn test_attempt_remove_worker_untracked_files_defer() {
         "untracked-only worktrees must be treated as dirty"
     );
     assert!(path.exists());
-}
-
-#[test]
-fn test_attempt_remove_worker_not_tracked() {
-    let (_temp, repo_path) = create_test_repo();
-    let config = WorktreeConfig::default();
-
-    let mut manager = WorktreeManager::new(&repo_path, config).unwrap();
-
-    let outcome = manager.attempt_remove_worker("never-spawned").unwrap();
-    assert_eq!(outcome, RemoveOutcome::NotTracked);
 }
 
 #[test]

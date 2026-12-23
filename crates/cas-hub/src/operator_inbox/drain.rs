@@ -100,7 +100,6 @@ pub fn fetch_epoch_policy(
         return Err(DrainError::Transport(Failure::Http {
             status: response.status,
             code,
-            recovery: None,
         }));
     }
     let manifest = body["manifest"]

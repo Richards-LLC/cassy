@@ -257,7 +257,6 @@ pub fn process_commands(
                 .as_str()
                 .unwrap_or("unknown_error")
                 .to_owned(),
-            recovery: None,
         }));
     }
     let commands = listing["commands"].as_array().cloned().unwrap_or_default();

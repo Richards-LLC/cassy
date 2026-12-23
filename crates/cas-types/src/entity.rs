@@ -375,28 +375,6 @@ impl Relationship {
         true
     }
 
-    /// Record an observation of this relationship
-    pub fn record_observation(&mut self, entry_id: Option<&str>) {
-        self.observation_count += 1;
-        self.weight = (self.weight + 0.1).min(1.0); // Strengthen with observations
-
-        if let Some(id) = entry_id {
-            if !self.source_entries.contains(&id.to_string()) {
-                self.source_entries.push(id.to_string());
-            }
-        }
-    }
-
-    /// Set temporal validity bounds
-    pub fn set_validity(
-        &mut self,
-        valid_from: Option<DateTime<Utc>>,
-        valid_until: Option<DateTime<Utc>>,
-    ) {
-        self.valid_from = valid_from;
-        self.valid_until = valid_until;
-    }
-
     /// Generate a deterministic ID from source, target, and type
     pub fn generate_id(source_id: &str, target_id: &str, relation_type: RelationType) -> String {
         use std::collections::hash_map::DefaultHasher;
@@ -550,61 +528,5 @@ mod tests {
         assert_eq!(rel.relation_type, RelationType::WorksOn);
         assert_eq!(rel.observation_count, 1);
         assert!(rel.is_valid());
-    }
-
-    #[test]
-    fn test_relationship_temporal_validity() {
-        use chrono::Duration;
-
-        let mut rel = Relationship::new(
-            "rel-001".to_string(),
-            "ent-001".to_string(),
-            "ent-002".to_string(),
-            RelationType::WorksOn,
-        );
-
-        // No bounds - always valid
-        assert!(rel.is_valid());
-
-        // Set to expired period
-        let past = Utc::now() - Duration::days(10);
-        let yesterday = Utc::now() - Duration::days(1);
-        rel.set_validity(Some(past), Some(yesterday));
-        assert!(!rel.is_valid());
-
-        // Set to future period
-        let tomorrow = Utc::now() + Duration::days(1);
-        let future = Utc::now() + Duration::days(10);
-        rel.set_validity(Some(tomorrow), Some(future));
-        assert!(!rel.is_valid());
-
-        // Set to current period
-        let past = Utc::now() - Duration::days(1);
-        let future = Utc::now() + Duration::days(1);
-        rel.set_validity(Some(past), Some(future));
-        assert!(rel.is_valid());
-    }
-
-    #[test]
-    fn test_relationship_observation() {
-        let mut rel = Relationship::new(
-            "rel-001".to_string(),
-            "ent-001".to_string(),
-            "ent-002".to_string(),
-            RelationType::Uses,
-        );
-
-        // Set initial weight lower to test strengthening
-        rel.weight = 0.5;
-        let initial_weight = rel.weight;
-
-        rel.record_observation(Some("entry-001"));
-        rel.record_observation(Some("entry-002"));
-        rel.record_observation(Some("entry-001")); // Duplicate
-
-        assert_eq!(rel.observation_count, 4); // 1 initial + 3 calls
-        assert!(rel.weight > initial_weight); // Should have increased
-        assert!(rel.weight <= 1.0); // But capped at 1.0
-        assert_eq!(rel.source_entries.len(), 2); // Deduped
     }
 }

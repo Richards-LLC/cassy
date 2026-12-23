@@ -181,23 +181,6 @@ pub struct DedupResult {
     pub similar: Option<SimilarityResult>,
 }
 
-impl DedupResult {
-    /// Check if content should be added
-    pub fn should_add(&self) -> bool {
-        self.action == DedupAction::Add
-    }
-
-    /// Check if content should be skipped
-    pub fn should_skip(&self) -> bool {
-        self.action == DedupAction::Skip
-    }
-
-    /// Check if content should be merged
-    pub fn should_merge(&self) -> bool {
-        self.action == DedupAction::Merge
-    }
-}
-
 /// Check what to do with new content based on similarity
 // gate-audit[force]: selector Chooses deduplication policy for a memory write; not factory task/agent admission.
 // gate-audit[skip_if_similar]: selector Chooses memory-write deduplication behavior; not a factory policy waiver.
@@ -241,37 +224,4 @@ pub fn check_dedup<S: SearchIndexTrait>(
             similar: None,
         })
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::dedup::*;
-
-    #[test]
-    fn test_dedup_result_methods() {
-        let result = DedupResult {
-            action: DedupAction::Add,
-            similar: None,
-        };
-        assert!(result.should_add());
-        assert!(!result.should_skip());
-        assert!(!result.should_merge());
-
-        let result = DedupResult {
-            action: DedupAction::Skip,
-            similar: None,
-        };
-        assert!(!result.should_add());
-        assert!(result.should_skip());
-        assert!(!result.should_merge());
-
-        let result = DedupResult {
-            action: DedupAction::Merge,
-            similar: None,
-        };
-        assert!(!result.should_add());
-        assert!(!result.should_skip());
-        assert!(result.should_merge());
-    }
-
 }

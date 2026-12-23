@@ -355,48 +355,6 @@ pub fn sample_archived_traces(
         .collect())
 }
 
-/// Remove archived trace files older than the configured retention period.
-///
-/// This compatibility helper is retained for callers of the original
-/// cas-62a6 API. Daemon maintenance uses [`enforce_trace_archive_size`]
-/// instead, so active retention is bounded by bytes rather than archive age.
-/// A value of zero means keep forever. Retention is based on the immutable
-/// archive file's modification time, not on any mutable database state.
-pub fn prune_trace_archives(cas_root: &Path, retention_days: u64) -> Result<usize> {
-    if retention_days == 0 {
-        return Ok(0);
-    }
-
-    let archive_dir = cas_root.join(TRACE_ARCHIVE_DIR);
-    let entries = match fs::read_dir(archive_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(error.into()),
-    };
-    let age = std::time::Duration::from_secs(retention_days.saturating_mul(86_400));
-    let cutoff = SystemTime::now()
-        .checked_sub(age)
-        .unwrap_or(SystemTime::UNIX_EPOCH);
-    let mut removed = 0;
-
-    for entry in entries {
-        let entry = entry?;
-        let metadata = entry.metadata()?;
-        if !metadata.is_file() || !is_trace_archive_name(&entry.file_name()) {
-            continue;
-        }
-        if metadata
-            .modified()
-            .map(|modified| modified < cutoff)
-            .unwrap_or(false)
-        {
-            fs::remove_file(entry.path())?;
-            removed += 1;
-        }
-    }
-    Ok(removed)
-}
-
 fn is_trace_archive_name(name: &std::ffi::OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return false;
@@ -448,27 +406,6 @@ mod tests {
             stats.bytes,
             first_bytes.len() as u64 + fs::metadata(second).unwrap().len()
         );
-    }
-
-    #[test]
-    fn archive_retention_zero_keeps_files_and_positive_days_removes_old_files() {
-        let temp = TempDir::new().unwrap();
-        let archive_dir = temp.path().join("archive");
-        let old =
-            write_jsonl_archive(&archive_dir, "events", &[serde_json::json!({"id": 1})]).unwrap();
-        let recent =
-            write_jsonl_archive(&archive_dir, "recordings", &[serde_json::json!({"id": 2})])
-                .unwrap();
-
-        assert_eq!(prune_trace_archives(temp.path(), 0).unwrap(), 0);
-        assert!(old.exists());
-        assert!(recent.exists());
-
-        let old_time = SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
-        File::open(&old).unwrap().set_modified(old_time).unwrap();
-        assert_eq!(prune_trace_archives(temp.path(), 1).unwrap(), 1);
-        assert!(!old.exists());
-        assert!(recent.exists());
     }
 
     #[test]

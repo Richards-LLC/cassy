@@ -156,54 +156,6 @@ impl Entry {
         }
     }
 
-    /// Create a new observation entry from a hook
-    pub fn new_observation(
-        id: String,
-        content: String,
-        session_id: String,
-        source_tool: String,
-    ) -> Self {
-        // Infer observation type from source tool
-        let obs_type = infer_observation_type(&source_tool, &content);
-
-        Self {
-            id,
-            scope: Scope::Project, // Observations are always project-scoped
-            origin_project: None,
-            entry_type: EntryType::Observation,
-            observation_type: Some(obs_type),
-            source_ids: Vec::new(),
-            tags: Vec::new(),
-            created: Utc::now(),
-            content,
-            raw_content: None,
-            compressed: false,
-            memory_tier: MemoryTier::Working,
-            title: None,
-            helpful_count: 0,
-            harmful_count: 0,
-            last_accessed: None,
-            archived: false,
-            session_id: Some(session_id),
-            source_tool: Some(source_tool),
-            pending_extraction: true,
-            pending_embedding: true,
-            stability: 0.3, // Lower initial stability for observations
-            access_count: 0,
-            importance: 0.3, // Lower initial importance for auto-captured observations
-            valid_from: None,
-            valid_until: None,
-            review_after: None,
-            last_reviewed: None,
-            domain: None,
-            belief_type: BeliefType::Fact, // Observations are typically factual
-            confidence: 0.8,               // Slightly lower confidence for auto-captured
-            branch: None,
-            team_id: None,
-            share: None,
-        }
-    }
-
     /// Create an observation with a specific type
     pub fn new_typed_observation(
         id: String,
@@ -579,45 +531,5 @@ impl Default for Entry {
             team_id: None,
             share: None,
         }
-    }
-}
-
-/// Infer observation type from source tool and content
-fn infer_observation_type(source_tool: &str, content: &str) -> ObservationType {
-    let content_lower = content.to_lowercase();
-
-    // Check for specific patterns in content
-    if content_lower.contains("fix") || content_lower.contains("bug") {
-        return ObservationType::Bugfix;
-    }
-    if content_lower.contains("test") {
-        return ObservationType::Test;
-    }
-    if content_lower.contains("refactor") {
-        return ObservationType::Refactor;
-    }
-    if content_lower.contains("config")
-        || content_lower.contains(".yaml")
-        || content_lower.contains(".toml")
-    {
-        return ObservationType::Config;
-    }
-
-    // Infer from tool type
-    match source_tool {
-        "Write" | "Edit" => ObservationType::Change,
-        "Bash" => {
-            // Check bash command patterns
-            if content_lower.contains("cargo test") || content_lower.contains("pytest") {
-                ObservationType::Test
-            } else if content_lower.contains("cargo build") || content_lower.contains("npm install")
-            {
-                ObservationType::Change
-            } else {
-                ObservationType::General
-            }
-        }
-        "Read" => ObservationType::Discovery,
-        _ => ObservationType::General,
     }
 }

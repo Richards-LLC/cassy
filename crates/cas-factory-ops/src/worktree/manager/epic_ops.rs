@@ -154,55 +154,8 @@ impl WorktreeManager {
         Ok(results)
     }
 
-    /// Cleanup worker branches after epic completion
-    // gate-audit[force]: selector Selects low-level branch deletion after the caller removal policy has been decided.
-    pub fn cleanup_worker_branches(
-        &self,
-        epic_branch: &str,
-        force: bool,
-    ) -> WorktreeResult<Vec<String>> {
-        let mut deleted = Vec::new();
-
-        for (name, worktree) in &self.workers {
-            let worker_branch = &worktree.branch;
-
-            if !self.git.branch_exists(worker_branch)? {
-                continue;
-            }
-
-            let is_merged = self.is_branch_merged(worker_branch, epic_branch)?;
-
-            if is_merged || force {
-                match self.git.delete_branch(worker_branch, force) {
-                    Ok(()) => {
-                        tracing::info!(
-                            "Deleted worker branch: {} (worker: {})",
-                            worker_branch,
-                            name
-                        );
-                        deleted.push(worker_branch.clone());
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            "Failed to delete branch {} (may still be checked out in worktree): {}",
-                            worker_branch,
-                            e
-                        );
-                    }
-                }
-            } else {
-                tracing::warn!(
-                    "Branch {} not merged into {} - skipping cleanup",
-                    worker_branch,
-                    epic_branch
-                );
-            }
-        }
-
-        Ok(deleted)
-    }
-
     /// Check if a branch is merged into another branch
+    #[cfg(test)]
     pub fn is_branch_merged(&self, branch: &str, into: &str) -> WorktreeResult<bool> {
         use crate::bounded_process::Command;
 

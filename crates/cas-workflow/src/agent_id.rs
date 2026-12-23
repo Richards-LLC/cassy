@@ -129,59 +129,6 @@ pub fn compute_agent_id() -> String {
     format!("cc-{}-{}", pid, machine_hash)
 }
 
-/// Detect parent agent ID for subagent linking
-///
-/// When Claude Code spawns a subagent via Task tool:
-/// - Parent CC (PID 12345) spawns Subagent CC (PID 23456)
-/// - Subagent's MCP (PID 23457) has PPID = 23456
-/// - We get grandparent PID (12345) and look up its agent ID
-///
-/// Returns the parent agent ID if:
-/// 1. We can determine our grandparent PID
-/// 2. That PID has a registered agent in the mapping file
-pub fn detect_parent_agent_id(cas_root: &Path) -> Option<String> {
-    #[cfg(unix)]
-    {
-        let ppid = get_cc_pid_for_mcp();
-        let grandparent_pid = get_parent_of_pid(ppid)?;
-
-        // Check if grandparent has registered agent
-        let parent_file = cas_root.join(format!("agents_by_cc_pid/{grandparent_pid}"));
-        std::fs::read_to_string(parent_file)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    }
-    #[cfg(not(unix))]
-    {
-        None
-    }
-}
-
-/// Register the agent's PID mapping for subagent detection
-///
-/// Writes the agent ID to a file keyed by Claude Code's PID so that
-/// subagents can discover their parent agent.
-pub fn register_agent_pid_mapping(cas_root: &Path, agent_id: &str) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        let ppid = get_cc_pid_for_mcp();
-        let mapping_dir = cas_root.join("agents_by_cc_pid");
-        std::fs::create_dir_all(&mapping_dir)?;
-        std::fs::write(mapping_dir.join(ppid.to_string()), agent_id)?;
-    }
-    Ok(())
-}
-
-/// Cleanup the agent's PID mapping on shutdown
-pub fn cleanup_agent_pid_mapping(cas_root: &Path) {
-    #[cfg(unix)]
-    {
-        let ppid = get_cc_pid_for_mcp();
-        let _ = std::fs::remove_file(cas_root.join(format!("agents_by_cc_pid/{ppid}")));
-    }
-}
-
 /// Cleanup PID mapping for a specific Claude Code PID (used by hooks)
 pub fn cleanup_pid_mapping_for_cc_pid(cas_root: &Path, cc_pid: u32) {
     let _ = std::fs::remove_file(cas_root.join(format!("agents_by_cc_pid/{cc_pid}")));
@@ -504,76 +451,6 @@ mod tests {
             assert_eq!(ppid, our_ppid);
         }
         // Note: This might fail in some test environments, so we don't panic
-    }
-
-    #[test]
-    fn test_pid_mapping() {
-        use tempfile::TempDir;
-
-        let temp = TempDir::new().unwrap();
-        let cas_root = temp.path();
-
-        let agent_id = "cc-12345-abcd1234";
-        register_agent_pid_mapping(cas_root, agent_id).unwrap();
-
-        // Verify the file was created
-        #[cfg(unix)]
-        {
-            let ppid = std::os::unix::process::parent_id();
-            let mapping_file = cas_root.join(format!("agents_by_cc_pid/{ppid}"));
-            assert!(mapping_file.exists());
-            let content = std::fs::read_to_string(&mapping_file).unwrap();
-            assert_eq!(content, agent_id);
-        }
-
-        // Cleanup
-        cleanup_agent_pid_mapping(cas_root);
-
-        #[cfg(unix)]
-        {
-            let ppid = std::os::unix::process::parent_id();
-            let mapping_file = cas_root.join(format!("agents_by_cc_pid/{ppid}"));
-            assert!(!mapping_file.exists());
-        }
-    }
-
-    #[test]
-    fn test_subagent_parent_detection() {
-        use tempfile::TempDir;
-
-        let temp = TempDir::new().unwrap();
-        let cas_root = temp.path();
-
-        // Simulate parent agent registration by writing a PID mapping file
-        // In real usage, the parent MCP writes this file keyed by its PPID (Claude Code's PID)
-        let parent_agent_id = "cc-99999-deadbeef";
-        let mapping_dir = cas_root.join("agents_by_cc_pid");
-        std::fs::create_dir_all(&mapping_dir).unwrap();
-
-        // Write a mapping for our grandparent PID (simulating parent agent)
-        // In real subagent scenario:
-        // - Parent CC (PID P) spawns Subagent CC (PID S)
-        // - Subagent CC spawns MCP (PID M, PPID = S)
-        // - MCP's grandparent = P, so it looks up agents_by_cc_pid/P
-        #[cfg(unix)]
-        {
-            let our_ppid = std::os::unix::process::parent_id();
-            // Simulate that our grandparent registered as an agent
-            if let Some(grandparent) = get_parent_of_pid(our_ppid) {
-                std::fs::write(mapping_dir.join(grandparent.to_string()), parent_agent_id).unwrap();
-
-                // Now detect_parent_agent_id should find it
-                let detected = detect_parent_agent_id(cas_root);
-                assert_eq!(detected, Some(parent_agent_id.to_string()));
-
-                // Cleanup
-                std::fs::remove_file(mapping_dir.join(grandparent.to_string())).unwrap();
-            }
-        }
-
-        // Test that detection returns None when no parent exists
-        let no_parent = detect_parent_agent_id(cas_root);
-        assert_eq!(no_parent, None);
     }
 
     #[test]

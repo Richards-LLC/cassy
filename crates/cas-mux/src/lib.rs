@@ -43,7 +43,6 @@ mod mux;
 mod opencode;
 mod pane;
 mod pty;
-pub mod readiness;
 mod spec;
 pub mod submit_gate;
 pub mod worker_resources;

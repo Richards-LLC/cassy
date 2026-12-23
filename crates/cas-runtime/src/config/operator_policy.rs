@@ -947,14 +947,6 @@ pub fn agent_context_refusal(
     context_refusal(&unattended, &format!("{action} is operator-only"), remedy)
 }
 
-/// cas-3c26: whether a `/proc/self/cgroup` path places the process in a
-/// Cassy factory worker's scope (or a server nested under one).
-pub fn in_factory_worker_cgroup(cgroup: &str) -> bool {
-    cgroup
-        .lines()
-        .any(|line| line.split('/').any(|part| part.starts_with("cas-worker-")))
-}
-
 /// How the real `cas` CLI parser reads one invocation, for the PreToolUse
 /// gate (cas-3c26, cas-0d4f0, cas-3147, cas-b181).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1289,21 +1281,6 @@ mod tests {
         assert!(
             agent_context_refusal(action, remedy, &context(&["CLAUDECODE"], &[], true)).is_some()
         );
-    }
-
-    #[test]
-    fn cas_3c26_worker_cgroups_are_recognized_and_server_scopes_are_not() {
-        assert!(in_factory_worker_cgroup(
-            "0::/user.slice/x.scope/cas-worker-cas-src-a-b"
-        ));
-        assert!(in_factory_worker_cgroup(
-            "0::/user.slice/cas-worker-a/cas-private-server-9"
-        ));
-        assert!(!in_factory_worker_cgroup("0::/user.slice/cas-server-hub"));
-        assert!(!in_factory_worker_cgroup(
-            "0::/user.slice/user@1000.service/app.slice"
-        ));
-        assert!(!in_factory_worker_cgroup(""));
     }
 
     /// cas-31ec: the operator build knobs `cas` exports (or the operator sets)

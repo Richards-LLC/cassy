@@ -104,37 +104,6 @@ fn test_session_summary_recording() {
 }
 
 #[test]
-fn test_session_summary_agent_states() {
-    let mut summary = SessionSummary::factory(
-        "test".to_string(),
-        PathBuf::from("/project"),
-        Some("supervisor".to_string()),
-    );
-
-    // Add agents
-    summary.set_agent_state("worker-1", AgentState::Active);
-    summary.set_agent_state("worker-2", AgentState::Idle);
-    summary.set_agent_state("worker-3", AgentState::Blocked);
-
-    assert_eq!(summary.worker_count, 3);
-    assert_eq!(summary.active_agent_count(), 3);
-    assert_eq!(
-        summary.agent_states.get("worker-1"),
-        Some(&AgentState::Active)
-    );
-    assert_eq!(
-        summary.agent_states.get("worker-2"),
-        Some(&AgentState::Idle)
-    );
-
-    // Exit an agent - should remove from map and update count
-    summary.set_agent_state("worker-1", AgentState::Exited);
-    assert_eq!(summary.worker_count, 2);
-    assert_eq!(summary.active_agent_count(), 2);
-    assert!(!summary.agent_states.contains_key("worker-1"));
-}
-
-#[test]
 fn test_session_summary_output_bytes() {
     let mut summary = SessionSummary::default();
 

@@ -114,7 +114,7 @@ pub use error::{REPEAT_REVIEW_RULE_ID, Result, StoreError};
 pub use trace_archive::{
     ArchivedTrace, ArchivedTraceRecord, DEFAULT_TRACE_ARCHIVE_MAX_BYTES, RecordingArchive,
     RecordingFtsEntry, TraceArchiveEviction, TraceArchiveStats, enforce_trace_archive_size,
-    list_archived_traces, prune_trace_archives, sample_archived_traces, trace_archive_stats,
+    list_archived_traces, sample_archived_traces, trace_archive_stats,
     write_jsonl_archive,
 };
 
@@ -345,9 +345,8 @@ pub use prompt_queue_store::{
     MessageStatus, NOTICE_DIGEST_KIND, OPERATOR_CLOUD_SCHEMA_STATEMENTS,
     COMMANDER_TURN_SCHEMA_STATEMENTS, OPERATOR_DELIVERY_SCHEMA_STATEMENTS, OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS,
     ObservationStatus, OperatorCloudBacklog, OperatorCloudClaim, OperatorCloudSettlement,
-    OperatorCommandAdmission, OperatorDeliveryClaim, OperatorDeliveryEvent,
-    OperatorDeliveryTransport, OperatorDrainLimits, OperatorDrainReport, OperatorFeedBinding,
-    OperatorRelayReceipt, OperatorSealedBytes, OperatorStamp, OperatorTurn, OperatorTurnMetadata,
+    OperatorCommandAdmission, OperatorDeliveryEvent, OperatorFeedBinding, OperatorSealedBytes,
+    OperatorStamp, OperatorTurn, OperatorTurnMetadata,
     PEER_COPY_KIND, POLL_NAMED_BODY_RENDERED, POLL_REDELIVERY_BODY_RENDERED,
     PROMPT_QUEUE_DEDUPE_SCHEMA_DETECT, PROMPT_QUEUE_HEALTH_SCHEMA_DETECT, PROMPT_QUEUE_STALE_TTL_SECS,
     PROMPT_RETRY_MAX_AGE_SECS, PendingReason, PromptQueueStore, PromptRetentionSweep,

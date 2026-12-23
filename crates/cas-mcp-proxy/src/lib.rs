@@ -197,19 +197,6 @@ impl ExternalToolRoute {
         }
     }
 
-    /// Parse the client-facing MCP spelling into an exact route.
-    ///
-    /// This accepts one server separator and preserves any later `__` in the
-    /// tool name, which is valid for upstream tool names.
-    pub fn parse_mcp_tool_name(name: &str) -> Option<Self> {
-        let encoded = name.strip_prefix("mcp__")?;
-        let (server, tool) = encoded.split_once("__")?;
-        if server.is_empty() || tool.is_empty() {
-            return None;
-        }
-        Some(Self::new(server, tool))
-    }
-
     /// Parse a proxy configuration allowlist entry into its canonical route.
     /// The canonical spelling is `server.tool`; `server:tool`, `server/tool`,
     /// MCP's `mcp__server__tool`, and a bare tool name remain accepted as
@@ -3243,23 +3230,6 @@ mod tests {
         )));
         assert!(!tool_annotations_read_only(&annotations(Some(false), None)));
         assert!(!tool_annotations_read_only(&annotations(None, None)));
-    }
-
-    #[test]
-    fn parses_external_mcp_tool_names_into_server_and_tool_components() {
-        let review = ExternalToolRoute::parse_mcp_tool_name("mcp__review__start_review")
-            .expect("Review tool name should parse");
-        assert_eq!(review.server(), "review");
-        assert_eq!(review.tool(), "start_review");
-
-        let tool_with_separator =
-            ExternalToolRoute::parse_mcp_tool_name("mcp__foreign__read__metadata")
-                .expect("tool names may contain a later separator");
-        assert_eq!(tool_with_separator.server(), "foreign");
-        assert_eq!(tool_with_separator.tool(), "read__metadata");
-
-        assert!(ExternalToolRoute::parse_mcp_tool_name("mcp__review__").is_none());
-        assert!(ExternalToolRoute::parse_mcp_tool_name("review__start_review").is_none());
     }
 
     #[test]

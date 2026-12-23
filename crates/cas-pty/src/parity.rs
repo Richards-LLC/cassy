@@ -59,6 +59,7 @@ const fn by_test(file: &'static str, name: &'static str) -> Cell {
 const HOOK_TESTS: &str = "cas-cli/src/cli/hook_tests/tests.rs";
 const OBSERVE_TRANSCRIPTS: &str = "crates/cas-observe/src/transcripts/tests.rs";
 const LIMITS: &str = "cas-cli/src/cli/limits.rs";
+const CODEX_LIMITS: &str = "crates/cas-workflow/src/account_registry/usage.rs";
 const AGY_LIMITS: &str = "cas-cli/src/cli/limits/antigravity.rs";
 const PRE_TOOL: &str = "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs";
 const SETTINGS_TEST: &str = "test_configure_creates_settings";
@@ -283,7 +284,7 @@ pub const FEATURES: &[Feature] = &[
                     "native_claude_snapshot_reaches_limits_without_authentication",
                 ),
             ),
-            (Codex, by_test(LIMITS, "finds_nested_codex_rate_limits")),
+            (Codex, by_test(CODEX_LIMITS, "finds_nested_codex_rate_limits")),
             (Grok, Cell::Gap("cas-3c50")),
             (
                 Agy,
@@ -388,6 +389,7 @@ mod tests {
         "crates/cas-hooks/src/handlers/handlers_tests/factory_auto_approve.rs",
         "crates/cas-hooks/src/lib.rs",
         "crates/cas-pty/src/agy_config.rs",
+        "crates/cas-workflow/src/account_registry/usage.rs",
     );
 
     fn evidence_exists(harness: Harness, evidence: &Evidence) -> bool {

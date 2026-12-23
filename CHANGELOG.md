@@ -7,6 +7,52 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.23.0] - 2026-12-23
+
+### Fixed — Factory builds
+
+- **Faster changed-test classification** — Worker checks reuse the base and head test inventories across changed files in each crate, reducing the wait before a build starts.
+- **One worker's build folder no longer fills the disk** — Was: nothing limited
+  a live worker's build folder; one reached 135 GB and Cassy refused every new
+  build and worker on the machine. Now: when a worker's build ends with more
+  than 50 GiB in `target/debug`, `cas factory worker-check` clears incremental
+  state and test executables, and clears the whole folder if that is not enough.
+  It never clears while Cargo is running in the folder; a process left behind
+  by a finished test does not stop it.
+- **Pinned spawns name the real capacity reason** — Was: with the disk full, a
+  "Linux:" task on a Linux host was refused as having no eligible host. Now: it
+  gets the same capacity answer as an unpinned task.
+
+### Fixed — Factory
+
+- **Worker tests use CI's caller environment** — `worker-check` strips inherited Cassy identity from Rust test children so worker sessions can no longer mask failures that surface in CI.
+
+### Fixed — Factory Landing
+
+- **Stacked deliveries land from one run** — Was: when one approved delivery was built on another, a passing landing run could land neither, and each then needed its own run. Now: the queue puts a stack together, lands all of it from one run, and never starts a run for a batch that holds a delivery whose review does not cover its place there.
+- **An approval survives a target move that changes nothing** — Was: an approved delivery could need a new review although merging it on the moved target gave exactly the reviewed files. Now: identical files keep the approval, and one changed line still needs a review.
+- **A passed landing run that lands nothing is reported** — Was: when the queue gave up a landing candidate that had passed CI, only the log said so. Now: the supervisor gets one message with the reason.
+
+### Fixed — OpenCode
+
+- **Cassy sees what an OpenCode 2.x worker is doing** — Was: Cassy's plugin
+  never loaded on 2.x, so Cassy knew only that the process was alive. Now: it
+  records the worker's own session as busy or idle, with the tool it is running,
+  and stays current through long turns and quiet spells.
+- **The Slack rule holds on OpenCode 2.x** — Was: nothing checked an OpenCode
+  worker's Slack calls. Now: a forbidden Slack write is refused before it runs,
+  including one made from inside an OpenCode script.
+- **A plugin that does not load is reported** — Was: the worker looked healthy.
+  Now: worker status, `cas factory is-wedged` and `cas factory debug` say the
+  plugin is not loaded and quote OpenCode's own reason.
+- **OpenCode transcripts read again** — Was: the export command Cassy used no
+  longer exists. Now: Cassy uses the 2.x export and shows the latest part of the
+  conversation as text.
+
+### Changed — Developer builds
+
+- **What reviewing a delivery reads has one home** — Was: a delivery's verdicts, the ruling its repeated rejections owe, its failing tests and its recorded proof lived in the MCP server, and the daemon, the hooks and the worker queue reached them through 14 functions the application filled in. Now: they live in `cas-review-facts`, a small library the daemon and the MCP server call directly, under the same strict review as before. The review engine and its prompt are unchanged.
+
 ## [5.22.0] - 2026-12-22
 
 ### Fixed — Server management

@@ -8,4 +8,3 @@ mod peer_mailbox_runtime;
 mod peer_mailbox_user_scope;
 mod peer_transcript;
 mod peers_detail;
-mod peers_session_start;

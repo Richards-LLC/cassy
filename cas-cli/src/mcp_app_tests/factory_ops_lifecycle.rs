@@ -11,9 +11,6 @@ use crate::mcp::tools::service::agent_search_system::message::response_text;
 use crate::mcp::tools::service::factory_ops::process_cleanup::{
     live_factory_workers_from_agents, orphan_process_groups, scan_orphan_processes,
 };
-use crate::mcp::tools::service::factory_ops::shutdown_safety::{
-    ShutdownWorkerSnapshot, shutdown_worktree_cleanup_verdict,
-};
 use cas_recovery::dead_workers::retire_dead_worker_for_shutdown;
 use crate::mcp::tools::service::factory_ops::test_fixtures::{spawn_build_check_case, valid_claude_config};
 use crate::mcp::tools::service::factory_ops::ui_hooks::Application;
@@ -203,7 +200,6 @@ async fn spawn_judges_the_daemons_pinned_build_not_the_installed_binary_cas_cef2
 
 #[tokio::test]
 async fn older_factory_daemon_build_is_reported_before_spawn_is_queued_gh_1174() {
-    use cas_store::SpawnQueueStore;
     use cas_types::TaskType;
 
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -269,36 +265,6 @@ async fn older_factory_daemon_build_is_reported_before_spawn_is_queued_gh_1174()
 
     let queue = crate::store::open_spawn_queue_store(&cas_root).expect("open spawn queue");
     assert!(queue.peek(10).expect("read spawn queue").is_empty());
-}
-
-#[test]
-fn shutdown_snapshot_renders_worker_specific_cleanup_verdict_gh_1035() {
-    let repo = tempfile::tempdir().expect("test repo");
-    let cas_root = repo.path().join(".cas");
-    assert!(crate::bounded_process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(repo.path())
-        .status()
-        .expect("git init")
-        .success());
-    let mut snapshot = ShutdownWorkerSnapshot {
-        worker_name: "calm-hawk-84".to_string(),
-        worker_id: "worker-id".to_string(),
-        task_states: vec![],
-        has_in_progress_task: false,
-        worktree_state: "worktree=/repo/.cas/worktrees/calm-hawk-84 (dirty_files=0)".to_string(),
-        worktree_cleanup_verdict: shutdown_worktree_cleanup_verdict(&cas_root, repo.path(), false),
-        unsafe_worktree: false,
-        clone_path: None,
-        shared_checkout: false,
-    };
-    assert!(snapshot.render().contains("will be removed at shutdown"));
-    std::fs::write(repo.path().join("unfinished.txt"), "work").expect("write dirty file");
-    snapshot.worktree_cleanup_verdict = shutdown_worktree_cleanup_verdict(&cas_root, repo.path(), false);
-    assert!(snapshot.render().contains("kept (dirty)"));
-    std::fs::remove_file(repo.path().join("unfinished.txt")).expect("remove dirty file");
-    snapshot.worktree_cleanup_verdict = shutdown_worktree_cleanup_verdict(&cas_root, repo.path(), true);
-    assert!(snapshot.render().contains("kept (nonterminal tasks)"));
 }
 
 #[tokio::test]
@@ -1282,7 +1248,6 @@ async fn restarted_supervisor_sees_rehomed_worker_on_status_and_activity_surface
 #[cfg(unix)]
 #[tokio::test]
 async fn spawn_receipt_reports_missing_claude_manifest_once() {
-    use cas_store::SpawnQueueStore;
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 

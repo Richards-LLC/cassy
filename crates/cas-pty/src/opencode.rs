@@ -120,7 +120,7 @@ impl OpenCodeAt {
 
     /// Every model a new launch from here could name, as `provider/model`.
     pub fn models(&self) -> Result<Vec<String>, String> {
-        with_fresh_database(&self.config("model-list", None)?, listed_models)
+        with_fresh_database(&self.config("model-list", None)?, |config, _| listed_models(config))
     }
 
     /// Check the DeepSeek API login that OpenCode imports for a new worker.
@@ -133,7 +133,7 @@ impl OpenCodeAt {
 /// copy in a private directory and remove it even if the probe fails.
 fn with_fresh_database<T>(
     config: &PtyConfig,
-    run: impl FnOnce(&PtyConfig) -> Result<T, String>,
+    run: impl FnOnce(&mut PtyConfig, &Path) -> Result<T, String>,
 ) -> Result<T, String> {
     let mut builder = tempfile::Builder::new();
     builder.prefix("cassy-opencode-");
@@ -149,15 +149,23 @@ fn with_fresh_database<T>(
     for (key, file) in [(DATABASE_ENV, "opencode.db"), ("XDG_STATE_HOME", "state")] {
         probe_config.env.push((key.to_string(), state.path().join(file).display().to_string()));
     }
-    let result = run(&probe_config);
+    let result = run(&mut probe_config, state.path());
     state.close().map_err(|error| format!("could not remove private OpenCode probe directory: {error}"))?;
     result
 }
 
 fn check_deepseek_login(config: &PtyConfig) -> Result<(), String> {
-    with_fresh_database(config, |probe_config| {
+    with_fresh_database(config, |probe_config, state| {
         // Project settings can make a provider list models without a login.
-        // Auth list reports connection metadata. Never relay its raw output.
+        // Auth list reports connection metadata, but also starts configured MCP
+        // servers. Use the launch's data home without loading its settings.
+        probe_config.env.extend([
+            ("XDG_CONFIG_HOME".to_string(), state.join("config").display().to_string()),
+            ("OPENCODE_DISABLE_PROJECT_CONFIG".to_string(), "1".to_string()),
+            ("OPENCODE_CONFIG_CONTENT".to_string(), "{}".to_string()),
+        ]);
+        probe_config.env_remove.extend(["OPENCODE_CONFIG".to_string(), "OPENCODE_CONFIG_DIR".to_string()]);
+        // Never relay raw auth output.
         let output = probe(probe_config, Some(&["auth", "list", "--format", "json", "--standalone"]), PROBE_BUDGET)?;
         let unavailable = "OpenCode could not list its logins. Check that OpenCode 2.6.7 or a supported version is installed, then retry";
         if !output.success {
@@ -430,7 +438,9 @@ case "$1" in
   models)
     case "$OPENCODE_CONFIG_CONTENT" in *'"mcp"'*|*'"plugins"'*) echo "a listing started Cassy" >&2; exit 1 ;; esac
     [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\ndeepseek/deepseek-flash\n'; exit 0 ;;
-  auth) echo '[]'; exit 0 ;;
+  auth)
+    [ "$OPENCODE_CONFIG_CONTENT" = '{}' ] && [ "$OPENCODE_DISABLE_PROJECT_CONFIG" = 1 ] || exit 1
+    echo '[]'; exit 0 ;;
 esac
 code=0
 for flag in "$@"; do

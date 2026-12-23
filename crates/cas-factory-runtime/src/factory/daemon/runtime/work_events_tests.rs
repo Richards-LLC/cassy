@@ -645,7 +645,8 @@ pub fn an_opencode_turn_and_its_tools_become_events_and_a_phase() {
     let stores = WorkEventStores::open(temp.path());
     let (events, ..) = page(&mut index, &scope, &stores, &path, None, 10);
     let tool = events.iter().find(|event| event.kind == WorkEventKind::Tool).unwrap();
-    assert!(tool.error && tool.text.contains("ls missing"), "{tool:?}");
+    assert!(tool.error, "{tool:?}");
+    assert_eq!(tool.tool.as_ref().and_then(|tool| tool.command.as_deref()), Some("ls missing"));
 }
 
 #[test]

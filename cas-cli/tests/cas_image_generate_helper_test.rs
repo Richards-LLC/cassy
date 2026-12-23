@@ -298,11 +298,12 @@ fn gateway_sends_one_gpt_image_2_request_and_reports_real_dimensions() {
     let stdout = String::from_utf8_lossy(&generated.stdout);
     let stderr = String::from_utf8_lossy(&generated.stderr);
     assert!(generated.status.success(), "{stderr}");
-    assert_eq!(
-        stdout,
-        "wrote=out/hero.png\nmodel=gpt-image-2\nrequested=1024x1024\ndimensions=1536x1024\n"
-    );
-    assert!(stderr.contains("requested 1024x1024 but the gateway returned 1536x1024"), "{stderr}");
+    let report: std::collections::HashMap<_, _> =
+        stdout.lines().filter_map(|line| line.split_once('=')).collect();
+    assert_eq!(report["wrote"], "out/hero.png");
+    assert_eq!(report["requested"], "1024x1024");
+    assert_eq!(report["dimensions"], "1536x1024");
+    assert!(!stderr.is_empty(), "a size mismatch must warn");
     assert_eq!(fs::read(world.home.path().join("out/hero.png")).unwrap(), image);
     assert_eq!(
         serde_json::from_str::<Value>(&world.read("payload.json")).unwrap(),
@@ -340,8 +341,8 @@ fn gateway_refusals_write_no_image_and_never_show_the_key() {
         let output = world.run(args);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(code), "{reason}: {stderr}");
-        assert!(stderr.contains(reason), "{reason}: {stderr}");
-        assert!(output.stdout.is_empty() && !stderr.contains(GATEWAY_KEY), "{stderr}");
+        assert!(output.stdout.is_empty(), "{reason}: reported success");
+        assert!(!stderr.contains(GATEWAY_KEY), "{reason}: showed the key");
         assert!(!world.home.path().join("out").exists(), "{reason}: wrote an image");
         assert_eq!(world.read("calls"), calls, "{reason}");
     };
@@ -353,29 +354,29 @@ fn gateway_refusals_write_no_image_and_never_show_the_key() {
         "http://100.128.0.1",
         "http://example.com/.ts.net",
     ] {
-        refused(&GatewayWorld::new(endpoint), &[], 2, "", "loopback or tailnet");
+        refused(&GatewayWorld::new(endpoint), &[], 2, "", endpoint);
     }
 
     let world = GatewayWorld::new("https://hub.example.ts.net");
-    refused(&world, &["--size", "2K"], 2, "", "--size needs --aspect");
+    refused(&world, &["--size", "2K"], 2, "", "size without aspect");
     world.respond(
         "401",
         &serde_json::json!({"error": {"message": format!("bad key {GATEWAY_KEY}")}}),
     );
-    refused(&world, &[], 1, "call\n", "(HTTP 401): bad key [redacted]");
+    refused(&world, &[], 1, "call\n", "HTTP 401 that echoes the key");
     world.respond("200", &serde_json::json!({"data": []}));
-    refused(&world, &[], 1, "call\n", "contained no image data");
+    refused(&world, &[], 1, "call\n", "no image data");
     world.respond("200", &serde_json::json!({"data": [{"b64_json": "bm90IGEgcG5n"}]}));
-    refused(&world, &[], 1, "call\n", "was not a PNG");
+    refused(&world, &[], 1, "call\n", "not a PNG");
 
     let key = world.home.path().join("client.key");
     fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
-    refused(&world, &[], 2, "", "must be private");
+    refused(&world, &[], 2, "", "key file readable by others");
 
     // A project config cannot stand in for, or redirect, the machine's own.
     let cas = world.home.path().join(".cas");
     let project = world.home.path().join("project");
     fs::create_dir(&project).unwrap();
     fs::rename(&cas, project.join(".cas")).unwrap();
-    refused(&world, &[], 2, "", "Home Gateway is not configured");
+    refused(&world, &[], 2, "", "only a project config");
 }

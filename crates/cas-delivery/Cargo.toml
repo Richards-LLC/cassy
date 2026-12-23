@@ -14,7 +14,7 @@ workspace = true
 # Fixtures and test seams (`cfg(any(test, feature = "test-support"))`) for
 # dependent crates' tests; enabled only through their dev-dependencies, never
 # in a release build.
-test-support = ["cas-runtime/test-support", "dep:schemars"]
+test-support = ["cas-runtime/test-support", "dep:schemars", "dep:tiny_http"]
 
 [dependencies]
 cas-types = { path = "../cas-types" }
@@ -64,6 +64,7 @@ url = "2.5"
 urlencoding = "2.1"
 uuid = { version = "1.11", features = ["v4"] }
 walkdir = "2.5"
+tiny_http = { version = "0.12", optional = true }
 
 [dev-dependencies]
 cas-runtime = { path = "../cas-runtime", features = ["test-support"] }

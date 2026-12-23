@@ -26,6 +26,7 @@
 
 use cas_workflow::landing_line::ProvenCandidate;
 use super::*;
+use super::super::premerge_verification::Approval;
 use crate::factory_ci_retry::{CiStatus, Retry};
 use crate::worktree::GitOperations;
 use landing_receipt::{Jobs, Policy, Refusal};
@@ -690,16 +691,67 @@ impl Engine<'_> {
         }
     }
 
+    /// `members` with each stack together: a delivery's source already holds
+    /// the ones it is built on, so they land right below it and the merge of
+    /// the top one is the whole stack on the target.
+    fn stacked(&self, tip: &str, members: Vec<Member>) -> Vec<Member> {
+        if members.len() < 2 {
+            return members;
+        }
+        let carried: Vec<Vec<usize>> = members.iter().map(|top| {
+            let commits = landing_receipt::git_line(self.repo, &["rev-list", &format!("{tip}..{}", top.sha)]).unwrap_or_default();
+            let commits: std::collections::HashSet<&str> = commits.lines().collect();
+            members.iter().enumerate()
+                .filter(|(_, own)| own.sha != top.sha && commits.contains(own.sha.as_str()))
+                .map(|(index, _)| index).collect()
+        }).collect();
+        let mut order = Vec::new();
+        for index in 0..members.len() {
+            let top = (0..members.len())
+                .find(|top| carried[*top].contains(&index) && !carried.iter().any(|below| below.contains(top)))
+                .unwrap_or(index);
+            let mut stack = carried[top].clone();
+            stack.push(top);
+            stack.sort_by_key(|own| carried[*own].len());
+            stack.retain(|own| !order.contains(own));
+            order.extend(stack);
+        }
+        order.into_iter().map(|index| members[index].clone()).collect()
+    }
+
+    /// Whether `member` lands only by itself: its production QA batch is bound
+    /// to the target tip.
+    fn lands_alone(&self, member: &Member, tip: &str) -> bool {
+        use crate::qa_batch::production;
+        let epic = || crate::store::open_task_store(self.root).ok().and_then(|tasks| tasks.get(&member.task).ok())
+            .is_some_and(|task| task.task_type == cas_types::TaskType::Epic);
+        production::branch(self.root, self.repo).as_deref() == Some(self.target)
+            && (!production::release_owns_visual(self.root) || epic())
+            && !production::affected_deliveries(self.root, self.repo, self.target, tip, &member.sha).is_ok_and(|owed| owed.is_empty())
+    }
+
+    /// Whether the review of `member` covers its landing as `commit`, on top
+    /// of the deliveries ahead of it in a candidate built on `tip`.
+    fn covers(&self, member: &Member, tip: &str, commit: &str) -> Result<(), String> {
+        self.approval(member, tip)?.map_or(Ok(()), |(_, approval)| approval.candidate.verify_landing(commit))
+    }
+
     /// Merge `members` onto `tip` in order and publish the head. A member that
-    /// conflicts with the batch so far waits for the next candidate, and one
-    /// whose merge fails any other way proves alone. Alone on `tip` there is
+    /// conflicts with the batch so far, or cannot land in its place there,
+    /// waits for the next candidate, and one whose merge fails any other way
+    /// proves alone. Alone on `tip` there is
     /// nobody else to blame: the delivery is recorded with what failed.
     fn build(&self, state: &mut State, tip: &str, members: Vec<Member>, reproof: bool, republished: bool) {
         let git = self.git();
         let (mut kept, mut commits, mut later) = (Vec::new(), Vec::new(), Vec::new());
         let mut head = tip.to_string();
         let unbuilt = |member: Member, cause: Cause, reason: String| Unbuilt { member, base: tip.to_string(), cause, reason };
-        for member in members {
+        let mut alone = false;
+        for member in self.stacked(tip, members) {
+            if alone {
+                later.push(member);
+                continue;
+            }
             let mut message = format!("Merge {} ({}) into {}", member.branch, member.task, self.target);
             if republished {
                 // A new commit, so the push starts a new run.
@@ -709,6 +761,21 @@ impl Engine<'_> {
                 .and_then(|tree| self.commit_merge(&state.retired_commits, &tree, &head, &member.sha, &message));
             let error = match merged {
                 Ok(commit) => {
+                    // Nothing the run proves changes this answer, so it comes first.
+                    let bound = self.lands_alone(&member, tip);
+                    let place = if kept.is_empty() {
+                        Ok(())
+                    } else if bound {
+                        Err("its production QA batch is bound to the target tip".to_string())
+                    } else {
+                        self.covers(&member, tip, &commit)
+                    };
+                    if let Err(error) = place {
+                        tracing::info!(task = %member.task, %error, "delivery cannot land behind this landing candidate");
+                        later.push(member);
+                        continue;
+                    }
+                    alone = bound;
                     head = commit;
                     commits.push(head.clone());
                     kept.push(member);
@@ -824,6 +891,14 @@ impl Engine<'_> {
                     // A member left, the target moved or the candidate landed: the
                     // proof is spent. What still stands is proven again, first.
                     if !git.is_ancestor(&head, tip) {
+                        let reason = if candidate.base != tip {
+                            format!("{} moved to {tip:.12} first", self.target)
+                        } else {
+                            let left = candidate.members.iter().filter(|member| !ready.contains(member))
+                                .map(|member| member.task.as_str()).collect::<Vec<_>>().join(", ");
+                            format!("{left} left the queue or has no review that covers it")
+                        };
+                        self.report_unlanded(&candidate, &reason);
                         self.retire(state, &candidate);
                     }
                     state.protect(&candidate, ready);
@@ -871,6 +946,24 @@ impl Engine<'_> {
             if history.reported || !history.losses.is_empty() {
                 state.rebuild = Some(history);
             }
+        }
+    }
+
+    /// Tell the supervisor, once per head, why a candidate that passed CI is
+    /// given up without landing.
+    fn report_unlanded(&self, candidate: &Candidate, reason: &str) {
+        let passed = self.runs(candidate.head())
+            .is_some_and(|runs| matches!(proof(self.policy, &runs, candidate.published_at), Proof::Complete));
+        if !passed {
+            return;
+        }
+        let affected: Vec<&Member> = candidate.members.iter().filter(|member| member.parked).collect();
+        let told = self.stall_recipient(&affected).and_then(|recipient| recipient.map_or(Ok(()), |recipient| {
+            cas_workflow::landing_line::report_unlanded(self.root, &recipient, candidate.head(), self.target,
+                &format!("{reason}. The deliveries that still stand are proven again."))
+        }));
+        if let Err(error) = told {
+            tracing::warn!(target = %self.target, %error, "unlanded candidate notice deferred");
         }
     }
 
@@ -953,6 +1046,7 @@ impl Engine<'_> {
         let keep = |own: &Member| own.task != member.task || *own == member;
         if state.candidate.as_ref().is_some_and(|candidate| !candidate.members.iter().all(keep)) {
             let spent = state.dissolve(&member.task, Some("was replaced"));
+            self.report_unlanded(&spent, &format!("{} was replaced by another commit", member.task));
             self.retire(state, &spent);
         }
         state.waiting.retain(keep);
@@ -1048,6 +1142,7 @@ impl Engine<'_> {
             return candidate.members.iter().try_for_each(|own| self.measure(own));
         };
         let spent = state.dissolve(&gone.task, Some("left the batch"));
+        self.report_unlanded(&spent, &format!("{} is no longer parked at its commit", gone.task));
         self.retire(state, &spent);
         Err(Hold { code: Some(code::PROOF_SPENT), ..pending(&member.sha, None, format!(
             "Landing candidate {}: {} is no longer parked at its commit for {} in this repository, so the proof is spent. The next pass proves what still stands.\n\n",
@@ -1128,20 +1223,25 @@ impl Engine<'_> {
         Ok(Proven { receipt, commit: candidate.commits[index].clone(), members: candidate.members.clone() })
     }
 
+    /// The review `member` lands on, with its task. `None` when it needs none.
+    fn approval(&self, member: &Member, base: &str) -> Result<Option<(cas_types::Task, Approval)>, String> {
+        let tasks = crate::store::open_task_store(self.root).map_err(|error| error.to_string())?;
+        let task = match tasks.get(&member.task) {
+            Ok(task) => task,
+            Err(cas_store::StoreError::NotFound(_) | cas_store::StoreError::TaskNotFound(_))
+                if !member.parked && member.task == format!("merge-{}", member.sha) => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        Approval::for_landing(self.root, &task, self.repo, &member.sha, self.target, base)
+            .map(|approval| approval.map(|approval| (task, approval)))
+            .map_err(|error| error.message.to_string())
+    }
+
     /// Publication needs a valid review. A batch peer already admitted under
     /// the target lock must still have the same dispatch and verdict.
     fn review_stands(&self, member: &Member, base: &str, admitted: Option<&Admitted>) -> bool {
-        use super::super::premerge_verification::Approval;
-        let Ok(tasks) = crate::store::open_task_store(self.root) else { return false };
-        let task = match tasks.get(&member.task) {
-            Ok(task) => task,
-            Err(cas_store::StoreError::NotFound(_) | cas_store::StoreError::TaskNotFound(_)) => {
-                return !member.parked && member.task == format!("merge-{}", member.sha);
-            }
-            Err(_) => return false,
-        };
-        let approval = match Approval::for_landing(self.root, &task, self.repo, &member.sha, self.target, base) {
-            Ok(Some(approval)) => approval,
+        let (task, approval) = match self.approval(member, base) {
+            Ok(Some(reviewed)) => reviewed,
             Ok(None) => return admitted.is_none_or(|own| own.review.is_none()),
             Err(_) => return false,
         };
@@ -1179,6 +1279,7 @@ impl Engine<'_> {
         let head = proven.receipt.head.as_str();
         if proven.batch() && let Err(error) = covers {
             let spent = state.dissolve(&member.task, None);
+            self.report_unlanded(&spent, &format!("{} cannot land behind its batch ({error})", member.task));
             state.singles.extend(spent.members.iter().filter(|own| own.task == member.task).cloned());
             self.retire(state, &spent);
             return Err(pending(&member.sha, None, format!(
@@ -1345,6 +1446,11 @@ pub fn withdraw(root: &Path, repo: &Path, target: &str, task: &str) -> Result<()
     }
     let spent = queue.state.dissolve(task, Some("was returned"));
     queue.state.remember_retired(&spent.commits);
+    if let Ok(Some(policy)) = landing_receipt::policy_for(repo, target, &landed) {
+        let slug = slug(repo);
+        Engine { root, repo, target, policy: &policy, slug: slug.as_deref(), standing: &|_| None, requested: &|_| false }
+            .report_unlanded(&spent, &format!("{task} was returned to its worker"));
+    }
     let cancel = crate::factory_ci_retry::retire_candidate_ci(repo, &spent.reference, spent.head());
     queue.save()?;
     drop(queue);
@@ -1534,6 +1640,9 @@ mod tests {
             fixture.base = fixture.commit("base.rs", "// base\n");
             fixture.git(&["push", "-q", "origin", "main"]);
             fixture.git(&["switch", "-q", "--detach"]);
+            // The queue's notices go to a live supervisor.
+            let lead = cas_types::Agent::new_with_role("lead".into(), "lead".into(), cas_types::AgentRole::Supervisor);
+            crate::store::open_agent_store(&fixture.root).unwrap().register(&lead).unwrap();
             fixture
         }
 
@@ -2090,9 +2199,7 @@ mod tests {
         let tasks = crate::store::open_task_store(root).unwrap();
         fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = true\n");
         let core = CasCore::with_daemon(root.to_path_buf(), None, None);
-        let supervisor = cas_types::Agent::new_with_role("lead".into(), "lead".into(), cas_types::AgentRole::Supervisor);
-        crate::store::open_agent_store(root).unwrap().register(&supervisor).unwrap();
-        core.set_agent_id_for_testing(supervisor.id.clone());
+        core.set_agent_id_for_testing("lead".into());
         for member in members {
             // Bind a real review in the local project, with main as its worktree parent.
             let mut task = fixture.task(member);
@@ -2103,7 +2210,7 @@ mod tests {
             )).unwrap();
             let candidate = core.build_verification_candidate_sync(&task, &fixture.repo, &member.branch, "main",
                 context_digest(root, &task).unwrap(), None).unwrap();
-            cas_store::create_verification_dispatch_bound(root, &task.id, &supervisor.id, &supervisor.id,
+            cas_store::create_verification_dispatch_bound(root, &task.id, "lead", "lead",
                 &cas_types::VerificationProofBoundary::task_at(candidate.proof), chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
         }
     }
@@ -2282,8 +2389,7 @@ mod tests {
     #[test]
     fn approved_survivors_land_despite_churn() {
         let fixture = Fixture::new();
-        let supervisor = cas_types::Agent::new_with_role("lead".into(), "lead".into(), cas_types::AgentRole::Supervisor);
-        crate::store::open_agent_store(fixture.root()).unwrap().register(&supervisor).unwrap();
+        let supervisor = crate::store::open_agent_store(fixture.root()).unwrap().get("lead").unwrap();
         let tasks = crate::store::open_task_store(fixture.root()).unwrap();
         let start = std::time::Instant::now();
         let (a, b, c, d) = (fixture.delivery("a"), fixture.delivery("b"), fixture.delivery("c"), fixture.delivery("d"));

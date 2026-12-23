@@ -59,6 +59,7 @@ const fn by_test(file: &'static str, name: &'static str) -> Cell {
 const HOOK_TESTS: &str = "cas-cli/src/cli/hook_tests/tests.rs";
 const OBSERVE_TRANSCRIPTS: &str = "crates/cas-observe/src/transcripts/tests.rs";
 const LIMITS: &str = "cas-cli/src/cli/limits.rs";
+const CODEX_LIMITS: &str = "crates/cas-workflow/src/account_registry/usage.rs";
 const AGY_LIMITS: &str = "cas-cli/src/cli/limits/antigravity.rs";
 const PRE_TOOL: &str = "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs";
 const SETTINGS_TEST: &str = "test_configure_creates_settings";
@@ -257,7 +258,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Claude,
                 by_test(
-                    "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
+                    "crates/cas-observe/src/harness_observation/tests.rs",
                     "claude_teammate_transcript_records_turn_boundaries_and_reaction",
                 ),
             ),
@@ -266,7 +267,7 @@ pub const FEATURES: &[Feature] = &[
             (
                 Agy,
                 by_test(
-                    "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
+                    "crates/cas-observe/src/harness_observation/tests.rs",
                     "agy_live_transcript_records_turn_boundaries_and_reaction",
                 ),
             ),
@@ -283,7 +284,7 @@ pub const FEATURES: &[Feature] = &[
                     "native_claude_snapshot_reaches_limits_without_authentication",
                 ),
             ),
-            (Codex, by_test(LIMITS, "finds_nested_codex_rate_limits")),
+            (Codex, by_test(CODEX_LIMITS, "finds_nested_codex_rate_limits")),
             (Grok, Cell::Gap("cas-3c50")),
             (
                 Agy,
@@ -380,7 +381,7 @@ mod tests {
         "cas-cli/src/cli/limits/antigravity.rs",
         "cas-cli/src/hooks_app_tests/lib_internal_llm.rs",
         "crates/cas-observe/src/transcripts/tests.rs",
-        "crates/cas-mcp-server/src/tools/service/harness_observation.rs",
+        "crates/cas-observe/src/harness_observation/tests.rs",
         "crates/cas-mcp-server/src/tools/service/tool_schema.rs",
         "cas-cli/src/workflow_app_tests/cloud/peer_transcript.rs",
         "crates/cas-hooks/src/handlers/handlers_events/pre_tool.rs",
@@ -388,6 +389,7 @@ mod tests {
         "crates/cas-hooks/src/handlers/handlers_tests/factory_auto_approve.rs",
         "crates/cas-hooks/src/lib.rs",
         "crates/cas-pty/src/agy_config.rs",
+        "crates/cas-workflow/src/account_registry/usage.rs",
     );
 
     fn evidence_exists(harness: Harness, evidence: &Evidence) -> bool {

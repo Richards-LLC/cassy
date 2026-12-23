@@ -705,3 +705,6 @@ pub fn spawn_idle_sync_loop(hub_root: PathBuf) -> IdleSyncLoop {
     });
     IdleSyncLoop { handle, cancel }
 }
+
+#[cfg(test)]
+mod tests;

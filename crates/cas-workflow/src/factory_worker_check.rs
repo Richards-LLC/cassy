@@ -1747,6 +1747,25 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             plain.arg("-c").arg(verified).arg("worker-verified-tests");
             plain
         };
+        // Match CI's caller environment at the test boundary. Admission and
+        // lease handling still use the worker's own environment.
+        for (key, _) in std::env::vars_os() {
+            let name = key.as_encoded_bytes();
+            if name.starts_with(b"CAS_FACTORY_")
+                || matches!(
+                    name,
+                    b"CAS_SESSION_ID"
+                        | b"CAS_AGENT_ID"
+                        | b"CAS_AGENT_NAME"
+                        | b"CAS_AGENT_ROLE"
+                        | b"CAS_SUPERVISOR_NAME"
+                        | b"CAS_ROOT"
+                        | b"CAS_CLONE_PATH"
+                )
+            {
+                command.env_remove(key);
+            }
+        }
         command
             .env("VERIFIED_TEST_REPO_ROOT", &workspace)
             .env("VERIFIED_TEST_COUNT_FILE", &first.count)

@@ -529,12 +529,13 @@ pub fn selected_inputs(repo: &Path, base: &str, head: &str, test: &TargetedTest,
     let (package, _) = package_selector(&test.package).context("test package")?;
     let paths = git_paths(repo, &["diff", "--name-only", "--no-renames", "-z", base, head, "--"])
         .context("STABILITY_DIFF_READ")?;
+    let mut discovery = Discovery::default();
     let mut selected = Vec::new();
     let mut uncertain = false;
     for path in paths.into_iter().filter(|path| path.ends_with(".rs") && package_dir.is_none_or(|directory| Path::new(path).starts_with(directory))) {
         if let Some(crate::factory_worker_check::widened::Scope::Crate(owner)) = super::super::widened::scope(repo, &path)
             && owner != package { continue; }
-        match changed(repo, base, head, std::slice::from_ref(&path)) {
+        match discovery.changed(repo, base, head, std::slice::from_ref(&path)) {
             Ok(tests) => {
                 let (ignored, runnable) = tests.into_iter().filter(|own| own.package == package
                     && own.harness == test.harness && filter_matches(&test.filter, &own.identity.name))
@@ -655,6 +656,14 @@ mod close_latency_tests {
         assert_eq!(tests, cases.map(|(path, name)| Identity::exact(path, name)));
         assert!(widened.is_empty());
         assert!(INVENTORY_BUILDS.get() <= 2, "inventory builds: {}", INVENTORY_BUILDS.get());
+
+        let selection = TargetedTest { package: "fixture".into(), harness: None, filter: "test()".into() };
+        INVENTORY_BUILDS.set(0);
+        let (selected, uncertain) = selected_inputs(repo, &base, &head, &selection, None).unwrap();
+        assert_eq!(INVENTORY_BUILDS.get(), 2);
+        assert!(!uncertain);
+        assert_eq!(selected.into_iter().map(|test| test.identity).collect::<Vec<_>>(), tests);
+
         let included = changed(repo, &base, &head, &paths[3..]).unwrap();
         assert!(included.iter().all(|test| test.package == "fixture" && test.harness.is_none()));
         assert_eq!(platform_gates(repo, &head, &tests).unwrap(),
@@ -665,6 +674,14 @@ mod close_latency_tests {
         let orphan_head = commit(repo);
         let error = super::super::requirements(repo, &orphan_head, &head, &[orphan.to_owned()], None).unwrap_err();
         assert!(error.downcast_ref::<MissingTest>().is_some(), "{error:#}");
+        let error = selected_inputs(repo, &head, &orphan_head, &selection, None).err().expect("orphan refused");
+        assert!(error.downcast_ref::<MissingTest>().is_some(), "{error:#}");
+
+        std::fs::write(repo.join("src/ordinary.rs"), r#"mod cases; include!("../../outside.rs");"#).unwrap();
+        let uncertain_head = revision(3);
+        let (selected, uncertain) = selected_inputs(repo, &orphan_head, &uncertain_head, &selection, None).unwrap();
+        assert!(uncertain);
+        assert_eq!(selected.into_iter().map(|test| test.identity).collect::<Vec<_>>(), tests);
 
         std::fs::write(repo.join("src/lib.rs"), r#"include!("../../outside.rs");"#).unwrap();
         let escape_head = commit(repo);

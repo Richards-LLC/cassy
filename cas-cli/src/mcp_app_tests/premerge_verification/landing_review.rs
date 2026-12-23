@@ -1,4 +1,5 @@
 use super::*;
+use crate::mcp::test_fixtures::premerge_verification::run;
 use crate::factory_delivery_wake::Parked;
 use crate::mcp::tools::core::task::lifecycle::close_ops::blast_radius_park_tests::{
     Fixture, ID, LANE, PROJECT, call, fixture,
@@ -681,6 +682,98 @@ async fn a_passed_run_lands_before_other_merge_work_cas_01b4() {
     assert!(pairs.values().all(|runs| *runs == 1), "the same merge was regenerated again: {pairs:#?}");
     let kept = run(repo, &["for-each-ref", "--format=%(refname)", "refs/cas/rebuilt-merges"]);
     assert_eq!(kept.lines().count(), pairs.len(), "each successful rebuild is kept once");
+}
+
+/// Replays run 51191979653 (cas-cbd8c25d): two approved deliveries, the second
+/// built on the first and changing the same file, reviewed on an older main.
+/// Their green run landed neither. They now land and close from one run, with
+/// an independent delivery between them in the queue. A delivery whose review
+/// does not hold behind them stays out of that run, and when its own green run
+/// loses to a moved main the supervisor hears why, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stack_lands_from_one_run_cas_cbd8c25d() {
+    use cas_factory_runtime::factory::daemon::runtime::merge_line::MergeLine;
+
+    let mut env = TestEnvGuard::temp_home();
+    let (f, core) = landing_fixture(&mut env);
+    let (repo, root) = (f.dir.path(), f.cas_dir());
+    let tasks = core.open_task_store().unwrap();
+    let lines = |second: &str, fourth: &str| format!("one\n{second}\nthree\n{fourth}\nfive\n");
+    commit_file(repo, "lines.rs", &lines("two", "four"), "lines");
+    run(repo, &["push", "-q", "origin", "main"]);
+    env.set("CAS_AGENT_ROLE", "worker");
+    let lane_sha = run(repo, &["rev-parse", LANE]);
+    crate::factory_worker_check::record_passing_test_for_tests(&root, &f.worker_path, &lane_sha, "widget", "test(gear)");
+    call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let deliver = |id: &str, name: &str, base: &str, path: &str, body: &str| {
+        park_peer(&f, &core, id, name);
+        let lane = root.join("worktrees").join(name);
+        run(&lane, &["reset", "-q", "--hard", base]);
+        let sha = commit_file(&lane, path, body, &format!("feat({id}): {name}"));
+        run(&lane, &["push", "-q", "-f", "origin", &format!("factory/{name}")]);
+        let mut task = tasks.get(id).unwrap();
+        task.deliverables.factory_branch_anchor = Some(sha);
+        tasks.update(&task).unwrap();
+    };
+    deliver("cas-br03", "between", "main", "lines.rs", &lines("TWO", "four"));
+    deliver("cas-br02", "beside", "main", "lines.rs", &lines("two", "FOUR"));
+    deliver("cas-br04", "top", LANE, "crates/widget/src/gear.rs", "pub fn turn() { let _ = 2; }\n");
+    let all = [(ID, LANE), ("cas-br02", "factory/beside"), ("cas-br03", "factory/between"), ("cas-br04", "factory/top")];
+    for (id, branch) in all {
+        core.prepare_premerge_verification(&tasks.get(id).unwrap(), repo, branch, "main").unwrap_err();
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
+        record_approval(&root, &dispatch, &dispatch.owner_agent_id);
+        arm_merge(&core, repo, id, branch);
+    }
+    commit_file(repo, "docs/elsewhere.md", "main moved on\n", "docs: elsewhere");
+    run(repo, &["push", "-q", "origin", "main"]);
+
+    let mut line = MergeLine::default();
+    let mut pass = async || {
+        line.stage(&root, SESSION);
+        line.staged().await;
+        line.close_out(&root, SESSION);
+        line.closed_out().await;
+    };
+    let publications = || fs::read_to_string(f._origin.path().join("publications")).unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
+    let main = || run(repo, &["ls-remote", "origin", "refs/heads/main"]).split_whitespace().next().unwrap().to_string();
+    let members = |head: &str| {
+        let log = run(repo, &["log", "--first-parent", "--reverse", "--format=%s", &format!("origin/main..{head}")]);
+        log.lines().map(|line| all.iter().find(|(id, _)| line.contains(&format!("({id})"))).unwrap().0).collect::<Vec<_>>()
+    };
+    pass().await;
+    let head = publications()[0].clone();
+    let batch = members(&head);
+    eprintln!("candidate {head} holds {batch:?}");
+    fs::write(root.join(format!("{head}.green")), "").unwrap();
+    pass().await;
+    assert_eq!(main(), head, "one green run lands {batch:?}");
+    assert!(batch.windows(2).any(|pair| pair == [ID, "cas-br04"]) && batch.len() == 3, "{batch:?}");
+    pass().await;
+    for id in &batch {
+        let task = tasks.get(id).unwrap();
+        assert_eq!(task.status, TaskStatus::Closed, "{id}: {}", task.notes);
+    }
+
+    // The one left out changed two lines from "between", so it needs its own review and run.
+    let review = cas_store::get_latest_verification_dispatch(&root, "cas-br03").unwrap().unwrap();
+    assert_eq!(review.state, cas_types::VerificationDispatchState::Pending);
+    record_approval(&root, &review, &review.owner_agent_id);
+    arm_merge(&core, repo, "cas-br03", "factory/beside");
+    pass().await;
+    let built = publications();
+    let green = built.last().unwrap();
+    assert_eq!((built.len(), members(green)), (2, vec!["cas-br03"]));
+    fs::write(root.join(format!("{green}.green")), "").unwrap();
+    run(repo, &["merge", "-q", "--ff-only", "origin/main"]);
+    commit_file(repo, "docs/elsewhere.md", "main moved again\n", "docs: elsewhere again");
+    run(repo, &["push", "-q", "origin", "main"]);
+    pass().await;
+    pass().await;
+    let told = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap().into_iter()
+        .filter(|row| row.prompt.contains("passed CI but did not land")).map(|row| row.prompt).collect::<Vec<_>>();
+    assert!(told.len() == 1 && told[0].contains(&green[..12]) && told[0].contains("main moved to"), "{told:?}");
 }
 
 /// The deliveries of a proven candidate go first, a candidate proven during

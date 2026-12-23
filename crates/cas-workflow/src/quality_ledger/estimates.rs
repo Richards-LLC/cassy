@@ -925,4 +925,70 @@ mod tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn estimate_outcomes_link_to_their_promise_without_early_friction() {
+        use cas_store::{CheckOutcome, NewQualityEvent, QualityPayload};
+        let mut env=crate::test_env_guard::TestEnvGuard::temp_home();
+        let temp=tempfile::tempdir().unwrap();
+        let root=crate::store::init_cas_dir(temp.path()).unwrap();
+        env.set("CAS_ROOT",&root);
+        for (i, m) in [8.0, 12.0, 16.0, 20.0, 31.0].into_iter().enumerate() {
+            crate::quality_ledger::emit(&root,&NewQualityEvent::new(format!("ref-{i}"),QualityPayload::CheckRun { review: None,
+                check_id:"merge_queue".into(),stage:cas_store::CheckStage::Queue,outcome:CheckOutcome::Pass,sha:None,minutes:Some(m) }));
+        }
+        let early = estimate(
+            &root,
+            "pipeline",
+            "merge_queue",
+            Some("aaa0001"),
+            "client",
+            20,
+            true,
+        )
+        .unwrap();
+        let late = estimate(
+            &root,
+            "pipeline",
+            "merge_queue",
+            Some("aaa0002"),
+            "operator",
+            20,
+            true,
+        )
+        .unwrap();
+        let at = Utc::now() + chrono::Duration::minutes(60);
+        for _ in 0..2 {
+            complete(
+                &root,
+                "pipeline",
+                "merge_queue:aaa0001",
+                at,
+                Some(10.0),
+                Some("v1.2.3"),
+            );
+            complete(
+                &root,
+                "pipeline",
+                "merge_queue:aaa0002",
+                at,
+                Some(45.0),
+                Some("v1.2.3"),
+            );
+        }
+        let events = cas_store::quality_events_between(&root, None, None).unwrap();
+        let outcomes = |id: &Option<String>| events.iter().filter_map(|e| match &e.payload {
+            QualityPayload::EstimateOutcome { estimate_id, inside_range, below_typical, .. } if Some(estimate_id) == id.as_ref() => Some((*inside_range, *below_typical)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(outcomes(&early.estimate_id), [(true, true)], "a repeated completion settles the promise once");
+        assert_eq!(outcomes(&late.estimate_id), [(false, false)]);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e.payload, QualityPayload::Friction { .. }))
+                .count(),
+            1
+        );
+    }
 }

@@ -61,6 +61,8 @@ pub use operations::EndSessionReceiptOutcome;
 
 #[cfg(test)]
 mod machine_protocol_tests;
+#[cfg(test)]
+mod upstream_unavailable_tests;
 
 use artifact_views::{artifact_view_url, visual_page, visual_page_ticket};
 use device_auth::{
@@ -77,7 +79,7 @@ use operations::{OperationReplay, end_session, session_operation, session_write_
 pub use theme_routes::watch_theme;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use theme_routes::announce_theme_write;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use composer_upload::{open_preview, preview_hashes, save};
 
 const MACHINE_PROTOCOL_VERSION: u32 = 2;

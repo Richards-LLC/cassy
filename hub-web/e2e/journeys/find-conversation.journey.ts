@@ -663,6 +663,80 @@ test("HUB-J3 find the conversation that needs me", async ({ page, journey }) => 
     await page.keyboard.press("Escape");
   });
 
+  await journey.stage("Dismiss all info takes only the notices it counted, and Enter never runs a hidden command", async () => {
+    const notice = (id: string, machine: Machine, kind = "session_removed") => ({ id, machineId: machine.id, machineLabel: machine.label, session: id, kind, message: id, createdAt: journeyStamp(-60_000) });
+    const attentionStore = (add: ReturnType<typeof notice>[] = []) => page.evaluate((add) => new Promise<{ id: string; acknowledgedAt?: string }[]>((resolve, reject) => {
+      const open = indexedDB.open("cas-commander-v1", 2);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction("attention", "readwrite"), store = tx.objectStore("attention");
+        for (const item of add) store.put(item);
+        const all = store.getAll();
+        tx.oncomplete = () => { db.close(); resolve(all.result); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    }), add);
+    const acknowledged = async () => (await attentionStore()).filter((item) => item.acknowledgedAt).map((item) => item.id).sort();
+    const earlier = await acknowledged();
+    const offered = [notice("ended-1", atlas), notice("ended-2", atlas), notice("ended-4", studio), notice("ended-5", studio)];
+    await attentionStore([...offered, notice("crashed-1", studio, "daemon_disconnected")]);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Send to the gabber-studio supervisor", exact: true })).toBeVisible();
+    await openPaletteFromKeyboard();
+    const palette = commandPalette(page);
+    const dismiss = palette.getByRole("menuitem", { name: /Dismiss all info/ });
+    const enterTarget = paletteEnterTarget(page);
+    const announced = async () => expect(filter).toHaveAttribute("aria-activedescendant", (await enterTarget.getAttribute("id"))!);
+    await expect(dismiss).toContainText("4 notices on 2 machines; warnings stay");
+    // The count is not a way to find the command.
+    await filter.fill("4 notices");
+    await expect(dismiss).toBeHidden();
+    await expect(filter).not.toHaveAttribute("aria-activedescendant");
+    await filter.press("Enter");
+    await expect(palette).toBeVisible();
+    await filter.fill("dismiss");
+    await expect(enterTarget).toContainText("Dismiss all info");
+    await announced();
+    // Label and Enter hint share the row's centre line.
+    expect(await enterTarget.evaluate((row) => {
+      const box = row.getBoundingClientRect(), label = row.querySelector("span")!.getBoundingClientRect();
+      return Math.abs(label.top + label.height / 2 - (box.top + box.height / 2));
+    }), "label off the row's centre").toBeLessThanOrEqual(1);
+    // A fifth notice lands with the command already marked.
+    await hub.emitMachineEvent("studio", "session_removed", "ended-3");
+    await expect.poll(async () => (await attentionStore()).some((item) => item.id.startsWith("studio:event:"))).toBe(true);
+    await expect(dismiss).toContainText("4 notices");
+    if (RECEIPTS) await page.screenshot({ path: join(RECEIPTS, "HUB-J3", "palette-late-arrival.png") });
+    await filter.press("Enter");
+    await expect(palette).toBeHidden();
+    const dismissed = [...earlier, ...offered.map((item) => item.id)].sort();
+    await expect.poll(acknowledged).toEqual(dismissed);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Send to the gabber-studio supervisor", exact: true })).toBeVisible();
+    expect(await acknowledged(), "the late notice and the warning are still open").toEqual(dismissed);
+    await openPaletteFromKeyboard();
+    await expect(dismiss).toContainText("1 notice on 1 machine; warnings stay");
+    // Wheel the marked jump out of view with the filter still focused: Enter
+    // brings it back and runs nothing; the next Enter runs it.
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 1440, height: 500 });
+    await expect(enterTarget).toContainText("Jump to cas-src");
+    await palette.getByTestId("palette-commands").hover();
+    await page.mouse.wheel(0, 5_000);
+    await expect(enterTarget).not.toBeInViewport();
+    await expect(filter).toBeFocused();
+    await filter.press("Enter");
+    await expect(enterTarget).toBeInViewport({ ratio: 0.95 });
+    await expect(palette).toBeVisible();
+    if (RECEIPTS) await page.screenshot({ path: join(RECEIPTS, "HUB-J3", "palette-hidden-enter-held.png") });
+    await expect(page.getByRole("button", { name: "Send to the gabber-studio supervisor", exact: true, includeHidden: true })).toHaveCount(1);
+    await announced();
+    await filter.press("Enter");
+    await expect(palette).toBeHidden();
+    await expect(page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true })).toBeVisible();
+    await page.setViewportSize(viewport);
+  });
+
   await journey.stage("Open Paired machines from the palette, then a conversation", async () => {
     // Paired machines replaces the palette; the palette must stay closed
     // afterwards, not come back over the next conversation opened (cas-dfc8).

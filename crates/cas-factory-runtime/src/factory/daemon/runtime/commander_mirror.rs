@@ -18,8 +18,8 @@ use cas_store::PromptQueueStore;
 mod transcript;
 
 use transcript::{
-    CodexTurnHead, claude_transcript_window, codex_transcript_window, completed_turns, progress_notes, terminal_inputs, text_blocks,
-    transcript_tail,
+    CodexTurnHead, claude_transcript_window, codex_transcript_window, completed_turns,
+    progress_notes, terminal_inputs, text_blocks, transcript_tail,
 };
 
 const MAX_REPLY_CHARS: usize = 4_000;

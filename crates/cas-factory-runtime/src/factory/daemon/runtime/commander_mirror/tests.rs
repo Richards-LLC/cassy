@@ -1645,19 +1645,22 @@ pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_
         for state in scans {
             scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, state);
         }
-        ["phone", "tablet"].map(|device| queue.conversation_history("factory-1", device, None, 50).unwrap().iter()
+        // Every reply row of the session, newest first, with its recipient.
+        queue.conversation_history("factory-1", "phone", None, 50).unwrap().into_iter()
             .filter(|row| row.target == "operator")
-            .map(|row| serde_json::from_str::<crate::factory::OperatorReplyPayload>(&row.prompt).unwrap())
-            .map(|reply| (reply.message, reply.reply_to, reply.answered_ids)).collect::<Vec<_>>())
+            .map(|row| {
+                let reply: crate::factory::OperatorReplyPayload = serde_json::from_str(&row.prompt).unwrap();
+                (row.recipient_device_id.unwrap(), reply.message, reply.reply_to, reply.answered_ids)
+            }).collect::<Vec<_>>()
     };
 
     let (early, foreign, other_device, late) =
         (ask("phone", "factory-1"), ask("phone", "factory-2"), ask("tablet", "factory-1"), ask("phone", "factory-1"));
     append(vec![start("long"), input(early), input(foreign), input(other_device), tool(), input(late)]);
-    assert_eq!(replies(false), [vec![], vec![]], "an unfinished turn answers nobody");
+    assert_eq!(replies(false), [], "an unfinished turn answers nobody");
     append(end("long", "All green."));
-    let answered = ("All green.".to_owned(), Some(late), vec![early]);
-    assert_eq!(replies(false), [vec![answered.clone()], vec![]],
+    let answered = ("phone".to_owned(), "All green.".to_owned(), Some(late), vec![early]);
+    assert_eq!(replies(false), [answered.clone()],
         "one reply, to the last question, settling only its own device's earlier one");
     assert!(queue.supervisor_answered("factory-1", early).unwrap());
     assert!(!queue.supervisor_answered("factory-1", other_device).unwrap());
@@ -1666,20 +1669,20 @@ pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_
     let before_output = ask("tablet", "factory-1");
     append(vec![start("early-question"), input(before_output), tool()]);
     append(end("early-question", "Still green."));
-    let to_tablet = ("Still green.".to_owned(), Some(before_output), vec![]);
-    assert_eq!(replies(true), [vec![answered.clone()], vec![to_tablet.clone()]],
+    let to_tablet = ("tablet".to_owned(), "Still green.".to_owned(), Some(before_output), vec![]);
+    assert_eq!(replies(true), [to_tablet.clone(), answered.clone()],
         "a question older than the tail is answered on the device that asked it");
 
     append(vec![start("interrupted"), input(ask("phone", "factory-1")), tool()]);
     append(end("another-turn", "Not this turn's answer."));
-    assert_eq!(replies(false), [vec![answered.clone()], vec![to_tablet.clone()]], "a completion binds only its own turn");
+    assert_eq!(replies(false), [to_tablet.clone(), answered.clone()], "a completion binds only its own turn");
 
     // The interrupted turn is still open before the tail when the file shrinks.
     let meta = std::fs::read_to_string(&path).unwrap().lines().next().unwrap().to_owned();
     std::fs::write(&path, meta + "\n").unwrap();
     append(vec![tool()]);
     append(end("interrupted", "Stale."));
-    assert_eq!(replies(false), [vec![answered], vec![to_tablet]], "a truncated rollout forgets the turn it held");
+    assert_eq!(replies(false), [to_tablet, answered], "a truncated rollout forgets the turn it held");
 }
 
 #[test]

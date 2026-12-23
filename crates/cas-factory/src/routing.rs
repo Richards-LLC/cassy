@@ -1004,6 +1004,9 @@ pub fn validate_explicit(
     spec: &WorkerSpec,
     _snapshot: &CapabilitySnapshot,
 ) -> Result<(), RoutingError> {
+    if spec.cli == SupervisorCli::OpenCode && spec.model.is_none() {
+        return Err(RoutingError::Policy("Name an OpenCode model as provider/model.".to_string()));
+    }
     let registry = registry()?;
     if let Some(model) = spec.model.as_deref() {
         validate_model(registry, spec.cli, model)?;
@@ -1191,11 +1194,15 @@ pub fn default_worker_effort_for_cli(cli: SupervisorCli) -> Effort {
 }
 
 fn stock_defaults(cli: SupervisorCli) -> &'static WorkerDefaults {
+    worker_defaults_for_cli(cli).expect("this harness must have stock worker defaults")
+}
+
+/// OpenCode requires a configured or explicitly named model.
+pub fn worker_defaults_for_cli(cli: SupervisorCli) -> Option<&'static WorkerDefaults> {
     registry()
         .expect("embedded lane registry must be valid")
         .defaults
         .get(cli_key(cli))
-        .expect("embedded lane registry must declare defaults for every harness")
 }
 
 /// The registry recipe the automatic reviewer runs on a harness.
@@ -1253,12 +1260,12 @@ pub fn validate_model_matches_cli(
     }
     match model_harness(model) {
         Some(model_cli) if model_cli != cli => Err(format!(
-            "model {model:?} is a {} model but cli={} was requested; pass cli={} to run it on its own harness, or choose a {} model (e.g. {})",
+            "model {model:?} is a {} model but cli={} was requested. Pass cli={} to run it on its own harness, or choose a {} model{}",
             model_cli.backend().name(),
             cli.backend().name(),
             model_cli.backend().name(),
             cli.backend().name(),
-            default_worker_model_for_cli(cli),
+            worker_defaults_for_cli(cli).map_or_else(String::new, |defaults| format!(" (e.g. {})", defaults.model)),
         )),
         _ => Ok(()),
     }

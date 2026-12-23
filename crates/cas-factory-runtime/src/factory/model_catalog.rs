@@ -109,7 +109,6 @@ fn held(key: &Key) -> Option<ModelList> {
 fn baseline(cli: SupervisorCli) -> Option<ModelList> {
     let registry = cas_factory::registry().ok()?;
     let mut rows: Vec<(String, Vec<String>)> = Vec::new();
-    let default = cas_factory::default_worker_model_for_cli(cli).to_owned();
     for recipe in registry.recipes.values().filter(|recipe| recipe.harness == cli && recipe.status == cas_factory::RecipeStatus::Active) {
         let efforts = recipe.allowed_efforts.iter().map(|effort| effort.as_str().to_owned());
         match rows.iter_mut().find(|(id, _)| *id == recipe.model) {
@@ -118,7 +117,8 @@ fn baseline(cli: SupervisorCli) -> Option<ModelList> {
         }
     }
     if rows.is_empty() {
-        rows.push((default, vec![cas_factory::default_worker_effort_for_cli(cli).as_str().to_owned()]));
+        let defaults = cas_factory::worker_defaults_for_cli(cli)?;
+        rows.push((defaults.model.clone(), vec![defaults.effort.as_str().to_owned()]));
     }
     let models = if cli == SupervisorCli::Agy {
         agy_rows(rows.iter().map(|(id, _)| (id.clone(), id.clone())))

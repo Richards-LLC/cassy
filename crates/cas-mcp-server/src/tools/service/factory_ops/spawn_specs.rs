@@ -24,12 +24,12 @@ pub(super) fn validate_model_matches_cli(cli: cas_mux::SupervisorCli, model: &st
         Some(model_cli) if model_cli != cli => Err(format!(
             "invalid spawn_workers combination: model {model:?} is a {} model but \
              cli={} was requested. \
-             Pass cli={} to spawn it on its own harness, or choose a {} model (e.g. {}).",
+             Pass cli={} to spawn it on its own harness, or choose a {} model{}.",
             model_cli.backend().name(),
             cli.backend().name(),
             model_cli.backend().name(),
             cli.backend().name(),
-            default_worker_model_for_cli(cli),
+            cas_factory::worker_defaults_for_cli(cli).map_or_else(String::new, |defaults| format!(" (e.g. {})", defaults.model)),
         )),
         _ => Ok(()),
     }
@@ -362,7 +362,8 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
             }
         }
         if spec.model.is_none() {
-            spec.model = Some(default_worker_model_for_cli(spec.cli).to_string());
+            spec.model = cas_factory::worker_defaults_for_cli(spec.cli)
+                .map(|defaults| defaults.model.clone());
         }
 
         // Static registry policy is authoritative and always runs before the
@@ -374,10 +375,9 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
             worker.effort == Source::Stock,
         )
         .map_err(|error| error.to_string())?;
-        if spec.cli == cas_mux::SupervisorCli::OpenCode {
-            let model = spec.model.as_deref().ok_or_else(|| {
-                "cli=opencode requires a configured provider/model selector".to_string()
-            })?;
+        if spec.cli == cas_mux::SupervisorCli::OpenCode
+            && let Some(model) = spec.model.as_deref()
+        {
             match opencode_route_for_selector(model)? {
                 OpenCodeRoute::Local => validate_opencode_effort(
                     model,

@@ -40,12 +40,16 @@ fn live_worker_spec(
     };
     let worker = cas_factory::resolve_workers(1, &sources)?.remove(0);
     let mut spec = worker.spec;
-    let model = spec.model.get_or_insert_with(|| {
-        cas_factory::default_worker_model_for_cli(spec.cli).to_string()
-    });
+    let defaults = cas_factory::worker_defaults_for_cli(spec.cli);
+    if spec.model.is_none() {
+        spec.model = defaults.map(|defaults| defaults.model.clone());
+    }
     if worker.effort == cas_factory::Source::Stock {
-        spec.effort = cas_factory::default_effort_for_model(spec.cli, model)
-            .or(Some(cas_factory::default_worker_effort_for_cli(spec.cli)));
+        spec.effort = defaults.and_then(|defaults| {
+            spec.model.as_deref()
+                .and_then(|model| cas_factory::default_effort_for_model(spec.cli, model))
+                .or(Some(defaults.effort))
+        });
     }
     spec.name = None;
     Ok(spec)

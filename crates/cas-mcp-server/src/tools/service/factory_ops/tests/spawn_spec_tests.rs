@@ -552,16 +552,14 @@ fn opencode_model_selector_infers_opencode_when_cli_is_omitted() {
 }
 
 #[test]
-fn opencode_defaults_to_the_operator_token_plan_lane() {
-    let mut env = TestEnvGuard::temp_home();
-    env.remove(OPENCODE_ACCEPTED_EFFORTS_ENV);
-    let json = build_spawn_spec_json(Some("opencode"), None, None)
-        .expect("OpenCode should use the operator's explicit Token Plan default");
-    let spec = decoded_spawn_spec(&json);
-
-    assert_eq!(spec.cli, cas_mux::SupervisorCli::OpenCode);
-    assert_eq!(spec.model.as_deref(), Some("qwencloud/qwen3.8-max"));
-    assert_eq!(spec.effort, None);
+fn opencode_spawn_requires_a_model() {
+    let _env = TestEnvGuard::temp_home();
+    let error = build_spawn_spec_json(Some("opencode"), None, None).unwrap_err();
+    assert!(error.contains("provider/model"), "{error}");
+    let error = resolve_spawn_specs_with_project_config(
+        1, None, None, None, None, Some(r#"[{"cli":"opencode"}]"#), None,
+    ).unwrap_err();
+    assert!(error.contains("provider/model"), "{error}");
 }
 
 #[test]
@@ -755,7 +753,6 @@ fn opencode_spawn_does_not_inherit_codex_worker_role_defaults() {
     // Cover explicit, model-inferred and per-slot harness selection. The
     // real user config exists here deliberately, inside the isolated HOME.
     for (cli, model, workers, expected_model) in [
-        (Some("opencode"), None, None, "qwencloud/qwen3.8-max"),
         (
             Some("opencode"),
             Some("local/qwen3.8"),
@@ -766,8 +763,8 @@ fn opencode_spawn_does_not_inherit_codex_worker_role_defaults() {
         (
             None,
             None,
-            Some(r#"[{"cli":"opencode"}]"#),
-            "qwencloud/qwen3.8-max",
+            Some(r#"[{"cli":"opencode","model":"local/qwen3.8"}]"#),
+            "local/qwen3.8",
         ),
     ] {
         let (specs, sources, _) =

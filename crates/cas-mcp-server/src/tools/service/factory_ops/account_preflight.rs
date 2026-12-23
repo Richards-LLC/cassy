@@ -21,8 +21,9 @@ pub(super) fn preflight_opencode_specs(specs: &[cas_mux::WorkerSpec]) -> Result<
         let Some(model) = spec.model.as_deref() else {
             continue;
         };
-        let identity = require_supported_selector(model)?.serving_identity;
-        match opencode_route_for_selector(model)? {
+        let claim = require_supported_selector(model, None)?;
+        let identity = claim.serving_identity;
+        match claim.route {
             OpenCodeRoute::HostedTokenPlan | OpenCodeRoute::HostedPayg => {
                 selectors.insert(model.to_string());
             }

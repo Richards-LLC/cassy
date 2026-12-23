@@ -25,9 +25,8 @@ use thiserror::Error;
 use cas_mux::{Effort, SupervisorCli, WorkerSpec};
 
 use crate::routing::{
-    CapabilitySnapshot, default_effort_for_model, default_worker_effort_for_cli,
-    default_worker_model_for_cli, model_harness, resolve_lane, validate_explicit,
-    validate_model_matches_cli,
+    CapabilitySnapshot, default_effort_for_model, model_harness, resolve_lane, validate_explicit,
+    validate_model_matches_cli, worker_defaults_for_cli,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -616,9 +615,10 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
         if spec.cli == stock_cli {
             spec.model = stock_model;
         } else {
-            spec.model = Some(default_worker_model_for_cli(spec.cli).to_string());
+            let defaults = worker_defaults_for_cli(spec.cli);
+            spec.model = defaults.map(|defaults| defaults.model.clone());
             if effort == Source::Stock {
-                spec.effort = Some(default_worker_effort_for_cli(spec.cli));
+                spec.effort = defaults.map(|defaults| defaults.effort);
             }
         }
     }
@@ -628,7 +628,7 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
     if !pinned && validate_explicit(&spec, &CapabilitySnapshot::default()).is_err() {
         spec.effort = spec.model.as_deref()
             .and_then(|model| default_effort_for_model(spec.cli, model))
-            .or(Some(default_worker_effort_for_cli(spec.cli)));
+            .or_else(|| worker_defaults_for_cli(spec.cli).map(|defaults| defaults.effort));
     }
     Ok(spec)
 }

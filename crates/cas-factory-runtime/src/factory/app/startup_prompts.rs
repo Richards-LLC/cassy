@@ -441,8 +441,12 @@ pub fn queue_codex_worker_intro_prompt(
                 let _ = queue.enqueue("cas", worker_name, &prompt);
             }
         }
-        // cas-a5da owns OpenCode spawn policy; PtyConfig already supplies --prompt.
-        cas_mux::SupervisorCli::OpenCode => {}
+        // OpenCode's agent carries the contract; only the first turn is missing.
+        cas_mux::SupervisorCli::OpenCode => {
+            if let Ok(queue) = open_prompt_queue_store(cas_dir) {
+                let _ = queue.enqueue("cas", worker_name, cas_mux::OPENCODE_WORKER_STARTUP_PROMPT);
+            }
+        }
     }
 }
 

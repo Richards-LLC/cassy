@@ -171,7 +171,7 @@ pub async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
 pub async fn codex_and_agy_workers_spawn_handoff_and_resume_brief_wait_for_their_cassy_tools() {
     use crate::factory::app::render_and_ops::epic_workers::{StartupHandoff, startup_handoff};
     assert_eq!(startup_handoff(cas_mux::SupervisorCli::Claude), StartupHandoff::LaunchArgument);
-    for harness in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Agy] {
+    for harness in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Agy, cas_mux::SupervisorCli::OpenCode] {
         assert_eq!(startup_handoff(harness), StartupHandoff::GatedQueue, "{harness:?} launches with no actionable prompt");
         let (_root, cas_dir, _worker, _nudge) = fixture(false);
         let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);

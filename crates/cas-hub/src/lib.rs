@@ -33,3 +33,7 @@ mod unit_test_process {
 
 #[path = "hub.rs"]
 pub mod hub;
+
+/// Tests that need nothing from the `cas` application.
+#[cfg(test)]
+mod hub_tests;

@@ -17,7 +17,7 @@ mcp-proxy = ["dep:cmcp_core", "dep:image", "cas-mcp/mcp-proxy", "cas-runtime/mcp
 # Fixtures and test seams (`cfg(any(test, feature = "test-support"))`) for
 # dependent crates' tests; enabled only through their dev-dependencies, never
 # in a release build.
-test-support = ["cas-runtime/test-support", "cas-repo-facts/test-support", "cas-delivery/test-support", "cas-sessions/test-support"]
+test-support = ["cas-runtime/test-support", "cas-repo-facts/test-support", "cas-delivery/test-support", "cas-sessions/test-support", "dep:wiremock"]
 
 [dependencies]
 cas-types = { path = "../cas-types" }
@@ -78,6 +78,7 @@ url = "2.5"
 urlencoding = "2.1"
 uuid = { version = "1.11", features = ["v4"] }
 walkdir = "2.5"
+wiremock = { version = "0.6", optional = true }
 
 [dev-dependencies]
 cas-runtime = { path = "../cas-runtime", features = ["test-support"] }

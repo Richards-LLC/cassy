@@ -2605,18 +2605,6 @@ mod tests {
     }
 
     #[test]
-    fn test_factory_config_default() {
-        let config = FactoryConfig::default();
-        assert_eq!(config.workers, 0);
-        assert!(config.worker_names.is_empty());
-        assert!(config.supervisor_name.is_none());
-        assert_eq!(config.supervisor_cli, cas_mux::SupervisorCli::Claude);
-        assert_eq!(config.worker_cli, cas_mux::SupervisorCli::Claude);
-        assert!(config.enable_worktrees);
-        assert!(config.worktree_root.is_none());
-    }
-
-    #[test]
     fn codex_supervisor_repairs_inherited_claude_recipe_before_pane_launch() {
         let project = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(

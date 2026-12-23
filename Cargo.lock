@@ -1168,6 +1168,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.24.0",
  "toml",
+ "tower",
  "tracing",
  "ureq",
  "url",

@@ -1,14 +1,7 @@
-//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/amendment_reassignment_tests.rs` that need the `cas` application.
-//!
-//! Regression coverage for the full amendment path in GH #55 / cas-8d47.
-//!
-//! `request_changes` preserves the original assignee by design, but a
-//! supervisor may explicitly reassign the now-Open task to a replacement
-//! worker. The replacement must be able to start it; this guards against the
-//! former AwaitingMerge-only restart gate reappearing after the task has been
-//! reopened and reassigned.
-use crate::mcp::CasCore;
-use crate::mcp::tools::types::TaskStartRequest;
+//! `amendment_reassignment` tests that need nothing from the `cas` application.
+
+use crate::CasCore;
+use crate::tools::types::TaskStartRequest;
 use crate::store::AgentStore;
 use crate::types::{Agent, AgentRole, AgentType, EventEntityType, Task, TaskStatus};
 use cas_store::{

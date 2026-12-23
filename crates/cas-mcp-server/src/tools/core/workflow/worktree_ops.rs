@@ -282,6 +282,46 @@ pub(crate) fn describe_target_push_state(
     }
 }
 
+/// cas-72c5: a detached candidate whose push failed left the local target where
+/// it was, so advice to push or merge that branch would publish nothing. Name the
+/// candidate and both refs; a retried worktree_merge re-reads origin and rebuilds it.
+fn describe_unpublished_candidate(
+    target: &str,
+    local_target: Option<&str>,
+    outcome: &crate::worktree::git::TargetPushOutcome,
+) -> (String, Option<serde_json::Value>) {
+    use crate::worktree::git::TargetPushOutcome;
+
+    let (code, headline, candidate, origin_target, reason) = match outcome {
+        TargetPushOutcome::NonFastForward { sha, remote_sha, reason } => (
+            "merge_candidate_origin_moved", "NOT PUSHED — ORIGIN MOVED",
+            Some(sha.as_str()), remote_sha.as_deref(), reason,
+        ),
+        TargetPushOutcome::NotPushed { sha, remote_sha, reason } => (
+            "merge_candidate_unconfirmed", "PUSH NOT CONFIRMED — PUBLICATION UNKNOWN",
+            sha.as_deref(), remote_sha.as_deref(), reason,
+        ),
+        // A protected default branch keeps its pull request route.
+        _ => return (describe_target_push_state(target, outcome), None),
+    };
+    let short = |sha: Option<&str>| sha.map_or("unresolved", short_sha).to_string();
+    let label = crate::worktree::GitOperations::visible_git_label(target);
+    let text = format!(
+        "\n\n⚠️  {headline}.\n\
+         The merge is a detached candidate, {}. This attempt did not move local {label}, which is \
+         at {}; cached origin/{label} is at {}.\n\
+         REQUIRED NEXT STEP: resolve the push failure below, then retry worktree_merge. It reads \
+         origin again before merging.\n\
+         Push failure: {reason}",
+        short(candidate), short(local_target), short(origin_target),
+    );
+    let receipt = serde_json::json!({
+        "code": code, "next_action": "retry_worktree_merge", "target": target, "candidate": candidate,
+        "local_target": local_target, "origin_target": origin_target, "push_failure": reason,
+    });
+    (text, Some(receipt))
+}
+
 pub(super) fn target_preparation_error(target: &str, reason: impl std::fmt::Display) -> McpError {
     CasCore::error(ErrorCode::INTERNAL_ERROR, crate::gates::tag("G-110", format!(
         "Cannot prepare merge target {target} from origin: {reason}. No merge was attempted."

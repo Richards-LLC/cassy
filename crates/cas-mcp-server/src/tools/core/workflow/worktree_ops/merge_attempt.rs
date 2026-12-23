@@ -1495,12 +1495,13 @@ impl CasCore {
                         _ => head.to_string(),
                     };
                     let confirmed = outcome.is_published();
-                    let message = describe_target_push_state(&branch, &outcome);
+                    let push_state = outcome.push_state_label();
                     early_target_push = Some((branch.clone(), outcome));
                     if confirmed {
                         Ok(published)
                     } else {
-                        Err(crate::worktree::GitError::CommandFailed(message))
+                        // The early return below reports the recovery.
+                        Err(crate::worktree::GitError::CommandFailed(push_state.into()))
                     }
                 };
                 // cas-8ac3: a proven candidate takes the same path as a merge,
@@ -1559,7 +1560,12 @@ impl CasCore {
             if let Some((branch, outcome)) = early_target_push.as_ref()
                 && !outcome.is_published()
             {
-                return Ok(Self::tool_error(crate::gates::tag("G-112", format!("{ci_prefix}{}", describe_target_push_state(branch, outcome)))));
+                let (text, receipt) = describe_unpublished_candidate(
+                    branch, manager.git().resolve_commit(branch).as_deref(), outcome,
+                );
+                let mut refused = Self::tool_error(crate::gates::tag("G-112", format!("{ci_prefix}{text}")));
+                refused.structured_content = receipt;
+                return Ok(refused);
             }
             match merge_result {
                 Ok(commit) => commit,

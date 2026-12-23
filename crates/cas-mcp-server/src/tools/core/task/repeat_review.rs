@@ -173,7 +173,7 @@ pub fn repair_parked(
     root: &Path, task_id: &str, owner: &str, reason: &str,
 ) -> Result<(RequestChangesOutcome, String), McpError> {
     repair_transition(root, task_id, reason, |brief, reviewed| {
-        request_changes_for_reviewed_delivery(root, task_id, owner, brief, &[], reviewed)
+        request_changes_for_reviewed_delivery(root, task_id, owner, brief, &[], reviewed, None)
             .map_err(|error| transition_error(root, task_id, error))
     })
 }

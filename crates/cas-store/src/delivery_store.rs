@@ -1617,6 +1617,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn changes_request_rejects_a_replaced_open_delivery_cas_b5b7() {
+        let root = TempDir::new().unwrap();
+        let tasks = SqliteTaskStore::open(root.path()).unwrap();
+        tasks.init().unwrap();
+        let mut task = Task::new("cas-open".into(), "Observed delivery".into());
+        let branch = "factory/worker";
+        let observed_anchor = "a".repeat(40);
+        let replacement_anchor = "b".repeat(40);
+        task.deliverables.record_park(Some(branch), Some(&observed_anchor), None);
+        tasks.add(&task).unwrap();
+        let observed = tasks.get(&task.id).unwrap();
+
+        let mut replacement = observed.clone();
+        replacement.deliverables.mint_or_append(&replacement_anchor);
+        tasks.update_if_current(&replacement, &observed).unwrap();
+        let error = crate::request_changes_for_reviewed_delivery(
+            root.path(), &task.id, "supervisor-session", "Revise the observed delivery",
+            &[], None, Some(&observed),
+        ).expect_err("a stale decision cannot decline the replacement delivery");
+        assert!(matches!(error, crate::StoreError::Parse(_)), "{error}");
+        let current = tasks.get(&task.id).unwrap();
+        assert_eq!(current.status, TaskStatus::Open);
+        assert_eq!(current.deliverables.factory_branch_anchor.as_deref(), Some(replacement_anchor.as_str()));
+    }
+
     fn register_worker(store: &SqliteAgentStore, id: &str, name: &str) {
         let mut agent = Agent::new(id.to_string(), name.to_string());
         agent.role = AgentRole::Worker;

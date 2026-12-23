@@ -3101,8 +3101,7 @@ fn correct_parked_delivery_proof_scope_inner(
 /// It works for every parked shape: an exact Resolved delivery proof, a
 /// delivery whose dispatch never resolved or never bound (GH #82), a delivery
 /// that already merged before review failed (GH #55 amendment case), and a
-/// legacy park with no delivery record at all. Only the task status matters as
-/// an admission gate.
+/// legacy park with no delivery record at all.
 pub fn request_changes_for_parked_delivery(
     cas_dir: &Path,
     task_id: &str,
@@ -3124,9 +3123,11 @@ pub fn request_changes_for_parked_delivery_with_merge_sources(
     reason: &str,
     source_commits: &[String],
 ) -> Result<RequestChangesOutcome> {
-    request_changes_for_reviewed_delivery(cas_dir, task_id, supervisor_agent_id, reason, source_commits, None)
+    request_changes_for_reviewed_delivery(cas_dir, task_id, supervisor_agent_id, reason, source_commits, None, None)
 }
 
+/// The supervisor may also supply the exact Open task revision whose recorded
+/// anchor was observed awaiting merge by the staffing guard.
 pub fn request_changes_for_reviewed_delivery(
     cas_dir: &Path,
     task_id: &str,
@@ -3134,9 +3135,10 @@ pub fn request_changes_for_reviewed_delivery(
     reason: &str,
     source_commits: &[String],
     reviewed_rejection: Option<&str>,
+    observed_open: Option<&Task>,
 ) -> Result<RequestChangesOutcome> {
     request_changes_for_parked_delivery_impl(
-        cas_dir, task_id, supervisor_agent_id, reason, source_commits, None, None, reviewed_rejection,
+        cas_dir, task_id, supervisor_agent_id, reason, source_commits, None, None, reviewed_rejection, observed_open,
     ).map(|outcome| outcome.expect("manual request-changes has no repair budget"))
 }
 
@@ -3149,7 +3151,7 @@ pub fn request_changes_for_observed_delivery(
     reviewed_rejection: Option<&str>,
 ) -> Result<RequestChangesOutcome> {
     request_changes_for_parked_delivery_impl(
-        cas_dir, task_id, supervisor_agent_id, reason, &[], None, Some(observed), reviewed_rejection,
+        cas_dir, task_id, supervisor_agent_id, reason, &[], None, Some(observed), reviewed_rejection, None,
     ).map(|outcome| outcome.expect("an observed delivery has no automatic repair budget"))
 }
 
@@ -3164,7 +3166,7 @@ pub fn auto_return_premerge_rejection(
     rejected_anchor: &str,
 ) -> Result<Option<RequestChangesOutcome>> {
     request_changes_for_parked_delivery_impl(
-        cas_dir, task_id, owner_id, reason, &[], Some((dispatch_id, rejected_anchor)), None, None,
+        cas_dir, task_id, owner_id, reason, &[], Some((dispatch_id, rejected_anchor)), None, None, None,
     )
 }
 
@@ -3197,6 +3199,7 @@ fn request_changes_for_parked_delivery_impl(
     automatic_repair: Option<(&str, &str)>,
     observed: Option<(&str, &str, &str)>,
     _reviewed_rejection: Option<&str>,
+    observed_open: Option<&Task>,
 ) -> Result<Option<RequestChangesOutcome>> {
     let reason = reason.trim();
     if reason.is_empty() {
@@ -3260,6 +3263,23 @@ fn request_changes_for_parked_delivery_impl(
         (Some(_), _) => RequestChangesBoundary::UnboundDelivery,
     };
 
+    if let Some(expected) = observed_open {
+        let current = SqliteTaskStore::stored_task(&tx, task_id)?;
+        if expected.id != task_id
+            || expected.status != TaskStatus::Open
+            || expected.deliverables.factory_branch_anchor.is_none()
+            || current.status != TaskStatus::Open
+            || current.updated_at != expected.updated_at
+            || current.assignee != expected.assignee
+            || current.branch != expected.branch
+            || current.deliverables != expected.deliverables
+        {
+            return Err(StoreError::Parse(
+                "the observed delivery changed before request_changes; inspect the current task and retry"
+                    .to_string(),
+            ));
+        }
+    }
     let (status, notes, deliverables_json): (String, String, String) = tx
         .query_row(
             "SELECT status, notes, deliverables FROM tasks WHERE id = ?1",
@@ -3328,7 +3348,7 @@ fn request_changes_for_parked_delivery_impl(
         && (deliverables.parked_branch.is_some()
             || deliverables.factory_branch_anchor.is_some()
             || delivery.is_some());
-    if status != TaskStatus::AwaitingMerge.to_string() && !blocked_parked {
+    if status != TaskStatus::AwaitingMerge.to_string() && !blocked_parked && observed_open.is_none() {
         return Err(StoreError::Parse(format!(
             "request_changes requires awaiting_merge or blocked with a recorded parked delivery, found {status}"
         )));

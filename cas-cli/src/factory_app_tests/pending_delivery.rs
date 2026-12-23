@@ -215,13 +215,24 @@ async fn pending_delivery_is_listed_for_merge_not_staffing() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn pending_delivery_refuses_spawn_before_provisioning() {
+async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     use crate::mcp::{CasCore, CasService};
+    use cas_types::{Agent, AgentRole};
+    use rmcp::handler::server::wrapper::Parameters;
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_FACTORY_BUILD_GUARD", "off");
     let project = pending_delivery_fixture(&mut env);
     let cas = project.path().join(".cas");
+    let tasks = crate::store::open_task_store(&cas).unwrap();
+    let mut epic = tasks.get("cas-active").unwrap();
+    epic.branch = Some("main".into());
+    tasks.update(&epic).unwrap();
+    let delivery = tasks.get("cas-delivered").unwrap();
+    assert_eq!(delivery.status, TaskStatus::Open);
+    assert!(delivery.assignee.is_none());
     let core = CasCore::with_daemon(cas.clone(), None, None);
+    core.set_agent_id_for_testing("fixture-supervisor".into());
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
@@ -240,6 +251,38 @@ async fn pending_delivery_refuses_spawn_before_provisioning() {
     let req = serde_json::from_value(json!({"action": "spawn_workers", "task_id": "cas-start-merged"})).unwrap();
     let error = service.factory_spawn_workers_in(&context, req).await.unwrap_err();
     assert_eq!(error.data, Some(json!({"code": "delivery_already_merged", "task_id": "cas-start-merged"})));
-    assert!(crate::store::open_spawn_queue_store(&cas).unwrap().peek(10).unwrap().is_empty());
-    assert!(crate::store::open_agent_store(&cas).unwrap().list(None).unwrap().is_empty());
+    let queue = crate::store::open_spawn_queue_store(&cas).unwrap();
+    let agents = crate::store::open_agent_store(&cas).unwrap();
+    assert!(queue.peek(10).unwrap().is_empty());
+    assert!(agents.list(None).unwrap().is_empty());
+
+    agents.register(&Agent::new_with_role(
+        "fixture-supervisor".into(), "fixture-supervisor".into(), AgentRole::Supervisor,
+    )).unwrap();
+    let decline = || Parameters(serde_json::from_value(json!({
+        "action": "request_changes", "id": delivery.id,
+        "reason": "Revise the delivery and preserve the prior commits."
+    })).unwrap());
+    env.set("CAS_AGENT_ROLE", "worker");
+    let error = service.task(decline()).await.unwrap_err();
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    assert_eq!(tasks.get(&delivery.id).unwrap().deliverables, delivery.deliverables);
+
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let response = service.task(decline()).await.unwrap();
+    assert_ne!(response.is_error, Some(true), "{response:?}");
+    let declined = tasks.get(&delivery.id).unwrap();
+    assert_eq!(declined.status, TaskStatus::Open);
+    assert!(declined.deliverables.factory_branch_anchor.is_none());
+    assert!(declined.deliverables.parked_branch.is_none());
+
+    let spawn = serde_json::from_value(json!({
+        "action": "spawn_workers", "task_id": delivery.id,
+        "cli": "grok", "isolate": true, "worker_names": "replacement"
+    })).unwrap();
+    let response = service.factory_spawn_workers_in(&context, spawn).await.unwrap();
+    assert_ne!(response.is_error, Some(true), "{response:?}");
+    let queued = queue.peek(10).unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].task_id.as_deref(), Some(delivery.id.as_str()));
 }

@@ -178,7 +178,7 @@ pub(super) fn ensure_worker_preassignment(
 ///
 /// A pre-assigned worker that boots with no message sits idle burning a seat —
 /// the assignment alone is invisible from inside the worker's session.
-pub(super) fn deliver_worker_task_brief(
+pub fn deliver_worker_task_brief(
     cas_dir: &std::path::Path,
     factory_session: &str,
     worker_name: &str,

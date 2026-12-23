@@ -149,7 +149,7 @@ fn resolve_reminder_delivery_target(
 
 /// What one reminder pass needs, captured on the loop (cas-223f).
 #[derive(Clone)]
-pub(super) struct ReminderScanInput {
+pub struct ReminderScanInput {
     pub(super) cas_dir: std::path::PathBuf,
     pub(super) session_name: String,
     pub(super) supervisor_name: String,
@@ -190,7 +190,7 @@ fn task_reminder_notice(
     crate::supervisor_notices::enqueue(&scan.cas_dir, &recipient, kind, detail, &reminder.id.to_string())
 }
 
-pub(super) fn cancel_task_reminder(
+pub fn cancel_task_reminder(
     reminders: &dyn cas_store::ReminderStore,
     reminder: &cas_store::Reminder,
 ) -> cas_store::Result<()> {
@@ -297,7 +297,7 @@ fn reconcile_task_reminder(
 /// reminders, the external and CI conditions observed true, and event
 /// reminders matching the tick's director events. Store reads and writes, so
 /// it runs as a job on the write lane, never on the loop.
-pub(super) fn run_reminder_scan(scan: ReminderScanInput) {
+pub fn run_reminder_scan(scan: ReminderScanInput) {
     if let Err(error) = reconcile_task_reminders(&scan) {
         tracing::warn!(%error, "could not read pending reminders for reconciliation; retrying next pass");
     }

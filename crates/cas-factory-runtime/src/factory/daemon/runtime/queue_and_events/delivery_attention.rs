@@ -211,7 +211,7 @@ pub struct RelayOperatorAlert {
 /// relay whose task has already moved on is left alone. Returns only alerts
 /// created by this call.
 #[cfg(any(test, feature = "test-support"))]
-pub(in super::super) fn escalate_undelivered_supervisor_relays(
+pub fn escalate_undelivered_supervisor_relays(
     cas_dir: &std::path::Path,
     queue: &dyn cas_store::PromptQueueStore,
     factory_session: &str,

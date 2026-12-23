@@ -51,10 +51,10 @@ const AUTO_RELOAD_SCAN: Duration = Duration::from_secs(15);
 #[derive(Default)]
 pub struct AutoReload {
     scan: Option<tokio::task::JoinHandle<Option<String>>>,
-    scanned: Option<Instant>,
+    pub scanned: Option<Instant>,
     /// The installed build the supervisor's MCP lags behind, as of the last scan.
-    lagging: Option<String>,
-    idle: Option<tokio::task::JoinHandle<Option<bool>>>,
+    pub lagging: Option<String>,
+    pub idle: Option<tokio::task::JoinHandle<Option<bool>>>,
     idle_polled: Option<Instant>,
     /// A reconnect that lands on some other build is reported, never retried in a loop.
     attempted: Option<String>,
@@ -91,8 +91,8 @@ impl CommandState {
     }
 }
 struct Record {
-    receipt: Receipt,
-    started: Instant,
+    pub receipt: Receipt,
+    pub started: Instant,
     at: DateTime<Utc>,
     before: String,
     // Keep the pre-command history when chooser navigation replaces `before`.
@@ -105,7 +105,7 @@ struct Record {
     /// Pane output stream position when the command was typed.
     output_from: u64,
     /// Reload Cassy's live registry PIDs at admission, newest first. The store keeps the newest.
-    reload_before: Vec<u32>,
+    pub reload_before: Vec<u32>,
     /// What sent Reload Cassy, once it is sent ([`Record::reload_sent`]).
     sent: Option<Sent>,
     /// The daemon process that recorded this command.
@@ -116,7 +116,7 @@ struct Record {
     /// observed outcomes across all harnesses persist to agent metadata and mux launch.
     model_pick: Option<ModelPick>,
     /// Reload Cassy's walk through Grok's or agy's MCP panel.
-    menu: Option<Menu>,
+    pub menu: Option<Menu>,
     /// The harness's own reload did not start a new Cassy: the supervisor restarts once its prompt is quiet.
     reload_restart: bool,
 }
@@ -146,7 +146,7 @@ impl Record {
     /// When Reload Cassy was sent, on the process-start clock. While its Enter or panel key is
     /// pending, after either failed, or before the old supervisor is torn down, nothing was sent
     /// and no Cassy proves the reload (cas-b8ab).
-    fn reload_sent(&self) -> Option<u64> {
+    pub fn reload_sent(&self) -> Option<u64> {
         self.sent.as_ref().and_then(Sent::mark)
     }
     fn saved(&self) -> anyhow::Result<serde_json::Value> {

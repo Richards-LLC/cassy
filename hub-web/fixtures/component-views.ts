@@ -19,7 +19,7 @@ function renderPalette(app: HTMLElement): void {
     launch: "ready",
     pairing: true,
     quality: "cas-src · Atlas",
-    infoCount: 2,
+    info: { count: 2, machines: 1 },
     scheme: "system",
     colourway: DEFAULT_COLOURWAY,
     dormant: dormantCommandLabel(false),

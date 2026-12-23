@@ -1392,7 +1392,7 @@ exec /bin/sleep 30"#),
 
     let session = daemon.app.mux.get(&name).unwrap().harness_session_id().unwrap();
     let live: Vec<_> = store.list(Some(Active)).unwrap()
-        .into_iter().filter(|agent| agent.name == name).map(|agent| agent.id).collect();
-    assert_eq!(live, [session]);
+        .into_iter().filter(|agent| agent.name == name).map(|agent| (agent.id, agent.machine_id)).collect();
+    assert_eq!(live, [(session, None)], "a named machine would refuse the new server its own row");
     daemon.app.mux.remove_pane(&name);
 }

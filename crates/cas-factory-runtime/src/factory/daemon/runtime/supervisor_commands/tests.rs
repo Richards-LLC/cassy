@@ -1382,10 +1382,16 @@ exec /bin/sleep 30"#),
         teams: None,
         gateway_routed: false,
     });
+    // The row the running supervisor's own server wrote.
+    let store = crate::store::open_agent_store(&cas).unwrap();
+    let mut running = cas_types::Agent::new_with_role("killed".into(), name.clone(), cas_types::AgentRole::Supervisor);
+    running.factory_session = Some(daemon.session_name.clone());
+    running.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
+    store.register(&running).unwrap();
     daemon.app.restart_supervisor_pane("replacement").unwrap();
 
     let session = daemon.app.mux.get(&name).unwrap().harness_session_id().unwrap();
-    let live: Vec<_> = crate::store::open_agent_store(&cas).unwrap().list(Some(Active)).unwrap()
+    let live: Vec<_> = store.list(Some(Active)).unwrap()
         .into_iter().filter(|agent| agent.name == name).map(|agent| agent.id).collect();
     assert_eq!(live, [session]);
     daemon.app.mux.remove_pane(&name);

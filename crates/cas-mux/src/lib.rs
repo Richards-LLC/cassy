@@ -60,13 +60,12 @@ pub use mux::{
     MuxEvent, SupervisorLaunch, WorkerTeardown,
 };
 pub use opencode::{
-    OPENCODE_PLUGIN_FILE_NAME, OPENCODE_PLUGIN_SOURCE, OPENCODE_STATE_DIRECTORY,
-    OPENCODE_STATE_SCHEMA_VERSION, OpenCodeEventOutcome, OpenCodeLiveness, OpenCodeLivenessVerdict,
-    OpenCodeProjectionSpec, OpenCodeRole, OpenCodeSessionEvent, OpenCodeSessionEventKind,
-    OpenCodeSessionState, OpenCodeStatus, OpenCodeToolAttribution, load_opencode_session_state,
-    merge_opencode_projection, opencode_session_state_path, opencode_supervisor_role_prompt,
-    persist_opencode_plugin, persist_opencode_session_state, render_opencode_config,
-    valid_opencode_session_id,
+    OPENCODE_PLUGIN_DIRECTORY, OPENCODE_STATE_DIRECTORY, OPENCODE_STATE_SCHEMA_VERSION,
+    OpenCodeLiveness, OpenCodeLivenessVerdict, OpenCodeProjectionSpec, OpenCodeRole,
+    OpenCodeSessionState, OpenCodeToolAttribution, load_opencode_session_state,
+    merge_opencode_projection, opencode_plugin_path, opencode_session_state_path,
+    opencode_supervisor_role_prompt, persist_opencode_plugin, persist_opencode_session_state,
+    render_opencode_config,
 };
 pub use pane::TerminalSnapshot;
 pub use pane::{LONE_ESC_WAIT, Pane, PaneBackend, PaneId, PaneKind, PayloadWrite, UserInputKind};

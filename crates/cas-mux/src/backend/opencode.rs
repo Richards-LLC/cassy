@@ -5,7 +5,7 @@ use super::{
 use crate::Effort;
 use crate::harness::{CapabilityState, HarnessCapabilities};
 use crate::opencode::{
-    OPENCODE_PLUGIN_FILE_NAME, OpenCodeProjectionSpec, OpenCodeRole, merge_opencode_projection,
+    OpenCodeProjectionSpec, OpenCodeRole, merge_opencode_projection, opencode_plugin_path,
     persist_opencode_plugin,
 };
 use crate::pty::PtyConfig;
@@ -21,9 +21,8 @@ impl Backend for OpenCode {
 
     fn capabilities(&self) -> HarnessCapabilities {
         HarnessCapabilities {
-            // OpenCode 1.18.23 loaded the generated async plugin factory and
-            // persisted root session, busy/tool, and idle events during the
-            // hosted-token-plan live matrix (cas-a1c9).
+            // OpenCode 2.6.7 loaded the plugin and recorded the session,
+            // busy, tool and idle signals live (cas-d849e785).
             supports_hooks: CapabilityState::Supported,
             // Keep subagents disabled: the gated matrix did not request or
             // attribute a child OpenCode agent.
@@ -119,7 +118,7 @@ fn projection_inputs(
     effort: Option<&str>,
 ) -> (OpenCodeProjectionSpec, std::path::PathBuf) {
     let cas_root = cas_root.cloned().unwrap_or_else(|| cwd.join(".cas"));
-    let plugin_path = cas_root.join("opencode").join(OPENCODE_PLUGIN_FILE_NAME);
+    let plugin_path = opencode_plugin_path(&cas_root);
     let mut spec = OpenCodeProjectionSpec::new(
         role,
         name,
@@ -207,10 +206,9 @@ mod tests {
         assert_eq!(inline["agent"]["cassy-worker"]["variant"], "xhigh");
         assert!(inline["agent"]["cassy-supervisor"].is_object());
 
-        let plugin_path = cas_root.join("opencode").join(OPENCODE_PLUGIN_FILE_NAME);
-        let plugin = std::fs::read_to_string(&plugin_path).expect("persisted lifecycle plugin");
-        assert!(plugin.contains("export const CassyPlugin = async"));
-        assert_eq!(inline["plugin"][0], plugin_path.to_string_lossy().as_ref());
+        let plugin_path = opencode_plugin_path(&cas_root);
+        assert!(plugin_path.join("index.mjs").is_file(), "installed lifecycle plugin");
+        assert_eq!(inline["plugins"][0], plugin_path.to_string_lossy().as_ref());
 
         std::fs::remove_dir_all(&temp).expect("remove temporary OpenCode launch root");
     }

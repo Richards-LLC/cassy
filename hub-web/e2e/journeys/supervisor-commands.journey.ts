@@ -1174,21 +1174,28 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(commandButtons(page)).toHaveCount(0);
         await expect(page.locator("#conversation-model-pill, #conversation-usage-pill, #conversation-model-row, #conversation-usage-row")).toHaveCount(0);
       });
-      // cas-c4bbb3f7: a plain label has no pills to stack, so the actions came back beside the identity at 1259px and
-      // squeezed the session name out; at 954 the label returned from aside and took the session's place.
-      if (!phone) await journey.stage("Widen the window: a plain model label never takes the session's place or a row", async () => {
+      // cas-c4bbb3f7: a plain label has no pills to stack, so the actions came back beside the identity one pixel past
+      // a 30rem pane and squeezed the session name out; in a narrower pane the label returned from aside and took the
+      // session's place.
+      if (!phone) await journey.stage("Widen the pane: a plain model label never takes the session's place or a row", async () => {
         await page.keyboard.press("Escape");
-        const header = () => page.evaluate(() => new Promise<{ shown: number; height: number; label: boolean }>(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
+        const header = () => page.evaluate(() => new Promise<{ pane: number; shown: number; height: number; label: boolean }>(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
+          pane: document.querySelector("[data-testid=conversation-heading]")!.clientWidth,
           shown: document.querySelector(".conversation-host .host-where")!.clientWidth,
           height: document.querySelector("[data-testid=conversation-heading]")!.getBoundingClientRect().height,
           label: document.querySelector(".conversation-host .conversation-model")!.getBoundingClientRect().width > 24,
         })))));
-        let last = { shown: 0, height: Infinity };
+        // The header is fitted to its pane, and a wider window does not always mean a wider pane (the rail unfolds at
+        // 60rem), so the promise is read in the order of the pane's width.
+        const seen: (Awaited<ReturnType<typeof header>> & { width: number })[] = [];
         for (let width = 900; width <= 1440; width += 20) {
           await page.setViewportSize({ width, height: 800 });
-          const now = await header();
-          expect({ label: now.label, session: now.shown >= last.shown, rows: now.height <= last.height || now.shown > last.shown }, `at ${width}px the label is drawn, and the header shows no less of its machine and session (${last.shown} to ${now.shown}) and is no taller (${last.height} to ${now.height}) unless it shows more`).toEqual({ label: true, session: true, rows: true });
-          last = now;
+          seen.push({ width, ...await header() });
+        }
+        seen.sort((a, b) => a.pane - b.pane);
+        for (const [index, now] of seen.entries()) {
+          const last = seen[index - 1] ?? { pane: 0, shown: 0, height: Infinity, width: 0 };
+          expect({ label: now.label, session: now.shown >= last.shown, rows: now.height <= last.height || now.shown > last.shown }, `from a ${last.pane}px pane (${last.width}px window) to a ${now.pane}px pane (${now.width}px window) the label is drawn, and the header shows no less of its machine and session (${last.shown} to ${now.shown}) and is no taller (${last.height} to ${now.height}) unless it shows more`).toEqual({ label: true, session: true, rows: true });
         }
         await page.setViewportSize(viewport);
       });

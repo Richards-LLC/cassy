@@ -382,10 +382,48 @@ pub(super) fn adopt_predecessor_slot(
     write_record(&lease.record_path, &lease.record).map(Ok)
 }
 
-pub(super) fn assigned_predecessor(cas_root: &Path, worktree: &Path, task_id: &str) -> Option<PathBuf> {
+/// Other workers' slots for one task. A live worker keeps its slot while a
+/// successor takes another, so several can exist at once.
+#[derive(Default)]
+pub(super) struct Predecessors {
+    /// Assigned to a worker that is no longer live, in stable order.
+    pub closed: Vec<PathBuf>,
+    pub live: Option<PathBuf>,
+    pub released: bool,
+}
+
+pub(super) fn predecessors(
+    cas_root: &Path,
+    worktree: &Path,
+    task_id: &str,
+    has_own_slot: bool,
+) -> io::Result<Predecessors> {
+    let slots = slot_directory(cas_root);
+    let mut records: Vec<_> = target_slot_records(cas_root)
+        // Giving up a build slot is only worthwhile for one that has output.
+        .filter(|(name, _)| !has_own_slot || slots.join(name).is_dir())
+        .filter_map(|(_, path)| read_record(&path).ok())
+        .filter(|record| record.worktree != worktree && record.task_id.as_deref() == Some(task_id))
+        .map(|record| (record.worktree, record.released))
+        .collect();
+    records.sort();
+    records.dedup();
+    let mut found = Predecessors::default();
+    for (predecessor, released) in records {
+        if released {
+            found.released = true;
+        } else if super::retirement::registered_live_owner(cas_root, &predecessor)? {
+            found.live.get_or_insert(predecessor);
+        } else {
+            found.closed.push(predecessor);
+        }
+    }
+    Ok(found)
+}
+
+pub(super) fn holds_slot_for(cas_root: &Path, worktree: &Path, task_id: &str) -> bool {
     target_slot_records(cas_root).filter_map(|(_, path)| read_record(&path).ok())
-        .find(|record| !record.released && record.worktree != worktree && record.task_id.as_deref() == Some(task_id))
-        .map(|record| record.worktree)
+        .any(|record| !record.released && record.worktree == worktree && record.task_id.as_deref() == Some(task_id))
 }
 
 pub(super) fn displaced_slot_artifact_owner(
@@ -422,18 +460,16 @@ pub fn bind_task(cas_root: &Path, worktree: &Path, task_id: &str) -> io::Result<
     let cas_root = cas_root.canonicalize()?;
     if displaced_slot_artifact_owner(&cas_root, worktree, task_id)?.is_some() {
         let worktree = worktree.canonicalize()?;
-        if let Some(predecessor) = assigned_predecessor(&cas_root, &worktree, task_id) {
-            if super::retirement::registered_live_owner(&cas_root, &predecessor)? {
-                return Ok(false);
-            }
-            match for_retirement(&cas_root, &predecessor) {
-                Ok(Some(_)) => {},
-                Ok(None) => return Ok(false),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+        let found = predecessors(&cas_root, &worktree, task_id, true)?;
+        for predecessor in &found.closed {
+            match for_retirement(&cas_root, predecessor) {
+                Ok(Some(_)) => return Ok(true),
+                Ok(None) => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
                 Err(error) => return Err(error),
             }
         }
-        return Ok(true);
+        return Ok(found.closed.is_empty() && found.released);
     }
     let target = crate::factory_scratch::worker_target_dir(worktree);
     if slot_key(&target).is_some() && let Some(mut lease) = for_retirement(&cas_root, worktree)? {

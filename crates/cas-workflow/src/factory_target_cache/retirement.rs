@@ -104,12 +104,7 @@ pub fn prepare_recycled_worker_slot(
     if let [task_id] = tasks.as_slice()
         && super::owner::displaced_slot_artifact_owner(cas_root, worktree, task_id)?.is_some()
     {
-        if let Err(error) = prepare_task_slot_for_launch(cas_root, worktree, task_id) {
-            let Some(predecessor) = super::owner::assigned_predecessor(cas_root, worktree, task_id)
-                .filter(|_| error.kind() == io::ErrorKind::WouldBlock)
-            else {
-                return Err(error.into());
-            };
+        if let Err((predecessor, error)) = hand_off_task_slot(cas_root, worktree, task_id)? {
             super::owner::keep_own_slot_after_failed_handoff(cas_root, worktree, task_id)?;
             let target = crate::factory_scratch::worker_target_dir(&predecessor);
             let body = crate::prompt_revalidation::attach_worker_action_envelope(&format!(
@@ -139,6 +134,17 @@ pub fn prepare_task_slot_for_launch(
     worktree: &Path,
     task_id: &str,
 ) -> io::Result<()> {
+    hand_off_task_slot(cas_root, worktree, task_id)?
+        .map_err(|(_, reason)| io::Error::new(io::ErrorKind::WouldBlock, reason))
+}
+
+/// `Err` names the predecessor that kept its slot, and why.
+#[cfg(unix)]
+fn hand_off_task_slot(
+    cas_root: &Path,
+    worktree: &Path,
+    task_id: &str,
+) -> io::Result<Result<(), (PathBuf, String)>> {
     use super::owner;
     let cas_root = cas_root.canonicalize()?;
     let worktree = worktree.canonicalize()?;
@@ -151,32 +157,43 @@ pub fn prepare_task_slot_for_launch(
     }
     let displaced_owner = owner::displaced_slot_artifact_owner(&cas_root, &worktree, task_id)?;
     if displaced_owner.is_none() && owner::slot_key(&crate::factory_scratch::worker_target_dir(&worktree)).is_some() {
-        return owner::assign_slot(&cas_root, &worktree, Some(task_id));
+        return owner::assign_slot(&cas_root, &worktree, Some(task_id)).map(Ok);
     }
-    let previous = owner::assigned_predecessor(&cas_root, &worktree, task_id);
-    if displaced_owner.is_none() && previous.is_none() {
-        return owner::assign_slot(&cas_root, &worktree, Some(task_id));
-    }
+    let found = owner::predecessors(&cas_root, &worktree, task_id, displaced_owner.is_some())?;
+    let in_use = |kept: &str, refused: &str| format!(
+        "predecessor build slot is still in use: retirement kept it ({kept}); adoption refused ({refused})"
+    );
+    const HAS_SLOT: &str = "successor already has a build slot";
     let artifacts = retirement_artifacts(&cas_root)?;
-    if let Some(previous) = previous
-        && let Err(kept) = retire_with_reason(&cas_root, &previous, &artifacts.join(task_id), None, Some(task_id), None, retirement_process_uses, registered_live_owner)?
-        && owner::assigned_predecessor(&cas_root, &worktree, task_id).is_some()
-    {
+    // A live predecessor keeps its slot: a fresh successor starts on a new one,
+    // and a worker that already has a slot stays there.
+    let mut refusal = found.live
+        .filter(|_| displaced_owner.is_some() && found.closed.is_empty() && !found.released)
+        .map(|live| (live, in_use("its worker is live", HAS_SLOT)));
+    for previous in found.closed {
+        let Err(kept) = retire_with_reason(&cas_root, &previous, &artifacts.join(task_id), None, Some(task_id), None, retirement_process_uses, registered_live_owner)? else {
+            refusal = None;
+            break;
+        };
+        if !owner::holds_slot_for(&cas_root, &previous, task_id) {
+            refusal = None;
+            break;
+        }
         // The successor continues the same task, so it can take the slot as-is
         // when nothing holds the target itself.
         let refused = match displaced_owner {
-            Some(_) => "successor already has a build slot".to_owned(),
+            Some(_) => HAS_SLOT.to_owned(),
             None => match owner::adopt_predecessor_slot(&cas_root, &previous, &worktree, task_id, |target, fds| {
                 retirement_process_uses(target, target, fds).is_some()
             })? {
-                Ok(()) => return Ok(()),
+                Ok(()) => return Ok(Ok(())),
                 Err(refused) => refused,
             },
         };
-        return Err(io::Error::new(
-            io::ErrorKind::WouldBlock,
-            format!("predecessor build slot is still in use: retirement kept it ({kept}); adoption refused ({refused})"),
-        ));
+        refusal.get_or_insert((previous, in_use(&kept, &refused)));
+    }
+    if let Some(refusal) = refusal {
+        return Ok(Err(refusal));
     }
     if let Some(displaced_owner) = displaced_owner {
         if !valid_owner(&displaced_owner) {
@@ -186,7 +203,7 @@ pub fn prepare_task_slot_for_launch(
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "adopter build slot is still in use"));
         }
     }
-    owner::assign_slot(&cas_root, &worktree, Some(task_id))
+    owner::assign_slot(&cas_root, &worktree, Some(task_id)).map(Ok)
 }
 
 #[cfg(unix)]

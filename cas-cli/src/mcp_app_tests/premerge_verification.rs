@@ -1097,8 +1097,9 @@ fn hold_main(root: &Path, session: &str) {
 /// merge lands on the moved main with no second review. cas-9888: an edit far
 /// from the delivered lines carries even in the delivered file. Only a move
 /// that changes the delivered patch (an edit inside its three-line context,
-/// or main taking part of it) or conflicts with it retires the review, with
-/// one notice. A move whose re-check cannot be measured (main's generator
+/// or main taking part of it and changing one more line) or conflicts with it
+/// retires the review, with one notice. A merged tree identical to the reviewed
+/// one keeps it, also when main took part of the delivery (cas-cbd8c25d). A move whose re-check cannot be measured (main's generator
 /// fails) holds the merge and keeps the approval.
 #[test]
 fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
@@ -1109,11 +1110,11 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
     use Expect::*;
     for (edit, lands, expect) in [
         ("sibling", AtTargetLock, Carries), ("sibling", BeforeVerdict, Carries), ("far", Queued, Carries),
-        ("near", Queued, Retired), ("near", AtTargetLock, Retired), ("taken", Queued, Retired),
+        ("near", Queued, Retired), ("near", AtTargetLock, Retired), ("taken", Queued, Carries), ("taken edited", Queued, Retired),
         ("conflict", AtTargetLock, Retired), ("broken", Queued, Held), ("broken", AtTargetLock, Held),
     ] {
         let case = format!("{edit} lands {lands:?}");
-        let delivery = train_delivery("main", None, (edit == "taken").then_some("CHANGES.md"));
+        let delivery = train_delivery("main", None, edit.starts_with("taken").then_some("CHANGES.md"));
         if lands != BeforeVerdict {
             record_approval(&delivery.root, &delivery.dispatch, &delivery.dispatch.owner_agent_id);
         }
@@ -1128,6 +1129,8 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
                 .replacen("base\nfiller\nfiller\nfiller\n", "base\nfiller\nfiller\nedited\n", 1), "edit beside the delivery"),
             // Main takes B's README edit but not CHANGES.md: the merged tree is the reviewed one.
             "taken" => commit_file(repo, "README.md", &train_readme("heading", "delivery"), "take part of the delivery"),
+            "taken edited" => commit_file(repo, "README.md", &train_readme("heading", "delivery")
+                .replacen("filler\n", "edited\n", 1), "take part of the delivery and change one line"),
             "broken" => commit_file(repo, crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT,
                 "#!/usr/bin/env bash\nexit 3\n", "lane A lands a broken generator"),
             _ => commit_file(repo, "README.md", &train_readme("heading", "main body"), "edit the delivered line"),

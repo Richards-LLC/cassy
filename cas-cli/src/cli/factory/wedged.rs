@@ -579,11 +579,7 @@ pub(crate) fn execute_is_wedged(cas_root: Option<&Path>, worker: &str, json: boo
             pending_permission_for_worker(&w.name, factory_session, w.account_dir.as_deref());
         let (fallback, mut evidence) = classify_worker_with_pending(
             pid,
-            if w.cli == cas_mux::SupervisorCli::OpenCode {
-                None
-            } else {
-                w.transcript_path.as_deref()
-            },
+            w.transcript_path.as_deref(),
             w.clone_path.as_deref().map(Path::new),
             &w.session_id,
             w.cli,

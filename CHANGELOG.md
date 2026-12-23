@@ -7,6 +7,42 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.22.0] - 2026-12-22
+
+### Fixed — Server management
+
+- **Exited servers show as dead** — `server list` now reports servers that have exited as dead even while the operating system is still cleaning up their processes.
+
+### Fixed — Landing queue
+
+- **A passing landing run stays green between jobs** — Was: once a run was ten
+  minutes old, the short gap before its last job was read as a required job that
+  never ran, so a run in which every job passed could be refused. Now: the ten
+  minutes count from the last finished check, so the next job has time to start.
+  A job that never comes still turns the run red.
+
+### Changed — Developer builds
+
+- **Records about dead and retired workers have one home** — Was: the lock between a worker's close and its shutdown, retiring a dead worker and folding duplicate death notices lived in the MCP server, and the factory daemon reached them through 8 functions the application filled in. Now: they live in `cas-recovery`, a small library the daemon and MCP server call directly. Nothing about how workers stop or recover changes.
+- **Messages, wakes and holds have one home** — Was: the rules for which supervisor hears about a task, why a task is held and who a message is from were split between the MCP server and the factory daemon, which reached each other's half through 34 functions the application filled in. Now: they live in `cas-notices`, a small library the daemon, MCP server, hub and hooks call directly. No message, wake or hold changes.
+- **What landing a delivery reads has one home** — Was: a delivery's CI reading, its merge and close target, which commits are the task's own and the close facts recorded for it lived in the MCP server, and the workflow, delivery and factory crates reached them through 47 functions the application filled in. Now: they live in `cas-landing`, a small library those crates and the MCP server call directly, under the same strict review as before. The merge, close and worktree handlers stay in the MCP server. Nothing about how a delivery lands changes.
+
+### Changed — Developer architecture
+
+- **Account lookups and worker names are called directly** — Was: reading a gateway setting, an account name, a worker's harness or a task's hold from a lower crate went through a callback into the application. Now: that code lives in `cas-workflow` and `cas-factory-ops`, and callers reach it directly.
+
+### Fixed — Factory
+
+- **A delivery that splits a file and then moves it closes by itself** — Was:
+  after landing, the close was refused as "content dropped", naming the file's
+  first path, which the delivery never contained. Now: the moved file is checked
+  at its final path. Work missing from the target, or lost by a merge in the
+  worker's own branch, is still refused by name.
+- **A refused close after an automatic landing reaches the supervisor** — Was:
+  the CI retry, and a review approved after the landing, said nothing about the
+  refused close; a merge continued by an approved review reported only the task's
+  status. Now: in each case the supervisor gets one notice with the gate's reason.
+
 ## [5.21.0] - 2026-12-22
 
 ### Added — Factory supervision

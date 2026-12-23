@@ -62,6 +62,8 @@ struct Cursor {
     /// its alert needs.
     outbox: VecDeque<(NewQualityEvent, Vec<String>, Option<Refusal>)>,
     legacy_actors: Vec<String>,
+    /// Latest launch credited to a turn, so no launch counts twice.
+    credited_launch: Option<DateTime<Utc>>,
     native_session: Option<String>,
     applied_settings: Option<(String, Option<String>)>,
     retry_at: Option<Instant>,
@@ -924,6 +926,7 @@ impl Cursor {
             worker_name: None,
             outbox: VecDeque::new(),
             legacy_actors: Vec::new(),
+            credited_launch: None,
             native_session,
             applied_settings: None,
             retry_at: None,
@@ -951,14 +954,22 @@ impl Cursor {
             return;
         }
         if let Some(started) = turn.started {
-            let until = turn.ended.unwrap_or(at);
-            let launched = std::iter::once(&self.source.agent_id).chain(&self.legacy_actors).any(|worker| {
-                crate::factory_worker_runs::launched_during(root, worker, started, until).unwrap_or_else(|error| {
-                    tracing::warn!(%error, "could not read detached check launches");
-                    false
-                })
+            // A whole-second clock cuts off the turn's last second.
+            let until = turn.ended.unwrap_or(if at.timestamp_subsec_nanos() == 0 {
+                at + chrono::Duration::seconds(1)
+            } else {
+                at
             });
-            if launched {
+            let from = self.credited_launch
+                .map_or(started, |credited| started.max(credited + chrono::Duration::nanoseconds(1)));
+            let launched = std::iter::once(&self.source.agent_id).chain(&self.legacy_actors).filter_map(|worker| {
+                crate::factory_worker_runs::last_launch(root, worker, from, until).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "could not read detached check launches");
+                    None
+                })
+            }).max();
+            if launched.is_some() {
+                self.credited_launch = launched;
                 turn.actions.insert(TurnAction::Check);
             }
         }
@@ -1681,6 +1692,7 @@ impl Cursor {
             self.applied_settings = None;
             self.refusal_streak = None;
             self.refused.clear();
+            self.credited_launch = None;
             self.agy_cmd_occurrences.clear();
         }
         #[cfg(any(test, feature = "test-support"))]

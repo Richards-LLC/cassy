@@ -510,6 +510,16 @@ pub fn turn_prose_only_counts_for_operator_or_verified_question() {
         f.append(&f.input("stall-wake", &format!("[cas #{stall_id} agent-authored 0s first] idle"), 58));
         f.append(&f.end("stall-wake", "Done", 59)); f.scan();
         assert_eq!(f.rows().last().unwrap()["notice_kind"], "stall_alert");
+        // cas-be9355a1: agy stamps whole seconds. A launch in a turn's last
+        // second counts there, and not again in a turn that starts in it.
+        crate::factory_worker_runs::record_launch(&f.root, "turn-agent",
+            DateTime::parse_from_rfc3339("2026-11-02T12:00:41.500Z").unwrap().into()).unwrap();
+        for (id, start, actions) in [("launch", 40, serde_json::json!(["check"])), ("next", 41, serde_json::json!([]))] {
+            f.append(&f.input(id, "Detached job exited", start));
+            f.append(&f.end(id, "Done.", start + 1));
+            f.scan();
+            assert_eq!(f.rows().last().unwrap()["actions"], actions, "{cli:?} {id}");
+        }
     }
 }
 

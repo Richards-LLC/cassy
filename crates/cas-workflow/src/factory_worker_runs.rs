@@ -132,22 +132,24 @@ pub fn record_launch(root: &Path, worker_id: &str, at: DateTime<Utc>) -> Result<
     Ok(())
 }
 
-/// Whether the worker launched a detached check in `[from, until)`.
-pub fn launched_during(
+/// The worker's latest detached check launch in `[from, until)`.
+pub fn last_launch(
     root: &Path,
     worker_id: &str,
     from: DateTime<Utc>,
     until: DateTime<Utc>,
-) -> Result<bool> {
+) -> Result<Option<DateTime<Utc>>> {
     let launches = match std::fs::read_to_string(launches_path(root, worker_id)) {
         Ok(launches) => launches,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     Ok(launches
         .lines()
         .filter_map(|line| DateTime::parse_from_rfc3339(line).ok())
-        .any(|at| at >= from && at < until))
+        .map(|at| at.with_timezone(&Utc))
+        .filter(|at| *at >= from && *at < until)
+        .max())
 }
 
 /// Only a distinct live worker owning this checkout can receive a result.

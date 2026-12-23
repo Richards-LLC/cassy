@@ -822,7 +822,8 @@ fn scan_agy_turns(path: &Path) -> HarnessObservations {
     observations
 }
 
-/// One row of the transcript Cassy's OpenCode plugin writes: `turn_started`,
+/// One row of the transcript Cassy's OpenCode plugin writes:
+/// `session_started` (the plugin loaded), `turn_started`,
 /// `prompt`, `note` (text before a tool call), `tool_started`, `tool_ended`,
 /// `compacted` or `turn_ended`.
 pub fn opencode_kind(value: &Value) -> Option<&str> {

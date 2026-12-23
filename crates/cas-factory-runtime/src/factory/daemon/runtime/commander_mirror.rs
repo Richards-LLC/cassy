@@ -433,10 +433,8 @@ fn scan_transcripts(
                         &|path| codex_rollout_owns_recipient(path, queue, session, &agent.name, startup_id, true, &state.codex_ownership),
                     );
                 }
-                if cli == cas_mux::SupervisorCli::OpenCode {
-                    return cas_observe::opencode_liveness::transcript_path(root, session_id);
-                }
-                cas_observe::transcripts::resolve_worker_transcript_path_for_account(
+                cas_observe::transcripts::session_transcript_path(
+                    root,
                     project_path.to_str(),
                     session_id,
                     cli,

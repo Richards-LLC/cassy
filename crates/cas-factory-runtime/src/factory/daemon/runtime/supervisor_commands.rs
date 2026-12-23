@@ -756,9 +756,6 @@ pub fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, superviso
         let queue = crate::store::open_prompt_queue_store(cas_dir).ok()?;
         return super::commander_mirror::unbound_codex_supervisor_rollout(cas_dir.parent()?, queue.as_ref(), session, &agent);
     }
-    if cli == cas_mux::SupervisorCli::OpenCode {
-        return cas_observe::opencode_liveness::transcript_path(cas_dir, agent.cc_session_id.as_deref().unwrap_or(&agent.id));
-    }
     if cli == cas_mux::SupervisorCli::Claude
         && let Some(account) = agent.metadata.get("supervisor_account_dir")
     {
@@ -769,8 +766,10 @@ pub fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, superviso
             cas_dir.parent()?.to_str(), agent.cc_session_id.as_deref()?, cli,
         ));
     }
-    cas_observe::transcripts::resolve_worker_transcript_path_for_account(
-        cas_dir.parent()?.to_str(), agent.cc_session_id.as_deref()?, cli,
+    // OpenCode's plugin writes under the Cassy session id, which every registration has.
+    let native = agent.cc_session_id.as_deref().or((cli == cas_mux::SupervisorCli::OpenCode).then_some(&agent.id))?;
+    cas_observe::transcripts::session_transcript_path(
+        cas_dir, cas_dir.parent()?.to_str(), native, cli,
         agent.metadata.get("supervisor_account_dir").map(String::as_str))
 }
 

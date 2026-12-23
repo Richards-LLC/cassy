@@ -91,7 +91,7 @@ function toolStarted(event) {
     const tool = { name: event.tool, call_id: event.id, started_at: at, completed_at: null, success: null };
     return { liveness: "busy", active_tool: tool, last_tool: tool };
   });
-  transcribe("tool_started", { id: event.id, name: event.tool });
+  transcribe("tool_started", { id: event.id, name: event.tool, input: event.input });
 }
 
 function toolEnded(event) {
@@ -101,7 +101,7 @@ function toolEnded(event) {
     const last_tool = { name: event.tool, call_id: event.id, started_at: active?.started_at ?? at, completed_at: at, success: event.status === "completed" };
     return { last_tool, active_tool: active ? null : state.active_tool };
   });
-  transcribe("tool_ended", { id: event.id });
+  transcribe("tool_ended", { id: event.id, error: event.status !== "completed" });
 }
 
 // A worktree lives inside the main checkout, so OpenCode loads that checkout's
@@ -174,6 +174,7 @@ async function start(ctx) {
   mkdirSync(STATE_DIR, { recursive: true });
   // A plugin reload mid-turn keeps what is already recorded.
   if (!readState()) {
+    transcribe("session_started");
     const at = Date.now();
     writeState({
       schema_version: 1, cas_session_id: CAS_SESSION_ID, opencode_session_id: OWN_SESSION, directory: DIRECTORY,

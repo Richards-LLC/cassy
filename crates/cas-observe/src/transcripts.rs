@@ -120,7 +120,7 @@ pub fn resolve_transcript(
             resolve_claude_transcript(base_dir, clone_path, session_id)
         }
         // OpenCode's transcript is under the Cassy root, which this search does
-        // not know: see `opencode_liveness::transcript_path`.
+        // not know: see `session_transcript_path`.
         cas_mux::SupervisorCli::OpenCode => TranscriptResolution::Synthesized(String::new()),
         // agy mints its own conversation id, so the Cassy session id names no
         // transcript file: `base_dir` is agy's state directory and the session
@@ -922,6 +922,21 @@ pub fn resolve_worker_transcript_path_for_account(
         session_id,
         cli,
     ))
+}
+
+/// The transcript of any session under `cas_root`. OpenCode's is kept there;
+/// every other harness keeps its own under its account.
+pub fn session_transcript_path(
+    cas_root: &std::path::Path,
+    clone_path: Option<&str>,
+    session_id: &str,
+    cli: cas_mux::SupervisorCli,
+    account_dir: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    if cli == cas_mux::SupervisorCli::OpenCode {
+        return crate::opencode_liveness::transcript_path(cas_root, session_id);
+    }
+    resolve_worker_transcript_path_for_account(clone_path, session_id, cli, account_dir)
 }
 
 /// Find a pane's own rollout (never exec or a native subagent child) in this

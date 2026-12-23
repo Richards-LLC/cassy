@@ -71,7 +71,14 @@ terminal settings (`tui.json` became `cli.json`). For Cassy the list is longer:
   entry, session state file. The plugin is `crates/cas-mux/src/opencode_plugin/index.mjs`.
 - **Input and cancel:** `crates/cas-mux/src/backend/opencode.rs`: capabilities, paste framing,
   cancel byte, tool prefix `cas_`.
-- **Liveness and transcript:** `crates/cas-mcp-server/src/tools/service/opencode_liveness.rs`.
+- **Liveness and transcript:** the plugin, `crates/cas-mux/src/opencode_plugin/index.mjs`, writes
+  `<session>.json` (current state) and `<session>.jsonl` (transcript) under `.cas/opencode/sessions`.
+  It reads the events `session.inbox.enqueued`, `delivered` and `cancelled`, `session.execution.*`,
+  `session.step.started` and `ended`, `session.text.ended` and `session.compaction.ended`. Readers:
+  `crates/cas-observe/src/opencode_liveness.rs` and `harness_observation.rs`.
+- **Session export for debugging:** `crates/cas-mcp-server/src/tools/service/opencode_liveness.rs`.
+- **Commander commands:** the composer box and `/compact`, `/exit` in
+  `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands.rs`.
 - **Account folders:** `crates/cas-pty/src/opencode.rs` (four XDG roots).
 - **Routes and policy:** `crates/cas-delivery/src/opencode_preflight.rs`,
   `crates/cas-factory/policy/lane-registry.toml`, and the receipt in `crates/cas-pty/conformance/`.
@@ -113,6 +120,10 @@ scripted stand-in model and a stand-in `cas` MCP server, isolated XDG folders an
 | A full context | OpenCode compacts by itself near the limit and goes on. In a 40k window a worker kept its session and its role prompt through two compactions. | Live | None. |
 | Mouse wheel in the factory pane | PgUp and PgDn scroll the conversation and keep the draft. A wheel event at the column Cassy uses for Grok does nothing. | Live | **Done:** PgUp and PgDn. |
 | Agent files | OpenCode checks its own agent format, and Claude agent files do not fit it, so Cassy installs none. | Source | None: review runs through the supervisor. |
+| Transcript for Commander, delivery and the stalled alert | Conversations are only in OpenCode's database. The plugin's event stream carries every prompt, answer, turn end, interrupt and compaction; a 13-line paste arrived whole. | Live | **Done:** the plugin writes them, with each tool call's name and input, to its own transcript. Tool output is not recorded. |
+| Commander's supervisor commands | `/compact` and `/exit` work. `/clear` opens another session, which the plugin does not follow. | Live for the first two; source | **Done** for Compact, Finish, Standby, Exit and Reload Cassy, which restarts the supervisor as for Codex. Clear is a limit: use Reload Cassy for a fresh context. Gap: Model, Usage, Rewind and the `!` shell are not offered. |
+| Typing `/clear` or `/new` in the pane | The pane moves to a session Cassy does not know. | Follows from the plugin's own-session rule | Limit: Cassy shows that worker as idle until it is recycled. |
+| Turns and token use in the quality ledger | `session.step.ended` carries tokens; Cassy does not read them. | Source | Gap: OpenCode is the only harness whose turns the ledger does not hold. Needs token fields in the plugin's transcript and a reader in `quality_turns.rs`. |
 | Starting a supervisor from Commander | OpenCode has no default model, and Commander's launch sheet cannot name one, so it is not offered. | Source | Gap. Needs a default model for OpenCode, chosen by the operator, or a model field on the sheet; then the hub must accept `opencode` in its launch and reaper checks. Until then use `cas factory` with a model. |
 | Model list in Commander | `opencode models` could supply it; Cassy does not read it. | Source | Gap. Needs a reader for `opencode models` in `model_catalog.rs`. Until then name the model at launch. |
 | Independent review | OpenCode was the only harness Cassy did not ask a review for. | Source | **Done:** required for both roles. Claude, Codex or Antigravity reviews a delivery; an OpenCode supervisor records an epic's verdict itself. |

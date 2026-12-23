@@ -80,7 +80,8 @@ test('records busy, idle and tools of its own session only', async () => {
 });
 test('transcribes prompts, notes, tools and turn ends of its own session', async () => {
   const file = join(root, '.cas/opencode/sessions/opencode-test.jsonl');
-  await rm(file, { force: true });
+  assert.match(await readFile(file, 'utf8'), /"session_started"/);
+  await rm(file);
   const own = (type, data) => send(`session.${type}`, 'ses_own', data);
   const enqueue = (inboxID, text) => own('inbox.enqueued', { inboxID, item: { type: 'user', payload: { text } } });
   await enqueue('msg_1', 'look');
@@ -91,7 +92,7 @@ test('transcribes prompts, notes, tools and turn ends of its own session', async
   await send('session.text.ended', 'ses_child', { text: 'a subagent speaking' });
   await own('step.started');
   await own('text.ended', { text: 'Checking.' });
-  await before('shell', {}, 'ses_own', 'call_2');
+  await before('shell', { command: 'ls' }, 'ses_own', 'call_2');
   hooks['execute.after']({ tool: 'shell', sessionID: 'ses_own', id: 'call_2', status: 'completed' });
   await own('step.ended', { assistantMessageID: 'msg_a', finish: 'tool-calls' });
   await own('step.started');
@@ -105,8 +106,8 @@ test('transcribes prompts, notes, tools and turn ends of its own session', async
   assert.deepEqual(rows.map(({ timestamp, ...row }) => row), [
     { type: 'turn_started' },
     { type: 'prompt', id: 'msg_1', text: 'look' },
-    { type: 'tool_started', id: 'call_2', name: 'shell' },
-    { type: 'tool_ended', id: 'call_2' },
+    { type: 'tool_started', id: 'call_2', name: 'shell', input: { command: 'ls' } },
+    { type: 'tool_ended', id: 'call_2', error: false },
     { type: 'note', id: 'msg_a', text: 'Checking.' },
     { type: 'turn_ended', outcome: 'succeeded', text: 'Done.' },
     { type: 'turn_started' },

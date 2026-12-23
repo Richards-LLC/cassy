@@ -1946,7 +1946,7 @@ fn merge_tip_content_presence_selected(
     let mut dropped_paths = Vec::new();
     let mut unknown_reason = None;
     let mut proven_resolutions = Vec::new();
-    let carries_source = std::cell::OnceCell::new();
+    let carries_source = std::sync::OnceLock::new();
     // Mixed proofs list only evolved paths in Superseded.paths. Measure
     // independently to preserve authorization for every Present path.
     let mut plan = Vec::new();
@@ -2023,182 +2023,180 @@ fn merge_tip_content_presence_selected(
             )
         })
         .collect();
-    for (index, commit) in commits.iter().enumerate() {
-        let measured = measurements[index].clone();
-        match measured {
+    // Each dropped path is judged from the finished measurements alone, so the
+    // Git reads overlap and the answers are combined in the original order.
+    let mut dropped_plan = Vec::new();
+    for (index, measured) in measurements.iter().enumerate() {
+        if let DeliveryContentPresence::Dropped { paths } = measured {
+            for path in paths {
+                let artifact = explicit_commits.is_none()
+                    && super::artifact_left_to_regeneration_rule(repo, merge_tip, path, &carries_source);
+                dropped_plan.push((index, path.clone(), artifact));
+            }
+        }
+    }
+    let judged = super::measure_in_parallel(&dropped_plan, |(index, path, artifact)| {
+        let (index, path, commit) = (*index, path.clone(), &commits[*index]);
+        if *artifact {
+            return Some(DeliveryContentPresence::Dropped { paths: vec![path] });
+        }
+        // cas-ffa990b8: split into a new file, then move it.
+        if explicit_commits.is_none()
+            && let Some(undone_by) = undone_by_delivery(
+                repo, merge_tip, &first_parent_commits, &commits, &measurements, &path,
+            )
+        {
+            return Some(DeliveryContentPresence::Superseded { paths: vec![path], commits: vec![undone_by] });
+        }
+        // cas-68d2 / GH #1404: a rename inside the anchor may
+        // also edit a migration ID. Prove the earlier task owns
+        // the source up to the merge, then measure the net
+        // base..anchor destination, not the obsolete source blob.
+        // The anchor-to-target walk still rejects a later loss,
+        // including deletion followed by identical recreation.
+        if let Some((first, renamed)) = anchor_rename(repo, merge_tip, &path)
+            && git_commit_is_ancestor(repo, commit, &first)
+            && git_diff_is_empty(repo, merge_tip, &target_ref, &renamed) == Some(true)
+            && matches!(
+                super::delivery_content_presence_in_parent_for_paths(
+                    repo, commit, &first, Some(std::slice::from_ref(&path)), false,
+                    &identity.task_id.as_deref().into_iter().collect::<Vec<_>>(),
+                    ContentBoundary::AttributedCommit,
+                ),
+                DeliveryContentPresence::Present { .. }
+                    | DeliveryContentPresence::Superseded { .. }
+            )
+            && let Some(base) = git_text(repo, &["rev-parse", &format!("{commit}^1")])
+            && match delivery_evolution::line_content_proof(
+                repo, &base, merge_tip, &target_ref, &renamed, &[], false,
+            ) {
+                Ok(delivery_evolution::WalkProof { presence, target_path }) => match presence {
+                    Some(DeliveryContentPresence::Present { .. }
+                        | DeliveryContentPresence::Superseded { .. }) => true,
+                    None => crate::delivery_identity::effect_stands_at(
+                        repo, &base, merge_tip, &target_ref, &renamed, &target_path,
+                    ).unwrap_or(false),
+                    _ => false,
+                },
+                _ => false,
+            }
+        {
+            return Some(DeliveryContentPresence::Superseded { paths: vec![path], commits: vec![merge_tip.to_string()] });
+        }
+        // cas-18aa: an earlier draft this delivery itself later
+        // replaced is judged by the delivery's own final tree,
+        // not by following each draft line through the target.
+        // Build bundles keep their exact-blob and regeneration
+        // rules (cas-5f0b, cas-baf7): lines of minified output say
+        // nothing about a replacement.
+        let replaced_later = !super::regenerable_build_artifact(repo, &path)
+            && commits[index + 1..]
+            .iter()
+            .zip(&measurements[index + 1..])
+            .any(|(later, measured)| {
+                !matches!(measured, DeliveryContentPresence::Unknown { .. })
+                    && !matches!(measured, DeliveryContentPresence::Dropped { paths } if paths.contains(&path))
+                    && adds_meaningful_lines(repo, later, &path)
+            });
+        match replaced_later
+            .then(|| draft_retired_by_delivery(repo, commit, merge_tip, &target_ref, &path))
+            .unwrap_or(Ok(false))
+        {
+            Ok(true) => {
+                return Some(DeliveryContentPresence::Superseded { paths: vec![path], commits: vec![merge_tip.to_string()] });
+            }
+            Ok(false) => {}
+            Err(reason) => return Some(DeliveryContentPresence::Unknown { reason }),
+        }
+        // A resolution may replace only the owned lines in its
+        // novel hunks, on a path whose final effect was proven.
+        // It never enters the later-commit list for other paths.
+        let authorized: Vec<_> = proven_resolutions
+            .iter()
+            .filter(|(_, paths)| paths.contains(&path))
+            .map(|(resolution, _)| resolution.clone())
+            .collect();
+        // Retirement alone is never evidence. Bind it to this
+        // path's final task-authored handoff content, measured on
+        // target before replaying any obsolete draft owner.
+        let final_resolution_proven =
+            proven_resolutions.iter().any(|(resolution, paths)| {
+                resolution == merge_tip && paths.contains(&path)
+            });
+        let mut final_ordinary_proven = false;
+        if !final_resolution_proven {
+            for later in commits.iter().rev().filter(|later| cycle.contains(later)) {
+                let parent = git_text(repo, &["rev-parse", &format!("{later}^1")])?;
+                if git_diff_is_empty(repo, &parent, later, &path)? {
+                    continue;
+                }
+                final_ordinary_proven = matches!(
+                    delivery_evolution::line_content_presence(
+                        repo,
+                        &parent,
+                        later,
+                        &target_ref,
+                        &path
+                    ),
+                    Ok(Some(
+                        DeliveryContentPresence::Present { .. }
+                            | DeliveryContentPresence::Superseded { .. }
+                    ))
+                );
+                break;
+            }
+        }
+        let proof = if !authorized.is_empty() || final_ordinary_proven {
+            let parent = git_text(repo, &["rev-parse", &format!("{commit}^1")])?;
+            if (final_resolution_proven || final_ordinary_proven)
+                && cycle.contains(commit)
+            {
+                delivery_evolution::line_content_presence_with_task_cycle(
+                    repo,
+                    &parent,
+                    commit,
+                    &target_ref,
+                    &path,
+                    &authorized,
+                    &cycle,
+                )
+            } else {
+                delivery_evolution::line_content_presence_with_resolutions(
+                    repo,
+                    &parent,
+                    commit,
+                    &target_ref,
+                    &path,
+                    &authorized,
+                )
+            }
+        } else {
+            Ok(None)
+        };
+        Some(match proof {
+            Ok(Some(proof @ (DeliveryContentPresence::Superseded { .. } | DeliveryContentPresence::Present { .. }))) => proof,
+            Err(reason) => DeliveryContentPresence::Unknown { reason },
+            _ => DeliveryContentPresence::Dropped { paths: vec![path] },
+        })
+    });
+    let mut verdicts = Vec::new();
+    for (index, measured) in measurements.into_iter().enumerate() {
+        if !matches!(measured, DeliveryContentPresence::Dropped { .. }) {
+            verdicts.push(measured);
+            continue;
+        }
+        for (_, verdict) in dropped_plan.iter().zip(&judged).filter(|((at, _, _), _)| *at == index) {
+            verdicts.push(verdict.clone()?);
+        }
+    }
+    for verdict in verdicts {
+        match verdict {
             DeliveryContentPresence::Present { paths } => append_unique(&mut present_paths, paths),
             DeliveryContentPresence::Superseded { paths, commits } => {
                 append_unique(&mut superseded_paths, paths);
                 append_unique(&mut superseding_commits, commits);
             }
-            DeliveryContentPresence::Dropped { paths } => {
-                for path in paths {
-                    if explicit_commits.is_none() && super::artifact_left_to_regeneration_rule(
-                        repo,
-                        merge_tip,
-                        &path,
-                        &carries_source,
-                    ) {
-                        append_unique(&mut dropped_paths, vec![path]);
-                        continue;
-                    }
-                    // cas-ffa990b8: split into a new file, then move it.
-                    if explicit_commits.is_none()
-                        && let Some(undone_by) = undone_by_delivery(
-                            repo, merge_tip, &first_parent_commits, &commits, &measurements, &path,
-                        )
-                    {
-                        append_unique(&mut superseded_paths, vec![path]);
-                        append_unique(&mut superseding_commits, vec![undone_by]);
-                        continue;
-                    }
-                    // cas-68d2 / GH #1404: a rename inside the anchor may
-                    // also edit a migration ID. Prove the earlier task owns
-                    // the source up to the merge, then measure the net
-                    // base..anchor destination, not the obsolete source blob.
-                    // The anchor-to-target walk still rejects a later loss,
-                    // including deletion followed by identical recreation.
-                    if let Some((first, renamed)) = anchor_rename(repo, merge_tip, &path)
-                        && git_commit_is_ancestor(repo, commit, &first)
-                        && git_diff_is_empty(repo, merge_tip, &target_ref, &renamed) == Some(true)
-                        && matches!(
-                            super::delivery_content_presence_in_parent_for_paths(
-                                repo, commit, &first, Some(std::slice::from_ref(&path)), false,
-                                &identity.task_id.as_deref().into_iter().collect::<Vec<_>>(),
-                                ContentBoundary::AttributedCommit,
-                            ),
-                            DeliveryContentPresence::Present { .. }
-                                | DeliveryContentPresence::Superseded { .. }
-                        )
-                        && let Some(base) = git_text(repo, &["rev-parse", &format!("{commit}^1")])
-                        && match delivery_evolution::line_content_proof(
-                            repo, &base, merge_tip, &target_ref, &renamed, &[], false,
-                        ) {
-                            Ok(delivery_evolution::WalkProof { presence, target_path }) => match presence {
-                                Some(DeliveryContentPresence::Present { .. }
-                                    | DeliveryContentPresence::Superseded { .. }) => true,
-                                None => crate::delivery_identity::effect_stands_at(
-                                    repo, &base, merge_tip, &target_ref, &renamed, &target_path,
-                                ).unwrap_or(false),
-                                _ => false,
-                            },
-                            _ => false,
-                        }
-                    {
-                        append_unique(&mut superseded_paths, vec![path]);
-                        append_unique(&mut superseding_commits, vec![merge_tip.to_string()]);
-                        continue;
-                    }
-                    // cas-18aa: an earlier draft this delivery itself later
-                    // replaced is judged by the delivery's own final tree,
-                    // not by following each draft line through the target.
-                    // Build bundles keep their exact-blob and regeneration
-                    // rules (cas-5f0b, cas-baf7): lines of minified output say
-                    // nothing about a replacement.
-                    let replaced_later = !super::regenerable_build_artifact(repo, &path)
-                        && commits[index + 1..]
-                        .iter()
-                        .zip(&measurements[index + 1..])
-                        .any(|(later, measured)| {
-                            !matches!(measured, DeliveryContentPresence::Unknown { .. })
-                                && !matches!(measured, DeliveryContentPresence::Dropped { paths } if paths.contains(&path))
-                                && adds_meaningful_lines(repo, later, &path)
-                        });
-                    match replaced_later
-                        .then(|| draft_retired_by_delivery(repo, commit, merge_tip, &target_ref, &path))
-                        .unwrap_or(Ok(false))
-                    {
-                        Ok(true) => {
-                            append_unique(&mut superseded_paths, vec![path]);
-                            append_unique(&mut superseding_commits, vec![merge_tip.to_string()]);
-                            continue;
-                        }
-                        Ok(false) => {}
-                        Err(reason) => {
-                            unknown_reason.get_or_insert(reason);
-                            continue;
-                        }
-                    }
-                    // A resolution may replace only the owned lines in its
-                    // novel hunks, on a path whose final effect was proven.
-                    // It never enters the later-commit list for other paths.
-                    let authorized: Vec<_> = proven_resolutions
-                        .iter()
-                        .filter(|(_, paths)| paths.contains(&path))
-                        .map(|(resolution, _)| resolution.clone())
-                        .collect();
-                    // Retirement alone is never evidence. Bind it to this
-                    // path's final task-authored handoff content, measured on
-                    // target before replaying any obsolete draft owner.
-                    let final_resolution_proven =
-                        proven_resolutions.iter().any(|(resolution, paths)| {
-                            resolution == merge_tip && paths.contains(&path)
-                        });
-                    let mut final_ordinary_proven = false;
-                    if !final_resolution_proven {
-                        for later in commits.iter().rev().filter(|later| cycle.contains(later)) {
-                            let parent = git_text(repo, &["rev-parse", &format!("{later}^1")])?;
-                            if git_diff_is_empty(repo, &parent, later, &path)? {
-                                continue;
-                            }
-                            final_ordinary_proven = matches!(
-                                delivery_evolution::line_content_presence(
-                                    repo,
-                                    &parent,
-                                    later,
-                                    &target_ref,
-                                    &path
-                                ),
-                                Ok(Some(
-                                    DeliveryContentPresence::Present { .. }
-                                        | DeliveryContentPresence::Superseded { .. }
-                                ))
-                            );
-                            break;
-                        }
-                    }
-                    let proof = if !authorized.is_empty() || final_ordinary_proven {
-                        let parent = git_text(repo, &["rev-parse", &format!("{commit}^1")])?;
-                        if (final_resolution_proven || final_ordinary_proven)
-                            && cycle.contains(commit)
-                        {
-                            delivery_evolution::line_content_presence_with_task_cycle(
-                                repo,
-                                &parent,
-                                commit,
-                                &target_ref,
-                                &path,
-                                &authorized,
-                                &cycle,
-                            )
-                        } else {
-                            delivery_evolution::line_content_presence_with_resolutions(
-                                repo,
-                                &parent,
-                                commit,
-                                &target_ref,
-                                &path,
-                                &authorized,
-                            )
-                        }
-                    } else {
-                        Ok(None)
-                    };
-                    match proof {
-                        Ok(Some(DeliveryContentPresence::Superseded { paths, commits })) => {
-                            append_unique(&mut superseded_paths, paths);
-                            append_unique(&mut superseding_commits, commits);
-                        }
-                        Ok(Some(DeliveryContentPresence::Present { paths })) => {
-                            append_unique(&mut present_paths, paths)
-                        }
-                        Err(reason) => {
-                            unknown_reason.get_or_insert(reason);
-                        }
-                        _ => append_unique(&mut dropped_paths, vec![path]),
-                    }
-                }
-            }
+            DeliveryContentPresence::Dropped { paths } => append_unique(&mut dropped_paths, paths),
             DeliveryContentPresence::Unknown { reason } => {
                 unknown_reason.get_or_insert(reason);
             }
@@ -2260,13 +2258,14 @@ fn undone_by_delivery(
 /// the net final content after it; similarity alone never proves delivery.
 /// NUL-delimited records preserve unusual paths.
 fn anchor_rename(repo: &Path, anchor: &str, path: &str) -> Option<(String, String)> {
-    let parents = git_text(repo, &["rev-list", "--parents", "-n", "1", anchor])?;
+    let once = |args: &[&str]| crate::git_evidence::asked_once(repo, args, || git_text(repo, args).ok_or(())).ok();
+    let parents = once(&["rev-list", "--parents", "-n", "1", anchor])?;
     let parents: Vec<_> = parents.split_whitespace().collect();
     if parents.len() != 3 {
         return None;
     }
     let first = parents[1];
-    let listing = git_text(repo, &[
+    let listing = once(&[
         "diff", "--find-renames", "--diff-filter=R", "--name-status", "-z",
         first, anchor, "--",
     ])?;
@@ -2403,7 +2402,7 @@ pub fn ordinary_anchor_content_presence(
 ) -> DeliveryContentPresence {
     // cas-bdd2: as in the per-path loop below, a regenerable artifact is left
     // to cas-baf7's rule instead of being walked through the epic history.
-    let carries_source = std::cell::OnceCell::new();
+    let carries_source = std::sync::OnceLock::new();
     let original = super::delivery_content_presence_in_parent_leaving_artifacts(
         repo,
         anchor,

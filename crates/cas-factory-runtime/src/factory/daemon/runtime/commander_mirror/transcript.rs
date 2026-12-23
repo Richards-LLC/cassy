@@ -4,8 +4,9 @@ use crate::factory::daemon::hooks;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub(super) const TRANSCRIPT_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -78,22 +79,83 @@ pub(super) fn transcript_tail(path: &Path) -> std::io::Result<Vec<Value>> {
     transcript_window(path, TRANSCRIPT_TAIL_BYTES).map(|(values, _)| values)
 }
 
-/// The last `bytes` of a transcript, and whether that cut off earlier lines.
-fn transcript_window(path: &Path, bytes: u64) -> std::io::Result<(Vec<Value>, bool)> {
+/// The last `bytes` of a transcript, and the offset of its first whole line
+/// (0 when nothing was cut off).
+fn transcript_window(path: &Path, bytes: u64) -> std::io::Result<(Vec<Value>, u64)> {
     let mut file = std::fs::File::open(path)?;
     let size = file.metadata()?.len();
     let start = size.saturating_sub(bytes);
     file.seek(SeekFrom::Start(start))?;
     let mut buffer = Vec::new();
     file.take(bytes).read_to_end(&mut buffer)?;
+    let cut = if start == 0 { 0 } else {
+        start + buffer.iter().position(|byte| *byte == b'\n').map_or(buffer.len(), |end| end + 1) as u64
+    };
     let text = String::from_utf8_lossy(&buffer);
     Ok((
         text.lines()
             .skip(usize::from(start > 0))
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect(),
-        start > 0,
+        cut,
     ))
+}
+
+/// cas-594373e1: the Codex turn still open where the tail begins. Its start
+/// and inputs can precede the tail by any amount of tool output, and without
+/// them its answer has no turn or question. Each byte before the tail is read
+/// once, and tool output is neither parsed nor kept.
+#[derive(Default)]
+pub(super) struct CodexTurnHead {
+    path: PathBuf,
+    created: Option<SystemTime>,
+    offset: u64,
+    rows: Vec<Value>,
+}
+
+impl CodexTurnHead {
+    fn advance(&mut self, path: &Path, cut: u64) -> std::io::Result<()> {
+        // Quotes inside a JSON string are escaped, so quoted output never matches.
+        const KEPT: [&str; 6] = [r#""task_started""#, r#""turn_started""#, r#""task_complete""#,
+            r#""turn_completed""#, r#""final_answer""#, r#""role":"user""#];
+        let file = std::fs::File::open(path)?;
+        let created = file.metadata()?.created().ok();
+        if self.path != path || self.created != created || cut < self.offset {
+            *self = Self { path: path.to_owned(), created, ..Self::default() };
+        }
+        let mut reader = BufReader::new(file);
+        reader.seek(SeekFrom::Start(self.offset))?;
+        let mut line = Vec::new();
+        while self.offset < cut {
+            line.clear();
+            let bytes = reader.read_until(b'\n', &mut line)?;
+            if !line.ends_with(b"\n") { break; }
+            self.offset += bytes as u64;
+            let text = String::from_utf8_lossy(&line);
+            if !KEPT.iter().any(|kept| text.contains(kept)) { continue; }
+            let Ok(mut row) = serde_json::from_str::<Value>(&text) else { continue };
+            match row.pointer("/payload/type").and_then(Value::as_str) {
+                Some("task_started" | "turn_started") => self.rows = vec![row],
+                Some("task_complete" | "turn_completed") => self.rows.clear(),
+                Some("message" | "item_completed") if !self.rows.is_empty() => {
+                    if let Some(blocks) = row.pointer_mut("/payload/content").and_then(Value::as_array_mut) {
+                        blocks.retain(|block| block["type"] != "input_image");
+                    }
+                    self.rows.push(row);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The Codex transcript tail, preceded by the start and inputs of a turn that
+/// began before it.
+pub(super) fn codex_transcript_window(path: &Path, head: &mut CodexTurnHead) -> std::io::Result<Vec<Value>> {
+    let (values, cut) = transcript_window(path, TRANSCRIPT_TAIL_BYTES)?;
+    head.advance(path, cut)?;
+    Ok(head.rows.iter().cloned().chain(values).collect())
 }
 
 /// How far back a Claude transcript is read to reach a cut turn's first input.
@@ -121,7 +183,7 @@ pub(super) fn claude_transcript_window(path: &Path) -> std::io::Result<Vec<Value
     let mut bytes = TRANSCRIPT_TAIL_BYTES;
     loop {
         let (mut values, cut) = transcript_window(path, bytes)?;
-        if !cut {
+        if cut == 0 {
             return Ok(values);
         }
         // One boundary per turn: Claude follows an end_turn answer with a
@@ -399,6 +461,8 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
     let mut turns = Vec::new();
     let mut started: Option<(String, DateTime<Utc>, Option<i64>)> = None;
     let mut started_prompt: Option<String> = None;
+    // Every envelope a Codex turn consumed, newest last.
+    let mut codex_ids: Vec<i64> = Vec::new();
     let mut final_text: Option<String> = None;
     let mut claude_inputs: Vec<ClaudeInput> = Vec::new();
     let mut claude_status: Option<ClaudeInput> = None;
@@ -524,6 +588,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                     {
                         started = Some((id.to_owned(), at, None));
                         started_prompt = None;
+                        codex_ids.clear();
                         final_text = None;
                     }
                 }
@@ -531,8 +596,11 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                     let role = payload.and_then(|p| p.get("role")).and_then(Value::as_str);
                     if role == Some("user") {
                         if let Some(prompt) = text_blocks(value, "/payload/content", "input_text") {
-                            if let Some((_, _, commander_id)) = started.as_mut() {
-                                *commander_id = commander_marker(&prompt).or(*commander_id);
+                            if started.is_some() {
+                                if let Some(id) = commander_marker(&prompt) {
+                                    codex_ids.retain(|prior| *prior != id);
+                                    codex_ids.push(id);
+                                }
                                 if started_prompt.is_none() {
                                     started_prompt = Some(prompt);
                                 }
@@ -558,7 +626,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                     && matches!(kind, Some("task_complete" | "turn_completed"))
                     && final_text.is_some()
                 {
-                    if let (Some((key, begun, commander_id)), Some(text)) =
+                    if let (Some((key, begun, _)), Some(text)) =
                         (started.take(), final_text.take())
                     {
                         let completed_id = payload
@@ -570,8 +638,8 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                                 started_at: begun,
                                 completed_at: at,
                                 text,
-                                commander_id,
-                                commander_ids: commander_id.into_iter().collect(),
+                                commander_id: codex_ids.last().copied(),
+                                commander_ids: std::mem::take(&mut codex_ids),
                                 prompt: started_prompt.take(),
                             });
                         }

@@ -1129,8 +1129,8 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
                 .replacen("base\nfiller\nfiller\nfiller\n", "base\nfiller\nfiller\nedited\n", 1), "edit beside the delivery"),
             // Main takes B's README edit but not CHANGES.md: the merged tree is the reviewed one.
             "taken" => commit_file(repo, "README.md", &train_readme("heading", "delivery"), "take part of the delivery"),
-            "taken edited" => commit_file(repo, "README.md", &train_readme("heading", "delivery")
-                .replacen("filler\n", "edited\n", 1), "take part of the delivery and change one line"),
+            "taken edited" => commit_file(repo, "README.md", &train_readme("new heading", "delivery"),
+                "take part of the delivery and change one line"),
             "broken" => commit_file(repo, crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT,
                 "#!/usr/bin/env bash\nexit 3\n", "lane A lands a broken generator"),
             _ => commit_file(repo, "README.md", &train_readme("heading", "main body"), "edit the delivered line"),

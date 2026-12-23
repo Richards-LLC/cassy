@@ -1228,7 +1228,7 @@ impl Candidate {
     }
 
     pub(crate) fn validate(&self, root: &Path, task: &Task) -> Result<(), String> {
-        match self.validate_on_target(root, task, TargetAdvancePolicy::ExistingProof)? {
+        match self.validate_on_target(root, task)? {
             Standing::Stands { .. } | Standing::Landed => Ok(()),
             other => Err(other.cause(&self.target_branch)),
         }
@@ -1236,11 +1236,11 @@ impl Candidate {
 
     /// cas-e4d3: does the review still cover this delivery on the current
     /// target? `Err` only when that could not be measured.
-    fn validate_on_target(&self, root: &Path, task: &Task, policy: TargetAdvancePolicy) -> Result<Standing, String> {
-        self.validate_at(root, task, policy, &review_target(&self.repository, &self.target_branch)?)
+    fn validate_on_target(&self, root: &Path, task: &Task) -> Result<Standing, String> {
+        self.validate_at(root, task, &review_target(&self.repository, &self.target_branch)?)
     }
 
-    fn validate_at(&self, root: &Path, task: &Task, policy: TargetAdvancePolicy, target: &str) -> Result<Standing, String> {
+    fn validate_at(&self, root: &Path, task: &Task, target: &str) -> Result<Standing, String> {
         let repo = &self.repository;
         match git(repo, &["rev-parse", &self.source_branch]) {
             Ok(tip) if tip == self.source_sha => {}
@@ -1259,7 +1259,7 @@ impl Candidate {
                     "{} contains the delivery, but not as reviewed: {error}", self.target_branch)),
             })
         } else {
-            self.tree_on_with_policy(target, policy)
+            self.standing_on(target)
         };
         if matches!(standing, Ok(Standing::Changed(_) | Standing::Conflicts { .. })) {
             return standing;
@@ -1323,10 +1323,10 @@ impl Candidate {
 
     /// Independently reviewed siblings cannot widen this delivery's approval.
     pub fn tree_on(&self, target: &str) -> Result<String, String> {
-        self.tree_on_with_policy(target, TargetAdvancePolicy::ExistingProof)?.tree(&self.target_branch)
+        self.standing_on(target)?.tree(&self.target_branch)
     }
 
-    fn tree_on_with_policy(&self, target: &str, policy: TargetAdvancePolicy) -> Result<Standing, String> {
+    fn standing_on(&self, target: &str) -> Result<Standing, String> {
         let stands = |tree: String| Standing::Stands { target: target.to_string(), tree };
         // cas-4af9: the approval covers (source tip, candidate tree). A target
         // move that recomputes the exact reviewed tree, such as a ref fast-
@@ -1346,9 +1346,7 @@ impl Candidate {
                 _ => Err(error),
             },
         };
-        if (tree == self.tree && policy == TargetAdvancePolicy::ExistingProof)
-            || self.disjoint_target_advance(target)?
-        {
+        if tree == self.tree || self.disjoint_target_advance(target)? {
             return Ok(stands(tree));
         }
         let patch_changed = || Standing::Changed(format!(
@@ -1448,8 +1446,25 @@ impl Candidate {
         Ok(parent)
     }
 
+    /// The target this delivery's review is measured on for `landed`. In a
+    /// stack, the landings right below it are of deliveries its source
+    /// carries: they are part of what was reviewed, not target movement.
+    fn review_base(&self, landed: &str) -> Result<String, String> {
+        let contains = |head: &str, commit: &str| git(&self.repository, &["merge-base", "--is-ancestor", commit, head]).is_ok();
+        let mut base = self.landing_base(landed)?;
+        while base != self.target_sha {
+            let parents = git(&self.repository, &["show", "-s", "--format=%P", &base])?;
+            let Some((below, carried)) = parents.split_once(' ') else { break };
+            if !contains(&self.source_sha, carried) || !contains(below, &self.target_sha) {
+                break;
+            }
+            base = below.to_string();
+        }
+        Ok(base)
+    }
+
     pub fn verify_landing(&self, landed: &str) -> Result<(), String> {
-        let expected = self.tree_on(&self.landing_base(landed)?)?;
+        let expected = self.tree_on(&self.review_base(landed)?)?;
         self.verify_landed_tree(landed, &expected)
     }
 
@@ -1668,8 +1683,8 @@ impl Approval {
             return Err(changed("the approved report proof is no longer current".into()));
         }
         let standing = match base {
-            Some(sha) => candidate.validate_at(root, task, self.target_advance, sha),
-            None => candidate.validate_on_target(root, task, self.target_advance),
+            Some(sha) => candidate.validate_at(root, task, sha),
+            None => candidate.validate_on_target(root, task),
         };
         match standing.map_err(&unmeasured)? {
             Standing::Stands { target, tree } => {
@@ -1726,9 +1741,9 @@ impl Approval {
     pub fn verify_landing(&self, landed: &str) -> Result<(), String> {
         let candidate = &self.candidate;
         if self.target_advance == TargetAdvancePolicy::RequireDisjoint {
-            let target = candidate.landing_base(landed)?;
+            let target = candidate.review_base(landed)?;
             if target != candidate.target_sha {
-                let tree = candidate.tree_on_with_policy(&target, self.target_advance)
+                let tree = candidate.standing_on(&target)
                     .and_then(|standing| standing.tree(&candidate.target_branch))
                     .map_err(|error| crate::gates::tag("G-104", error))?;
                 candidate.verify_landed_tree(landed, &tree)?;
@@ -2218,7 +2233,7 @@ impl CasCore {
             let standing = (same_boundary
                 && !unbound_report_approval
                 && dispatch.state != cas_types::VerificationDispatchState::Invalidated)
-                .then(|| candidate.validate_on_target(&self.cas_root, task, target_advance));
+                .then(|| candidate.validate_on_target(&self.cas_root, task));
             let transactional_proof = || receipt.transaction().is_some()
                 && repository_proof::verify_repository_proof(&candidate.proof).is_ok();
             // cas-e4d3: only a measured change or conflict retires the review.

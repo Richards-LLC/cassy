@@ -3324,7 +3324,7 @@ bug_families:
     invariants: []
   approved-delivery-rereview-livelock:
     title: Approved deliveries re-reviewed forever on a busy target
-    statement: A target move in a delivered file that stays clear of the delivery's own changed lines and their context keeps the approval; a hunk reaching those lines needs a fresh review.
+    statement: A target move in a delivered file that stays clear of the delivery's own changed lines and their context keeps the approval; a hunk reaching those lines needs a fresh review. A merged result identical to the reviewed one always keeps it.
     found: A delivery in a hot file was approved three times in one night and never merged, because each review was voided by a main merge that touched the same file.
     tasks: [cas-9888]
     fixed_by: [cas-9888]

@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use crate::supervisor_notices::{self, Recipient};
+
 /// A landing candidate whose CI run passed and that is not on its target yet.
 #[derive(Debug, Clone)]
 pub struct ProvenCandidate {
@@ -89,17 +91,23 @@ impl LandingLine {
     }
 }
 
-fn report(root: &Path, session: &str, candidate: &ProvenCandidate, why: &str) -> anyhow::Result<()> {
-    let key = format!("landing-proven-unlanded:{}", candidate.head);
-    crate::store::open_prompt_queue_store(root)?.enqueue_idempotent(
-        &key, "supervisor",
-        &format!(
-            "Landing candidate {:.12} passed CI but did not land on {} after {REPORTED_TRY} tries. {why}. \
-             Other merge work continues. Retry worktree_merge for the deliveries that are held.",
-            candidate.head, candidate.target,
-        ),
-        Some(session), Some("Passed landing run did not land"), Some(cas_store::NotificationPriority::Normal),
-        &key, Some(&cas_store::QueueOrigin::Daemon),
-    )?;
-    Ok(())
+/// The landing of a proven candidate that is still in flight keeps failing.
+fn report(root: &Path, session: &str, candidate: &ProvenCandidate, why: &str) -> Result<(), crate::error::CasError> {
+    let agents = crate::store::open_agent_store(root)?.list(None)?;
+    report_unlanded(
+        root, &supervisor_notices::resolve(&agents, None, Some(session)), &candidate.head, &candidate.target,
+        &format!("{why}. It was tried {REPORTED_TRY} times and other merge work continues. \
+                  Retry worktree_merge for the deliveries that are held."),
+    )
+}
+
+/// One notice per head, whether the queue gave the candidate up or its
+/// landing keeps failing.
+pub fn report_unlanded(
+    root: &Path, recipient: &Recipient, head: &str, target: &str, why: &str,
+) -> Result<(), crate::error::CasError> {
+    supervisor_notices::enqueue_once(
+        root, recipient, "landing_proven_unlanded",
+        &format!("Landing candidate {head:.12} passed CI but did not land on {target}: {why}"), head, None,
+    )
 }

@@ -715,10 +715,10 @@ async fn a_stack_lands_from_one_run_cas_cbd8c25d() {
         task.deliverables.factory_branch_anchor = Some(sha);
         tasks.update(&task).unwrap();
     };
-    deliver("cas-br02", "between", "main", "lines.rs", &lines("TWO", "four"));
-    deliver("cas-br03", "beside", "main", "lines.rs", &lines("two", "FOUR"));
+    deliver("cas-br03", "between", "main", "lines.rs", &lines("TWO", "four"));
+    deliver("cas-br02", "beside", "main", "lines.rs", &lines("two", "FOUR"));
     deliver("cas-br04", "top", LANE, "crates/widget/src/gear.rs", "pub fn turn() { let _ = 2; }\n");
-    let all = [(ID, LANE), ("cas-br02", "factory/between"), ("cas-br03", "factory/beside"), ("cas-br04", "factory/top")];
+    let all = [(ID, LANE), ("cas-br02", "factory/beside"), ("cas-br03", "factory/between"), ("cas-br04", "factory/top")];
     for (id, branch) in all {
         core.prepare_premerge_verification(&tasks.get(id).unwrap(), repo, branch, "main").unwrap_err();
         let dispatch = cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
@@ -754,6 +754,25 @@ async fn a_stack_lands_from_one_run_cas_cbd8c25d() {
         let task = tasks.get(id).unwrap();
         assert_eq!(task.status, TaskStatus::Closed, "{id}: {}", task.notes);
     }
+
+    // The one left out changed two lines from "between", so it needs its own review and run.
+    let review = cas_store::get_latest_verification_dispatch(&root, "cas-br03").unwrap().unwrap();
+    assert_eq!(review.state, cas_types::VerificationDispatchState::Pending);
+    record_approval(&root, &review, &review.owner_agent_id);
+    arm_merge(&core, repo, "cas-br03", "factory/beside");
+    pass().await;
+    let built = publications();
+    let green = built.last().unwrap();
+    assert_eq!((built.len(), members(green)), (2, vec!["cas-br03"]));
+    fs::write(root.join(format!("{green}.green")), "").unwrap();
+    run(repo, &["merge", "-q", "--ff-only", "origin/main"]);
+    commit_file(repo, "docs/elsewhere.md", "main moved again\n", "docs: elsewhere again");
+    run(repo, &["push", "-q", "origin", "main"]);
+    pass().await;
+    pass().await;
+    let told = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap().into_iter()
+        .filter(|row| row.prompt.contains("passed CI but did not land")).map(|row| row.prompt).collect::<Vec<_>>();
+    assert!(told.len() == 1 && told[0].contains(&green[..12]) && told[0].contains("main moved to"), "{told:?}");
 }
 
 /// The deliveries of a proven candidate go first, a candidate proven during

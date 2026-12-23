@@ -189,7 +189,7 @@ fn launch_instruction_text(harness: SupervisorCli, role: ContractRole) -> Result
                 "parity-cas-session",
                 "/tmp/cas-root",
                 "/tmp/worktree",
-                "/tmp/cas-root/opencode/cassy-opencode-plugin.mjs",
+                "/tmp/cas-root/opencode/cassy-opencode-plugin",
             ));
             let json: Value = serde_json::from_str(&config)
                 .map_err(|error| format!("generated OpenCode config is invalid JSON: {error}"))?;

@@ -780,7 +780,7 @@ impl FactoryDaemon {
     /// cas-4491f: the notice states and the candidates are read by a
     /// `RelayRead` job, and the alerts are written on the store worker; the
     /// notifications and the log line follow on the loop.
-    pub(in super::super) fn escalate_undelivered_supervisor_relays(&mut self) {
+    pub fn escalate_undelivered_supervisor_relays(&mut self) {
         use super::super::relay_jobs::{Relay, RelayOutput};
         self.drain_relay_jobs();
         let cas_dir = self.app.cas_dir().to_path_buf();

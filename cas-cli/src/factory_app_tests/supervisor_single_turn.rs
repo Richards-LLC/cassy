@@ -536,3 +536,112 @@ async fn cas_1e7e2_directed_burst_debounces_into_one_body_turn() {
         );
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn codex_dirty_composer_keeps_relay_and_escalates_without_touching_draft() {
+    use crate::ui::factory::{DaemonMessage, OperatorTurnKind};
+
+    if !fixture_child("factory_app_tests::supervisor_single_turn::codex_dirty_composer_keeps_relay_and_escalates_without_touching_draft") {
+        return;
+    }
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    for unread_watchdog in [false, true] {
+        let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
+        env.set("CAS_FACTORY_SESSION", &daemon.session_name);
+        let cas = daemon.app.cas_dir().to_path_buf();
+        let name = daemon.app.supervisor_name().to_string();
+        let draft = "operator draft: keep this text";
+        daemon.app.mux.get(&name).unwrap()
+            .deliver_user_input(draft.as_bytes(), cas_mux::UserInputKind::KeyStream).await.unwrap();
+        let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
+        let id = if unread_watchdog {
+            assert!(matches!(crate::ui::factory::daemon::runtime::lifecycle::attention_relays::enqueue_supervisor_unread_relay(
+                &cas, "waiting-worker", 1400, 1,
+            ), crate::ui::factory::daemon::runtime::lifecycle::attention_relays::WorkerAttentionRelayOutcome::Persisted { .. }));
+            queue.peek_all(10).unwrap().into_iter()
+                .find(|row| row.source.starts_with("lifecycle-wake:worker-attention:")).unwrap().id
+        } else {
+            let body = lifecycle_body(&daemon, cas_types::TaskStatus::AwaitingMerge,
+                "task_awaiting_merge", "in_progress", 2231, "Waiting for merge.");
+            enqueue(&daemon, "lifecycle-wake:2231", &body, cas_store::QueueOrigin::Daemon)
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while queue.message_delivery_report(id).unwrap().unwrap().stage != cas_store::DeliveryStage::Gated {
+                daemon.process_prompt_queue().await.unwrap();
+                settle_injected_writes(&mut daemon).await;
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("the live draft reaches its durable hold");
+
+        daemon.escalate_undelivered_supervisor_relays();
+        assert!(daemon.app.supervisor_draft_hold_notice().is_none());
+        assert!(queue.peek_operator_replies(&daemon.session_name, 10).unwrap().is_empty());
+
+        let conn = rusqlite::Connection::open(cas.join("cas.db")).unwrap();
+        for age in [3, 16] {
+            let now = chrono::Utc::now();
+            let created = now - chrono::Duration::minutes(age);
+            conn.execute(
+                "UPDATE prompt_queue SET created_at=?1, first_attempt_at=?1, next_attempt_at=?2,
+                    delivery_attempts=119 WHERE id=?3",
+                rusqlite::params![created.to_rfc3339(), now.to_rfc3339(), id],
+            ).unwrap();
+            daemon.queue_jobs.inline_parked.get_mut(&id).unwrap().1 = created;
+            daemon.last_prompt_poison_sweep = Some(Instant::now() - Duration::from_secs(61));
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    daemon.process_prompt_queue().await.unwrap();
+                    settle_injected_writes(&mut daemon).await;
+                    if daemon.app.supervisor_draft_hold_notice().is_some()
+                        && daemon.queue_jobs.inline_parked.contains_key(&id)
+                        && daemon.relay_jobs.idle()
+                        && !queue.peek_operator_replies(&daemon.session_name, 10).unwrap().is_empty()
+                    {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            }).await.unwrap_or_else(|_| {
+                let notice_visible = daemon.app.supervisor_draft_hold_notice().is_some();
+                let replies = queue.peek_operator_replies(&daemon.session_name, 10).unwrap().len();
+                let report = queue.message_delivery_report(id).unwrap();
+                panic!("wake {id} at {age}m, unread watchdog {unread_watchdog}: pane notice {notice_visible}, Commander replies {replies}, delivery {report:?}");
+            });
+            let DaemonMessage::ConversationHistory { replies, .. } =
+                daemon.conversation_history_page("history".into(), "device", None, 10).unwrap()
+            else { panic!("expected Commander history"); };
+            assert_eq!(replies.len(), 1, "one escalation for the same pending wake across sweeps");
+            assert_eq!(replies[0].kind, OperatorTurnKind::Blocker);
+            let notice = replies[0].notice.as_ref().unwrap();
+            assert_eq!(notice.subject, Some(id));
+            assert!(!notice.resolved);
+
+            let report = queue.message_delivery_report(id).unwrap().unwrap();
+            assert_eq!(report.stage, cas_store::DeliveryStage::Gated, "{report:?}");
+            assert!(report.delivered_at.is_none() && report.confirmed_at.is_none());
+            assert!(queue.queued_prompt(id).unwrap().unwrap().processed_at.is_none());
+            let (attempts, next): (i64, Option<String>) = conn.query_row(
+                "SELECT delivery_attempts,next_attempt_at FROM prompt_queue WHERE id=?", [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).unwrap();
+            assert_eq!(attempts, 119, "a draft hold spends no transport attempts");
+            assert!(next.is_some(), "the durable hold must schedule its next check");
+        }
+        assert_eq!(daemon.lifecycle_redelivery_counts.get(&id).copied().unwrap_or(0), 0);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while std::fs::read_to_string(root.path().join("input")).unwrap() != draft {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("only the operator's draft reaches the PTY while held");
+        assert!(daemon.app.mux.get(&name).unwrap().is_composer_dirty());
+
+        daemon.app.mux.get(&name).unwrap()
+            .deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
+        typed_once(&root, &mut daemon, &format!("(msg {id})")).await;
+        settle_injected_writes(&mut daemon).await;
+        assert!(daemon.app.supervisor_draft_hold_notice().is_none());
+        let delivered = queue.message_delivery_report(id).unwrap().unwrap();
+        assert!(delivered.delivered_at.is_some());
+        assert!(delivered.confirmed_at.is_none(), "PTY submit is not an observed Codex model turn");
+    }
+}

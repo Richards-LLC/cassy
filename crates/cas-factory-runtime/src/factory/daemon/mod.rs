@@ -337,7 +337,7 @@ pub struct FactoryDaemon {
     /// been (re)delivered without arriving. Bounds the retry budget so an
     /// undelivered relay reaches a terminal failure instead of retrying
     /// forever at a recipient that is never coming back.
-    lifecycle_redelivery_counts: HashMap<i64, u32>,
+    pub lifecycle_redelivery_counts: HashMap<i64, u32>,
     /// cas-ceae (GH #124/#123): queue rows whose payload this daemon has
     /// already written into the recipient's Agent-Teams inbox and then left
     /// pending because the wake was deferred. Keyed by `prompt_queue.id`.

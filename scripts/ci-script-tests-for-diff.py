@@ -124,7 +124,7 @@ PROVISIONED_INPUTS = {
         "crates/cas-delivery/src/factory_wire/*.rs", "cas-cli/src/cli/factory/mod.rs",
         "Cargo.lock", "Cargo.toml", "cas-cli/Cargo.toml"),
     "scripts/test-journey-bundles.py": ("scripts/journey-bundles.py",),
-    "scripts/test-opencode-slack-policy.mjs": ("crates/cas-mux/src/opencode.rs",),
+    "scripts/test-opencode-slack-policy.mjs": ("crates/cas-mux/src/opencode_plugin/index.mjs",),
     "scripts/test-release-breakup-contracts.py": (
         "scripts/release.sh", "scripts/bootstrap-zig.sh", "scripts/ci_tiers/README.md",
         "scripts/ci_tiers/policy.py", "scripts/ci_tiers/requirements.txt",

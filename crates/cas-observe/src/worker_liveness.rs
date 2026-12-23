@@ -1039,6 +1039,17 @@ pub fn worker_liveness_for_agent(
                 evidence: format!("mapped OpenCode {:?}; {}", mapped.verdict, process.detail),
             };
         }
+        if process.alive == Some(true) {
+            let reason = crate::opencode_liveness::plugin_not_loaded_reason(
+                cas_root,
+                session,
+                agent.metadata.get("worker_account_dir").map(String::as_str),
+            );
+            return Observation {
+                state: Liveness::Stalled,
+                evidence: format!("{reason}; {}", process.detail),
+            };
+        }
     }
     let mut observation = observe(cli, path.as_deref(), process, now, stall_secs);
     if owned_child_advanced && observation.state == Liveness::WaitingForInput {

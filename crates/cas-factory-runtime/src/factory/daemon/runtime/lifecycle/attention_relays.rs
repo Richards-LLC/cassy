@@ -540,7 +540,7 @@ pub(super) fn delivery_relay_factory_session(
 /// fires once per distinct backlog head. A supervisor who reads the oldest
 /// moves the head and gets told about what is still waiting; a supervisor who
 /// reads nothing is not told twice about the same message.
-pub(in super::super) fn enqueue_supervisor_unread_relay(
+pub fn enqueue_supervisor_unread_relay(
     cas_dir: &std::path::Path,
     oldest_sender: &str,
     oldest_id: i64,

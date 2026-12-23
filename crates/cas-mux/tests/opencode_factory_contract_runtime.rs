@@ -159,7 +159,7 @@ impl Factory {
     fn task_for(&self, worker: &str) -> String {
         let created = self.cas("task", json!({
             "action": "create", "title": "Add PROBE.md", "task_type": "chore", "depth": "light", "assignee": worker,
-            "description": "Create PROBE.md holding the single line `opencode live probe`, commit it and park.",
+            "description": "Create PROBE.md holding the single line `opencode-live-probe`, commit it and park.",
             "acceptance_criteria": "PROBE.md is committed on the worker's branch.",
         }));
         created
@@ -235,6 +235,6 @@ fn a_worker_takes_its_task_and_parks_it_untouched() {
     }
     let probe = Command::new("git").args(["show", &format!("factory/{}:PROBE.md", WORKERS[0])])
         .current_dir(factory.root.path().join("remote.git")).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "opencode live probe");
+    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "opencode-live-probe");
     eprintln!("{}", factory.cas("task", json!({"action": "show", "id": task, "full": true})));
 }

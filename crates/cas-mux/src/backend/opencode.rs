@@ -108,7 +108,7 @@ impl Backend for OpenCode {
     /// a cancel also puts the old prompt back there some time later, on top of
     /// whatever was typed next, so a character stands in it meanwhile. The arm
     /// that a first Esc sets can expire under the second (its timer runs from
-    /// an earlier cancel), hence the third. Live on 2.6.7: 28 of 28 cancels.
+    /// an earlier cancel), hence the third. Live on 2.6.7: 23 of 23 cancels.
     fn turn_cancel_bytes(&self) -> &'static [u8] {
         b"\x1b"
     }

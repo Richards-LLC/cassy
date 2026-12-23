@@ -10146,6 +10146,7 @@ async fn message_status_reports_an_expired_commander_mirror_as_suppressed() {
             "Prior supervisor status",
             "*",
             "status",
+            &[],
         )
         .unwrap()
         .unwrap();

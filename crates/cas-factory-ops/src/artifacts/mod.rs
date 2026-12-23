@@ -389,6 +389,17 @@ pub fn publish(
     context: &PublishContext<'_>,
     candidate: &Path,
 ) -> Result<PublishOutcome, PublishError> {
+    publish_with_publisher(context, candidate, None)
+}
+
+/// Publish one file with optional verified supervisor/session authority so
+/// mirrored Commander replies from that same supervisor and session may bind
+/// inline image references without loosening session access checks.
+pub fn publish_with_publisher(
+    context: &PublishContext<'_>,
+    candidate: &Path,
+    publisher: Option<&cas_store::ArtifactSessionPublisher>,
+) -> Result<PublishOutcome, PublishError> {
     let source = PublishSource::inspect(candidate, &context.roots)?;
 
     // Portability is optional: a missing/invalid companion must never prevent
@@ -402,7 +413,7 @@ pub fn publish(
     };
 
     let (artifact, commander_preview_source_recorded) =
-        source.record_local(context.store, &context.roots, &context.task_id)?;
+        source.record_local(context.store, &context.roots, &context.task_id, publisher)?;
     let source = source.path;
 
     let Some(client) = context.cloud.as_ref() else {

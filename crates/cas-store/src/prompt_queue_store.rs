@@ -3901,6 +3901,7 @@ pub trait PromptQueueStore: Send + Sync {
     /// Atomically mirror a completed supervisor turn unless that turn already
     /// sent an explicit operator reply. The turn key also makes daemon replay
     /// and concurrent polls harmless.
+    #[allow(clippy::too_many_arguments)]
     fn mirror_supervisor_turn(
         &self,
         factory_session: &str,
@@ -3911,6 +3912,7 @@ pub trait PromptQueueStore: Send + Sync {
         summary: &str,
         device_id: &str,
         kind: &str,
+        attachments: &[cas_types::ArtifactRef],
     ) -> Result<Option<i64>>;
 
     /// Find the newest verified Commander message for a supervisor and an
@@ -10488,6 +10490,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         summary: &str,
         device_id: &str,
         kind: &str,
+        attachments: &[cas_types::ArtifactRef],
     ) -> Result<Option<i64>> {
         require_operator_session("operator", Some(factory_session))?;
         let event_id = operator_delivery::new_event_identity();
@@ -10534,6 +10537,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                         origin: Some(&QueueOrigin::Daemon),
                         recipient_device_id: Some(device_id),
                         kind: Some(kind),
+                        attachments,
                         dedupe_key: Some(turn_key),
                         ..Default::default()
                     },
@@ -17377,7 +17381,7 @@ mod tests {
         let id = store.mirror_supervisor_turn(
             "factory-a", &format!("commander-mirror:factory-a:{key}"), now, now,
             &serde_json::json!({"message":"Approve the team-only move?", "kind":kind}).to_string(),
-            "pending decision", "*", kind,
+            "pending decision", "*", kind, &[],
         ).unwrap().unwrap();
         backdate(store, id, PROMPT_QUEUE_STALE_TTL_SECS + 60);
         id
@@ -17442,7 +17446,7 @@ mod tests {
             let id = store.mirror_supervisor_turn(
                 "factory-a", &format!("commander-mirror:factory-a:{key}"), now, now,
                 &serde_json::json!({"schema_version":2,"message":key,"summary":key,"device_id":device,"kind":kind,"reply_to":reply_to}).to_string(),
-                key, device, kind,
+                key, device, kind, &[],
             ).unwrap().unwrap();
             if selected { store.record_selected(id).unwrap(); }
             backdate(&store, id, age);
@@ -17592,7 +17596,7 @@ mod tests {
             let id = store.mirror_supervisor_turn(
                 "factory-a", &format!("commander-mirror:factory-a:{label}"), now, now,
                 &format!(r#"{{"message":"Approve the team-only move: {label}","kind":"status"}}"#),
-                label, "*", "status",
+                label, "*", "status", &[],
             ).unwrap().unwrap();
             if label == "delivered" {
                 store.mark_transport_delivered(id).unwrap();
@@ -18958,14 +18962,8 @@ mod tests {
         let now = Utc::now();
         let mirror = store
             .mirror_supervisor_turn(
-                "session",
-                "commander-mirror:session:agent:turn",
-                now,
-                now,
-                r#"{"message":"pane answer","kind":"ask"}"#,
-                "pane mirror",
-                "phone",
-                "ask",
+                "session", "commander-mirror:session:agent:turn", now, now,
+                r#"{"message":"pane answer","kind":"ask"}"#, "pane mirror", "phone", "ask", &[],
             )
             .unwrap()
             .unwrap();

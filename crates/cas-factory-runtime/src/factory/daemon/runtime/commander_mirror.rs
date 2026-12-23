@@ -351,9 +351,10 @@ fn scan_transcripts(
         })
         .collect::<Vec<_>>();
     // cas-bfe3: two registrations of one pane share a transcript. The oldest
-    // registration owns its turns, so each answer reaches Commander once.
+    // registration owns its turns, so each answer reaches Commander once, while
+    // any registration sharing that transcript may authorize inline images
+    // published from that pane.
     supervisors.sort_by(|a, b| (a.registered_at, &a.id).cmp(&(b.registered_at, &b.id)));
-    let mut mirrored_paths = HashSet::new();
     if supervisors.is_empty() {
         return None;
     }
@@ -383,6 +384,17 @@ fn scan_transcripts(
     state.unresolved_warned.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     let current = supervisors.iter().rev().find(|agent| agent.is_alive()).copied();
     let mut attachment = None;
+    struct ResolvedSupervisor<'a> {
+        agent: &'a cas_types::Agent,
+        session_id: &'a str,
+        cli: cas_mux::SupervisorCli,
+        source: (String, cas_mux::SupervisorCli, Option<String>),
+        path: PathBuf,
+        cached_cursor: Option<(u64, Option<SystemTime>)>,
+        publisher_ids: Vec<&'a str>,
+    }
+    let mut groups: Vec<ResolvedSupervisor<'_>> = Vec::new();
+    let mut path_to_group: HashMap<PathBuf, usize> = HashMap::new();
     for agent in supervisors {
         // Supervisor registration persists its own harness under
         // `supervisor_cli`; `worker_cli` names the default child harness.
@@ -481,20 +493,46 @@ fn scan_transcripts(
                 agy_session: (cli == cas_mux::SupervisorCli::Agy).then(|| session_id.to_owned()),
             });
         }
-        if !mirrored_paths.insert(path.clone()) {
+        if let Some(&group_index) = path_to_group.get(&path) {
+            groups[group_index].publisher_ids.push(agent.id.as_str());
             state.cursors.remove(&agent.id);
             continue;
         }
+        let cached_cursor = state
+            .cursors
+            .get(&agent.id)
+            .filter(|cursor| cursor.source == source && cursor.path == path && cursor.path.is_file())
+            .map(|cursor| (cursor.length, cursor.modified));
+        path_to_group.insert(path.clone(), groups.len());
+        groups.push(ResolvedSupervisor {
+            agent,
+            session_id,
+            cli,
+            source,
+            path,
+            cached_cursor,
+            publisher_ids: vec![agent.id.as_str()],
+        });
+    }
+    for ResolvedSupervisor {
+        agent,
+        session_id,
+        cli,
+        source,
+        path,
+        cached_cursor,
+        publisher_ids,
+    } in groups
+    {
         let Ok(metadata) = std::fs::metadata(&path) else {
             state.cursors.remove(&agent.id);
             continue;
         };
         let length = metadata.len();
         let modified = metadata.modified().ok();
-        if cached.is_some_and(|cursor| {
-            cursor.path == path
-                && cursor.length == length
-                && cursor.modified == modified
+        if cached_cursor.is_some_and(|(cached_length, cached_modified)| {
+            cached_length == length
+                && cached_modified == modified
                 && modified.is_some()
         }) {
             continue;
@@ -562,7 +600,15 @@ fn scan_transcripts(
         'turn: for turn in turns {
             // Rows are read back in the order they are written.
             while let Some(note) = notes.next_if(|note| note.at < turn.completed_at) {
-                written &= mirror_note(queue, session, &agent.id, note, &mut state.published_notes);
+                written &= mirror_note(
+                    root,
+                    queue,
+                    session,
+                    &agent.id,
+                    &publisher_ids,
+                    note,
+                    &mut state.published_notes,
+                );
             }
             if resumed_since.is_some_and(|floor| turn.completed_at < floor) {
                 continue;
@@ -655,6 +701,19 @@ fn scan_transcripts(
             if let Some(primary) = reply_to {
                 answered.remove(&primary);
             }
+            let attachments = match resolve_mirrored_inline_attachments(
+                root,
+                session,
+                &publisher_ids,
+                &text,
+            ) {
+                Ok(attachments) => attachments,
+                Err(error) => {
+                    written = false;
+                    tracing::warn!(%error, "could not verify mirrored inline artifact attachments");
+                    continue;
+                }
+            };
             let payload = crate::factory::OperatorReplyPayload {
                 schema_version: 2,
                 reply_to,
@@ -665,6 +724,8 @@ fn scan_transcripts(
                 operator_label: None,
                 kind,
                 options: Vec::new(),
+                // Inline Markdown images resolve via prompt_queue.attachments;
+                // leaving payload.attachments empty avoids duplicate attachment cards.
                 attachments: Vec::new(),
                 reply_to_session: None,
                 task_id: None,
@@ -684,6 +745,7 @@ fn scan_transcripts(
                 &summary,
                 device,
                 kind.as_str(),
+                &attachments,
             ) {
                 Err(error) => {
                     written = false;
@@ -703,7 +765,15 @@ fn scan_transcripts(
             }
         }
         for note in notes {
-            written &= mirror_note(queue, session, &agent.id, note, &mut state.published_notes);
+            written &= mirror_note(
+                root,
+                queue,
+                session,
+                &agent.id,
+                &publisher_ids,
+                note,
+                &mut state.published_notes,
+            );
         }
         // Only acknowledge a snapshot once its rows are durable. A failed
         // queue write retries on the next poll, with store dedupe intact.
@@ -728,9 +798,11 @@ fn scan_transcripts(
 /// Queue one progress note for every paired device. It answers nothing, so it
 /// carries no reply id. False when the row could not be written.
 fn mirror_note(
+    root: &Path,
     queue: &dyn PromptQueueStore,
     session: &str,
     agent_id: &str,
+    publisher_ids: &[&str],
     note: transcript::ProgressNote,
     published: &mut HashSet<String>,
 ) -> bool {
@@ -740,6 +812,18 @@ fn mirror_note(
     }
     let text = bounded_reply(&crate::ai_enrichment::redact_secrets(note.text).0);
     if !text.is_empty() && !no_action_reply(&text) {
+        let attachments = match resolve_mirrored_inline_attachments(
+            root,
+            session,
+            publisher_ids,
+            &text,
+        ) {
+            Ok(attachments) => attachments,
+            Err(error) => {
+                tracing::warn!(%error, "could not verify progress note inline artifact attachments");
+                return false;
+            }
+        };
         let kind = crate::factory::OperatorTurnKind::Progress;
         let summary: String = text.lines().next().unwrap_or("").chars().take(120).collect();
         let payload = serde_json::json!({
@@ -747,7 +831,15 @@ fn mirror_note(
             "device_id": "*", "kind": kind, "attachments": [],
         });
         if let Err(error) = queue.mirror_supervisor_turn(
-            session, &key, note.at, note.at, &payload.to_string(), &summary, "*", kind.as_str(),
+            session,
+            &key,
+            note.at,
+            note.at,
+            &payload.to_string(),
+            &summary,
+            "*",
+            kind.as_str(),
+            &attachments,
         ) {
             tracing::warn!(%error, "supervisor progress note queue write failed");
             return false;
@@ -755,6 +847,312 @@ fn mirror_note(
     }
     published.insert(key);
     true
+}
+
+/// Resolve only inline `![alt](artifact:<id>)` images that were published with
+/// verified supervisor/session authority for this project and session.
+/// Markdown prose is a candidate selector only, never authorization.
+fn resolve_mirrored_inline_attachments(
+    root: &Path,
+    session: &str,
+    publisher_ids: &[&str],
+    text: &str,
+) -> cas_store::Result<Vec<cas_types::ArtifactRef>> {
+    let candidates = inline_artifact_image_ids(text);
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let store = cas_store::SqliteArtifactStore::open(root)?;
+    let mut attachments = Vec::new();
+    for id in candidates {
+        let Some(record) =
+            store.get_published_by_supervisor_session(&id, session, publisher_ids)?
+        else {
+            continue;
+        };
+        if record.revocation.is_some()
+            || !cas_factory_ops::artifacts::is_preview_image(&record.mime)
+        {
+            continue;
+        }
+        let servable = matches!(
+            (record.status.as_str(), record.cloud_artifact_id.as_deref()),
+            ("committed", Some(cloud_id)) if !cloud_id.trim().is_empty()
+        ) || matches!(
+            (record.status.as_str(), record.cloud_artifact_id.as_deref()),
+            ("local", None)
+        );
+        if !servable {
+            continue;
+        }
+        let artifact_ref = cas_types::ArtifactRef {
+            artifact_id: record.id,
+            name: record.name,
+            mime: record.mime,
+            size_bytes: record.size_bytes,
+            sha256: record.sha256,
+        };
+        if artifact_ref.validate().is_ok() {
+            attachments.push(artifact_ref);
+        }
+    }
+    Ok(attachments)
+}
+
+/// Extract candidate artifact ids from Commander's inline image syntax
+/// (`![alt](artifact:<id>)`), skipping fenced code blocks and inline code.
+fn inline_artifact_image_ids(source: &str) -> Vec<String> {
+    if !source.contains("artifact:") {
+        return Vec::new();
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    collect_block_artifact_images(source, true, &mut seen, &mut out);
+    out
+}
+
+fn collect_block_artifact_images(
+    source: &str,
+    parse_callouts: bool,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<String>,
+) {
+    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        if line.trim().is_empty() {
+            index += 1;
+            continue;
+        }
+        if let Some((marker, open_len)) = is_opening_fence(line) {
+            index += 1;
+            while index < lines.len() && !is_closing_fence(lines[index], marker, open_len) {
+                index += 1;
+            }
+            if index < lines.len() {
+                index += 1;
+            }
+            continue;
+        }
+        if let Some(heading) = strip_heading_prefix(line) {
+            extract_inline_artifact_images(heading, seen, out);
+            index += 1;
+            continue;
+        }
+        if parse_callouts && is_callout_start(line) {
+            index += 1;
+            let mut body = Vec::new();
+            while index < lines.len() {
+                let Some(stripped) = strip_quote_prefix(lines[index]) else {
+                    break;
+                };
+                body.push(stripped);
+                index += 1;
+            }
+            collect_block_artifact_images(&body.join("\n"), false, seen, out);
+            continue;
+        }
+        if let Some(content) = strip_list_marker(line) {
+            extract_inline_artifact_images(content, seen, out);
+            index += 1;
+            while index < lines.len()
+                && !lines[index].trim().is_empty()
+                && strip_list_marker(lines[index]).is_none()
+                && lines[index].starts_with(|c: char| c.is_whitespace())
+            {
+                index += 1;
+            }
+            continue;
+        }
+        let mut paragraph = Vec::new();
+        while index < lines.len()
+            && !lines[index].trim().is_empty()
+            && !is_block_start(lines[index], parse_callouts)
+        {
+            paragraph.push(lines[index]);
+            index += 1;
+        }
+        if paragraph.is_empty() {
+            paragraph.push(line);
+            index += 1;
+        }
+        extract_inline_artifact_images(&paragraph.join("\n"), seen, out);
+    }
+}
+
+fn parse_fence(line: &str) -> Option<(u8, usize, &str)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && i < 3 && bytes[i] == b' ' {
+        i += 1;
+    }
+    let marker = *bytes.get(i)?;
+    if marker != b'`' && marker != b'~' {
+        return None;
+    }
+    let start = i;
+    while i < bytes.len() && bytes[i] == marker {
+        i += 1;
+    }
+    let len = i - start;
+    (len >= 3).then_some((marker, len, &line[i..]))
+}
+
+fn is_opening_fence(line: &str) -> Option<(u8, usize)> {
+    let (marker, len, rest) = parse_fence(line)?;
+    (!(marker == b'`' && rest.contains('`'))).then_some((marker, len))
+}
+
+fn is_closing_fence(line: &str, open_marker: u8, open_len: usize) -> bool {
+    parse_fence(line).is_some_and(|(marker, len, rest)| {
+        marker == open_marker && len >= open_len && rest.trim().is_empty()
+    })
+}
+
+fn strip_heading_prefix(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let leading_ws = line.len() - trimmed.len();
+    if line[..leading_ws].chars().count() > 3 {
+        return None;
+    }
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = &trimmed[hashes..];
+    if rest.is_empty() {
+        return Some("");
+    }
+    let after = rest.trim_start();
+    (after.len() < rest.len()).then_some(after)
+}
+
+fn strip_quote_prefix(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let leading_ws = line.len() - trimmed.len();
+    if line[..leading_ws].chars().count() > 3 {
+        return None;
+    }
+    let rest = trimmed.strip_prefix('>')?;
+    Some(rest.strip_prefix(' ').or_else(|| rest.strip_prefix('\t')).unwrap_or(rest))
+}
+
+fn is_callout_start(line: &str) -> bool {
+    let Some(rest) = strip_quote_prefix(line) else {
+        return false;
+    };
+    let rest = rest.trim_end_matches([' ', '\t']);
+    rest.eq_ignore_ascii_case("[!NOTE]")
+        || rest.eq_ignore_ascii_case("[!WARNING]")
+        || rest.eq_ignore_ascii_case("[!CAUTION]")
+}
+
+fn strip_list_marker(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let rest = if let Some(after) = trimmed
+        .strip_prefix('-')
+        .or_else(|| trimmed.strip_prefix('+'))
+        .or_else(|| trimmed.strip_prefix('*'))
+    {
+        after
+    } else {
+        let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        let after_digits = &trimmed[digits..];
+        after_digits
+            .strip_prefix('.')
+            .or_else(|| after_digits.strip_prefix(')'))?
+    };
+    let content = rest.trim_start();
+    (content.len() < rest.len()).then_some(content)
+}
+
+fn is_block_start(line: &str, parse_callouts: bool) -> bool {
+    is_opening_fence(line).is_some()
+        || strip_heading_prefix(line).is_some()
+        || (parse_callouts && is_callout_start(line))
+        || strip_list_marker(line).is_some()
+}
+
+fn is_safe_https_link(url: &str) -> bool {
+    url.len() >= 8
+        && url[..8].eq_ignore_ascii_case("https://")
+        && !url.chars().any(|c| c.is_whitespace() || c == '<' || c == '>')
+}
+
+fn parse_artifact_image_url(raw: &str) -> Option<&str> {
+    let value = raw.trim();
+    let id = value.strip_prefix("artifact:")?;
+    if id.is_empty()
+        || id.len() > 200
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        return None;
+    }
+    Some(id)
+}
+
+fn extract_inline_artifact_images(
+    source: &str,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<String>,
+) {
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'`'
+            && let Some(rel_close) = source[index + 1..].find('`')
+            && rel_close > 0
+        {
+            index = index + 1 + rel_close + 1;
+            continue;
+        }
+        if bytes[index] == b'!'
+            && bytes.get(index + 1) == Some(&b'[')
+            && let Some(rel_label_end) = source[index + 2..].find("](")
+        {
+            let label_end = index + 2 + rel_label_end;
+            if let Some(rel_url_end) = source[label_end + 2..].find(')') {
+                let url_end = label_end + 2 + rel_url_end;
+                if url_end > label_end + 2 {
+                    if let Some(id) = parse_artifact_image_url(&source[label_end + 2..url_end])
+                        && seen.insert(id.to_owned())
+                    {
+                        out.push(id.to_owned());
+                    }
+                    index = url_end + 1;
+                    continue;
+                }
+            }
+        }
+        if bytes[index] == b'['
+            && let Some(rel_label_end) = source[index + 1..].find("](")
+        {
+            let label_end = index + 1 + rel_label_end;
+            if label_end > index + 1
+                && let Some(rel_url_end) = source[label_end + 2..].find(')')
+            {
+                let url_end = label_end + 2 + rel_url_end;
+                if url_end >= label_end + 2 {
+                    let label = &source[index + 1..label_end];
+                    let url = &source[label_end + 2..url_end];
+                    if is_safe_https_link(url) {
+                        extract_inline_artifact_images(label, seen, out);
+                    }
+                    index = url_end + 1;
+                    continue;
+                }
+            }
+        }
+        let ch_len = source[index..].chars().next().map_or(1, char::len_utf8);
+        index += ch_len;
+    }
 }
 
 /// PreInvocation and inbox_poll deliver outside USER_INPUT. Never interpret

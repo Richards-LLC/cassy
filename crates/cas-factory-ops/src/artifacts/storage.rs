@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
-use cas_store::{NewArtifact, PublishedArtifact, SqliteArtifactStore};
+use cas_store::{ArtifactSessionPublisher, NewArtifact, PublishedArtifact, SqliteArtifactStore};
 use cas_types::ARTIFACT_MAX_BYTES;
 use sha2::{Digest, Sha256};
 
@@ -179,6 +179,7 @@ impl PublishSource {
         store: &SqliteArtifactStore,
         roots: &PublishRoots,
         task_id: &str,
+        publisher: Option<&ArtifactSessionPublisher>,
     ) -> Result<(PublishedArtifact, bool), PublishError> {
         let source = &self.path;
         let name = source
@@ -202,7 +203,7 @@ impl PublishSource {
             .and_then(|dir| source.strip_prefix(dir).ok()?.to_str());
         let commander_preview_source_recorded = preview_source.is_some();
         let artifact = store
-            .record_local_with_preview(&record, preview_source)
+            .record_local_with_publication(&record, preview_source, publisher)
             .map_err(|error| PublishError::Store(error.to_string()))?;
 
         Ok((artifact, commander_preview_source_recorded))

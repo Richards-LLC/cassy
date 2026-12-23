@@ -138,10 +138,10 @@ pub use accepted_proposal_store::{
     record_accepted_proposal_target,
 };
 pub use artifact_store::{
-    ARTIFACT_PREVIEW_SOURCE_SCHEMA, ARTIFACT_SCHEMA, ARTIFACT_SCHEMA_STATEMENTS,
-    ARTIFACT_REVOCATION_SCHEMA_STATEMENTS,
-    ArtifactRevocation, NewArtifact, PublishedArtifact,
-    SqliteArtifactStore, list_task_artifacts_with_conn, looks_like_signed_upload_url,
+    ARTIFACT_PREVIEW_SOURCE_SCHEMA, ARTIFACT_REVOCATION_SCHEMA_STATEMENTS, ARTIFACT_SCHEMA,
+    ARTIFACT_SCHEMA_STATEMENTS, ARTIFACT_SESSION_PUBLICATION_SCHEMA, ArtifactRevocation,
+    ArtifactSessionPublisher, NewArtifact, PublishedArtifact, SqliteArtifactStore,
+    list_task_artifacts_with_conn, looks_like_signed_upload_url,
 };
 pub use code_index_purge::{
     BatchedWrites, CODE_WRITE_DEFAULT_BATCH, CODE_WRITE_MAX_BATCH, CodeIndexPurgeStats,

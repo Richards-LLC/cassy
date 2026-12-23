@@ -112,8 +112,9 @@ scripted stand-in model and a stand-in `cas` MCP server, isolated XDG folders an
 | Context reset | `/new` started a new session in the same pane, with a new id. | Live | **Done:** `clear_context` on a named worker recycles it, as for Codex. A supervisor cannot be recycled, so its reset is still refused. |
 | Mouse wheel in the factory pane | PgUp and PgDn scroll the conversation and keep the draft. A wheel event at the column Cassy uses for Grok does nothing. | Live | **Done:** PgUp and PgDn. |
 | Agent files | OpenCode checks its own agent format, and Claude agent files do not fit it, so Cassy installs none. | Source | None: review runs through the supervisor. |
-| Starting a supervisor from Commander | OpenCode has no default model, and Commander's launch sheet cannot name one, so it is not offered. | Source | Gap. Start it with `cas factory` and a model. |
-| Model list in Commander | `opencode models` could supply it; Cassy does not read it. | Source | Gap. Name the model at launch. |
+| Starting a supervisor from Commander | OpenCode has no default model, and Commander's launch sheet cannot name one, so it is not offered. | Source | Gap. Needs a default model for OpenCode, chosen by the operator, or a model field on the sheet; then the hub must accept `opencode` in its launch and reaper checks. Until then use `cas factory` with a model. |
+| Model list in Commander | `opencode models` could supply it; Cassy does not read it. | Source | Gap. Needs a reader for `opencode models` in `model_catalog.rs`. Until then name the model at launch. |
+| Independent review | OpenCode was the only harness Cassy did not ask a review for. | Source | **Done:** required for both roles. Claude, Codex or Antigravity reviews a delivery; an OpenCode supervisor records an epic's verdict itself. |
 
 ### Smallest launch that works
 

@@ -795,25 +795,4 @@ mod tests {
         assert!(output.contains("ID"));
         assert!(output.contains("test"));
     }
-
-    #[test]
-    fn test_default_border_is_unicode() {
-        let table = Table::new();
-        assert_eq!(table.border, Border::Unicode);
-    }
-
-    #[test]
-    fn test_builder_chain() {
-        // Verify builder methods return Self for chaining
-        let table = Table::new()
-            .columns(&["A", "B"])
-            .rows(vec![vec!["1", "2"]])
-            .border(Border::Ascii)
-            .indent(2);
-
-        assert_eq!(table.border, Border::Ascii);
-        assert_eq!(table.indent, 2);
-        assert_eq!(table.cols.len(), 2);
-        assert_eq!(table.rows.len(), 1);
-    }
 }

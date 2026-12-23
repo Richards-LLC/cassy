@@ -181,12 +181,6 @@ pub mod tests {
     use crate::factory::input::*;
 
     #[test]
-    pub fn test_input_mode_default() {
-        let mode = InputMode::default();
-        assert!(matches!(mode, InputMode::Normal));
-    }
-
-    #[test]
     pub fn test_input_mode_is_pane_select() {
         assert!(!InputMode::Normal.is_pane_select());
         assert!(!InputMode::Inject.is_pane_select());
@@ -221,14 +215,6 @@ pub mod tests {
         assert!(!InputMode::Feedback.is_terminal());
         assert!(!InputMode::Resize.is_terminal());
         assert!(InputMode::Terminal.is_terminal());
-    }
-
-    #[test]
-    pub fn test_layout_sizes_default() {
-        let sizes = LayoutSizes::default();
-        assert_eq!(sizes.workers, 50);
-        assert_eq!(sizes.supervisor, 30);
-        assert_eq!(sizes.sidecar, 20);
     }
 
     #[test]

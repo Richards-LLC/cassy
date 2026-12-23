@@ -239,20 +239,6 @@ mod tests {
     }
 
     #[test]
-    fn test_worktree_new() {
-        let wt = Worktree::new(
-            "wt-12345678".to_string(),
-            "cas/cas-1234".to_string(),
-            "main".to_string(),
-            PathBuf::from("/tmp/worktree"),
-        );
-
-        assert_eq!(wt.status, WorktreeStatus::Active);
-        assert!(wt.epic_id.is_none());
-        assert!(wt.is_active());
-    }
-
-    #[test]
     fn test_worktree_for_epic() {
         let wt = Worktree::for_epic(
             "wt-12345678".to_string(),

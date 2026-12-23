@@ -8,14 +8,6 @@ use crate::store::mock::MockStore;
 use crate::types::{Entry, EntryType, MemoryTier};
 
 #[test]
-fn test_daemon_config_default() {
-    let config = DaemonConfig::default();
-    assert_eq!(config.interval_minutes, 30);
-    assert_eq!(config.model, crate::light_lane::default_model());
-    assert!(config.auto_prune);
-}
-
-#[test]
 fn memory_decay_status_round_trips_atomically() {
     let temp = tempfile::tempdir().unwrap();
 

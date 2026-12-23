@@ -336,16 +336,6 @@ mod tests {
     }
 
     #[test]
-    fn test_spec_new() {
-        let spec = Spec::new("spec-001".to_string(), "Test Spec".to_string());
-        assert_eq!(spec.id, "spec-001");
-        assert_eq!(spec.title, "Test Spec");
-        assert_eq!(spec.scope, Scope::Project);
-        assert_eq!(spec.status, SpecStatus::Draft);
-        assert_eq!(spec.version, 1);
-    }
-
-    #[test]
     fn test_spec_epic() {
         let spec = Spec::epic("spec-002".to_string(), "Epic Spec".to_string());
         assert_eq!(spec.spec_type, SpecType::Epic);

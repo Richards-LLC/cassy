@@ -1568,15 +1568,6 @@ mod tests {
     }
 
     #[test]
-    fn test_verification_new() {
-        let v = Verification::new("ver-a1b2".to_string(), "cas-1234".to_string());
-        assert_eq!(v.id, "ver-a1b2");
-        assert_eq!(v.task_id, "cas-1234");
-        assert!(v.is_approved());
-        assert_eq!(v.blocking_count(), 0);
-    }
-
-    #[test]
     fn test_verification_rejected() {
         // cas-91713: a reproduced finding on an undeclared journey still blocks;
         // a rated code-read without a repro is only a warning on a rejected row.

@@ -110,12 +110,6 @@ impl PtyRunnerConfig {
         self
     }
 
-    /// Don't clear the inherited environment
-    pub fn inherit_env(mut self) -> Self {
-        self.clear_env = false;
-        self
-    }
-
     /// Remove an environment variable (prevents inheritance from parent)
     pub fn env_remove(mut self, key: impl Into<String>) -> Self {
         self.env_remove.push(key.into());

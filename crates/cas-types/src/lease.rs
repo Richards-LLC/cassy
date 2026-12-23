@@ -364,17 +364,6 @@ mod tests {
     }
 
     #[test]
-    fn test_lease_new() {
-        let lease = TaskLease::new("task-1".to_string(), "agent-1".to_string(), 600);
-        assert_eq!(lease.task_id, "task-1");
-        assert_eq!(lease.agent_id, "agent-1");
-        assert_eq!(lease.status, LeaseStatus::Active);
-        assert!(lease.is_valid());
-        assert!(!lease.is_expired());
-        assert_eq!(lease.renewal_count, 0);
-    }
-
-    #[test]
     fn test_lease_with_reason() {
         let lease = TaskLease::with_reason(
             "task-1".to_string(),

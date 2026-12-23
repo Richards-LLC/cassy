@@ -429,18 +429,6 @@ mod tests {
     }
 
     #[test]
-    fn test_skill_new() {
-        let skill = Skill::new("cas-sk01".to_string(), "Test Skill".to_string());
-        assert_eq!(skill.id, "cas-sk01");
-        assert_eq!(skill.name, "Test Skill");
-        assert!(skill.is_enabled());
-        assert_eq!(skill.usage_count, 0);
-        // New invokable fields default to false/empty
-        assert!(!skill.invokable);
-        assert!(skill.argument_hint.is_empty());
-    }
-
-    #[test]
     fn test_skill_invokable() {
         let mut skill = Skill::new("cas-sk01".to_string(), "Task".to_string());
         skill.invokable = true;

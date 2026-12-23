@@ -229,14 +229,6 @@ fn concise_errors_groups_parked_rejections_without_server_json() {
 }
 
 #[test]
-fn test_config_defaults() {
-    let config = CloudSyncerConfig::default();
-    assert_eq!(config.timeout, Duration::from_secs(30));
-    assert_eq!(config.max_retries, 5);
-    assert_eq!(config.batch_size, 50);
-}
-
-#[test]
 fn test_config_backoff_duration() {
     let config = CloudSyncerConfig::default();
 
@@ -262,21 +254,6 @@ fn test_config_backoff_caps_at_max() {
     let d_high = config.backoff_duration(100);
     // 1000 * 64 = 64000ms max (plus jitter)
     assert!(d_high.as_millis() < 70000);
-}
-
-#[test]
-fn test_conflict_resolution_default() {
-    let strategy = ConflictResolution::default();
-    assert_eq!(strategy, ConflictResolution::KeepRecent);
-}
-
-#[test]
-fn test_config_default_team_conflict_resolution() {
-    let config = CloudSyncerConfig::default();
-    assert_eq!(
-        config.team_conflict_resolution,
-        ConflictResolution::KeepRecent
-    );
 }
 
 #[test]

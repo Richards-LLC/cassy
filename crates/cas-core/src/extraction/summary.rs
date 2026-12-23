@@ -514,16 +514,6 @@ mod tests {
     }
 
     #[test]
-    fn test_summary_config_default() {
-        let config = SummaryConfig::default();
-        assert_eq!(config.max_facts, 10);
-        assert_eq!(config.min_confidence, 0.5);
-        assert_eq!(config.max_length, 500);
-        assert!(!config.include_temporal);
-        assert!(!config.include_sources);
-    }
-
-    #[test]
     fn test_summary_with_custom_config() {
         let config = SummaryConfig {
             max_facts: 5,

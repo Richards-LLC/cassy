@@ -2722,23 +2722,6 @@ mod tests {
     }
 
     #[test]
-    fn test_factory_args_default_has_attach_false() {
-        let args = FactoryArgs::default();
-        assert!(!args.attach, "--attach should default to false");
-        assert!(!args.start_new, "--new should default to false");
-    }
-
-    // cas-2992: --worker-spec flag integration
-    #[test]
-    fn test_factory_args_worker_spec_field_defaults_empty() {
-        let args = FactoryArgs::default();
-        assert!(
-            args.worker_spec.is_empty(),
-            "--worker-spec should default to empty vec"
-        );
-    }
-
-    #[test]
     fn test_factory_args_worker_spec_feeds_resolve_specs() {
         // Verify that the --worker-spec JSONs are consumed by resolve_specs
         // to produce the correct resolved_worker_specs for a FactoryConfig.

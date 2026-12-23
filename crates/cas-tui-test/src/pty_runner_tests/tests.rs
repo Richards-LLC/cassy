@@ -1,29 +1,6 @@
 use crate::{WaitExt, pty_runner::*};
 
 #[test]
-fn test_config_default() {
-    let config = PtyRunnerConfig::default();
-    assert_eq!(config.cols, 80);
-    assert_eq!(config.rows, 24);
-    assert!(config.clear_env);
-    assert!(config.env.contains_key("TERM"));
-}
-
-#[test]
-fn test_config_builder() {
-    let config = PtyRunnerConfig::with_size(120, 40)
-        .env("FOO", "bar")
-        .cwd("/tmp")
-        .inherit_env();
-
-    assert_eq!(config.cols, 120);
-    assert_eq!(config.rows, 40);
-    assert_eq!(config.env.get("FOO"), Some(&"bar".to_string()));
-    assert_eq!(config.cwd, Some(PathBuf::from("/tmp")));
-    assert!(!config.clear_env);
-}
-
-#[test]
 fn test_output_buffer() {
     let mut buf = OutputBuffer::default();
     assert!(buf.is_empty());

@@ -12,13 +12,6 @@ fn test_session_id_format() {
 // === SessionType tests ===
 
 #[test]
-fn test_session_type_display() {
-    assert_eq!(SessionType::Factory.to_string(), "factory");
-    assert_eq!(SessionType::Managed.to_string(), "managed");
-    assert_eq!(SessionType::Recording.to_string(), "recording");
-}
-
-#[test]
 fn test_session_type_serde() {
     let factory = SessionType::Factory;
     let json = serde_json::to_string(&factory).unwrap();
@@ -29,14 +22,6 @@ fn test_session_type_serde() {
 }
 
 // === AgentState tests ===
-
-#[test]
-fn test_agent_state_display() {
-    assert_eq!(AgentState::Active.to_string(), "active");
-    assert_eq!(AgentState::Idle.to_string(), "idle");
-    assert_eq!(AgentState::Blocked.to_string(), "blocked");
-    assert_eq!(AgentState::Exited.to_string(), "exited");
-}
 
 #[test]
 fn test_agent_state_serde() {

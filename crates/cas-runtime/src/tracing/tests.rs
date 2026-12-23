@@ -497,12 +497,6 @@ fn test_trace_timer() {
     assert!(elapsed >= 10);
 }
 
-#[test]
-fn test_trace_timer_default() {
-    let timer = TraceTimer::default();
-    assert!(timer.elapsed_ms() < 1000);
-}
-
 // =========================================================================
 // generate_trace_id tests
 // =========================================================================

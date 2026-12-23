@@ -73,12 +73,6 @@ impl WaitConfig {
         Self::with_timeout(Duration::from_millis(ms))
     }
 
-    /// Set poll interval
-    pub fn poll_interval(mut self, interval: Duration) -> Self {
-        self.poll_interval = interval;
-        self
-    }
-
     /// Set stable duration for wait_stable
     pub fn stable_duration(mut self, duration: Duration) -> Self {
         self.stable_duration = duration;
@@ -215,25 +209,6 @@ impl WaitExt for PtyRunner {
 #[cfg(test)]
 mod tests {
     use crate::wait::*;
-
-    #[test]
-    fn test_wait_config_default() {
-        let config = WaitConfig::default();
-        assert_eq!(config.timeout, DEFAULT_TIMEOUT);
-        assert_eq!(config.poll_interval, DEFAULT_POLL_INTERVAL);
-        assert_eq!(config.stable_duration, DEFAULT_STABLE_DURATION);
-    }
-
-    #[test]
-    fn test_wait_config_builder() {
-        let config = WaitConfig::with_timeout_ms(1000)
-            .poll_interval(Duration::from_millis(10))
-            .stable_duration(Duration::from_millis(100));
-
-        assert_eq!(config.timeout, Duration::from_millis(1000));
-        assert_eq!(config.poll_interval, Duration::from_millis(10));
-        assert_eq!(config.stable_duration, Duration::from_millis(100));
-    }
 
     #[test]
     fn test_wait_for_text_success() {

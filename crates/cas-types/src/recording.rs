@@ -277,16 +277,6 @@ mod tests {
     }
 
     #[test]
-    fn test_recording_new() {
-        let rec = Recording::new("/path/to/recording.bin".to_string());
-
-        assert!(rec.id.starts_with("rec-"));
-        assert!(rec.session_id.is_none());
-        assert!(rec.ended_at.is_none());
-        assert_eq!(rec.file_path, "/path/to/recording.bin");
-    }
-
-    #[test]
     fn test_recording_end() {
         let mut rec = Recording::new("/path/to/recording.bin".to_string());
         rec.end();

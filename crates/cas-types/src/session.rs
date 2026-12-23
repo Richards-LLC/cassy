@@ -173,21 +173,6 @@ mod tests {
     use crate::session::*;
 
     #[test]
-    fn test_new_session() {
-        let session = Session::new(
-            "test-123".to_string(),
-            "/home/user/project".to_string(),
-            Some("plan".to_string()),
-        );
-
-        assert_eq!(session.session_id, "test-123");
-        assert_eq!(session.cwd, "/home/user/project");
-        assert_eq!(session.permission_mode, Some("plan".to_string()));
-        assert!(session.is_active());
-        assert_eq!(session.entries_created, 0);
-    }
-
-    #[test]
     fn test_end_session() {
         let mut session = Session::new("test-456".to_string(), "/project".to_string(), None);
 

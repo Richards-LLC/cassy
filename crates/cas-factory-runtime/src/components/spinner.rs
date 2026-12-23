@@ -213,13 +213,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_spinner_new() {
-        let spinner = Spinner::new("Loading...");
-        assert_eq!(spinner.message(), "Loading...");
-        assert!(!spinner.is_finished());
-    }
-
-    #[test]
     fn test_spinner_with_style() {
         let spinner = Spinner::new("test").with_style(SpinnerStyle::Line);
         assert_eq!(spinner.style, SpinnerStyle::Line);

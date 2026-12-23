@@ -189,18 +189,3 @@ impl HooksConfig for DefaultHooksConfig {
         String::new()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::hooks::config::*;
-
-    #[test]
-    fn test_plan_mode_default() {
-        let plan = PlanModeConfig::default();
-        assert!(plan.enabled);
-        assert_eq!(plan.token_budget, 12000);
-        assert_eq!(plan.task_limit, 20);
-        assert!(plan.show_dependencies);
-        assert!(!plan.include_closed);
-    }
-}

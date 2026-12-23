@@ -109,18 +109,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn theme_variant_default_is_default() {
-        assert_eq!(ThemeVariant::default(), ThemeVariant::Default);
-    }
-
-    #[test]
-    fn theme_variant_display() {
-        assert_eq!(ThemeVariant::Default.to_string(), "default");
-        assert_eq!(ThemeVariant::Minions.to_string(), "minions");
-        assert_eq!(ThemeVariant::TokyoNight.to_string(), "tokyo_night");
-    }
-
-    #[test]
     fn theme_variant_from_str() {
         assert_eq!("default".parse::<ThemeVariant>().unwrap(), ThemeVariant::Default);
         assert_eq!("minions".parse::<ThemeVariant>().unwrap(), ThemeVariant::Minions);

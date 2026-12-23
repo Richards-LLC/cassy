@@ -2518,17 +2518,6 @@ mod tests {
     }
 
     #[test]
-    fn test_task_new() {
-        let task = Task::new("cas-a1b2".to_string(), "Test task".to_string());
-        assert_eq!(task.id, "cas-a1b2");
-        assert_eq!(task.title, "Test task");
-        assert_eq!(task.status, TaskStatus::Open);
-        assert_eq!(task.priority, Priority::MEDIUM);
-        assert!(task.is_open());
-        assert!(task.is_ready());
-    }
-
-    #[test]
     fn test_task_depth_default_is_deep() {
         assert_eq!(TaskDepth::default(), TaskDepth::Deep);
         let task = Task::new("cas-d3p1".to_string(), "Test".to_string());

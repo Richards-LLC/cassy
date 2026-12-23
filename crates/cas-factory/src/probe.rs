@@ -264,13 +264,4 @@ mod tests {
         std::fs::write(dir.path().join("auth.json"), b"{}").unwrap();
         assert!(codex_auth_present_for(Some(dir.path().to_str().unwrap())));
     }
-
-    /// `None` (and blank string) preserve the original `~/.codex` default
-    /// behavior — cannot assert a specific outcome without mutating the real
-    /// `$HOME`, so this only checks it doesn't panic and returns some bool.
-    #[test]
-    fn codex_auth_present_for_none_delegates_to_default() {
-        let _ = codex_auth_present_for(None);
-        let _ = codex_auth_present_for(Some("   "));
-    }
 }

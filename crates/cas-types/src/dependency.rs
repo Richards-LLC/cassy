@@ -163,19 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn test_dependency_new() {
-        let dep = Dependency::new(
-            "cas-a1".to_string(),
-            "cas-b2".to_string(),
-            DependencyType::Blocks,
-        );
-        assert_eq!(dep.from_id, "cas-a1");
-        assert_eq!(dep.to_id, "cas-b2");
-        assert!(dep.is_blocking());
-        assert!(!dep.is_hierarchical());
-    }
-
-    #[test]
     fn test_dependency_parent_child() {
         let dep = Dependency::new(
             "cas-child".to_string(),

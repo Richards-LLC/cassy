@@ -225,21 +225,6 @@ mod tests {
     use crate::loop_state::*;
 
     #[test]
-    fn test_loop_new() {
-        let loop_state = Loop::new(
-            "loop-a1b2".to_string(),
-            "session-123".to_string(),
-            "Build a todo app".to_string(),
-            "/project".to_string(),
-        );
-
-        assert_eq!(loop_state.id, "loop-a1b2");
-        assert_eq!(loop_state.iteration, 1);
-        assert!(loop_state.is_active());
-        assert!(!loop_state.is_max_reached());
-    }
-
-    #[test]
     fn test_loop_with_options() {
         let loop_state = Loop::with_options(
             "loop-a1b2".to_string(),

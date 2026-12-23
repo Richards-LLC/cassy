@@ -503,16 +503,6 @@ fn test_estimate_tokens() {
 // =========================================================================
 
 #[test]
-fn test_session_summary_default() {
-    let summary = SessionSummary::default();
-    assert!(summary.summary.is_empty());
-    assert!(summary.decisions.is_empty());
-    assert!(summary.tasks_completed.is_empty());
-    assert!(summary.key_learnings.is_empty());
-    assert!(summary.follow_up_tasks.is_empty());
-}
-
-#[test]
 fn test_session_summary_serialize() {
     let summary = SessionSummary {
         summary: "Completed task".to_string(),

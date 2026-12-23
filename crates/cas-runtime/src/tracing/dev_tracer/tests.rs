@@ -52,20 +52,3 @@ fn test_session_id_format() {
     let hex_part = &id[4..];
     assert!(hex_part.chars().all(|c| c.is_ascii_hexdigit()));
 }
-
-#[test]
-fn test_dev_tracer_is_not_enabled_by_default() {
-    // Without explicit init, tracer should not be enabled
-    assert!(!DevTracer::is_enabled());
-}
-
-#[test]
-fn test_dev_tracer_get_returns_none_by_default() {
-    // Without init, get should return None
-    // Note: This test may be affected by other tests that init the global tracer
-    // In practice, run in isolation
-    let tracer = DevTracer::get();
-    // The tracer may or may not be initialized depending on test order
-    // So we just check the return type is correct
-    let _ = tracer;
-}

@@ -129,7 +129,6 @@ runner.wait_stable()?;
 
 // Custom wait config
 let config = WaitConfig::with_timeout_ms(2000)
-    .poll_interval(Duration::from_millis(10))
     .stable_duration(Duration::from_millis(50));
 ```
 

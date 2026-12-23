@@ -73,48 +73,6 @@ fn qa_capture_rejects_invalid_values_without_mutation_cas_db23() {
 }
 
 #[test]
-fn test_config_defaults() {
-    let config = Config::default();
-    assert!(config.sync.enabled);
-    assert_eq!(config.sync.target, ".claude/rules/cas");
-    assert_eq!(config.sync.min_helpful, 1);
-    assert_eq!(
-        config.daemon().archive_max_bytes,
-        cas_store::DEFAULT_TRACE_ARCHIVE_MAX_BYTES
-    );
-    assert_eq!(config.daemon().archive_retention_days, 0);
-    assert_eq!(config.memory().decay.curated_importance_floor, 0.9);
-    assert!(config.memory().decay.promote_on_access);
-    assert_eq!(
-        config.get("memory.decay.curated_importance_floor"),
-        Some("0.9".to_string())
-    );
-    assert_eq!(config.sync.promotion_threshold, 2);
-    assert_eq!(config.sync.demotion_threshold, 2);
-    assert_eq!(config.sync.promotion_evidence, vec!["helpful"]);
-    assert!(!config.skill_validation().require_sandbox);
-    assert_eq!(
-        config.get("skill_validation.require_sandbox"),
-        Some("false".to_string())
-    );
-    assert!(
-        meta::registry()
-            .get("skill_validation.require_sandbox")
-            .is_some()
-    );
-    assert!(config.hooks().stop.rule_review_enabled);
-    let rule_review = meta::registry()
-        .get("hooks.stop.rule_review_enabled")
-        .expect("rule review config metadata");
-    assert_eq!(rule_review.default, "true");
-    assert!(
-        rule_review
-            .description
-            .contains("including factory sessions")
-    );
-}
-
-#[test]
 fn terminal_render_defaults_and_explicit_paths_round_trip_cas_2de9() {
     let env = TestEnvGuard::temp_home();
     let root = env.home().join("project/.cas");

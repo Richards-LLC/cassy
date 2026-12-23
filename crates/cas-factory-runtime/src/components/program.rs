@@ -44,12 +44,6 @@ impl ProgramConfig {
         self.theme = theme;
         self
     }
-
-    /// Set the tick rate.
-    pub fn with_tick_rate(mut self, duration: Duration) -> Self {
-        self.tick_rate = duration;
-        self
-    }
 }
 
 /// Run an interactive component in inline mode.
@@ -295,22 +289,6 @@ mod tests {
 
         // Toggle view writes 2 lines (2 newlines)
         assert_eq!(lines, 2);
-    }
-
-    #[test]
-    fn test_program_config_defaults() {
-        let config = ProgramConfig::default();
-        assert_eq!(config.tick_rate, Duration::from_millis(100));
-    }
-
-    #[test]
-    fn test_program_config_builder() {
-        let theme = ActiveTheme::default_dark();
-        let config = ProgramConfig::default()
-            .with_theme(theme)
-            .with_tick_rate(Duration::from_millis(50));
-
-        assert_eq!(config.tick_rate, Duration::from_millis(50));
     }
 
     #[test]

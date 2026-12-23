@@ -47,13 +47,6 @@ fn standard_codex_recipe() -> (String, String) {
     )
 }
 
-#[test]
-fn live_matrix_uses_active_standard_codex_recipe() {
-    let (model, effort) = standard_codex_recipe();
-    assert!(!model.is_empty());
-    assert!(!effort.is_empty());
-}
-
 fn codex_0156_available() -> bool {
     std::process::Command::new("codex")
         .arg("--version")

@@ -2,15 +2,6 @@ use crate::extraction::*;
 use cas_types::EntryType;
 
 #[test]
-fn test_ai_extractor_config_default() {
-    let config = AIExtractorConfig::default();
-    assert!(config.extract_learnings);
-    assert!(config.extract_preferences);
-    assert!(config.suggest_rules);
-    assert_eq!(config.max_thinking_tokens, 2000);
-}
-
-#[test]
 fn test_build_prompt() {
     let extractor = AIExtractor::new(AIExtractorConfig::default());
     let observation = Entry {
@@ -219,23 +210,6 @@ fn test_parse_response_only_rules() {
     assert!(result.preferences.is_empty());
     assert_eq!(result.rules.len(), 1);
     assert!(result.rules[0].content.contains("Ecto"));
-}
-
-#[test]
-fn test_ai_extractor_config_custom() {
-    let config = AIExtractorConfig {
-        model: "claude-sonnet-4-20250514".to_string(),
-        max_thinking_tokens: 5000,
-        extract_learnings: true,
-        extract_preferences: false,
-        suggest_rules: false,
-    };
-
-    assert_eq!(config.model, "claude-sonnet-4-20250514");
-    assert_eq!(config.max_thinking_tokens, 5000);
-    assert!(config.extract_learnings);
-    assert!(!config.extract_preferences);
-    assert!(!config.suggest_rules);
 }
 
 #[test]

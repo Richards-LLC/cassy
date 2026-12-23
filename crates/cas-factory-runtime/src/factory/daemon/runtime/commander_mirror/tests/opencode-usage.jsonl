@@ -1,0 +1,8 @@
+{"timestamp":"2026-12-23T05:25:35.196Z","type":"session_started"}
+{"timestamp":"2026-12-23T05:25:36.522Z","type":"turn_started","id":"evt_2a15cb281001OEtDitF2QjkYFo"}
+{"timestamp":"2026-12-23T05:25:36.524Z","type":"prompt","id":"msg_2a15cb259001Bc8VDItHzwFo06","text":"Report the fixed usage for this local probe."}
+{"timestamp":"2026-12-23T05:25:36.544Z","type":"tool_started","id":"call_usage_probe","name":"shell","input":{"command":"true"}}
+{"timestamp":"2026-12-23T05:25:36.636Z","type":"tool_ended","id":"call_usage_probe","error":false}
+{"timestamp":"2026-12-23T05:25:36.652Z","type":"step_usage","id":"msg_2a15cb28f001zeffBTQjaBVup4","model":{"id":"stand-in","providerID":"ledger-proof","variant":"default"},"tokens":{"input":85,"output":20,"reasoning":5,"cache":{"read":15,"write":0}}}
+{"timestamp":"2026-12-23T05:25:36.668Z","type":"step_usage","id":"msg_2a15cb307001QbUghyPr8qbMkU","model":{"id":"stand-in","providerID":"ledger-proof","variant":"default"},"tokens":{"input":100,"output":24,"reasoning":7,"cache":{"read":23,"write":0}}}
+{"timestamp":"2026-12-23T05:25:36.668Z","type":"turn_ended","outcome":"succeeded","text":"Usage recorded."}

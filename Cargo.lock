@@ -648,7 +648,6 @@ dependencies = [
  "assert_cmd",
  "axum",
  "base64 0.22.1",
- "cas-claude",
  "cas-cloud",
  "cas-code",
  "cas-core",

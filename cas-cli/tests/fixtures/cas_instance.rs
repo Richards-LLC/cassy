@@ -21,18 +21,6 @@ pub struct CasInstance {
 }
 
 impl CasInstance {
-    /// Create a new CAS command configured for this instance
-    pub fn cas_cmd(&self) -> Command {
-        let mut cmd = Command::new(cas::test_paths::cas_binary());
-        configure_isolated_home(&mut cmd, self.temp_dir.path());
-        cmd.current_dir(self.temp_dir.path());
-        cmd.env("CAS_DIR", &self.cas_dir);
-        // Clear CAS_ROOT to prevent env pollution from parent shell
-        cmd.env_remove("CAS_ROOT");
-        cmd.env("CAS_SKIP_FACTORY_TOOLING", "1");
-        cmd
-    }
-
     /// Open a connection to the CAS database
     fn open_db(&self) -> Connection {
         Connection::open(self.cas_dir.join("cas.db")).expect("Failed to open CAS database")
@@ -109,28 +97,6 @@ impl CasInstance {
         )
         .expect("Failed to insert task");
         id
-    }
-
-    /// Start a task (set status to in_progress)
-    pub fn start_task(&self, task_id: &str) {
-        let conn = self.open_db();
-        let now = Self::now();
-        conn.execute(
-            "UPDATE tasks SET status = 'in_progress', updated_at = ?1 WHERE id = ?2",
-            params![now, task_id],
-        )
-        .expect("Failed to start task");
-    }
-
-    /// Close a task
-    pub fn close_task(&self, task_id: &str) {
-        let conn = self.open_db();
-        let now = Self::now();
-        conn.execute(
-            "UPDATE tasks SET status = 'closed', closed_at = ?1, close_reason = 'Test complete', updated_at = ?1 WHERE id = ?2",
-            params![now, task_id],
-        )
-        .expect("Failed to close task");
     }
 
     /// Create a rule and return its ID

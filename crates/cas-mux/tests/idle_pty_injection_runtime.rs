@@ -4,7 +4,7 @@
 //!
 //! `#[ignore]` — spawns a real child process attached to a real PTY (not
 //! mocked), so it's excluded from the default `cargo test` gate per this
-//! repo's live/e2e convention (see `cas-cli/tests/e2e/factory_e2e/lifecycle.rs`).
+//! repo's live/e2e convention.
 //! Run explicitly:
 //!   cargo test -p cas-mux --test idle_pty_injection_runtime -- --ignored --nocapture
 //!

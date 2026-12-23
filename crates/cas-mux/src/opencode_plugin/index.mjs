@@ -1,8 +1,8 @@
 // Cassy's OpenCode 2.x plugin: records what this worker's own session does and
 // holds the Slack rule. OpenCode runs it inside the worker's private server.
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const CAS_SESSION_ID = process.env.CAS_SESSION_ID || "";
 // The launcher picks this id and also passes it as `--session`, so no other
@@ -66,6 +66,22 @@ function toolEnded(event) {
   });
 }
 
+// A worktree lives inside the main checkout, so OpenCode loads that checkout's
+// guidance on top of the worktree's own copy. Keep only the worktree's.
+function mainCheckoutGuidanceFilter() {
+  const checkout = process.env.CAS_ROOT && dirname(process.env.CAS_ROOT);
+  if (!checkout || realpathSync(checkout) === realpathSync(DIRECTORY)) return () => {};
+  const isFrom = (folder) => (file) => ["AGENTS.md", "CLAUDE.md"].some((name) => file.startsWith(`Instructions from: ${join(realpathSync(folder), name)}\n`));
+  const [isOwn, isMain] = [isFrom(DIRECTORY), isFrom(checkout)];
+  return ({ system }) => {
+    for (const part of system) {
+      const guidance = part.metadata?.experimental?.instructions?.find(({ key }) => key === "core/instructions")?.text;
+      const files = guidance?.split(/\n\n(?=Instructions from: )/) ?? [];
+      if (files.some(isOwn)) part.text = part.text.replace(guidance, () => files.filter((file) => !isMain(file)).join("\n\n"));
+    }
+  };
+}
+
 // Consult the same policy as Claude/Grok before dispatching a Slack tool or
 // proxy call. No shell interpolation: the tool arguments travel on stdin.
 function violetDispatch(code) {
@@ -115,6 +131,7 @@ async function start(ctx) {
   // The rule applies to every session here, a subagent's included.
   await ctx.tool.hook("execute.before", async (event) => { await enforceSlackPolicy(event); toolStarted(event); });
   await ctx.tool.hook("execute.after", toolEnded);
+  await ctx.session.hook("context", mainCheckoutGuidanceFilter());
 
   mkdirSync(STATE_DIR, { recursive: true });
   // A plugin reload mid-turn keeps what is already recorded.

@@ -1727,14 +1727,15 @@ impl CasService {
         }
 
         // Codex's `/clear` resets in place but leaves no record Cassy can
-        // attribute to a worker until its next turn (cas-c3f3), so a lone Codex
-        // worker is recycled, which Cassy can confirm. Mixed `all_workers`
-        // calls refuse their Codex recipients below.
+        // attribute to a worker until its next turn (cas-c3f3), and OpenCode's
+        // `/new` starts a session its plugin does not follow. A lone worker of
+        // either is recycled, which Cassy can confirm. Mixed `all_workers`
+        // calls refuse those recipients below.
         // cas-24f3: resolve the harness exactly as the recycle recipe does, so
         // a Codex row misrecorded as Claude is not sent down the Claude path.
         if recipients.len() == 1
             && recipients[0].role == AgentRole::Worker
-            && context_reset_cli(&recipients[0]) == cas_mux::SupervisorCli::Codex
+            && resets_by_recycling(context_reset_cli(&recipients[0]))
         {
             let mut recycle_req = req;
             recycle_req.action = "recycle_worker".to_string();
@@ -1774,6 +1775,14 @@ impl CasService {
 
         for agent in recipients {
             let cli = context_reset_cli(&agent);
+            if resets_by_recycling(cli) && agent.role == AgentRole::Worker {
+                refusals.push(format!(
+                    "{}: Cassy cannot confirm an in-place reset of a worker on this harness, so it \
+                     is reset by recycling it. Name it (clear_context target={}) to do that.",
+                    agent.name, agent.name
+                ));
+                continue;
+            }
             if reset::context_reset_command(cli).is_none() {
                 refusals.push(format!(
                     "{}: {}",
@@ -1788,15 +1797,6 @@ impl CasService {
                      it until its next turn, and a supervisor cannot be recycled, so Cassy did not \
                      attempt a reset.",
                     agent.name
-                ));
-                continue;
-            }
-            if cli == cas_mux::SupervisorCli::Codex {
-                refusals.push(format!(
-                    "{}: a Codex worker is reset by recycling it, because its in-place /clear leaves \
-                     nothing Cassy can attribute to the worker until its next turn. Name it \
-                     (clear_context target={}) to recycle it.",
-                    agent.name, agent.name
                 ));
                 continue;
             }

@@ -2,7 +2,7 @@
 // Exercise the shipped OpenCode plugin source with a fixture hook executable.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -23,11 +23,13 @@ else console.log('{}');
 // Node treats the extensionless executable as CommonJS; use a CJS wrapper.
 await writeFile(join(bin, 'hook.mjs'), stub.split('\n').slice(1).join('\n'));
 await writeFile(join(bin, 'cas'), `#!${process.execPath}\nimport('file://' + __dirname + '/hook.mjs');\n`, { mode: 0o755 });
-const previous = Object.fromEntries(['PATH', 'CAS_SESSION_ID', 'CAS_OPENCODE_SESSION_ID', 'CAS_ROOT', 'CASSY_TEST_DECISION', 'CASSY_TEST_CAPTURE'].map((key) => [key, process.env[key]]));
+const previous = Object.fromEntries(['PATH', 'CAS_SESSION_ID', 'CAS_OPENCODE_SESSION_ID', 'CAS_ROOT', 'PWD', 'CASSY_TEST_DECISION', 'CASSY_TEST_CAPTURE'].map((key) => [key, process.env[key]]));
 process.env.PATH = bin;
 process.env.CAS_SESSION_ID = 'opencode-test';
 process.env.CAS_OPENCODE_SESSION_ID = 'ses_own';
-process.env.CAS_ROOT = root;
+process.env.CAS_ROOT = join(root, '.cas');
+process.env.PWD = join(root, '.cas/worktrees/one');
+await mkdir(process.env.PWD, { recursive: true });
 process.env.CASSY_TEST_CAPTURE = captured;
 const { default: plugin } = await import('../crates/cas-mux/src/opencode_plugin/index.mjs');
 // OpenCode 2.x's plugin context: tool hooks by name, and one event stream for
@@ -37,6 +39,7 @@ let deliver;
 let handled;
 const stop = await plugin.setup({
   tool: { hook: async (name, callback) => { hooks[name] = callback; } },
+  session: { hook: async (name, callback) => { hooks[name] = callback; } },
   event: { async *subscribe() {
     for (;;) {
       const event = await new Promise((resolve) => { deliver = resolve; handled?.(); });
@@ -46,7 +49,7 @@ const stop = await plugin.setup({
 });
 const send = (type, sessionID) => new Promise((resolve) => { handled = resolve; deliver({ type, data: { sessionID } }); });
 const before = (tool, input = {}, sessionID = 'ses_own', id = 'call_1') => hooks['execute.before']({ tool, sessionID, id, input });
-const state = async () => JSON.parse(await readFile(join(root, 'opencode/sessions/opencode-test.json'), 'utf8'));
+const state = async () => JSON.parse(await readFile(join(root, '.cas/opencode/sessions/opencode-test.json'), 'utf8'));
 after(async () => {
   stop();
   for (const [key, value] of Object.entries(previous)) {
@@ -74,6 +77,19 @@ test('records busy, idle and tools of its own session only', async () => {
   assert.equal(idle.liveness, 'idle');
   assert.equal(idle.active_tool, null);
   assert.equal(idle.last_tool.success, false);
+});
+test("the main checkout's guidance is dropped only beside the worktree's own", async () => {
+  const real = await realpath(root);
+  const file = (path, text = 'rules') => `Instructions from: ${path}\n${text}`;
+  const [own, main, parent] = [file(`${real}/.cas/worktrees/one/AGENTS.md`), file(`${real}/AGENTS.md`), file('/AGENTS.md')];
+  const sent = (...files) => {
+    const text = files.join('\n\n');
+    const part = { text: `role\n\n${text}\n\ndate`, metadata: { experimental: { instructions: [{ key: 'core/instructions', text }] } } };
+    hooks.context({ system: [{ text: 'role' }, part] });
+    return part.text;
+  };
+  assert.equal(sent(own, main, parent), `role\n\n${own}\n\n${parent}\n\ndate`);
+  assert.equal(sent(main, parent), `role\n\n${main}\n\n${parent}\n\ndate`);
 });
 test('denial propagates before the Slack tool can run', async () => {
   process.env.CASSY_TEST_DECISION = 'deny';

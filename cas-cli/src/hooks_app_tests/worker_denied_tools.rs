@@ -356,6 +356,16 @@ fn a_worker_reaches_production_only_through_the_read_only_login() {
     for command in PRODUCTION_REACH {
         assert!(refused(command, cwd.as_path()), "{command}");
     }
+    // cas-fc54: the refusal offers the read-only login only while the worktree holds its file.
+    std::fs::create_dir(worktree.path().join(".git")).unwrap();
+    for provisioned in [false, true] {
+        if provisioned {
+            std::fs::write(worktree.path().join(".env.cas-prod-ro"), "").unwrap();
+        }
+        let reason = denial(handle_pre_tool_use(&bash(PRODUCTION_REACH[0], &cwd), Some(&cas_root)).unwrap()).expect("refused");
+        assert!(crate::gates::codes_in(&reason).contains(&"H-17"), "{reason}");
+        assert_eq!(reason.contains(crate::db_branch::READONLY_ENV_FILE), provisioned, "{reason}");
+    }
     let redirected = format!(
         "printf '%s\\n' 'DATABASE_URL=postgresql://app:fixture@ep-prod-1.us-east-2.aws.neon.tech/neondb' >> '{}'",
         clone.path().join("artifacts/neon.txt").display()

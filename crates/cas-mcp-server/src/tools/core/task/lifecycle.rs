@@ -664,6 +664,7 @@ impl CasCore {
         };
 
         if task.assignee.is_some() {
+            assignment_warning.push_str(&crate::task_assignment::privileged_assignment_note(&self.cas_root, &task));
             assignment_warning.push_str(&epic_lane::assignment_branch_note(&self.cas_root, task_store.as_ref(), &task));
             assignment_warning.push_str(&epic_lane::published_release_note(&self.cas_root, task_store.as_ref(), &task));
         }

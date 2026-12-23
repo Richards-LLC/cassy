@@ -85,7 +85,7 @@ pub(super) fn denial(input: &HookInput, tool: &str, cas_root: Option<&Path>) -> 
         if invocations.iter().any(|(name, args)| neon_cli_reaches_production(name, args, input, cas_root, &copies))
             || reaches_foreign_database(&invocations, &assignments, &copies)
         {
-            return Some((true, production_database_refusal()));
+            return Some((true, production_database_refusal(Path::new(&input.cwd))));
         }
         return denied_cli(&policy, &invocations).map(|cli| (false, cli_refusal(&cli)));
     }
@@ -409,14 +409,25 @@ fn cli_refusal(cli: &str) -> String {
     )
 }
 
-fn production_database_refusal() -> String {
+/// The refusal names the read-only login only when its file is in the worktree `cwd` is in.
+/// Presence is all it checks; the file holds a password and is never read here.
+fn production_database_refusal(cwd: &Path) -> String {
     use crate::db_branch::{READONLY_ENV_FILE, READONLY_ENV_VAR};
+    let worktree = cwd.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(cwd);
+    let read = if worktree.join(READONLY_ENV_FILE).is_file() {
+        format!(
+            "To read production, run `. ./{READONLY_ENV_FILE} && psql \"${READONLY_ENV_VAR}\"` from \
+             your worktree root; Postgres refuses writes through it."
+        )
+    } else {
+        "No read-only production login is provisioned in this worktree; to read production, ask \
+         the supervisor to act."
+            .to_string()
+    };
     format!(
         "🚫 PRODUCTION DATABASE (GH #907): factory workers do not change a production Neon \
          branch, fetch its credentials, or point a database client at a Neon endpoint other than \
-         their own copy or the read-only production login. To read production, run \
-         `. ./{READONLY_ENV_FILE} && psql \"${READONLY_ENV_VAR}\"`: task start writes that file into \
-         your worktree, and Postgres refuses writes through it. To write, use your own copy: the \
+         their own copy or the read-only production login. {read} To write, use your own copy: the \
          supervisor's db_branch_create writes its DATABASE_URL to .env.cas-db in your worktree, \
          then `. ./.env.cas-db` and `psql \"$DATABASE_URL\"`. {}",
         blocker_steps("db branch for <task-id>", NEED)

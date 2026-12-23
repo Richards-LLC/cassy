@@ -106,6 +106,85 @@ pub fn test_policy_note(text: &str) -> String {
         .collect()
 }
 
+// gate[N-118 notice]: Task asks a worker for privileged production actions
+const PRIVILEGED_PRODUCTION_CODE: &str = "N-118";
+
+/// Whether `text` asks for production work the worker guards keep with the supervisor: a
+/// denied service's promotion, rollout, production deploy or credentials, a denied CLI or MCP
+/// call, or a production database change. A prohibition ("no production migration") is not a request.
+fn asks_for_privileged_production(text: &str, denied_clis: &[String], denied_tools: &[String]) -> bool {
+    use std::sync::LazyLock;
+    static PRODUCTION: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
+        r"(?i)\b(?:production|prod)\b|\bprimary\s+(?:database|db|branch|migrations?)\b|\bneon\s+primary\b").unwrap());
+    static DATABASE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
+        r"(?i)\b(?:neon(?:ctl)?|database|db|postgres\w*|migrat\w*)\b").unwrap());
+    static DATABASE_CHANGE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
+        r"(?i)\b(?:migrat\w*|appl(?:y|ied|ying)|reset|delete|drop|truncate|restore|backfill|writ(?:e|es|ing)\s+to)\b").unwrap());
+    static RELEASE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
+        r"(?i)\b(?:promot\w*|roll(?:ing|ed)?[- ]?(?:out|back)|credentials?)\b").unwrap());
+    static DEPLOY: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)\b(?:re)?deploy\w*").unwrap());
+    static MCP_CALL: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)\bmcp__\w+").unwrap());
+    static PROHIBITION: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
+        r"(?i)^\W*(?:no|never|do not|don't)\s|\b(?:no|not|never|without|don't|avoid|instead of|rather than)\s+(?:\w+\s+){0,3}`?$").unwrap());
+
+    let services: Vec<String> = denied_clis.iter().map(String::as_str)
+        .chain(denied_tools.iter().flat_map(|pattern| pattern.split('*')).flat_map(|part| part.split("__")))
+        .map(|name| name.trim().trim_matches('_').to_ascii_lowercase())
+        .filter(|name| !name.is_empty() && name != "mcp")
+        .collect();
+    let clis: Vec<String> = denied_clis.iter().map(|cli| cli.trim()).filter(|cli| !cli.is_empty()).map(regex::escape).collect();
+    let cli_call = (!clis.is_empty()).then(|| regex::Regex::new(
+        &format!(r"(?i)`(?:npx\s+(?:-y\s+)?)?(?:{})(?:@\S+)?\s", clis.join("|"))).expect("escaped CLI names"));
+
+    text.split(['\n', ';']).flat_map(|line| line.split(". ")).any(|sentence| {
+        let requested = |found: &regex::Match| !PROHIBITION.is_match(&sentence[..found.start()]);
+        let asks = |pattern: &regex::Regex| pattern.find_iter(sentence).any(|found| requested(&found));
+        // Whole words: `vercel.json` names a file, not the service.
+        let names_service = sentence
+            .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
+            .any(|word| services.iter().any(|service| word.trim_matches('.').eq_ignore_ascii_case(service)));
+        let production = PRODUCTION.is_match(sentence);
+        (names_service && (asks(&RELEASE) || (production && asks(&DEPLOY))))
+            || (production && DATABASE.is_match(sentence) && asks(&DATABASE_CHANGE))
+            || cli_call.as_ref().is_some_and(asks)
+            || MCP_CALL.find_iter(sentence).any(|call| {
+                let name = call.as_str().to_ascii_lowercase();
+                services.iter().any(|service| name.contains(service.as_str())) && requested(&call)
+            })
+    })
+}
+
+/// Advice for a supervisor staffing `task` to a worker; it never refuses, and the worker
+/// guards decide on their own. Empty for ordinary work.
+pub fn privileged_production_note(cas_dir: &Path, task: &Task, brief: Option<&str>) -> String {
+    let factory = crate::config::Config::load(cas_dir).ok().and_then(|config| config.factory)
+        .or_else(|| crate::config::load_global_config().factory)
+        .unwrap_or_default();
+    let asks = [task.title.as_str(), task.description.as_str(), brief.unwrap_or_default()].into_iter()
+        .any(|text| asks_for_privileged_production(text, &factory.worker_denied_clis, &factory.worker_denied_mcp_tools));
+    if !asks {
+        return String::new();
+    }
+    crate::gates::tag(PRIVILEGED_PRODUCTION_CODE, format!(
+        "\nWarning: {} asks for privileged production actions a factory worker cannot complete. Workers do not use \
+         operator-authenticated CLIs or MCP tools, H-09 refuses operator credential stores, and H-17 refuses production \
+         database changes. Keep those steps with the supervisor and staff the worker on the rest. Nothing was refused.",
+        task.id,
+    ))
+}
+
+/// [`privileged_production_note`] for a task already assigned; a supervisor's own task needs none.
+pub fn privileged_assignment_note(cas_dir: &Path, task: &Task) -> String {
+    let Some(assignee) = task.assignee.as_deref() else { return String::new() };
+    let supervisor = crate::store::open_agent_store(cas_dir).ok()
+        .and_then(|store| store.list(None).ok())
+        .is_some_and(|agents| agents.iter()
+            .filter(|agent| cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name))
+            .max_by_key(|agent| agent.registered_at)
+            .is_some_and(|agent| agent.role == AgentRole::Supervisor));
+    if supervisor { String::new() } else { privileged_production_note(cas_dir, task, None) }
+}
+
 // gate[N-108 notice]: Acceptance proof depends on a later delivery stage
 const LATE_ACCEPTANCE_PROOF_CODE: &str = "N-108";
 

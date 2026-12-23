@@ -860,6 +860,7 @@ impl CloudSyncer {
         let proofs = self.pull_hooks.take_task_proofs(&mut task);
         let strategy = team.map(|_| self.config.team_conflict_resolution);
         let sync_id = uuid::Uuid::new_v4().to_string();
+        self.begin_pull(self.cloud_config.active_team_id().as_deref());
         self.save_with_provenance(store, task_id, provenance.as_deref(), |store| {
             self.upsert_task_with_owner_preference(
                 store, task.clone(), true, strategy, &sync_id, "merge_task_pull",
@@ -1142,7 +1143,7 @@ impl CloudSyncer {
             if local.status == TaskStatus::AwaitingMerge
                 && incoming_is_owner && !origins_differ
                 && !peer_close_ends_local_park(&local, &task)
-                && self.queue.task_has_revision_conflict(&task.id)?
+                && self.queue.task_has_revision_conflict(&task.id, self.pulled_team().as_deref())?
                 && (task.deliverables.delivery_cycle > local.deliverables.delivery_cycle
                     || has_explicit_remote_reopen(&local, &task)
                     || (task.deliverables.factory_branch_anchor != local.deliverables.factory_branch_anchor
@@ -1203,9 +1204,8 @@ impl CloudSyncer {
         pull: &TaskPull,
         result: &mut SyncResult,
     ) -> Result<Option<UpsertResult>, CasError> {
-        let TaskPull { project_id, sync_id, source, .. } = *pull;
-        let pulled_team = self.pulled_team.lock().ok().and_then(|team| team.clone());
-        let pulled_team = pulled_team.as_deref();
+        let TaskPull { sync_id, source, .. } = *pull;
+        let pulled_team = self.pulled_team();
         if revision.is_none() && !matches!(outcome, Ok(UpsertResult::Updated)) { return Ok(None) }
         let local = store.get(&remote.id)?;
         // GH #2318: a delivery regression is a settled local-wins decision,
@@ -1220,10 +1220,11 @@ impl CloudSyncer {
         // A store veto may represent an in-flight delivery, live execution or
         // a concurrent mutation. It is not a settled local-wins decision and
         // must stay an explicit conflict until that authority permits a pull.
+        let refused = can_reconcile
+            && self.queue.task_has_revision_conflict(&remote.id, pulled_team.as_deref())?;
+        let replay_park = refused && local.status == TaskStatus::AwaitingMerge;
         let mut applied = None;
         if can_reconcile {
-            let replay_park = local.status == TaskStatus::AwaitingMerge
-                && self.queue.task_has_revision_conflict(&remote.id)?;
             let adopts_remote = replay_park
                 && !matches!(remote.status, TaskStatus::Open | TaskStatus::InProgress);
             // The one exception to the conflict rule: when Cloud refused a park,
@@ -1252,7 +1253,9 @@ impl CloudSyncer {
                     "revision_settlement",
                 )?;
                 if !matches!(written, UpsertResult::Updated) {
-                    self.queue.park_revision_conflicts(EntityType::Task, &remote.id, self.config.max_retries)?;
+                    self.queue.park_revision_conflicts(
+                        EntityType::Task, &remote.id, pulled_team.as_deref(), self.config.max_retries,
+                    )?;
                     result.errors.push(revision_reconciliation_required(EntityType::Task.as_str(), &remote.id));
                     return Ok(None);
                 }
@@ -1265,17 +1268,12 @@ impl CloudSyncer {
                 applied = Some(UpsertResult::Updated);
             }
         }
-        // The stored base can be above this scope's revision: the ledger is
-        // shared with the other scope. Lower it only where this scope refused
-        // an upload on it; any other lower revision is an old replay.
-        let rebase = can_reconcile
-            && self.queue.revision(EntityType::Task, &remote.id)? > revision
-            && self.queue.revision_conflicts(
-                EntityType::Task, pulled_team, project_id, self.config.max_retries,
-            )?.iter().any(|(id, _)| *id == remote.id);
+        // A settled park took Cloud's text, so that counts as replaced.
+        let replaced = Ok(UpsertResult::Updated);
+        let outcome = if replay_park { &replaced } else { outcome };
         let team_id = crate::store::share_policy::resolve_team_id(&self.cloud_config);
         self.settle_pulled_revision(
-            EntityType::Task, &remote.id, revision, outcome, can_reconcile, rebase,
+            EntityType::Task, &remote.id, revision, outcome, can_reconcile, refused,
             |previous_payload| {
                 // Scope is stored in the intent/queued wire body, not in the
                 // task table. Preserve that authority when loading canonical state.
@@ -1312,7 +1310,7 @@ impl CloudSyncer {
         };
         for (id, _) in conflicts {
             if let Err(error) =
-                self.queue.park_revision_conflicts(EntityType::Task, &id, self.config.max_retries)
+                self.queue.park_revision_conflicts(EntityType::Task, &id, team_id, self.config.max_retries)
             {
                 let line = unsaved_row_error("Task", &id, &error);
                 if !result.errors.contains(&line) { result.errors.push(line); }

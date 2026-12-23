@@ -211,7 +211,8 @@ const CLOSE_NOTE: &str = "closed with proof";
 /// edge waits for the task. The task was edited again after the refusal.
 /// `given_up`: an earlier full pull parked the row and moved the pull position
 /// past it, and an operator then retried the queue.
-async fn refused_team_close(given_up: bool) -> (
+/// `team_only`: false queues every edit for the personal scope too.
+async fn refused_team_close(given_up: bool, team_only: bool) -> (
     super::pull_rig::PullRig,
     Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
     serde_json::Value,
@@ -237,8 +238,10 @@ async fn refused_team_close(given_up: bool) -> (
         "pulled_at": "2026-12-01T01:00:00Z",
     })]);
 
+    let mut config = rig.cloud_config();
+    Arc::make_mut(&mut config).team_only = team_only;
     let writer = crate::store::SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
-        .with_cloud_config(rig.cloud_config());
+        .with_cloud_config(config);
     writer.add_dependency(&Dependency::new(next.id, task.id.clone(), DependencyType::Blocks)).unwrap();
     task.status = TaskStatus::Closed;
     task.closed_at = Some(chrono::Utc::now());
@@ -250,7 +253,7 @@ async fn refused_team_close(given_up: bool) -> (
     task.description = "edited after the refusal".into();
     writer.update(&task).unwrap();
     if given_up {
-        rig.queue.park_revision_conflicts(EntityType::Task, &task.id, 5).unwrap();
+        rig.queue.park_revision_conflicts(EntityType::Task, &task.id, Some(super::pull_rig::PullRig::TEAM), 5).unwrap();
         rig.queue.set_metadata(&rig.position_key(), "2026-12-01T00:00:00Z").unwrap();
         assert_eq!(rig.queue.retry_failed(5).unwrap(), 2);
     }
@@ -263,7 +266,7 @@ async fn refused_team_close(given_up: bool) -> (
 #[tokio::test]
 async fn a_pull_settles_a_refused_close_on_the_lower_team_revision() {
     for given_up in [false, true] {
-        let (rig, accepted, _) = refused_team_close(given_up).await;
+        let (rig, accepted, _) = refused_team_close(given_up, true).await;
 
         let pulled = rig.pull();
         assert_eq!(pulled.errors, Vec::<String>::new(), "given_up={given_up}");
@@ -299,11 +302,15 @@ async fn a_pull_settles_a_refused_close_on_the_lower_team_revision() {
 #[tokio::test]
 async fn a_refused_close_stays_unresolved_without_authority() {
     for case in ["foreign", "no revision", "other scope"] {
-        let (mut rig, _, mut wire) = refused_team_close(false).await;
+        let (mut rig, _, mut wire) = refused_team_close(false, true).await;
         match case {
             "foreign" => wire["origin_project"] = "elsewhere".into(),
             "no revision" => drop(wire.as_object_mut().unwrap().remove("revision")),
-            _ => rig.team = false,
+            // The personal scope is at the revision stored here.
+            _ => {
+                rig.team = false;
+                wire["revision"] = "4".into();
+            }
         }
         rig.answer([serde_json::json!({"tasks": [wire], "pulled_at": "2026-12-01T01:00:00Z"})]);
         rig.pull();
@@ -316,4 +323,97 @@ async fn a_refused_close_stays_unresolved_without_authority() {
             (Some("revision_conflict"), Some(outcome)), "{case}",
         );
     }
+}
+
+/// The queued uploads of the closed task: the personal one, then the team's.
+fn queued_closes(rig: &super::pull_rig::PullRig) -> [crate::QueuedSync; 2] {
+    let mut rows: Vec<_> = rig.queue.list_all(10).unwrap().into_iter()
+        .filter(|row| row.entity_id == "cas-closed").collect();
+    rows.sort_by_key(|row| row.team_id.clone().unwrap_or_default());
+    rows.try_into().unwrap()
+}
+
+/// `cas cloud pull --full` reads the personal scope first. Its revision, equal
+/// to the stored one or above it, settled the team's refusal: the team pull
+/// after it saw none, kept the base, and the close was refused for good.
+#[tokio::test]
+async fn a_personal_pull_leaves_the_refused_team_close_to_the_team_pull() {
+    for personal in ["4", "5"] {
+        let (mut rig, accepted, wire) = refused_team_close(false, false).await;
+        let mut row = wire.clone();
+        row["revision"] = personal.into();
+        let team_body = rig.bodies.lock().unwrap()[0].clone();
+        rig.answer([serde_json::json!({"tasks": [row], "pulled_at": "2026-12-01T01:00:00Z"})]);
+        rig.team = false;
+        rig.pull();
+        let [_, team] = queued_closes(&rig);
+        assert_eq!((team.last_reason.as_deref(), team.last_outcome.as_deref()), (Some("revision_conflict"), Some("rejected")));
+
+        rig.team = true;
+        rig.answer([team_body]);
+        assert_eq!(rig.pull().errors, Vec::<String>::new(), "personal={personal}");
+        let pushed = rig.push();
+        assert_eq!((pushed.pushed_tasks, pushed.pushed_task_dependencies), (1, 1), "personal={personal}");
+        assert_eq!(accepted.lock().unwrap()[0]["revision"], "1");
+    }
+}
+
+/// A team pull, whether it settles the team's refusal or not, says nothing
+/// about the personal upload: its text, retries and refusal stay.
+#[tokio::test]
+async fn a_team_pull_leaves_the_held_personal_upload_as_it_is() {
+    let (rig, accepted, mut wire) = refused_team_close(false, false).await;
+    rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict', last_outcome = 'rejected', retry_count = 2
+             WHERE team_id = '' AND entity_type = 'task'");
+    let held = |rig| format!("{:?}", queued_closes(rig)[0]);
+    let before = held(&rig);
+    let team_body = rig.bodies.lock().unwrap()[0].clone();
+    wire.as_object_mut().unwrap().remove("revision");
+    rig.answer([serde_json::json!({"tasks": [wire], "pulled_at": "2026-12-01T01:00:00Z"})]);
+    rig.pull();
+    assert_eq!(queued_closes(&rig)[1].last_outcome.as_deref(), Some("reconciliation_required"));
+    assert_eq!(held(&rig), before, "unresolved team pull");
+
+    rig.queue.retry_failed(5).unwrap();
+    rig.answer([team_body]);
+    assert_eq!(rig.pull().errors, Vec::<String>::new());
+    assert_eq!(queued_closes(&rig)[1].last_reason, None);
+    assert_eq!(held(&rig), before, "settled team pull");
+    assert_eq!(rig.push().pushed_tasks, 1);
+    assert_eq!(accepted.lock().unwrap()[0]["revision"], "1");
+}
+
+/// A park that only the personal scope refused is no refused team park, whose
+/// text a team pull replaces with Cloud's.
+#[tokio::test]
+async fn a_park_refused_in_the_personal_scope_keeps_its_text_in_a_team_pull() {
+    let (rig, _, mut wire) = refused_team_close(false, false).await;
+    let mut parked = rig.tasks.get("cas-closed").unwrap();
+    parked.status = TaskStatus::AwaitingMerge;
+    parked.closed_at = None;
+    rig.tasks.update(&parked).unwrap();
+    rig.sql("UPDATE sync_queue SET last_reason = IIF(team_id = '', 'revision_conflict', NULL)");
+    wire["revision"] = "8".into();
+    rig.answer([serde_json::json!({"tasks": [wire], "pulled_at": "2026-12-01T01:00:00Z"})]);
+    rig.pull();
+    let kept = rig.tasks.get("cas-closed").unwrap();
+    assert_eq!((kept.status, kept.description), (TaskStatus::AwaitingMerge, parked.description));
+}
+
+/// A sync pushes before it pulls. The round whose pull settles the refusal also
+/// sends the close and the edge that waited for it.
+#[tokio::test]
+async fn one_sync_delivers_a_refused_close_and_its_dependent_edge() {
+    let (mut rig, accepted, _) = refused_team_close(false, true).await;
+    let synced = rig.sync();
+    assert_eq!((synced.pushed_tasks, synced.pushed_task_dependencies), (1, 1), "{:?}", synced.errors);
+    assert!(rig.queue.list_all(10).unwrap().is_empty());
+    let mut sent = accepted.lock().unwrap()[0].clone();
+    assert_eq!((&sent["status"], &sent["revision"]), (&"closed".into(), &"1".into()));
+
+    sent["revision"] = "2".into();
+    sent["project_id"] = super::pull_rig::PullRig::PROJECT.into();
+    rig.answer([serde_json::json!({"tasks": [sent], "pulled_at": "2026-12-01T02:00:00Z"})]);
+    assert_eq!(rig.sync().errors, Vec::<String>::new());
+    assert_eq!(accepted.lock().unwrap().len(), 1, "the close was uploaded twice");
 }

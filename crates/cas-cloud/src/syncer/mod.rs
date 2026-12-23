@@ -737,7 +737,7 @@ impl CloudSyncer {
                 .get(&(entity.as_str().to_string(), entity_id.to_string()))
                 .copied()
         });
-        let team = self.pulled_team.lock().ok().and_then(|team| team.clone());
+        let team = self.pulled_team();
         let waiting = if keep_recent {
             self.queue.waiting_since(entity, entity_id, team.as_deref())?
         } else {
@@ -780,6 +780,11 @@ impl CloudSyncer {
                 revision,
             );
         }
+    }
+
+    /// The team whose rows the current pull reads; `None` in a personal one.
+    fn pulled_team(&self) -> Option<String> {
+        self.pulled_team.lock().ok().and_then(|team| team.clone())
     }
 
     /// Forget the previous pull's rows and start one of `team`'s, or a personal one.

@@ -202,6 +202,8 @@ pub fn opencode_ledger_totals_model_usage_once_per_completed_turn() {
     let end: Value = serde_json::from_str(capture.next().unwrap()).unwrap();
     let mut before_end: Vec<Value> = capture.map(|line| serde_json::from_str(line).unwrap()).collect();
     before_end.reverse();
+    crate::factory_worker_runs::record_launch(&f.root, "turn-agent",
+        DateTime::parse_from_rfc3339("2026-12-23T05:25:36.600Z").unwrap().into()).unwrap();
 
     f.append(&before_end);
     f.scan();
@@ -214,6 +216,7 @@ pub fn opencode_ledger_totals_model_usage_once_per_completed_turn() {
     let rows = f.rows();
     assert_eq!(rows.len(), 1);
     let turn = &rows[0];
+    assert_eq!(turn["actions"], serde_json::json!(["check"]));
     assert_eq!(turn["input_tokens"], 223);
     assert_eq!(turn["output_tokens"], 56);
     assert_eq!(turn["spend"]["cached_input_tokens"], 38);
@@ -507,6 +510,16 @@ pub fn turn_prose_only_counts_for_operator_or_verified_question() {
         f.append(&f.input("stall-wake", &format!("[cas #{stall_id} agent-authored 0s first] idle"), 58));
         f.append(&f.end("stall-wake", "Done", 59)); f.scan();
         assert_eq!(f.rows().last().unwrap()["notice_kind"], "stall_alert");
+        // cas-be9355a1: agy stamps whole seconds. A launch in a turn's last
+        // second counts there, and not again in a turn that starts in it.
+        crate::factory_worker_runs::record_launch(&f.root, "turn-agent",
+            DateTime::parse_from_rfc3339("2026-11-02T12:00:41.500Z").unwrap().into()).unwrap();
+        for (id, start, actions) in [("launch", 40, serde_json::json!(["check"])), ("next", 41, serde_json::json!([]))] {
+            f.append(&f.input(id, "Detached job exited", start));
+            f.append(&f.end(id, "Done.", start + 1));
+            f.scan();
+            assert_eq!(f.rows().last().unwrap()["actions"], actions, "{cli:?} {id}");
+        }
     }
 }
 
@@ -625,7 +638,10 @@ pub fn grok_completed_factory_turn_uses_native_usage_and_queue_provenance() {
         None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
     // Shape observed in live Grok updates.jsonl (ACP session/update).
     let update = |at, body| serde_json::json!({"timestamp":at,"method":"session/update","params":{
-        "sessionId":"grok-native","update":body,"_meta":{"promptId":"prompt-1","turnStartMs":1793617200000i64,"agentTimestampMs":at * 1000i64}}});
+        "sessionId":"grok-native","update":body,"_meta":{"promptId":"prompt-1","turnStartMs":1793617200000i64,"agentTimestampMs":at * 1000i64 + 615}}});
+    // cas-be9355a1: a launch in the turn's last second, which the row's own clock cuts off.
+    crate::factory_worker_runs::record_launch(&root, &agent.id,
+        DateTime::from_timestamp_millis(1793617203400).unwrap()).unwrap();
     let rows = [
         update(1793617200i64, serde_json::json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":format!("Message from director: [cas #{id} agent-authored 0s first] review")}})),
         update(1793617201, serde_json::json!({"sessionUpdate":"tool_call","toolCallId":"tool-1","rawInput":{"tool_name":"cas__task","tool_input":{"action":"update","id":"cas-test"}},"_meta":{"x.ai/tool":{"name":"use_tool"}}})),
@@ -644,7 +660,7 @@ pub fn grok_completed_factory_turn_uses_native_usage_and_queue_provenance() {
     assert_eq!(events.len(), 1, "one Grok native turn, including after restart");
     let payload = serde_json::to_value(&events[0].payload).unwrap();
     assert_eq!(payload["woken_by"], "director");
-    assert_eq!(payload["actions"], serde_json::json!(["task_mutation"]));
+    assert_eq!(payload["actions"], serde_json::json!(["task_mutation", "check"]));
     assert_eq!(payload["no_op"], false);
     assert_eq!(payload["input_tokens"], 30);
     assert_eq!(payload["output_tokens"], 5);

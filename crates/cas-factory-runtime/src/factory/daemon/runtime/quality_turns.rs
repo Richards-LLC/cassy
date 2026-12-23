@@ -62,6 +62,8 @@ struct Cursor {
     /// its alert needs.
     outbox: VecDeque<(NewQualityEvent, Vec<String>, Option<Refusal>)>,
     legacy_actors: Vec<String>,
+    /// Latest launch credited to a turn, so no launch counts twice.
+    credited_launch: Option<DateTime<Utc>>,
     native_session: Option<String>,
     applied_settings: Option<(String, Option<String>)>,
     retry_at: Option<Instant>,
@@ -89,6 +91,8 @@ struct Cursor {
 struct Pending {
     id: String,
     started: Option<DateTime<Utc>>,
+    /// The turn's end in milliseconds, where its row's own time is in seconds.
+    ended: Option<DateTime<Utc>>,
     wake: Option<WakeChannel>,
     notice_kind: Option<String>,
     may_answer: bool,
@@ -762,6 +766,7 @@ impl Pending {
         Self {
             id: id.to_owned(),
             started: at,
+            ended: None,
             wake: None,
             notice_kind: None,
             may_answer: false,
@@ -921,6 +926,7 @@ impl Cursor {
             worker_name: None,
             outbox: VecDeque::new(),
             legacy_actors: Vec::new(),
+            credited_launch: None,
             native_session,
             applied_settings: None,
             retry_at: None,
@@ -940,12 +946,32 @@ impl Cursor {
 
     fn complete(&mut self, at: Option<DateTime<Utc>>, root: &Path) {
         let Some(at) = at else { return };
-        let Some(turn) = self.pending.take() else {
+        let Some(mut turn) = self.pending.take() else {
             return;
         };
         self.clear_boundary = Some(at);
         if self.since.is_some_and(|since| at < since) {
             return;
+        }
+        if let Some(started) = turn.started {
+            // A whole-second clock cuts off the turn's last second.
+            let until = turn.ended.unwrap_or(if at.timestamp_subsec_nanos() == 0 {
+                at + chrono::Duration::seconds(1)
+            } else {
+                at
+            });
+            let from = self.credited_launch
+                .map_or(started, |credited| started.max(credited + chrono::Duration::nanoseconds(1)));
+            let launched = std::iter::once(&self.source.agent_id).chain(&self.legacy_actors).filter_map(|worker| {
+                crate::factory_worker_runs::last_launch(root, worker, from, until).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "could not read detached check launches");
+                    None
+                })
+            }).max();
+            if launched.is_some() {
+                self.credited_launch = launched;
+                turn.actions.insert(TurnAction::Check);
+            }
         }
         let usage = if turn.messages.is_empty() {
             turn.usage
@@ -1617,6 +1643,7 @@ impl Cursor {
                     return;
                 };
                 turn.id = id.to_owned();
+                turn.ended = meta["agentTimestampMs"].as_i64().and_then(DateTime::from_timestamp_millis);
                 turn.usage = update["usage"]["inputTokens"]
                     .as_u64()
                     .zip(update["usage"]["outputTokens"].as_u64());
@@ -1665,6 +1692,7 @@ impl Cursor {
             self.applied_settings = None;
             self.refusal_streak = None;
             self.refused.clear();
+            self.credited_launch = None;
             self.agy_cmd_occurrences.clear();
         }
         #[cfg(any(test, feature = "test-support"))]

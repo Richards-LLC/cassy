@@ -13,14 +13,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Run {
     id: String,
-    worker_id: String,
+    pub(crate) worker_id: String,
     pub worker: String,
     session: Option<String>,
     pub task: Option<String>,
     pub repo: PathBuf,
     log: PathBuf,
     log_offset: u64,
-    started_at: DateTime<Utc>,
+    pub(crate) started_at: DateTime<Utc>,
     pub pid: Option<u32>,
     fingerprint: Option<u64>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -115,6 +115,41 @@ pub fn spans(
         .into_iter()
         .map(|run| (run.worker_id, run.worker, run.started_at, run.finished_at))
         .collect())
+}
+
+fn launches_path(root: &Path, worker_id: &str) -> PathBuf {
+    let name = worker_id.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "_");
+    root.join("worker-launches").join(name)
+}
+
+/// Records a detached check whose runner process has started.
+pub fn record_launch(root: &Path, worker_id: &str, at: DateTime<Utc>) -> Result<()> {
+    use std::io::Write;
+    let path = launches_path(root, worker_id);
+    std::fs::create_dir_all(root.join("worker-launches"))?;
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    file.write_all(format!("{}\n", at.to_rfc3339()).as_bytes())?;
+    Ok(())
+}
+
+/// The worker's latest detached check launch in `[from, until)`.
+pub fn last_launch(
+    root: &Path,
+    worker_id: &str,
+    from: DateTime<Utc>,
+    until: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>> {
+    let launches = match std::fs::read_to_string(launches_path(root, worker_id)) {
+        Ok(launches) => launches,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(launches
+        .lines()
+        .filter_map(|line| DateTime::parse_from_rfc3339(line).ok())
+        .map(|at| at.with_timezone(&Utc))
+        .filter(|at| *at >= from && *at < until)
+        .max())
 }
 
 /// Only a distinct live worker owning this checkout can receive a result.

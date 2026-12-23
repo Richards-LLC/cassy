@@ -119,22 +119,59 @@ impl OpenCodeAt {
     }
 
     /// Every model a new launch from here could name, as `provider/model`.
-    ///
-    /// OpenCode copies the user's logins into a database only when it creates
-    /// it. A kept one would miss a later login and hold on to a removed one.
     pub fn models(&self) -> Result<Vec<String>, String> {
-        let state = std::env::temp_dir().join(format!("cassy-opencode-{}", uuid::Uuid::new_v4()));
-        let mut config = self.config("model-list", None)?;
-        config.env.push((DATABASE_ENV.to_string(), state.join("opencode.db").display().to_string()));
-        config.env.push(("XDG_STATE_HOME".to_string(), state.join("state").display().to_string()));
-        let mut folder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-        folder.create(&state).map_err(|error| format!("could not create {}: {error}", state.display()))?;
-        let listed = listed_models(&config);
-        std::fs::remove_dir_all(&state).map_err(|error| format!("could not remove {}: {error}", state.display()))?;
-        listed
+        with_fresh_database(&self.config("model-list", None)?, listed_models)
     }
+
+    /// Check the DeepSeek API login that OpenCode imports for a new worker.
+    pub fn check_deepseek_login(&self) -> Result<(), String> {
+        check_deepseek_login(&self.config("login-check", None)?)
+    }
+}
+
+/// OpenCode imports the user's logins when it creates a database. Keep that
+/// copy in a private directory and remove it even if the probe fails.
+fn with_fresh_database<T>(
+    config: &PtyConfig,
+    run: impl FnOnce(&PtyConfig) -> Result<T, String>,
+) -> Result<T, String> {
+    let state = tempfile::Builder::new()
+        .prefix("cassy-opencode-")
+        .tempdir()
+        .map_err(|error| format!("could not create private OpenCode probe directory: {error}"))?;
+    let mut probe_config = config.clone();
+    for (key, file) in [(DATABASE_ENV, "opencode.db"), ("XDG_STATE_HOME", "state")] {
+        probe_config.env.push((key.to_string(), state.path().join(file).display().to_string()));
+    }
+    let result = run(&probe_config);
+    state.close().map_err(|error| format!("could not remove private OpenCode probe directory: {error}"))?;
+    result
+}
+
+fn check_deepseek_login(config: &PtyConfig) -> Result<(), String> {
+    with_fresh_database(config, |probe_config| {
+        // Project settings can make a provider list models without a login.
+        // Auth list reports connection metadata. Never relay its raw output.
+        let output = probe(probe_config, Some(&["auth", "list", "--format", "json", "--standalone"]), PROBE_BUDGET)?;
+        let unavailable = "OpenCode could not list its logins. Check that OpenCode 2.6.7 or a supported version is installed, then retry";
+        if !output.success {
+            return Err(unavailable.to_string());
+        }
+        let providers: Vec<serde_json::Value> = serde_json::from_str(&output.stdout)
+            .map_err(|_| unavailable.to_string())?;
+        let logged_in = providers.iter().any(|provider| {
+            provider["id"] == "deepseek"
+                && provider["connections"].as_array().into_iter().flatten().any(|connection| {
+                    connection["type"] == "credential" && connection["method"] == "key"
+                })
+        });
+        if logged_in {
+            return Ok(());
+        }
+        Err(format!(
+            "OpenCode has no DeepSeek API login that a new worker can use for {DEEPSEEK_MODEL}. Add the DeepSeek key as an API login in OpenCode's auth.json (under XDG_DATA_HOME/opencode, or ~/.local/share/opencode by default), then retry. On OpenCode 2.6.7, `opencode auth login` saves to the current database and new workers use their own databases"
+        ))
+    })
 }
 
 /// `local` or `local-<name>`: a provider that claims a server on this machine.
@@ -247,6 +284,9 @@ pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
 
     if model.split_once('/').is_some_and(|(provider, _)| is_local_provider(provider)) {
         local_endpoint(config, &model, PROBE_BUDGET)?;
+    }
+    if model == DEEPSEEK_MODEL {
+        check_deepseek_login(config)?;
     }
     let listed = listed_models(config)?;
     if !listed.contains(&model) {
@@ -383,7 +423,8 @@ case "$1" in
   debug) echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"http://127.0.0.1:1/v1"}}}}},ADDRESS]'; exit 0 ;;
   models)
     case "$OPENCODE_CONFIG_CONTENT" in *'"mcp"'*|*'"plugins"'*) echo "a listing started Cassy" >&2; exit 1 ;; esac
-    [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\n'; exit 0 ;;
+    [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\ndeepseek/deepseek-flash\n'; exit 0 ;;
+  auth) echo '[]'; exit 0 ;;
 esac
 code=0
 for flag in "$@"; do
@@ -457,6 +498,9 @@ exit $code
         assert!(["local/qwen3.9", "local/other"].iter().all(|part| wrong.contains(part)), "{wrong}");
         let missing = settle(None, "").unwrap_err();
         assert!(missing.contains("provider/model"), "{missing}");
+
+        let missing_login = settle(Some(DEEPSEEK_MODEL), "").unwrap_err();
+        assert!(missing_login.contains("auth.json"), "{missing_login}");
     }
 
     #[cfg(unix)]

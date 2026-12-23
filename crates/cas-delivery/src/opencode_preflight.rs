@@ -232,23 +232,26 @@ pub fn require_supported_selector(
 /// Whether a launch from `at` can run `selector` now: its receipt, then its
 /// server, its hosted key or its login.
 pub fn preflight_opencode_model(selector: &str, at: &OpenCodeAt) -> Result<(), String> {
-    preflight_model(selector, at, || at.models())
+    preflight_model(selector, at, || Ok(at.models()?.iter().any(|model| model == selector)))
 }
 
 fn preflight_model(
     selector: &str,
     at: &OpenCodeAt,
-    offered: impl FnOnce() -> Result<Vec<String>, String>,
+    offered: impl FnOnce() -> Result<bool, String>,
 ) -> Result<(), String> {
     let claim = require_supported_selector(selector, at, None)?;
     let identity = &claim.serving_identity;
     match claim.route {
         ServingRoute::Local => preflight_local_endpoint(&identity.endpoint, &identity.model, MODEL_PREFLIGHT_TIMEOUT),
-        // OpenCode offers a hosted provider's models only with a login for it.
-        ServingRoute::HostedLogin if offered()?.iter().any(|model| model == selector) => Ok(()),
-        ServingRoute::HostedLogin => Err(format!(
-            "OpenCode has no DeepSeek login that a new worker can use, so it does not offer {selector}. Add your DeepSeek API key to ~/.local/share/opencode/auth.json as {{\"deepseek\": {{\"type\": \"api\", \"key\": \"...\"}}}}, then retry. `opencode auth login` is not enough: OpenCode 2.x keeps that login where new workers don't see it"
-        )),
+        ServingRoute::HostedLogin => {
+            at.check_deepseek_login()?;
+            if offered()? {
+                Ok(())
+            } else {
+                Err(format!("OpenCode does not offer {selector}. Check that it is enabled in your OpenCode settings"))
+            }
+        }
         _ => preflight_hosted_from_env(selector, MODEL_PREFLIGHT_TIMEOUT).map(|_| ()),
     }
 }
@@ -279,7 +282,7 @@ pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel
     let mut models: Vec<OpenCodeLaunchModel> = offered.iter().cloned().chain(missing).map(|id| {
         let checked = checked(&id);
         let reason = if checked {
-            preflight_model(&id, at, || Ok(offered.clone())).err()
+            preflight_model(&id, at, || Ok(offered.contains(&id))).err()
         } else {
             Some("Not checked with Cassy yet".to_string())
         };
@@ -1115,6 +1118,7 @@ mod tests {
         git(&["init", "-q"]);
         let scratch = tempfile::tempdir().unwrap();
         env.set("TMPDIR", scratch.path());
+        // A configured provider lists its models even without credentials.
         // Like 2.6.7, only a database it creates gets the user's logins.
         let script = r#"#!/bin/sh
 set -e
@@ -1129,8 +1133,13 @@ case "$*" in
       echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:5004/v1"}}}}}]'
     fi ;;
   models*)
-    printf 'deepseek/flash\nlocal-qwen4/qwen4-35b\n'
-    if [ -s "$OPENCODE_DB" ]; then echo deepseek/deepseek-flash; fi ;;
+    printf 'local-qwen4/qwen4-35b\ndeepseek/deepseek-flash\ndeepseek/flash\n' ;;
+  'auth list --format json --standalone')
+    if [ -s "$OPENCODE_DB" ]; then
+      echo '[{"id":"deepseek","name":"DeepSeek","connections":[{"type":"credential","id":"fixture","label":"Default","method":"key"}]}]'
+    else
+      echo '[{"id":"deepseek","name":"DeepSeek","connections":[{"type":"env","name":"DEEPSEEK_API_KEY"}]}]'
+    fi ;;
 esac
 "#;
         let opencode = bin.path().join("opencode");
@@ -1142,6 +1151,7 @@ esac
             [("local-qwen4/qwen4-35b", true), ("deepseek/deepseek-flash", true), ("deepseek/flash", false)]);
         assert!(models[2].reason.is_some());
         assert!(models[1].reason.as_deref().is_some_and(|reason| reason.contains("auth.json")), "{models:?}");
+        assert!(preflight_opencode_model(cas_pty::DEEPSEEK_MODEL, &at).unwrap_err().contains("auth.json"));
         std::fs::write(dirs::home_dir().unwrap().join("login"), "key").unwrap();
         let ready = &opencode_launch_models(&at).unwrap()[0];
         assert_eq!((ready.id.as_str(), &ready.reason), ("deepseek/deepseek-flash", &None));

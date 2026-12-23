@@ -765,14 +765,6 @@ pub(super) struct ScopedProofReceipt {
     pub(super) head: Option<String>,
 }
 
-pub(super) fn scoped_proof_receipt_field(line: &str, field: &str) -> Option<String> {
-    let lower = line.to_ascii_lowercase();
-    let start = lower.find(&field.to_ascii_lowercase())? + field.len();
-    let value = line[start..].split_whitespace().next()?;
-    let value = value.trim_matches(|character: char| ",;)]}".contains(character));
-    (!value.is_empty()).then(|| value.to_string())
-}
-
 pub(super) fn scoped_proof_note_receipt(notes: &str) -> Option<ScopedProofReceipt> {
     // A later proof note may supersede an earlier partial receipt after a
     // supervisor expands the required target set. Keep the latest passing

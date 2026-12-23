@@ -18,7 +18,6 @@
 //! generation in flight, so a late one is ignored, and writes are applied
 //! before reads (review M2/M3).
 
-use crate::factory::daemon::mcp_hooks::mcp;
 use cas_observe::orphan_recovery::{DeathRelay, UnstampedWorkerDeath};
 use cas_observe::transcripts::UsageLimitEvidence;
 use std::collections::HashMap;
@@ -390,7 +389,7 @@ impl RelayJobs {
             jobs,
             "verifier-launch-retry",
             Lane::Blocking,
-            mcp().verifier_factory_store_budget(),
+            cas_review_facts::verdict::VERIFIER_FACTORY_STORE_BUDGET,
             work,
         )
     }

@@ -214,15 +214,6 @@ pub(super) fn terminal_close_lock(cas_root: &std::path::Path, task_id: &str) -> 
     }
 }
 
-pub fn required_verification_type(task_type: TaskType) -> VerificationType {
-    if task_type == TaskType::Epic {
-        VerificationType::Epic
-    } else {
-        VerificationType::Task
-    }
-
-}
-
 pub(super) fn delivery_audit_text_is_portable(value: &str) -> bool {
     delivery_audit_text_rejection(value).is_none()
 }

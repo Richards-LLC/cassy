@@ -72,6 +72,7 @@ const ENFORCEMENT_MODULES: &[&str] = &[
     "crates/cas-notices/src/close_recovery",
     "crates/cas-notices/src/timing",
     "crates/cas-landing/src",
+    "crates/cas-review-facts/src",
     "crates/cas-factory-ops/src/gates",
     "crates/cas-factory-ops/src/worktree/git/branch_ops",
     "crates/cas-factory-ops/src/worktree/git/porcelain",

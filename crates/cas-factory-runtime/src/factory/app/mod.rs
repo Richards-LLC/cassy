@@ -518,9 +518,7 @@ fn file_mtime(path: &std::path::Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
 
-pub fn epic_branch_name(title: &str, epic_id: &str) -> String {
-    services().epic_branch_name(title, epic_id)
-}
+pub use cas_review_facts::epic_branch::epic_branch_name;
 
 impl FactoryApp {
     /// Set the watchdog badge; true when it changed and the frame is dirty.

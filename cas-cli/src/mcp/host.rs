@@ -17,7 +17,6 @@ use crate::cli::integrate::violet::load_machine_credentials_into_process_env_exc
 use crate::error::MemError;
 use crate::ops::fleet::{self, FocusEpic, OperationError};
 use crate::ui::factory::{SessionManager, daemon::runtime::ci_watch, process_groups};
-use crate::worktree::GitOperations;
 use crate::worktree::git::PorcelainEntry;
 
 struct Host;
@@ -114,10 +113,6 @@ impl McpAppHost for Host {
 
     fn epic_branch_readiness(&self, root: &Path, epic: &Task) -> Option<String> {
         fleet::epic_branch_readiness(root, epic)
-    }
-
-    fn returned_delivery_tips(&self, git: &GitOperations, task: &Task, tip: &str) -> Vec<String> {
-        crate::cli::hook::returned_delivery_tips(git, task, tip)
     }
 
     fn reminder_hooks(&self) -> &'static ReminderHooks {

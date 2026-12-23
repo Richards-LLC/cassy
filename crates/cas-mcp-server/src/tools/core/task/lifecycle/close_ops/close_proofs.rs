@@ -90,23 +90,6 @@ pub(super) fn declared_risk_close_gaps(
     gaps
 }
 
-/// The latest `ASSEMBLY_PROOF:` line on an epic, only when passing (cas-4cbb):
-/// the supervisor's single build and test of the epic tip.
-pub fn assembly_proof_line(notes: &str) -> Option<String> {
-    // A later failed assembly invalidates an earlier pass. A substring such
-    // as result=PASSING is not a passing receipt.
-    let line = notes
-        .lines()
-        .filter_map(|line| {
-            let start = line.find("ASSEMBLY_PROOF:")?;
-            Some(line[start..].trim())
-        })
-        .last()?;
-    scoped_proof_receipt_field(line, "result=")
-        .is_some_and(|result| result.eq_ignore_ascii_case("pass"))
-        .then(|| line.to_string())
-}
-
 pub(super) fn matching_assembly_proof(
     notes: &str,
     repo: &std::path::Path,

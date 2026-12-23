@@ -83,6 +83,7 @@ cas-notices = { path = "../crates/cas-notices" }
 cas-observe = { path = "../crates/cas-observe" }
 cas-recovery = { path = "../crates/cas-recovery" }
 cas-sessions = { path = "../crates/cas-sessions" }
+cas-review-facts = { path = "../crates/cas-review-facts" }
 cas-factory-runtime = { path = "../crates/cas-factory-runtime" }
 cas-hooks = { path = "../crates/cas-hooks" }
 # MCP server: `cas serve`, tool dispatch and the embedded maintenance daemon.

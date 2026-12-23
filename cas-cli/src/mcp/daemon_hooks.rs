@@ -9,18 +9,15 @@ use cas_observe::harness_observation::HarnessObservations;
 use cas_store::{
     AgentStore, PromptQueueStore, RequestChangesOutcome, SupervisorQueueStore,
 };
-use cas_types::{
-    Agent, Task, TaskType, Verification, VerificationDispatch, VerificationType,
-};
+use cas_types::{Agent, Task};
 use chrono::{DateTime, Utc};
-use serde_json::Value;
 
 use super::tools::core::{
     task::{
-        lifecycle::{close_ops, supervisor_push},
-        repair_class, repeat_review,
+        lifecycle::supervisor_push,
+        repeat_review,
     },
-    workflow::{self, premerge_verification},
+    workflow::premerge_verification,
 };
 use super::tools::service::{
     self,
@@ -56,10 +53,6 @@ mod load_time_install {
 }
 
 impl DaemonMcpHooks for McpHost {
-    fn verifier_factory_store_budget(&self) -> std::time::Duration {
-        premerge_verification::VERIFIER_FACTORY_STORE_BUDGET
-    }
-
     #[cfg(feature = "mcp-proxy")]
     fn load_proxy_config_for_process(
         &self,
@@ -75,10 +68,6 @@ impl DaemonMcpHooks for McpHost {
         config: &'a cmcp_core::config::Config,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(super::install_proxy_policy(engine, config))
-    }
-
-    fn required_verification_type(&self, task_type: TaskType) -> VerificationType {
-        close_ops::required_verification_type(task_type)
     }
 
     fn drain_lifecycle_outbox_with_agents(
@@ -116,10 +105,6 @@ impl DaemonMcpHooks for McpHost {
         supervisor_push::relaunch_dead_task_owner(root, task)
     }
 
-    fn record_failing_tests(&self, root: &Path, task_id: &str, tests: &[String]) {
-        repair_class::record_failing_tests(root, task_id, tests)
-    }
-
     fn repair_parked_delivery(
         &self,
         root: &Path,
@@ -128,18 +113,6 @@ impl DaemonMcpHooks for McpHost {
         reason: &str,
     ) -> Result<(RequestChangesOutcome, String), rmcp::ErrorData> {
         repeat_review::repair_parked(root, task_id, actor, reason)
-    }
-
-    fn settle_repeated_rejections(&self, root: &Path, now: DateTime<Utc>) -> anyhow::Result<()> {
-        repeat_review::settle_repeated_rejections(root, now)
-    }
-
-    fn check_runs_still_running(&self, runs: &[Value]) -> bool {
-        workflow::check_runs_still_running(runs)
-    }
-
-    fn direct_verdict(&self, dispatch: &VerificationDispatch) -> String {
-        premerge_verification::direct_verdict(dispatch)
     }
 
     fn launch_factory_verifier(
@@ -157,10 +130,6 @@ impl DaemonMcpHooks for McpHost {
         session: &str,
     ) -> Result<Vec<std::thread::JoinHandle<()>>, String> {
         premerge_verification::record_ended_reviews(root, session)
-    }
-
-    fn waiting_on_exhausted_accounts(&self, verification: &Verification) -> bool {
-        premerge_verification::waiting_on_exhausted_accounts(verification)
     }
 
     fn worker_auth_failure_evidence(

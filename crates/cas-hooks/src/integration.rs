@@ -156,7 +156,6 @@ pub trait HooksHost: Any + Send + Sync {
     ) -> String;
     fn collect_worker_git_status(&self, worktree: &Path) -> WorkerGitStatus;
 
-    fn session_delivery_mode(&self, session: &str) -> Option<cas_types::DeliveryMode>;
 
     #[cfg(feature = "mcp-proxy")]
     fn cli_caller(&self, root: Option<&Path>) -> ProxyCaller;

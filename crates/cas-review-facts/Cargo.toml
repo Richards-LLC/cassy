@@ -1,0 +1,31 @@
+[package]
+name = "cas-review-facts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Review facts for Cassy: a task's verdicts, its repeated rejections and what a delivery proved"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[dependencies]
+cas-types = { path = "../cas-types" }
+cas-store = { path = "../cas-store" }
+cas-runtime = { path = "../cas-runtime" }
+cas-project = { path = "../cas-project" }
+cas-factory-ops = { path = "../cas-factory-ops" }
+cas-landing = { path = "../cas-landing" }
+cas-workflow = { path = "../cas-workflow" }
+
+anyhow.workspace = true
+chrono = { version = "0.4", features = ["serde"] }
+pulldown-cmark = "0.13"
+rmcp = { version = "3.10", features = ["server", "macros", "transport-io", "client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
+serde_json = "1.0"
+tracing = "0.1"
+
+[dev-dependencies]
+cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
+tempfile = "3.14"

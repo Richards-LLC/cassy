@@ -100,7 +100,6 @@ pub trait DirectorHost: Send + Sync {
 
 /// Before park, a CI signal must prove both publication and task ownership.
 pub(super) fn is_pushed_task_delivery(repo: &Path, task: &Task, branch: &str, tip: &str) -> bool {
-    let services = crate::factory::app::services::services();
-    services.pushed_delivery(repo, task, branch, tip).is_ok()
+    cas_review_facts::pushed_delivery::pushed_delivery_tip(repo, task, branch, tip).is_ok()
         && cas_landing::commit_identity::delivery_tip_belongs_to_task(repo, task, branch, tip)
 }

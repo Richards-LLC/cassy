@@ -495,6 +495,8 @@ pub struct Pane {
     total_bytes_received: u64,
     /// When this pane was created (for startup grace period)
     created_at: std::time::Instant,
+    /// Latched by [`Self::role_loaded`]; the marker may scroll away or be covered.
+    role_seen: std::sync::atomic::AtomicBool,
     /// Grok-authoritative in-flight turn flag (cas-7f6f).
     ///
     /// Set at control points that start a turn (true prompt submit / inject via
@@ -620,6 +622,7 @@ impl Pane {
             drain_buf: Vec::with_capacity(65536),
             total_bytes_received: 0,
             created_at: std::time::Instant::now(),
+            role_seen: std::sync::atomic::AtomicBool::new(false),
             turn_in_flight: std::sync::atomic::AtomicBool::new(false),
             harness_session_id: std::sync::Mutex::new(None),
             turn_events_byte_offset: std::sync::Mutex::new(None),
@@ -830,6 +833,7 @@ impl Pane {
             active_workers,
         );
         crate::gateway::ensure_served(&config, cli.backend().name())?;
+        cli.backend().settle_launch(&mut config)?;
         if let Some(prompt) = startup_prompt {
             config.set_worker_startup_prompt(cli.backend().name(), prompt);
         }
@@ -931,6 +935,7 @@ impl Pane {
             require_gateway,
         );
         crate::gateway::ensure_served(&config, cli.backend().name())?;
+        cli.backend().settle_launch(&mut config)?;
         let gateway_routed = crate::gateway::is_gateway_routed(&config);
         push_factory_session_env(&mut config, cli, factory_session);
         record_runtime_capabilities(cli, &config);
@@ -1823,11 +1828,25 @@ impl Pane {
     /// Whether this pane is ready to accept prompt injection.
     /// Claude Code flushes the PTY input buffer during startup, so text
     /// written before readline initialization is silently lost. We require
-    /// both output (Claude has booted) AND a 5-second grace period.
+    /// both output (Claude has booted) AND a 5-second grace period. A harness
+    /// that shows when its role has loaded must have shown it, once.
     pub fn ready_for_injection(&self) -> bool {
         self.total_bytes_received > 0
             && self.created_at.elapsed() >= std::time::Duration::from_secs(5)
             && !self.inject_submit_pending()
+            && self.role_loaded()
+    }
+
+    fn role_loaded(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some(marker) = self.harness.backend().ready_marker(&self.kind) else { return true };
+        // A pane too narrow to show it must not hold its messages for ever.
+        if self.created_at.elapsed() >= std::time::Duration::from_secs(60)
+            || (0..self.rows).any(|row| self.dump_live_row(row).is_ok_and(|line| line.contains(marker)))
+        {
+            self.role_seen.store(true, Relaxed);
+        }
+        self.role_seen.load(Relaxed)
     }
 
     /// Type `prompt` into the pane's harness and submit it as a fresh turn.
@@ -2176,6 +2195,8 @@ impl Pane {
     /// - **agy**: Esc (`0x1b`) — measured live on 1.5.26: it ends the running
     ///   step, and the next injected message is read within seconds instead of
     ///   waiting for the turn to finish. A second Ctrl+C exits agy.
+    /// - **OpenCode**: Esc twice, with keys around them that keep its composer
+    ///   clean (see its `turn_cancel_follow_up`); Ctrl+C quits 2.x.
     ///
     /// Used by the urgent interrupt-and-redirect path and by factory Escape
     /// routing so UI cancel and programmatic cancel share one tested path.
@@ -2186,6 +2207,10 @@ impl Pane {
             PaneBackend::Pty(pty) => {
                 pty.write(self.harness.backend().turn_cancel_bytes())
                     .await?;
+                for keys in self.harness.backend().turn_cancel_follow_up() {
+                    tokio::time::sleep(crate::backend::TURN_CANCEL_GAP).await;
+                    pty.write(keys).await?;
+                }
                 self.clear_turn_in_flight();
                 self.reset_composer();
                 Ok(())

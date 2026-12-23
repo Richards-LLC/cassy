@@ -19,6 +19,18 @@ pub const OPENCODE_PLUGIN_DIRECTORY: &str = "opencode/cassy-opencode-plugin";
 pub const OPENCODE_STATE_DIRECTORY: &str = "opencode/sessions";
 pub const OPENCODE_STATE_SCHEMA_VERSION: u32 = 1;
 
+/// OpenCode's own tools for subagents, worktrees, other sessions and scheduled
+/// runs. A worker has one task in one worktree. Turned off whole: a permission
+/// rule by tool name still leaves `worktree_remove`, which asks as an edit.
+const WORKER_DISABLED_PLUGINS: [&str; 6] = [
+    "opencode.tools",
+    "opencode.tool.automation",
+    "opencode.tool.codemode-agents",
+    "opencode.tool.cross-session",
+    "opencode.tool.session-interrupt",
+    "opencode.tool.subagent",
+];
+
 /// The two generated OpenCode primary agents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -158,12 +170,11 @@ pub fn render_opencode_config(spec: &OpenCodeProjectionSpec) -> String {
         "mcp".to_string(),
         serde_json::to_value(mcp).expect("MCP config is serializable"),
     );
-    root.insert(
-        "plugins".to_string(),
-        Value::Array(vec![Value::String(
-            spec.plugin_path.to_string_lossy().into_owned(),
-        )]),
-    );
+    let mut plugins = vec![spec.plugin_path.to_string_lossy().into_owned()];
+    if spec.role == OpenCodeRole::Worker {
+        plugins.extend(WORKER_DISABLED_PLUGINS.map(|id| format!("-{id}")));
+    }
+    root.insert("plugins".to_string(), plugins.into());
     let config = serde_json::to_string_pretty(&root).expect("OpenCode config is serializable");
     format!("{config}\n")
 }
@@ -470,6 +481,10 @@ mod tests {
             json["plugins"][0],
             "/tmp/cas-root/opencode/cassy-opencode-plugin"
         );
+        let disabled = |json: &Value| json["plugins"].as_array().unwrap().contains(&"-opencode.tool.subagent".into());
+        assert!(disabled(&json), "a worker starts no subagents");
+        let lead = OpenCodeProjectionSpec { role: OpenCodeRole::Supervisor, ..spec() };
+        assert!(!disabled(&serde_json::from_str(&render_opencode_config(&lead)).unwrap()));
         assert!(
             json["agent"]["cassy-worker"]["prompt"]
                 .as_str()

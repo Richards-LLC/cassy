@@ -122,18 +122,15 @@ pub const PASTE_END: &[u8] = b"\x1b[201~";
 /// between the normal and urgent injection paths, both of which funnel
 /// through `Pane::inject_prompt`.
 pub fn injection_payload_bytes(harness: SupervisorCli, text: &str) -> Vec<u8> {
-    if harness
-        .backend()
-        .capabilities()
-        .requires_bracketed_paste_injection
-    {
+    let backend = harness.backend();
+    if backend.capabilities().requires_bracketed_paste_injection {
         let mut out = Vec::with_capacity(text.len() + PASTE_START.len() + PASTE_END.len());
         out.extend_from_slice(PASTE_START);
         out.extend_from_slice(text.as_bytes());
         out.extend_from_slice(PASTE_END);
         out
     } else {
-        text.as_bytes().to_vec()
+        [backend.composer_clear_bytes(), text.as_bytes()].concat()
     }
 }
 
@@ -208,16 +205,12 @@ mod tests {
     }
 
     #[test]
-    fn opencode_capabilities_match_retained_11823_measurements() {
+    fn opencode_capabilities_match_live_measurements() {
         let caps = SupervisorCli::OpenCode.backend().capabilities();
         assert_eq!(caps.supports_hooks, CapabilityState::Supported);
         assert_eq!(caps.supports_subagents, CapabilityState::Unknown);
         assert!(!caps.supports_textbox_submit);
         assert!(!caps.requires_bracketed_paste_injection);
-        assert_eq!(
-            SupervisorCli::OpenCode.backend().turn_cancel_bytes(),
-            &[0x03]
-        );
     }
 
     #[test]
@@ -318,9 +311,10 @@ mod tests {
         assert_eq!(SupervisorCli::Codex.backend().turn_cancel_bytes(), &[0x1b]);
         assert_eq!(SupervisorCli::Agy.backend().turn_cancel_bytes(), &[0x1b]);
         assert_eq!(SupervisorCli::Grok.backend().turn_cancel_bytes(), &[0x03]);
-        assert_eq!(
-            SupervisorCli::OpenCode.backend().turn_cancel_bytes(),
-            &[0x03]
-        );
+        // OpenCode 2.x quits on Ctrl+C, and cancels only on a second Esc.
+        let opencode = SupervisorCli::OpenCode.backend();
+        let keys = [&[opencode.turn_cancel_bytes()][..], opencode.turn_cancel_follow_up()].concat().concat();
+        assert!(!keys.contains(&0x03));
+        assert!(keys.iter().filter(|key| **key == 0x1b).count() >= 2);
     }
 }

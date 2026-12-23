@@ -368,13 +368,14 @@ pub(super) async fn attach_supervisor_pty(
         .unwrap()
         .register(&agent)
         .unwrap();
+    let marker = cli.backend().ready_marker(&cas_mux::PaneKind::Supervisor).unwrap_or_default();
     let pty = cas_mux::Pty::spawn(
         &name,
         cas_mux::PtyConfig {
             command: "/bin/sh".into(),
             args: vec![
                 "-c".into(),
-                "stty raw -echo; printf ready; exec cat > \"$1\"".into(),
+                format!("stty raw -echo; printf '{marker} ready'; exec cat > \"$1\""),
                 "fixture".into(),
                 root.join("input").to_str().unwrap().into(),
             ],

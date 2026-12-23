@@ -100,6 +100,7 @@ pub use conformance::{
     opencode_11823_token_plan_conformance_receipt,
 };
 pub use claude_binary::CLAUDE_AUTOCOMPACT_WINDOW;
+pub use opencode::{check_opencode_install, settle_opencode_launch};
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};
 pub use input_queue::{PTY_INPUT_BUFFER_CAP, PtyInput};
@@ -113,7 +114,7 @@ pub use pty::{
     claude_supervisor_contract, claude_worker_contract, rendered_contract_surface,
 };
 pub use pty::{
-    CODEX_WORKER_STARTUP_PREFIX, Pty, PtyConfig, PtyEvent, TOOL_CACHE_ENV, TOOL_OUTPUT_TOKENS_ENV,
+    CODEX_WORKER_STARTUP_PREFIX, OPENCODE_WORKER_STARTUP_PROMPT, Pty, PtyConfig, PtyEvent, TOOL_CACHE_ENV, TOOL_OUTPUT_TOKENS_ENV,
     TeamsSpawnConfig, WORKER_CREDENTIAL_WARNING_ENV, WORKER_ROLE_SKILLS,
     WORKER_STARTUP_BRIEF_PREFIX, codex_worker_startup_names_session, tool_output_tokens,
 };

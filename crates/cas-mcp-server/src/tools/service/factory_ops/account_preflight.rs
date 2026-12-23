@@ -9,9 +9,15 @@ pub(super) const HOSTED_PREFLIGHT_TIMEOUT: std::time::Duration = std::time::Dura
 /// key cannot block the independently usable local route.
 pub(super) fn preflight_hosted_opencode_specs(specs: &[cas_mux::WorkerSpec]) -> Result<(), String> {
     let mut selectors = std::collections::BTreeSet::new();
+    let mut flags_checked = false;
     for spec in specs {
         if spec.cli != cas_mux::SupervisorCli::OpenCode {
             continue;
+        }
+        // Ahead of the receipt gate, which would call a broken upgrade
+        // "pending conformance".
+        if !std::mem::replace(&mut flags_checked, true) {
+            cas_mux::check_opencode_install()?;
         }
         let Some(model) = spec.model.as_deref() else {
             continue;

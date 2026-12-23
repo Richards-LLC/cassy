@@ -1172,7 +1172,7 @@ impl Mux {
             )));
         }
         launch.cli.backend().prepare_workdir(&launch.cwd, None)?;
-        let config = Pane::build_supervisor_config_with_gateway_requirement(
+        let mut config = Pane::build_supervisor_config_with_gateway_requirement(
             &launch.name,
             launch.cwd.clone(),
             launch.cas_root.as_ref(),
@@ -1185,6 +1185,7 @@ impl Mux {
             launch.gateway_routed,
         );
         crate::gateway::ensure_served(&config, launch.cli.backend().name())?;
+        launch.cli.backend().settle_launch(&mut config)?;
         let command = config.effective_command();
         if !command_resolves(command) {
             return Err(Error::pty(format!(

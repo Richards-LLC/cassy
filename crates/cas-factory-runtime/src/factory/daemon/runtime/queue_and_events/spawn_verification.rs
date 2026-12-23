@@ -1,6 +1,7 @@
 use cas_observe::orphan_recovery::DeathRelay;
 use super::CLAUDE_FIRST_PROMPT_GRACE;
 use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};
+use super::super::store_worker::{self, Persisted};
 use crate::store::{open_agent_store, open_prompt_queue_store};
 use crate::factory::daemon::{FactoryDaemon, hooks, PendingSpawn, SpawnVerification};
 pub use cas_notices::spawn_brief::{latest_spawn_brief, spawn_brief_note};
@@ -186,25 +187,42 @@ pub fn deliver_worker_task_brief(
     task_title: &str,
     worker_cli: cas_mux::SupervisorCli,
     review: Option<&str>,
-) -> anyhow::Result<i64> {
+) -> crate::Result<i64> {
     let key = crate::task_assignment::assignment_key(factory_session, worker_name, task_id);
-    let enqueue = || -> crate::Result<i64> {
-        let message = worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
-        Ok(open_prompt_queue_store(cas_dir)?.enqueue_spawn_brief(
-            worker_name, factory_session, task_id, &message, &key,
-        )?)
-    };
-    let id = match enqueue() {
-        Err(error) if error.is_busy() => {
-            let _grant = cas_store::wait_budget::grant_waits_for(
-                super::super::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
-            );
-            enqueue()?
+    let queue = open_prompt_queue_store(cas_dir)?;
+    let message = worker_spawn_prompt(cas_dir, worker_name, task_id, task_title, worker_cli, review);
+    match queue.enqueue_spawn_brief(
+        worker_name, factory_session, task_id, &message, &key,
+    )? {
+        cas_store::EnqueueIdempotentResult::Created(id) => {
+            super::super::delivery::wake_daemon_after_enqueue(cas_dir);
+            Ok(id)
         }
-        result => result?,
-    };
-    super::super::delivery::wake_daemon_after_enqueue(cas_dir);
-    Ok(id)
+        cas_store::EnqueueIdempotentResult::AlreadyExists(id) => Ok(id),
+    }
+}
+
+pub(super) fn deliver_or_defer_worker_task_brief(
+    deliver: impl Fn() -> crate::Result<i64> + Send + 'static,
+) -> crate::Result<Persisted> {
+    match deliver() {
+        Ok(_) => Ok(Persisted::Now),
+        Err(error) if error.is_busy() => {
+            // Replay only the enqueue. The insert checks the live owner
+            // and status atomically, without reclaiming the task or lease.
+            Ok(store_worker::defer("queue spawn assignment brief", &error.to_string(), move || {
+                match deliver() {
+                    Err(error) if error.is_busy() => Err(error),
+                    Err(error) => {
+                        tracing::warn!(%error, "deferred spawn assignment brief refused");
+                        Ok(())
+                    }
+                    Ok(_) => Ok(()),
+                }
+            }))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Compose before launching: the first model turn has startup, task and brief.
@@ -1314,15 +1332,24 @@ impl FactoryDaemon {
                 );
                 let mut detail =
                     format!("Task {task_id} (\"{title}\") is assigned to this worker.");
-                match deliver_worker_task_brief(self.app.cas_dir(), &self.session_name, worker, task_id, &title,
-                    self.app.harness_for(worker), review.as_deref()) {
-                    Ok(_) => {
+                let cas_dir = self.app.cas_dir().to_path_buf();
+                let session = self.session_name.clone();
+                let cli = self.app.harness_for(worker);
+                let (name, task) = (worker.to_owned(), task_id.to_owned());
+                match deliver_or_defer_worker_task_brief(move || {
+                    deliver_worker_task_brief(&cas_dir, &session, &name, &task, &title, cli, review.as_deref())
+                }) {
+                    Ok(result @ (Persisted::Now | Persisted::Deferred)) => {
                         // cas-8563b: the brief is the assignment notice for a
                         // pre-assigned spawn; the director must not send a
                         // second TaskAssigned for the same (task, worker).
                         self.app.note_assignment_briefed(task_id, worker);
-                        detail.push_str(" Task brief delivered to the worker.");
+                        detail.push_str(match result {
+                            Persisted::Now => " Task brief queued for the worker.",
+                            _ => " Task brief deferred until SQLite contention clears.",
+                        });
                     }
+                    Ok(Persisted::Dropped) => detail.push_str(" WARNING: the task brief retry could not be scheduled."),
                     Err(e) => {
                         tracing::warn!(
                             worker = %worker,

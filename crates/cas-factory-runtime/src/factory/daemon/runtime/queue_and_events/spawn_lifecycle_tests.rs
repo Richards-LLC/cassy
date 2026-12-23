@@ -1,4 +1,6 @@
 use super::subdir_test_hooks::subdir_hooks;
+use super::spawn_verification::deliver_or_defer_worker_task_brief;
+use super::super::store_worker::{self, Persisted};
 use super::{
     SupervisorWakeClass, WakeSender,
     append_spawn_audit, append_spawn_audit_line, boot_hook_review_detail, boot_model_error_detail,
@@ -974,64 +976,77 @@ pub fn residual_preassign_failure_uses_wake_eligible_lifecycle_relay() {
 pub fn registration_preassignment_delivers_the_task_brief() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
+    let notifier = std::os::unix::net::UnixDatagram::bind(
+        cas_factory::notify_socket_path(&cas_dir),
+    ).unwrap();
+    notifier.set_nonblocking(true).unwrap();
 
     let tasks = crate::store::open_task_store_cached(&cas_dir).unwrap();
     let mut task = Task::new("cas-aee6".into(), "awaiting_merge lifecycle".into());
     task.assignee = Some("cosmic-crow-41".into());
+    let brief = "Check the awaiting-merge lifecycle before editing.";
+    task.notes = super::spawn_verification::spawn_brief_note(brief, chrono::Utc::now());
     tasks.add(&task).unwrap();
-    let deliver = || deliver_worker_task_brief(
-        &cas_dir, "factory-session", "cosmic-crow-41", "cas-aee6",
-        "awaiting_merge lifecycle", cas_mux::SupervisorCli::Claude, None,
-    );
+    let deliver = {
+        let cas_dir = cas_dir.clone();
+        move || deliver_worker_task_brief(
+            &cas_dir, "factory-session", "cosmic-crow-41", "cas-aee6",
+            "awaiting_merge lifecycle", cas_mux::SupervisorCli::Claude, None,
+        )
+    };
 
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
-    thread_local! {
-        static WRITER: std::cell::Cell<Option<rusqlite::Connection>> = const { std::cell::Cell::new(None) };
-    }
-    let db = cas_dir.join("cas.db");
-    let shared = cas_store::shared_db::shared_connection(&db).unwrap();
-    shared.lock().unwrap().busy_handler(Some(|_| {
-        !cas_store::wait_budget::wait_budget_exhausted()
-            && WRITER.take().is_some_and(|writer| writer.execute_batch("COMMIT").is_ok())
-    })).unwrap();
-    let contended = |budget, owner: &str, status: TaskStatus| {
-        let writer = rusqlite::Connection::open(&db).unwrap();
-        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-        let updated = writer.execute(
-            "UPDATE tasks SET assignee=?1, status=?2 WHERE id=?3",
-            rusqlite::params![owner, status.to_string(), task.id],
-        ).unwrap();
-        assert_eq!(updated, 1);
-        WRITER.set(Some(writer));
-        let _budget = cas_store::wait_budget::bound_waits_for(budget);
-        let result = deliver();
-        drop(WRITER.take());
-        result
+    let shared = cas_store::shared_db::shared_connection(&cas_dir.join("cas.db")).unwrap();
+    let contended = |owner: &str, status: TaskStatus| {
+        {
+            let conn = shared.lock().unwrap();
+            let _budget = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
+            assert_eq!(
+                deliver_or_defer_worker_task_brief(deliver.clone()).unwrap(),
+                Persisted::Deferred,
+            );
+            // Change the assignment before releasing the shared connection.
+            // The background enqueue cannot see the old owner after this.
+            assert_eq!(conn.execute(
+                "UPDATE tasks SET assignee=?1, status=?2 WHERE id=?3",
+                rusqlite::params![owner, status.to_string(), task.id],
+            ).unwrap(), 1);
+        }
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        assert!(store_worker::global().submit("spawn brief regression barrier", move || {
+            done_tx.send(()).unwrap();
+        }));
+        done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     };
-    for budget in [Duration::from_secs(2), Duration::ZERO] {
-        assert!(contended(budget, "other-worker", TaskStatus::Open).is_err());
-        assert_eq!(tasks.get(&task.id).unwrap().assignee.as_deref(), Some("other-worker"));
-        assert!(queue.peek_all(10).unwrap().is_empty());
-        let mut restored = tasks.get(&task.id).unwrap();
-        restored.assignee = task.assignee.clone();
-        tasks.update(&restored).unwrap();
-    }
-    assert!(contended(Duration::ZERO, "cosmic-crow-41", TaskStatus::InProgress).is_err());
+
+    contended("other-worker", TaskStatus::Open);
+    assert_eq!(tasks.get(&task.id).unwrap().assignee.as_deref(), Some("other-worker"));
+    assert!(queue.peek_all(10).unwrap().is_empty());
+    contended("cosmic-crow-41", TaskStatus::InProgress);
     assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::InProgress);
     assert!(queue.peek_all(10).unwrap().is_empty());
-    let id = contended(Duration::ZERO, "cosmic-crow-41", TaskStatus::Open).unwrap();
-    assert_eq!(deliver().unwrap(), id);
+    let mut restored = tasks.get(&task.id).unwrap();
+    restored.status = TaskStatus::Open;
+    tasks.update(&restored).unwrap();
+    contended("cosmic-crow-41", TaskStatus::Open);
 
-    cas_store::shared_db::install_busy_handler(&shared.lock().unwrap()).unwrap();
     let prompts = queue.peek_all(10).unwrap();
     assert_eq!(prompts.len(), 1);
+    assert_eq!(deliver().unwrap(), prompts[0].id);
+    assert_eq!(notifier.recv(&mut [0_u8; 1]).unwrap(), 1);
+    assert_eq!(
+        notifier.recv(&mut [0_u8; 1]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "only the newly inserted brief should wake the daemon",
+    );
     assert_eq!(prompts[0].target, "cosmic-crow-41");
     assert_eq!(
         prompts[0].summary.as_deref(),
         Some("Assigned task: cas-aee6")
     );
     assert!(
-        prompts[0].prompt.contains("cas-aee6"),
+        prompts[0].prompt.contains(brief),
         "{}",
         prompts[0].prompt
     );

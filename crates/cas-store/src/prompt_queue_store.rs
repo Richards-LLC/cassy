@@ -3054,7 +3054,7 @@ pub trait PromptQueueStore: Send + Sync {
         task: &str,
         prompt: &str,
         dedupe_key: &str,
-    ) -> Result<i64>;
+    ) -> Result<EnqueueIdempotentResult>;
 
     /// Persist a daemon nudge and supersede only older, undelivered nudges
     /// for the same worker/task. Episode replay never withdraws a newer row.
@@ -7739,16 +7739,14 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         task: &str,
         prompt: &str,
         dedupe_key: &str,
-    ) -> Result<i64> {
+    ) -> Result<EnqueueIdempotentResult> {
         if worker.trim().eq_ignore_ascii_case("operator") {
             return Err(StoreError::Other("A spawn brief requires a worker recipient".into()));
         }
-        match self.enqueue_recipient_idempotent(
+        self.enqueue_recipient_idempotent(
             "task-assignment", worker, prompt, Some(session), Some(&format!("Assigned task: {task}")),
             Some(NotificationPriority::High), false, dedupe_key, Some(&QueueOrigin::Daemon), Some(task),
-        )? {
-            EnqueueIdempotentResult::Created(id) | EnqueueIdempotentResult::AlreadyExists(id) => Ok(id),
-        }
+        )
     }
 
     fn enqueue_worker_stall_nudge(

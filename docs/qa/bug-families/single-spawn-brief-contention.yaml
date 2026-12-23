@@ -1,0 +1,3 @@
+title: A committed single-task spawn delivers one brief and one wake after SQLite contention clears, provided the worker still owns the open task
+tasks: [cas-b853]
+journeys: [FACTORY-SPAWN]

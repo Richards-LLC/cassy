@@ -341,6 +341,8 @@ impl SqliteAgentStore {
                     let mut agent = Agent::new(id.to_string(), name.to_string());
                     agent.role = AgentRole::Supervisor;
                     agent.factory_session = Some(factory_session.to_string());
+                    // Without it the row retires no predecessor on this machine.
+                    agent.machine_id = Some(Agent::get_or_generate_machine_id());
                     insert_absent(&tx, &agent)?
                 }
                 Some(row) if row.status == AgentStatus::Shutdown || ended_at_epoch(&tx, id)? => {

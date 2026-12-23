@@ -489,6 +489,48 @@ async fn block_annotated_script_reader() { std::fs::read_to_string("scripts/tool
         self.assertNotIn("unrelated", split["selected"])
         self.assertNotIn("all()", split["selected"])
 
+    def test_worker_names_cross_crate_readers_even_with_a_shared_policy_change(self):
+        skill = "cas-cli/src/builtins/skills/model-selection.md"
+        moved = "crates/shared/src/old_tests.rs"
+        self.put(skill, "original rubric")
+        self.put(moved, "// evidence")
+        self.put("crates/consumer/src/lib.rs", '''
+#[cfg(test)]
+mod builtins {
+    #[test]
+    fn reads_rubric() {
+        let _ = include_str!("../../../cas-cli/src/builtins/skills/model-selection.md");
+    }
+    #[test]
+    fn unrelated_builtin() {}
+}
+#[cfg(test)]
+mod parity {
+    macro_rules! sources {
+        ($($path:literal),+) => {
+            &[$(($path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../", $path)))),+]
+        };
+    }
+    const SOURCES: &[(&str, &str)] = sources!("crates/shared/src/old_tests.rs");
+    fn has_evidence() -> bool { !SOURCES.is_empty() }
+    #[test]
+    fn checks_evidence() { assert!(has_evidence()); }
+    #[test]
+    fn unrelated_parity() { let _ = "crates/shared/src/old_tests.rs"; }
+}
+''')
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD")
+        self.put(skill, "changed rubric")
+        (self.root / moved).rename(self.root / "crates/shared/src/new_tests.rs")
+        self.put("Cargo.lock", "")
+        self.commit()
+        selection = impact.plan(self.root, self.base, "", None, delivery=True)
+        self.assertEqual(selection["mode"], "workspace")
+        split = impact.lane_split(self.root, selection)
+        self.assertEqual([row["args"][3:] for row in split["worker"] if row["args"][3] == "consumer"],
+                         [["consumer", "--lib", "-E", "test(checks_evidence) | test(reads_rubric)"]])
+
     def test_journey_spec_selects_no_rust_unless_rust_changed_cas_a658(self):
         # Lane run 44953789169: a journey-spec-only diff ran the whole Rust ring.
         spec = "hub-web/e2e/journeys/supervisor-commands.journey.ts"

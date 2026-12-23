@@ -23,11 +23,11 @@
 - `crates/cas-search/` — Tantivy BM25 indexes and their writer (`index_writer.rs`), LMDB vector store and grep. Hybrid scoring lives in `crates/cas-project/src/hybrid_search/`.
 - `crates/cas-core/` — core hooks framework, extraction, memory hygiene, temporal search and sync types.
 - `crates/cas-runtime/` — runtime foundation: config (`.cas/config.toml`), bounded processes, Git/GitHub primitives, process liveness (`server_signals.rs`, `process_liveness.rs`), reviewer wording per harness (`builtins/codex_reviewer.rs`), tool result previews (`tool_preview.rs`), logging and telemetry.
-- `crates/cas-project/` — layered/notifying/syncing stores, project discovery (`store/known_repos.rs`, `store/detect.rs`), saves committed with their queued push (`store/queued_save.rs`), hybrid search, knowledge distillation, migrations and rule/skill sync.
+- `crates/cas-project/` — stores that queue Cloud sync (`store/syncing_*.rs`), project discovery (`store/known_repos.rs`, `store/detect.rs`), saves committed with their queued push (`store/queued_save.rs`), hybrid search, knowledge distillation, migrations and rule/skill sync.
 - `crates/cas-cloud/` — Cloud client, push/pull sync (`syncer/`), auth, device identity, embeddings drain and project aliases.
-- `crates/cas-factory-ops/` — worktrees, Git operations, artifacts/proofs, binding coordination, maintenance daemon, gates, QA evidence/registry, preflight, scratch hygiene (`host.rs`) and the scan for fixed waits and long text pins in tests (`test_smells.rs`).
+- `crates/cas-factory-ops/` — worktrees, Git operations, artifacts/proofs, binding coordination, maintenance daemon, gates, QA evidence/registry, preflight, scratch locations (`factory_scratch.rs`) and the scan for fixed waits and long text pins in tests (`test_smells.rs`).
 - `crates/cas-workflow/` — accounts, agent identity, peer coordination (`cloud/presence.rs`, `cloud/peer_claims.rs`, `cloud/crown.rs`, `cloud/epic_split.rs`), worker lifecycle, supervisor continuity/notices, build guard/routing, QA batch/impact/post-release and quality ledger.
-- `crates/cas-delivery/` — deliverable reports, themes, Fixy sync, fast lane, peer-ask/design-review gates, autostaff, candidate queue, standby, permission relay, context reset, QA traffic/upkeep, retrieval parity and Sentry.
+- `crates/cas-delivery/` — deliverable reports, themes, Fixy sync, fast lane, peer-ask/design-review gates, autostaff, candidate queue, standby, permission relay, context reset, QA traffic/upkeep, retrieval parity, Sentry and the factory socket protocol (`factory_wire/protocol.rs`).
 - `crates/cas-repo-facts/` — which repository, branch, project and evidence directory a task belongs to (`repo_context.rs`, `project_scope.rs`, `evidence_dir.rs`).
 - `crates/cas-landing/` — what landing reads: branch CI (`branch_ci.rs`), merge and close targets, commit ownership, review tier (`review_tier.rs`).
 - `crates/cas-review-facts/` — verdicts, repeated rejections, failing tests and assembly proof (`verdict.rs`, `rejections.rs`).
@@ -40,9 +40,9 @@
 - `crates/cas-mcp-server/` — MCP stdio front/backend (`server/front.rs`, `server/backend.rs`, `server/mod.rs`, `server/runtime.rs`), embedded daemon (`daemon.rs`, `daemon/registration.rs`), socket and all MCP tool handlers (`tools/core/`, `tools/service/`).
 - `crates/cas-hub/` — Commander hub service (`hub.rs`, `server.rs`, `projects.rs`, `auth/`, `account_routes.rs`, `command_receipts.rs`, `composer_upload.rs`, `gateway_accounts.rs`).
 - `crates/cas-mcp/`, `crates/cas-mcp-proxy/` — shared schemas and daemon types, and upstream tool dispatch (package `code-mode-mcp`), respectively.
-- `crates/cas-factory/`, `crates/cas-factory-protocol/` — factory core, spec resolution and WebSocket protocol.
+- `crates/cas-factory/`, `crates/cas-factory-protocol/` — factory config, routing, spec resolution and director data, and the row, snapshot and style types for rendered panes, respectively.
 - `crates/cas-mux/`, `crates/cas-pty/` — panes, input routing, terminal rendering, harness backends (`backend/agy.rs`, `backend/codex.rs`), worker sandbox and PTY adoption.
-- `crates/cas-claude/`, `crates/cas-code/`, `crates/cas-diffs/`, `crates/cas-recording/`, `crates/cas-operator-crypto/`, `crates/cas-tui-test/`, `crates/ghostty_vt/`, `crates/ghostty_vt_sys/` — headless Claude streaming, tree-sitter analysis, diff rendering, recordings, HPKE/JWS envelopes, PTY test runner and Ghostty VT bindings.
+- `crates/cas-claude/`, `crates/cas-code/`, `crates/cas-diffs/`, `crates/cas-recording/`, `crates/cas-operator-crypto/`, `crates/cas-tui-test/`, `crates/ghostty_vt/`, `crates/ghostty_vt_sys/` — headless Claude streaming, tree-sitter analysis, diff rendering, recordings, HPKE envelopes, PTY test runner and Ghostty VT bindings.
 
 ## CLI, host adapters and builtins (`cas-cli/`)
 

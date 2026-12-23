@@ -597,6 +597,30 @@ fn a_delivery_that_landed_whole_is_proven_from_its_landing_merge_cas_96c27d31() 
         assert!(matches!(&outcome, MergeStateGateOutcome::Reject(message) if message.contains("Dropped path(s): work.rs")),
             "{landing:?} {later:?}: {outcome:?}");
     }
+
+    // The target renamed the file before landing, so the delivered line lands
+    // at a path the delivery never named and is lost there.
+    let dir = init_factory_repo("worker");
+    let p = dir.path();
+    let body: String = (0..40).map(|n| format!("line_{n}();\n")).collect();
+    git(p, &["checkout", "-q", "main"]);
+    std::fs::write(p.join("old.rs"), &body).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-qm", "seed"]);
+    git(p, &["checkout", "-q", "-B", "factory/worker", "main"]);
+    std::fs::write(p.join("old.rs"), format!("{body}delivered();\n")).unwrap();
+    git(p, &["commit", "-qam", "cas-test1: delivery"]);
+    let mut task = worker_task("worker");
+    task.status = TaskStatus::AwaitingMerge;
+    task.deliverables.factory_branch_anchor = Some(head_sha(p));
+    git(p, &["checkout", "-q", "main"]);
+    git(p, &["mv", "old.rs", "new.rs"]);
+    git(p, &["commit", "-qm", "rename"]);
+    git(p, &["merge", "-q", "--no-ff", "factory/worker", "-m", "land factory/worker"]);
+    std::fs::write(p.join("new.rs"), &body).unwrap();
+    git(p, &["commit", "-qam", "chore: lose the line"]);
+    let outcome = run_factory_branch_merge_gate(&task, &base_req(&task.id), "main", p);
+    assert!(matches!(&outcome, MergeStateGateOutcome::Reject(_)), "{outcome:?}");
 }
 
 /// cas-24d8: the cas-cee5 shape. A delivered line followed by a long

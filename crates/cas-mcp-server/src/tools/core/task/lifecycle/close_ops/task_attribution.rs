@@ -1524,7 +1524,9 @@ pub(super) fn lane_merges_kept_content(
         append_unique(&mut paths, fields.map(str::to_string).chain(edited).collect());
     }
     if paths.is_empty() { return Some(true); }
-    let mut own = vec!["--literal-pathspecs", "rev-list", "--first-parent", "--no-merges", "--reverse", &range, "--"];
+    // Full history: simplification would skip the very commit a merge lost,
+    // and the commit may sit on a merged side rather than the first parent.
+    let mut own = vec!["--literal-pathspecs", "rev-list", "--full-history", "--no-merges", "--reverse", &range, "--"];
     own.extend(paths.iter().map(String::as_str));
     let own: Vec<String> = git_text(repo, &own)?.lines().map(str::to_string).collect();
     if own.is_empty() { return Some(true); }

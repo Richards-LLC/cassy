@@ -581,6 +581,15 @@ fn delivery_landed_whole(
         "log", "--first-parent", "-m", "--no-renames", "--name-only", "-z", "--format=", &format!("{landing}..{target}"),
     ])?;
     let since: std::collections::HashSet<&str> = since.split('\0').map(str::trim).collect();
+    // What the landing itself changed is what must still stand. Git merges an
+    // edit into a file the target had renamed, so that can be a path the
+    // delivery never named; the line measurement below could not follow it.
+    let landed = changed_paths(repo, before, landing)?;
+    if delivered.iter().any(|path| !landed.contains(path))
+        || landed.iter().any(|path| since.contains(path.as_str()) && !delivered.contains(path))
+    {
+        return None;
+    }
     let changed: Vec<String> = delivered.iter().filter(|path| since.contains(path.as_str())).cloned().collect();
     let presence = if changed.is_empty() {
         DeliveryContentPresence::Present { paths: delivered.clone() }

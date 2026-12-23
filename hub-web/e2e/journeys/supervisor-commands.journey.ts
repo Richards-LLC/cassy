@@ -1029,7 +1029,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       });
     }
     test("HUB-J27 OpenCode offers its own commands and names what it lacks", journeyPart, async ({ page, journey }) => {
-      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "opencode" as const, usage: { source: "OpenCode's session record", windows: [{ name: "Context", used_percent: 20 }] } })) };
+      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "opencode" as const, usage: { source: "OpenCode's session record", windows: [{ name: "Context", used_percent: 20, resets_at: null }] } })) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
       await journey.stage("Read OpenCode's list, with no model control", async () => {
         await journey.open();

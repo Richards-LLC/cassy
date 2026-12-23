@@ -294,6 +294,12 @@ pub fn opencode_session_state_path(cas_root: &Path, cas_session_id: &str) -> Pat
         .join(format!("{cas_session_id}.json"))
 }
 
+/// The prompts, answers, tool calls and turn ends the plugin appends for one
+/// session, one JSON row each.
+pub fn opencode_session_transcript_path(cas_root: &Path, cas_session_id: &str) -> PathBuf {
+    opencode_session_state_path(cas_root, cas_session_id).with_extension("jsonl")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenCodeToolAttribution {
     pub name: String,

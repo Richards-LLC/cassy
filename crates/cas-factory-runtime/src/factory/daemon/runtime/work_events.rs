@@ -522,8 +522,8 @@ impl TranscriptIndex {
     fn native_boundary(&mut self, at: DateTime<Utc>, start: bool, outcome: Option<&str>) {
         let open = self.native_turn.as_ref().filter(|turn| turn.stage != "end").cloned();
         if start {
-            // Claude appends prompts queued into a running turn; Codex names each turn.
-            if open.is_some() && self.source.cli != cas_mux::SupervisorCli::Codex {
+            // Claude appends prompts queued into a running turn; Codex and OpenCode record each turn's start.
+            if open.is_some() && !matches!(self.source.cli, cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode) {
                 return;
             }
             self.native_turn = Some(WorkLifecycle {
@@ -547,6 +547,7 @@ impl TranscriptIndex {
     fn index_line(&mut self, offset: u64, bytes: &[u8]) {
         match self.source.cli {
             cas_mux::SupervisorCli::Codex => self.index_codex(offset, bytes),
+            cas_mux::SupervisorCli::OpenCode => self.index_opencode(offset, bytes),
             _ => self.index_claude(offset, bytes),
         }
     }
@@ -726,6 +727,47 @@ impl TranscriptIndex {
         }
     }
 
+    /// Rows Cassy's own plugin writes; see `harness_observation::opencode_kind`.
+    fn index_opencode(&mut self, offset: u64, bytes: &[u8]) {
+        let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+            return;
+        };
+        let Some(at) = timestamp(&value) else { return };
+        self.last_activity_at = Some(at);
+        let call = value.get("id").and_then(Value::as_str);
+        match cas_observe::harness_observation::opencode_kind(&value) {
+            Some("turn_started") => {
+                self.turn = Some(format!("opencode:{}", at.timestamp_millis()));
+                self.lifecycle_notice(at, offset, "start", None, None);
+                self.native_boundary(at, true, None);
+            }
+            Some("turn_ended") => {
+                let outcome = match value["outcome"].as_str() {
+                    Some("succeeded") => "success",
+                    Some("interrupted") => "cancelled",
+                    _ => "error",
+                };
+                self.lifecycle_notice(at, offset, "end", None, Some(outcome));
+                self.native_boundary(at, false, Some(outcome));
+            }
+            Some("compacted") => {
+                self.lifecycle_notice(at, offset, "phase", Some("compacted"), Some("success"))
+            }
+            Some("tool_started") => {
+                let name = value["name"].as_str().unwrap_or("tool");
+                let (kind, text) = tool_summary(name, &value["input"]);
+                self.push(at, offset, 0, kind, text, call);
+                self.annotate_tool(name, &value["input"], call);
+            }
+            Some("tool_ended") => {
+                if let Some(call) = call {
+                    self.settle(call, offset, at, value["error"] == true, &Value::Null, true);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn find(&self, line: u64, block: usize) -> Option<&Indexed> {
         let start = self.events.partition_point(|indexed| indexed.line < line);
         self.events[start..]
@@ -768,6 +810,13 @@ impl TranscriptIndex {
                     indexed.event.error,
                 ))
             }
+            // The plugin records a call's input and outcome, not its output.
+            cas_mux::SupervisorCli::OpenCode => Some(tool_detail(
+                value["name"].as_str().unwrap_or("tool"),
+                &value["input"],
+                None,
+                indexed.event.error,
+            )),
             _ => {
                 let item = value.pointer("/message/content")?.get(block)?;
                 if indexed.event.kind == WorkEventKind::Thinking {
@@ -1440,8 +1489,8 @@ fn supervisor_phase_for_session_at(
     let resolve = |source: &SupervisorSource| {
         if let Some((hook_source, path)) = &hooks.transcript
             && source == hook_source { return Some(path.clone()); }
-        cas_observe::transcripts::resolve_worker_transcript_path_for_account(
-            project_path.to_str(), &source.harness_session, source.cli, source.account_dir.as_deref(),
+        cas_observe::transcripts::session_transcript_path(
+            cas_dir, project_path.to_str(), &source.harness_session, source.cli, source.account_dir.as_deref(),
         )
     };
     let mut indexes = INDEXES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2021,7 +2070,8 @@ fn with_index<T>(
     let scope = WorkEventScope::from_agents(session, &agents);
     let stores = WorkEventStores::open(cas_dir);
     let resolve = |source: &SupervisorSource| {
-        cas_observe::transcripts::resolve_worker_transcript_path_for_account(
+        cas_observe::transcripts::session_transcript_path(
+            cas_dir,
             project_path.to_str(),
             &source.harness_session,
             source.cli,

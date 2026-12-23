@@ -215,6 +215,11 @@ pub(super) fn context_reset_cli(agent: &cas_types::Agent) -> cas_mux::Supervisor
     }
 }
 
+/// Harnesses whose own reset command leaves Cassy nothing to confirm it by.
+pub(super) fn resets_by_recycling(cli: cas_mux::SupervisorCli) -> bool {
+    matches!(cli, cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode)
+}
+
 /// The harness an account folder belongs to, by its `~/.claude[-*]` or
 /// `~/.codex[-*]` name; `None` for any other folder.
 pub(super) fn account_dir_harness(dir: &str) -> Option<cas_mux::SupervisorCli> {

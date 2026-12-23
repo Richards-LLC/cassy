@@ -217,8 +217,8 @@ pub fn verification_policy(supervisor: SupervisorCli, worker: SupervisorCli) -> 
         SupervisorCli::Claude
         | SupervisorCli::Codex
         | SupervisorCli::Grok
+        | SupervisorCli::OpenCode
         | SupervisorCli::Agy => VerificationMode::Required,
-        SupervisorCli::OpenCode => VerificationMode::Bypassed,
     };
     VerificationPolicy {
         task_mode: mode(worker),
@@ -568,10 +568,10 @@ mod tests {
     }
 
     #[test]
-    fn opencode_is_conservative_and_bypasses_subagent_verification() {
+    fn matrix_opencode_opencode() {
         let p = verification_policy(SupervisorCli::OpenCode, SupervisorCli::OpenCode);
-        assert!(!p.task_required());
-        assert!(!p.epic_required());
+        assert!(p.task_required());
+        assert!(p.epic_required());
     }
 
     // ----------------------------------------------------------------------

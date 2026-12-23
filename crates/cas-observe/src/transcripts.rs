@@ -119,7 +119,8 @@ pub fn resolve_transcript(
         cas_mux::SupervisorCli::Claude => {
             resolve_claude_transcript(base_dir, clone_path, session_id)
         }
-        // cas-7296 owns CAS↔OpenCode transcript mapping; invent no real path.
+        // OpenCode's transcript is under the Cassy root, which this search does
+        // not know: see `session_transcript_path`.
         cas_mux::SupervisorCli::OpenCode => TranscriptResolution::Synthesized(String::new()),
         // agy mints its own conversation id, so the Cassy session id names no
         // transcript file: `base_dir` is agy's state directory and the session
@@ -231,7 +232,6 @@ pub fn default_transcript_roots(cli: cas_mux::SupervisorCli) -> Vec<std::path::P
         cas_mux::SupervisorCli::Codex => default_codex_sessions_dir().into_iter().collect(),
         cas_mux::SupervisorCli::Claude => default_claude_projects_dirs(),
         cas_mux::SupervisorCli::Agy => cas_pty::agy_state_dir().into_iter().collect(),
-        // cas-7296 owns OpenCode transcript roots; shared SQLite is not a transcript.
         cas_mux::SupervisorCli::OpenCode => Vec::new(),
     }
 }
@@ -924,6 +924,21 @@ pub fn resolve_worker_transcript_path_for_account(
     ))
 }
 
+/// The transcript of any session under `cas_root`. OpenCode's is kept there;
+/// every other harness keeps its own under its account.
+pub fn session_transcript_path(
+    cas_root: &std::path::Path,
+    clone_path: Option<&str>,
+    session_id: &str,
+    cli: cas_mux::SupervisorCli,
+    account_dir: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    if cli == cas_mux::SupervisorCli::OpenCode {
+        return crate::opencode_liveness::transcript_path(cas_root, session_id);
+    }
+    resolve_worker_transcript_path_for_account(clone_path, session_id, cli, account_dir)
+}
+
 /// Find a pane's own rollout (never exec or a native subagent child) in this
 /// Codex account that passes the caller's identity check. A recorded turn ID
 /// is enough to resolve historical replay even when the original checkout is
@@ -968,7 +983,6 @@ pub fn worker_status_transcript_path_for_account(
             }
             None => transcript_path_fast(clone_path, session_id),
         },
-        // cas-7296 owns OpenCode worker-status session mapping.
         cas_mux::SupervisorCli::OpenCode => None,
     }
 }
@@ -1011,7 +1025,6 @@ pub fn worker_status_path_from_resolution(
         cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Agy => {
             transcript_path_from_resolution(resolution)
         }
-        // cas-7296 owns OpenCode transcript evidence.
         cas_mux::SupervisorCli::OpenCode => None,
     }
 }
@@ -1150,6 +1163,9 @@ pub fn worker_transcript_path_for_agent(
     };
     let cli = worker_cli_from_agent(agent);
     let session_id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
+    if cli == cas_mux::SupervisorCli::OpenCode {
+        return crate::opencode_liveness::transcript_path(cas_root, session_id);
+    }
     worker_status_transcript_path_for_account(
         clone_path.to_str(),
         session_id,

@@ -15,6 +15,7 @@ mod peer_claims;
 mod qa_evidence_gate;
 mod batch_qa;
 mod reopen_atomicity;
+mod opencode_epic_review;
 mod verification_flow;
 
 mod integration_batch;

@@ -210,7 +210,7 @@ impl AttentionInputs {
                 // Grok completion alone cannot correlate a message with a turn.
                 if matches!(
                     cli,
-                    cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex
+                    cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode
                 ) {
                     let consumed = cas_observe::harness_observation::observations_for_queued_message(
                         path, *cli, row.created_at, row.id, &row.prompt,

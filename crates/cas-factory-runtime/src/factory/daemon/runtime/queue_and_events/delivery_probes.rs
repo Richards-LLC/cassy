@@ -143,7 +143,7 @@ pub enum NormalDeliveryTurnEvidence {
     RecipientBusy,
     /// The transcript is readable and records no turn since delivery.
     NoTurn,
-    /// No authoritative transcript (unregistered recipient, OpenCode, missing
+    /// No authoritative transcript (unregistered recipient, missing
     /// or unreadable artifact). Pane output growth is the only fallback, with
     /// the echo weakness stated above.
     Unavailable { pane_output_grew: bool },

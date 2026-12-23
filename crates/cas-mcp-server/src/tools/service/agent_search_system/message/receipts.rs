@@ -403,53 +403,6 @@ pub(super) fn enrich_report_from_harness_artifact(
         return;
     };
     let cli = crate::tools::service::factory_ops::worker_cli_from_agent(&agent);
-    if cli == cas_mux::SupervisorCli::OpenCode {
-        let session_id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
-        let now_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        let Some(observation) = crate::tools::service::opencode_liveness::observe(
-            cas_root,
-            session_id,
-            now_ms,
-            crate::tools::service::agent_liveness::agent_process_is_alive(&agent),
-        ) else {
-            return;
-        };
-        let Some(mapped_session) =
-            crate::tools::service::opencode_liveness::mapped_session_id(&observation)
-        else {
-            return;
-        };
-        let evidence_prefix = format!("OpenCode mapped session {mapped_session}");
-        if let Some(at) = observation
-            .state
-            .last_activity_at
-            .and_then(|at| chrono::DateTime::<chrono::Utc>::from_timestamp_millis(at as i64))
-            .filter(|at| *at >= delivered_at)
-        {
-            report.wake = ObservationStatus::Observed;
-            report.wake_observed_at = Some(at);
-            report.wake_evidence = Some(format!(
-                "{evidence_prefix} plugin activity signal at {}",
-                at.to_rfc3339()
-            ));
-        }
-        if let Some(at) = observation
-            .state
-            .last_tool
-            .as_ref()
-            .and_then(|tool| tool.completed_at)
-            .and_then(|at| chrono::DateTime::<chrono::Utc>::from_timestamp_millis(at as i64))
-            .filter(|at| *at >= delivered_at)
-        {
-            report.reaction = ObservationStatus::Observed;
-            report.reaction_observed_at = Some(at);
-            report.reaction_evidence = Some(format!(
-                "{evidence_prefix} completed tool attribution at {}",
-                at.to_rfc3339()
-            ));
-        }
-        return;
-    }
     let Some(path) =
         crate::tools::service::factory_ops::worker_transcript_path_for_agent(cas_root, &agent)
     else {

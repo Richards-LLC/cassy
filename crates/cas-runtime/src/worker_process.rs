@@ -306,7 +306,7 @@ fn is_cas_sidecar(command: &str, pid: u32) -> bool {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn is_known_sidecar_commandline(command: &str, raw: &[u8]) -> bool {
-    if is_codex_tool_host(raw) {
+    if is_tool_host(raw) {
         return true;
     }
     if (command == "cas" || command.starts_with("cas-"))
@@ -347,12 +347,19 @@ fn is_known_sidecar_commandline(command: &str, raw: &[u8]) -> bool {
     .any(|marker| commandline.contains(marker))
 }
 
-fn is_codex_tool_host(raw: &[u8]) -> bool {
-    raw.split(|byte| *byte == 0)
+/// A harness's own long-lived process that starts its tools. OpenCode's TUI
+/// runs its engine as `opencode serve --stdio`, which keeps `opencode-pty`.
+fn is_tool_host(raw: &[u8]) -> bool {
+    let mut argv = raw.split(|byte| *byte == 0);
+    let name = argv
         .next()
         .and_then(|arg0| std::str::from_utf8(arg0).ok())
-        .and_then(|arg0| Path::new(arg0).file_name()?.to_str())
-        .is_some_and(|name| matches!(name, "codex-code-mode-host" | "node_repl"))
+        .and_then(|arg0| Path::new(arg0).file_name()?.to_str());
+    match name {
+        Some("codex-code-mode-host" | "node_repl" | "opencode-pty") => true,
+        Some("opencode") => argv.next() == Some(b"serve"),
+        _ => false,
+    }
 }
 
 /// Sum of user+system jiffies from `/proc/<pid>/stat` (fields 14 and 15
@@ -394,7 +401,7 @@ pub fn worker_cpu_samples(root_pid: u32) -> Option<Vec<(u32, String, u64)>> {
                 }
                 let raw = process_commandline(child).unwrap_or_default();
                 let sidecar = is_known_sidecar_commandline(&process_command_name(child), &raw);
-                if sidecar && !is_codex_tool_host(&raw) {
+                if sidecar && !is_tool_host(&raw) {
                     continue;
                 }
                 queue.push_back(child);
@@ -456,7 +463,7 @@ pub fn worker_child_samples(root: u32) -> Option<Vec<(u32, u64, u64, u64)>> {
                 let sidecar = is_known_sidecar_commandline(command, &raw);
                 // Code-mode hosts launch real tool children. The host itself
                 // cannot prove work; daemon/MCP service subtrees cannot either.
-                if sidecar && !is_codex_tool_host(&raw) { continue; }
+                if sidecar && !is_tool_host(&raw) { continue; }
                 if process_parent(pid) != Some(parent)
                     || read_pid_starttime(parent) != Some(parent_start) { continue; }
                 queue.push_back((pid, start));
@@ -951,6 +958,8 @@ mod tests {
         ));
         for (command, raw) in [
             ("node_repl", b"/vendor/bin/node_repl\0".as_slice()),
+            ("opencode", b"/home/u/.opencode/bin/opencode\0serve\0--stdio\0--port\x000\0".as_slice()),
+            ("opencode-pty", b"/cache/opencode-pty\0daemon\0".as_slice()),
             ("node", b"node\0node_modules/playwright/cli.js\0mcp\0".as_slice()),
             ("node", b"node\0node_modules/.bin/playwright\0mcp\0".as_slice()),
             ("npm", b"npm\0exec\0--prefix\0hub-web\0playwright\0mcp\0".as_slice()),
@@ -964,6 +973,7 @@ mod tests {
             ("cargo", b"cargo\0test\0".as_slice()),
             ("cargo", b"cargo\0test\0codex-code-mode-host\0".as_slice()),
             ("cargo", b"cargo\0test\0node_repl\0".as_slice()),
+            ("opencode", b"opencode\0run\0review\0".as_slice()),
             ("node", b"node\0codex-code-mode-host.js\0".as_slice()),
             ("cargo-nextest", b"cargo-nextest\0nextest\0run\0".as_slice()),
             ("node", b"node\0node_modules/playwright/cli.js\0test\0".as_slice()),

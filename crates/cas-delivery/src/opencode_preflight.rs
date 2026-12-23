@@ -155,7 +155,7 @@ pub fn support_claim_for_selector(selector: &str) -> Result<OpenCodeSupportClaim
             let (provider, model) = selector.split_once('/').ok_or_else(|| {
                 format!("local OpenCode selector {selector:?} must be provider/model")
             })?;
-            let endpoint = parse_endpoint(&cas_pty::opencode_provider_endpoint(provider)?)?;
+            let endpoint = cas_pty::opencode_local_endpoint(selector)?;
             ServingIdentity {
                 provider: provider.to_string(),
                 model: model.to_string(),
@@ -238,9 +238,7 @@ pub fn opencode_route_for_selector(selector: &str) -> Result<ServingRoute, Strin
         ));
     }
     match provider.as_str() {
-        "local" => Ok(ServingRoute::Local),
-        // One provider per local server: `local-qwen4`, `local-gemma`.
-        name if name.starts_with("local-") => Ok(ServingRoute::Local),
+        name if cas_pty::is_local_provider(name) => Ok(ServingRoute::Local),
         QWENCLOUD_TOKEN_PLAN_PROVIDER | HOSTED_TOKEN_PLAN_PROVIDER => {
             Ok(ServingRoute::HostedTokenPlan)
         }
@@ -569,7 +567,7 @@ pub fn preflight_local_endpoint(endpoint: &str, model: &str, timeout: Duration) 
         .call()
         .map_err(|error| {
             format!(
-                "OpenCode's local model server at {display_endpoint} did not answer: {}. Start it, then spawn again",
+                "OpenCode's local model server at {display_endpoint} did not answer: {}. Cassy does not start it. Run `oc-qwen4` in a terminal of your own and keep it open, then spawn again: it loads the model, stops the image services that need the same graphics memory, and unloads the model when you quit it",
                 transport_error_class(&error)
             )
         })?
@@ -1010,9 +1008,9 @@ mod tests {
             let error = require_supported_selector(refused).unwrap_err();
             assert!(error.contains("pending-conformance"), "{error}");
         }
-        settings_point_at("http://10.0.0.9:5003/v1");
+        settings_point_at("http://127.0.0.1:5004/v1");
         let moved = require_supported_selector("local-qwen4/qwen4-35b").unwrap_err();
-        assert!(moved.contains("10.0.0.9"), "{moved}");
+        assert!(moved.contains("127.0.0.1:5004"), "{moved}");
         assert!(require_supported_selector("deepseek/deepseek-flash").is_err());
     }
 }

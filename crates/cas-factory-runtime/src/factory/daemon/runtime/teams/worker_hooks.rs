@@ -848,9 +848,16 @@ exit 0
     }
 }
 
+/// Install or refresh the guards on a verified, isolated worker worktree.
+pub(crate) fn prepare_worker_hooks(worktree_path: &std::path::Path) {
+    if let Err(error) = TeamsManager::install_worker_pre_commit_hook(worktree_path) {
+        tracing::warn!(%error, worktree = %worktree_path.display(), "Failed to install worker Git guards");
+    }
+}
+
 /// Factory-start worktree preparation, shared by the daemon and in-process
 /// launch paths: retire an older build's `extensions.worktreeConfig` once
-/// (cas-31d0), then ensure each worker's worktree off `base`.
+/// (cas-31d0), then ensure and guard each worker's worktree off `base`.
 pub fn prepare_worker_worktrees(
     manager: &mut crate::worktree::WorktreeManager,
     worker_names: &[String],
@@ -862,6 +869,12 @@ pub fn prepare_worker_worktrees(
     let mut cwds = std::collections::HashMap::new();
     for name in worker_names {
         let worktree = manager.ensure_worker_worktree_from(name, base)?;
+        crate::factory_isolation::verify_worker_worktree_binding(
+            name,
+            &worktree.path,
+            Some(&worktree.branch),
+        )?;
+        prepare_worker_hooks(&worktree.path);
         cwds.insert(name.clone(), worktree.path.clone());
     }
     Ok(cwds)

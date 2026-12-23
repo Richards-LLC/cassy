@@ -79,12 +79,17 @@ for (const colorScheme of ["light", "dark"] as const) {
         const send = page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true });
         const list = page.getByRole("navigation", { name: "Choose a supervisor" });
         const log = page.getByRole("log");
-        await draft.fill("Hold the Mac lane.");
+        // Begun on the phone and finished in each desktop window: the draft is kept and still takes typing.
+        let text = "Hold the";
+        await draft.fill(text);
         const bounds: Record<string, unknown> = {};
-        for (const height of [500, 600]) {
+        for (const [height, more] of [[500, " Mac"], [600, " lane."]] as const) {
           await page.setViewportSize({ width: 849, height });
           await expect(list).toBeVisible();
-          await expect(draft).toHaveValue("Hold the Mac lane.");
+          await expect(draft).toHaveValue(text);
+          await draft.pressSequentially(more);
+          text += more;
+          await expect(draft).toHaveValue(text);
           // cas-4f27a099: at 849 x 500 the pane measured 227 x 0 and Send ended 12px under the window.
           await expect.poll(async () => {
             const measured = await page.evaluate(() => {

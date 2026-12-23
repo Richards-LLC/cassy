@@ -1404,7 +1404,8 @@ pub(super) fn bash_in_place_edit_targets(command: &str) -> Vec<String> {
 }
 
 /// cas-3147: [`apply_patch_write_targets`] with the change each header makes.
-/// Codex and OpenCode both accept an indented header.
+/// Codex and OpenCode trim a header line, except inside an `Update File` body,
+/// where a leading space marks context.
 pub(super) fn apply_patch_write_targets_with_modes(
     patch: &str,
 ) -> Vec<(String, super::super::write_roots::WriteMode)> {
@@ -1415,16 +1416,18 @@ pub(super) fn apply_patch_write_targets_with_modes(
         ("*** Delete File: ", WriteMode::Delete),
         ("*** Move to: ", WriteMode::Create),
     ];
+    // JavaScript's trim also drops a byte-order mark.
+    let blank = |c: char| c.is_whitespace() || c == '\u{feff}';
+    let mut in_update = false;
     patch
         .lines()
         .filter_map(|line| {
-            HEADERS.iter().find_map(|(header, mode)| {
-                line.trim_start()
-                    .strip_prefix(header)
-                    .map(str::trim)
-                    .filter(|path| !path.is_empty())
-                    .map(|path| (path.to_string(), *mode))
-            })
+            let line = if in_update && line.starts_with(' ') { line } else { line.trim_start_matches(blank) };
+            let (path, mode) = HEADERS.iter().find_map(|(header, mode)| {
+                line.strip_prefix(header).map(|path| (path.trim_matches(blank), *mode))
+            })?;
+            in_update = mode == WriteMode::Edit || (in_update && line.starts_with("*** Move to: "));
+            (!path.is_empty()).then(|| (path.to_string(), mode))
         })
         .collect()
 }
@@ -1711,20 +1714,7 @@ pub(super) fn factory_write_violation(
 /// cas-49c0: every file a Codex `apply_patch` call adds, updates, deletes or
 /// moves to, in patch order.
 pub(super) fn apply_patch_write_targets(patch: &str) -> Vec<String> {
-    // Only header lines name files; `+`, `-` and ` ` lines are content, so a
-    // header-looking line inside an added file is never a target.
-    const HEADERS: [&str; 4] = ["*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "];
-    patch
-        .lines()
-        .filter_map(|line| {
-            HEADERS
-                .iter()
-                .find_map(|header| line.strip_prefix(header))
-                .map(str::trim)
-                .filter(|path| !path.is_empty())
-                .map(str::to_string)
-        })
-        .collect()
+    apply_patch_write_targets_with_modes(patch).into_iter().map(|(path, _)| path).collect()
 }
 
 #[cfg(test)]

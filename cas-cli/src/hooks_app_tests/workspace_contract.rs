@@ -1504,7 +1504,7 @@ fn cas_f9be_every_harness_write_and_shell_tool_meets_the_workspace_guard() {
     for (tool, input) in [
         ("read", json!({ "path": ".env" })),
         ("write", json!({ "path": ".env", "content": "x" })),
-        ("patch", json!({ "patchText": "*** Begin Patch\n*** Add File: .env\n+x\n*** End Patch" })),
+        ("patch", json!({ "patchText": "*** Begin Patch\n  *** Add File: .env\n+x\n*** End Patch" })),
     ] {
         let outcome = decide(tool, input);
         assert!(outcome.0 == "deny" && outcome.1.contains("H-33"), "OpenCode {tool} of .env: {outcome:?}");

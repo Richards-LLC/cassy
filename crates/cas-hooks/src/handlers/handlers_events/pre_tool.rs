@@ -1933,6 +1933,7 @@ mod workspace_contract_tests {
         );
         // Patch body lines are content, never targets.
         assert!(apply_patch_write_targets("*** Begin Patch\n+*** Add File: /etc/x\n*** End Patch\n").is_empty());
+        assert_eq!(apply_patch_write_targets("*** Begin Patch\n *** Update File: a\n@@\n *** Add File: /etc/x\n-b\n*** End Patch\n"), vec!["a"]);
     }
 
     /// cas-3147 (GH #1169): fixture with a managed directory outside the

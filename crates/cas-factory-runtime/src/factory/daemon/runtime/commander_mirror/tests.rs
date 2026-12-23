@@ -149,6 +149,8 @@ impl TurnFixture {
             let state = cas_pty::agy_state_dir().unwrap();
             cas_pty::record_agy_conversation_in(&state, "native-ledger-session", "conv-1").unwrap();
             state.join("brain/conv-1/.system_generated/logs/transcript.jsonl")
+        } else if cli == cas_mux::SupervisorCli::OpenCode {
+            cas_mux::opencode_session_transcript_path(&root, "native-ledger-session")
         } else { account.join("sessions/2026/11/02/rollout-native-ledger-session.jsonl") };
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "").unwrap();
@@ -190,6 +192,34 @@ impl TurnFixture {
                 serde_json::json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_complete","turn_id":id}})]
         }
     }
+}
+
+#[test]
+pub fn opencode_ledger_totals_model_usage_once_per_completed_turn() {
+    let mut f = TurnFixture::new(cas_mux::SupervisorCli::OpenCode);
+    // A v2.6.7 standalone turn using a loopback model that requests one tool call.
+    let mut capture = include_str!("tests/opencode-usage.jsonl").lines().rev();
+    let end: Value = serde_json::from_str(capture.next().unwrap()).unwrap();
+    let mut before_end: Vec<Value> = capture.map(|line| serde_json::from_str(line).unwrap()).collect();
+    before_end.reverse();
+
+    f.append(&before_end);
+    f.scan();
+    assert!(f.rows().is_empty());
+    f.append(&[end]);
+    f.scan();
+    f.state = MirrorScanState::default();
+    f.scan();
+
+    let rows = f.rows();
+    assert_eq!(rows.len(), 1);
+    let turn = &rows[0];
+    assert_eq!(turn["input_tokens"], 223);
+    assert_eq!(turn["output_tokens"], 56);
+    assert_eq!(turn["spend"]["cached_input_tokens"], 38);
+    assert_eq!(turn["spend"]["harness"], "opencode");
+    assert_eq!(turn["spend"]["model"], "ledger-proof/stand-in");
+    assert_eq!(turn["spend"]["effort"], "default");
 }
 
 /// cas-d511: 29 turns in one release had no role. Every wake now names one.

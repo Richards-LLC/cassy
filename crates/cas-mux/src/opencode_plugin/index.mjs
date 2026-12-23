@@ -55,8 +55,9 @@ function transcribe(type, fields = {}) {
 // Prompts wait in OpenCode's inbox until the model takes them.
 const waiting = new Map();
 let written = [];
+let stepModel = null;
 
-function transcribeEvent({ type, data }) {
+function transcribeEvent({ id, type, data }) {
   if (type === "session.inbox.enqueued" && data.item.type === "user") waiting.set(data.inboxID, data.item.payload.text);
   else if (type === "session.inbox.cancelled") waiting.delete(data.inboxID);
   else if (type === "session.inbox.delivered" && waiting.has(data.inboxID)) {
@@ -64,12 +65,18 @@ function transcribeEvent({ type, data }) {
     waiting.delete(data.inboxID);
   } else if (type === "session.execution.started") {
     written = [];
-    transcribe("turn_started");
-  } else if (type === "session.step.started") written = [];
-  else if (type === "session.text.ended") written.push(data.text);
-  else if (type === "session.step.ended" && data.finish === "tool-calls") {
-    if (written.length) transcribe("note", { id: data.assistantMessageID, text: written.join("\n") });
+    stepModel = null;
+    transcribe("turn_started", { id });
+  } else if (type === "session.step.started") {
     written = [];
+    stepModel = data.model;
+  } else if (type === "session.text.ended") written.push(data.text);
+  else if (type === "session.step.ended") {
+    if (data.tokens) transcribe("step_usage", { id: data.assistantMessageID, model: stepModel, tokens: data.tokens });
+    if (data.finish === "tool-calls") {
+      if (written.length) transcribe("note", { id: data.assistantMessageID, text: written.join("\n") });
+      written = [];
+    }
   } else if (type === "session.compaction.ended") transcribe("compacted");
   else if (type === "session.shell.ended") transcribe("shell", { command: data.shell.command, output: data.output.output.slice(0, 32768) });
   else if (ENDINGS[type]) {

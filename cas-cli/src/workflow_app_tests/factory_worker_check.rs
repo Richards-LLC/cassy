@@ -1939,5 +1939,59 @@ fn runner_checks_clean_commit_and_invalidates_failed_retry() {
     assert!(execute_at(&root, &args, dir.path(), &fake).is_err());
 }
 
+/// cas-f0ce5d07: Dec 22, one live worker's folder reached 135 GB and stopped
+/// every build on the machine. Sparse files stand in for the sizes.
+#[cfg(unix)]
+#[test]
+fn live_worker_build_folder_is_cleared_after_the_build_that_passes_its_limit() {
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
+    env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
+    env.set("CAS_FACTORY_BUILD_GUARD", "off");
+    const OVER: u64 = crate::factory_target_cache::parked::LIVE_DEBUG_LIMIT_BYTES + 1;
+    // (incremental bytes, dependency bytes, still running) -> (incremental kept, dependencies kept)
+    for (incremental, deps, running, kept) in [
+        (1, 1, "", (true, true)),
+        (OVER, 1, "", (false, true)),
+        (1, OVER, "", (false, false)),
+        (OVER, OVER, ".cargo-lock", (true, true)),
+        (OVER, OVER, ".cargo-build-lock", (true, true)),
+        // A failed test left its child running from the folder.
+        (OVER, OVER, "leftover", (false, false)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".cas");
+        let repo = root.join("worktrees/worker");
+        fixture_commit(&repo);
+        let debug = repo.join("target/debug");
+        let files = [("incremental/cas-1/query.bin", incremental), ("deps/libcas-1.rlib", deps)].map(|(name, bytes)| {
+            let path = debug.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(&path).unwrap().set_len(bytes).unwrap();
+            path
+        });
+        let leftover = (running == "leftover").then(|| {
+            let binary = debug.join("deps/sleep");
+            std::fs::copy("/bin/sleep", &binary).unwrap();
+            Command::new(binary).arg("600").spawn().unwrap()
+        });
+        let _cargo = running.starts_with(".cargo").then(|| {
+            let lock = std::fs::File::create(debug.join(running)).unwrap();
+            fs2::FileExt::lock_exclusive(&lock).unwrap();
+            lock
+        });
+        let cargo = dir.path().join("cargo");
+        fake_cargo(&cargo, "exit 0");
+        execute_at(&root, &["-p".into(), "cas".into(), "--lib".into()], &repo, &cargo).unwrap();
+        let left = (files[0].exists(), files[1].exists());
+        if let Some(mut child) = leftover {
+            let running = child.try_wait().unwrap().is_none();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(running, "the leftover process must outlive the clear");
+        }
+        assert_eq!(left, kept, "{incremental} {deps} {running}");
+    }
+}
+
 // Keep the application tests in this harness for private fixtures and exact child test names.
 include!("../../tests/artifacts_factory_check/worker.rs");

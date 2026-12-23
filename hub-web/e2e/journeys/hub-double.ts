@@ -53,6 +53,8 @@ export type Session = {
   project_name?: string;
   machine_online?: boolean;
   mcp_version?: string;
+  /** When the supervisor loaded that build (cas-8c4f). */
+  mcp_loaded_at?: string;
   installed_version?: string;
   /** When that binary was put in place (cas-b01a). */
   installed_at?: string;

@@ -1991,4 +1991,3 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         assert!(f.relay().iter().all(|p| !p.is_merge_ready()));
     }
 }
-

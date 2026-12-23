@@ -12,3 +12,6 @@
 
 - **A message waits while an OpenCode dialog is open** — Was: it could be typed
   into the dialog. Now: it is delivered once the dialog closes.
+- **A message ending in an `@name` reaches an OpenCode agent** — Was: OpenCode
+  opened its mention list and the message stayed unsent in the composer. Now: it
+  is submitted like any other.

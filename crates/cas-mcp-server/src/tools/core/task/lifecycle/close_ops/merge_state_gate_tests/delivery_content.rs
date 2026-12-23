@@ -884,10 +884,11 @@ fn a_task_draft_it_later_replaced_is_not_dropped_by_target_evolution_cas_18aa() 
 fn historical_delivery_replay_cas_0930() {
     let root = crate::test_paths::workspace_root();
     let repo = root.as_path();
-    let target = "c2f3b0fa736a3a462f5f917642623cdf26607558";
+    let v34 = "c2f3b0fa736a3a462f5f917642623cdf26607558";
     let mut failures = Vec::new();
-    for (id, anchor) in [("cas-3400", "df25d701"), ("cas-bf07", "3d004014"),
-        ("cas-d636", "92554045"), ("cas-598e", "04ba55c1")] {
+    for (id, anchor, target) in [("cas-3400", "df25d701", v34), ("cas-bf07", "3d004014", v34),
+        ("cas-d636", "92554045", v34), ("cas-598e", "04ba55c1", v34),
+        ("cas-f29b8d6b", "14d345158b", "c28c4da3bda375b230c92083a9295fd98d6bb1a5")] {
         let anchor = resolve_task_commit_receipt_sha(repo, anchor).expect("historical anchor");
         let mut task = worker_task("historical");
         task.id = id.into();
@@ -895,9 +896,10 @@ fn historical_delivery_replay_cas_0930() {
         task.deliverables.factory_branch_anchor = Some(anchor.clone());
         let mut window = window_at(0, "historical delivery replay");
         window.identity = TaskCommitIdentity { superseded_commits: Vec::new(), approved_merge_parents: Vec::new(), start_base: None, task_id: Some(id.into()), known_commits: vec![anchor.clone()] };
+        let started = std::time::Instant::now();
         let outcome = anchored_delivery_content_gate(&task, repo, &anchor, target,
             Some(&window), &window.identity, None, None);
-        eprintln!("historical replay {id} anchor={anchor} target={target}: {outcome:?}");
+        eprintln!("historical replay {id} anchor={anchor} target={target} in {:?}: {outcome:?}", started.elapsed());
         if id == "cas-d636" {
             let reviewed = anchored_delivery_content_gate(&task, repo, &anchor, target,
                 Some(&window), &window.identity, None,

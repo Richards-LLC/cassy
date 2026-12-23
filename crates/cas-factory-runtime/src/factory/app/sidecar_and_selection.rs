@@ -57,13 +57,14 @@ const _: () = {
 ///   is focused both work — SGR is therefore the safe universal Grok payload.
 /// - **Claude / Codex**: PgUp/PgDn (cas-f93a). Claude Code was verified to page
 ///   its transcript on those sequences; keep that path for no-regression.
+/// - **OpenCode**: PgUp/PgDn too. 2.6.7 ignores a wheel event at column 2.
 pub fn alt_screen_wheel_bytes(cli: cas_mux::SupervisorCli, up: bool) -> Vec<u8> {
     match cli {
         cas_mux::SupervisorCli::Grok => {
             let unit = if up { SCROLL_UP_SGR } else { SCROLL_DOWN_SGR };
             unit.repeat(SCROLL_LINES)
         }
-        cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex => {
+        cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode => {
             if up {
                 SCROLL_UP_ARROWS.to_vec()
             } else {
@@ -77,8 +78,6 @@ pub fn alt_screen_wheel_bytes(cli: cas_mux::SupervisorCli, up: bool) -> Vec<u8> 
                 SCROLL_DOWN_SGR.to_vec()
             }
         }
-        // cas-a5da owns OpenCode factory interaction; no wheel bytes measured.
-        cas_mux::SupervisorCli::OpenCode => Vec::new(),
     }
 }
 
@@ -1504,6 +1503,7 @@ pub mod tests {
             alt_screen_wheel_bytes(cas_mux::SupervisorCli::Codex, false),
             SCROLL_DOWN_ARROWS
         );
+        assert_eq!(alt_screen_wheel_bytes(cas_mux::SupervisorCli::OpenCode, true), SCROLL_UP_ARROWS);
 
         assert_eq!(
             alt_screen_wheel_bytes(cas_mux::SupervisorCli::Agy, true),

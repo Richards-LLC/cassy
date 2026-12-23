@@ -54,7 +54,7 @@ fn check_opencode_flags(config: &PtyConfig) -> Result<(), String> {
     }
     let version = probe(config, Some(&["--version"])).map_or_else(
         |_| "of unknown version".to_string(),
-        |output| output.stdout.trim().to_string(),
+        |output| output.stdout.trim().trim_start_matches("opencode ").to_string(),
     );
     let refused: Vec<&str> = refused.into_iter().filter(|flag| *flag != FLAG_CHECK).collect();
     let problem = if refused.is_empty() {

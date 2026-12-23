@@ -1500,10 +1500,22 @@ fn cas_f9be_every_harness_write_and_shell_tool_meets_the_workspace_guard() {
         let outcome = decide("shell", json!({ "command": "echo x > probe.txt", "workdir": workdir }));
         assert_eq!(meets_workspace_contract(&outcome), refused, "a write in workdir {workdir}: {outcome:?}");
     }
+    // A protected file is refused to every tool that can name one.
+    for (tool, input) in [
+        ("read", json!({ "path": ".env" })),
+        ("write", json!({ "path": ".env", "content": "x" })),
+        ("patch", json!({ "patchText": "*** Begin Patch\n*** Add File: .env\n+x\n*** End Patch" })),
+    ] {
+        let outcome = decide(tool, input);
+        assert!(outcome.0 == "deny" && outcome.1.contains("H-33"), "OpenCode {tool} of .env: {outcome:?}");
+    }
+    let outcome = decide("shell", json!({ "command": "ssh prowl 'python3 /tmp/extract.py x'", "background": true }));
+    assert!(outcome.1.contains("H-57"), "OpenCode's `background` counts as a background run: {outcome:?}");
     for (case, tool, input) in [
         ("Claude Read", "Read", json!({ "file_path": outside })),
         ("Claude Grep", "Grep", json!({ "path": outside, "pattern": "x" })),
         ("Grok read_file", "read_file", json!({ "target_file": outside })),
+        ("OpenCode read", "read", json!({ "path": outside })),
         ("Grok grep", "grep", json!({ "path": outside, "pattern": "x" })),
         ("Grok glob", "glob", json!({ "path": outside, "pattern": "*.rs" })),
         ("a Cassy tool", "cas__search", json!({ "path": outside })),

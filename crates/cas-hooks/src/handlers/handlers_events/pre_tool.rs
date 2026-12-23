@@ -561,12 +561,27 @@ pub fn record_demoted(input: Option<&HookInput>, cas_root: &Path, reason: &str) 
     }
 }
 
-/// The Bash write targets H-33 judges: as the command spells them, and as the
-/// workspace guard resolved them.
-fn secret_write_targets(command: &str, cwd: &str) -> Vec<String> {
-    let mut targets = bash_write_targets(command);
-    targets.extend(shell_effects::resolved_writes(command, Path::new(cwd)).writes.into_iter().map(|(path, _)| path));
-    targets
+/// The write targets of a shell command or patch that H-33 judges, as a direct
+/// Write would name them. A command's are taken both as it spells them and as
+/// the workspace guard resolved them.
+fn secret_write_targets(input: &HookInput) -> Vec<String> {
+    let Some(command) = input.tool_input.as_ref()
+        .and_then(|tool_input| tool_input.get("command"))
+        .and_then(|command| command.as_str())
+    else {
+        return Vec::new();
+    };
+    let cwd = Path::new(&input.cwd);
+    let targets = match input.tool_name.as_deref() {
+        Some("Bash") => {
+            let mut targets = bash_write_targets(command);
+            targets.extend(shell_effects::resolved_writes(command, cwd).writes.into_iter().map(|(path, _)| path));
+            targets
+        }
+        Some("apply_patch") => apply_patch_write_targets(command),
+        _ => Vec::new(),
+    };
+    targets.into_iter().map(|target| cwd.join(target).to_string_lossy().into_owned()).collect()
 }
 
 /// The native entry's fail-open answer when the hook cannot run with its stores: the guards
@@ -577,16 +592,7 @@ pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
         return output;
     }
     let protection = crate::config::PreToolUseProtectionConfig::default();
-    let shell_targets: Vec<String> = input
-        .tool_input
-        .as_ref()
-        .and_then(|tool_input| tool_input.get("command").and_then(|command| command.as_str()))
-        .filter(|_| input.tool_name.as_deref() == Some("Bash"))
-        .map(|command| secret_write_targets(command, &input.cwd))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|target| Path::new(&input.cwd).join(target).to_string_lossy().into_owned())
-        .collect();
+    let shell_targets = secret_write_targets(input);
     let file_path = input.tool_input.as_ref().and_then(|tool_input| tool_input.get("file_path")).and_then(|path| path.as_str());
     let secret = file_path.into_iter().chain(shell_targets.iter().map(String::as_str)).any(|path| {
         protection.files.iter().any(|pattern| path.ends_with(pattern.as_str()) || path.contains(&format!("/{pattern}")))
@@ -1617,28 +1623,10 @@ fn handle_pre_tool_use_checked(
                 };
                 super::operator_credentials::references_store(&path_input, tool_name)
             });
-        // Bash has no file_path. Reuse the structural destination recognizer
-        // from workspace containment; credential reads and quoted command text
-        // do not name write targets. Resolve relative destinations as a direct
-        // Write would name them, including .env.local / .env.example paths.
-        let shell_targets: Vec<String> = if tool_name == "Bash" {
-            input
-                .tool_input
-                .as_ref()
-                .and_then(|ti| ti.get("command").and_then(|v| v.as_str()))
-                .map(|command| secret_write_targets(command, &input.cwd))
-                .unwrap_or_default()
-                .into_iter()
-                .map(|target| {
-                    Path::new(&input.cwd)
-                        .join(target)
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // Bash and apply_patch have no file_path. Reuse the structural destination
+        // recognizer from workspace containment; credential reads and quoted
+        // command text do not name write targets.
+        let shell_targets = secret_write_targets(input);
         for path in file_path
             .into_iter()
             .chain(shell_targets.iter().map(String::as_str))

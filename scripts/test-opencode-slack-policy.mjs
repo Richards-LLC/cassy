@@ -161,9 +161,9 @@ test('hook opt-out and Violet proxy allow decisions are honored', async () => {
   await before('slack_send_message');
   await before('cas_mcp_execute', { code: 'violet.violet_post({})' });
 });
-test('shell commands and file edits are refused with the reason the guard gives', async () => {
+test('shell commands, file reads and edits are refused with the reason the guard gives', async () => {
   process.env.CASSY_TEST_DECISION = 'deny';
-  for (const [tool, input] of [['shell', { command: 'git push origin main' }], ['edit', { path: '.env' }], ['write', { path: '.env' }], ['patch', { patchText: '*** Begin Patch' }]]) {
+  for (const [tool, input] of [['shell', { command: 'git push origin main' }], ['read', { path: '.env' }], ['edit', { path: '.env' }], ['write', { path: '.env' }], ['patch', { patchText: '*** Begin Patch' }]]) {
     await assert.rejects(before(tool, input), /H-06/);
     const asked = JSON.parse(await readFile(captured, 'utf8'));
     assert.deepEqual([asked.tool_name, asked.tool_input, asked.cwd], [tool, input, process.env.PWD]);

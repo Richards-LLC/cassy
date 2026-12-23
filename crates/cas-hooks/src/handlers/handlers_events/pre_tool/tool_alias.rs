@@ -3,7 +3,7 @@
 //! The guards judge a call by Claude's tool names (`Bash`, `Write`, `Edit`).
 //! Grok sends `run_terminal_command`, `write` and `search_replace`;
 //! Antigravity `run_command`, `write_file` and `edit_file`; OpenCode `shell`,
-//! `write`, `edit` and `patch`; Codex's `exec_command` carries its command in
+//! `read`, `write`, `edit` and `patch`; Codex's `exec_command` carries its command in
 //! `cmd`. [`canonical`] renames such a call to the Claude tool it is, so every
 //! guard sees it. No name table can keep up with the harnesses, so an unlisted
 //! tool is classified by what it carries: a command makes it `Bash`, a patch
@@ -93,7 +93,9 @@ pub(super) fn canonical(input: &HookInput) -> Cow<'_, HookInput> {
         ("apply_patch", "command", patch)
     } else if let Some(path) = carried(PATH_KEYS) {
         (
-            if carried(&["oldstring"]).is_some() {
+            if name == "read" {
+                "Read"
+            } else if carried(&["oldstring"]).is_some() {
                 "Edit"
             } else {
                 "Write"
@@ -111,6 +113,10 @@ pub(super) fn canonical(input: &HookInput) -> Cow<'_, HookInput> {
             key.to_string(),
             serde_json::Value::String(value.to_string()),
         );
+        // OpenCode's name for the same switch.
+        if let Some(background) = fields.get("background").cloned() {
+            fields.insert("run_in_background".to_string(), background);
+        }
     }
     Cow::Owned(aliased)
 }

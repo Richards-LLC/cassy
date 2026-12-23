@@ -131,12 +131,12 @@ function violetDispatch(code) {
 // Every harness waits this long for the guard: a loaded host has taken 30 s.
 const GUARD_TIMEOUT_MS = 120_000;
 
-// Ask the guards every other harness asks, before a shell command, a file edit
-// or a Slack call. They decide; without an answer the call is refused. No shell
+// Ask the guards every other harness asks, before a shell command, a file read
+// or edit, or a Slack call. They decide; without an answer the call is refused. No shell
 // interpolation: the tool arguments travel on stdin.
 async function askCassyGuard({ tool, input }) {
   if (/^(violet[._]|mcp__violet__)/i.test(tool)) return;
-  if (!/^(shell|edit|write|patch)$|slack|mcp_execute$/i.test(tool)) return;
+  if (!/^(shell|read|edit|write|patch)$|slack|mcp_execute$/i.test(tool)) return;
   if (/mcp_execute$/i.test(tool) && violetDispatch(input?.code)) return;
   const hookInput = { session_id: CAS_SESSION_ID, cwd: DIRECTORY, hook_event_name: "PreToolUse", tool_name: tool, tool_input: input ?? {} };
   const result = await new Promise((resolve, reject) => {

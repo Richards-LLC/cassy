@@ -3,14 +3,10 @@
 use crate::ui::factory::daemon::runtime::queue_and_events::message_attention_tests::*;
 use crate::ui::factory::daemon::runtime::queue_and_events::*;
 use cas_types::{EventType, Task, TaskStatus};
-use crate::bounded_process::Command;
-use crate::store::{AgentStore, TaskStore, open_agent_store};
+use crate::store::open_agent_store;
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::{LifecycleTransition, test_hooks};
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 
 #[test]
 fn cas_07ee_merged_delivery_no_longer_needs_attention() {

@@ -3,7 +3,6 @@
 
 use crate::ui::factory::daemon::runtime::prompt_queue_jobs::tests::*;
 use crate::ui::factory::daemon::runtime::prompt_queue_jobs::*;
-use cas_store::PromptQueueStore;
 use crate::ui::factory::daemon::runtime::queue_and_events::{QUEUE_SELECT_REPLIES_HOP, QUEUE_SELECT_ROWS_HOP};
 use std::path::Path;
 

@@ -3,10 +3,8 @@
 use crate::ui::factory::daemon::runtime::ci_watch::recent_runs_key;
 use crate::ui::factory::daemon::runtime::ci_watch::tests::*;
 use crate::ui::factory::daemon::runtime::ci_watch::*;
-use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
 use crate::gh_budget::{ci_cache_key, ci_host};
 use crate::test_env_guard::TestEnvGuard;
-use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::time::Duration;
 

@@ -12,7 +12,6 @@ use crate::ui::factory::daemon::runtime::supervisor_commands::*;
 use chrono::Utc;
 use crate::ui::factory::{DaemonMessage, MessageAttribution};
 use crate::ui::factory::daemon::FactoryDaemon;
-use crate::ui::factory::daemon::mcp_hooks::mcp;
 use crate::ui::factory::daemon::runtime::lifecycle::lifecycle_test_hooks;
 use crate::ui::factory::daemon::runtime::supervisor_commands::reload_menu::{Menu, Stage};
 use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::known_build_hash;

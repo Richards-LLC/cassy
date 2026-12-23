@@ -5,7 +5,6 @@
 
 use crate::ui::factory::daemon::runtime::violet_activity::tests::*;
 use crate::ui::factory::daemon::runtime::violet_activity::*;
-use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
 use chrono::Utc;
 use std::time::Duration;
 

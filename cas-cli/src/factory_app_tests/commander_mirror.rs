@@ -1,7 +1,6 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::commander_mirror` through hosts only this application installs.
 
 use crate::ui::factory::daemon::runtime::commander_mirror::scan_supervisor_replies;
-use crate::ui::factory::daemon::services::hooks;
 use crate::ui::factory::daemon::runtime::commander_mirror::tests::*;
 use crate::ui::factory::daemon::runtime::commander_mirror::*;
 use cas_store::{AgentStore, OperatorStamp, PromptQueueStore, SqliteAgentStore, SqlitePromptQueueStore};
@@ -9,9 +8,7 @@ use cas_types::{Agent, AgentRole};
 use chrono::{DateTime, Utc};
 use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use serde_json::Value;
-use sha2::Digest;
-use std::io::{BufRead, Seek, Write};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[test]
 fn completed_factory_turns_write_quality_events_without_commander_mirroring() {

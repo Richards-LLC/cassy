@@ -6,7 +6,6 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::busy_claude_delivery_tests` through hosts only this application installs.
 
 use crate::ui::factory::daemon::runtime::busy_claude_delivery_tests::*;
-use cas_store::PromptQueueStore;
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::test_hooks;
 use std::time::Duration;
 

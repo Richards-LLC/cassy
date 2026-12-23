@@ -8,20 +8,16 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::shutdown_tests` through hosts only this application installs.
 
 use crate::ui::factory::daemon::runtime::shutdown_tests::*;
-use cas_store::{SpawnLifecycleState, SpawnQueueStore};
-use crate::bounded_process::Command;
-use crate::store::{AgentStore, SpawnAction, TaskStore, open_agent_store, open_prompt_queue_store, open_spawn_queue_store};
+use cas_store::SpawnLifecycleState;
+use crate::store::{open_agent_store, open_prompt_queue_store, open_spawn_queue_store};
 use crate::ui::factory::app::FactoryApp;
 use crate::ui::factory::daemon::{CONTROL_PREFIX, CONTROL_SUFFIX, INPUT_OWNER_IDLE_SECS};
 use crate::ui::factory::daemon::runtime::provisioning_tests::daemon;
 use crate::ui::factory::daemon::runtime::shutdown_tests::fixtures::{alive, hold_write_lock, idle_worker_pane, register_idle_worker};
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::test_hooks;
-use crate::ui::factory::session::create_metadata;
-use ratatui::Terminal;
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::net::UnixStream;
-use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 

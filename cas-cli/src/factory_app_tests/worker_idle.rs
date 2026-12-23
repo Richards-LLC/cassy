@@ -3,8 +3,7 @@
 use crate::ui::factory::director::DirectorData;
 use crate::ui::factory::director::integration;
 use crate::ui::factory::director::events::*;
-use crate::ui::factory::director::events::tests::*;
-use cas_store::{AgentStore, EventStore, PromptQueueStore, TaskStore};
+use cas_store::{AgentStore, EventStore, TaskStore};
 use cas_types::{Agent, AgentRole, QaVerdict, Task, TaskStatus, TaskTerminalOutcome};
 use crate::ui::factory::director::data::DirectorStores;
 

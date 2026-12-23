@@ -3,14 +3,9 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::relay_jobs_tests` through hosts only this application installs.
 
 use crate::ui::factory::daemon::runtime::relay_jobs_tests::*;
-use crate::bounded_process::Command;
-use crate::store::{AgentStore, TaskStore, open_agent_store, open_prompt_queue_store};
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::daemon::mcp_hooks::mcp;
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::test_hooks;
-use crate::ui::factory::session::gui_socket_path;
-use std::io::{Read, Write};
-use std::os::unix::net::UnixListener;
 use std::time::{Duration, Instant};
 
 /// The correlated-deaths relay writes on the store worker, and the group

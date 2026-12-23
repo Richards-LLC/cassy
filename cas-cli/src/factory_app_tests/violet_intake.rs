@@ -4,7 +4,7 @@ use crate::ui::factory::daemon::runtime::violet_intake::*;
 use crate::coordination::binding_intake::{IntakeJournal, IntakeScope};
 use crate::ui::factory::{ClientMessage, DaemonMessage};
 use crate::ui::factory::daemon::runtime::lifecycle::lifecycle_test_hooks;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use uuid::Uuid;
 
 #[tokio::test]

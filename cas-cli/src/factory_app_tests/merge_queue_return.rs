@@ -3,11 +3,9 @@
 
 use crate::ui::factory::daemon::runtime::lifecycle::*;
 use cas_types::{Agent, AgentRole};
-use crate::store::{AgentStore, TaskStore, open_agent_store, open_prompt_queue_store};
 use crate::ui::factory::daemon::runtime::lifecycle::attention_relays::WorkerAttentionRelayOutcome;
 use crate::ui::factory::daemon::runtime::lifecycle::delivery_ci::{MergeQueueExit, enqueue_merge_queue_ejection_relay};
 use crate::ui::factory::daemon::runtime::lifecycle::worker_attention_tests::{record_bound_rejection, record_bound_verdict, register_supervisor};
-use std::io::{Read, Write};
 
 #[tokio::test]
 async fn late_listed_merge_queue_run_still_returns_task_for_repair_cas_738f() {

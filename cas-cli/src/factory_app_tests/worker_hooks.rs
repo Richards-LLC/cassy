@@ -1,7 +1,6 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::teams::worker_hooks` through hosts only this application installs.
 
 use crate::ui::factory::daemon::runtime::teams::worker_hooks::tests::*;
-use crate::ui::factory::daemon::runtime::teams::worker_hooks::*;
 use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use crate::ui::factory::daemon::runtime::teams::TeamsManager;
 

@@ -4,8 +4,7 @@ use crate::ui::factory::director::integration;
 use std::time::Duration;
 use crate::ui::factory::director::events::tests::worker_stall::*;
 use crate::ui::factory::director::events::*;
-use crate::ui::factory::director::events::tests::*;
-use cas_store::{AgentStore, EventStore, PromptQueueStore, TaskStore};
+use cas_store::AgentStore;
 use cas_types::{Agent, AgentRole, Task, TaskStatus};
 
 #[test]

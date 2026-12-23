@@ -1,8 +1,6 @@
 // Drives `cas_factory_runtime::factory::app::render_and_ops::epic_workers::spawn_base_tests` through hosts only this application installs.
 
 use crate::ui::factory::app::render_and_ops::epic_workers::spawn_base_tests::*;
-use crate::ui::factory::app::imports::*;
-use crate::ui::factory::app::render_and_ops::epic_workers::*;
 use crate::bounded_process::Command;
 use crate::store::{open_agent_store, open_task_store_cached};
 use crate::test_env_guard::TestEnvGuard;
@@ -12,7 +10,6 @@ use tempfile::TempDir;
 
 #[tokio::test]
 async fn replacement_spawn_checks_structured_target_before_queueing_gh2137() {
-    use cas_store::SpawnQueueStore;
     use cas_types::{Agent, AgentRole, Dependency, DependencyType, Task, TaskStatus, TaskType, WorkTarget};
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_BUILD_GUARD", "off");

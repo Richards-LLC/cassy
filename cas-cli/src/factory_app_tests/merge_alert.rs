@@ -2,14 +2,9 @@
 // Drives `cas_factory_runtime::factory::app::merge_alert_tests` through hosts only this application installs.
 
 use crate::ui::factory::app::merge_alert_tests::*;
-use crate::ui::factory::app::*;
 use cas_types::{Task, TaskStatus};
 use chrono::Utc;
-use crate::store::open_prompt_queue_store;
 use crate::ui::factory::director::DirectorData;
-use std::fs;
-use std::io::Write;
-use std::time::Duration;
 
 #[test]
 fn cas_20d3_green_pushed_tip_signals_once_when_park_was_refused() {

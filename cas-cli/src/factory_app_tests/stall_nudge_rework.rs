@@ -1,12 +1,9 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::queue_and_events::stall_nudge_rework_tests` through hosts only this application installs.
 
 use crate::ui::factory::daemon::runtime::queue_and_events::stall_nudge_rework_tests::*;
-use crate::ui::factory::daemon::runtime::queue_and_events::*;
-use crate::bounded_process::Command;
-use crate::store::{AgentStore, TaskStore, open_prompt_queue_store};
+use crate::store::open_prompt_queue_store;
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
-use std::io::{Read, Write};
 use std::time::Duration;
 
 /// A ready Codex worker whose process keeps every byte typed into it at `input`.

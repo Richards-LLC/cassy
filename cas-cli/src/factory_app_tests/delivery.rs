@@ -3,8 +3,6 @@
 use crate::ui::factory::daemon::runtime::delivery::tests::*;
 use crate::ui::factory::daemon::runtime::delivery::*;
 use cas_mux::SupervisorCli;
-use cas_notices::director_prompt::DirectorPromptContext;
-use cas_store::PromptQueueStore;
 use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 
 /// cas-8cbe: the screenshot's two floods — a task_started relay and a

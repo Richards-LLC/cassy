@@ -6,7 +6,6 @@ use crate::ui::factory::director::prompts::tests::codex;
 use crate::ui::factory::director::prompts::tests::default_config;
 use std::collections::HashSet;
 use crate::ui::factory::director::prompts::*;
-use crate::ui::factory::director::prompts::tests::*;
 
 #[test]
 fn gh1124_terminal_notice_uses_real_actor_without_assignee_echo() {

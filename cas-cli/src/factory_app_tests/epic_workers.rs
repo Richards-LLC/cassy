@@ -4,7 +4,6 @@ use crate::ui::factory::app::FactoryApp;
 use crate::worktree::WorktreeConfig;
 use crate::worktree::WorktreeManager;
 use crate::ui::factory::app::render_and_ops::epic_workers::tests::*;
-use crate::ui::factory::app::imports::*;
 use crate::ui::factory::app::render_and_ops::epic_workers::*;
 use cas_types::{Task, TaskStatus};
 use crate::factory_isolation::{DeferredWorkerCleanup, WORKER_CLEANUP_STAGED};
@@ -470,7 +469,6 @@ async fn cas_50713_stale_reset_releases_cloud_then_replacement_starts_without_cl
 
 #[tokio::test]
 async fn spawn_workers_replaces_dead_qa_reviewer_same_round_cas_3172() {
-    use cas_store::SpawnQueueStore;
     use rmcp::handler::server::wrapper::Parameters;
     let mut guard = crate::test_env_guard::TestEnvGuard::temp_home();
     let bin = guard.home().join("bin");

@@ -11,7 +11,7 @@ use std::time::Duration;
 /// is, so the hook that reads it at submit always finds it.
 #[test]
 fn provenance_is_written_off_the_lane_before_the_submit() {
-    use cas_store::lane_guard::{self, Lane};
+    use cas_store::lane_guard::Lane;
     let root = tempfile::tempdir().unwrap();
     let payload = {
         let _lane = crate::ui::factory::daemon::runtime::loop_watchdog::enforce_test_lane(Lane::Control);

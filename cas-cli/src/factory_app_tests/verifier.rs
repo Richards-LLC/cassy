@@ -1,11 +1,8 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::gui_client::verifier_tests` through hosts only this application installs.
 
-use crate::ui::factory::daemon::runtime::gui_client::*;
-use crate::store::{AgentStore, TaskStore, open_agent_store};
 use crate::ui::factory::daemon::GuiConnection;
 use cas_delivery::factory_wire::protocol::{ClientMessage, DaemonMessage, FRAME_HEADER_SIZE};
 use std::collections::{HashMap, VecDeque};
-use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -26,7 +23,6 @@ async fn verifier_store_lookup_runs_outside_client_input_cas_d0f6() {
         stream: tokio::io::unix::AsyncFd::with_interest(stream, tokio::io::Interest::READABLE).unwrap(),
         read_buf: Vec::new(), write_buf: VecDeque::new(), pane_sizes: HashMap::new(),
     });
-    use cas_store::{AgentStore, TaskStore};
     let mut owner = cas_types::Agent::new_with_role(
         "owner-d0f6".into(), "owner".into(), cas_types::AgentRole::Supervisor,
     );

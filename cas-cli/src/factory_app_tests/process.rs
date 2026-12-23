@@ -2,8 +2,6 @@
 
 use crate::ui::factory::daemon::process::tests::*;
 use crate::ui::factory::daemon::process::*;
-use crate::store::{AgentStore, TaskStore};
-use std::io::{Read, Write};
 
 /// cas-a5c0 (cas-2992 item 2): the macOS subprocess relaunch carries the
 /// resolved worker and supervisor specs, so a `--worker-spec` override

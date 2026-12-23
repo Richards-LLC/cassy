@@ -2,14 +2,9 @@
 
 use crate::ui::factory::daemon::runtime::lifecycle::enqueue_worker_attention_relay;
 use crate::ui::factory::daemon::runtime::lifecycle::worker_attention_tests::*;
-use crate::ui::factory::daemon::runtime::lifecycle::*;
 use cas_types::{Agent, AgentRole, AgentStatus};
-use crate::store::{AgentStore, TaskStore, open_agent_store, open_prompt_queue_store, open_spawn_queue_store};
 use crate::ui::factory::daemon::runtime::lifecycle::attention_relays::{WorkerAttentionRelayOutcome, enqueue_worker_attention_relay_for_episode, relay_delivery_events};
 use crate::ui::factory::daemon::runtime::lifecycle::delivery_ci::{MergeQueueExit, enqueue_delivery_pr_merged_wake, enqueue_merge_queue_ejection_relay, enqueue_pr_lane_failure_relay};
-use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 #[test]
 fn idle_factory_wake_waits_for_a_free_worker_slot_cas_47d4() {

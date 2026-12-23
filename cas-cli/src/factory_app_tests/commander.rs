@@ -3,8 +3,6 @@
 use crate::ui::factory::daemon::runtime::queue_and_events::commander_tests::*;
 use cas_store::DeliveryStage;
 use cas_types::Task;
-use std::sync::Arc;
-use std::time::Duration;
 
 #[tokio::test]
 async fn cas_3f40_accepted_send_keeps_live_receipt_on_both_devices_history_cab9() {

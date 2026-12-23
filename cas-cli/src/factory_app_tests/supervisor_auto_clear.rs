@@ -3,7 +3,7 @@
 // Drives `cas_factory_runtime::factory::daemon::runtime::supervisor_auto_clear_tests` through hosts only this application installs.
 
 use crate::ui::factory::daemon::runtime::supervisor_auto_clear_tests::*;
-use cas_store::{AgentStore, PromptQueueStore, SqliteAgentStore, SqlitePromptQueueStore};
+use cas_store::{AgentStore, PromptQueueStore, SqliteAgentStore};
 use cas_types::{Agent, AgentRole, Task, TaskStatus};
 use crate::supervisor_auto_clear::{MAX_OPERATOR_ASK_DEFERRAL_SECS, SOURCE};
 use crate::supervisor_continuity::MAX_HANDOFF_RECEIPT_BYTES;

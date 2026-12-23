@@ -71,19 +71,23 @@ pub fn handle_pre_tool_use(
     let canonical_input = tool_alias::canonical(input);
     let input: &HookInput = &canonical_input;
     let turn_cwd = Path::new(&input.cwd);
-    // Codex 0.163 reports the turn cwd and drops exec_command's workdir.
-    // Honor the execution directory when a newer projection supplies it.
+    // OpenCode's shell runs in `workdir`. Codex 0.163 reports the turn cwd and
+    // drops exec_command's workdir; honor it when a newer projection supplies it.
     let mut execution_input = None;
     if input.tool_name.as_deref() == Some("Bash")
-        && cas_core::env_overlay::var("CAS_HOOK_HARNESS")
-            .is_ok_and(|harness| harness.eq_ignore_ascii_case("codex"))
-        && let Some(tool_input) = input.tool_input.as_ref()
+        && let Some(workdir) = input.tool_input.as_ref()
+            .and_then(|tool_input| tool_input.get("workdir"))
+            .and_then(|value| value.as_str())
+            .filter(|path| !path.is_empty())
     {
-        if let Some(workdir) = tool_input.get("workdir").and_then(|value| value.as_str()).filter(|path| !path.is_empty()) {
-            let mut resolved = input.clone();
-            resolved.cwd = Path::new(&input.cwd).join(workdir).display().to_string();
-            execution_input = Some(resolved);
-        }
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let workdir = match (workdir.strip_prefix('~'), home) {
+            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+            _ => turn_cwd.join(workdir),
+        };
+        let mut resolved = input.clone();
+        resolved.cwd = workdir.display().to_string();
+        execution_input = Some(resolved);
     }
     let input = execution_input.as_ref().unwrap_or(input);
 
@@ -557,12 +561,27 @@ pub fn record_demoted(input: Option<&HookInput>, cas_root: &Path, reason: &str) 
     }
 }
 
-/// The Bash write targets H-33 judges: as the command spells them, and as the
-/// workspace guard resolved them.
-fn secret_write_targets(command: &str, cwd: &str) -> Vec<String> {
-    let mut targets = bash_write_targets(command);
-    targets.extend(shell_effects::resolved_writes(command, Path::new(cwd)).writes.into_iter().map(|(path, _)| path));
-    targets
+/// The write targets of a shell command or patch that H-33 judges, as a direct
+/// Write would name them. A command's are taken both as it spells them and as
+/// the workspace guard resolved them.
+fn secret_write_targets(input: &HookInput) -> Vec<String> {
+    let Some(command) = input.tool_input.as_ref()
+        .and_then(|tool_input| tool_input.get("command"))
+        .and_then(|command| command.as_str())
+    else {
+        return Vec::new();
+    };
+    let cwd = Path::new(&input.cwd);
+    let targets = match input.tool_name.as_deref() {
+        Some("Bash") => {
+            let mut targets = bash_write_targets(command);
+            targets.extend(shell_effects::resolved_writes(command, cwd).writes.into_iter().map(|(path, _)| path));
+            targets
+        }
+        Some("apply_patch") => apply_patch_write_targets(command),
+        _ => Vec::new(),
+    };
+    targets.into_iter().map(|target| cwd.join(target).to_string_lossy().into_owned()).collect()
 }
 
 /// The native entry's fail-open answer when the hook cannot run with its stores: the guards
@@ -573,16 +592,7 @@ pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
         return output;
     }
     let protection = crate::config::PreToolUseProtectionConfig::default();
-    let shell_targets: Vec<String> = input
-        .tool_input
-        .as_ref()
-        .and_then(|tool_input| tool_input.get("command").and_then(|command| command.as_str()))
-        .filter(|_| input.tool_name.as_deref() == Some("Bash"))
-        .map(|command| secret_write_targets(command, &input.cwd))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|target| Path::new(&input.cwd).join(target).to_string_lossy().into_owned())
-        .collect();
+    let shell_targets = secret_write_targets(input);
     let file_path = input.tool_input.as_ref().and_then(|tool_input| tool_input.get("file_path")).and_then(|path| path.as_str());
     let secret = file_path.into_iter().chain(shell_targets.iter().map(String::as_str)).any(|path| {
         protection.files.iter().any(|pattern| path.ends_with(pattern.as_str()) || path.contains(&format!("/{pattern}")))
@@ -1613,28 +1623,10 @@ fn handle_pre_tool_use_checked(
                 };
                 super::operator_credentials::references_store(&path_input, tool_name)
             });
-        // Bash has no file_path. Reuse the structural destination recognizer
-        // from workspace containment; credential reads and quoted command text
-        // do not name write targets. Resolve relative destinations as a direct
-        // Write would name them, including .env.local / .env.example paths.
-        let shell_targets: Vec<String> = if tool_name == "Bash" {
-            input
-                .tool_input
-                .as_ref()
-                .and_then(|ti| ti.get("command").and_then(|v| v.as_str()))
-                .map(|command| secret_write_targets(command, &input.cwd))
-                .unwrap_or_default()
-                .into_iter()
-                .map(|target| {
-                    Path::new(&input.cwd)
-                        .join(target)
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // Bash and apply_patch have no file_path. Reuse the structural destination
+        // recognizer from workspace containment; credential reads and quoted
+        // command text do not name write targets.
+        let shell_targets = secret_write_targets(input);
         for path in file_path
             .into_iter()
             .chain(shell_targets.iter().map(String::as_str))
@@ -1941,6 +1933,7 @@ mod workspace_contract_tests {
         );
         // Patch body lines are content, never targets.
         assert!(apply_patch_write_targets("*** Begin Patch\n+*** Add File: /etc/x\n*** End Patch\n").is_empty());
+        assert_eq!(apply_patch_write_targets("*** Begin Patch\n *** Update File: a\n@@\n *** Add File: /etc/x\n-b\n*** End Patch\n"), vec!["a"]);
     }
 
     /// cas-3147 (GH #1169): fixture with a managed directory outside the

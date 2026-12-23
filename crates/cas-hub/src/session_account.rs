@@ -215,8 +215,30 @@ fn native(provider: Provider, usage: UsageReading) -> SessionUsage {
     }
 }
 
-pub(super) fn read(source: &str, usage: UsageReading) -> SessionUsage {
+fn read(source: &str, usage: UsageReading) -> SessionUsage {
     SessionUsage { source: source.into(), read_at: usage.observed_at, windows: usage.windows, reason: usage.note }
+}
+
+/// OpenCode has no account windows: its reading is the share of context the supervisor's last model
+/// call used, as Cassy's plugin recorded it in `root`.
+pub(super) fn opencode(root: &Path, session: &str) -> SessionUsage {
+    let usage = cas_observe::opencode_liveness::transcript_path(root, session)
+        .and_then(|path| cas_observe::context_usage::read_context_usage_from_tail_for_cli(&path, SupervisorCli::OpenCode));
+    let window = usage.and_then(|usage| usage.model_context_window).filter(|window| *window > 0);
+    SessionUsage {
+        source: "OpenCode's session record".into(),
+        read_at: usage.map(|_| Utc::now()),
+        windows: usage.zip(window).into_iter().map(|(usage, window)| UsageWindow {
+            name: "Context".into(),
+            used_percent: Some((usage.input_tokens as f64 * 100.0 / window as f64).min(100.0)),
+            resets_at: None,
+        }).collect(),
+        reason: match (usage, window) {
+            (None, _) => Some("OpenCode has not finished a model call in this session yet.".into()),
+            (Some(usage), None) => Some(format!("The context holds {} tokens. OpenCode gives no limit for this model.", usage.input_tokens)),
+            _ => None,
+        },
+    }
 }
 
 #[cfg(test)]
@@ -256,13 +278,26 @@ mod tests {
                 rejected: false,
                 note: None,
             },
-            opencode_usage: |_, _| UsageReading {
-                observed_at: None,
-                windows: Vec::new(),
-                rejected: false,
-                note: None,
-            },
         }
+    }
+
+    #[test]
+    fn opencode_usage_is_the_share_of_context_the_last_model_call_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = |rows: &str| {
+            let path = dir.path().join("opencode/sessions/s1.jsonl");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, rows).unwrap();
+            let usage = super::opencode(dir.path(), "s1");
+            (usage.windows.first().and_then(|window| window.used_percent), usage.reason)
+        };
+        // Rows as the plugin wrote them on OpenCode 2.6.7.
+        let step = |input: u64, window: &str| format!(r#"{{"type":"step_usage","id":"m","model":{{"id":"stand-in","providerID":"p"}},"tokens":{{"input":{input},"output":24,"reasoning":7,"cache":{{"read":2300,"write":700}}}}{window}}}"#);
+        let limit = r#","window":100000"#;
+        let ended = r#"{"type":"turn_ended","outcome":"succeeded","text":"Done."}"#;
+        assert_eq!(read(&format!("{}\n{}\n{ended}\n", step(50_000, limit), step(17_000, limit))), (Some(20.0), None));
+        assert!(matches!(read(&format!("{}\n", step(17_000, ""))), (None, Some(note)) if note.contains("20000 tokens")));
+        assert!(matches!(read(&format!("{ended}\n")), (None, Some(note)) if note.contains("not finished a model call")));
     }
 
     /// cas-e8ac: neutral-dir (`~/.cas/claude-base`, `~/.cas/codex-base`, or

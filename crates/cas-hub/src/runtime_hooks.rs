@@ -38,9 +38,6 @@ pub struct HubRuntimeHooks {
     pub account_usage: fn(Provider, &Path) -> UsageReading,
     pub grok_usage: fn(&Path) -> UsageReading,
     pub antigravity_usage: fn() -> UsageReading,
-    /// How full a supervisor's context is, for a harness with no account windows: the project's
-    /// Cassy folder and the supervisor's session ID.
-    pub opencode_usage: fn(&Path, &str) -> UsageReading,
 }
 
 static RUNTIME: std::sync::OnceLock<HubRuntimeHooks> = std::sync::OnceLock::new();

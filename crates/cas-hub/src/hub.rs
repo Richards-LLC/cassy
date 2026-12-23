@@ -1134,8 +1134,7 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
     let account_key = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| session_account::key(account.cli, home, selector));
     let usage = account.as_ref().zip(home.as_deref()).filter(|_| session.is_running)
         .and_then(|(account, home)| match &account.opencode {
-            // OpenCode has no account windows; its reading is how full this session's context is.
-            Some((root, id)) => Some(session_account::read("OpenCode's session record", (hooks.opencode_usage)(root, id))),
+            Some((root, id)) => Some(session_account::opencode(root, id)),
             None => session_account::usage(account.cli, home, selector, account.gateway, hooks),
         });
     let agents = session_agent_models(session);

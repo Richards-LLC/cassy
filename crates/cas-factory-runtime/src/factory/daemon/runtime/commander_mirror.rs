@@ -18,8 +18,8 @@ use cas_store::PromptQueueStore;
 mod transcript;
 
 use transcript::{
-    claude_transcript_window, completed_turns, progress_notes, terminal_inputs, text_blocks,
-    transcript_tail,
+    CodexTurnHead, claude_transcript_window, codex_transcript_window, completed_turns,
+    progress_notes, terminal_inputs, text_blocks, transcript_tail,
 };
 
 const MAX_REPLY_CHARS: usize = 4_000;
@@ -138,6 +138,7 @@ pub struct MirrorScanState {
     pub attachment: crate::factory_daemon_health::CommanderMirror,
     pub turns: super::quality_turns::Scanner,
     pub cursors: HashMap<String, TranscriptCursor>,
+    pub codex_heads: HashMap<String, CodexTurnHead>,
     pub resolution_misses: HashMap<String, (TranscriptSource, Option<i64>, Instant, Duration)>,
     /// Supervisors already warned about for this source (cas-ce9d).
     pub unresolved_warned: HashMap<String, TranscriptSource>,
@@ -377,6 +378,7 @@ fn scan_transcripts(
     state
         .cursors
         .retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
+    state.codex_heads.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     state.resolution_misses.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     state.unresolved_warned.retain(|id, _| supervisors.iter().any(|agent| &agent.id == id));
     let current = supervisors.iter().rev().find(|agent| agent.is_alive()).copied();
@@ -501,10 +503,11 @@ fn scan_transcripts(
         {
             state.transcript_reads += 1;
         }
-        let values = if matches!(cli, cas_mux::SupervisorCli::Claude) {
-            claude_transcript_window(&path)
-        } else {
-            transcript_tail(&path)
+        let values = match cli {
+            cas_mux::SupervisorCli::Claude => claude_transcript_window(&path),
+            cas_mux::SupervisorCli::Codex => codex_transcript_window(
+                &path, state.codex_heads.entry(agent.id.clone()).or_default()),
+            _ => transcript_tail(&path),
         };
         let Ok(values) = values else {
             state.cursors.remove(&agent.id);
@@ -608,6 +611,14 @@ fn scan_transcripts(
                     && row.source.starts_with("commander:")
                     && (row.target == "supervisor" || row.target == agent.name)
                 {
+                    // The answer goes to one device, so a Codex turn settles
+                    // only that device's questions.
+                    let device = |row: &cas_store::QueuedPrompt| row.origin.as_ref()
+                        .and_then(cas_store::QueueOrigin::verified_device_id).map(str::to_owned);
+                    if cli == cas_mux::SupervisorCli::Codex
+                        && prior.as_ref().is_some_and(|prior| device(prior) != device(&row)) {
+                        continue;
+                    }
                     answered.insert(*id);
                     prior.get_or_insert(row);
                 }

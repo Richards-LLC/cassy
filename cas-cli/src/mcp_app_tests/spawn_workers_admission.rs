@@ -202,10 +202,11 @@ async fn staffing_privileged_production_work_warns_the_supervisor() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_SESSION_ID", "privileged-staffing");
     let temp = tempfile::tempdir().expect("temp project");
-    let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
+    let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let core = CasCore::with_daemon(cas_root.clone(), None, None);
     let task_store = core.open_task_store().expect("open task store");
     task_store.init().expect("init task store");
-    let agents = crate::store::open_agent_store(temp.path()).unwrap();
+    let agents = crate::store::open_agent_store(&cas_root).unwrap();
     for (name, role) in [("calm-owl-1", AgentRole::Supervisor), ("quiet-wren-12", AgentRole::Worker), ("swift-hawk-3", AgentRole::Worker)] {
         let id = if role == AgentRole::Supervisor { "privileged-staffing" } else { name };
         let mut agent = Agent::new(id.into(), name.into());

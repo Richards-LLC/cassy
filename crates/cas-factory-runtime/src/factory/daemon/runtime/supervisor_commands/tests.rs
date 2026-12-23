@@ -1343,3 +1343,50 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
     assert!(spawned_args.iter().any(|arg| arg == "model_reasoning_effort=xhigh"), "{spawned_args:?}");
     daemon.app.mux.remove_pane(&name);
 }
+
+/// OpenCode has no SessionStart hook. Its killed predecessor kept the name, so
+/// the restarted supervisor's Cassy server was refused and never registered.
+#[tokio::test(flavor = "current_thread")]
+pub async fn a_restarted_opencode_supervisor_replaces_the_one_it_killed() {
+    use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
+    use cas_types::AgentStatus::Active;
+    use std::os::unix::fs::PermissionsExt;
+
+    if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::a_restarted_opencode_supervisor_replaces_the_one_it_killed") { return; }
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let bin = env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for (name, body) in [
+        ("cas", "exit 0"),
+        ("opencode", r#"[ "$1" = models ] && { echo local/one; exit 0; }
+for flag; do [ "$flag" = --cassy-flag-check ] && { echo "Unrecognized flag: $flag" >&2; exit 1; }; done
+exec /bin/sleep 30"#),
+    ] {
+        std::fs::write(bin.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    env.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+
+    let cli = cas_mux::SupervisorCli::OpenCode;
+    let (root, mut daemon) = fixture_for(cli).await;
+    let (name, cas) = (daemon.app.supervisor_name().to_owned(), daemon.app.cas_dir().to_path_buf());
+    daemon.app.set_factory_session(daemon.session_name.clone());
+    daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch {
+        name: name.clone(),
+        cwd: root.path().to_path_buf(),
+        cas_root: Some(cas.clone()),
+        cli,
+        worker_cli: cli,
+        model: Some("local/one".into()),
+        effort: None,
+        teams: None,
+        gateway_routed: false,
+    });
+    daemon.app.restart_supervisor_pane("replacement").unwrap();
+
+    let session = daemon.app.mux.get(&name).unwrap().harness_session_id().unwrap();
+    let live: Vec<_> = crate::store::open_agent_store(&cas).unwrap().list(Some(Active)).unwrap()
+        .into_iter().filter(|agent| agent.name == name).map(|agent| agent.id).collect();
+    assert_eq!(live, [session]);
+    daemon.app.mux.remove_pane(&name);
+}

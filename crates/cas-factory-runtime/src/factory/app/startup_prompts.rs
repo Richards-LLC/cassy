@@ -159,6 +159,12 @@ impl FactoryApp {
         self.sync_supervisor_launch_from_store();
         let previous = self.mux.restart_supervisor(&self.worker_names, Some(lead_session_id))?;
         self.lead_session_id = Some(lead_session_id.to_string());
+        // Every other harness registers its new session from a SessionStart hook.
+        if self.supervisor_cli == cas_mux::SupervisorCli::OpenCode
+            && let Some(session) = &self.factory_session
+        {
+            self.stamp_supervisor_pane(session);
+        }
         self.supervisor_boot_brief_digest = Some(self.installed_supervisor_brief_digest());
         self.supervisor_stall_tracker = None;
         let _ = self.sync_pane_sizes();

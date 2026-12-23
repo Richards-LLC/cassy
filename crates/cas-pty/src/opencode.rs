@@ -101,7 +101,15 @@ pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
         .ok_or("no model was named, and OpenCode would pick one itself. Name one as provider/model")?
         .to_string();
 
-    let output = probe(config, Some(&["models", "--standalone"]))?;
+    // Listing models starts the configured MCP servers and plugins. Under this
+    // launch's identity they would register the agent before it exists.
+    let mut listing = config.clone();
+    let mut bare = settings.clone();
+    if let Some(bare) = bare.as_object_mut() {
+        bare.retain(|key, _| key != "mcp" && key != "plugins");
+    }
+    listing.env[inline].1 = bare.to_string();
+    let output = probe(&listing, Some(&["models", "--standalone"]))?;
     if !output.success {
         let reason = output.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
         return Err(format!("OpenCode could not list its models: {}", reason.unwrap_or("no reason given")));
@@ -238,7 +246,9 @@ mod tests {
         let script = r#"#!/bin/sh
 case "$1" in
   --version) echo 9.9.9; exit 0 ;;
-  models) [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\n'; exit 0 ;;
+  models)
+    case "$OPENCODE_CONFIG_CONTENT" in *'"mcp"'*|*'"plugins"'*) echo "a listing started Cassy" >&2; exit 1 ;; esac
+    [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\n'; exit 0 ;;
 esac
 code=0
 for flag in "$@"; do

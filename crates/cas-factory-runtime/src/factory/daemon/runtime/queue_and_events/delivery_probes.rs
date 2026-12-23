@@ -5,7 +5,7 @@ use super::{
     self_addressed_reminder,
     wake_starved_needs_supervisor,
 };
-use super::delivery_wakes::LIFECYCLE_RENUDGE_INTERVAL;
+use super::delivery_wakes::{DECLINED_WAKE_RECHECK_MAX, LIFECYCLE_RENUDGE_INTERVAL};
 use crate::store::open_agent_store;
 use cas_store::PANE_DELIVERY_DETAIL_PREFIX;
 use crate::factory::daemon::FactoryDaemon;
@@ -100,6 +100,16 @@ pub struct NormalDeliveryProbe {
     /// Claude's launch brief needs native turn evidence, even before a
     /// transcript exists. Fence its single submit retry to this pane lifetime.
     pub startup_pane: Option<std::time::Instant>,
+    /// cas-02e81c1a: the delivery was typed into the pane, not written to a
+    /// Teams inbox. The watchdog's wake records must not change which.
+    pub typed: bool,
+}
+
+/// How a watchdog record names the transport it follows up on: the durable
+/// [`PANE_DELIVERY_DETAIL_PREFIX`] mark for a typed delivery, nothing for a
+/// Teams copy.
+fn transport_mark(typed: bool) -> String {
+    if typed { format!("{PANE_DELIVERY_DETAIL_PREFIX}; ") } else { String::new() }
 }
 
 /// Recognize our unsent startup input inside Claude's ruled composer. A modal,
@@ -241,26 +251,28 @@ pub(in super::super) fn normal_delivery_evidence_phrase(evidence: NormalDelivery
 pub(in super::super) fn normal_delivery_watchdog_nudge_record(
     nudge: &cas_mux::Result<cas_mux::InjectOutcome>,
     evidence: NormalDeliveryTurnEvidence,
+    typed: bool,
 ) -> (cas_store::WakeAttempt, String) {
+    let mark = transport_mark(typed);
     let why = normal_delivery_evidence_phrase(evidence);
     let window = NORMAL_DELIVERY_OBSERVE_WINDOW.as_secs();
     match nudge {
         Ok(cas_mux::InjectOutcome::Delivered) => (
             cas_store::WakeAttempt::Fired,
             format!(
-                "{PANE_DELIVERY_DETAIL_PREFIX}; delivery watchdog: no turn started {window}s after delivery ({why}); typed one normal nudge"
+                "{mark}delivery watchdog: no turn started {window}s after delivery ({why}); typed one normal nudge"
             ),
         ),
         Ok(cas_mux::InjectOutcome::DeferredComposerDirty) => (
             cas_store::WakeAttempt::Failed,
             format!(
-                "{PANE_DELIVERY_DETAIL_PREFIX}; delivery watchdog: no turn started {window}s after delivery ({why}); nudge not typed because the composer holds a draft or an earlier payload is still awaiting its submit"
+                "{mark}delivery watchdog: no turn started {window}s after delivery ({why}); nudge not typed because the composer holds a draft or an earlier payload is still awaiting its submit"
             ),
         ),
         Err(error) => (
             cas_store::WakeAttempt::Failed,
             format!(
-                "{PANE_DELIVERY_DETAIL_PREFIX}; delivery watchdog: no turn started {window}s after delivery ({why}); nudge failed: {error}"
+                "{mark}delivery watchdog: no turn started {window}s after delivery ({why}); nudge failed: {error}"
             ),
         ),
     }
@@ -272,9 +284,11 @@ pub fn normal_delivery_watchdog_flag_detail(
     evidence: NormalDeliveryTurnEvidence,
     supervisor: bool,
     nudged: bool,
+    typed: bool,
 ) -> String {
+    let mark = transport_mark(typed);
     format!(
-        "{PANE_DELIVERY_DETAIL_PREFIX}; delivery watchdog: no turn started after delivery {} ({}); {}. The PTY write landed, but the recipient never took the turn",
+        "{mark}delivery watchdog: no turn started after delivery {} ({}); {}. The PTY write landed, but the recipient never took the turn",
         if nudged { "or after the watchdog nudge" } else { "and no watchdog nudge could be typed" },
         normal_delivery_evidence_phrase(evidence),
         if supervisor { "supervisor restart requested" } else { "supervisor flagged" },
@@ -745,7 +759,7 @@ impl FactoryDaemon {
                         Some(row_id),
                     );
                     let nudge = self.app.mux.inject(&pane, &payload).await;
-                    let (attempt, detail) = normal_delivery_watchdog_nudge_record(&nudge, evidence);
+                    let (attempt, detail) = normal_delivery_watchdog_nudge_record(&nudge, evidence, probe.typed);
                     tracing::warn!(
                         target: "cas::coordination",
                         stage = "normal_delivery_watchdog_nudge",
@@ -1131,8 +1145,15 @@ impl FactoryDaemon {
                  start or tool call"
             )
         };
+        // cas-02e81c1a: a directed Claude worker row has no Teams copy to open
+        // a turn, so it keeps the short recheck for the turn end.
+        let interval = if escalate && !supervisor_recipient && !queued.urgent {
+            DECLINED_WAKE_RECHECK_MAX
+        } else {
+            BUSY_RECIPIENT_RECHECK_INTERVAL
+        };
         let recheck_at = chrono::Utc::now()
-            + chrono::Duration::from_std(BUSY_RECIPIENT_RECHECK_INTERVAL)
+            + chrono::Duration::from_std(interval)
                 .unwrap_or_else(|_| chrono::Duration::minutes(2));
         // cas-786a6 (L4): a QueueStamp on the writer.
         self.queue_jobs.stamp(

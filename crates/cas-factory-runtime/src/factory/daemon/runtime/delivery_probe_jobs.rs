@@ -222,7 +222,7 @@ pub fn write_normal_flag(
         None => return NormalFlag::Retry,
         Some(true) => {}
     }
-    let detail = normal_delivery_watchdog_flag_detail(evidence, supervisor, probe.nudge_sent_at.is_some());
+    let detail = normal_delivery_watchdog_flag_detail(evidence, supervisor, probe.nudge_sent_at.is_some(), probe.typed);
     if let Err(error) =
         queue.record_wake_attempt(row_id, cas_store::WakeAttempt::Failed, Some(&detail))
     {

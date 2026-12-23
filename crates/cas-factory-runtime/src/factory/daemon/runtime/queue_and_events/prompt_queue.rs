@@ -35,10 +35,10 @@ use super::delivery_attention::{
     registered_prompt_sweep_agents,
 };
 use super::delivery_wakes::{
+    DECLINED_WAKE_RECHECK_MAX,
     LIFECYCLE_RENUDGE_INTERVAL,
     MAX_CONSECUTIVE_WAKE_GATE_DECLINES,
     SILENCE_FOR_IDLE_RECIPIENT_WAKE,
-    claude_redelivery_delay,
 };
 use super::queue_selection::{batch_member_body, worker_recipient_shut_down};
 use crate::factory::daemon::{FactoryDaemon, hooks, PendingSpawn};
@@ -83,10 +83,13 @@ impl FactoryDaemon {
             }
             let state = self.prepared_pane_wake_state(pane);
             let turn_ended = wake_retry_due_to_turn_end(Some(*declined), self.prepared_turn_completion_after(pane, *declined));
-            let wake = Self::delivery_wake_decision(
+            let typed_worker_row = row.target != "supervisor" && !row.urgent
+                && super::super::delivery::choose_channel(self.app.harness_for(pane), self.teams.is_some())
+                    == super::super::delivery::DeliveryChannel::TeamsInbox;
+            let wake = typed_worker_row.then(|| self.turn_ended_wake(pane, state)).flatten().unwrap_or_else(|| Self::delivery_wake_decision(
                 self.app.director_data(), pane, self.app.supervisor_name(),
                 &self.wake_sender_for(row.origin.as_ref()), &row.source, &row.prompt, state, now,
-            );
+            ));
             (turn_ended || wake.allowed).then(|| (*id, row.target.clone(), true))
         }).collect();
         for (id, target, reoffer) in ready {
@@ -1922,6 +1925,9 @@ impl FactoryDaemon {
                                     )
                                 })
                                 .flatten()
+                        } else if let Some(ended) = worker_pane_only
+                            .then(|| self.turn_ended_wake(&pane_target, pane_state)).flatten() {
+                            Some(ended)
                         } else if self_addressed_reminder(&queued) {
                             // cas-901f: the worker's own fired reminder.
                             self.queue_jobs
@@ -2263,9 +2269,12 @@ impl FactoryDaemon {
                         // Nothing is written: the released row stays readable
                         // by the worker's next hook, and a turn end or the
                         // durable recheck offers the pane input again.
-                        let recheck = claude_redelivery_delay(
-                            facts.wake_gate.map_or(0, |(declines, _)| declines).saturating_add(1),
-                        );
+                        // During a tool call the hook that ends it comes first.
+                        let recheck = if pane_state.tool_call == ToolCallEvidence::InFlight {
+                            DECLINED_WAKE_RECHECK_MAX
+                        } else {
+                            declined_wake_recheck(facts.wake_gate.map_or(0, |(declines, _)| declines))
+                        };
                         self.queue_jobs.stamp(self.app.cas_dir(), queued.id, &queued.target,
                             super::super::prompt_queue_jobs::QueueStamp::WakeAttempt {
                                 attempt: cas_store::WakeAttempt::NotAttempted,

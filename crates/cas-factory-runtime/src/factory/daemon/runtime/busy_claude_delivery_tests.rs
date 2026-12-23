@@ -246,15 +246,29 @@ pub async fn a_lost_check_pointer_is_recovered_live_and_after_a_restart_cas_02e8
     passes(&mut factory.daemon, IDLE).await;
 
     // An idle transcript with no turn since the delivery.
-    let slug = crate::factory_context_reset::claude_project_slug(&factory.clone_path.to_string_lossy());
-    let transcript = factory.claude_config.join("projects").join(slug).join("worker-id.jsonl");
-    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-    std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type": "system", "subtype": "turn_duration",
-        "timestamp": chrono::Utc::now() - chrono::Duration::minutes(5)}))).unwrap();
-    for lost in [id, long] {
+    factory.write_transcript(&format!("{}\n", serde_json::json!({"type": "system", "subtype": "turn_duration",
+        "timestamp": chrono::Utc::now() - chrono::Duration::minutes(5)})));
+
+    // A long body that went out as a Teams copy instead.
+    let copied = queue.enqueue_with_session("supervisor", WORKER, &format!("Copied brief. {detail}"), SESSION).unwrap();
+    assert!(queue.claim_recipient_transport(copied, WORKER).unwrap());
+    factory.daemon.finish_direct_delivery(
+        super::inject_commands::DirectDelivery {
+            message_batch: Vec::new(), message_senders: Vec::new(),
+            queued: queue.queued_prompt(copied).unwrap().unwrap(),
+            pane_target: WORKER.into(), generation: 0, wake_deferred: false,
+            prior_copy_unread: false, nudge_only: false, renudge_granted: false,
+            urgent_wake_probe_opened: false, delivery_started_at_utc: chrono::Utc::now(),
+        },
+        Ok(super::delivery::NudgeReport {
+            outcome: cas_mux::InjectOutcome::Delivered, channel: super::delivery::DeliveryChannel::TeamsInbox,
+            wake: cas_store::WakeAttempt::Fired, wake_detail: None,
+        }),
+    );
+    for (lost, inputs) in [(id, 2), (long, 2), (copied, 1)] {
         factory.daemon.normal_delivery_probes.get_mut(&lost).expect("a typed row is watched").next_check_at = Some(Instant::now());
         passes(&mut factory.daemon, IDLE).await;
-        receiver.expect_inputs(lost, 2).await;
+        receiver.expect_inputs(lost, inputs).await;
         // The next retry waits for this one's submit.
         while !receiver.typed().ends_with('\r') { tokio::time::sleep(Duration::from_millis(5)).await; }
         passes(&mut factory.daemon, IDLE).await;
@@ -277,6 +291,44 @@ pub async fn a_lost_check_pointer_is_recovered_live_and_after_a_restart_cas_02e8
     assert_eq!(teams.len(), 2, "{teams:?}");
     assert!(teams.iter().any(|text| text.contains(body)));
     assert!(teams.iter().any(|text| text.contains(lost_brief.trim())));
+}
+
+/// cas-02e81c1a: a check that ends, or a peer message that arrives, after the
+/// worker's last tool call has no hook left to show it. The worker still holds
+/// its task and its parked pane keeps repainting, so only the turn end in its
+/// transcript can wake it, however many wakes were declined before.
+#[tokio::test]
+pub async fn a_row_parked_at_the_end_of_a_turn_wakes_a_repainting_worker_cas_02e81c1a() {
+    let mut factory = BusyWorkerFactory::new(&[]).await;
+    let receiver = Receiver::attach(&mut factory).await;
+    let queue = factory.queue();
+    let line = |value: serde_json::Value| format!("{value}\n");
+    let started = chrono::Utc::now() - chrono::Duration::minutes(1);
+    let turn = line(serde_json::json!({"type": "user", "timestamp": started, "message": {"role": "user", "content": "build it"}}))
+        + &line(serde_json::json!({"type": "assistant", "timestamp": started, "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}}));
+    factory.write_transcript(&turn);
+    let cas_store::EnqueueIdempotentResult::Created(check) = queue
+        .enqueue_idempotent("worker-check", WORKER, "Detached job c1 exited with 101.", Some(SESSION), None, None, "end", Some(&cas_store::QueueOrigin::Daemon))
+        .unwrap() else { panic!() };
+    let peer = queue.enqueue_with_session("peer-worker", WORKER, "Schema agreed: v2 columns.", SESSION).unwrap();
+    let recheck_now = |factory: &BusyWorkerFactory| {
+        rusqlite::Connection::open(factory.cas_dir.join("cas.db")).unwrap()
+            .execute("UPDATE prompt_queue SET next_attempt_at = NULL", []).unwrap();
+    };
+    // More declined wakes than the budget, all inside the turn.
+    for _ in 0..5 {
+        recheck_now(&factory);
+        passes(&mut factory.daemon, BUSY).await;
+    }
+    for row in [check, peer] { receiver.expect_inputs(row, 0).await; }
+
+    factory.write_transcript(&(turn + &line(serde_json::json!({"type": "system", "subtype": "turn_duration", "timestamp": chrono::Utc::now()}))));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while [check, peer].iter().any(|row| receiver.inputs(*row) == 0) && Instant::now() < deadline {
+        recheck_now(&factory);
+        passes(&mut factory.daemon, BUSY).await;
+    }
+    for row in [check, peer] { receiver.expect_inputs(row, 1).await; }
 }
 
 fn stalled_events(cas_dir: &std::path::Path) -> Vec<crate::factory::director::DirectorEvent> {
@@ -370,19 +422,21 @@ impl BusyWorkerFactory {
         Self { _root: root, claude_config, cas_dir, clone_path, daemon, _env: env }
     }
 
-    /// The worker's transcript shows a tool call that has not come back.
-    pub fn tool_call_in_flight(&self) {
+    fn write_transcript(&self, lines: &str) {
         let slug = crate::factory_context_reset::claude_project_slug(&self.clone_path.to_string_lossy());
         let dir = self.claude_config.join("projects").join(slug);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("worker-id.jsonl"),
+        std::fs::write(dir.join("worker-id.jsonl"), lines).unwrap();
+    }
+
+    /// The worker's transcript shows a tool call that has not come back.
+    pub fn tool_call_in_flight(&self) {
+        self.write_transcript(
             concat!(
                 "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"build it\"}}\n",
                 "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_build\",\"name\":\"Bash\",\"input\":{}}]}}\n",
             ),
-        )
-        .unwrap();
+        );
     }
 
     pub fn queue(&self) -> std::sync::Arc<dyn PromptQueueStore> {

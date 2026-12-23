@@ -526,7 +526,7 @@ pub(in super::super) enum ClaudeRedelivery {
     StopUndelivered,
 }
 
-pub(super) fn claude_redelivery_delay(attempts: u32) -> std::time::Duration {
+fn claude_redelivery_delay(attempts: u32) -> std::time::Duration {
     let exponent = attempts.saturating_sub(1).min(10);
     let multiplier = 1_u64 << exponent;
     std::time::Duration::from_secs(
@@ -1560,6 +1560,19 @@ impl FactoryDaemon {
             Some(reason) => WakeDecision::deny(reason),
             None => WakeDecision::allow("startup brief to a supervisor whose pane has settled"),
         }
+    }
+
+    /// cas-02e81c1a: a directed row whose one input is typed into a Claude
+    /// Teams worker's pane. No Stop hook shows inbox rows and there is no
+    /// Teams copy to open a turn, so once the transcript shows the turn ended
+    /// the row wakes the worker, whoever sent it. A parked harness repaints,
+    /// so pane silence is not required. `None` keeps the ordinary policy.
+    pub(super) fn turn_ended_wake(&self, pane_target: &str, pane: PaneWakeState) -> Option<WakeDecision> {
+        self.prepared_turn_completed(pane_target).then(|| {
+            Self::parked_worker_veto(pane).unwrap_or_else(|| {
+                WakeDecision::allow("worker transcript shows its turn ended; pane repaint is not work")
+            })
+        })
     }
 
     /// The hard vetoes for waking a parked worker: an operator draft, a pane

@@ -211,6 +211,8 @@ impl FactoryDaemon {
             .as_ref()
             .map(|report| report.wake)
             .unwrap_or_default();
+        let typed = inject_result.as_ref()
+            .is_ok_and(|report| report.channel == super::super::delivery::DeliveryChannel::Pty);
         let inject_result = inject_result.map(|report| report.outcome);
         if !matches!(&inject_result, Ok(cas_mux::InjectOutcome::Delivered)) {
             self.queue_jobs.release_inject_claim(
@@ -634,6 +636,7 @@ impl FactoryDaemon {
                         nudges: 0,
                         next_check_at: claude_startup.then(|| Instant::now() + Duration::from_secs(1)),
                         startup_pane: claude_startup.then(|| self.app.mux.get(&pane_target).unwrap().spawned_at()),
+                        typed,
                     },
                 );
             }

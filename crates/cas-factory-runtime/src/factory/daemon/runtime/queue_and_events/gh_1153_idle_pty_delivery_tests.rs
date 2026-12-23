@@ -184,6 +184,7 @@ pub async fn deliver_to_idle_worker_from(source: &str, origin: Option<&cas_store
             nudges: 0,
             next_check_at: None,
             startup_pane: None,
+            typed: true,
         },
     );
     Fixture {
@@ -492,8 +493,8 @@ pub async fn draft_held_watchdog_nudges_are_never_reported_sent_cas_1568() {
     daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
     let flag = queue.message_delivery_report(row).unwrap().unwrap().wake_attempt_detail;
     let evidence = super::NormalDeliveryTurnEvidence::NoTurn;
-    assert_eq!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, false)));
-    assert_ne!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, true)));
+    assert_eq!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, false, true)));
+    assert_ne!(flag, Some(super::normal_delivery_watchdog_flag_detail(evidence, false, true, true)));
     assert!(!daemon.normal_delivery_probes.contains_key(&row), "the supervisor was told instead");
 }
 
@@ -586,6 +587,7 @@ pub async fn agy_supervisor_turn_in_the_delivery_second_retires_the_watchdog_cas
             nudges: 0,
             next_check_at: None,
             startup_pane: None,
+            typed: true,
         });
     }
     daemon.resolve_normal_delivery_probes(queue.as_ref()).await;

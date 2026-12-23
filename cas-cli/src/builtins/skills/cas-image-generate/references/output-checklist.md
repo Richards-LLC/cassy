@@ -14,8 +14,8 @@ assets/generated/og/2026-performance-review-v1.png
 assets/generated/hero/analytics-workspace-v1.style.txt
 ```
 
-Record the model (`gemini-3.1-flash-image` or `gemini-3-pro-image`), prompt,
-style token block, references, output dimensions, and review date in the asset
+Record the model (`gemini-3.1-flash-image`, `gemini-3-pro-image` or
+`gpt-image-2`), prompt, style token block, references, actual output dimensions, and review date in the asset
 note. Never commit an API key or a provider response containing credentials.
 
 ## Format and size guidance

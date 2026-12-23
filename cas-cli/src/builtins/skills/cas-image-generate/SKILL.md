@@ -1,6 +1,6 @@
 ---
 name: cas-image-generate
-description: Use when a project needs a hero, background, logo, icon, OG card, illustration, or report artwork matching its design system; flat or geometric assets become agent-authored SVG, photographic or painterly work goes to Nano Banana.
+description: Use when a project needs a hero, background, logo, icon, OG card, illustration, or report art matching its design system; flat or geometric assets become agent-authored SVG, photographic or painterly work goes to Nano Banana or GPT Image 2.
 metadata:
   managed_by: cas
 ---
@@ -26,18 +26,28 @@ result at its intended size.
 3. Start with NB2 for a draft. Switch to NB Pro for the approved final or any
    composition where exact copy matters. State what must remain unchanged when
    editing a reference.
+
+   ```bash
+   scripts/generate-image.sh --prompt "$prompt" --output assets/generated/hero/launch-v1.png \
+     --aspect 16:9 --size 2K --reference approved.png
+   ```
+
+   Nano Banana is the default. Add `--provider gateway` only when GPT Image 2
+   is chosen; it uses the Home Gateway, with no Gemini key or ChatGPT login.
+   `--tier draft|final` works for both. Setup, limits and real output sizes are
+   in [providers.md](references/providers.md).
 4. Store the result using the naming and format rules in
    [output-checklist.md](references/output-checklist.md), then complete its
    review checklist. Record model, tier, prompt, references, and any seed or
    style identifier in the project's asset note.
 
-Choose the asset medium before invoking Nano Banana. For geometric, flat,
+Choose the asset medium before generating. For geometric, flat,
 limited-palette icons, marks, dividers, patterns, and favicons, write
 agent-authored SVG directly; the standards, worked examples, and routing table
-are in [svg-web-assets.md](references/svg-web-assets.md). Use Nano Banana for
+are in [svg-web-assets.md](references/svg-web-assets.md). Use a raster provider for
 photographic, painterly, or complex illustration work. For an organic mark such
 as a ribbon-C, generate an approved raster first and follow the raster-to-vector bridge
 in that reference when a vector deliverable is required. If no local
-vectorizer is installed, follow its manual vectorization fallback. Nano Banana
-still produces raster output, not editable SVG, so do not promise production
+vectorizer is installed, follow its manual vectorization fallback. Both providers
+produce raster output, not editable SVG, so do not promise production
 SVG paths or perfect small-size legibility from a generated raster.

@@ -468,7 +468,7 @@ agent maps the words to the tool or skill.
 | Release notes | "Write release notes for this merge" | `cas-release-notes` skill drafts team notes per the project's rubric; `violet` skill posts them to Slack |
 | Release report | "Make the release report for vX.Y" | `cas-release-report` skill: branded HTML and PDF via `cas release report` |
 | Feature / client reports | "Feature report for X", "client report on …" | `cas-feature-report` / `cas-client-report` skills: HTML/PDF in the project's brand |
-| Image generation | "Make a hero image / logo / OG card" | `cas-image-generate` skill: SVG for flat art, Nano Banana for photographic (needs `GEMINI_API_KEY`) |
+| Image generation | "Make a hero image / logo / OG card" | `cas-image-generate` skill: SVG for flat art, Nano Banana for photographic (needs `GEMINI_API_KEY`), or GPT Image 2 through the Home Gateway |
 | Slack | "Post this to #channel", "read #channel since Monday" | `violet` skill or `cas violet post` / `cas violet read` |
 | Diagnostics | "Is Cassy healthy?" | `cas doctor` |
 | Update Cassy | "Update Cassy" | `cas update` downloads the new release and refreshes every local project; `cas update --check` only checks. Restart Claude Code and `cas hub restart` afterwards |

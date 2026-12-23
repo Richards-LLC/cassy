@@ -138,7 +138,7 @@ mcp__cas__rule action=create content="Always validate input at API boundaries"
 
 **Search, honestly.** Local search is BM25 only (Tantivy), and the knowledge surface uses SQLite FTS5. There is no local embedder: semantic ranking exists only when you are logged in to the cloud, and the ranker redistributes a dead channel's weight instead of silently scaling every result down. See [ARCHITECTURE.md](cas-cli/docs/ARCHITECTURE.md) for the full accounting.
 
-**Assets, in your project's style.** The built-in `cas-image-generate` skill harvests a project's design context — palette, motifs, typography feel — into style tokens and prompts Google's Nano Banana image models with them: logos, backgrounds, heroes, icon sheets, OG cards, report art. It supports reference images for style consistency, has a `--dry-run`, and degrades with explicit setup guidance when no key is present. Bring a Google AI Studio key as `GEMINI_API_KEY`; no other paid service is wired. The logo at the top of this page was generated with it.
+**Assets, in your project's style.** The built-in `cas-image-generate` skill harvests a project's design context — palette, motifs, typography feel — into style tokens and prompts Google's Nano Banana image models, or GPT Image 2 through your Home Gateway, with them: logos, backgrounds, heroes, icon sheets, OG cards, report art. It supports reference images for style consistency, has a `--dry-run`, and degrades with explicit setup guidance when no key is present. Bring a Google AI Studio key as `GEMINI_API_KEY`, or pass `--provider gateway` to use the Home Gateway; no other paid service is wired. The logo at the top of this page was generated with it.
 
 ## Knowledge
 

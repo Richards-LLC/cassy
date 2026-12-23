@@ -5,6 +5,7 @@ No builds are performed by plan/history/record. Unknown inputs select the worksp
 module uncertainty selects the affected crate, never an empty successful run.
 """
 import argparse
+from bisect import bisect_right
 import io
 import hashlib
 import json
@@ -24,7 +25,7 @@ from urllib.parse import urlparse
 import zipfile
 
 from ci_download import retry_download
-from ci_rust_inputs import referenced_sources
+from ci_rust_inputs import GAP, OPEN, SPACE, STRING, include_path, literal, referenced_sources, repo_path
 
 VERSION = 1
 SAFE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
@@ -166,10 +167,10 @@ def library_test_owners(root, paths):
     return owners
 
 
-def integration_sources(root, stem):
+def integration_sources(root, stem, *, tests=None, entry=None):
     """Conservatively map a suite's Rust modules and shared helpers to text."""
-    tests = root / "cas-cli/tests"
-    pending = [tests / f"{stem}.rs", *sorted((tests / stem).rglob("*.rs"))]
+    tests = tests if tests is not None else root / "cas-cli/tests"
+    pending = [entry or tests / f"{stem}.rs", *sorted((tests / stem).rglob("*.rs"))]
     base, sources = root.resolve(), {}
     while pending:
         path = pending.pop().resolve()
@@ -190,22 +191,45 @@ def owns(stem, path, files):
     return path in files or path == f"cas-cli/tests/{stem}.rs" or path.startswith(f"cas-cli/tests/{stem}/")
 
 
+INPUT_MACROS = {"include_str", "include_bytes", "include_dir"}
+INPUT_MACRO = re.compile(rf"\w+{SPACE}!{SPACE}{OPEN}", re.S)
+
+
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
-def referencing_tests(text, paths):
+def referencing_tests(sources, paths, member, basenames, require_reader):
     """Follow explicit file literals, local helpers and constants to test bodies."""
-    if not any(Path(path).name in text for path in paths):
+    if not any(basenames.search(text) or "include_dir" in text for text in sources.values()):
         return set()
     from rust_test_source import tokens, pairs
+    boundaries, directories, offset = [], [], 0
+    for source, text in sources.items():
+        boundaries.append(offset)
+        directories.append(Path(source).parent.as_posix())
+        offset += len(text) + 1
+    text = "\n".join(sources.values())
     ts = tokens(text)
     ps = pairs(ts)
+    wrappers = {
+        ts[i + 2].value for i in range(len(ts) - 3)
+        if ts[i].value == "macro_rules" and ts[i + 1].value == "!"
+        and any(t.value in INPUT_MACROS and not t.string
+                for t in ts[i + 4:ps.get(i + 3, i + 4)])
+    } if require_reader else set()
+    wrapper_args = [
+        (i + 2, ps[i + 2]) for i in range(len(ts) - 2)
+        if ts[i].value in wrappers and ts[i + 1].value == "!" and i + 2 in ps
+    ]
     # Preserve source offsets while removing the whitespace/comment gaps
     # already recognized by the Rust tokenizer, including nested block comments.
     code, end = [], 0
     for token in ts:
         code.extend((" " * (token.start - end), text[token.start:token.end]))
         end = token.end
-    tests = {match.start(1) for match in re.finditer(
-        r"#\[(?:\w+::)*test(?:\([^]]*\))?\]\s*(?:#\[[^]]*\]\s*)*(?:async\s+)?fn\s+(\w+)\s*\(", "".join(code))}
+    tests = set()
+    for match in re.finditer(r"((?:#\[[^]]*\]\s*)+)(?:async\s+)?fn\s+(\w+)\s*\(", "".join(code)):
+        attrs = [[token.value for token in tokens(attr)] for attr in re.findall(r"#\[([^]]*)\]", match[1])]
+        if is_test(attrs) and runs_here(attrs):
+            tests.add(match.start(2))
     functions = []
     for i, token in enumerate(ts[:-1]):
         if token.string or token.value != "fn" or not SAFE.fullmatch(ts[i + 1].value):
@@ -213,8 +237,40 @@ def referencing_tests(text, paths):
         brace = next((j for j in range(i + 2, len(ts)) if not ts[j].string and ts[j].value in {"{", ";"}), None)
         if brace is not None and ts[brace].value == "{" and brace in ps:
             functions.append((ts[i + 1].value, brace, ps[brace], ts[i + 1].start in tests))
-    hits = {i for i, token in enumerate(ts) if token.string and any(
-        path in token.value or token.value.strip('"') == Path(path).name for path in paths)}
+    hits = set()
+    for i, token in enumerate(ts):
+        if token.string and (item := STRING.fullmatch(text[token.start:token.end])):
+            path = literal(item)
+            if not require_reader and (("/" not in path and basenames.fullmatch(path))
+                                       or any(candidate in path for candidate in paths)):
+                hits.add(i)
+                continue
+            directory = directories[bisect_right(boundaries, token.start) - 1]
+            # A fixture can quote a real path without reading it. Accept
+            # literals in include wrappers and reads, not arbitrary mentions.
+            reads = i >= 2 and ts[i - 1].value == "(" and ts[i - 2].value in {"read", "read_to_string"}
+            if (not require_reader or reads or any(start < i < end for start, end in wrapper_args)) and (
+                repo_path("", path) in paths or path.startswith(("./", "../")) and repo_path(directory, path) in paths
+            ):
+                hits.add(i)
+        if token.string or token.value not in INPUT_MACROS:
+            continue
+        macro = INPUT_MACRO.match(text, token.start)
+        if not macro:
+            continue
+        if token.value == "include_dir":
+            item = STRING.match(text, GAP.match(text, macro.end()).end())
+            if item:
+                value = literal(item)
+                path = repo_path(member, value.removeprefix("$CARGO_MANIFEST_DIR/"))
+                if value.startswith("$CARGO_MANIFEST_DIR/") and path is not None and any(
+                    not path or p == path or p.startswith(path + "/") for p in paths
+                ):
+                    hits.add(i)
+        else:
+            directory = directories[bisect_right(boundaries, token.start) - 1]
+            if include_path(text, macro.end(), directory, member) in paths:
+                hits.add(i)
     dependent = {name for name, begin, end, _ in functions if any(begin < i < end for i in hits)}
     for hit in hits:
         if any(begin < hit < end for _, begin, end, _ in functions):
@@ -231,16 +287,26 @@ def referencing_tests(text, paths):
 
 
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
-def file_contracts(root, paths, crates, mapping, texts):
+def file_contracts(root, paths, crates, mapping, sources, path_owners=None):
     commands, identities = [], []
+    paths = set(paths)
     for package, (member, manifest) in crates.items():
+        candidates = paths if path_owners is None else {path for path in paths if path_owners[path] != package}
+        if not candidates:
+            continue
+        names = "|".join(re.escape(name) for name in sorted({Path(path).name for path in candidates}))
+        basenames = re.compile(names if path_owners is None else rf'(?:/|")(?:{names})(?=")')
         units = set()
         for source in (root / member / "src").rglob("*.rs"):
-            units.update(referencing_tests(source.read_text(), paths))
+            units.update(referencing_tests({source.relative_to(root): source.read_text()}, candidates,
+                                           member, basenames, require_reader=path_owners is not None))
         targets = {}
-        suites = texts if package == "cas" else {source.stem: source.read_text() for source in (root / member / "tests").glob("*.rs")}
-        for stem, text in suites.items():
-            names = referencing_tests(text, paths)
+        suites = sources if package == "cas" else {
+            harness: integration_sources(root, harness, tests=root / member / "tests", entry=entry)
+            for harness, entry in harnesses(root, member, manifest).items()
+        }
+        for stem, files in suites.items():
+            names = referencing_tests(files, candidates, member, basenames, require_reader=path_owners is not None)
             if names:
                 targets.setdefault(mapping[stem] if package == "cas" else stem, set()).update(names)
         args, expressions = ["-p", package], []
@@ -427,7 +493,7 @@ def plan(root, base, zero, history, delivery=False):
                 return full(result, "no provable affected test target")
             args.extend(["-E", " or ".join(expressions)])
             result["commands"].append({"package": "cas", "args": args, "stems": sorted(selected), "reason": dict(sorted(selected.items())), "targets": sorted({mapping[s] for s in selected}), "modules": unit_modules})
-        contracts, identities = file_contracts(root, contract_paths, crates, mapping, texts) if contract_paths else ([], [])
+        contracts, identities = file_contracts(root, contract_paths, crates, mapping, sources) if contract_paths else ([], [])
         result["file_contracts"] = identities
         for contract in contracts:
             previous = next((command for command in result["commands"] if command["package"] == contract["package"]), None)
@@ -564,7 +630,7 @@ LANDING_ONLY = re.compile(r"(?:ui|\w+_app_tests)::")
 
 
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
-def lane_split(root, selection):
+def lane_split(root, selection, *, cross_crate_readers=True):
     """Turn the selection into a suite filter and the worker's own commands.
 
     `lane` is what the main suite runs: `own` (changed modules, edited suites
@@ -607,11 +673,23 @@ def lane_split(root, selection):
         prove(row["package"], harness or None, row["test"])
     try:
         crates, _ = workspace(root)
-        direct = {package_owner(path, crates) for path in paths} - {None}
+        path_owners = {path: owner for path in paths if (owner := package_owner(path, crates))}
+        direct = set(path_owners.values())
         mapping = inventory(root, crates["cas"][1]) if "cas" in direct else {}
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         crates, direct, mapping = {}, set(), {}
         unrun.append(f"changed crates: the workspace could not be read ({error})")
+    if cross_crate_readers and crates and path_owners:
+        # The workspace fallback still emits scoped worker commands.
+        try:
+            reader_mapping = mapping or (inventory(root, crates["cas"][1]) if "cas" in crates else {})
+            sources = {stem: integration_sources(root, stem) for stem in reader_mapping}
+            _, readers = file_contracts(root, path_owners, crates, reader_mapping, sources, path_owners)
+            for row in readers:
+                _, _, harness = row["binary"].partition("::")
+                prove(row["package"], harness or None, row["test"])
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            unrun.append(f"cross-crate readers: the Rust sources could not be read ({error})")
     for name in sorted(direct | (set(selection.get("embedded_packages", [])) & crates.keys())):
         member, manifest = crates[name]
         library = root / member / "src/lib.rs"
@@ -901,7 +979,7 @@ def suite(root, args):
     shard only the tests the push base selects. A whole-workspace plan, or a
     selection that counts zero tests, leaves the full archive to the job."""
     selection = plan(root, args.base_sha, args.zero_base_ref, args.history, delivery=True)
-    split = lane_split(root, selection)
+    split = lane_split(root, selection, cross_crate_readers=False)
     scope, tests, shards, expression = "full", 0, SUITE_SHARDS, ""
     if selection["mode"] == "scoped" and not split["lane"]:
         scope, shards, why = "selected", 0, "no affected test"

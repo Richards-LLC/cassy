@@ -7,6 +7,7 @@ use super::{
 };
 use super::delivery_wakes::LIFECYCLE_RENUDGE_INTERVAL;
 use crate::store::open_agent_store;
+use cas_store::PANE_DELIVERY_DETAIL_PREFIX;
 use crate::factory::daemon::FactoryDaemon;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -247,19 +248,19 @@ pub(in super::super) fn normal_delivery_watchdog_nudge_record(
         Ok(cas_mux::InjectOutcome::Delivered) => (
             cas_store::WakeAttempt::Fired,
             format!(
-                "delivery watchdog: no turn started {window}s after delivery ({why}); typed one normal nudge"
+                "{PANE_DELIVERY_DETAIL_PREFIX}; delivery watchdog: no turn started {window}s after delivery ({why}); typed one normal nudge"
             ),
         ),
         Ok(cas_mux::InjectOutcome::DeferredComposerDirty) => (
             cas_store::WakeAttempt::Failed,
             format!(
-                "delivery watchdog: no turn started {window}s after delivery ({why}); nudge not typed because the composer holds a draft or an earlier payload is still awaiting its submit"
+                "{PANE_DELIVERY_DETAIL_PREFIX}; delivery watchdog: no turn started {window}s after delivery ({why}); nudge not typed because the composer holds a draft or an earlier payload is still awaiting its submit"
             ),
         ),
         Err(error) => (
             cas_store::WakeAttempt::Failed,
             format!(
-                "delivery watchdog: no turn started {window}s after delivery ({why}); nudge failed: {error}"
+                "{PANE_DELIVERY_DETAIL_PREFIX}; delivery watchdog: no turn started {window}s after delivery ({why}); nudge failed: {error}"
             ),
         ),
     }
@@ -273,7 +274,7 @@ pub fn normal_delivery_watchdog_flag_detail(
     nudged: bool,
 ) -> String {
     format!(
-        "delivery watchdog: no turn started after delivery {} ({}); {}. The PTY write landed, but the recipient never took the turn",
+        "{PANE_DELIVERY_DETAIL_PREFIX}; delivery watchdog: no turn started after delivery {} ({}); {}. The PTY write landed, but the recipient never took the turn",
         if nudged { "or after the watchdog nudge" } else { "and no watchdog nudge could be typed" },
         normal_delivery_evidence_phrase(evidence),
         if supervisor { "supervisor restart requested" } else { "supervisor flagged" },

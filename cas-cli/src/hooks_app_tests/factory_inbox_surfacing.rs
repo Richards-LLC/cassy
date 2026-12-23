@@ -1095,6 +1095,17 @@ fn cas_1f0c_a_body_too_long_for_any_hook_reaches_the_agent_once_in_full() {
     let later = worker.take_turn("continuing my work");
     let seen = format!("{wake_turn}{teammate_turn}{later}");
     assert_eq!(seen.matches(body.trim()).count(), 1, "one full body");
+
+    // cas-02e81c1a: typed whole into the pane, the prompt is the one copy. The
+    // turn records it, so the restart sweep never sends it again.
+    let id = store.enqueue_with_session("supervisor", WORKER, &body, SESSION).unwrap();
+    assert!(store.claim_recipient_transport(id, WORKER).unwrap());
+    let turn = worker.take_turn(&format!("[cas #{id} supervisor-authored 0s first]\n\n{body}"));
+    assert!(!turn.contains("[not shown here]"), "{turn}");
+    assert_eq!(
+        store.recipient_receipt(id, WORKER).unwrap(),
+        Some(cas_store::SurfacingSource::HookSurfaced)
+    );
 }
 
 /// cas-1f0c review item 1: the turn-start block spends a budget that keeps

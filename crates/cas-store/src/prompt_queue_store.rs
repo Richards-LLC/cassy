@@ -353,6 +353,12 @@ pub fn fits_hook_surface(prompt: &str) -> bool {
     hook_surface_cost(prompt) <= HOOK_SURFACE_BUDGET_CHARS
 }
 
+/// cas-02e81c1a: how the wake detail of a row typed into the recipient's pane
+/// begins. A body too long for a hook is typed whole and has no other copy, so
+/// this durable mark lets it be sent again after a daemon restart. A Teams
+/// inbox copy never carries it.
+pub const PANE_DELIVERY_DETAIL_PREFIX: &str = "recipient delivered via PTY";
+
 /// cas-bf890 (GH #1215 §3): the `kind` CAS stamps on a low-value system
 /// notice (with `origin_kind = 'daemon'`, so no caller can claim it). Such a
 /// row never gets a transport of its own: the daemon does not select it, so it
@@ -3317,10 +3323,12 @@ pub trait PromptQueueStore: Send + Sync {
     /// and (for direct rows) acked rows are excluded.
     ///
     /// Only `recipients` (the live Claude Teams recipients the daemon wrote
-    /// pointers for) and bodies a hook can show ([`fits_hook_surface`]) are
-    /// selected, in SQL before the limit, so pairs the daemon would skip
-    /// (Codex peers, departed workers, long bodies) can never fill the page
-    /// and starve a later pointer.
+    /// pointers for) are selected, with a body a hook can show
+    /// ([`fits_hook_surface`]) or a direct body typed whole into the pane
+    /// ([`PANE_DELIVERY_DETAIL_PREFIX`]). SQL filters before the limit, so
+    /// pairs the daemon would skip (Codex peers, departed workers, long
+    /// bodies already copied to the inbox) can never fill the page and starve
+    /// a later pointer.
     fn teams_pointer_fallback_candidates(
         &self,
         factory_session: &str,
@@ -8589,8 +8597,11 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             .collect::<Vec<_>>()
             .join(", ");
         // `hook_surface_cost` in SQL: trimmed characters plus the row frame.
+        // A longer body needs this only if its one copy was typed in the pane.
         let fits = format!(
-            "length(trim(q.prompt, ' ' || char(9) || char(10) || char(13))) + {} <= {}",
+            "(length(trim(q.prompt, ' ' || char(9) || char(10) || char(13))) + {} <= {}
+              OR (q.target <> 'all_workers' AND q.deferred_inbox_at IS NULL
+                  AND q.wake_attempt_detail LIKE '{PANE_DELIVERY_DETAIL_PREFIX}%'))",
             HOOK_SURFACE_ROW_OVERHEAD_CHARS, HOOK_SURFACE_BUDGET_CHARS
         );
         let conn = crate::shared_db::lock_connection(&self.conn)?;

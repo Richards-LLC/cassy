@@ -586,10 +586,19 @@ async fn an_over_length_notice_reaches_the_supervisor_in_full_once() {
     let service = CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
     let service = CasService::new(core);
-    let poll = || serde_json::from_value(serde_json::json!({"action": "inbox_poll", "notification_id": id})).unwrap();
-    let response = response_text(service.inbox_poll(poll()).await.expect("named read"));
+    let poll = |id: i64| serde_json::from_value(serde_json::json!({"action": "inbox_poll", "notification_id": id})).unwrap();
+    let response = response_text(service.inbox_poll(poll(id)).await.expect("named read"));
     assert!(response.contains(&id.to_string()), "{response}");
     assert!(!response.contains("- cas-0288: residual"), "the poll names the row, not a second body: {response}");
+
+    // cas-02e81c1a: typed into the pane and never read, it has no other copy.
+    let typed = queue.enqueue_with_session("supervisor-notice:102540", "supervisor", &closeout, "factory-a").unwrap();
+    assert!(queue.claim_recipient_transport(typed, "supervisor").unwrap());
+    queue.record_wake_attempt(typed, cas_store::WakeAttempt::Fired,
+        crate::ui::factory::daemon::runtime::delivery::NudgeReport::pty_delivered(cas_mux::InjectOutcome::Delivered).wake_detail.as_deref()).unwrap();
+    queue.mark_transport_delivered(typed).unwrap();
+    let response = response_text(service.inbox_poll(poll(typed)).await.expect("named read"));
+    assert!(response.contains(closeout.trim()), "{response}");
 }
 
 #[tokio::test(flavor = "current_thread")]

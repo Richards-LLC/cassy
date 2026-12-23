@@ -202,8 +202,9 @@ pub async fn a_directed_row_reaches_a_claude_teams_worker_as_one_input_cas_02e81
 }
 
 /// cas-02e81c1a: typing proves nothing was read. An idle worker that starts no
-/// turn is typed one more pointer. If the daemon restarts first, the durable
-/// sweep sends the body once.
+/// turn is typed one more pointer. After a daemon restart the durable sweep
+/// sends each unread body once, including one too long for any hook, and never
+/// one the worker read.
 #[tokio::test]
 pub async fn a_lost_check_pointer_is_recovered_live_and_after_a_restart_cas_02e81c1a() {
     let mut factory = BusyWorkerFactory::new(&[]).await;
@@ -216,6 +217,11 @@ pub async fn a_lost_check_pointer_is_recovered_live_and_after_a_restart_cas_02e8
     passes(&mut factory.daemon, IDLE).await;
     assert_eq!(receiver.inputs(id), 1);
     assert_eq!(queue.recipient_receipt(id, WORKER).unwrap().map(cas_store::SurfacingSource::is_surfaced), Some(false));
+    let detail = "One numbered detail of the brief. ".repeat(320);
+    let lost_brief = format!("Lost brief. {detail}");
+    let [long, read] = [lost_brief.clone(), format!("Read brief. {detail}")].map(|brief|
+        queue.enqueue_with_session("supervisor", WORKER, &brief, SESSION).unwrap());
+    passes(&mut factory.daemon, IDLE).await;
 
     // An idle transcript with no turn since the delivery.
     let slug = crate::factory_context_reset::claude_project_slug(&factory.clone_path.to_string_lossy());
@@ -223,9 +229,17 @@ pub async fn a_lost_check_pointer_is_recovered_live_and_after_a_restart_cas_02e8
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type": "system", "subtype": "turn_duration",
         "timestamp": chrono::Utc::now() - chrono::Duration::minutes(5)}))).unwrap();
-    factory.daemon.normal_delivery_probes.get_mut(&id).expect("a pointer is watched").next_check_at = Some(Instant::now());
-    passes(&mut factory.daemon, IDLE).await;
-    assert_eq!(receiver.inputs(id), 2, "one retry: {:?}", receiver.typed());
+    for lost in [id, long] {
+        factory.daemon.normal_delivery_probes.get_mut(&lost).expect("a typed row is watched").next_check_at = Some(Instant::now());
+        passes(&mut factory.daemon, IDLE).await;
+        assert_eq!(receiver.inputs(lost), 2, "one retry: {:?}", receiver.typed());
+        // The next retry waits for this one's submit.
+        while !receiver.typed().ends_with('\r') { tokio::time::sleep(Duration::from_millis(5)).await; }
+        passes(&mut factory.daemon, IDLE).await;
+    }
+    assert_eq!(receiver.inputs(read), 1);
+    // What the turn-start hook records for a prompt that carries the body.
+    queue.surface_wake_named_for_recipient(WORKER, Some(SESSION), &[read]).unwrap();
 
     // Restart: a new daemon has no probe, only the stored receipt.
     drop(factory.daemon);
@@ -234,11 +248,13 @@ pub async fn a_lost_check_pointer_is_recovered_live_and_after_a_restart_cas_02e8
     restarted.teams = Some(super::teams::TeamsManager::new(SESSION));
     restarted.app.add_worker_name_for_test(WORKER);
     rusqlite::Connection::open(factory.cas_dir.join("cas.db")).unwrap().execute(
-        "UPDATE prompt_queue_recipient_seen SET seen_at = ?1 WHERE prompt_id = ?2",
-        rusqlite::params![(chrono::Utc::now() - chrono::Duration::minutes(4)).to_rfc3339(), id]).unwrap();
+        "UPDATE prompt_queue_recipient_seen SET seen_at = ?1",
+        rusqlite::params![(chrono::Utc::now() - chrono::Duration::minutes(4)).to_rfc3339()]).unwrap();
     for _ in 0..2 { restarted.fallback_unsurfaced_teams_pointers(queue.as_ref()).await; }
-    assert_eq!(receiver.teams().len(), 1);
-    assert!(receiver.teams()[0].contains(body));
+    let teams = receiver.teams();
+    assert_eq!(teams.len(), 2, "{teams:?}");
+    assert!(teams.iter().any(|text| text.contains(body)));
+    assert!(teams.iter().any(|text| text.contains(lost_brief.trim())));
 }
 
 fn stalled_events(cas_dir: &std::path::Path) -> Vec<crate::factory::director::DirectorEvent> {

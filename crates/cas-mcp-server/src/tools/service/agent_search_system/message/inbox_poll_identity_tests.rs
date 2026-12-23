@@ -290,8 +290,7 @@ fn message_report_is_enriched_only_by_target_codex_rollout_records() {
 #[test]
 fn message_report_uses_opencode_mapping_for_wake_and_reaction() {
     use cas_mux::{
-        OpenCodeSessionEvent, OpenCodeSessionEventKind, OpenCodeSessionState,
-        persist_opencode_session_state,
+        OpenCodeSessionState, OpenCodeToolAttribution, persist_opencode_session_state,
     };
     use cas_store::ObservationStatus;
 
@@ -303,28 +302,15 @@ fn message_report_uses_opencode_mapping_for_wake_and_reaction() {
     let session_id = "opencode-opencode-worker";
     let event_at = chrono::Utc::now().timestamp_millis().max(0) as u64;
     let mut state = OpenCodeSessionState::new(session_id, clone_path.display().to_string());
-    state.apply(OpenCodeSessionEvent {
-        at: event_at,
-        kind: OpenCodeSessionEventKind::RootCreated {
-            session_id: "ses_mapped-worker".to_string(),
-            directory: clone_path.display().to_string(),
-        },
-    });
-    state.apply(OpenCodeSessionEvent {
-        at: event_at + 1,
-        kind: OpenCodeSessionEventKind::ToolBefore {
-            session_id: "ses_mapped-worker".to_string(),
-            name: "bash".to_string(),
-            call_id: Some("call-1".to_string()),
-        },
-    });
-    state.apply(OpenCodeSessionEvent {
-        at: event_at + 2,
-        kind: OpenCodeSessionEventKind::ToolAfter {
-            session_id: "ses_mapped-worker".to_string(),
-            call_id: Some("call-1".to_string()),
-            success: true,
-        },
+    state.opencode_session_id = Some("ses_mapped-worker".to_string());
+    state.last_event_at = event_at + 2;
+    state.last_activity_at = Some(event_at + 2);
+    state.last_tool = Some(OpenCodeToolAttribution {
+        name: "shell".to_string(),
+        call_id: Some("call-1".to_string()),
+        started_at: event_at + 1,
+        completed_at: Some(event_at + 2),
+        success: Some(true),
     });
     persist_opencode_session_state(
         &cas_mux::opencode_session_state_path(&cas_root, session_id),

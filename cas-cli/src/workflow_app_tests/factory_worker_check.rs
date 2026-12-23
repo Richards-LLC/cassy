@@ -1913,7 +1913,13 @@ fn isolated_home_prefix_reaches_capped_test_child_gh1694() {
     let repo = root.join("worktrees/worker");
     fixture_commit(&repo);
     env.set("CAS_SESSION_ID", "worker-home-fixture");
+    env.set("CAS_AGENT_ID", "worker-home-id");
+    env.set("CAS_AGENT_NAME", "worker-home");
+    env.set("CAS_AGENT_ROLE", "worker");
+    env.set("CAS_SUPERVISOR_NAME", "supervisor-home");
+    env.set("CAS_ROOT", &root);
     env.set("CAS_CLONE_PATH", &repo);
+    env.set("CAS_FACTORY_SESSION", "factory-home-fixture");
     env.set("CAS_HOOK_HARNESS", "claude");
     env.set("GIT_AUTHOR_NAME", "inherited author");
     env.set("GIT_AUTHOR_EMAIL", "author@example.invalid");
@@ -1932,7 +1938,13 @@ assert os.environ.get('GIT_CONFIG_GLOBAL') == '/dev/null'
 assert os.environ.get('CI') == 'true'
 assert not os.environ.get('GIT_AUTHOR_NAME')
 assert not os.environ.get('GIT_AUTHOR_EMAIL')
-assert os.environ.get('CAS_SESSION_ID') == 'worker-home-fixture'
+identity = {{
+    'CAS_SESSION_ID', 'CAS_AGENT_ID', 'CAS_AGENT_NAME', 'CAS_AGENT_ROLE',
+    'CAS_SUPERVISOR_NAME', 'CAS_ROOT', 'CAS_CLONE_PATH',
+}}
+inherited_identity = [key for key in os.environ if key in identity or key.startswith('CAS_FACTORY_')]
+assert not inherited_identity, inherited_identity
+assert os.environ.get('CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS') == '120'
 assert os.environ.get('CARGO_TARGET_DIR') == str(Path.cwd() / 'target')
 (Path.cwd() / 'target' / 'isolated-home-observed').write_text('done')
 PYENV
@@ -1958,6 +1970,7 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
     assert!(repo.join("target/isolated-home-observed").is_file());
     assert_eq!(std::env::var_os("HOME"), inherited_home);
     assert_eq!(std::env::var("CAS_SESSION_ID").unwrap(), "worker-home-fixture");
+    assert_eq!(std::env::var("CAS_FACTORY_SESSION").unwrap(), "factory-home-fixture");
     assert_eq!(std::env::var("GIT_AUTHOR_NAME").unwrap(), "inherited author");
     let head = fixture_head(&repo);
     assert_eq!(passing_test_identities(&root, &repo, &head),
@@ -2033,7 +2046,6 @@ from pathlib import Path
 for key in ['NEON_API_KEY', 'NEON_TOKEN', 'VERCEL_TOKEN', 'VERCEL_API_TOKEN']:
     assert key not in os.environ, key + ' leaked into test child'
 assert os.environ.get('XDG_CONFIG_HOME') == {xdg:?}, 'private config directory lost'
-assert os.environ.get('CAS_SESSION_ID') == 'worker-env-fixture', 'runtime identity lost'
 assert os.environ.get('CARGO_TARGET_DIR') == str(Path.cwd() / 'target'), 'private target lost'
 assert os.environ.get('CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS') == '120', 'discovery bound lost'
 (Path.cwd() / 'target' / 'environment-observed').write_text('credential-free private config')
@@ -2048,6 +2060,7 @@ printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'
     assert!(repo.join("target/environment-observed").is_file(), "environment-checking child must execute");
     for key in ISOLATED_TEST_CREDENTIALS { assert!(std::env::var_os(key).is_some(), "parent {key} changed"); }
     assert_eq!(std::env::var_os("XDG_CONFIG_HOME"), Some(dir.path().join("inherited-xdg").into_os_string()));
+    assert_eq!(std::env::var("CAS_SESSION_ID").as_deref(), Ok("worker-env-fixture"));
     fake_cargo(&fake, "printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\\n'");
     assert_eq!(
         passing_test_identities(&root, &repo, &head),

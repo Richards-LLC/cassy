@@ -3,19 +3,167 @@
 //! Response-level regression coverage for GH #257. Recall must be useful at
 //! the decision point, but a project with no prior context must receive the
 //! exact legacy create receipt rather than a permanent empty heading.
+use rmcp::model::ErrorCode;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::lifecycle::{
     RELATED_RECALL_CHAR_CAP,
     RELATED_RECALL_LIMIT,
     worker_start_target_base,
 };
-use crate::mcp::tools::types::{DependencyRequest, IdRequest};
+use crate::mcp::tools::types::{DependencyRequest, IdRequest, SearchRequest};
 use crate::test_env_guard::TestEnvGuard;
 use crate::worktree::GitOperations;
 use cas_types::{Dependency, DependencyType, Entry, Task, TaskStatus, TaskType};
 use rmcp::handler::server::wrapper::Parameters;
 use tempfile::TempDir;
 pub(super) use crate::mcp::test_fixtures::related_recall_response::*;
+
+/// cas-60e3 (GH #1006 item 2): a child created under an epic repeats the
+/// epic's identifiers; the epic is not its duplicate. A near-identical
+/// sibling still shows up, but only as a warning on the receipt. A
+/// matching task outside the epic still requires confirmation.
+#[tokio::test]
+async fn duplicate_check_skips_the_parent_epic_and_only_warns_on_siblings() {
+    let temp = TempDir::new().expect("temporary project");
+    let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
+    let identifiers = "Migrate refund readers in payments.service.ts:412 and \
+                           refunds.controller.ts:88 to read paymentIntentId from the payments table";
+
+    // Seed the epic straight into the store: a factory epic create needs
+    // a resolvable agent identity for epic_verification_owner, and this
+    // test is about the child's duplicate check, not epic creation.
+    let store = core.open_task_store().expect("task store");
+    store.init().expect("initialize task store");
+    let mut epic = Task::new(
+        "cas-60e3-epic".into(),
+        "Payments SOW: refund readers read the payments table".into(),
+    );
+    epic.task_type = TaskType::Epic;
+    epic.description = identifiers.to_string();
+    store.add(&epic).expect("add epic");
+    let epic_id = epic.id.clone();
+
+    let mut first = child_request(
+        "E1.8 refund readers read the payments table",
+        epic_id.clone(),
+    );
+    first.description = Some(identifiers.to_string());
+    let created = core
+        .cas_task_create(Parameters(first))
+        .await
+        .expect("a child that repeats its epic's identifiers is not a duplicate of the epic");
+    let text = format!("{:?}", created.content);
+    assert!(!text.contains("SIBLING OVERLAP"), "{text}");
+    let first_id = core
+        .open_task_store()
+        .expect("task store")
+        .list(None)
+        .expect("list tasks")
+        .into_iter()
+        .find(|task| task.title.starts_with("E1.8"))
+        .expect("first child")
+        .id;
+
+    let mut second = child_request(
+        "E1.9 refund readers read the payments table",
+        epic_id.clone(),
+    );
+    second.description = Some(identifiers.to_string());
+    let created = core
+        .cas_task_create(Parameters(second))
+        .await
+        .expect("a sibling overlap never blocks creation");
+    let text = format!("{:?}", created.content);
+    assert!(
+        text.contains("SIBLING OVERLAP") && text.contains(&first_id),
+        "the sibling overlap is reported on the receipt: {text}"
+    );
+    assert!(
+        !text.contains(&epic_id),
+        "the parent epic is never named: {text}"
+    );
+
+    let outside = core
+        .cas_task_create(Parameters(described_task_request(
+            "E1.10 refund readers read the payments table",
+            identifiers,
+        )))
+        .await
+        .expect_err("a matching task outside the epic still needs confirmation");
+}
+
+#[tokio::test]
+async fn peer_created_task_searches_by_id_and_blocks_identical_sibling_recreation() {
+    let temp = TempDir::new().expect("temporary project");
+    let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
+    let store = core.open_task_store().expect("task store");
+    store.init().expect("initialize task store");
+
+    let mut epic = Task::new("cas-ep16".into(), "Search freshness epic".into());
+    epic.task_type = TaskType::Epic;
+    store.add(&epic).expect("add epic");
+    let peer_task = Task::new(
+        "cas-1668".into(),
+        "Quasar marigold dependency reconciliation".into(),
+    );
+    store
+        .create_atomic(
+            &peer_task,
+            &[],
+            Some(&epic.id),
+            None,
+        )
+        .expect("persist peer-created task and parent edge");
+
+    let id_results = core
+        .cas_search(Parameters(SearchRequest {
+            query: peer_task.id.clone(),
+            limit: 10,
+            doc_type: Some("task".to_string()),
+            scope: "all".to_string(),
+            tags: None,
+        }))
+        .await
+        .expect("search by canonical task ID");
+    let id_results = text(id_results);
+    assert!(id_results.contains(&peer_task.id), "{id_results}");
+
+    let semantic_results = core
+        .cas_search(Parameters(SearchRequest {
+            query: "quasar marigold dependency".to_string(),
+            limit: 10,
+            doc_type: Some("task".to_string()),
+            scope: "all".to_string(),
+            tags: None,
+        }))
+        .await
+        .expect("search peer-created task by content");
+    let semantic_results = text(semantic_results);
+    assert!(semantic_results.contains(&peer_task.id), "{semantic_results}");
+
+    let mut changed_task = peer_task.clone();
+    changed_task.title.push_str(" updated");
+    store.update(&changed_task).expect("update one canonical task");
+    let search_index = core.open_search_index().expect("search index");
+    let refreshed = search_index
+        .refresh_tasks(&store.list(None).expect("list tasks after update"))
+        .expect("refresh changed task");
+    assert_eq!(refreshed, 1, "only the updated task document is rewritten");
+
+    let before = store.list(None).expect("list tasks before duplicate").len();
+    let mut duplicate = child_request(&changed_task.title, epic.id.clone());
+    duplicate.description = Some(changed_task.description.clone());
+    let error = core
+        .cas_task_create(Parameters(duplicate))
+        .await
+        .expect_err("identical sibling work must offer reuse before writing");
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+    assert!(error.message.contains(&peer_task.id), "{}", error.message);
+    assert_eq!(
+        store.list(None).expect("list tasks after duplicate").len(),
+        before
+    );
+}
 
 #[tokio::test]
 async fn generic_identifier_overlap_does_not_warn_cas_b8ad() {
@@ -53,6 +201,131 @@ async fn generic_only_title_overlap_requires_near_identity_cas_b8ad() {
 }
 
 #[tokio::test]
+async fn duplicate_description_warning_flags_the_gh679_pair() {
+    let temp = TempDir::new().expect("temporary project");
+    let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
+    let first_title = "Backend: workspaces are still created container-less on 3 phone-based paths, and 3 divergent \"ensure default container\" seams exist ('ideas' / 'Inbox' / SMS-import)";
+    let first_description = "The ensureDefaultProjects function remains divergent at phone-workspace.service.ts:158/687/1031. The 'ideas', 'Inbox', and SMS-import seams all need the same backfill.";
+    let second_title = "Backend: wire ensureDefaultProjects into the three phone-based workspace creation paths + unify the three divergent default-container seams";
+    let second_description = "Wire ensureDefaultProjects into phone-workspace.service.ts:158/687/1031, unifying the 'ideas', 'Inbox', and SMS-import seams and applying the same backfill.";
+
+    core.cas_task_create(Parameters(described_task_request(
+        first_title,
+        first_description,
+    )))
+    .await
+    .expect("the original GH #679 task should be created");
+    let original_id = core
+        .open_task_store()
+        .expect("task store")
+        .list(None)
+        .expect("list tasks")
+        .into_iter()
+        .find(|task| task.title == first_title)
+        .expect("original GH #679 task")
+        .id;
+
+    let warning = core
+        .cas_task_create(Parameters(described_task_request(
+            second_title,
+            second_description,
+        )))
+        .await
+        .expect_err("the GH #679 twin must require confirmation");
+    assert_eq!(warning.code, ErrorCode::INVALID_PARAMS);
+    assert!(warning.message.contains(&original_id), "{}", warning.message);
+    for identifier in [
+        "ensuredefaultprojects",
+        "phone-workspace.service.ts:158",
+        "phone-workspace.service.ts:687",
+        "phone-workspace.service.ts:1031",
+        "ideas",
+        "inbox",
+        "sms-import",
+    ] {
+        assert!(
+            warning.message.to_ascii_lowercase().contains(identifier),
+            "warning must name overlapping identifier {identifier:?}: {}",
+            warning.message
+        );
+    }
+}
+
+#[tokio::test]
+async fn generic_description_overlap_does_not_warn_for_distinct_tasks() {
+    let temp = TempDir::new().expect("temporary project");
+    let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
+    let pairs = [
+        (
+            (
+                "Backend: improve workspace creation metrics",
+                "Update backend service behavior and add tests for the workspace workflow.",
+            ),
+            (
+                "Backend: improve workspace deletion metrics",
+                "Update backend service behavior and add tests for the account workflow.",
+            ),
+        ),
+        (
+            (
+                "Add task lifecycle logging",
+                "Review the service changes and update the integration tests for the release.",
+            ),
+            (
+                "Remove task lifecycle logging",
+                "Review the service changes and update the unit tests for the release.",
+            ),
+        ),
+        (
+            (
+                "Handle API timeout errors",
+                "Improve error handling in the client and document the expected behavior.",
+            ),
+            (
+                "Handle API retry errors",
+                "Improve error handling in the server and document the expected behavior.",
+            ),
+        ),
+    ];
+
+    for ((first_title, first_description), (second_title, second_description)) in pairs {
+        core.cas_task_create(Parameters(described_task_request(
+            first_title,
+            first_description,
+        )))
+        .await
+        .expect("distinct first task should be created");
+        core.cas_task_create(Parameters(described_task_request(
+            second_title,
+            second_description,
+        )))
+        .await
+        .unwrap_or_else(|error| {
+            panic!("generic overlap must not warn for distinct task {second_title:?}: {error}")
+        });
+    }
+}
+
+#[tokio::test]
+async fn duplicate_title_warning_keeps_short_distinguishing_tokens() {
+    let temp = TempDir::new().expect("temp project");
+    let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
+
+    for (first, second) in [("Task A", "Task B"), ("List task 0", "List task 1")] {
+        core.cas_task_create(Parameters(plain_task_request(first)))
+            .await
+            .unwrap_or_else(|error| panic!("{first:?} should create: {error}"));
+        core.cas_task_create(Parameters(plain_task_request(second)))
+            .await
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{second:?} must not trigger a duplicate warning after {first:?}: {error}"
+                )
+            });
+    }
+}
+
+#[tokio::test]
 async fn create_path_leaves_risk_and_proof_targets_optional_without_an_advisory() {
     let _env = TestEnvGuard::temp_home();
     let temp = TempDir::new().expect("temporary project");
@@ -69,7 +342,6 @@ async fn create_path_leaves_risk_and_proof_targets_optional_without_an_advisory(
     assert!(tasks.iter().any(|task| task.risk == [cas_types::TaskRisk::BlastRadius]));
     assert!(tasks.iter().all(|task| crate::gates::codes_in(&task.notes).is_empty()));
 }
-
 
 #[tokio::test]
 async fn platform_risk_without_title_prefix_warns_on_create_and_update_gh_2314() {
@@ -122,6 +394,76 @@ async fn standalone_create_targets_main_without_creating_a_train() {
     assert_eq!(tasks[0].deliverables.work_target.as_ref().map(|target| target.target_branch.as_str()), Some("main"), "{response:?}");
     assert!(store.get_parent_epic(&tasks[0].id).unwrap().is_none());
     assert!(tasks.iter().all(|task| task.task_type != TaskType::Epic));
+}
+
+#[tokio::test]
+async fn standalone_create_in_fresh_git_init_warns_without_blocking() {
+    let temp = TempDir::new().expect("temporary project");
+    let repo = temp.path();
+    assert!(
+        crate::bounded_process::Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let core = CasCore::with_daemon(repo.to_path_buf(), None, None);
+    let receipt = text(
+        core.cas_task_create(Parameters(plain_task_request("Fresh project task")))
+            .await
+            .expect("missing commit and origin must not block task creation"),
+    );
+    assert!(receipt.contains("WORK TARGET UNRESOLVED"), "{receipt}");
+    assert!(receipt.contains("epic_base_branch"), "{receipt}");
+    assert!(receipt.contains("target_branch"), "{receipt}");
+    let task = core
+        .open_task_store()
+        .unwrap()
+        .list(None)
+        .unwrap()
+        .pop()
+        .expect("task persisted");
+    assert!(task.deliverables.work_target.is_none());
+
+    std::fs::create_dir_all(repo.join(".cas")).unwrap();
+    std::fs::write(
+        repo.join(".cas/config.toml"),
+        "[factory]\nepic_base_branch = \"bad..branch\"\n",
+    )
+    .unwrap();
+    assert!(
+        crate::bounded_process::Command::new("git")
+            .args([
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/example/fresh-project.git",
+            ])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let invalid_target_receipt = text(
+        core.cas_task_create(Parameters(plain_task_request("Invalid target task")))
+            .await
+            .expect("invalid configured target must not block task creation"),
+    );
+    assert!(
+        invalid_target_receipt.contains("WORK TARGET UNRESOLVED")
+            && invalid_target_receipt.contains("target_branch"),
+        "{invalid_target_receipt}"
+    );
+    let invalid_target_task = core
+        .open_task_store()
+        .unwrap()
+        .list(None)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == "Invalid target task")
+        .expect("task persisted despite invalid target");
+    assert!(invalid_target_task.deliverables.work_target.is_none());
 }
 
 /// GH #2507: only a factory task that names no mode, in a repository with
@@ -231,6 +573,45 @@ async fn gh1123_create_with_live_assignee_queues_dispatch() {
 
 }
 
+#[tokio::test]
+async fn create_path_enforces_and_persists_user_facing_demo_statement() {
+    let temp = TempDir::new().expect("temporary project");
+    let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
+    let mut request = plain_task_request("User-facing task gate");
+    request.task_type = "feature".to_string();
+    request.labels = Some("ui".to_string());
+
+    let error = core
+        .cas_task_create(Parameters(request.clone()))
+        .await
+        .expect_err("user-facing create without demo must be refused");
+
+    assert!(
+        core.open_task_store()
+            .expect("task store")
+            .list(None)
+            .expect("list tasks")
+            .is_empty(),
+        "rejected creation must not leave a task row"
+    );
+
+    request.demo_statement = Some("As a reader, I open the page and see the result.".into());
+    core.cas_task_create(Parameters(request))
+        .await
+        .expect("non-empty demo statement should permit creation");
+    let task = core
+        .open_task_store()
+        .expect("task store")
+        .list(None)
+        .expect("list tasks")
+        .pop()
+        .expect("created task");
+    assert_eq!(
+        task.demo_statement,
+        "As a reader, I open the page and see the result."
+    );
+}
+
 fn add_memory(core: &CasCore, id: &str, title: &str, content: &str) {
     let mut entry = Entry::new(id.to_string(), content.to_string());
     entry.title = Some(title.to_string());
@@ -240,6 +621,44 @@ fn add_memory(core: &CasCore, id: &str, title: &str, content: &str) {
         .expect("open search index")
         .index_entry(&entry)
         .expect("index memory");
+}
+
+#[tokio::test]
+async fn child_create_inherits_the_live_epic_delivery_lane_cas_edba() {
+    use cas_types::WorkTarget;
+
+    let temp = TempDir::new().expect("temporary project");
+    let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
+    let store = core.open_task_store().expect("task store");
+    store.init().expect("initialize task store");
+
+    let mut epic = Task::new("cas-edba-epic".into(), "target epic".into());
+    epic.task_type = TaskType::Epic;
+    epic.branch = Some("epic/live-target".into());
+    epic.deliverables.work_target = Some(WorkTarget {
+        repo_selector: "project:cas-edba".into(),
+        target_branch: "main".into(),
+    });
+    store.add(&epic).expect("add epic");
+
+    core.cas_task_create(Parameters(child_request("new child", epic.id.clone())))
+        .await
+        .expect("create child under epic");
+    let child = store
+        .list(None)
+        .expect("list tasks")
+        .into_iter()
+        .find(|task| task.title == "new child")
+        .expect("created child");
+    assert_eq!(
+        child
+            .deliverables
+            .work_target
+            .expect("child target")
+            .target_branch,
+        "epic/live-target",
+        "a later close must check the branch the child will merge into"
+    );
 }
 
 #[tokio::test]

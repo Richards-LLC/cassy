@@ -3,16 +3,233 @@
 //! Real-store regressions for cas-1a2a: a committed archive must not fail its
 //! post-write read, and archived IDs remain addressable by memory operations.
 
+use crate::hybrid_search::DocType;
+use rmcp::model::ErrorCode;
 use std::sync::Arc;
-
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
-
 use crate::mcp::CasService;
 use crate::mcp::CasCore;
 use crate::store::{SqliteStore, Store};
-use crate::types::{Entry, MemoryTier};
+use crate::types::{BeliefType, Entry, MemoryTier};
 pub(super) use crate::mcp::test_fixtures::memory_lifecycle_regressions::*;
+
+async fn memory(service: &CasService, request: Value) -> String {
+    let result = service
+        .memory(Parameters(serde_json::from_value(request).unwrap()))
+        .await
+        .expect("memory action must succeed");
+    assert_eq!(result.is_error, Some(false));
+    result
+        .content
+        .iter()
+        .filter_map(|content| content.as_text().map(|text| text.text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test]
+async fn memory_update_persists_titles_through_dispatch_cas_13b1() {
+    for markdown in [false, true] {
+        let (_dir, service, store, _queue) = service(markdown);
+        let mut entry = Entry::new("title-update".into(), "Original body".into());
+        entry.title = Some("Original title".into());
+        entry.tags = vec!["audit".into()];
+        entry.importance = 0.75;
+        entry.domain = Some("memory".into());
+        entry.source_ids = vec!["source-observation".into()];
+        entry.helpful_count = 3;
+        store.add(&entry).unwrap();
+
+        for (patch, fields) in [
+            (json!({"title": "Historical policy"}), json!(["title"])),
+            (
+                json!({"title": "Corrected policy", "content": "Corrected body"}),
+                json!(["title", "content"]),
+            ),
+            (json!({"content": "Content-only correction"}), json!(["content"])),
+        ] {
+            let mut expected = store.get(&entry.id).unwrap();
+            if let Some(title) = patch["title"].as_str() {
+                expected.title = Some(title.into());
+            }
+            if let Some(content) = patch["content"].as_str() {
+                expected.content = content.into();
+            }
+            let mut request = json!({"action": "update", "id": entry.id});
+            request.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+            let result = service
+                .memory(Parameters(serde_json::from_value(request).unwrap()))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(false));
+            // Compare the entire persisted record: omitted fields and metadata
+            // must survive the same public dispatch as the supplied edits.
+            assert_eq!(
+                serde_json::to_value(store.get(&entry.id).unwrap()).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+            assert_eq!(
+                result.structured_content,
+                Some(json!({"id": entry.id, "changes": fields}))
+            );
+        }
+    }
+}
+
+async fn archive_lifecycle(markdown: bool) {
+    let (_dir, service, store, queue) = service(markdown);
+    let entry = Entry::new("archive-lifecycle".into(), "Lifecycle fixture".into());
+    store.add(&entry).unwrap();
+    queue.clear().unwrap();
+    let search = service.inner.open_search_index().unwrap();
+    search.index_entry(&entry).unwrap();
+
+    memory(&service, json!({"action": "get", "id": entry.id})).await;
+    memory(&service, json!({"action": "archive", "id": entry.id})).await;
+    assert!(store.get_archived(&entry.id).unwrap().archived);
+    assert!(store.list().unwrap().is_empty());
+    assert_eq!(search.count_documents(DocType::Entry).unwrap(), 0);
+    let pending = queue.pending(10, 5).unwrap();
+    assert_eq!(pending.len(), 1);
+    let payload: Entry = serde_json::from_str(pending[0].payload.as_ref().unwrap()).unwrap();
+    assert!(payload.archived);
+    queue.clear().unwrap();
+
+    // Simulate the stale index left by the old post-write failure. Retrying
+    // archive must repair it while accurately reporting the existing state.
+    search.index_entry(&entry).unwrap();
+    assert_eq!(search.count_documents(DocType::Entry).unwrap(), 1);
+
+    memory(&service, json!({"action": "archive", "id": entry.id})).await;
+    assert!(queue.pending(10, 5).unwrap().is_empty());
+    assert_eq!(search.count_documents(DocType::Entry).unwrap(), 0);
+    memory(&service, json!({"action": "get", "id": entry.id})).await;
+    assert!(
+        store.get(&entry.id).is_err(),
+        "get must not silently restore the entry"
+    );
+
+    memory(&service, json!({"action": "unarchive", "id": entry.id})).await;
+    assert!(!store.get(&entry.id).unwrap().archived);
+    assert_eq!(search.count_documents(DocType::Entry).unwrap(), 1);
+    memory(&service, json!({"action": "unarchive", "id": entry.id})).await;
+}
+
+#[tokio::test]
+async fn memory_archive_lifecycle_resolves_archived_ids_sqlite() {
+    archive_lifecycle(false).await;
+}
+
+#[tokio::test]
+async fn memory_archive_lifecycle_resolves_archived_ids_markdown() {
+    archive_lifecycle(true).await;
+}
+
+#[tokio::test]
+async fn memory_id_mutations_resolve_archived_entries_without_restoring_them() {
+    let (_dir, service, store, queue) = service(false);
+    let mut entry = Entry::new("archived-mutations".into(), "Archived fixture".into());
+    entry.belief_type = BeliefType::Opinion;
+    entry.confidence = 0.5;
+    store.add(&entry).unwrap();
+    store.archive(&entry.id).unwrap();
+
+    memory(
+        &service,
+        json!({"action": "set_tier", "id": entry.id, "tier": "archive"}),
+    )
+    .await;
+    assert_eq!(
+        store.get_archived(&entry.id).unwrap().memory_tier,
+        MemoryTier::Archive
+    );
+    queue.clear().unwrap();
+    memory(&service, json!({"action": "get", "id": entry.id})).await;
+    assert_eq!(
+        store.get_archived(&entry.id).unwrap().memory_tier,
+        MemoryTier::Archive
+    );
+    assert!(
+        queue.pending(10, 5).unwrap().is_empty(),
+        "get only updates local access metadata"
+    );
+    for action in [
+        "helpful",
+        "harmful",
+        "mark_reviewed",
+        "update",
+        "opinion_reinforce",
+        "opinion_weaken",
+        "opinion_contradict",
+    ] {
+        memory(
+            &service,
+            json!({"action": action, "id": entry.id,
+                               "content": "Edited archived fixture"}),
+        )
+        .await;
+        assert!(store.get_archived(&entry.id).unwrap().archived, "{action}");
+    }
+    let persisted = store.get_archived(&entry.id).unwrap();
+    assert_eq!(persisted.content, "Edited archived fixture");
+    assert_eq!(persisted.helpful_count, 2);
+    assert_eq!(persisted.harmful_count, 4);
+    assert!(persisted.last_reviewed.is_some());
+    assert!((persisted.confidence - 0.4).abs() < 0.001);
+    memory(&service, json!({"action": "delete", "id": entry.id})).await;
+    assert!(store.get_archived(&entry.id).is_err());
+}
+
+#[tokio::test]
+async fn memory_contradiction_archives_live_opinion_without_false_failure() {
+    let (_dir, service, store, queue) = service(false);
+    let mut entry = Entry::new("weak-opinion".into(), "Low-confidence opinion".into());
+    entry.belief_type = BeliefType::Opinion;
+    entry.confidence = 0.15;
+    store.add(&entry).unwrap();
+    queue.clear().unwrap();
+    memory(
+            &service,
+            json!({"action": "opinion_contradict", "id": entry.id,
+                                   "content": "Contradicting evidence"})
+        ).await;
+    assert!(store.get_archived(&entry.id).unwrap().archived);
+    let pending = queue.pending(10, 5).unwrap();
+    assert_eq!(pending.len(), 1);
+    let payload: Entry = serde_json::from_str(pending[0].payload.as_ref().unwrap()).unwrap();
+    assert!(payload.archived);
+}
+
+#[tokio::test]
+async fn memory_missing_id_remains_a_lookup_error() {
+    let (_dir, service, _store, _queue) = service(false);
+    for action in [
+        "get",
+        "archive",
+        "unarchive",
+        "set_tier",
+        "update",
+        "delete",
+        "helpful",
+        "harmful",
+        "mark_reviewed",
+        "opinion_reinforce",
+        "opinion_weaken",
+        "opinion_contradict",
+    ] {
+        let error = service
+            .memory(Parameters(
+                serde_json::from_value(json!({
+                    "action": action, "id": "missing", "tier": "cold", "content": "Evidence",
+                }))
+                .unwrap(),
+            ))
+            .await
+            .expect_err("unknown IDs must remain errors");
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{action}");
+    }
+}
 
 #[tokio::test]
 async fn cas_e29c_unknown_birth_is_labelled_and_sorts_after_known_dates() {
@@ -374,4 +591,132 @@ async fn versioned_supersession_through_mcp() {
 
     client.cancel().await.unwrap();
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn stakeholder_rule_requires_and_preserves_verbatim_scope_and_review_date() {
+    let (_dir, service) = policy_service();
+    let words = "  Review PROMPT changes via PR.\nDon't ask me to approve wording in Slack.  ";
+    let scope = "Prompt changes in this project; staging delivery remains immediate.";
+    for extra in [
+        json!({}),
+        json!({"stakeholder_quote": words}),
+        json!({"stakeholder_quote": words, "stakeholder_scope": scope}),
+    ] {
+        let mut request = json!({"action": "create", "content": "HARD RULE: Prompt changes via PR", "stakeholder": "Ben"});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let result = service
+            .rule(Parameters(serde_json::from_value(request).unwrap()))
+            .await;
+        assert!(
+            result.is_err() || result.as_ref().is_ok_and(|r| r.is_error == Some(true)),
+            "incomplete attribution was accepted"
+        );
+    }
+    assert!(
+        service
+            .inner
+            .open_rule_store()
+            .unwrap()
+            .list()
+            .unwrap()
+            .is_empty()
+    );
+    let result = service.rule(Parameters(serde_json::from_value(json!({
+        "action": "create", "content": "HARD RULE: Prompt changes via PR", "stakeholder": "Ben", "tags": "stakeholder:Ben,testing",
+        "stakeholder_quote": words, "stakeholder_scope": scope, "review_after": "2100-01-01T00:00:00Z"
+    })).unwrap())).await.unwrap();
+    assert_ne!(result.is_error, Some(true));
+    let rule = service
+        .inner
+        .open_rule_store()
+        .unwrap()
+        .list()
+        .unwrap()
+        .pop()
+        .unwrap();
+    let saved = serde_json::to_value(&rule).unwrap();
+    assert_eq!(saved["stakeholder"]["name"], "Ben");
+    assert_eq!(
+        saved["stakeholder"]["quote"], words,
+        "never paraphrase or trim the quote"
+    );
+    assert_eq!(saved["stakeholder"]["scope"], scope);
+    assert!(rule.review_after.is_some());
+    let shown = service
+        .rule(Parameters(
+            serde_json::from_value(json!({"action": "show", "id": rule.id})).unwrap(),
+        ))
+        .await
+        .unwrap();
+    let text = shown
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|c| c.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains(words) && text.contains(scope), "{text}");
+    let changed_quote = "Keep shipping to staging; review prompts via PR.";
+    let updated = service
+        .rule(Parameters(
+            serde_json::from_value(
+                json!({"action": "update", "id": rule.id, "stakeholder_quote": changed_quote}),
+            )
+            .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_ne!(updated.is_error, Some(true));
+    let updated = service
+        .inner
+        .open_rule_store()
+        .unwrap()
+        .get(&rule.id)
+        .unwrap();
+    assert_eq!(updated.stakeholder.as_ref().unwrap().quote, changed_quote);
+    assert_eq!(updated.stakeholder.as_ref().unwrap().scope, scope);
+    let cleared = service.rule(Parameters(serde_json::from_value(json!({
+        "action": "update", "id": rule.id, "stakeholder": "", "change_note": "Explicitly clear attribution"
+    })).unwrap())).await.expect("explicit empty stakeholder must clear attribution");
+    assert_ne!(cleared.is_error, Some(true));
+    let store = service.inner.open_rule_store().unwrap();
+    let cleared_rule = store.get(&rule.id).unwrap();
+    assert!(cleared_rule.stakeholder.is_none());
+    // pin: Clearing attribution removes its tags while preserving unrelated tags verbatim.
+    assert_eq!(cleared_rule.tags, vec!["testing"]);
+    let latest: cas_types::Rule =
+        serde_json::from_str(&store.list_versions(&rule.id).unwrap()[0].snapshot_json).unwrap();
+    assert!(
+        latest.stakeholder.is_none(),
+        "clear and resulting history must commit together"
+    );
+}
+
+#[tokio::test]
+async fn stakeholder_constraint_memories_require_an_explicit_expiry() {
+    let (_dir, service, store, _queue) = service(false);
+    let mut request = json!({"action": "remember", "content": "Freeze SMS edits for this review", "tags": "stakeholder:Ben,constraint", "bypass_overlap": true, "personal": true});
+    let result = service
+        .memory(Parameters(serde_json::from_value(request.clone()).unwrap()))
+        .await;
+    assert!(
+        result.is_err() || result.as_ref().is_ok_and(|r| r.is_error == Some(true)),
+        "stakeholder constraints must not become permanent memories"
+    );
+    assert!(store.list().unwrap().is_empty());
+    request["valid_until"] = json!("2100-01-01T00:00:00Z");
+    memory(&service, request).await;
+    let entry = store.list().unwrap().pop().unwrap();
+    assert!(entry.valid_until.is_some());
+    memory(
+        &service,
+        json!({"action": "update", "id": entry.id, "valid_until": "2101-01-01T00:00:00Z"}),
+    )
+    .await;
+    memory(&service, json!({"action": "update", "id": entry.id, "tags": "stakeholder:Ben,constraint,superseded-by:new-policy"})).await;
+    assert!(store.get(&entry.id).unwrap().is_expired());
 }

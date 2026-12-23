@@ -362,6 +362,7 @@ mod mcp_app_tests {
     mod system_dispatch_panic;
     mod system_preflight_mcp_evidence;
     mod task_attribution_line_ownership;
+    mod task_dependencies;
     mod tool_output_size_receipt;
     mod verification_tools;
     mod verified_delivery_batch_receipt;

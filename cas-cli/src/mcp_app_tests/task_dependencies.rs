@@ -1,10 +1,11 @@
-//! `task_dependencies` tests that need nothing from the `cas` application.
+//! MCP tests from `crates/cas-mcp-server/src/tools/core/task/dependencies.rs` that need the `cas` application.
 
 use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::ErrorCode;
-use crate::CasCore;
-use crate::tools::types::DependencyRequest;
+
+use crate::mcp::CasCore;
+use crate::mcp::tools::types::DependencyRequest;
 
 #[tokio::test]
 async fn parent_link_persists_live_epic_target_without_overwriting_explicit_lane_cas_edba() {

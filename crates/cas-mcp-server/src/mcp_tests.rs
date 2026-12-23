@@ -1,6 +1,4 @@
 mod amendment_reassignment;
-mod awaiting_merge_anchor_content;
-mod cloud_peers_detail;
 mod daemon_session_identity;
 mod epic_move_work_target;
 mod factory_autostaff;
@@ -30,7 +28,6 @@ mod server_handler;
 mod server_list_caps;
 mod status_transition;
 mod supervisor_close_handler;
-mod task_dependencies;
 mod task_proposals;
 mod worktree_peer_delivery;
 mod zero_change_close_dispatch;

@@ -1,6 +1,9 @@
 //! Fixtures shared by `mcp_tests::epic_move_work_target` and `cas-cli/src/mcp_app_tests/epic_move_work_target.rs`.
 
-use cas_types::{DependencyType, Task, TaskType, WorkTarget};
+use crate::CasCore;
+use crate::tools::types::TaskUpdateRequest;
+use rmcp::handler::server::wrapper::Parameters;
+use cas_types::{Task, TaskType, WorkTarget};
 
 pub const REPO: &str = "project:cas-c85e";
 
@@ -19,12 +22,34 @@ pub fn epic(id: &str, lane: &str) -> Task {
     epic
 }
 
-pub fn parent_of(store: &std::sync::Arc<dyn cas_store::TaskStore>, id: &str) -> Vec<String> {
+pub fn git(repo: &std::path::Path, args: &[&str]) -> String {
+    let output = crate::bounded_process::Command::new("git")
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.invalid"])
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+pub async fn move_into(core: &CasCore, task_id: &str, epic_id: &str) {
+    let req: TaskUpdateRequest = serde_json::from_value(serde_json::json!({
+        "id": task_id,
+        "epic": epic_id,
+    }))
+    .unwrap();
+    core.cas_task_update(Parameters(req))
+        .await
+        .unwrap_or_else(|error| panic!("move {task_id} into {epic_id}: {}", error.message));
+}
+
+pub fn branch_of(store: &std::sync::Arc<dyn cas_store::TaskStore>, id: &str) -> String {
     store
-        .get_dependencies(id)
+        .get(id)
         .unwrap()
-        .into_iter()
-        .filter(|dep| dep.dep_type == DependencyType::ParentChild)
-        .map(|dep| dep.to_id)
-        .collect()
+        .deliverables
+        .work_target
+        .expect("task keeps a WorkTarget")
+        .target_branch
 }

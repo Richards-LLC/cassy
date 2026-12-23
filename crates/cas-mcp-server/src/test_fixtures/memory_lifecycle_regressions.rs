@@ -1,8 +1,6 @@
 //! Fixtures shared by `mcp_tests::memory_lifecycle_regressions` and `cas-cli/src/mcp_app_tests/memory_lifecycle_regressions.rs`.
 
 use std::sync::Arc;
-use rmcp::handler::server::wrapper::Parameters;
-use serde_json::Value;
 use tempfile::TempDir;
 use crate::CasService;
 use crate::cloud::SyncQueue;
@@ -31,20 +29,6 @@ pub fn service(markdown: bool) -> (TempDir, CasService, Arc<dyn Store>, Arc<Sync
     (dir, service, store, queue)
 }
 
-pub async fn memory(service: &CasService, request: Value) -> String {
-    let result = service
-        .memory(Parameters(serde_json::from_value(request).unwrap()))
-        .await
-        .expect("memory action must succeed");
-    assert_eq!(result.is_error, Some(false));
-    result
-        .content
-        .iter()
-        .filter_map(|content| content.as_text().map(|text| text.text.as_str()))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 pub fn policy_operator_message(root: &std::path::Path, words: &str) -> i64 {
     let queue = crate::store::open_prompt_queue_store(&root.join(".cas")).unwrap();
     let stamp = cas_store::OperatorStamp {
@@ -71,4 +55,18 @@ pub fn policy_operator_message(root: &std::path::Path, words: &str) -> i64 {
         panic!("expected a new operator message")
     };
     id
+}
+
+pub fn policy_service() -> (TempDir, CasService) {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join(".cas");
+    std::fs::create_dir(&root).unwrap();
+    let core = CasCore::with_daemon(root, None, None);
+    assert!(core.cached_config.set(Config::default()).is_ok());
+    core.open_rule_store().unwrap().init().unwrap();
+    #[cfg(feature = "mcp-proxy")]
+    let service = CasService::new(core, None);
+    #[cfg(not(feature = "mcp-proxy"))]
+    let service = CasService::new(core);
+    (dir, service)
 }

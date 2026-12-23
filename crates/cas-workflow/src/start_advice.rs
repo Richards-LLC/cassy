@@ -418,7 +418,7 @@ pub fn link_answer(cas_root: &Path, from: &Task, to: &Task) -> String {
 /// on it; the idle wake's read, with the waits. Nothing is offered when the
 /// stores or the worker census cannot be read.
 pub fn current(cas_root: &Path, session: Option<&str>) -> Advice {
-    let focus = session.and_then(|session| crate::cloud::Application.preferred_epic_id(session));
+    let focus = session.and_then(|session| cas_runtime::factory_session::preferred_epic_id(session));
     read(cas_root, focus.as_deref(), None).unwrap_or_else(|error| {
         tracing::debug!(%error, "start advice unavailable");
         Advice::default()
@@ -472,7 +472,7 @@ const REUSE_SECS: i64 = 60;
 /// missing, unreadable or unwritable means a fresh read.
 pub fn for_turn(cas_root: &Path, session: &str, store: &dyn cas_store::TaskStore, tasks: &[Task]) -> String {
     use sha2::{Digest, Sha256};
-    let focus = crate::cloud::Application.preferred_epic_id(session);
+    let focus = cas_runtime::factory_session::preferred_epic_id(session);
     let mut unfinished: Vec<_> = tasks
         .iter()
         .filter(|task| !task.is_terminal())

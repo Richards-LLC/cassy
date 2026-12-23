@@ -34,7 +34,6 @@ pub trait CloudWorkflowHooks {
         agents: &dyn cas_store::AgentStore,
         session: Option<&str>,
     ) -> Option<String>;
-    fn preferred_epic_id(&self, session: &str) -> Option<String>;
     fn supervisor_auth_failure_message(&self, root: &Path, agent: &cas_types::Agent) -> String;
 
     /// Peer mailbox: a queued peer send was committed under `reference`.

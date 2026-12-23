@@ -22,10 +22,6 @@ impl CloudWorkflowHooks for Host {
         .map(|owner| owner.name)
     }
 
-    fn preferred_epic_id(&self, session: &str) -> Option<String> {
-        crate::ui::factory::preferred_epic_id_from_session_metadata_named(session)
-    }
-
     fn supervisor_auth_failure_message(&self, root: &Path, agent: &cas_types::Agent) -> String {
         match crate::mcp::tools::service::factory_ops::supervisor_auth_failure_evidence(root, agent) {
             crate::factory_auth_health::AuthFailureEvidence::Failed { message, .. } => message,

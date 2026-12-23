@@ -23,7 +23,7 @@ export function commandEntries(value: unknown): CommandEntry[] {
     : []);
 }
 
-const WINDOW_WORDS = (name: string): string => /week|7d|seven/i.test(name) ? "this week" : /^5h$|five|session/i.test(name) ? "per 5 hours" : name.toLowerCase();
+const WINDOW_WORDS = (name: string): string => /week|7d|seven/i.test(name) ? "this week" : /^5h$|five|session/i.test(name) ? "per 5 hours" : name === "Context" ? "of context" : name.toLowerCase();
 
 /** The header pill's words: the least share left, or a neutral "Usage" when no window has a reading. */
 export function usagePillText(usage: SessionUsage | undefined, now = Date.now()): string {

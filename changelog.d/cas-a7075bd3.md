@@ -7,6 +7,9 @@
 - **Rewind and `!` commands for an OpenCode supervisor** — Was: Commander showed
   both as unavailable. Now: Rewind opens OpenCode's timeline, and a `!` line runs
   in its shell and shows the output.
+- **How full an OpenCode agent's context is** — Was: Cassy could not say. Now:
+  Commander's Usage shows the share left for a supervisor, and `worker_status`
+  shows it for a worker.
 
 ### Fixed — OpenCode
 

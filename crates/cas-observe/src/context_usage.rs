@@ -67,6 +67,19 @@ pub fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorCli) -> 
             model_context_window: value["model"].as_str().and_then(agy_declared_window),
         });
     }
+    if cli == cas_mux::SupervisorCli::OpenCode {
+        // The plugin's row for one model call; cached input is counted apart.
+        if value["type"] != "step_usage" {
+            return None;
+        }
+        let tokens = &value["tokens"];
+        return Some(ContextUsage {
+            input_tokens: tokens["input"].as_u64()?
+                .saturating_add(tokens["cache"]["read"].as_u64().unwrap_or(0))
+                .saturating_add(tokens["cache"]["write"].as_u64().unwrap_or(0)),
+            model_context_window: value["window"].as_u64(),
+        });
+    }
     if value["type"] != "assistant" || value["isApiErrorMessage"] == true {
         return None;
     }
@@ -132,7 +145,8 @@ pub fn read_context_usage_from_tail(path: &std::path::Path) -> Option<u64> {
 /// input is deliberately not classified as remaining capacity. Codex
 /// reports both the latest prompt occupancy and its actual context window in
 /// each rollout `token_count` event. Grok rows carry the running context size;
-/// its window comes from the `signals.json` beside the transcript.
+/// its window comes from the `signals.json` beside the transcript. OpenCode's
+/// rows are the ones Cassy's plugin writes, with the model's own limit.
 pub fn read_context_usage_from_tail_for_cli(
     path: &std::path::Path,
     cli: cas_mux::SupervisorCli,

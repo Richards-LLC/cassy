@@ -140,9 +140,9 @@ impl SupervisorCommand {
         match self {
             // Usage is Commander's own card, shown under the header pill for every measured harness;
             // only Grok also has a `/usage` to type (`mapping`).
-            // OpenCode has neither: docs/notes/opencode-changelog-diary.md, "Commander's commands".
-            Self::Model | Self::Usage => matches!(harness, Claude | Codex | Grok | Agy),
-            Self::Shell => true,
+            Self::Usage | Self::Shell => true,
+            // OpenCode's is ruled out in docs/notes/opencode-changelog-diary.md, "Commander's commands".
+            Self::Model => matches!(harness, Claude | Codex | Grok | Agy),
             Self::ReloadCassy => true,
             _ => self.mapping(harness).is_some(),
         }
@@ -152,7 +152,6 @@ impl SupervisorCommand {
         let name = harness.display_name();
         (!self.supported(harness)).then(|| match (self, harness) {
             (Self::Model, cas_mux::SupervisorCli::OpenCode) => format!("{name} keeps the model it started with. Pick another in New session."),
-            (Self::Usage, cas_mux::SupervisorCli::OpenCode) => format!("{name} reports usage only for its own Console plan, not for the model it runs here."),
             _ => format!("{} is not available for {name}.", self.label()),
         })
     }
@@ -313,9 +312,9 @@ mod tests {
         assert_eq!(missing(Codex), [SupervisorCommand::Rewind]);
         assert!(missing(Grok).is_empty());
         assert!(missing(Agy).is_empty());
-        // The header's usage pill is offered on all four, so the Usage row never reads Unavailable beside it.
-        assert!([Claude, Codex, Grok, Agy].into_iter().all(|cli| offered(cli).contains(&SupervisorCommand::Usage)));
-        assert_eq!(missing(OpenCode), [SupervisorCommand::Model, SupervisorCommand::Usage, SupervisorCommand::Clear]);
+        // The header's usage pill is offered on all five, so the Usage row never reads Unavailable beside it.
+        assert!([Claude, Codex, Grok, Agy, OpenCode].into_iter().all(|cli| offered(cli).contains(&SupervisorCommand::Usage)));
+        assert_eq!(missing(OpenCode), [SupervisorCommand::Model, SupervisorCommand::Clear]);
         let entry = |cli, id| entries(cli).into_iter().find(|entry| entry.id == id).unwrap();
         for cli in [Codex, Grok, Agy, OpenCode] {
             assert!(entry(cli, SupervisorCommand::ReloadCassy).destructive, "{cli:?} may restart its supervisor to reload");

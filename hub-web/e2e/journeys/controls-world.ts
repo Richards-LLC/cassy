@@ -11,7 +11,7 @@ const OFFERED: Record<string, readonly string[]> = {
   codex: ALL.filter(id => id !== "shell" && id !== "rewind"),
   grok: ALL,
   agy: ALL.filter(id => id !== "shell"),
-  opencode: ALL.filter(id => !["model", "usage", "clear"].includes(id)),
+  opencode: ALL.filter(id => !["model", "clear"].includes(id)),
 };
 
 /** The list a daemon puts on its Welcome frame: every command, each marked available or given its reason. */

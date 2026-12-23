@@ -18,7 +18,7 @@ export interface CommandReceipt {
 /** Commander's words for each command; which ones exist, and whether the CLI has them, is the daemon's list. */
 const COMMAND_COPY: Readonly<Record<string, { effect: string; confirm?: string }>> = {
   compact: { effect: "Summarize the supervisor's context" },
-  usage: { effect: "Read the account's usage windows" },
+  usage: { effect: "Read how much is left" },
   model: { effect: "Pick the model and its reasoning" },
   mcp: { effect: "Load the installed Cassy build and show the version it loaded" },
   clear: { effect: "Start a fresh conversation context", confirm: "Clear this supervisor's conversation context? Existing messages remain in Commander." },

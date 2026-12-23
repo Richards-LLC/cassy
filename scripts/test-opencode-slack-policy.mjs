@@ -41,6 +41,7 @@ let handled;
 const stop = await plugin.setup({
   tool: { hook: async (name, callback) => { hooks[name] = callback; } },
   session: { hook: async (name, callback) => { hooks[name] = callback; } },
+  model: { list: async () => ({ data: [{ providerID: 'local', id: 'stand-in', limit: { context: 100000, output: 8000 } }] }) },
   event: { async *subscribe() {
     for (;;) {
       const event = await new Promise((resolve) => { deliver = resolve; handled?.(); });
@@ -113,7 +114,7 @@ test('transcribes prompts, usage, notes, tools and turn ends of its own session'
     { type: 'prompt', id: 'msg_1', text: 'look' },
     { type: 'tool_started', id: 'call_2', name: 'shell', input: { command: 'ls' } },
     { type: 'tool_ended', id: 'call_2', error: false },
-    { type: 'step_usage', id: 'msg_a', model, tokens },
+    { type: 'step_usage', id: 'msg_a', model, tokens, window: 100000 },
     { type: 'note', id: 'msg_a', text: 'Checking.' },
     { type: 'turn_ended', outcome: 'succeeded', text: 'Done.' },
     { type: 'turn_started' },

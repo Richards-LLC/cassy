@@ -215,7 +215,7 @@ fn native(provider: Provider, usage: UsageReading) -> SessionUsage {
     }
 }
 
-fn read(source: &str, usage: UsageReading) -> SessionUsage {
+pub(super) fn read(source: &str, usage: UsageReading) -> SessionUsage {
     SessionUsage { source: source.into(), read_at: usage.observed_at, windows: usage.windows, reason: usage.note }
 }
 
@@ -251,6 +251,12 @@ mod tests {
                 note: None,
             },
             antigravity_usage: || UsageReading {
+                observed_at: None,
+                windows: Vec::new(),
+                rejected: false,
+                note: None,
+            },
+            opencode_usage: |_, _| UsageReading {
                 observed_at: None,
                 windows: Vec::new(),
                 rejected: false,

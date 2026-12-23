@@ -7,6 +7,7 @@ use super::{
 };
 use cas_store::wait_budget;
 
+use crate::sync_queue::PulledBase;
 use crate::{EntityType, SyncQueue};
 use crate::error::CasError;
 use crate::store::{
@@ -463,7 +464,7 @@ impl CloudSyncer {
     /// A pulled revision authorizes a retry only with the reconciled local
     /// body, never with the old serialized queue entry. Unsafe skips remain
     /// visible conflicts; they do not silently consume the retry budget.
-    /// `rebase`: see [`SyncQueue::reconcile_pulled_revision`].
+    /// `refused`: the pulled scope refused an upload on the stored base.
     #[allow(clippy::too_many_arguments)]
     fn settle_pulled_revision(
         &self,
@@ -472,7 +473,7 @@ impl CloudSyncer {
         revision: Option<i64>,
         outcome: &Result<UpsertResult, CasError>,
         can_reconcile_skip: bool,
-        rebase: bool,
+        refused: bool,
         read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
         result: &mut SyncResult,
     ) {
@@ -486,14 +487,18 @@ impl CloudSyncer {
         if revision.is_none() && !matches!(outcome, Ok(UpsertResult::Created | UpsertResult::Updated)) {
             return;
         }
-        // Cloud's copy was saved: its revision is the base, also when lower.
-        let rebase = rebase || matches!(outcome, Ok(UpsertResult::Created | UpsertResult::Updated));
+        let base = match outcome {
+            Ok(UpsertResult::Created | UpsertResult::Updated) => PulledBase::Replaced,
+            _ if refused => PulledBase::Refused,
+            _ => PulledBase::Newer,
+        };
+        let team = self.pulled_team();
         let settled = if settlement {
             self.queue.reconcile_pulled_revision(
-                entity, id, revision, self.config.max_retries, rebase, read_payload,
+                entity, id, team.as_deref(), revision, self.config.max_retries, base, read_payload,
             )
         } else {
-            self.queue.park_revision_conflicts(entity, id, self.config.max_retries)
+            self.queue.park_revision_conflicts(entity, id, team.as_deref(), self.config.max_retries)
                 .map(|count| {
                     if count > 0 {
                         result.errors.push(revision_reconciliation_required(entity.as_str(), id));
@@ -1522,7 +1527,7 @@ impl CloudSyncer {
             pushed_agents: push_result.pushed_agents + team_push_result.pushed_agents,
             pushed_worktrees: push_result.pushed_worktrees + team_push_result.pushed_worktrees,
             pushed_task_dependencies: push_result.pushed_task_dependencies
-                + team_push_result.pushed_task_dependencies,
+                + team_push_result.pushed_task_dependencies + retry_result.pushed_task_dependencies,
             pulled_entries: memory_pulled + pull_result.pulled_entries,
             pulled_tasks: pull_result.pulled_tasks,
             pulled_rules: pull_result.pulled_rules,
@@ -1983,7 +1988,7 @@ impl CloudSyncer {
             .revision_conflicts(EntityType::Entry, Some(team_id), project_id, max_retries)?
         {
             if let Err(error) =
-                self.queue.park_revision_conflicts(EntityType::Entry, &id, max_retries)
+                self.queue.park_revision_conflicts(EntityType::Entry, &id, Some(team_id), max_retries)
             {
                 result.errors.push(unsaved_row_error("Entry", &id, &error));
                 continue;

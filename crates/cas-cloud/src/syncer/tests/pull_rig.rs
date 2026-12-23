@@ -113,6 +113,9 @@ impl PullRig {
         let log = Arc::clone(&accepted);
         Mock::given(method("POST"))
             .respond_with(move |request: &wiremock::Request| {
+                if !request.url.path().ends_with("/sync/push") {
+                    return ResponseTemplate::new(404);
+                }
                 let body = crate::syncer::task_fixtures::decode_push_body(request);
                 let mut synced = serde_json::Map::new();
                 for kind in ["entries", "tasks", "rules", "skills"] {
@@ -141,6 +144,24 @@ impl PullRig {
             .mount(&self._server)
             .await;
         accepted
+    }
+
+    /// One ordinary sync, as the daemon runs it for a store linked to the team.
+    pub fn sync(&mut self) -> SyncResult {
+        use crate::store::*;
+        self.syncer.cloud_config.team_id = Some(Self::TEAM.into());
+        let root = &self.root;
+        self.syncer.sync(
+            &*open_store_local(root).unwrap(),
+            &*self.tasks,
+            &*open_rule_store_local(root).unwrap(),
+            &*open_skill_store_local(root).unwrap(),
+            &*open_spec_store(root).unwrap(),
+            &*open_event_store(root).unwrap(),
+            &*open_prompt_store(root).unwrap(),
+            &*open_file_change_store(root).unwrap(),
+            &*open_commit_link_store(root).unwrap(),
+        ).unwrap()
     }
 
     pub fn push(&self) -> SyncResult {

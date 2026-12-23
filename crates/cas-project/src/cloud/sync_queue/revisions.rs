@@ -21,10 +21,26 @@ use crate::error::CasError;
 
 pub use crate::migration::migrations::SYNC_REVISION_STATEMENTS;
 
+/// How a pulled Cloud revision relates to the base stored here, for
+/// [`SyncQueue::reconcile_pulled_revision`]. The store keeps one base for both
+/// scopes, so it can be above the pulled scope's own revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PulledBase {
+    /// Only a revision that is not lower counts; a lower one is an old replay.
+    Newer,
+    /// The pulled scope refused an upload on the stored base, so its revision
+    /// replaces the base, also when lower. The local copy stays.
+    Refused,
+    /// Cloud's copy was saved here: its revision is the base, also when lower,
+    /// and no scope may upload the text it replaced.
+    Replaced,
+}
+
 /// The task rows a narrow push drains instead of the whole queue.
 #[derive(Clone, Copy)]
 pub enum TaskRows<'a> {
-    /// Rows rebuilt on a pulled base (`push_reconciled_tasks`).
+    /// Rows rebuilt on a pulled base (`push_reconciled_tasks`), and in a team
+    /// the dependencies that waited for them.
     Reconciled,
     /// One task's pending upserts (`publish_task`).
     One(&'a str),
@@ -62,8 +78,9 @@ pub fn wire_revision(raw: &serde_json::Value) -> Option<i64> {
 impl SyncQueue {
     /// Rejected writes of one entity type in this pull's scope, including
     /// exhausted rows. The bool requests one full inventory for a fresh
-    /// rejection or manual retry (for tasks, only a rejected park); other
-    /// writes retain their ordinary incremental-pull contract.
+    /// rejection or manual retry (for tasks, only a rejected park or close,
+    /// which outranks an older Cloud row); other writes retain their ordinary
+    /// incremental-pull contract.
     pub fn revision_conflicts(
         &self,
         entity_type: EntityType,
@@ -88,20 +105,22 @@ impl SyncQueue {
             let body = payload.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
             let origin = route.as_deref().or_else(|| body.as_ref()?.get("origin_project")?.as_str());
             if origin.is_none_or(|origin| crate::cloud::project_ids_match(origin, project_id)) {
-                let parked = entity_type != EntityType::Task || body.as_ref().is_some_and(|body|
-                    body.get("status").and_then(serde_json::Value::as_str) == Some("awaiting_merge"));
-                conflicts.push((id, replay && parked));
+                let delivered = entity_type != EntityType::Task || body.as_ref().is_some_and(|body| matches!(
+                    body.get("status").and_then(serde_json::Value::as_str),
+                    Some("awaiting_merge" | "closed" | "cancelled")));
+                conflicts.push((id, replay && delivered));
             }
         }
         Ok(conflicts)
     }
 
-    pub fn task_has_revision_conflict(&self, id: &str) -> Result<bool, CasError> {
+    /// Whether the pulled scope (`team`, or personal) refused this task's upload.
+    pub fn task_has_revision_conflict(&self, id: &str, team: Option<&str>) -> Result<bool, CasError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sync_queue WHERE entity_type='task'
-             AND entity_id=?1 AND operation='upsert' AND last_reason='revision_conflict')",
-            [id], |row| row.get(0),
+             AND entity_id=?1 AND operation='upsert' AND team_id=?2 AND last_reason='revision_conflict')",
+            params![id, team.unwrap_or("")], |row| row.get(0),
         )?)
     }
 
@@ -118,32 +137,44 @@ impl SyncQueue {
             Some(team) => self.pending_for_team(team, usize::MAX, max_retries)?,
             None => self.pending_for_entity_type(Some(EntityType::Task), usize::MAX, max_retries)?,
         };
-        Ok(pending.into_iter().filter(|item| item.entity_type == EntityType::Task
-            && item.operation == super::SyncOperation::Upsert
-            && match rows {
-                TaskRows::Reconciled => item.last_outcome.as_deref() == Some("reconciled"),
-                TaskRows::One(id) => item.entity_id == id,
-            }).collect())
+        let (tasks, others): (Vec<_>, Vec<_>) = pending.into_iter()
+            .filter(|item| item.operation == super::SyncOperation::Upsert)
+            .partition(|item| item.entity_type == EntityType::Task);
+        let mut selected: Vec<_> = tasks.into_iter().filter(|item| match rows {
+            TaskRows::Reconciled => item.last_outcome.as_deref() == Some("reconciled"),
+            TaskRows::One(id) => item.entity_id == id,
+        }).collect();
+        if matches!(rows, TaskRows::Reconciled) {
+            let edges: Vec<_> = others.into_iter().filter(|item| {
+                let edge = item.payload.as_deref()
+                    .filter(|_| item.entity_type == EntityType::TaskDependency)
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+                edge.is_some_and(|edge| ["from_id", "to_id"].iter()
+                    .any(|end| selected.iter().any(|task| edge[*end] == task.entity_id.as_str())))
+            }).collect();
+            selected.extend(edges);
+        }
+        Ok(selected)
     }
 
-    /// Rebuild queued upserts and advance their base in one write transaction.
-    /// That includes uploads that were given up: a later retry must not send
-    /// text that a pull replaced. Without a `revision` only the text changes.
-    /// The reader must only read the local store: the SQLite write lock keeps
-    /// a concurrent mutation from enqueueing between that read and this update.
-    ///
-    /// `rebase` is a fresh scoped read of a row whose queued base Cloud
-    /// refuted with `revision_conflict`. That base may be higher than Cloud's
-    /// current revision (the ledger is shared with the retired personal
-    /// scope), so the read's revision replaces it even when lower. So does the
-    /// revision of a Cloud copy that replaced the local one.
+    /// Rebuild the pulled scope's queued upserts (`team`'s, or the personal
+    /// ones) and advance their base in one write transaction. That includes
+    /// uploads that were given up: a later retry must not send text that a pull
+    /// replaced. For the same reason [`PulledBase::Replaced`] refreshes the
+    /// text queued in the other scope too, and nothing else of it: this pull
+    /// says nothing about that scope's refusals. Without a `revision` only the
+    /// text changes. The reader must only read the local store: the SQLite
+    /// write lock keeps a concurrent mutation from enqueueing between that read
+    /// and this update.
+    #[allow(clippy::too_many_arguments)]
     pub fn reconcile_pulled_revision(
         &self,
         entity_type: EntityType,
         entity_id: &str,
+        team: Option<&str>,
         revision: Option<i64>,
         max_retries: i32,
-        rebase: bool,
+        base: PulledBase,
         mut read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
     ) -> Result<(), CasError> {
         let mut conn = self.conn.lock().unwrap();
@@ -153,23 +184,27 @@ impl SyncQueue {
             params![entity_type.as_str(), entity_id], |row| row.get(0),
         ).optional()?;
         // An older replay cannot authorize a payload built on a newer base.
-        if !rebase && previous.zip(revision).is_some_and(|(previous, revision)| previous > revision) {
+        if base == PulledBase::Newer
+            && previous.zip(revision).is_some_and(|(previous, revision)| previous > revision)
+        {
             return Ok(());
         }
         let pending = {
             let mut rows = tx.prepare(
-                "SELECT id,payload FROM sync_queue WHERE entity_type=?1 AND entity_id=?2
-                 AND operation='upsert'
+                "SELECT id, payload, team_id=?4 FROM sync_queue WHERE entity_type=?1 AND entity_id=?2
+                 AND operation='upsert' AND (team_id=?4 OR ?5)
                    AND (retry_count<?3 OR last_reason='revision_conflict' OR payload IS NOT NULL)",
             )?;
-            let captured = rows.query_map(params![entity_type.as_str(), entity_id, max_retries],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)))?
+            let captured = rows.query_map(
+                params![entity_type.as_str(), entity_id, max_retries, team.unwrap_or(""),
+                    base == PulledBase::Replaced],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, bool>(2)?)))?
                 .collect::<Result<Vec<_>, _>>()?;
             captured
         };
-        for (id, previous_payload) in pending {
+        for (id, previous_payload, pulled_scope) in pending {
             let payload = read_payload(previous_payload.as_deref())?;
-            if revision.is_none() {
+            if revision.is_none() || !pulled_scope {
                 tx.execute("UPDATE sync_queue SET payload=?2 WHERE id=?1", params![id, payload])?;
                 continue;
             }
@@ -179,7 +214,8 @@ impl SyncQueue {
                     last_error=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_error END,
                     last_outcome=CASE
                         WHEN last_reason='revision_conflict' AND entity_type='task'
-                            AND json_extract(payload, '$.status')='awaiting_merge' THEN 'reconciled'
+                            AND json_extract(payload, '$.status') IN ('awaiting_merge', 'closed', 'cancelled')
+                            THEN 'reconciled'
                         WHEN last_reason='revision_conflict' THEN NULL ELSE last_outcome END,
                     last_reason=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_reason END
                  WHERE id=?1",
@@ -198,10 +234,13 @@ impl SyncQueue {
         Ok(())
     }
 
+    /// Hold the pulled scope's refused uploads of one row until an operator or
+    /// a later pull settles them. The other scope's stay as they are.
     pub fn park_revision_conflicts(
         &self,
         entity_type: EntityType,
         entity_id: &str,
+        team: Option<&str>,
         max_retries: i32,
     ) -> Result<usize, CasError> {
         // A pass that will be repeated parks nothing: a parked row is not asked for again.
@@ -212,8 +251,8 @@ impl SyncQueue {
         Ok(conn.execute(
             "UPDATE sync_queue SET retry_count=?3, last_outcome='reconciliation_required',
                 last_error='revision_reconciliation_required: inspect cas cloud conflicts --json and cas cloud queue --verbose; resolve the lifecycle or missing Cloud row before retrying'
-             WHERE entity_type=?1 AND entity_id=?2 AND last_reason='revision_conflict'",
-            params![entity_type.as_str(), entity_id, max_retries],
+             WHERE entity_type=?1 AND entity_id=?2 AND team_id=?4 AND last_reason='revision_conflict'",
+            params![entity_type.as_str(), entity_id, max_retries, team.unwrap_or("")],
         )?)
     }
 

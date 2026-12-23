@@ -49,7 +49,7 @@ pub use quarantine::{
     PULL_ID_COLLISION, QUARANTINE_TASK, QUARANTINED_ROW_STATEMENTS, QuarantinedRow, is_task_id_clash,
 };
 pub use revisions::{SYNC_REVISION_STATEMENTS, parse_wire_revision, wire_revision};
-pub use revisions::TaskRows;
+pub use revisions::{PulledBase, TaskRows};
 pub use team_delivery::TeamOwnedCleanupRow;
 pub use team_backfill::TeamBackfillRow;
 pub use types::{

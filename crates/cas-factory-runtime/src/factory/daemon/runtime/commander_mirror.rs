@@ -135,32 +135,32 @@ type TranscriptSource = (String, cas_mux::SupervisorCli, Option<String>);
 
 #[derive(Default)]
 pub struct MirrorScanState {
-    attachment: crate::factory_daemon_health::CommanderMirror,
-    turns: super::quality_turns::Scanner,
-    cursors: HashMap<String, TranscriptCursor>,
-    resolution_misses: HashMap<String, (TranscriptSource, Option<i64>, Instant, Duration)>,
+    pub attachment: crate::factory_daemon_health::CommanderMirror,
+    pub turns: super::quality_turns::Scanner,
+    pub cursors: HashMap<String, TranscriptCursor>,
+    pub resolution_misses: HashMap<String, (TranscriptSource, Option<i64>, Instant, Duration)>,
     /// Supervisors already warned about for this source (cas-ce9d).
-    unresolved_warned: HashMap<String, TranscriptSource>,
-    codex_ownership: RefCell<HashMap<PathBuf, RolloutOwnership>>,
-    activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
-    notes_activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
+    pub unresolved_warned: HashMap<String, TranscriptSource>,
+    pub codex_ownership: RefCell<HashMap<PathBuf, RolloutOwnership>>,
+    pub activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
+    pub notes_activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
     pub receipt_next_poll: HashMap<i64, Instant>,
-    published_inputs: HashSet<i64>,
-    published_answers: HashSet<String>,
-    published_notes: HashSet<String>,
+    pub published_inputs: HashSet<i64>,
+    pub published_answers: HashSet<String>,
+    pub published_notes: HashSet<String>,
     pub operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
     pub pending_operator_receipts: HashSet<i64>,
     pub finished_operator_receipts: Vec<i64>,
     #[cfg(any(test, feature = "test-support"))]
-    transcript_reads: usize,
+    pub transcript_reads: usize,
     #[cfg(any(test, feature = "test-support"))]
-    resolution_scans: usize,
+    pub resolution_scans: usize,
     #[cfg(any(test, feature = "test-support"))]
-    unresolved_warnings: usize,
+    pub unresolved_warnings: usize,
     #[cfg(any(test, feature = "test-support"))]
-    receipt_reads: usize,
+    pub receipt_reads: usize,
     #[cfg(any(test, feature = "test-support"))]
-    poll_clock: Option<std::time::Instant>,
+    pub poll_clock: Option<std::time::Instant>,
 }
 
 struct TranscriptCursor {

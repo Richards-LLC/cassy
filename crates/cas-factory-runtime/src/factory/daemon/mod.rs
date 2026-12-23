@@ -92,35 +92,35 @@ pub struct GuiConnection {
     /// Socket stream
     pub stream: tokio::io::unix::AsyncFd<UnixStream>,
     /// Buffer for accumulating incoming bytes until a complete message is available
-    read_buf: Vec<u8>,
+    pub read_buf: Vec<u8>,
     /// Buffered outgoing framed messages
     pub write_buf: VecDeque<u8>,
     /// Per-pane dimensions reported by this client (pane_id -> (cols, rows))
-    pane_sizes: HashMap<String, (u16, u16)>,
+    pub pane_sizes: HashMap<String, (u16, u16)>,
 }
 
 /// A connected WebSocket client using tokio-tungstenite
 pub struct WsConnection {
     /// Sink half of the split WebSocketStream (for sending messages)
-    sink: futures_util::stream::SplitSink<
+    pub sink: futures_util::stream::SplitSink<
         tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
         tokio_tungstenite::tungstenite::Message,
     >,
     /// Stream half of the split WebSocketStream (for receiving messages)
-    stream: futures_util::stream::Peekable<
+    pub stream: futures_util::stream::Peekable<
         futures_util::stream::SplitStream<
             tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
         >,
     >,
     /// Per-pane dimensions reported by this client (pane_id -> (cols, rows))
-    pane_sizes: HashMap<String, (u16, u16)>,
+    pub pane_sizes: HashMap<String, (u16, u16)>,
     /// cas-ca22: the handshake presented this daemon's relay token.
     pub relay_trusted: bool,
 }
 
 /// A single pending spawn action (one worker at a time)
 #[derive(Debug)]
-enum PendingSpawn {
+pub enum PendingSpawn {
     /// Spawn a worker with an auto-generated name
     Anonymous {
         /// Queue request that originated this spawn. `None` for GUI/WS spawns.
@@ -176,23 +176,23 @@ enum PendingSpawn {
 /// register its MCP child and then immediately die while rejecting its model.
 #[derive(Debug, Clone)]
 pub struct SpawnVerification {
-    request_id: Option<i64>,
-    launched_at: Instant,
+    pub request_id: Option<i64>,
+    pub launched_at: Instant,
     /// When registration was first observed. Retaining this record for the
     /// post-registration window (through Claude's first-prompt grace when no
     /// turn has started) lets polling downgrade registration to a durable failure.
-    registered_at: Option<Instant>,
+    pub registered_at: Option<Instant>,
     /// cas-28a4 (GH #84): task this spawn promised to pre-assign. Carried to
     /// registration so the binding is re-confirmed (and the worker briefed)
     /// at the only moment the worker is provably alive.
-    task_id: Option<String>,
+    pub task_id: Option<String>,
     /// cas-0f5b: wall-clock launch floor; the hook canary (SessionStart marker)
     /// must be written at or after it, so a previous worker's marker never
     /// counts. cas-2a49: captured BEFORE the PTY starts
     /// ([`crate::factory_hook_canary::launch_floor`]), never after the spawn
     /// call returns, or a hook that ran during the spawn's own bookkeeping
     /// reads as stale.
-    launched_wall: std::time::SystemTime,
+    pub launched_wall: std::time::SystemTime,
 }
 
 /// Factory daemon state

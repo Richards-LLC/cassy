@@ -538,17 +538,17 @@ pub enum WorkflowSelection {
 /// it inherits the operator's normal `gh auth`/token setup without persisting
 /// credentials in Cassy.
 pub struct GhCiTransport {
-    repo: String,
-    cwd: PathBuf,
-    gh_binary: PathBuf,
+    pub repo: String,
+    pub cwd: PathBuf,
+    pub gh_binary: PathBuf,
     /// cas-c24e: one completed-runs read per poll; two collectors share it.
-    completed: std::sync::OnceLock<Vec<CiRun>>,
+    pub completed: std::sync::OnceLock<Vec<CiRun>>,
     /// cas-0bc1: the newest runs of every status, one read per poll; every
     /// commit looks itself up here instead of asking GitHub by sha.
-    recent: std::sync::OnceLock<Result<RunPage, CiWatchError>>,
+    pub recent: std::sync::OnceLock<Result<RunPage, CiWatchError>>,
 }
 
-struct RunPage {
+pub struct RunPage {
     runs: Vec<CiRun>,
     observed: SystemTime,
     // A SHA read can be newer than the shared page, even after a 304.

@@ -150,13 +150,13 @@ fn resolve_reminder_delivery_target(
 /// What one reminder pass needs, captured on the loop (cas-223f).
 #[derive(Clone)]
 pub struct ReminderScanInput {
-    pub(super) cas_dir: std::path::PathBuf,
-    pub(super) session_name: String,
-    pub(super) supervisor_name: String,
-    pub(super) agent_id_to_name: std::collections::HashMap<String, String>,
-    pub(super) events: Vec<crate::factory::director::DirectorEvent>,
-    pub(super) external_ready: Vec<(cas_store::Reminder, ReminderTriggerContext)>,
-    pub(super) ci_wakes: Vec<super::super::ci_watch::CiWake>,
+    pub cas_dir: std::path::PathBuf,
+    pub session_name: String,
+    pub supervisor_name: String,
+    pub agent_id_to_name: std::collections::HashMap<String, String>,
+    pub events: Vec<crate::factory::director::DirectorEvent>,
+    pub external_ready: Vec<(cas_store::Reminder, ReminderTriggerContext)>,
+    pub ci_wakes: Vec<super::super::ci_watch::CiWake>,
 }
 
 /// Reconcile each pending row independently: an orphan or a failed notice

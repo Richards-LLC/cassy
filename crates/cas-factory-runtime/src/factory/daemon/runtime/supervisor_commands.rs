@@ -90,7 +90,7 @@ impl CommandState {
         });
     }
 }
-struct Record {
+pub struct Record {
     pub receipt: Receipt,
     pub started: Instant,
     at: DateTime<Utc>,

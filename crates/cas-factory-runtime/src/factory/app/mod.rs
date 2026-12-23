@@ -497,7 +497,7 @@ pub struct FactoryApp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CasDbFingerprint {
+pub struct CasDbFingerprint {
     db_mtime: Option<SystemTime>,
     wal_mtime: Option<SystemTime>,
 }

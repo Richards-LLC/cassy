@@ -14,7 +14,7 @@ use crate::tools::core::workflow::verification_tools::VERIFICATION_REJECTED_REOP
 use crate::tools::service::imports::*;
 use crate::opencode_preflight::{
     OpenCodeRoute, hosted_lane_for_selector, hosted_serving_identity, opencode_route_for_selector,
-    preflight_hosted_from_env, preflight_local_endpoint, require_supported_selector, validate_hosted_effort_for_lane,
+    preflight_opencode_model, validate_hosted_effort_for_lane,
 };
 use cas_factory::routing::{
     default_worker_effort_for_cli, default_worker_model_for_cli, validate_lane_request,

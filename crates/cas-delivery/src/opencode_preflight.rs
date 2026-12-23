@@ -10,10 +10,12 @@
 
 use std::time::Duration;
 
-use cas_pty::{ServingIdentity, ServingRoute};
+use cas_pty::{OpenCodeAt, ServingIdentity, ServingRoute};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
+
+const MODEL_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// DashScope pay-as-you-go credentials. The value is read only at probe time
 /// and is never copied into a receipt, generated OpenCode config, or an error.
@@ -145,7 +147,7 @@ pub struct OpenCodeSupportClaim {
 /// Resolve the route-stamped typed receipt that is allowed to back a factory
 /// support claim. A live auth probe proves only that the endpoint answered;
 /// it cannot substitute for the full PTY/session/lifecycle matrix.
-pub fn support_claim_for_selector(selector: &str) -> Result<OpenCodeSupportClaim, String> {
+pub fn support_claim_for_selector(selector: &str, at: &OpenCodeAt) -> Result<OpenCodeSupportClaim, String> {
     let route = opencode_route_for_selector(selector)?;
     let serving_identity = match route {
         ServingRoute::HostedTokenPlan | ServingRoute::HostedPayg => {
@@ -155,7 +157,7 @@ pub fn support_claim_for_selector(selector: &str) -> Result<OpenCodeSupportClaim
             let (provider, model) = selector.split_once('/').ok_or_else(|| {
                 format!("local OpenCode selector {selector:?} must be provider/model")
             })?;
-            let endpoint = cas_pty::opencode_local_endpoint(selector)?;
+            let endpoint = at.local_endpoint(selector)?;
             ServingIdentity {
                 provider: provider.to_string(),
                 model: model.to_string(),
@@ -193,8 +195,8 @@ pub fn support_claim_for_selector(selector: &str) -> Result<OpenCodeSupportClaim
 /// matching passing typed receipt. This gate is deliberately independent of
 /// credentials: a valid key and successful tiny completion are necessary but
 /// do not prove the factory lifecycle.
-pub fn require_supported_selector(selector: &str) -> Result<OpenCodeSupportClaim, String> {
-    let claim = support_claim_for_selector(selector)?;
+pub fn require_supported_selector(selector: &str, at: &OpenCodeAt) -> Result<OpenCodeSupportClaim, String> {
+    let claim = support_claim_for_selector(selector, at)?;
     if claim.status == SupportClaimStatus::Supported {
         return Ok(claim);
     }
@@ -208,6 +210,50 @@ pub fn require_supported_selector(selector: &str) -> Result<OpenCodeSupportClaim
         },
         claim.serving_identity.endpoint,
     ))
+}
+
+/// Whether a launch from `at` can run `selector` now: its receipt, then its
+/// server or its hosted key.
+pub fn preflight_opencode_model(selector: &str, at: &OpenCodeAt) -> Result<(), String> {
+    let claim = require_supported_selector(selector, at)?;
+    let identity = &claim.serving_identity;
+    match claim.route {
+        ServingRoute::Local => preflight_local_endpoint(&identity.endpoint, &identity.model, MODEL_PREFLIGHT_TIMEOUT),
+        _ => preflight_hosted_from_env(selector, MODEL_PREFLIGHT_TIMEOUT).map(|_| ()),
+    }
+}
+
+/// One model of the machine's OpenCode, as a launch sheet offers it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct OpenCodeLaunchModel {
+    pub id: String,
+    /// Cassy holds a passing check of this model.
+    pub checked: bool,
+    /// Why it can't start now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Every model OpenCode lists for a launch from `at`, the startable ones first.
+pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel>, String> {
+    at.check_install()?;
+    let receipts = cas_pty::harness_conformance_receipts().map_err(|error| error.to_string())?;
+    let checked = |id: &str| {
+        receipts.iter().filter(|receipt| receipt.harness == cas_pty::Harness::OpenCode && receipt.validates_pin())
+            .filter_map(|receipt| receipt.serving_identity.as_ref())
+            .any(|identity| id.split_once('/') == Some((identity.provider.as_str(), identity.model.as_str())))
+    };
+    let mut models: Vec<OpenCodeLaunchModel> = at.models()?.into_iter().map(|id| {
+        let checked = checked(&id);
+        let reason = if checked {
+            preflight_opencode_model(&id, at).err()
+        } else {
+            Some("Not checked with Cassy yet".to_string())
+        };
+        OpenCodeLaunchModel { id, checked, reason }
+    }).collect();
+    models.sort_by_key(|model| (model.reason.is_some(), !model.checked));
+    Ok(models)
 }
 
 /// Evidence returned after hosted provider authentication and model probes.
@@ -567,7 +613,7 @@ pub fn preflight_local_endpoint(endpoint: &str, model: &str, timeout: Duration) 
         .call()
         .map_err(|error| {
             format!(
-                "OpenCode's local model server at {display_endpoint} did not answer: {}. Cassy does not start it. Run `oc-qwen4` in a terminal of your own and keep it open, then spawn again: it loads the model, stops the image services that need the same graphics memory, and unloads the model when you quit it",
+                "OpenCode's local model server at {display_endpoint} did not answer: {}. Cassy does not start it. Run `oc-qwen4` in a terminal of your own and keep it open, then try again: it loads the model, stops the image services that need the same graphics memory, and unloads the model when you quit it",
                 transport_error_class(&error)
             )
         })?
@@ -991,6 +1037,7 @@ mod tests {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let bin = tempfile::tempdir().unwrap();
         env.set("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
+        let at = OpenCodeAt { folder: bin.path().to_path_buf(), path: None };
         // OpenCode's settings listing: the user's file, then the launch's own.
         let settings_point_at = |endpoint: &str| {
             let listing = serde_json::json!([
@@ -1002,15 +1049,15 @@ mod tests {
             std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
         settings_point_at("http://127.0.0.1:5003/v1");
-        assert_eq!(require_supported_selector("local-qwen4/qwen4-35b").unwrap().route, ServingRoute::Local);
+        assert_eq!(require_supported_selector("local-qwen4/qwen4-35b", &at).unwrap().route, ServingRoute::Local);
         // The 1.18.23 Token Plan receipt is history.
         for refused in ["local-qwen4/other", "qwencloud/qwen3.8-max", "alibaba/qwen3.8-max"] {
-            let error = require_supported_selector(refused).unwrap_err();
+            let error = require_supported_selector(refused, &at).unwrap_err();
             assert!(error.contains("pending-conformance"), "{error}");
         }
         settings_point_at("http://127.0.0.1:5004/v1");
-        let moved = require_supported_selector("local-qwen4/qwen4-35b").unwrap_err();
+        let moved = require_supported_selector("local-qwen4/qwen4-35b", &at).unwrap_err();
         assert!(moved.contains("127.0.0.1:5004"), "{moved}");
-        assert!(require_supported_selector("deepseek/deepseek-flash").is_err());
+        assert!(require_supported_selector("deepseek/deepseek-flash", &at).is_err());
     }
 }

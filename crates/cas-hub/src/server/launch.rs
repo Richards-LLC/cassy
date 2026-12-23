@@ -12,6 +12,41 @@ use super::{HubState, authorize, launch_error, unauthorized, unauthorized_for, v
 use crate::hub::{AuthContext, AuthStore, HubAction, Scope, SessionReadModel};
 use crate::hub::factory_hooks::factory_host;
 
+/// OpenCode as a launch in `folder` would find it.
+fn opencode_at(
+    environment: &crate::hub::launch_env::LaunchEnvironment,
+    folder: std::path::PathBuf,
+) -> cas_pty::OpenCodeAt {
+    let path = environment.set.iter().find(|(key, _)| key == "PATH");
+    cas_pty::OpenCodeAt { folder, path: path.map(|(_, path)| path.to_string_lossy().into_owned()) }
+}
+
+/// The machine's OpenCode models, read fresh: a local model starts and stops
+/// with its server. `None` when OpenCode is not installed.
+fn opencode_models(
+    project: Option<std::path::PathBuf>,
+) -> Option<Result<Vec<cas_delivery::opencode_preflight::OpenCodeLaunchModel>, String>> {
+    use crate::hub::launch_env::{LaunchError, resolve_gateway_verifier};
+    let environment = match resolve_gateway_verifier(cas_mux::SupervisorCli::OpenCode) {
+        Ok(environment) => environment,
+        Err(LaunchError::MissingBinary { .. }) => return None,
+        Err(error) => return Some(Err(error.to_string())),
+    };
+    let folder = project.or_else(dirs::home_dir)?;
+    Some(cas_delivery::opencode_preflight::opencode_launch_models(&opencode_at(&environment, folder)))
+}
+
+fn opencode_envelope(
+    read: Result<Option<Result<Vec<cas_delivery::opencode_preflight::OpenCodeLaunchModel>, String>>, tokio::task::JoinError>,
+) -> serde_json::Value {
+    match read {
+        Ok(None) => serde_json::json!({"installed": false, "profiles": []}),
+        Ok(Some(Ok(models))) => serde_json::json!({"installed": true, "profiles": [], "models": models}),
+        Ok(Some(Err(detail))) => serde_json::json!({"installed": true, "profiles": [], "error": "cli_probe_failed", "detail": detail}),
+        Err(_) => serde_json::json!({"installed": true, "profiles": [], "error": "cli_probe_failed"}),
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct LaunchProfilesQuery {
     /// The same opaque target as POST /v1/sessions, encoded as JSON.
@@ -57,6 +92,8 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     .ok()
     .flatten()
     .map(|cli| cli.backend().name());
+    let project = project_cas_root.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
+    let opencode = tokio::task::spawn_blocking(move || opencode_models(project));
     let hooks = state.hooks;
     let gateway_root = project_cas_root.clone();
     let gateway = tokio::task::spawn_blocking(move || match gateway_root {
@@ -102,6 +139,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     let codex = profile_envelope(codex);
     let grok = profile_envelope(grok);
     let agy = profile_envelope(agy);
+    let opencode = opencode_envelope(opencode.await);
     let recommended_cli = configured_cli.or_else(|| gateway
         .as_ref()
         .filter(|option| option.preselected == "gateway")
@@ -124,6 +162,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
         "codex": codex,
         "grok": grok,
         "agy": agy,
+        "opencode": opencode,
         "gateway": gateway,
     });
     if let Some(cli) = recommended_cli {
@@ -308,6 +347,8 @@ pub(super) struct LaunchSessionRequest {
     /// Worker route pinned for this session: `direct` or `gateway`. Absent
     /// keeps the project's own setting.
     routing: Option<String>,
+    /// OpenCode's `provider/model`; the other supervisors use their own setting.
+    model: Option<String>,
 }
 
 pub(super) async fn launch_session<R: SessionReadModel>(
@@ -537,16 +578,21 @@ fn launch_session_blocking(
             cli @ (cas_mux::SupervisorCli::Claude
             | cas_mux::SupervisorCli::Codex
             | cas_mux::SupervisorCli::Grok
-            | cas_mux::SupervisorCli::Agy),
+            | cas_mux::SupervisorCli::Agy
+            | cas_mux::SupervisorCli::OpenCode),
         ) => cli,
         _ => {
             return launch_error(
                 StatusCode::BAD_REQUEST,
                 "invalid_supervisor_cli",
-                "use claude, codex, grok, or agy",
+                "use claude, codex, grok, agy, or opencode",
             );
         }
     };
+    let model = request.model.as_deref();
+    if model.is_some() != (supervisor_cli == cas_mux::SupervisorCli::OpenCode) {
+        return launch_error(StatusCode::BAD_REQUEST, "invalid_model", "name a model for opencode, and only for opencode");
+    }
     let workers = request.workers.unwrap_or(0);
     if workers > 16 {
         return launch_error(
@@ -597,7 +643,9 @@ fn launch_session_blocking(
                     gateway_option.reason.as_deref().unwrap_or("the home gateway is not ready"),
                 );
             }
-            if !gateway_option
+            // The gateway carries no OpenCode traffic; its workers still go through.
+            let own_route = supervisor_cli == cas_mux::SupervisorCli::OpenCode;
+            if !own_route && !gateway_option
                 .supervisor_clients
                 .iter()
                 .any(|cli| cli == supervisor_cli.backend().name())
@@ -611,7 +659,7 @@ fn launch_session_blocking(
                     ),
                 );
             }
-            (Some("gateway"), true)
+            (Some("gateway"), !own_route)
         }
         Some("gateway") => {
             if !gateway_option.available {
@@ -743,6 +791,14 @@ fn launch_session_blocking(
             return launch_error(StatusCode::UNPROCESSABLE_ENTITY, code, &error.to_string());
         }
     };
+    if let Some(model) = model
+        && let Err(reason) = cas_delivery::opencode_preflight::preflight_opencode_model(
+            model,
+            &opencode_at(&environment, root.clone()),
+        )
+    {
+        return launch_error(StatusCode::UNPROCESSABLE_ENTITY, "model_unavailable", &reason);
+    }
     trace.mark("probe_environment");
     if let Some(routing) = effective_routing
         && !environment.set.iter().any(|(key, _)| key == cas_mux::gateway::ROUTE_ENV)
@@ -823,7 +879,7 @@ fn launch_session_blocking(
         &root,
         &name,
         workers,
-        supervisor_cli,
+        DaemonSupervisor { cli: supervisor_cli, model },
         &environment,
         &log_path,
     ) {
@@ -905,19 +961,38 @@ pub(super) fn systemd_unit_placement(
     Ok(None)
 }
 
+/// The supervisor a daemon starts with, and its model when the operator picked one.
+#[derive(Clone, Copy)]
+pub struct DaemonSupervisor<'a> {
+    pub cli: cas_mux::SupervisorCli,
+    pub model: Option<&'a str>,
+}
+
+impl From<cas_mux::SupervisorCli> for DaemonSupervisor<'_> {
+    fn from(cli: cas_mux::SupervisorCli) -> Self {
+        Self { cli, model: None }
+    }
+}
+
 pub fn factory_daemon_args(
     root: &std::path::Path,
     name: &str,
     workers: u8,
-    cli: cas_mux::SupervisorCli,
+    supervisor: DaemonSupervisor<'_>,
 ) -> Vec<std::ffi::OsString> {
     use std::ffi::OsString;
-    vec![
+    let cli = supervisor.cli.backend().name();
+    let mut args: Vec<OsString> = vec![
         "factory".into(), "daemon".into(), "--session".into(), name.into(),
         "--cwd".into(), root.as_os_str().to_owned(), "--workers".into(),
         workers.to_string().into(), "--supervisor-cli".into(),
-        OsString::from(cli.backend().name()), "--foreground".into(),
-    ]
+        cli.into(), "--foreground".into(),
+    ];
+    if let Some(model) = supervisor.model {
+        let spec = serde_json::json!({"cli": cli, "model": model}).to_string();
+        args.extend(["--supervisor-spec-json".into(), spec.into()]);
+    }
+    args
 }
 
 pub(super) fn apply_launch_environment(
@@ -934,7 +1009,7 @@ pub(super) fn systemd_unit_command(
     root: &std::path::Path,
     name: &str,
     workers: u8,
-    cli: cas_mux::SupervisorCli,
+    supervisor: DaemonSupervisor<'_>,
     environment: &crate::hub::launch_env::LaunchEnvironment,
     log_path: &std::path::Path,
 ) -> crate::bounded_process::Command {
@@ -966,8 +1041,11 @@ pub(super) fn systemd_unit_command(
             "--workers",
             &workers.to_string(),
             "--supervisor-cli",
-            cli.backend().name(),
+            supervisor.cli.backend().name(),
         ]);
+    if let Some(model) = supervisor.model {
+        command.args(["--supervisor-model", model]);
+    }
     apply_launch_environment(&mut command, environment);
     command
 }
@@ -990,16 +1068,16 @@ fn spawn_factory_daemon(
     root: &std::path::Path,
     name: &str,
     workers: u8,
-    cli: cas_mux::SupervisorCli,
+    supervisor: DaemonSupervisor<'_>,
     environment: &crate::hub::launch_env::LaunchEnvironment,
     log_path: &std::path::Path,
 ) -> anyhow::Result<String> {
     use crate::bounded_process::Command;
     use std::process::Stdio;
-    let args = factory_daemon_args(root, name, workers, cli);
+    let args = factory_daemon_args(root, name, workers, supervisor);
     #[cfg(target_os = "linux")]
     {
-        let output = systemd_unit_command(executable, root, name, workers, cli, environment, log_path).output();
+        let output = systemd_unit_command(executable, root, name, workers, supervisor, environment, log_path).output();
         if let Some(placement) = systemd_unit_placement(name, output)? {
             return Ok(placement);
         }

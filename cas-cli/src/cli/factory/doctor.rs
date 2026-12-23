@@ -712,7 +712,7 @@ fn worktree_config_row(project_root: &Path, fix: bool) -> Option<DoctorRow> {
 
 fn probe_harness(harness: SupervisorCli) -> CliProbe {
     match (harness, probe_cli(harness_binary(harness))) {
-        (SupervisorCli::OpenCode, CliProbe::Ok { path, version }) => match cas_mux::check_opencode_install() {
+        (SupervisorCli::OpenCode, CliProbe::Ok { path, version }) => match cas_mux::OpenCodeAt::here().and_then(|at| at.check_install()) {
             Ok(()) => CliProbe::Ok { path, version },
             Err(reason) => CliProbe::Refused { path, reason },
         },

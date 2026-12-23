@@ -102,6 +102,8 @@ pub struct HubReapDaemonArgs {
     pub workers: u8,
     #[arg(long)]
     pub supervisor_cli: String,
+    #[arg(long)]
+    pub supervisor_model: Option<String>,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -759,12 +761,14 @@ fn reap_factory_daemon(args: &HubReapDaemonArgs) -> Result<()> {
                 | cas_mux::SupervisorCli::Codex
                 | cas_mux::SupervisorCli::Grok
                 | cas_mux::SupervisorCli::Agy
+                | cas_mux::SupervisorCli::OpenCode
         ),
         "unsupported supervisor CLI"
     );
     let child = Command::new(executable)
         .args(crate::hub::factory_daemon_args(
-            &args.cwd, &args.session, args.workers, supervisor_cli,
+            &args.cwd, &args.session, args.workers,
+            crate::hub::DaemonSupervisor { cli: supervisor_cli, model: args.supervisor_model.as_deref() },
         ))
         .stdin(Stdio::null())
         .spawn()?;

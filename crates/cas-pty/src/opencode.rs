@@ -67,10 +67,41 @@ fn check_opencode_flags(config: &PtyConfig) -> Result<(), String> {
     ))
 }
 
-/// The same check on a bare worker launch, for a caller with nothing to launch yet.
-pub fn check_opencode_install() -> Result<(), String> {
-    let folder = std::env::current_dir().map_err(|error| error.to_string())?;
-    check_opencode_flags(&PtyConfig::opencode("flag-check", "worker", folder, None, None, None, None, None, None))
+/// Where a caller with nothing to launch yet asks OpenCode from: the folder of
+/// the launch it has in mind, and that launch's `PATH` when it isn't its own.
+pub struct OpenCodeAt {
+    pub folder: PathBuf,
+    pub path: Option<String>,
+}
+
+impl OpenCodeAt {
+    pub fn here() -> Result<Self, String> {
+        let folder = std::env::current_dir().map_err(|error| error.to_string())?;
+        Ok(Self { folder, path: None })
+    }
+
+    fn config(&self, name: &str, cas_root: Option<&PathBuf>, model: Option<&str>) -> PtyConfig {
+        let mut config = PtyConfig::opencode(name, "worker", self.folder.clone(), cas_root, None, None, model, None, None);
+        config.env.extend(self.path.clone().map(|path| ("PATH".to_string(), path)));
+        config
+    }
+
+    /// The flag check on a bare worker launch.
+    pub fn check_install(&self) -> Result<(), String> {
+        check_opencode_flags(&self.config("flag-check", None, None))
+    }
+
+    /// Where a launch from here sends requests for a local `model`.
+    pub fn local_endpoint(&self, model: &str) -> Result<url::Url, String> {
+        local_endpoint(&self.config("settings", None, Some(model)), model)
+    }
+
+    /// Every model a launch from here could name, as `provider/model`. Its
+    /// database stays in Cassy's home: a project may not be one of Cassy's yet.
+    pub fn models(&self) -> Result<Vec<String>, String> {
+        let home = dirs::home_dir().ok_or("home directory is unavailable")?;
+        listed_models(&self.config("model-list", Some(&home.join(".cas")), None))
+    }
 }
 
 /// `local` or `local-<name>`: a provider that claims a server on this machine.
@@ -113,10 +144,32 @@ fn local_endpoint(config: &PtyConfig, model: &str) -> Result<url::Url, String> {
     ))
 }
 
-/// The same lookup for a worker started in this folder.
-pub fn opencode_local_endpoint(model: &str) -> Result<url::Url, String> {
-    let folder = std::env::current_dir().map_err(|error| error.to_string())?;
-    local_endpoint(&PtyConfig::opencode("settings", "worker", folder, None, None, None, Some(model), None, None), model)
+/// The models OpenCode offers `config`.
+fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
+    for variable in [DATABASE_ENV, "XDG_STATE_HOME"] {
+        let folder = config.env.iter().rev().find(|(key, _)| key == variable);
+        if let Some(folder) = folder.and_then(|(_, path)| Path::new(path).parent()) {
+            std::fs::create_dir_all(folder)
+                .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
+        }
+    }
+    // Listing models starts the configured MCP servers and plugins. Under this
+    // launch's identity they would register the agent before it exists.
+    let mut listing = config.clone();
+    for (_, inline) in listing.env.iter_mut().filter(|(key, _)| key == "OPENCODE_CONFIG_CONTENT") {
+        let mut bare: serde_json::Value = serde_json::from_str(inline)
+            .map_err(|error| format!("the launch's OpenCode configuration is not JSON: {error}"))?;
+        if let Some(bare) = bare.as_object_mut() {
+            bare.retain(|key, _| key != "mcp" && key != "plugins");
+        }
+        *inline = bare.to_string();
+    }
+    let output = probe(&listing, Some(&["models", "--standalone"]))?;
+    if !output.success {
+        let reason = output.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
+        return Err(format!("OpenCode could not list its models: {}", reason.unwrap_or("no reason given")));
+    }
+    Ok(output.stdout.lines().map(str::trim).filter(|line| line.contains('/')).map(str::to_string).collect())
 }
 
 /// Make the launch run the model it names, or say why it cannot.
@@ -125,13 +178,6 @@ pub fn opencode_local_endpoint(model: &str) -> Result<url::Url, String> {
 /// hosted one, so this refuses a model OpenCode does not list and turns off
 /// every other model it does.
 pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
-    for variable in [DATABASE_ENV, "XDG_STATE_HOME"] {
-        let folder = config.env.iter().rev().find(|(key, _)| key == variable);
-        if let Some(folder) = folder.and_then(|(_, path)| Path::new(path).parent()) {
-            std::fs::create_dir_all(folder)
-                .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
-        }
-    }
     check_opencode_flags(config)?;
 
     let inline = config
@@ -150,27 +196,14 @@ pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
     if model.split_once('/').is_some_and(|(provider, _)| is_local_provider(provider)) {
         local_endpoint(config, &model)?;
     }
-    // Listing models starts the configured MCP servers and plugins. Under this
-    // launch's identity they would register the agent before it exists.
-    let mut listing = config.clone();
-    let mut bare = settings.clone();
-    if let Some(bare) = bare.as_object_mut() {
-        bare.retain(|key, _| key != "mcp" && key != "plugins");
-    }
-    listing.env[inline].1 = bare.to_string();
-    let output = probe(&listing, Some(&["models", "--standalone"]))?;
-    if !output.success {
-        let reason = output.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
-        return Err(format!("OpenCode could not list its models: {}", reason.unwrap_or("no reason given")));
-    }
-    let listed: Vec<&str> = output.stdout.lines().map(str::trim).filter(|line| line.contains('/')).collect();
-    if !listed.contains(&model.as_str()) {
+    let listed = listed_models(config)?;
+    if !listed.contains(&model) {
         let available = if listed.is_empty() { "none".to_string() } else { listed.join(", ") };
         return Err(format!(
             "OpenCode does not offer the model {model}, and would run another in its place. Available from that provider: {available}"
         ));
     }
-    for other in listed.into_iter().filter(|other| *other != model) {
+    for other in listed.iter().filter(|other| **other != model) {
         let (provider, id) = other.split_once('/').expect("listed models carry a provider");
         settings["providers"][provider]["models"][id]["disabled"] = true.into();
     }

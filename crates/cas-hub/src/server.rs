@@ -1173,7 +1173,7 @@ mod launch_tests {
             let command = systemd_unit_command(
                 std::path::Path::new("/usr/bin/cas"),
                 std::path::Path::new("/projects/chosen"), "chosen", 0,
-                cas_mux::SupervisorCli::Grok, &environment,
+                cas_mux::SupervisorCli::Grok.into(), &environment,
                 std::path::Path::new("/tmp/chosen.log"),
             );
             assert!(command.get_args().any(|arg| arg == "--property=UnsetEnvironment=CAS_ROOT"),
@@ -1187,7 +1187,7 @@ mod launch_tests {
             std::path::Path::new("/tmp/project; touch /tmp/escape"),
             "safe-session",
             2,
-            cas_mux::SupervisorCli::Codex,
+            cas_mux::SupervisorCli::Codex.into(),
         );
         assert_eq!(args[5], std::ffi::OsString::from("/tmp/project; touch /tmp/escape"));
         assert_eq!(args[9], std::ffi::OsString::from("codex"));
@@ -1205,7 +1205,7 @@ mod launch_tests {
         let command = systemd_unit_command(
             std::path::Path::new("/usr/bin/cas"),
             std::path::Path::new("/projects/demo"), "demo-1", 0,
-            cas_mux::SupervisorCli::Codex, &environment,
+            cas_mux::SupervisorCli::Codex.into(), &environment,
             std::path::Path::new("/tmp/demo.log"),
         );
         let args = command.get_args().map(|arg| arg.to_string_lossy().to_string()).collect::<Vec<_>>();
@@ -1223,7 +1223,7 @@ mod launch_tests {
     #[test]
     fn cassy_scope_fallback_uses_requested_project_as_working_directory() {
         let root = std::path::Path::new("/projects/launchproj");
-        let args = factory_daemon_args(root, "demo-1", 0, cas_mux::SupervisorCli::Codex);
+        let args = factory_daemon_args(root, "demo-1", 0, cas_mux::SupervisorCli::Codex.into());
         let command = cassy_scope_command(std::path::Path::new("/usr/bin/cas"), root, &args);
         assert_eq!(command.get_current_dir(), Some(root));
         assert!(command.get_args().any(|arg| arg == root.as_os_str()));

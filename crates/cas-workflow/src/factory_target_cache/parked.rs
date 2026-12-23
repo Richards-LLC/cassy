@@ -96,7 +96,7 @@ fn park_at(
     // cas-49163: the retained warm cache keeps its compiled dependencies but
     // not incremental state or per-commit test executables, which otherwise
     // grow without bound across every task the worker takes.
-    trim_debug(&current.worktree, proc_root);
+    trim_debug(&current.worktree, Some(proc_root));
     drop(lane);
 
     let gc = OpenOptions::new()
@@ -159,7 +159,7 @@ fn park_at(
         {
             continue;
         }
-        if let Err(error) = prune_debug(&parked.worktree, proc_root) {
+        if let Err(error) = prune_debug(&parked.worktree, Some(proc_root)) {
             tracing::warn!(%error, worktree = %parked.worktree.display(), "parked worker cache prune failed");
         }
         drop(lane);
@@ -185,8 +185,12 @@ fn marker_is_current(path: &Path, recorded: &ParkedCache) -> bool {
 /// probe applies. Positive evidence on `old` or `path` (cwd, executable, argv,
 /// mapping or open file of a cargo, rustc, nextest or test process) preserves
 /// the cache; a process whose details are unreadable (another user's) does
-/// not. Only this process's `.cargo-lock` descriptor is exempt.
-fn in_use(proc_root: &Path, old: &Path, path: &Path, cargo: &fs::File) -> bool {
+/// not. Only this process's `.cargo-lock` descriptor is exempt. Without a
+/// `proc_root` only Cargo's own locks protect the cache.
+fn in_use(proc_root: Option<&Path>, old: &Path, path: &Path, cargo: &fs::File) -> bool {
+    let Some(proc_root) = proc_root else {
+        return false;
+    };
     #[cfg(unix)]
     let descriptors = {
         use std::os::fd::AsRawFd;
@@ -202,7 +206,7 @@ fn in_use(proc_root: &Path, old: &Path, path: &Path, cargo: &fs::File) -> bool {
 
 /// Lock `target/debug` for exclusive removal; `None` when it is absent,
 /// symlinked, contended or in use.
-fn lock_debug(worktree: &Path, proc_root: &Path) -> io::Result<Option<(PathBuf, PathBuf, fs::File)>> {
+fn lock_debug(worktree: &Path, proc_root: Option<&Path>) -> io::Result<Option<(PathBuf, PathBuf, fs::File)>> {
     // cas-3f93: follow a target relocated under `[factory] scratch_root`.
     let target = crate::factory_scratch::worker_target_dir(worktree);
     let debug = target.join("debug");
@@ -221,6 +225,13 @@ fn lock_debug(worktree: &Path, proc_root: &Path) -> io::Result<Option<(PathBuf, 
     {
         return Ok(None);
     }
+    // Newer Cargo also locks these. The lane lock keeps new builds out, so
+    // finding them free once is enough.
+    for name in [".cargo-build-lock", ".cargo-artifact-lock"] {
+        if fs::File::open(debug.join(name)).is_ok_and(|lock| lock.try_lock_exclusive().is_err()) {
+            return Ok(None);
+        }
+    }
     let cargo = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -233,7 +244,7 @@ fn lock_debug(worktree: &Path, proc_root: &Path) -> io::Result<Option<(PathBuf, 
     Ok(Some((target, debug, cargo)))
 }
 
-fn prune_debug(worktree: &Path, proc_root: &Path) -> io::Result<()> {
+fn prune_debug(worktree: &Path, proc_root: Option<&Path>) -> io::Result<()> {
     let Some((target, debug, cargo)) = lock_debug(worktree, proc_root)? else {
         return Ok(());
     };
@@ -256,12 +267,51 @@ fn prune_debug(worktree: &Path, proc_root: &Path) -> io::Result<()> {
     result
 }
 
+/// The most a live worker's `target/debug` holds between its builds.
+pub const LIVE_DEBUG_LIMIT_BYTES: u64 = 50 * (1 << 30);
+
+/// cas-f0ce5d07: the capped runner calls this when its Cargo child has exited,
+/// with the lane still held. Past the limit it clears what [`trim_debug`]
+/// clears. Superseded dependency builds alone can pass the limit too (68 GB
+/// on Dec 22), so if that is not enough the whole `debug` goes and the next
+/// run starts from the shared baseline, if one is published. Only a running
+/// Cargo stops this: a process a finished test left behind would otherwise
+/// switch the limit off for as long as it lives.
+pub fn hold_live_size(worktree: &Path) {
+    let debug = crate::factory_scratch::worker_target_dir(worktree).join("debug");
+    let before = tree_bytes(&debug);
+    if before <= LIVE_DEBUG_LIMIT_BYTES {
+        return;
+    }
+    trim_debug(worktree, None);
+    if tree_bytes(&debug) > LIVE_DEBUG_LIMIT_BYTES
+        && let Err(error) = prune_debug(worktree, None)
+    {
+        tracing::warn!(%error, worktree = %worktree.display(), "live worker cache prune failed");
+    }
+    let gib = |bytes: u64| bytes as f64 / f64::from(1u32 << 30);
+    println!(
+        "Worker build folder: {:.1} GiB passed the {:.0} GiB limit; now {:.1} GiB",
+        gib(before), gib(LIVE_DEBUG_LIMIT_BYTES), gib(tree_bytes(&debug)),
+    );
+}
+
+fn tree_bytes(path: &Path) -> u64 {
+    WalkDir::new(path)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.metadata().ok())
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len())
+        .sum()
+}
+
 /// cas-49163: drop regenerable per-build state from the retained cache and
 /// keep compiled dependencies: `incremental/` and the test executables in
 /// `deps/` (regular files with an execute bit and no extension). A symlinked
 /// `incremental/` or `deps/` is refused; one failed removal is logged and the
 /// trim continues.
-fn trim_debug(worktree: &Path, proc_root: &Path) {
+fn trim_debug(worktree: &Path, proc_root: Option<&Path>) {
     let (debug, cargo) = match lock_debug(worktree, proc_root) {
         Ok(Some((_, debug, cargo))) => (debug, cargo),
         Ok(None) => return,
@@ -274,13 +324,7 @@ fn trim_debug(worktree: &Path, proc_root: &Path) {
     let mut freed = 0u64;
     let incremental = debug.join("incremental");
     if real_dir(&incremental) {
-        let bytes: u64 = WalkDir::new(&incremental)
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| entry.metadata().ok())
-            .filter(|metadata| metadata.is_file())
-            .map(|metadata| metadata.len())
-            .sum();
+        let bytes = tree_bytes(&incremental);
         let quarantine = debug.join(format!(".cas-trim-incremental-{}", std::process::id()));
         match fs::rename(&incremental, &quarantine) {
             // Descriptors now resolve through the quarantine; a user that

@@ -1887,6 +1887,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     #[cfg(unix)]
     drop(worker_signals);
     drop(slot);
+    crate::factory_target_cache::parked::hold_live_size(&repo);
     let inputs = require_unchanged_head(&repo, &head).and_then(|()| {
         if grouped {
             let current = crate::config::Config::load(&cas_root)?.factory();

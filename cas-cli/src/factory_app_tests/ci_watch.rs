@@ -37,7 +37,7 @@ fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     let records = crate::store::open_supervisor_queue_store(&root).unwrap();
     let names = std::collections::HashMap::from([(owner.id.clone(), owner.name.clone())]);
     let fire = |transport: &FakeTransport| {
-        let candidates = queue_and_events::ci_completed_candidates(&root, "rerun-session");
+        let candidates = queue_and_events::reminders::ci_completed_candidates(&root, "rerun-session");
         let wakes = collect_ci_wakes(transport, &candidates);
         assert_eq!(wakes.len(), if transport.runs[0].run_attempt <= 1 { 2 } else { 1 });
         for wake in &wakes {
@@ -55,7 +55,7 @@ fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
     assert!(reminders.list_for_task(&task.id).unwrap().iter().any(|row|
         row.status == cas_store::ReminderStatus::Cancelled && row.fired_event.is_some()));
     crate::factory_delivery_wake::arm_task(&root, &task, &owner.id).unwrap();
-    assert!(queue_and_events::ci_completed_candidates(&root, "rerun-session").is_empty());
+    assert!(queue_and_events::reminders::ci_completed_candidates(&root, "rerun-session").is_empty());
     reminders.create_with_scope(&owner.id, None, "unrelated workflow", cas_store::ReminderTriggerType::Event,
         None, Some("ci_completed"), Some(&serde_json::json!({"sha": FIXTURE_SHA, "workflow": "Release"})),
         0, Some("rerun-session"), None, true, Some(&task.id)).unwrap();
@@ -79,7 +79,7 @@ fn same_sha_rerun_arms_a_new_completion_once_cas_f16b() {
         }
         assert!(delivery_ci_rearms(&root, "rerun-session", &transport).unwrap().is_empty());
         if status == "in_progress" {
-            let candidates = queue_and_events::ci_completed_candidates(&root, "rerun-session");
+            let candidates = queue_and_events::reminders::ci_completed_candidates(&root, "rerun-session");
             assert!(collect_ci_wakes(&transport, &candidates).is_empty());
         }
         transport.runs[0].status = "completed".into();
@@ -120,7 +120,7 @@ fn replaced_delivery_ci_watch_ends_but_explicit_reminder_stays_cas_33fb() {
     reminders.create_with_scope(&owner.id, None, "manual", cas_store::ReminderTriggerType::Event,
         None, Some("ci_completed"), Some(&serde_json::json!({"sha": FIXTURE_SHA, "workflow": "CI"})),
         0, Some("replaced-session"), None, true, Some(&task.id)).unwrap();
-    let candidates = || queue_and_events::ci_completed_candidates(&root, "replaced-session");
+    let candidates = || queue_and_events::reminders::ci_completed_candidates(&root, "replaced-session");
     assert_eq!(candidates().len(), 2);
 
     let replacement = "b".repeat(40);
@@ -203,7 +203,7 @@ fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
     let github = Counting(std::cell::Cell::new(0));
     for _ in 0..2 {
         delivery_ci_rearms(&root, "be96", &github).unwrap();
-        collect_ci_wakes(&github, &queue_and_events::ci_completed_candidates(&root, "be96"));
+        collect_ci_wakes(&github, &queue_and_events::reminders::ci_completed_candidates(&root, "be96"));
     }
     assert_eq!(github.0.get(), 0);
     std::fs::write(project.join(".github/workflows/ci.yml"), "name: CI # lane\non: push\n").unwrap();
@@ -212,7 +212,7 @@ fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
     // A watch already armed for a workflow the repo lacks is never probed.
     crate::factory_delivery_wake::arm_event(&root, &owner, "cas-be96-parked", "ci_completed",
         &serde_json::json!({"sha": parked, "workflow": "main-build"}), false).unwrap();
-    let probed: Vec<_> = queue_and_events::ci_completed_candidates(&root, "be96").into_iter()
+    let probed: Vec<_> = queue_and_events::reminders::ci_completed_candidates(&root, "be96").into_iter()
         .map(|(_, condition)| condition.workflow).collect();
     assert_eq!(probed, [Some("CI".to_string()), Some("CI".to_string())], "main-build is never probed");
 }
@@ -293,7 +293,7 @@ esac
     // A poll builds its own transport. Nothing has run yet for any commit.
     let poll = |count: usize| {
         for _ in 0..count {
-            let candidates = queue_and_events::ci_completed_candidates(&root, "bc1");
+            let candidates = queue_and_events::reminders::ci_completed_candidates(&root, "bc1");
             assert_eq!(candidates.len(), PARKED);
             assert!(collect_ci_wakes(&transport(), &candidates).is_empty());
         }

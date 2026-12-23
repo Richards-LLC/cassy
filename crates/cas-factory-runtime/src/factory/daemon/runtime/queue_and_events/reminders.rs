@@ -9,7 +9,7 @@ const REMINDER_EXPIRY_BUSY_BUDGET: Duration = Duration::from_millis(100);
 
 /// Pending `ci_completed` reminders this factory session may fire. Runs on
 /// the GitHub watcher's blocking task, not the daemon loop.
-pub(in super::super) fn ci_completed_candidates(
+pub fn ci_completed_candidates(
     cas_dir: &std::path::Path,
     session_name: &str,
 ) -> Vec<(cas_store::Reminder, super::super::ci_watch::CiCompleted)> {

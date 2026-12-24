@@ -286,26 +286,58 @@ fn listed_park_refusals(
             )));
         }
     }
-    // cas-bc25: a repair verdict that named failing tests also named their
-    // class; park needs a passing capped run of all of it at this tip.
-    if let Some(class) = recorded_class_audit(cas_root, &task.id)
-        && !crate::tools::core::task::repair_class::receipts_cover_class(&passing.filters(), &class)
-    {
-        // cas-8a5c: name the Cargo targets that register the class; an
-        // integration module is not in --lib.
-        let targets = crate::factory_worker_check::stability::rust::class_targets(proof_repo, head, changed_paths, &class)
-            .unwrap_or_default();
-        let commands = if targets.is_empty() {
-            format!("`cas factory worker-check --cas-root {} -- nextest run -p <crate> <--lib | --test <harness>> -E '{class}'`, choosing the Cargo target that registers it", cas_root.display())
+    // cas-bc25, cas-6803: a repair verdict that named failing tests also named
+    // their class; park needs non-widened passing receipts in each owning
+    // package and Cargo target at this tip.
+    if let Some(class) = recorded_class_audit(cas_root, &task.id) {
+        let targets = if crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(proof_repo) {
+            match crate::factory_worker_check::stability::rust::class_target_operands(
+                proof_repo, head, changed_paths, &class,
+            ) {
+                Ok(targets) => Some(targets),
+                Err(error) => {
+                    refusals.push(crate::gates::tag("G-61", format!(
+                        "CLASS_AUDIT_TARGET_DISCOVERY_FAILED: task {} could not resolve Cargo targets for class audit `{class}` at {short}: {error:#}. Fix the unreadable tree or manifest before parking.",
+                        task.id,
+                    )));
+                    None
+                }
+            }
         } else {
-            targets.iter().map(|(package, harness)| format!("`cas factory worker-check --cas-root {} -- nextest run -p {package} {} -E '{class}'`", cas_root.display(),
-                harness.as_ref().map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"))))
-                .collect::<Vec<_>>().join("; ")
+            Some(BTreeMap::new())
         };
-        refusals.push(crate::gates::tag("G-61", format!(
-            "CLASS_AUDIT_REQUIRED: task {} was sent back with class audit `{class}`, and no passing capped receipt at {short} runs all of it. Run it through the capped runner ({commands}), fix what fails, then retry park.",
-            task.id,
-        )));
+        if let Some(targets) = targets {
+            let filters = passing.filters();
+            if !crate::tools::core::task::repair_class::receipts_cover_class(&filters, &targets, &class) {
+                let (missing_targets, unresolved) =
+                    crate::tools::core::task::repair_class::uncovered_class_targets(&filters, &targets, &class);
+                let mut commands: Vec<String> = missing_targets
+                    .iter()
+                    .map(|((package, harness), operands)| {
+                        let filter = operands.join(" | ");
+                        let target_arg = harness
+                            .as_ref()
+                            .map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"));
+                        format!(
+                            "`cas factory worker-check --cas-root {} -- nextest run -p {package} {target_arg} -E '{filter}'`",
+                            cas_root.display(),
+                        )
+                    })
+                    .collect();
+                if !unresolved.is_empty() {
+                    let filter = unresolved.join(" | ");
+                    commands.push(format!(
+                        "`cas factory worker-check --cas-root {} -- nextest run -p <crate> <--lib | --test <harness>> -E '{filter}'`, choosing the Cargo target that registers it",
+                        cas_root.display(),
+                    ));
+                }
+                refusals.push(crate::gates::tag("G-61", format!(
+                    "CLASS_AUDIT_REQUIRED: task {} was sent back with class audit `{class}`, and no passing capped receipt at {short} runs all of it. Run it through the capped runner ({}), fix what fails, then retry park.",
+                    task.id,
+                    commands.join("; "),
+                )));
+            }
+        }
     }
     let tested = passing.packages();
     let untested = untested_changed_crates(proof_repo, changed_paths, &tested);
@@ -1198,6 +1230,91 @@ mod tests {
         let class = refusals.iter().find(|refusal| refusal.contains("CLASS_AUDIT_REQUIRED")).expect("class refusal");
         assert!(class.contains("-p cas --test integration_factory -E"), "{class}");
         assert!(!class.contains("--lib"), "{class}");
+
+        // cas-6803: a --lib receipt matching the exact filter text (even with a
+        // same-named lib test), a wrong-package receipt, or a widened whole-crate
+        // receipt cannot satisfy a class registered in --test integration_factory.
+        let class_filter = "test(factory_mcp_ops_test::test_assignment_) | test(factory_mcp_ops_test::)";
+        crate::factory_worker_check::record_passing_test_for_tests(&root, git_repo.path(), &head, "cas", class_filter);
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, git_repo.path(), &head, "other-crate", Some("integration_factory"), class_filter,
+        );
+        let widened_sel = crate::factory_worker_check::Selection::Test {
+            package: "cas".into(),
+            target: crate::factory_worker_check::TestTarget::AllTargets,
+            filter: None,
+            workspace: None,
+        };
+        let canonical = git_repo.path().canonicalize().unwrap();
+        let widened_path = crate::factory_worker_check::selection_receipt_path(&root, &canonical, &head, &widened_sel);
+        std::fs::create_dir_all(widened_path.parent().unwrap()).unwrap();
+        std::fs::write(&widened_path, serde_json::to_vec(&crate::factory_worker_check::CheckReceipt {
+            head: head.clone(),
+            repo: canonical,
+            packages: vec!["cas".into()],
+            workspace: None,
+            no_default_features: false,
+            target: None,
+            ran: None,
+            test: Some(crate::factory_worker_check::TestReceipt {
+                filter: String::new(),
+                harness: None,
+                count: 1,
+                workspace: None,
+                ran: Some(widened_sel),
+                requested: None,
+                stability: None,
+                widened: Some(crate::factory_worker_check::widened::Proof {
+                    runner: "nextest".into(),
+                    scope: crate::factory_worker_check::widened::Scope::Crate("cas".into()),
+                    reason: "widened:unclassified-rust-input".into(),
+                    configs: Default::default(),
+                }),
+                selected_log: None,
+                host_path_opt_out: None,
+                supervisor_recorded: None,
+            }),
+        }).unwrap()).unwrap();
+        let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &head, "main", None);
+        assert!(
+            refusals.iter().any(|refusal| refusal.contains("CLASS_AUDIT_REQUIRED")),
+            "lib, wrong-package, and widened receipts must not cover integration_factory: {refusals:?}"
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, git_repo.path(), &head, "cas", Some("integration_factory"), class_filter,
+        );
+        let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &head, "main", None);
+        assert!(
+            !refusals.iter().any(|refusal| refusal.contains("CLASS_AUDIT_REQUIRED")),
+            "matching package+harness receipt clears the class gate: {refusals:?}"
+        );
+
+        // Same-named test in both --lib and --test integration_factory: --lib alone
+        // leaves the integration harness uncovered and prescribes only that harness.
+        std::fs::write(
+            git_repo.path().join("cas-cli/src/lib.rs"),
+            "pub fn f() { let _ = 2; }\nmod factory_mcp_ops_test { #[test] fn test_assignment_allows() {} }\n",
+        ).unwrap();
+        git(&["commit", "-qam", "same-named lib test"]);
+        let shared_head = git(&["rev-parse", "HEAD"]);
+        crate::store::open_task_store(&root).unwrap().patch_execution_state(
+            &task.id, &serde_json::json!({"class_audit": "test(factory_mcp_ops_test::)"}),
+        ).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(
+            &root, git_repo.path(), &shared_head, "cas", "test(factory_mcp_ops_test::)",
+        );
+        let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &shared_head, "main", None);
+        let class = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("harness still uncovered");
+        assert!(class.contains("-p cas --test integration_factory -E 'test(factory_mcp_ops_test::)'"), "{class}");
+        assert!(!class.contains("--lib"), "already-covered --lib should not be re-prescribed: {class}");
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, git_repo.path(), &shared_head, "cas", Some("integration_factory"), "test(factory_mcp_ops_test::)",
+        );
+        let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &shared_head, "main", None);
+        assert!(
+            !refusals.iter().any(|r| r.contains("CLASS_AUDIT_REQUIRED")),
+            "running prescribed integration harness clears the gate: {refusals:?}"
+        );
     }
 
     #[test]
@@ -2607,3 +2724,6 @@ sys.exit(0 if ok else 1)
         );
     }
 }
+
+#[cfg(test)]
+mod class_audit_tests;

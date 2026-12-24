@@ -2,6 +2,7 @@
 //! just the tests CI named. The daemon records the failing tests it saw as
 //! data; a verdict or repair spawn on that task then needs a class selector,
 //! and park needs receipts that cover it.
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use cas_store::TaskStore;
@@ -9,7 +10,7 @@ use serde_json::json;
 
 use cas_review_facts::failing_tests::state_list;
 
-use crate::factory_worker_check::{named_filter, stability::rust::filter_matches};
+use crate::factory_worker_check::{TestTarget, named_filter, stability::rust::filter_matches};
 
 /// The recorded class selector for the task, if a verdict set one.
 pub(crate) fn recorded_class(store: &dyn TaskStore, task_id: &str) -> Option<String> {
@@ -51,18 +52,67 @@ pub(crate) fn class_audit_gap(root: &Path, task_id: &str) -> Option<String> {
     require_class(store.as_ref(), task_id, None).err()
 }
 
-/// Whether passing receipts at the tip (given as their filters) run every
-/// operand of the class. Uses the capped runner's own filter matcher, probed
-/// with names the operand selects, so exact `test(=name)` and substring
-/// `test(name)` keep their meaning: an exact receipt covers an exact operand,
-/// and only a substring receipt covers a substring operand's longer names.
-pub(crate) fn receipts_cover_class(receipt_filters: &[String], class: &str) -> bool {
-    class.split('|').map(str::trim).all(|operand| {
-        let value = operand.trim_start_matches("test(").trim_end_matches(')');
-        let probes = match value.strip_prefix('=') {
-            Some(exact) => vec![exact.to_string()],
-            None => vec![value.to_string(), format!("{value}_x"), format!("x_{value}")],
+fn operand_covered(filter: &str, operand: &str) -> bool {
+    let value = operand.trim_start_matches("test(").trim_end_matches(')');
+    let probes = match value.strip_prefix('=') {
+        Some(exact) => vec![exact.to_string()],
+        None => vec![value.to_string(), format!("{value}_x"), format!("x_{value}")],
+    };
+    probes.iter().all(|probe| filter_matches(filter, probe))
+}
+
+/// Uncovered `(package, harness)` class targets and unresolved operands.
+/// Matches exact package and Cargo target (`--lib` vs `--test <harness>`),
+/// never `TestTarget::AllTargets` (widened runs).
+pub(crate) fn uncovered_class_targets(
+    receipts: &[(String, TestTarget, String)],
+    targets: &BTreeMap<(String, Option<String>), Vec<String>>,
+    class: &str,
+) -> (BTreeMap<(String, Option<String>), Vec<String>>, Vec<String>) {
+    let mut missing_targets: BTreeMap<(String, Option<String>), Vec<String>> = BTreeMap::new();
+    let mut resolved_operands = BTreeSet::new();
+    for ((package, harness), operands) in targets {
+        let expected_target = match harness {
+            Some(name) => TestTarget::Test(name.clone()),
+            None => TestTarget::Lib,
         };
-        receipt_filters.iter().any(|filter| probes.iter().all(|probe| filter_matches(filter, probe)))
-    })
+        for operand in operands {
+            resolved_operands.insert(operand.as_str());
+            let covered = receipts.iter().any(|(receipt_pkg, receipt_target, filter)| {
+                receipt_pkg == package
+                    && *receipt_target == expected_target
+                    && operand_covered(filter, operand)
+            });
+            if !covered {
+                missing_targets
+                    .entry((package.clone(), harness.clone()))
+                    .or_default()
+                    .push(operand.clone());
+            }
+        }
+    }
+    let unresolved = class
+        .split('|')
+        .map(str::trim)
+        .filter(|operand| !operand.is_empty() && !resolved_operands.contains(*operand))
+        .filter(|operand| {
+            !receipts.iter().any(|(_, receipt_target, filter)| {
+                !matches!(receipt_target, TestTarget::AllTargets)
+                    && operand_covered(filter, operand)
+            })
+        })
+        .map(str::to_owned)
+        .collect();
+    (missing_targets, unresolved)
+}
+
+/// Whether non-widened passing receipts at the tip run every operand of the
+/// class in the exact Cargo package and harness that owns it (cas-6803).
+pub(crate) fn receipts_cover_class(
+    receipts: &[(String, TestTarget, String)],
+    targets: &BTreeMap<(String, Option<String>), Vec<String>>,
+    class: &str,
+) -> bool {
+    let (missing_targets, unresolved) = uncovered_class_targets(receipts, targets, class);
+    missing_targets.is_empty() && unresolved.is_empty()
 }

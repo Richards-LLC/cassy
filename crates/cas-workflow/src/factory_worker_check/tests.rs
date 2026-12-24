@@ -239,11 +239,29 @@ fn targeted_nextest_allow_deny_matrix() {
         "nextest run -p cas -E test(hooks::handlers)",
         "nextest run -p cas --lib -E test(=module::name)",
         "nextest run -p cas --test integration_factory -E test(worker)",
+        "nextest run -p cas --all-targets",
         "nextest run -p crossterm@0.25.0 --lib -E test(take_buffered)",
         "nextest run -p crate-name@1.0.0-rc.1+build.5 --test harness -E test(worker)",
     ] {
         assert!(allowed_args(&words(accepted)), "{accepted}");
     }
+    let omitted_lib = Selection::parse(&words("nextest run -p cas -E test(hooks::handlers)")).unwrap();
+    assert_eq!(
+        omitted_lib.cargo_args(),
+        words("nextest run -p cas --lib -E test(hooks::handlers)")
+    );
+    assert_eq!(
+        omitted_lib.widen(),
+        Selection::Test {
+            package: "cas".into(),
+            target: TestTarget::AllTargets,
+            filter: None,
+            workspace: None,
+        }
+    );
+    assert_eq!(omitted_lib.widen().cargo_args(), words("nextest run -p cas"));
+    assert!(targeted_test(&words("nextest run -p cas --all-targets")).is_none());
+    assert!(!allowed_args(&words("nextest run -p cas --all-targets --and nextest run -p cas-store --lib -E test(a)")));
     let mut union = words("nextest run -p cas --lib -E");
     union.push("test(one) | test(two) & test(three)".into());
     assert!(allowed_args(&union));
@@ -310,27 +328,23 @@ fn harnesses_use_explicit_manifest_inventory() {
     std::fs::create_dir(&package).unwrap();
     std::fs::write(package.join("Cargo.toml"), "[package]\nname = \"cas\"\n[[test]]\nname = \"integration_factory\"\npath = \"harness.rs\"\n").unwrap();
     std::fs::write(package.join("harness.rs"), "// fixture").unwrap();
-    let mut test = TargetedTest {
-        package: "cas".into(),
-        harness: Some("integration_factory".into()),
-        filter: "test(worker)".into(),
+    let make = |pkg: &str, harness: &str| Selection::Test {
+        package: pkg.into(),
+        target: TestTarget::Test(harness.into()),
+        filter: Some("test(worker)".into()),
+        workspace: None,
     };
-    validate_harness(repo.path(), &test).unwrap();
+    validate_harness(repo.path(), &make("cas", "integration_factory")).unwrap();
     for version in ["version = \"0.25.0\"", "version.workspace = true"] {
         std::fs::write(package.join("Cargo.toml"), format!(
             "[package]\nname = \"cas\"\n{version}\n[[test]]\nname = \"integration_factory\"\npath = \"harness.rs\"\n"
         )).unwrap();
-        test.package = "cas@0.25.0".into();
-        validate_harness(repo.path(), &test).unwrap();
-        test.package = "cas@0.29.0".into();
-        assert!(validate_harness(repo.path(), &test).is_err());
+        validate_harness(repo.path(), &make("cas@0.25.0", "integration_factory")).unwrap();
+        assert!(validate_harness(repo.path(), &make("cas@0.29.0", "integration_factory")).is_err());
     }
-    test.package = "cas".into();
-    test.harness = Some("source_suite_alias".into());
-    assert!(validate_harness(repo.path(), &test).is_err());
-    test.harness = Some("integration_factory".into());
+    assert!(validate_harness(repo.path(), &make("cas", "source_suite_alias")).is_err());
     std::fs::remove_file(package.join("harness.rs")).unwrap();
-    assert!(validate_harness(repo.path(), &test).is_err());
+    assert!(validate_harness(repo.path(), &make("cas", "integration_factory")).is_err());
     // Cargo auto-discovered targets (file stem, or dir with main.rs) are harnesses
     // unless the package sets autotests = false.
     std::fs::create_dir_all(package.join("tests/dir_suite")).unwrap();
@@ -338,14 +352,11 @@ fn harnesses_use_explicit_manifest_inventory() {
     std::fs::write(package.join("tests/dir_suite/main.rs"), "// fixture").unwrap();
     std::fs::write(package.join("Cargo.toml"), "[package]\nname = \"cas\"\n").unwrap();
     for name in ["spec_resolver", "dir_suite"] {
-        test.harness = Some(name.into());
-        validate_harness(repo.path(), &test).unwrap();
+        validate_harness(repo.path(), &make("cas", name)).unwrap();
     }
-    test.harness = Some("missing_suite".into());
-    assert!(validate_harness(repo.path(), &test).is_err());
+    assert!(validate_harness(repo.path(), &make("cas", "missing_suite")).is_err());
     std::fs::write(package.join("Cargo.toml"), "[package]\nname = \"cas\"\nautotests = false\n").unwrap();
-    test.harness = Some("spec_resolver".into());
-    assert!(validate_harness(repo.path(), &test).is_err());
+    assert!(validate_harness(repo.path(), &make("cas", "spec_resolver")).is_err());
 }
 
 #[cfg(unix)]
@@ -423,6 +434,7 @@ fn receipt_is_bound_to_worktree_and_exact_commit() {
     let record = CheckReceipt {
         no_default_features: false,
         target: None,
+        ran: None,
         head: head.clone(),
         repo: repo.clone(),
         packages: vec!["cas".into()],

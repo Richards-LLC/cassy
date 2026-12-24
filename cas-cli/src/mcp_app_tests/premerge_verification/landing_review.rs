@@ -497,7 +497,11 @@ esac
                 check(suite).unwrap();
                 // A pass writes its own receipt and changes no other.
                 let others = || {
-                    let mut filters = crate::factory_worker_check::PassingTests::new(&root, lane, &head).filters();
+                    let mut filters: Vec<String> = crate::factory_worker_check::PassingTests::new(&root, lane, &head)
+                        .filters()
+                        .into_iter()
+                        .map(|(_, _, filter)| filter)
+                        .collect();
                     filters.retain(|filter| filter != narrow && filter != exact);
                     filters
                 };

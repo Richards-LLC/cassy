@@ -347,7 +347,7 @@ pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) 
 
 /// Non-Rust adapters use the same envelope without claiming Rust crate proof.
 /// The caller holds the worker lane and capped admission through execution.
-pub fn record(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result<()> {
+pub fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof) -> Result<()> {
     if clean_head(repo)? != head || !valid(&proof) {
         bail!("STABILITY_PROOF_INVALID: clean exact tip and nonempty passing test identities required");
     }
@@ -365,10 +365,10 @@ fn persist(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result
     let path = test_receipt_path(cas_root, repo, head, &selection);
     let receipt = CheckReceipt {
         no_default_features: false, target: None,
-        workspace: None,
+        workspace: None, ran: None,
         head: head.into(), repo: repo.to_path_buf(), packages: Vec::new(),
         test: Some(TestReceipt { filter: selection.filter, harness: None,
-            workspace: None,
+            workspace: None, ran: None, requested: None,
             count: proof.tests.len() as u64, stability: Some(proof), widened: None, selected_log: None,
             host_path_opt_out: None, supervisor_recorded: None }),
     };

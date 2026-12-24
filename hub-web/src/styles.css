@@ -2172,7 +2172,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 .markdown-quote > :last-child { margin-bottom: 0; }
 .markdown-rule { height: 0; margin: var(--space-3) 0; border: 0; border-top: var(--line-width) var(--line-style) color-mix(in srgb, currentColor 35%, transparent); }
 .markdown-task { list-style: none; }
-.markdown-task-box { display: inline-grid; place-items: center; width: 1em; height: 1em; margin-inline: -1.3em 0.3em; border: var(--line-width) var(--line-style) currentColor; border-radius: var(--radius-tag); vertical-align: -0.12em; }
+.markdown-task-box { display: inline-grid; place-items: center; width: 1em; height: 1em; margin-inline: -1.3em 0.3em; border: var(--line-width) var(--line-style) currentColor; border-radius: calc(var(--radius-tag) / 2); vertical-align: middle; }
 .markdown-task-box[data-done="true"]::before { content: "✓"; font: var(--weight-semibold) 0.8em/1 var(--font-ui); }
 .thread .markdown-list, .pinned-ask .markdown-list { margin: var(--space-2) 0 0; padding-inline-start: 1.35em; }
 .thread .markdown-list:first-child, .pinned-ask .markdown-list:first-child { margin-top: 0; }
@@ -3747,7 +3747,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .image-compare[data-layout="side"] .image-compare-pane[data-side="after"] { left: 50%; clip-path: none; }
 .image-compare[data-layout="side"] .image-compare-pane[data-side="before"] > .image-compare-badge { left: var(--space-2); right: auto; }
 .image-compare[data-layout="side"] .image-compare-handle { display: none; }
-.image-compare[data-layout="side"] .image-compare-slider { visibility: hidden; }
+.image-compare[data-layout="side"] .image-compare-slider { display: none; }
 @media (forced-colors: active) { .image-compare-badge { background: Canvas; color: CanvasText; border-color: CanvasText; } }
 
 /* Capacity meter (account-meters.ts), in the Accounts panel.

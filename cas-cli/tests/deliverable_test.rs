@@ -53,6 +53,24 @@ fn assert_no_capture_checkouts(cas_root: &Path) {
     }));
 }
 
+/// The budget can expire before the process starts, leaving no PID file.
+#[cfg(unix)]
+fn assert_recorded_processes_gone(pid_file: &Path) {
+    let pids = match fs::read_to_string(pid_file) {
+        Ok(pids) => pids,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => panic!("could not read capture process evidence: {error}"),
+    };
+    for pid in pids.split_whitespace() {
+        if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
+            assert!(
+                stat.split_whitespace().nth(2) == Some("Z"),
+                "capture process still running: {stat}"
+            );
+        }
+    }
+}
+
 /// Pair selection verifies the bytes and never promotes a missing side into
 /// report evidence, even when an input incorrectly puts it in pairs[].
 #[test]
@@ -251,27 +269,17 @@ fn deliverable_capture_timeout_reaps_servers_and_private_checkouts() {
     );
     assert_no_capture_checkouts(&cas_root);
     // The lease directory remains as reusable lock files, without held locks.
-    // A pre-start timeout has no server PID file either.
-    let pids = match fs::read_to_string(pid_file) {
-        Ok(pids) => pids,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => panic!("could not read capture process evidence: {error}"),
-    };
-    for pid in pids.split_whitespace() {
-        let proc = std::path::PathBuf::from(format!("/proc/{pid}/stat"));
-        if let Ok(stat) = fs::read_to_string(proc) {
-            assert!(
-                stat.split_whitespace().nth(2) == Some("Z"),
-                "capture process still running: {stat}"
-            );
-        }
-    }
+    assert_recorded_processes_gone(&pid_file);
 }
 
 /// cas-301e: on a loaded runner the budget can run out while the shot catalog
 /// is still being validated, or while Git prepares the private checkout,
 /// before any server starts. Either is still a capture-timeout finding in the
 /// JSON receipt, never a bare error with an empty stdout.
+///
+/// cas-832b: after the budget, capture only kills the slow process and removes
+/// the checkout. An fsync of pairs.json there once held a 2 s budget for 8.6 s,
+/// so a preloaded fsync records any wait on the pairs directory.
 #[test]
 #[cfg(unix)]
 fn deliverable_capture_budget_spent_before_serving_still_reports_a_timeout_receipt() {
@@ -280,12 +288,43 @@ fn deliverable_capture_budget_spent_before_serving_still_reports_a_timeout_recei
         ProcessCommand::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout,
     )
     .unwrap();
+    #[cfg(target_os = "linux")]
+    let preload = TempDir::new().unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        fs::write(
+            preload.path().join("fsync.c"),
+            r#"#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int fsync(int fd) {
+    char link[64], path[4096] = {0};
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    if (readlink(link, path, sizeof path - 1) > 0 && strstr(path, "/pairs/"))
+        close(open(getenv("CAPTURE_TEST_FSYNC"), O_CREAT | O_WRONLY, 0600));
+    return fdatasync(fd);
+}
+"#,
+        )
+        .unwrap();
+        let built = ProcessCommand::new("cc")
+            .current_dir(preload.path())
+            .args(["-shared", "-fPIC", "-o", "fsync.so", "fsync.c"])
+            .status()
+            .unwrap();
+        assert!(built.success());
+    }
     // Each runtime is slower than the whole budget at one pre-serving stage.
     for (program, shim) in [
-        ("node", "#!/bin/sh\nexec sleep 30\n".to_string()),
+        ("node", "#!/bin/sh\necho $$ > \"$CAPTURE_TEST_PID\"\nexec sleep 30\n".to_string()),
         (
             "git",
-            format!("#!/bin/sh\n[ \"$1\" = clone ] && exec sleep 30\nexec {} \"$@\"\n", real_git.trim()),
+            format!(
+                "#!/bin/sh\n[ \"$1\" = clone ] || exec {} \"$@\"\necho $$ > \"$CAPTURE_TEST_PID\"\nexec sleep 30\n",
+                real_git.trim()
+            ),
         ),
     ] {
         let project = TempDir::new().unwrap();
@@ -310,8 +349,15 @@ fn deliverable_capture_budget_spent_before_serving_still_reports_a_timeout_recei
                 .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
         )
         .unwrap();
-        let output = cas_cmd(root)
+        let pid_file = root.join("slow.pid");
+        let mut command = cas_cmd(root);
+        #[cfg(target_os = "linux")]
+        command
+            .env("LD_PRELOAD", preload.path().join("fsync.so"))
+            .env("CAPTURE_TEST_FSYNC", root.join("fsynced"));
+        let output = command
             .env("PATH", path)
+            .env("CAPTURE_TEST_PID", &pid_file)
             .args(["--json", "deliverable", "capture", "--task", "cas-fixture", "--target", "main", "--dir"])
             .arg(root.join("pairs"))
             .assert()
@@ -332,6 +378,8 @@ fn deliverable_capture_budget_spent_before_serving_still_reports_a_timeout_recei
             "slow {program}: {receipt}"
         );
         assert_no_capture_checkouts(&root.join(".cas"));
+        assert_recorded_processes_gone(&pid_file);
+        assert!(!root.join("fsynced").exists(), "slow {program}: capture waited on the disk");
     }
 }
 

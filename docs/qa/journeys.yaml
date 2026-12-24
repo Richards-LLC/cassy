@@ -5504,9 +5504,10 @@ journeys:
   - hub-web/src/time.ts
   - hub-web/src/attachment-sheet.ts
   - hub-web/src/artifact-open.ts
-  - hub-web/src/image-viewer.ts
-  - hub-web/src/image-viewer.css
-  - hub-web/src/image-viewer.brief.md
+  - hub-web/src/stage.ts
+  - hub-web/src/stage.css
+  - hub-web/src/stage-image.ts
+  - hub-web/src/stage.brief.md
   - hub-web/e2e/journeys/read-history.journey.ts
   - hub-web/src/app-switcher.ts
   - hub-web/src/connection-diagnostics.ts
@@ -6994,8 +6995,8 @@ journeys:
   - hub-web/src/rich-pdf.ts
   - hub-web/src/reply-images.ts
   - hub-web/src/image-compare.ts
+  - hub-web/src/image-compare.css
   - hub-web/src/reply-documents.ts
-  - hub-web/src/reply-file-viewer.ts
   - crates/cas-hub/src/local_image.rs
   - hub-web/src/rich-content.css
   - hub-web/src/attachment-sheet.ts

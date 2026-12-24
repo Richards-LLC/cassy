@@ -290,39 +290,53 @@ fn listed_park_refusals(
     // their class; park needs non-widened passing receipts in each owning
     // package and Cargo target at this tip.
     if let Some(class) = recorded_class_audit(cas_root, &task.id) {
-        let targets = crate::factory_worker_check::stability::rust::class_target_operands(
-            proof_repo, head, changed_paths, &class,
-        )
-        .unwrap_or_default();
-        let filters = passing.filters();
-        if !crate::tools::core::task::repair_class::receipts_cover_class(&filters, &targets, &class) {
-            let (missing_targets, unresolved) =
-                crate::tools::core::task::repair_class::uncovered_class_targets(&filters, &targets, &class);
-            let mut commands: Vec<String> = missing_targets
-                .iter()
-                .map(|((package, harness), operands)| {
-                    let filter = operands.join(" | ");
-                    let target_arg = harness
-                        .as_ref()
-                        .map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"));
-                    format!(
-                        "`cas factory worker-check --cas-root {} -- nextest run -p {package} {target_arg} -E '{filter}'`",
-                        cas_root.display(),
-                    )
-                })
-                .collect();
-            if !unresolved.is_empty() {
-                let filter = unresolved.join(" | ");
-                commands.push(format!(
-                    "`cas factory worker-check --cas-root {} -- nextest run -p <crate> <--lib | --test <harness>> -E '{filter}'`, choosing the Cargo target that registers it",
-                    cas_root.display(),
-                ));
+        let targets = if crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(proof_repo) {
+            match crate::factory_worker_check::stability::rust::class_target_operands(
+                proof_repo, head, changed_paths, &class,
+            ) {
+                Ok(targets) => Some(targets),
+                Err(error) => {
+                    refusals.push(crate::gates::tag("G-61", format!(
+                        "CLASS_AUDIT_TARGET_DISCOVERY_FAILED: task {} could not resolve Cargo targets for class audit `{class}` at {short}: {error:#}. Fix the unreadable tree or manifest before parking.",
+                        task.id,
+                    )));
+                    None
+                }
             }
-            refusals.push(crate::gates::tag("G-61", format!(
-                "CLASS_AUDIT_REQUIRED: task {} was sent back with class audit `{class}`, and no passing capped receipt at {short} runs all of it. Run it through the capped runner ({}), fix what fails, then retry park.",
-                task.id,
-                commands.join("; "),
-            )));
+        } else {
+            Some(BTreeMap::new())
+        };
+        if let Some(targets) = targets {
+            let filters = passing.filters();
+            if !crate::tools::core::task::repair_class::receipts_cover_class(&filters, &targets, &class) {
+                let (missing_targets, unresolved) =
+                    crate::tools::core::task::repair_class::uncovered_class_targets(&filters, &targets, &class);
+                let mut commands: Vec<String> = missing_targets
+                    .iter()
+                    .map(|((package, harness), operands)| {
+                        let filter = operands.join(" | ");
+                        let target_arg = harness
+                            .as_ref()
+                            .map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"));
+                        format!(
+                            "`cas factory worker-check --cas-root {} -- nextest run -p {package} {target_arg} -E '{filter}'`",
+                            cas_root.display(),
+                        )
+                    })
+                    .collect();
+                if !unresolved.is_empty() {
+                    let filter = unresolved.join(" | ");
+                    commands.push(format!(
+                        "`cas factory worker-check --cas-root {} -- nextest run -p <crate> <--lib | --test <harness>> -E '{filter}'`, choosing the Cargo target that registers it",
+                        cas_root.display(),
+                    ));
+                }
+                refusals.push(crate::gates::tag("G-61", format!(
+                    "CLASS_AUDIT_REQUIRED: task {} was sent back with class audit `{class}`, and no passing capped receipt at {short} runs all of it. Run it through the capped runner ({}), fix what fails, then retry park.",
+                    task.id,
+                    commands.join("; "),
+                )));
+            }
         }
     }
     let tested = passing.packages();
@@ -1422,6 +1436,159 @@ mod tests {
         );
         let after_class = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
         assert!(after_class.is_empty(), "{after_class:?}");
+    }
+
+    /// cas-6803: in a multi-crate workspace, a touched crate's --lib or --test
+    /// receipt never shadows an untouched workspace crate's target, non-member
+    /// vendored crates are ignored, and target discovery errors fail closed.
+    #[test]
+    fn multi_crate_class_audit_prevents_shadowing_and_fails_closed_cas_6803() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        let repo = root.join("worktrees/multi-crate-class");
+        let git = |args: &[&str]| {
+            let output = crate::bounded_process::Command::new("git").current_dir(&repo)
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        for (path, body) in [
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+            ("crates/core/Cargo.toml", "[package]\nname = \"core\"\nversion = \"0.1.0\"\n"),
+            ("crates/core/src/lib.rs", "pub fn f() {}\n#[test] fn class_case() {}\n#[test] fn shared_a() {}\nmod nested { #[test] fn colon_case() {} }\n"),
+            ("crates/core/tests/h2.rs", "#[test] fn harness_only() {}\n"),
+            ("crates/app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"),
+            ("crates/app/src/lib.rs", "pub fn g() {}\n"),
+            ("crates/app/tests/h.rs", "#[test] fn class_case() {}\n#[test] fn shared_a() {}\n#[test] fn app_b() {}\nmod nested { #[test] fn colon_case() {} }\n"),
+            ("crates/app/tests/h1.rs", "#[test] fn harness_only() {}\n"),
+            ("vendor/dep/Cargo.toml", "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n"),
+            ("vendor/dep/src/lib.rs", "#[test] fn class_case() {}\n"),
+        ] {
+            let full = repo.join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, body).unwrap();
+        }
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["update-ref", "refs/remotes/origin/main", &base]);
+        std::fs::write(
+            repo.join("crates/core/src/lib.rs"),
+            "pub fn f() { let _ = 1; }\n#[test] fn class_case() {}\n#[test] fn shared_a() {}\nmod nested { #[test] fn colon_case() {} }\n",
+        ).unwrap();
+        git(&["commit", "-qam", "touch core only"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let changed = vec!["crates/core/src/lib.rs".to_string()];
+
+        let mut task = Task::new("cas-6803-multi".into(), "multi-crate class audit".into());
+        task.notes = "[2026-12-24 10:00] ✅ DECISION no changelog: fixture".into();
+        let store = crate::store::open_task_store(&root).unwrap();
+        store.add(&task).unwrap();
+
+        let parse_prescribed = |text: &str| {
+            let (_, after) = text.split_once("cas factory worker-check ").expect("prescribed command");
+            let (_, rest) = after.split_once(" -- ").expect("runner separator");
+            let end = ["`", ". ", "; "].iter().filter_map(|sep| rest.find(sep)).min().unwrap_or(rest.len());
+            let args: Vec<String> = rest[..end]
+                .split_whitespace()
+                .map(|part| part.trim_matches('\'').to_owned())
+                .collect();
+            crate::factory_worker_check::Selection::parse(&args).expect("prescribed command must parse")
+        };
+
+        // 1. Touched core --lib matching filter text cannot shadow untouched app --test h,
+        // and non-workspace vendor/dep is never prescribed.
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(class_)"})).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo, &head, "core", "test(class_)");
+        let refusals = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("app --test h uncovered");
+        assert_eq!(
+            parse_prescribed(class_refusal),
+            crate::factory_worker_check::Selection::Test {
+                package: "app".into(),
+                target: crate::factory_worker_check::TestTarget::Test("h".into()),
+                filter: Some("test(class_)".into()),
+                workspace: None,
+            }
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(&root, &repo, &head, "app", Some("h"), "test(class_)");
+        assert!(!park_refusals(&root, &repo, &task, &changed, &head, "main", None)
+            .iter().any(|r| r.contains("CLASS_AUDIT_REQUIRED")));
+
+        // 2. Sibling 3a (multi-operand partial shadowing): test(shared_a) matched in
+        // touched core --lib is NOT dropped from untouched app --test h's obligations.
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(shared_a) | test(app_b)"})).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo, &head, "core", "test(shared_a)");
+        crate::factory_worker_check::record_passing_harness_test_for_tests(&root, &repo, &head, "app", Some("h"), "test(app_b)");
+        let refusals = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("shared_a on app --test h uncovered");
+        assert_eq!(
+            parse_prescribed(class_refusal),
+            crate::factory_worker_check::Selection::Test {
+                package: "app".into(),
+                target: crate::factory_worker_check::TestTarget::Test("h".into()),
+                filter: Some("test(shared_a)".into()),
+                workspace: None,
+            }
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(&root, &repo, &head, "app", Some("h"), "test(shared_a) | test(app_b)");
+        assert!(!park_refusals(&root, &repo, &task, &changed, &head, "main", None)
+            .iter().any(|r| r.contains("CLASS_AUDIT_REQUIRED")));
+
+        // 3. Sibling 4a: touched core --test h2 cannot shadow untouched app --test h1.
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(harness_only)"})).unwrap();
+        crate::factory_worker_check::record_passing_harness_test_for_tests(&root, &repo, &head, "core", Some("h2"), "test(harness_only)");
+        let refusals = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("app --test h1 uncovered");
+        assert_eq!(
+            parse_prescribed(class_refusal),
+            crate::factory_worker_check::Selection::Test {
+                package: "app".into(),
+                target: crate::factory_worker_check::TestTarget::Test("h1".into()),
+                filter: Some("test(harness_only)".into()),
+                workspace: None,
+            }
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(&root, &repo, &head, "app", Some("h1"), "test(harness_only)");
+        assert!(!park_refusals(&root, &repo, &task, &changed, &head, "main", None)
+            .iter().any(|r| r.contains("CLASS_AUDIT_REQUIRED")));
+
+        // 4. Single-colon substring operand still discovers untouched app --test h.
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(nested:)"})).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo, &head, "core", "test(nested:)");
+        let refusals = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("single-colon operand on app --test h uncovered");
+        assert_eq!(
+            parse_prescribed(class_refusal),
+            crate::factory_worker_check::Selection::Test {
+                package: "app".into(),
+                target: crate::factory_worker_check::TestTarget::Test("h".into()),
+                filter: Some("test(nested:)".into()),
+                workspace: None,
+            }
+        );
+
+        // 5. Target discovery error (malformed Cargo.toml or unreadable commit) fails
+        // closed instead of degrading to filter-text-only matching.
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(class_)"})).unwrap();
+        std::fs::write(repo.join("crates/app/Cargo.toml"), "[package\nbroken = [\n").unwrap();
+        git(&["commit", "-qam", "malformed app manifest"]);
+        let bad_head = git(&["rev-parse", "HEAD"]);
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo, &bad_head, "core", "test(class_)");
+        let refusals = park_refusals(&root, &repo, &task, &changed, &bad_head, "main", None);
+        assert!(
+            refusals.iter().any(|r| r.contains("CLASS_AUDIT_TARGET_DISCOVERY_FAILED")),
+            "malformed manifest must fail closed, not degrade to filter-text matching: {refusals:?}"
+        );
+        let missing_head = "0".repeat(40);
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo, &missing_head, "core", "test(class_)");
+        let missing_refusals = park_refusals(&root, &repo, &task, &changed, &missing_head, "main", None);
+        assert!(
+            missing_refusals.iter().any(|r| r.contains("CLASS_AUDIT_TARGET_DISCOVERY_FAILED")),
+            "unreadable git tree must fail closed: {missing_refusals:?}"
+        );
     }
 
     #[test]

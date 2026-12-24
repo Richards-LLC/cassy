@@ -486,10 +486,147 @@ pub fn net_changed(repo: &Path, base: &str, head: &str) -> Result<Vec<Test>> {
     changed(repo, base, head, &paths)
 }
 
+fn normalize_workspace_pattern(ws_root: &str, member: &str) -> Option<String> {
+    let trimmed = member.trim().trim_end_matches('/');
+    if trimmed.is_empty() || trimmed == "." {
+        return Some(ws_root.to_owned());
+    }
+    let trimmed = trimmed.strip_prefix("./").unwrap_or(trimmed);
+    normalize_repo_path(ws_root, trimmed)
+}
+
+fn workspace_pattern_matches(pattern: &str, dir: &str) -> Result<bool> {
+    let compiled = glob::Pattern::new(pattern)
+        .with_context(|| format!("invalid workspace glob pattern `{pattern}`"))?;
+    let options = glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+    Ok(compiled.matches_with(dir, options))
+}
+
+fn expand_workspace_root(
+    repo: &Path,
+    head: &str,
+    tree: &DeliveredTree,
+    ws_root: &str,
+    members: &mut BTreeSet<String>,
+) -> Result<()> {
+    let manifest_path = if ws_root.is_empty() {
+        "Cargo.toml".to_owned()
+    } else {
+        format!("{ws_root}/Cargo.toml")
+    };
+    let raw = git(repo, &["show", &format!("{head}:{manifest_path}")])
+        .with_context(|| format!("STABILITY_MANIFEST_READ: {manifest_path}"))?;
+    let manifest: toml::Value = toml::from_str(&raw)
+        .with_context(|| format!("STABILITY_MANIFEST_PARSE: {manifest_path}"))?;
+    if manifest.get("package").is_some() {
+        members.insert(ws_root.to_owned());
+    }
+    if let Some(workspace) = manifest.get("workspace") {
+        let excludes: Vec<String> = workspace
+            .get("exclude")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .filter_map(|pat| normalize_workspace_pattern(ws_root, pat))
+            .collect();
+        for member in workspace
+            .get("members")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+        {
+            let Some(pattern) = normalize_workspace_pattern(ws_root, member) else {
+                continue;
+            };
+            for dir in &tree.manifests {
+                let mut excluded = false;
+                for exc in &excludes {
+                    if workspace_pattern_matches(exc, dir)?
+                        || (!exc.is_empty() && dir.starts_with(&format!("{exc}/")))
+                    {
+                        excluded = true;
+                        break;
+                    }
+                }
+                if !excluded && workspace_pattern_matches(&pattern, dir)? {
+                    members.insert(dir.clone());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn workspace_manifest_dirs(
+    repo: &Path,
+    head: &str,
+    tree: &DeliveredTree,
+    paths: &[String],
+) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+    if tree.manifests.is_empty() {
+        return Ok((BTreeSet::new(), BTreeSet::new()));
+    }
+    let mut members = BTreeSet::new();
+    let mut roots = BTreeSet::new();
+    if tree.manifests.contains("") {
+        roots.insert(String::new());
+        expand_workspace_root(repo, head, tree, "", &mut members)?;
+    }
+    let mut extra_roots = BTreeSet::new();
+    for path in paths.iter().filter(|path| path.ends_with(".rs")) {
+        if let Some(dir) = tree.manifest_dir_for_source(path)
+            && !members.contains(&dir)
+        {
+            let mut cur = dir.as_str();
+            let mut root = dir.clone();
+            while let Some((parent, _)) = cur.rsplit_once('/') {
+                if tree.manifests.contains(parent) {
+                    root = parent.to_owned();
+                }
+                cur = parent;
+            }
+            if !roots.contains(&root) {
+                extra_roots.insert(root);
+            }
+        }
+    }
+    for ws_root in extra_roots {
+        roots.insert(ws_root.clone());
+        expand_workspace_root(repo, head, tree, &ws_root, &mut members)?;
+    }
+    if roots.is_empty() {
+        for dir in &tree.manifests {
+            if dir == "vendor" || dir.starts_with("vendor/") {
+                continue;
+            }
+            let mut cur = dir.as_str();
+            let mut has_ancestor = false;
+            while let Some((parent, _)) = cur.rsplit_once('/') {
+                if tree.manifests.contains(parent) {
+                    has_ancestor = true;
+                    break;
+                }
+                cur = parent;
+            }
+            if !has_ancestor {
+                roots.insert(dir.clone());
+                expand_workspace_root(repo, head, tree, dir, &mut members)?;
+            }
+        }
+    }
+    Ok((members, roots))
+}
+
 /// The Cargo targets `(package, harness)` (`None` is `--lib`) and the class
-/// operands each target owns at `head` (cas-8a5c, cas-6803). Scans crates
-/// touched by `paths` first, falling back to other workspace crates only for
-/// operands that matched nothing in touched crates.
+/// operands each target owns across workspace crates at `head` (cas-8a5c,
+/// cas-6803). Scans every workspace crate whose Rust sources can match any
+/// operand so a touched crate never shadows an untouched crate's target.
 pub fn class_target_operands(
     repo: &Path,
     head: &str,
@@ -506,61 +643,52 @@ pub fn class_target_operands(
         return Ok(BTreeMap::new());
     }
     let tree = delivered_tree(repo, head).context("STABILITY_DELIVERY_TREE")?;
-    let touched_manifests: BTreeSet<String> = paths
-        .iter()
-        .filter(|path| path.ends_with(".rs"))
-        .filter_map(|path| tree.manifest_dir_for_source(path))
-        .collect();
-    let (tests, _) = inventory_for_manifests(repo, head, &tree, &touched_manifests)?;
+    let (workspace_manifests, workspace_roots) = workspace_manifest_dirs(repo, head, &tree, paths)?;
+    if workspace_manifests.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let sources = tree.rust_sources(repo).context("STABILITY_SOURCE_READ")?;
+    let mut candidate_manifests = BTreeSet::new();
+    let mut scan_all_workspace = false;
+    for (path, body) in sources {
+        let relevant = operands.iter().any(|operand| {
+            let value = operand
+                .trim_start_matches("test(")
+                .trim_end_matches(')')
+                .trim_start_matches('=');
+            let mut segments = value.split(':').filter(|segment| !segment.is_empty()).peekable();
+            if segments.peek().is_none() {
+                return true;
+            }
+            segments.any(|segment| path.contains(segment) || body.contains(segment))
+        });
+        if !relevant {
+            continue;
+        }
+        if let Some(dir) = tree.manifest_dir_for_source(path) {
+            if workspace_manifests.contains(&dir) {
+                candidate_manifests.insert(dir);
+            } else if workspace_roots.contains(&dir) {
+                // A shared `.rs` file directly under a virtual workspace root
+                // can be wired into any member crate via `#[path]` or `include!`.
+                scan_all_workspace = true;
+            }
+        }
+    }
+    if scan_all_workspace {
+        candidate_manifests.extend(workspace_manifests);
+    }
+    if candidate_manifests.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let (tests, _) = inventory_for_manifests(repo, head, &tree, &candidate_manifests)?;
     let mut map: BTreeMap<(String, Option<String>), Vec<String>> = BTreeMap::new();
-    let mut unmatched = Vec::new();
     for operand in &operands {
-        let mut matched = false;
         for test in &tests {
             if filter_matches(operand, &test.identity.name) {
                 let list = map.entry((test.package.clone(), test.harness.clone())).or_default();
                 if !list.contains(operand) {
                     list.push(operand.clone());
-                }
-                matched = true;
-            }
-        }
-        if !matched {
-            unmatched.push(operand.as_str());
-        }
-    }
-    if !unmatched.is_empty() {
-        let sources = tree.rust_sources(repo).context("STABILITY_SOURCE_READ")?;
-        let candidate_manifests: BTreeSet<String> = sources
-            .iter()
-            .filter_map(|(path, body)| {
-                let dir = tree.manifest_dir_for_source(path)?;
-                if touched_manifests.contains(&dir) {
-                    return None;
-                }
-                let relevant = unmatched.iter().any(|operand| {
-                    let value = operand
-                        .trim_start_matches("test(")
-                        .trim_end_matches(')')
-                        .trim_start_matches('=');
-                    value
-                        .split("::")
-                        .filter(|segment| !segment.is_empty())
-                        .any(|segment| path.contains(segment) || body.contains(segment))
-                });
-                relevant.then_some(dir)
-            })
-            .collect();
-        if !candidate_manifests.is_empty() {
-            let (extra_tests, _) = inventory_for_manifests(repo, head, &tree, &candidate_manifests)?;
-            for operand in unmatched {
-                for test in &extra_tests {
-                    if filter_matches(operand, &test.identity.name) {
-                        let list = map.entry((test.package.clone(), test.harness.clone())).or_default();
-                        if !list.iter().any(|existing| existing == operand) {
-                            list.push(operand.to_owned());
-                        }
-                    }
                 }
             }
         }

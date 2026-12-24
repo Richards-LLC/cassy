@@ -271,6 +271,260 @@ pub async fn reexec_refuses_while_spawn_ingress_holds_a_dequeued_batch_cas_c7bf(
     assert_eq!(io.kind(), std::io::ErrorKind::AlreadyExists, "{error:#}");
 }
 
+#[tokio::test(flavor = "current_thread")]
+pub async fn build_skew_auto_reexec_emits_single_notice_on_pre_exec_exec_and_rollback_cas_cdf6() {
+    use super::provisioning_tests::{
+        active_notices, assert_blocker_notice, build_mismatch, finish_spawn_with, settle_build_skew,
+    };
+    use super::queue_control_jobs::SpawnPollRequest;
+    use super::super::reexec::{
+        HANDOFF_SCHEMA, PostReexecNotice, apply_post_reexec_notice, handoff_check,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let reply = handoff_check(HANDOFF_SCHEMA).unwrap();
+    assert_eq!(reply["post_reexec_notice"].as_bool(), Some(true));
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let script = |dir: &std::path::Path, name: &str, body: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    };
+    let row_accounting = |cas_dir: &std::path::Path, id: i64| -> (Option<String>, Option<String>) {
+        rusqlite::Connection::open(cas_dir.join("cas.db"))
+            .unwrap()
+            .query_row(
+                "SELECT spawn_state, spawn_completed_workers FROM spawn_queue WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    };
+
+    // Row 1 & Row 2: exec_image fails (ENOENT after self-deleting preflight) for BOTH new and older candidates.
+    for (label, preflight_json) in [
+        ("new-candidate", r#"{"supported_schemas":[1],"post_reexec_notice":true}"#),
+        ("older-candidate", r#"{"supported_schemas":[1]}"#),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        let mut daemon = daemon(&root);
+        daemon.app.set_factory_session_name_for_test("provision-test");
+        let candidate = script(
+            dir.path(),
+            label,
+            &format!(
+                r#"if [ "$1" = "--internal-factory-build-id" ]; then printf 'installed-next\n'; exit 0; fi
+if [ "$1" = "factory" ] && [ "$2" = "handoff-check" ]; then printf '%s\n' '{preflight_json}'; rm -f "$0"; exit 0; fi
+exit 9"#
+            ),
+        );
+        env.set("CAS_REEXEC_TEST_ROOT", &root);
+        env.set("CAS_SELF_REEXEC_TEST_BINARY", &candidate);
+
+        let spawn_store = crate::store::open_spawn_queue_store(&root).unwrap();
+        let ingress_two = spawn_store
+            .enqueue_spawn(2, &[], false, None, Some("provision-test"), None)
+            .unwrap();
+        let mut ingress = std::mem::take(&mut daemon.queue_jobs.spawn_ingress);
+        ingress.advance(
+            &mut daemon.queue_jobs,
+            || SpawnPollRequest {
+                cas_dir: root.clone(),
+                session: "provision-test".into(),
+                supervisor: daemon.app.supervisor_name().to_owned(),
+                scan_stalls: false,
+                reported: Default::default(),
+            },
+            Instant::now(),
+        );
+        daemon.queue_jobs.spawn_ingress = ingress;
+
+        finish_spawn_with(&mut daemon, "exec-fail-worker", None, build_mismatch()).await;
+        daemon.app.spawning_count = 1;
+        settle_build_skew(&mut daemon).await;
+        assert!(
+            !candidate.exists(),
+            "{label}: preflight must run and remove candidate so exec_image fails with ENOENT"
+        );
+
+        assert_eq!(
+            row_accounting(&root, ingress_two),
+            (Some("failed".into()), None),
+            "{label}: 2-worker ingress request must leave no [null] slot"
+        );
+        assert!(
+            spawn_store
+                .starting_workers(chrono::Utc::now() - chrono::Duration::hours(1))
+                .unwrap()
+                .is_empty(),
+            "{label}"
+        );
+        let notices = active_notices(&daemon);
+        assert_eq!(
+            notices.len(),
+            1,
+            "{label}: exec_image failure must leave exactly 1 active notice: {notices:#?}"
+        );
+        assert_blocker_notice(&notices[0]);
+        assert!(daemon.build_skew.is_some(), "{label}");
+        assert!(notices[0].prompt.contains("--session=provision-test"), "{label}");
+        assert!(notices[0].prompt.contains(&format!("request {ingress_two}")), "{label}");
+        let suppressed: i64 = rusqlite::Connection::open(root.join("cas.db"))
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM prompt_queue WHERE processed_at IS NOT NULL AND highest_stage = 'suppressed' AND last_pending_reason = 'superseded_stale'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            suppressed,
+            if label == "older-candidate" { 1 } else { 0 },
+            "{label}: older candidate must retract its pre-queued notice; new candidate queues none before exec"
+        );
+    }
+
+    // Row 3: non-spawn Shutdown in SpawnIngress is preserved while 2-worker Spawn is settled whole-request.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        let mut daemon = daemon(&root);
+        daemon.app.set_factory_session_name_for_test("provision-test");
+        let candidate = script(
+            dir.path(),
+            "preserved-shutdown-candidate",
+            r#"if [ "$1" = "--internal-factory-build-id" ]; then printf 'installed-next\n'; exit 0; fi
+if [ "$1" = "factory" ] && [ "$2" = "handoff-check" ]; then printf '{"supported_schemas":[1],"post_reexec_notice":true}\n'; exit 0; fi
+exit 9"#,
+        );
+        env.set("CAS_REEXEC_TEST_ROOT", &root);
+        env.set("CAS_SELF_REEXEC_TEST_BINARY", &candidate);
+        let spawn_store = crate::store::open_spawn_queue_store(&root).unwrap();
+        let ingress_two = spawn_store
+            .enqueue_spawn(2, &[], false, None, Some("provision-test"), None)
+            .unwrap();
+        let shutdown_id = spawn_store
+            .enqueue_shutdown(None, &[], false, Some("provision-test"))
+            .unwrap();
+        let mut ingress = std::mem::take(&mut daemon.queue_jobs.spawn_ingress);
+        ingress.advance(
+            &mut daemon.queue_jobs,
+            || SpawnPollRequest {
+                cas_dir: root.clone(),
+                session: "provision-test".into(),
+                supervisor: daemon.app.supervisor_name().to_owned(),
+                scan_stalls: false,
+                reported: Default::default(),
+            },
+            Instant::now(),
+        );
+        daemon.queue_jobs.spawn_ingress = ingress;
+        finish_spawn_with(&mut daemon, "skew-with-shutdown", None, build_mismatch()).await;
+        daemon.app.spawning_count = 1;
+        settle_build_skew(&mut daemon).await;
+        assert_eq!(row_accounting(&root, ingress_two), (Some("failed".into()), None));
+        assert_eq!(
+            row_accounting(&root, shutdown_id),
+            (Some("stopped".into()), None),
+            "non-spawn Shutdown row in SpawnIngress must be preserved and executed"
+        );
+        let notices = active_notices(&daemon);
+        assert_eq!(notices.len(), 1);
+        assert!(
+            notices[0]
+                .prompt
+                .contains(&format!("spawn_request:{shutdown_id}")),
+            "preserved Shutdown row must block reexec instead of being dropped: {}",
+            notices[0].prompt
+        );
+        assert!(
+            daemon.pending_spawns.is_empty(),
+            "preserved Shutdown row must still execute on the control loop"
+        );
+    }
+
+    // Row 4: SpawnIngress::cancel accounts a 2-worker request whole-request (no [null] slot).
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        let mut daemon = daemon(&root);
+        let spawn_store = crate::store::open_spawn_queue_store(&root).unwrap();
+        let cancelled_two = spawn_store
+            .enqueue_spawn(2, &[], false, None, Some("provision-test"), None)
+            .unwrap();
+        let mut ingress = std::mem::take(&mut daemon.queue_jobs.spawn_ingress);
+        ingress.advance(
+            &mut daemon.queue_jobs,
+            || SpawnPollRequest {
+                cas_dir: root.clone(),
+                session: "provision-test".into(),
+                supervisor: daemon.app.supervisor_name().to_owned(),
+                scan_stalls: false,
+                reported: Default::default(),
+            },
+            Instant::now(),
+        );
+        ingress.cancel(&mut daemon.queue_jobs, "Test cancel", false);
+        daemon.queue_jobs.spawn_ingress = ingress;
+        assert!(super::store_worker::global().wait_idle(Duration::from_secs(5)));
+        assert_eq!(row_accounting(&root, cancelled_two), (Some("failed".into()), None));
+        assert!(
+            spawn_store
+                .starting_workers(chrono::Utc::now() - chrono::Duration::hours(1))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    // Row 5: post-reexec notice emission on adopt and rollback (including older-candidate retraction).
+    for (fallback, pre_queue) in [(false, false), (true, false), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        let mut daemon = daemon(&root);
+        let pre_queued_notice_id = pre_queue.then(|| {
+            super::queue_and_events::enqueue_build_skew_notice_now(
+                &root,
+                daemon.app.supervisor_name(),
+                "provision-test",
+                "Factory build differs from its provisioner",
+                "pre-queued recovered announcement",
+                false,
+            )
+            .unwrap()
+        });
+        let notice = PostReexecNotice {
+            summary: "Factory build differs from its provisioner".into(),
+            recovered_prompt: crate::prompt_revalidation::attach_blocker_envelope(
+                "adopted:build-next",
+                "w1",
+                None,
+            ),
+            fallback_prompt: crate::prompt_revalidation::attach_blocker_envelope(
+                "rollback:build-old",
+                "w1",
+                None,
+            ),
+            pre_queued_notice_id,
+            failed_provisioner: None,
+        };
+        apply_post_reexec_notice(&mut daemon, "provision-test", &notice, fallback);
+        let notices = active_notices(&daemon);
+        assert_eq!(notices.len(), 1, "fallback={fallback} pre_queue={pre_queue}: {notices:#?}");
+        assert_blocker_notice(&notices[0]);
+        if fallback {
+            assert_eq!(notices[0].prompt, notice.fallback_prompt);
+            assert!(daemon.build_skew.is_some());
+        } else {
+            assert_eq!(notices[0].prompt, notice.recovered_prompt);
+            assert!(daemon.build_skew.is_none());
+        }
+    }
+}
+
 pub async fn finish_exec_probe(
     daemon: &mut super::super::FactoryDaemon,
     receipt: &super::super::reexec::ReexecReceipt,

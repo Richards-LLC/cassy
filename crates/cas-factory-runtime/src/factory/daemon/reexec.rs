@@ -16,6 +16,18 @@ const HANDOFF_ENV: &str = "CAS_DAEMON_HANDOFF_FD";
 const FALLBACK_ENV: &str = "CAS_DAEMON_HANDOFF_FALLBACK";
 const ROLLBACK_ENV: &str = "CAS_DAEMON_ROLLBACK_BINARY";
 
+#[derive(Clone, Serialize, Deserialize)]
+pub(in crate::factory::daemon) struct PostReexecNotice {
+    pub(in crate::factory::daemon) summary: String,
+    pub(in crate::factory::daemon) recovered_prompt: String,
+    pub(in crate::factory::daemon) fallback_prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::factory::daemon) pre_queued_notice_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::factory::daemon) failed_provisioner:
+        Option<runtime::queue_and_events::ExecutableIdentity>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Handoff {
     schema: u32,
@@ -33,6 +45,8 @@ pub(super) struct Handoff {
     /// cas-c7bf: cleanup jobs this reexec marked failed past their deadline.
     #[serde(default)]
     cleared_jobs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    post_reexec_notice: Option<PostReexecNotice>,
     pub(super) app: AppHandoff,
 }
 
@@ -51,10 +65,17 @@ pub fn handoff_check(schema: u32) -> Result<serde_json::Value> {
         schema == HANDOFF_SCHEMA,
         "Unsupported daemon handoff schema {schema}; supported: {HANDOFF_SCHEMA}"
     );
-    Ok(serde_json::json!({ "supported_schemas": [HANDOFF_SCHEMA] }))
+    Ok(serde_json::json!({
+        "supported_schemas": [HANDOFF_SCHEMA],
+        "post_reexec_notice": true,
+    }))
 }
 
-async fn preflight(binary: &Path) -> Result<()> {
+struct PreflightInfo {
+    supports_post_reexec_notice: bool,
+}
+
+async fn preflight(binary: &Path) -> Result<PreflightInfo> {
     let mut command = crate::bounded_process::AsyncCommand::new(binary);
     command
         .args([
@@ -86,20 +107,49 @@ async fn preflight(binary: &Path) -> Result<()> {
                 .any(|schema| schema.as_u64() == Some(HANDOFF_SCHEMA as u64))),
         "Daemon reexec preflight does not accept handoff schema {HANDOFF_SCHEMA}"
     );
-    Ok(())
+    Ok(PreflightInfo {
+        supports_post_reexec_notice: reply["post_reexec_notice"].as_bool().unwrap_or(false),
+    })
 }
 
 impl FactoryDaemon {
     pub async fn reexec(
         &mut self,
         binary: &Path,
-        _version: &str,
+        version: &str,
         reply: Option<(RawFd, Vec<u8>)>,
         nonce: &str,
     ) -> Result<()> {
+        self.reexec_with_notice(binary, version, reply, nonce, None)
+            .await
+    }
+
+    pub(in crate::factory::daemon) async fn reexec_onto_installed_build(
+        &mut self,
+        binary: &Path,
+        build: &str,
+        notice: PostReexecNotice,
+    ) -> Result<()> {
+        let nonce = format!("provision-build-skew-{}", uuid::Uuid::new_v4());
+        self.reexec_with_notice(binary, build, None, &nonce, Some(notice))
+            .await
+    }
+
+    async fn reexec_with_notice(
+        &mut self,
+        binary: &Path,
+        _version: &str,
+        reply: Option<(RawFd, Vec<u8>)>,
+        nonce: &str,
+        mut notice: Option<PostReexecNotice>,
+    ) -> Result<()> {
         // This must be first: an unsupported candidate cannot change input,
         // readers, queues, files, socket flags, metadata or the running image.
-        preflight(binary).await?;
+        let preflight_info = preflight(binary).await?;
+        ensure!(
+            !self.build_skew_probing(),
+            "Build-skew recovery probe is in flight; retry reexec"
+        );
         let now = std::time::Instant::now();
         let mut blockers = Vec::new();
         if let Some((worker, request_id, _, _, _)) = &self.spawn_task {
@@ -185,6 +235,30 @@ impl FactoryDaemon {
                 return Err(error);
             }
         };
+        let mut pre_queued_notice_id = None;
+        if let Some(post_notice) = notice.as_mut()
+            && !preflight_info.supports_post_reexec_notice
+        {
+            match runtime::queue_and_events::enqueue_build_skew_notice_now(
+                self.app.cas_dir(),
+                self.app.supervisor_name(),
+                &self.session_name,
+                &post_notice.summary,
+                &post_notice.recovered_prompt,
+                false,
+            ) {
+                Ok(id) => {
+                    post_notice.pre_queued_notice_id = Some(id);
+                    pre_queued_notice_id = Some(id);
+                }
+                Err(error) => {
+                    self.resume_after_failed_reexec().await;
+                    return Err(error.context(
+                        "could not queue the reexec notice; the session keeps running unchanged",
+                    ));
+                }
+            }
+        }
         let manifest = Handoff {
             schema: HANDOFF_SCHEMA,
             session: self.session_name.clone(),
@@ -198,6 +272,7 @@ impl FactoryDaemon {
             reply: reply.as_ref().map(|(fd, _)| *fd),
             reply_pending: reply.map(|(_, pending)| pending).unwrap_or_default(),
             cleared_jobs,
+            post_reexec_notice: notice,
             app,
         };
         let result = (|| {
@@ -208,6 +283,13 @@ impl FactoryDaemon {
             restore_flags(&flags);
             Err(anyhow::anyhow!(error).context("Daemon exec failed; resumed current image"))
         })();
+        if let Some(id) = pre_queued_notice_id {
+            runtime::queue_and_events::retract_build_skew_notice(
+                self.app.cas_dir(),
+                id,
+                "build-skew automatic reexec failed before exec",
+            );
+        }
         self.resume_after_failed_reexec().await;
         result
     }
@@ -221,6 +303,52 @@ impl FactoryDaemon {
                 tracing::error!(%error, "Could not resume pane reader after failed reexec");
             }
         }
+    }
+}
+
+pub(in crate::factory::daemon) const INSTALLED_BUILD_PROBE_DEADLINE: Duration =
+    Duration::from_secs(5);
+
+pub(in crate::factory::daemon) enum InstalledReexecTarget {
+    DifferentBuild { binary: PathBuf, build: String },
+    MatchesDaemon { binary: PathBuf, build: String },
+}
+
+pub(in crate::factory::daemon) fn installed_binary_path() -> Result<PathBuf> {
+    let binary = if cas_runtime::in_unit_test_process() {
+        std::env::var_os("CAS_SELF_REEXEC_TEST_BINARY")
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow::anyhow!("no installed cas test binary configured"))?
+    } else {
+        crate::factory::app::provisioning::strip_deleted_suffix(std::env::current_exe()?)
+    };
+    ensure!(
+        !binary
+            .parent()
+            .and_then(Path::extension)
+            .is_some_and(|ext| ext == "provisioner"),
+        "this daemon runs from its session pin {}, not an installed cas",
+        binary.display()
+    );
+    ensure!(
+        binary.is_file(),
+        "no installed cas executable at {}",
+        binary.display()
+    );
+    Ok(binary)
+}
+
+pub(in crate::factory::daemon) async fn installed_reexec_target() -> Result<InstalledReexecTarget> {
+    let binary = installed_binary_path()?;
+    let build = crate::factory::app::provisioning::probe_build_hash_within(
+        &binary,
+        INSTALLED_BUILD_PROBE_DEADLINE,
+    )
+    .await?;
+    if build == crate::factory::session::build_hash() {
+        Ok(InstalledReexecTarget::MatchesDaemon { binary, build })
+    } else {
+        Ok(InstalledReexecTarget::DifferentBuild { binary, build })
     }
 }
 
@@ -598,6 +726,9 @@ fn resume(fd: String, fallback: bool, adopted: &std::cell::Cell<bool>) -> Result
         daemon.app.mux.resume_after_handoff()?;
         Result::<()>::Ok(())
     })?;
+    if let Some(notice) = manifest.post_reexec_notice.as_ref() {
+        apply_post_reexec_notice(&mut daemon, &manifest.session, notice, fallback);
+    }
     if !fallback
         && let Err(error) = daemon.app.queue_supervisor_brief_reload(
             &manifest.session,
@@ -661,4 +792,43 @@ fn resume(fd: String, fallback: bool, adopted: &std::cell::Cell<bool>) -> Result
         ));
     }
     runtime.block_on(daemon.run())
+}
+
+pub(super) fn apply_post_reexec_notice(
+    daemon: &mut FactoryDaemon,
+    session: &str,
+    notice: &PostReexecNotice,
+    fallback: bool,
+) {
+    if fallback {
+        if let Some(id) = notice.pre_queued_notice_id {
+            runtime::queue_and_events::retract_build_skew_notice(
+                daemon.app.cas_dir(),
+                id,
+                "build-skew automatic reexec rolled back before adoption",
+            );
+        }
+        daemon.restore_build_skew_after_fallback(notice.failed_provisioner.clone());
+        if let Err(error) = runtime::queue_and_events::enqueue_build_skew_notice_now(
+            daemon.app.cas_dir(),
+            daemon.app.supervisor_name(),
+            session,
+            &notice.summary,
+            &notice.fallback_prompt,
+            true,
+        ) {
+            tracing::warn!(%error, %session, "could not queue build-skew rollback notice");
+        }
+    } else if notice.pre_queued_notice_id.is_none()
+        && let Err(error) = runtime::queue_and_events::enqueue_build_skew_notice_now(
+            daemon.app.cas_dir(),
+            daemon.app.supervisor_name(),
+            session,
+            &notice.summary,
+            &notice.recovered_prompt,
+            true,
+        )
+    {
+        tracing::warn!(%error, %session, "could not queue build-skew recovery notice");
+    }
 }

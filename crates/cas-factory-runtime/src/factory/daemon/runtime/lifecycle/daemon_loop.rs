@@ -244,6 +244,7 @@ impl FactoryDaemon {
             last_prompt_poison_sweep: Some(Instant::now()),
             resumed_epic_ids: std::collections::HashSet::new(),
             spawn_started_at: None,
+            build_skew: None,
             spawn_cancellation: None,
             last_spawn_queue_stall_scan: None,
             external_wake: Default::default(),
@@ -1084,7 +1085,7 @@ impl FactoryDaemon {
             };
             // cas-786a6: a settling urgent inject is advanced promptly; its
             // readiness is judged once per pass.
-            let sleep_ms = if self.app.mux.has_pending_injects() {
+            let sleep_ms = if self.app.mux.has_pending_injects() || self.build_skew_probing() {
                 sleep_ms.min(URGENT_INJECT_POLL_MS)
             } else {
                 sleep_ms
@@ -1210,11 +1211,9 @@ impl FactoryDaemon {
     }
 
     /// Run the worker-action phase of one real control-loop pass.
-    pub(super) async fn process_worker_control_tick(&mut self) {
-        // Incoming cleanup intents are independent of the spawn FIFO. Poll
-        // their small metadata queue even when the daemon has no other work.
-        if self.spawn_task.is_some() || !self.pending_spawns.is_empty() {
-            // This path already polls before processing the spawn FIFO.
+    pub(in super::super) async fn process_worker_control_tick(&mut self) {
+        if self.spawn_task.is_some() || !self.pending_spawns.is_empty() || self.build_skew_probing()
+        {
             self.process_pending_spawns().await;
         } else {
             self.poll_worker_cleanup_jobs_at(Instant::now());
@@ -1246,6 +1245,7 @@ impl FactoryDaemon {
         // Stop the isolated provisioner before any asynchronous shutdown waits.
         // This group never contains the supervisor or live worker harnesses.
         self.cancel_provisioning();
+        self.build_skew = None;
 
         // cas-ca22: retire this run's Commander relay token.
         if self.relay_token.take().is_some()

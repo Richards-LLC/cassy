@@ -508,3 +508,57 @@ fn sweep_never_touches_a_live_workers_worktree_cas_0716() {
         "the retired worker's checkout is reclaimed"
     );
 }
+
+#[test]
+fn sweep_one_repo_refuses_foreign_checkout_and_allows_own_stale_fallback() {
+    let temp = TempDir::new().unwrap();
+    let repo_a = bootstrap_repo_in(temp.path(), "repo-a");
+    let repo_b = bootstrap_repo_in(temp.path(), "repo-b");
+
+    // Place a linked worktree owned by Repo A inside Repo B's worktree root.
+    let foreign_a = repo_b.join(".cas/worktrees/foreign-a");
+    fs::create_dir_all(foreign_a.parent().unwrap()).unwrap();
+    git_ok(
+        &repo_a,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "factory/foreign-a",
+            foreign_a.to_str().unwrap(),
+            "main",
+        ],
+    );
+
+    let preview = sweep_one_repo(&repo_b, SweepOptions { dry_run: true });
+    assert!(matches!(
+        preview.worktrees[0].disposition,
+        Disposition::Error { .. }
+    ));
+    let wet = sweep_one_repo(&repo_b, SweepOptions::default());
+    assert!(matches!(
+        wet.worktrees[0].disposition,
+        Disposition::Error { .. }
+    ));
+    assert!(
+        foreign_a.exists(),
+        "foreign checkout must survive sweep_one_repo"
+    );
+
+    // Direct removal also refuses a pruned/stale foreign checkout, while
+    // still permitting fallback cleanup for the owning repo's own stale entry.
+    let stale_a_admin = repo_a.join(".git/worktrees/foreign-a");
+    if stale_a_admin.exists() {
+        fs::remove_dir_all(&stale_a_admin).unwrap();
+    }
+    assert!(crate::worktree::sweep::remove_worktree_dir(&repo_b, &foreign_a).is_err());
+    assert!(foreign_a.exists());
+
+    let stale_b = add_worktree(&repo_b, "stale-b");
+    fs::remove_dir_all(repo_b.join(".git/worktrees/stale-b")).unwrap();
+    crate::worktree::sweep::remove_worktree_dir(&repo_b, &stale_b).unwrap();
+    assert!(
+        !stale_b.exists(),
+        "owning repo may still clean its own pruned linked worktree"
+    );
+}

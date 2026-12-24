@@ -40,9 +40,9 @@ fn bootstrap_repo(parent: &Path, name: &str) -> PathBuf {
     repo
 }
 
-fn add_worktree_aged(repo: &Path, name: &str, age: Duration) -> PathBuf {
-    let path = repo.join(".cas").join("worktrees").join(name);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+fn add_worktree_at_aged(repo: &Path, root: &Path, name: &str, age: Duration) -> PathBuf {
+    let path = root.join(name);
+    fs::create_dir_all(root).unwrap();
     git_ok(
         repo,
         &[
@@ -59,6 +59,10 @@ fn add_worktree_aged(repo: &Path, name: &str, age: Duration) -> PathBuf {
     git_ok(&path, &["config", "commit.gpgsign", "false"]);
     set_mtime_back(&path, age);
     path
+}
+
+fn add_worktree_aged(repo: &Path, name: &str, age: Duration) -> PathBuf {
+    add_worktree_at_aged(repo, &repo.join(".cas").join("worktrees"), name, age)
 }
 
 fn set_mtime_back(path: &Path, age: Duration) {
@@ -99,6 +103,14 @@ fn reclaims_old_clean_worktree() {
             assert!(guarded.per_repo[0].repo_error.as_deref().unwrap().contains("privacy-protected"));
             assert!(wt.exists() && !target.exists());
             fs::remove_file(db).unwrap();
+
+            let cfg = repo.join(".cas/config.toml");
+            let cfg_target = home.join("Documents/config.toml");
+            std::os::unix::fs::symlink(&cfg_target, &cfg).unwrap();
+            let guarded_cfg = run_forced(&ttl_zero()).unwrap();
+            assert!(guarded_cfg.per_repo[0].repo_error.is_some());
+            assert!(wt.exists() && !cfg_target.exists());
+            fs::remove_file(cfg).unwrap();
         }
 
         let s = run_forced(&ttl_zero()).unwrap();
@@ -366,5 +378,110 @@ fn symlink_worktree_is_refused() {
         assert!(matches!(linky, Some((_, OpportunisticOutcome::RefusedSymlink))));
         assert!(external.join("nested/.git").exists());
         assert!(!real.exists());
+    });
+}
+
+#[test]
+fn cross_repo_custom_worktree_roots_preserve_live_and_honor_foreign_configs() {
+    TestEnvGuard::run_with_temp_home(|home| {
+        ensure_host_schema().unwrap();
+        let age = Duration::from_secs(48 * 3600);
+
+        // Repo A configures an absolute custom worktree root with a live worker
+        // checkout and an eligible checkout; Repo B uses its own separate root.
+        let repo_a = bootstrap_repo(home, "repo-a");
+        let custom_a_root = home.join("custom-a-worktrees");
+        fs::write(
+            repo_a.join(".cas/config.toml"),
+            format!("[worktrees]\nbase_path = {:?}\n", custom_a_root),
+        )
+        .unwrap();
+        let live_a = add_worktree_at_aged(&repo_a, &custom_a_root, "live-a", age);
+        let eligible_a = add_worktree_at_aged(&repo_a, &custom_a_root, "eligible-a", age);
+        let mut worker_a = cas_types::Agent::new("id-live-a".into(), "live-a".into());
+        worker_a.role = cas_types::AgentRole::Worker;
+        crate::store::open_agent_store(&repo_a.join(".cas"))
+            .unwrap()
+            .register(&worker_a)
+            .unwrap();
+
+        let repo_b = bootstrap_repo(home, "repo-b");
+        let eligible_b = add_worktree_aged(&repo_b, "eligible-b", age);
+
+        register(&repo_a);
+        register(&repo_b);
+
+        // 1. Launching with Repo A's absolute custom config must not apply A's
+        // root to Repo B: A's live checkout survives, and each eligible
+        // checkout is handled by its own repo.
+        let mut repo_a_cfg = ttl_zero();
+        repo_a_cfg.base_path = custom_a_root.to_string_lossy().into_owned();
+        let s1 = run_forced(&repo_a_cfg).unwrap();
+        assert_eq!(s1.repos_visited, 2);
+        assert!(live_a.exists(), "Repo A's live checkout must survive");
+        assert!(!eligible_a.exists(), "Repo A's eligible checkout reclaimed");
+        assert!(!eligible_b.exists(), "Repo B's eligible checkout reclaimed");
+
+        let out_a = s1
+            .per_repo
+            .iter()
+            .find(|r| r.repo_root.file_name() == repo_a.file_name())
+            .unwrap();
+        let out_b = s1
+            .per_repo
+            .iter()
+            .find(|r| r.repo_root.file_name() == repo_b.file_name())
+            .unwrap();
+        assert!(out_a.entries.iter().any(|(p, o)| {
+            p.file_name() == live_a.file_name()
+                && matches!(o, OpportunisticOutcome::LiveOwner { worker } if worker == "live-a")
+        }));
+        assert!(out_a.entries.iter().any(|(p, o)| {
+            p.file_name() == eligible_a.file_name()
+                && matches!(o, OpportunisticOutcome::Reclaimed { .. })
+        }));
+        assert_eq!(out_b.entries.len(), 1);
+        assert!(out_b.entries.iter().any(|(p, o)| {
+            p.file_name() == eligible_b.file_name()
+                && matches!(o, OpportunisticOutcome::Reclaimed { .. })
+        }));
+
+        // 2. Launching from a default-config repo must still honor Repo A's
+        // foreign custom root while keeping A's live checkout alive.
+        let eligible_a_2 = add_worktree_at_aged(&repo_a, &custom_a_root, "eligible-a-2", age);
+        let s2 = run_forced(&ttl_zero()).unwrap();
+        assert_eq!(s2.reclaimed, 1);
+        assert!(live_a.exists(), "Repo A's live checkout must still survive");
+        assert!(
+            !eligible_a_2.exists(),
+            "foreign custom root must be honored even from a default-config launch"
+        );
+
+        // 3. A foreign checkout placed inside Repo B's worktree root cannot
+        // reach recursive deletion after Git refuses ownership — neither via
+        // direct removal nor via opportunistic sweep.
+        let foreign_a = add_worktree_at_aged(
+            &repo_a,
+            &repo_b.join(".cas/worktrees"),
+            "foreign-a",
+            age,
+        );
+        assert!(
+            crate::worktree::sweep::remove_worktree_dir(&repo_b, &foreign_a).is_err(),
+            "direct removal must refuse foreign checkout after git rejects ownership"
+        );
+        assert!(foreign_a.exists(), "foreign checkout must survive direct removal");
+
+        let s3 = run_forced(&ttl_zero()).unwrap();
+        let out_b_3 = s3
+            .per_repo
+            .iter()
+            .find(|r| r.repo_root.file_name() == repo_b.file_name())
+            .unwrap();
+        assert!(out_b_3.entries.iter().any(|(p, o)| {
+            p.file_name() == foreign_a.file_name()
+                && matches!(o, OpportunisticOutcome::Error { .. })
+        }));
+        assert!(foreign_a.exists(), "foreign checkout must survive sweep");
     });
 }

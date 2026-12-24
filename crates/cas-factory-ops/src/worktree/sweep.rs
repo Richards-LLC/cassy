@@ -18,6 +18,7 @@ use anyhow::Result;
 use cas_types::Agent;
 use tracing::{debug, warn};
 
+use crate::store::known_repos::privacy_protected;
 use crate::worktree::{ExternalSymlink, scan_project_node_modules_symlinks_into};
 
 use super::integration;
@@ -151,7 +152,22 @@ pub fn sweep_one_repo(repo_root: &Path, opts: SweepOptions) -> RepoSweepReport {
         ..Default::default()
     };
 
-    let wt_root = crate::config::worktree_root_for_repo(&repo_root.join(".cas"), repo_root);
+    let cas = repo_root.join(".cas");
+    if privacy_protected(&cas)
+        || privacy_protected(&cas.join("cas.db"))
+        || privacy_protected(&cas.join("config.toml"))
+        || privacy_protected(&cas.join("config.yaml"))
+    {
+        report.repo_error = Some(
+            "privacy-protected agent registry or config; no worktrees classified".into(),
+        );
+        return report;
+    }
+    let wt_root = crate::config::worktree_root_for_repo(&cas, repo_root);
+    if privacy_protected(&wt_root) {
+        report.repo_error = Some("privacy-protected worktree root; no worktrees classified".into());
+        return report;
+    }
     if !wt_root.exists() {
         // Nothing to do — not an error, just a repo with no factory worktrees.
         return report;
@@ -222,12 +238,12 @@ pub fn sweep_one_repo(repo_root: &Path, opts: SweepOptions) -> RepoSweepReport {
     let mut any_worktrees = false;
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if privacy_protected(&path) || !path.is_dir() {
             continue;
         }
         // Skip non-worktree directories (no .git marker).
         let git_marker = path.join(".git");
-        if !git_marker.exists() {
+        if privacy_protected(&git_marker) || !git_marker.exists() {
             continue;
         }
         any_worktrees = true;
@@ -344,6 +360,13 @@ fn sweep_one_worktree(
             };
             return rec;
         }
+    }
+
+    if let Err(e) = ensure_worktree_owned_by_repo(repo_root, worktree_path) {
+        rec.disposition = Disposition::Error {
+            reason: e.to_string(),
+        };
+        return rec;
     }
 
     // Classify state.
@@ -513,13 +536,220 @@ fn branch_exists(repo_root: &Path, reference: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Verify that `worktree_path` is a linked git worktree owned by `repo_root`.
+///
+/// Refuses symlinks, the primary checkout itself, standalone repositories,
+/// plain directories, and linked worktrees belonging to another repository so
+/// a foreign checkout can never be classified under the wrong repo or reach
+/// recursive deletion after `git worktree remove` refuses ownership.
+pub(crate) fn ensure_worktree_owned_by_repo(
+    repo_root: &Path,
+    worktree_path: &Path,
+) -> std::io::Result<()> {
+    let wt_meta = std::fs::symlink_metadata(worktree_path)?;
+    if wt_meta.file_type().is_symlink() {
+        return Err(std::io::Error::other(format!(
+            "refusing to operate on symlink at {}",
+            worktree_path.display()
+        )));
+    }
+    if !wt_meta.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "refusing non-directory worktree path {}",
+            worktree_path.display()
+        )));
+    }
+
+    let canonical_repo = std::fs::canonicalize(repo_root)?;
+    let canonical_wt = std::fs::canonicalize(worktree_path)?;
+    if canonical_wt == canonical_repo {
+        return Err(std::io::Error::other(format!(
+            "refusing to treat repository root {} as a worktree",
+            worktree_path.display()
+        )));
+    }
+
+    // Linked worktrees always have a regular `.git` file (`gitdir: ...`),
+    // never a `.git/` directory (standalone repo) or symlink.
+    let marker = worktree_path.join(".git");
+    let marker_meta = std::fs::symlink_metadata(&marker).map_err(|e| {
+        std::io::Error::other(format!(
+            "refusing unowned checkout {} without linked worktree .git file: {e}",
+            worktree_path.display()
+        ))
+    })?;
+    if marker_meta.file_type().is_symlink() || !marker_meta.is_file() {
+        return Err(std::io::Error::other(format!(
+            "refusing non-linked-worktree checkout {} (.git is not a regular file)",
+            worktree_path.display()
+        )));
+    }
+
+    let repo_common = git_common_dir(repo_root)?;
+    if let Ok(wt_common) = git_common_dir(worktree_path) {
+        if wt_common != repo_common {
+            return Err(std::io::Error::other(format!(
+                "refusing foreign worktree {} (owned by {}, not {})",
+                worktree_path.display(),
+                wt_common.display(),
+                repo_common.display()
+            )));
+        }
+        let wt_toplevel = git_toplevel(worktree_path)?;
+        if wt_toplevel != canonical_wt {
+            return Err(std::io::Error::other(format!(
+                "refusing path {} whose git toplevel is {}",
+                worktree_path.display(),
+                wt_toplevel.display()
+            )));
+        }
+        return Ok(());
+    }
+
+    // Stale/pruned linked worktree: git could not open its admin entry, so
+    // accept it only when its `.git` file explicitly points at a direct child
+    // `<repo_common>/worktrees/<name>` belonging to `repo_root`.
+    if linked_gitdir_belongs_to_repo(&marker, &canonical_wt, &repo_common) {
+        return Ok(());
+    }
+
+    Err(std::io::Error::other(format!(
+        "refusing foreign or unowned worktree {} (does not belong to {})",
+        worktree_path.display(),
+        repo_root.display()
+    )))
+}
+
+fn git_common_dir(dir: &Path) -> std::io::Result<PathBuf> {
+    let out = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .args(["rev-parse", "--git-common-dir"])
+        .current_dir(dir)
+        .output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!(
+            "git rev-parse --git-common-dir failed in {}: {}",
+            dir.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    let raw = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let resolved = if raw.is_absolute() {
+        raw
+    } else {
+        dir.join(raw)
+    };
+    std::fs::canonicalize(resolved)
+}
+
+fn git_toplevel(dir: &Path) -> std::io::Result<PathBuf> {
+    let out = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(dir)
+        .output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!(
+            "git rev-parse --show-toplevel failed in {}: {}",
+            dir.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    std::fs::canonicalize(String::from_utf8_lossy(&out.stdout).trim())
+}
+
+fn linked_gitdir_belongs_to_repo(
+    marker: &Path,
+    canonical_wt: &Path,
+    repo_common: &Path,
+) -> bool {
+    let Ok(content) = std::fs::read_to_string(marker) else {
+        return false;
+    };
+    let Some(raw) = content
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    let raw_path = Path::new(raw);
+    let joined = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        canonical_wt.join(raw_path)
+    };
+    let Some(normalized) = normalize_lexical(&joined) else {
+        return false;
+    };
+    let Some(leaf) = normalized.file_name() else {
+        return false;
+    };
+    if leaf.is_empty() {
+        return false;
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(&normalized) {
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+    }
+    let Some(worktrees_dir) = normalized.parent() else {
+        return false;
+    };
+    if worktrees_dir.file_name() != Some(std::ffi::OsStr::new("worktrees")) {
+        return false;
+    }
+    let Some(git_dir) = worktrees_dir.parent() else {
+        return false;
+    };
+    if std::fs::canonicalize(git_dir).ok().as_deref() != Some(repo_common) {
+        return false;
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(worktrees_dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return false;
+        }
+        if std::fs::canonicalize(worktrees_dir).ok().as_deref()
+            != Some(repo_common.join("worktrees").as_path())
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn normalize_lexical(path: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    Some(out)
+}
+
 fn remove_worktree_forced(repo_root: &Path, worktree_path: &Path) -> std::io::Result<()> {
-    remove_worktree_dir_forced(repo_root, worktree_path)?;
+    remove_worktree_dir(repo_root, worktree_path)?;
     integration::after_worktree_removed(repo_root, worktree_path);
     Ok(())
 }
 
-fn remove_worktree_dir_forced(repo_root: &Path, worktree_path: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_worktree_dir(repo_root: &Path, worktree_path: &Path) -> std::io::Result<()> {
     // Symlink guard: `remove_dir_all` follows symlinks on some platforms,
     // so a worktree path that was replaced by a symlink (race, accidental
     // `ln -s`) could delete the target instead. Refuse to touch symlinks
@@ -533,6 +763,9 @@ fn remove_worktree_dir_forced(repo_root: &Path, worktree_path: &Path) -> std::io
         }
     }
     let out = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
         .args([
             "worktree",
             "remove",
@@ -547,10 +780,18 @@ fn remove_worktree_dir_forced(repo_root: &Path, worktree_path: &Path) -> std::io
         return Ok(());
     }
     let git_stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    // Fall back to plain directory removal if git refuses (e.g. stale
-    // registration, worktree not tracked by git). Propagate the fallback
-    // error — silent swallow would hide permanent leaks where both git and
-    // fs::remove_dir_all fail.
+    // Never fall back to recursive deletion unless `worktree_path` is proven
+    // to be a linked worktree owned by `repo_root`. When Git refuses a
+    // foreign checkout ("is not a working tree"), we must fail closed.
+    ensure_worktree_owned_by_repo(repo_root, worktree_path).map_err(|ownership_err| {
+        std::io::Error::other(format!(
+            "git worktree remove failed ({git_stderr}); refusing fallback remove_dir_all: {ownership_err}"
+        ))
+    })?;
+    // Fall back to plain directory removal only for repo-owned worktrees
+    // where git refused (e.g. stale/pruned registration). Propagate the
+    // fallback error — silent swallow would hide permanent leaks where both
+    // git and fs::remove_dir_all fail.
     std::fs::remove_dir_all(worktree_path).map_err(|e| {
         std::io::Error::other(format!(
             "git worktree remove failed ({git_stderr}) and fallback remove_dir_all also failed: {e}"

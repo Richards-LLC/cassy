@@ -497,6 +497,49 @@ impl CasService {
             }
         }
 
+        // SAFETY: a live worker, or a pending spawn or recycle, under a retired
+        // worker's name must still take the queued path, or it keeps running.
+        let mut already_retired: Vec<String> = Vec::new();
+        for (worker, snapshot) in selected.iter().zip(&snapshots) {
+            if worker.status != AgentStatus::Shutdown
+                || adopted_workers.contains(&worker.id)
+                || snapshot.clone_path.is_some()
+                || snapshot.requires_force()
+                || queue
+                    .has_pending_spawn(&worker.name, factory_session.as_deref())
+                    .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
+            {
+                continue;
+            }
+            let (root, name, session) = (
+                self.inner.cas_root.clone(), worker.name.clone(), factory_session.clone(),
+            );
+            let retired = tokio::task::spawn_blocking(move || {
+                cas_recovery::dead_workers::retire_dead_worker_for_shutdown(&root, &name, session.as_deref())
+            })
+            .await
+            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
+            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+            if retired.is_some() {
+                already_retired.push(worker.name.clone());
+            }
+        }
+        let selected: Vec<cas_types::Agent> = selected
+            .into_iter()
+            .filter(|worker| !already_retired.contains(&worker.name))
+            .collect();
+        let retired_report = if already_retired.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\nAlready retired (no-op): {}. No worktree on disk; no shutdown was queued for them.",
+                already_retired.join(", ")
+            )
+        };
+        if selected.is_empty() && selected_launched_names.is_empty() {
+            return Ok(Self::success(retired_report.trim_start()));
+        }
+
         // Orphan PTYs cannot be attached to this daemon. Stop only durable,
         // fingerprinted groups from the proven-dead original session; retain
         // the normal queued pane path for every worker already owned here.
@@ -628,7 +671,7 @@ impl CasService {
 
         if worker_names.is_empty() {
             return Ok(Self::success(format!(
-                "Shut down adopted workers: {}. Worktrees preserved.{rescue_report}",
+                "Shut down adopted workers: {}. Worktrees preserved.{rescue_report}{retired_report}",
                 selected
                     .iter()
                     .map(|worker| worker.name.as_str())
@@ -693,9 +736,10 @@ impl CasService {
             format!("worker(s): {}", worker_names.join(", "))
         };
         let msg = format!(
-            "Queued shutdown request for {request_scope} (request ID: {request_id})\nExact affected workers and request-time state:\n{}{rescue_report}",
+            "Queued shutdown request for {request_scope} (request ID: {request_id})\nExact affected workers and request-time state:\n{}{rescue_report}{retired_report}",
             snapshots
                 .iter()
+                .filter(|snapshot| !already_retired.contains(&snapshot.worker_name))
                 .map(|snapshot| format!("- {}", snapshot.render()))
                 .collect::<Vec<_>>()
                 .join("\n")

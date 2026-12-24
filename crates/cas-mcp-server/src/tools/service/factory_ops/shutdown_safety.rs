@@ -17,7 +17,8 @@ pub struct ShutdownWorkerSnapshot {
     pub worktree_state: String,
     pub worktree_cleanup_verdict: String,
     pub unsafe_worktree: bool,
-    /// The worker's checkout, when it is on disk (cas-2879 rescue).
+    /// The worker's checkout, when it is on disk (cas-2879 rescue). `None` with
+    /// `unsafe_worktree` means the path could not be read as its own checkout.
     pub clone_path: Option<std::path::PathBuf>,
     /// The checkout is the project's own working tree, shared with the
     /// supervisor, not a worker worktree (GH #2515).
@@ -56,7 +57,12 @@ impl ShutdownWorkerSnapshot {
     /// cas-2879: the exact next step for a refused shutdown of this worker.
     pub(super) fn remedy(&self) -> String {
         let worker = &self.worker_name;
-        if self.unsafe_worktree {
+        if self.unsafe_worktree && self.clone_path.is_none() {
+            format!(
+                "remedy: inspect {worker}'s worktree path, then retry (a removal in progress \
+                 finishes by itself); force=true cannot save files left there"
+            )
+        } else if self.unsafe_worktree {
             format!(
                 "remedy: message {worker} to commit, push its branch and park its task, wait \
                  for its park, then retry. force=true instead saves the work to \
@@ -79,7 +85,7 @@ impl ShutdownWorkerSnapshot {
         }
         let worker = &self.worker_name;
         let Some(path) = self.clone_path.as_deref() else {
-            return Some(format!("{worker}: no worktree on disk; nothing to preserve"));
+            return Some(format!("{worker}: no rescue ref was written; {}", self.worktree_state));
         };
         // GH #2515: the project's own checkout holds the operator's and the
         // supervisor's files too, and shutdown never removes it. A rescue ref
@@ -87,6 +93,12 @@ impl ShutdownWorkerSnapshot {
         if self.shared_checkout {
             return Some(format!(
                 "{worker}: shared project checkout {} is kept on disk; no rescue ref was written or pushed",
+                path.display()
+            ));
+        }
+        if !is_own_checkout(path) {
+            return Some(format!(
+                "{worker}: no rescue ref was written; worktree={} is no longer a git checkout",
                 path.display()
             ));
         }
@@ -117,6 +129,12 @@ impl ShutdownWorkerSnapshot {
             self.worker_name, self.worker_id, tasks, self.worktree_state
         )
     }
+}
+
+/// Whether `path` has its own `.git`. Without one, git run there answers for
+/// the parent checkout.
+fn is_own_checkout(path: &std::path::Path) -> bool {
+    matches!(path.join(".git").try_exists(), Ok(true))
 }
 
 pub(super) fn shutdown_worker_snapshot(
@@ -153,30 +171,57 @@ pub(super) fn shutdown_worker_snapshot(
         .map(str::to_string)
         .collect::<Vec<_>>();
 
+    let unknown = |path: &std::path::Path, reason: String| {
+        (
+            format!("worktree={} (STATE UNKNOWN: {reason})", path.display()),
+            "cleanup is re-checked at shutdown".to_string(),
+            true,
+            None,
+            false,
+        )
+    };
+    let absent = |path: &std::path::Path| match path.try_exists() {
+        Ok(false) => (
+            format!("worktree={} (not present)", path.display()),
+            "worktree absent (nothing to remove)".to_string(),
+            false,
+            None,
+            false,
+        ),
+        Ok(true) => match path.join(".git").try_exists() {
+            Err(error) => unknown(path, format!("cannot read the path: {error}")),
+            Ok(_) => unknown(path, "the directory is not a git checkout of its own".to_string()),
+        },
+        Err(error) => unknown(path, format!("cannot read the path: {error}")),
+    };
     let (worktree_state, worktree_cleanup_verdict, unsafe_worktree, clone_path, shared_checkout) =
         match resolve_worker_clone_path(cas_root, worker) {
             WorkerClonePathResolve::Ready(path) => {
-                let (state, unsafe_worktree) =
-                    shutdown_worktree_safety(&path, local_merge_delivery, &target_branches);
                 // Non-isolated workers share the project checkout; teardown
                 // only removes manager-owned worker worktrees.
                 let shared_checkout = cas_root.parent().is_some_and(|project| {
                     project.canonicalize().ok() == path.canonicalize().ok()
                 });
-                let verdict = if shared_checkout {
-                    format!("worktree {} kept (shared checkout)", path.display())
+                if !shared_checkout && !is_own_checkout(&path) {
+                    absent(&path)
                 } else {
-                    shutdown_worktree_cleanup_verdict(cas_root, &path, !assigned.is_empty())
-                };
-                (state, verdict, unsafe_worktree, Some(path), shared_checkout)
+                    let (state, unsafe_worktree) =
+                        shutdown_worktree_safety(&path, local_merge_delivery, &target_branches);
+                    let verdict = if shared_checkout {
+                        format!("worktree {} kept (shared checkout)", path.display())
+                    } else {
+                        shutdown_worktree_cleanup_verdict(cas_root, &path, !assigned.is_empty())
+                    };
+                    // SAFETY: a removal can delete `.git` while the probes run,
+                    // so their answers count only if it is still there.
+                    if !shared_checkout && !is_own_checkout(&path) {
+                        absent(&path)
+                    } else {
+                        (state, verdict, unsafe_worktree, Some(path), shared_checkout)
+                    }
+                }
             }
-            WorkerClonePathResolve::NotOnDisk { candidate, .. } => (
-                format!("worktree={} (not present)", candidate.display()),
-                "worktree absent (nothing to remove)".to_string(),
-                false,
-                None,
-                false,
-            ),
+            WorkerClonePathResolve::NotOnDisk { candidate, .. } => absent(&candidate),
         };
 
     ShutdownWorkerSnapshot {

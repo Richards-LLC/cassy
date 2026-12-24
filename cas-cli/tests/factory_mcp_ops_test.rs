@@ -2876,46 +2876,8 @@ async fn test_shutdown_workers_mid_task_requires_force_and_receipt_enumerates_st
     assert!(text.contains("worktree="), "worktree state missing: {text}");
 }
 
-#[tokio::test]
-async fn test_shutdown_workers_dirty_or_unpushed_worktree_requires_force() {
-    let _guard = EnvGuard::set(&[]);
-    let env = FactoryTestEnv::new();
-    let worker_path = init_sync_repo(&env, "alice");
-    let remote_path = worker_path.parent().unwrap().join("origin.git");
-    git_stdout(
-        &worker_path,
-        &["init", "--bare", remote_path.to_str().unwrap()],
-    );
-    git_stdout(
-        &worker_path,
-        &["remote", "add", "origin", remote_path.to_str().unwrap()],
-    );
-    let mut metadata = HashMap::new();
-    metadata.insert("clone_path".to_string(), worker_path.display().to_string());
-    env.register_worker_with_metadata("alice", metadata);
-    std::fs::write(worker_path.join("uncommitted.txt"), "live WIP\n").unwrap();
-
-    let mut req = factory_req("shutdown_workers");
-    req.worker_names = Some("alice".to_string());
-    let err = env
-        .service
-        .factory_request(Parameters(req))
-        .await
-        .expect_err("dirty/unpushed shutdown must require force");
-    assert!(
-        err.message.contains("force=true"),
-        "unexpected error: {err:?}"
-    );
-    assert!(
-        err.message.contains("dirty_files=1"),
-        "dirty state missing: {err:?}"
-    );
-    assert!(
-        err.message.contains("unpushed_commits="),
-        "unpushed state missing: {err:?}"
-    );
-    assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
-}
+#[path = "factory_mcp_ops_test/shutdown_safety.rs"]
+mod shutdown_safety;
 
 #[tokio::test]
 async fn test_shutdown_workers_no_remote_merged_tip_is_safe_without_force_cas_2254() {

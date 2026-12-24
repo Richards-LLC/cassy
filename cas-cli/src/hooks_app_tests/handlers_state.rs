@@ -286,3 +286,384 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
             "a repeated succession or drain must never copy/redeliver a carried row");
     }
 }
+
+/// cas-8069: end-to-end supervisor restart continuity across hooks — each open
+/// ask appears once in the successor digest, closes on an ordinary reply
+/// without explicit `reply_to`, preserves no-replay on same-session hops, and
+/// keeps the newest ID and timestamp when an older unread row is retargeted.
+#[test]
+fn cas_8069_successor_digest_carries_open_ask_once_closes_on_ordinary_reply_and_keeps_newest_retarget() {
+    let mut env = super::fixtures::home_env();
+    let temp = tempfile::TempDir::new().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let agents = open_agent_store(&root).unwrap();
+    let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+    let machine = Agent::get_or_generate_machine_id();
+    let base = chrono::Utc::now() - chrono::Duration::minutes(5);
+    let stamp = cas_store::OperatorStamp {
+        operator: "Fixture operator".into(),
+        device_id: "phone-1".into(),
+        device_label: "Phone".into(),
+        scopes: vec!["message:send".into()],
+        verified: true,
+    };
+
+    let mut s1 = Agent::new("s1-id".into(), "sup-one".into());
+    s1.role = AgentRole::Supervisor;
+    s1.machine_id = Some(machine.clone());
+    s1.factory_session = Some("sess-1".into());
+    s1.registered_at = base;
+    agents.register(&s1).unwrap();
+
+    let old_cmd_text = "Audit the webhook retries.";
+    let old_cmd = queue
+        .enqueue_operator_message(
+            "commander:fixture@Phone",
+            "sup-one",
+            old_cmd_text,
+            Some("sess-1"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    let old_cmd_at = (base + chrono::Duration::seconds(10)).to_rfc3339();
+    let term_text = "Export the refund list.";
+    let term_at = base + chrono::Duration::seconds(20);
+    let term_ask = queue
+        .record_terminal_transcript_turn("sess-1", "pane-1", "turn-1", term_text, term_at)
+        .unwrap();
+    let unc_text = "Hold the hotfix deploy.";
+    let unc_cmd = queue
+        .enqueue_operator_message(
+            "commander:fixture@Phone",
+            "sup-one",
+            unc_text,
+            Some("sess-1"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    queue.mark_transport_delivered(unc_cmd).unwrap();
+    let unc_at = (base + chrono::Duration::seconds(30)).to_rfc3339();
+    {
+        let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        conn.execute(
+            "UPDATE prompt_queue SET created_at = ?1 WHERE id = ?2",
+            rusqlite::params![old_cmd_at, old_cmd],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE prompt_queue SET created_at = ?1 WHERE id = ?2",
+            rusqlite::params![unc_at, unc_cmd],
+        )
+        .unwrap();
+    }
+
+    handle_session_end(
+        &HookInput {
+            session_id: s1.id.clone(),
+            reason: Some("prompt_input_exit".into()),
+            ..Default::default()
+        },
+        Some(&root),
+    )
+    .unwrap();
+
+    // S2 starts in a fresh factory session and claims S1's handoff.
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_AGENT_NAME", "sup-two");
+    env.set("CAS_FACTORY_SESSION", "sess-2");
+    env.set("CAS_HOOK_HARNESS", "agy");
+    handle_session_start(
+        &HookInput {
+            session_id: "s2-id".into(),
+            ..Default::default()
+        },
+        Some(&root),
+    )
+    .unwrap();
+
+    let s2_handoff: String = rusqlite::Connection::open(root.join("cas.db"))
+        .unwrap()
+        .query_row(
+            "SELECT prompt FROM prompt_queue WHERE source = 'supervisor-handoff' AND target = 'sup-two'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(s2_handoff.contains("OPEN OPERATOR ASKS (3)"), "{s2_handoff}");
+    for text in [old_cmd_text, term_text, unc_text] {
+        assert_eq!(
+            s2_handoff.matches(text).count(),
+            1,
+            "each open ask must appear exactly once in S2 digest: {s2_handoff}"
+        );
+    }
+
+    // Operator repeats the unread Commander ask in S2 (newer ID & timestamp) while
+    // `old_cmd` was already retargeted into `sess-2`.
+    let new_cmd = queue
+        .enqueue_operator_message(
+            "commander:fixture@Phone",
+            "sup-two",
+            old_cmd_text,
+            Some("sess-2"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    let new_cmd_at = queue.queued_prompt(new_cmd).unwrap().unwrap().created_at.to_rfc3339();
+
+    // Negative control: unrelated reply leaves all asks open; then an ordinary
+    // reply without explicit `reply_to` closes only `term_ask`.
+    for (summary, message) in [
+        ("Worker update", "Worker check passed on cas-9999."),
+        ("Refund list done", "Exported the refund list to refunds.csv."),
+    ] {
+        let reply = serde_json::json!({
+            "schema_version": 2,
+            "kind": "status",
+            "device_id": "*",
+            "summary": summary,
+            "message": message,
+        });
+        queue
+            .record_operator_turn(&cas_store::OperatorTurn {
+                source: "supervisor",
+                target: "operator",
+                prompt: &reply.to_string(),
+                factory_session: Some("sess-2"),
+                metadata: cas_store::OperatorTurnMetadata {
+                    summary: Some(summary),
+                    origin: Some(&cas_store::QueueOrigin::Daemon),
+                    kind: Some("status"),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+    }
+
+    handle_session_end(
+        &HookInput {
+            session_id: "s2-id".into(),
+            reason: Some("prompt_input_exit".into()),
+            ..Default::default()
+        },
+        Some(&root),
+    )
+    .unwrap();
+
+    // S3 starts in a fresh session and claims S2's handoff.
+    env.set("CAS_AGENT_NAME", "sup-three");
+    env.set("CAS_FACTORY_SESSION", "sess-3");
+    handle_session_start(
+        &HookInput {
+            session_id: "s3-id".into(),
+            ..Default::default()
+        },
+        Some(&root),
+    )
+    .unwrap();
+
+    let s3_handoff: String = rusqlite::Connection::open(root.join("cas.db"))
+        .unwrap()
+        .query_row(
+            "SELECT prompt FROM prompt_queue WHERE source = 'supervisor-handoff' AND target = 'sup-three'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(s3_handoff.contains("OPEN OPERATOR ASKS (2)"), "{s3_handoff}");
+    assert!(
+        !s3_handoff.contains(term_text),
+        "ordinary successor reply without reply_to must close inherited ask: {s3_handoff}"
+    );
+    assert_eq!(s3_handoff.matches(unc_text).count(), 1, "{s3_handoff}");
+    assert_eq!(s3_handoff.matches(old_cmd_text).count(), 1, "{s3_handoff}");
+    assert!(s3_handoff.contains(&format!("Commander #{unc_cmd} delivery uncertain")) && s3_handoff.contains("Do not replay"), "{s3_handoff}");
+
+    let receipt_path = s3_handoff
+        .lines()
+        .find_map(|line| line.strip_prefix("Receipt: "))
+        .unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(receipt_path).unwrap()).unwrap();
+    let asks = receipt["operator_asks"].as_array().unwrap();
+    assert_eq!(asks.len(), 3, "{asks:?}");
+    assert_eq!(asks[0]["id"], term_ask);
+    assert_eq!(asks[0]["status"], "answered");
+    assert_eq!(asks[0]["at"], term_at.to_rfc3339());
+    assert_eq!(asks[1]["id"], unc_cmd);
+    assert_eq!(asks[1]["status"], "uncertain");
+    assert_eq!(asks[1]["at"], unc_at);
+    // Retained newest ID & timestamp after older retargeting, ordered last by original time.
+    assert_eq!(asks[2]["id"], new_cmd);
+    assert_eq!(asks[2]["status"], "unanswered");
+    assert_eq!(asks[2]["at"], new_cmd_at);
+
+    // FC-4 + Codex cap sibling: threaded `[CAS reply: ...]` pending Commander ask
+    // deduplicated by a newer plain ask renders once in OPEN OPERATOR ASKS, and
+    // skipped Commander pending rows must not exhaust Codex's 2-row cap and hide
+    // reminders or earlier receipt pointers.
+    let dir2 = tempfile::TempDir::new().unwrap();
+    let root2 = dir2.path().join(".cas");
+    std::fs::create_dir_all(&root2).unwrap();
+    use cas_store::{AgentStore as _, PromptQueueStore as _, ReminderStore as _};
+    let agents2 = cas_store::SqliteAgentStore::open(&root2).unwrap();
+    agents2.init().unwrap();
+    let queue2 = cas_store::SqlitePromptQueueStore::open(&root2).unwrap();
+    queue2.init().unwrap();
+    let reminders2 = cas_store::SqliteReminderStore::open(&root2).unwrap();
+    reminders2.init().unwrap();
+
+    let mut c0 = Agent::new_with_role("c0-id".into(), "codex-zero".into(), AgentRole::Supervisor);
+    c0.machine_id = Some(machine.clone());
+    c0.factory_session = Some("codex-0".into());
+    c0.registered_at = base - chrono::Duration::minutes(2);
+    agents2.register(&c0).unwrap();
+    handle_session_end(
+        &HookInput {
+            session_id: c0.id.clone(),
+            reason: Some("prompt_input_exit".into()),
+            ..Default::default()
+        },
+        Some(&root2),
+    )
+    .unwrap();
+
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_AGENT_NAME", "codex-one");
+    env.set("CAS_FACTORY_SESSION", "codex-1");
+    env.set("CAS_HOOK_HARNESS", "codex");
+    handle_session_start(
+        &HookInput {
+            session_id: "c1-id".into(),
+            ..Default::default()
+        },
+        Some(&root2),
+    )
+    .unwrap();
+
+    let hotfix_text = "Deploy the hotfix.";
+    let threaded_attr = serde_json::json!({
+        "in_reply_to": 5,
+        "reply_text": hotfix_text,
+    });
+    let _threaded_old = queue2
+        .enqueue_operator_message(
+            "commander:fixture@Phone",
+            "codex-one",
+            &format!("[CAS reply: explicitly acknowledges notification_id=5]\n{hotfix_text}"),
+            Some("codex-1"),
+            None,
+            None,
+            false,
+            Some(&threaded_attr),
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    let _plain_new = queue2
+        .enqueue_operator_message(
+            "commander:fixture@Phone",
+            "codex-one",
+            hotfix_text,
+            Some("codex-1"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    let second_cmd_text = "Sync the metrics snapshot.";
+    let _second_cmd = queue2
+        .enqueue_operator_message(
+            "commander:fixture@Phone",
+            "codex-one",
+            second_cmd_text,
+            Some("codex-1"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    reminders2
+        .create(
+            "c1-id",
+            None,
+            "Check canary error budget",
+            cas_store::ReminderTriggerType::Time,
+            Some(chrono::Utc::now() + chrono::Duration::minutes(10)),
+            None,
+            None,
+            3600,
+            Some("codex-1"),
+        )
+        .unwrap();
+
+    handle_session_end(
+        &HookInput {
+            session_id: "c1-id".into(),
+            reason: Some("prompt_input_exit".into()),
+            ..Default::default()
+        },
+        Some(&root2),
+    )
+    .unwrap();
+
+    env.set("CAS_AGENT_NAME", "codex-two");
+    env.set("CAS_FACTORY_SESSION", "codex-2");
+    env.set("CAS_HOOK_HARNESS", "codex");
+    handle_session_start(
+        &HookInput {
+            session_id: "c2-id".into(),
+            ..Default::default()
+        },
+        Some(&root2),
+    )
+    .unwrap();
+
+    let codex_handoff: String = rusqlite::Connection::open(root2.join("cas.db"))
+        .unwrap()
+        .query_row(
+            "SELECT prompt FROM prompt_queue WHERE source = 'supervisor-handoff' AND target = 'codex-two'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(codex_handoff.contains("OPEN OPERATOR ASKS (2)"), "{codex_handoff}");
+    assert_eq!(
+        codex_handoff.matches(hotfix_text).count(),
+        1,
+        "threaded + plain duplicate pending ask must render once: {codex_handoff}"
+    );
+    assert!(
+        !codex_handoff.contains("[CAS reply:"),
+        "suppressed threaded pending ask must not leak into Pending asks and blockers: {codex_handoff}"
+    );
+    assert!(
+        codex_handoff.contains("Check canary error budget"),
+        "skipped Commander rows must not exhaust Codex cap and hide reminder: {codex_handoff}"
+    );
+    assert!(
+        codex_handoff.contains("- Earlier receipt: "),
+        "skipped Commander rows must not exhaust Codex cap and hide earlier receipt pointer: {codex_handoff}"
+    );
+}

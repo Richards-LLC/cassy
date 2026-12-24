@@ -702,6 +702,39 @@ impl SqlitePromptQueueStore {
         }
         Ok(report)
     }
+
+    pub(super) fn supervisor_answered_impl(&self, session: &str, prompt_id: i64) -> Result<bool> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT EXISTS (
+                SELECT 1 FROM prompt_queue r
+                 WHERE r.source = 'supervisor'
+                   AND r.target = 'operator' AND r.id > ?2
+                   AND json_valid(r.prompt)
+                   AND COALESCE(r.kind, json_extract(r.prompt, '$.kind'), 'answer') IN ('answer', 'status')
+                   AND (
+                       (r.factory_session = ?1 AND (
+                           (json_extract(r.prompt, '$.reply_to') = ?2
+                            AND coalesce(json_extract(r.prompt, '$.reply_to_session'), ?1) = ?1)
+                           OR EXISTS (SELECT 1 FROM json_each(r.prompt, '$.answered_ids') WHERE value = ?2)
+                       ))
+                       OR (json_extract(r.prompt, '$.reply_to_session') = ?1
+                           AND (json_extract(r.prompt, '$.reply_to') = ?2
+                                OR EXISTS (SELECT 1 FROM json_each(r.prompt, '$.answered_ids') WHERE value = ?2)))
+                       OR (EXISTS (SELECT 1 FROM prompt_queue q WHERE q.id = ?2 AND q.factory_session = ?1)
+                           AND EXISTS (SELECT 1 FROM json_each(r.prompt, '$.answered_ids') WHERE value = ?2))
+                   )
+                UNION ALL
+                SELECT 1 FROM commander_explicit_answers a JOIN prompt_queue r ON r.id = a.reply_id
+                 WHERE a.prompt_id = ?2
+                   AND COALESCE(r.kind, json_extract(r.prompt, '$.kind'), 'answer') IN ('answer', 'status')
+                   AND (r.factory_session = ?1
+                        OR (json_valid(r.prompt) AND json_extract(r.prompt, '$.reply_to_session') = ?1)
+                        OR EXISTS (SELECT 1 FROM prompt_queue q WHERE q.id = ?2 AND q.factory_session = ?1))
+            )",
+        )?;
+        Ok(stmt.query_row(params![session, prompt_id], |row| row.get(0))?)
+    }
 }
 
 #[cfg(test)]

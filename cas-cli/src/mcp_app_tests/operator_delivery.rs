@@ -583,3 +583,223 @@ async fn operator_send_without_a_commander_is_held_and_connected_sends_still_que
     let response = response_text(service.message_send(request()).await.expect("queued"));
     assert!(response.contains("Commander status queued"), "unknown state still queues: {response}");
 }
+
+/// cas-8069: explicit MCP `kind=answer in_reply_to=<id>` authorizes inherited
+/// verified Commander asks (even when originally targeting a predecessor's name)
+/// and inherited processed terminal asks, while refusing foreign-session,
+/// unverified, non-predecessor, and non-operator rows.
+#[tokio::test(flavor = "current_thread")]
+async fn cas_8069_explicit_mcp_answer_allows_inherited_asks_and_rejects_foreign_or_unverified() {
+    let _env = TestEnvGuard::with_optional_vars(&[
+        ("CAS_AGENT_ROLE", None),
+        ("CAS_AGENT_NAME", None),
+        ("CAS_FACTORY_SESSION", None),
+        ("CAS_SUPERVISOR_NAME", None),
+    ]);
+    let temp = tempfile::tempdir().expect("temporary Cassy root");
+    let cas_root = temp.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).expect("Cassy root");
+
+    let agents = crate::store::open_agent_store(&cas_root).expect("agent store");
+    let queue = crate::store::open_prompt_queue_store(&cas_root).expect("prompt queue");
+    let machine = "mcp-machine-8069";
+    let base = chrono::Utc::now() - chrono::Duration::minutes(5);
+    let stamp = cas_store::OperatorStamp {
+        operator: "Fixture".into(),
+        device_id: "phone-1".into(),
+        device_label: "Phone".into(),
+        scopes: vec!["message:send".into()],
+        verified: true,
+    };
+
+    let mut pred = Agent::new("pred-id".into(), "pred-unique-name".into());
+    pred.role = AgentRole::Supervisor;
+    pred.machine_id = Some(machine.into());
+    pred.factory_session = Some("factory-prev".into());
+    pred.registered_at = base;
+    agents.register(&pred).unwrap();
+
+    let cmd_inherited = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "pred-unique-name",
+            "Check deployment status.",
+            Some("factory-prev"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    queue.mark_transport_delivered(cmd_inherited).unwrap();
+
+    let term_inherited = queue
+        .record_terminal_transcript_turn(
+            "factory-prev",
+            "pane-prev",
+            "turn-prev-1",
+            "Export the audit log.",
+            base + chrono::Duration::seconds(10),
+        )
+        .unwrap();
+
+    let cmd_unverified = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "pred-unique-name",
+            "Unverified request.",
+            Some("factory-prev"),
+            None,
+            None,
+            false,
+            None,
+            &cas_store::OperatorStamp {
+                verified: false,
+                ..stamp.clone()
+            },
+        )
+        .unwrap()
+        .id();
+    queue.mark_transport_delivered(cmd_unverified).unwrap();
+
+    let term_foreign = queue
+        .record_terminal_transcript_turn(
+            "factory-other",
+            "pane-other",
+            "turn-other-1",
+            "Foreign session question.",
+            base + chrono::Duration::seconds(15),
+        )
+        .unwrap();
+    let cmd_foreign = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "other-supervisor",
+            "Foreign supervisor question.",
+            Some("factory-other"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    let worker_msg = queue
+        .enqueue_urgent_with_outcome(
+            "worker-1",
+            "s2-renamed",
+            "Worker ping",
+            Some("factory-now"),
+            None,
+            None,
+            false,
+            Some(&cas_store::QueueOrigin::Daemon),
+        )
+        .unwrap()
+        .id();
+
+    agents.graceful_shutdown(&pred.id).unwrap();
+
+    let mut succ = Agent::new("succ-id".into(), "s2-renamed".into());
+    succ.role = AgentRole::Supervisor;
+    succ.machine_id = Some(machine.into());
+    succ.factory_session = Some("factory-now".into());
+    succ.registered_at = base + chrono::Duration::minutes(1);
+    agents.register(&succ).unwrap();
+    let sqlite_agents = cas_store::SqliteAgentStore::open(&cas_root).expect("sqlite agent store");
+    let claimed = sqlite_agents.claim_supervisor_handoffs(&succ).unwrap();
+    assert_eq!(claimed.len(), 1);
+    sqlite_agents
+        .mark_supervisor_handoff_queued(&claimed[0].id, &succ)
+        .unwrap();
+
+    // Enqueue a newer same-text repeat in the successor session so unified
+    // deduplication picks the newer ID while still preserving explicit
+    // `in_reply_to` authorization for `cmd_inherited`.
+    let _cmd_repeat = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "s2-renamed",
+            "Check deployment status.",
+            Some("factory-now"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+
+    let core = crate::mcp::CasCore::with_daemon(cas_root.clone(), None, None);
+    core.set_agent_id_for_testing(succ.id.clone());
+    #[cfg(feature = "mcp-proxy")]
+    let service = CasService::new(core, None);
+    #[cfg(not(feature = "mcp-proxy"))]
+    let service = CasService::new(core);
+
+    let send = |reply_to: i64, message: &str| -> AgentRequest {
+        serde_json::from_value(serde_json::json!({
+            "action": "message",
+            "target": "operator",
+            "kind": "answer",
+            "in_reply_to": reply_to,
+            "summary": "answer",
+            "message": message,
+        }))
+        .expect("operator reply request")
+    };
+
+    // Positive: inherited Commander ask (predecessor-named) and inherited terminal ask.
+    let cmd_resp = response_text(
+        service
+            .message_send(send(cmd_inherited, "Deployment is healthy."))
+            .await
+            .expect("inherited verified Commander ask is authorized"),
+    );
+    assert!(cmd_resp.contains("Device: phone-1"), "{cmd_resp}");
+    assert!(queue.supervisor_answered("factory-prev", cmd_inherited).unwrap());
+
+    let term_resp = response_text(
+        service
+            .message_send(send(term_inherited, "Exported audit.csv."))
+            .await
+            .expect("inherited terminal ask is authorized"),
+    );
+    assert!(term_resp.contains("Device: *"), "{term_resp}");
+    assert!(queue.supervisor_answered("factory-prev", term_inherited).unwrap());
+
+    let replies = queue.peek_operator_replies("factory-now", 10).unwrap();
+    assert_eq!(replies.len(), 2);
+    for (row, expected_id) in replies.iter().zip([cmd_inherited, term_inherited]) {
+        let payload: serde_json::Value = serde_json::from_str(&row.prompt).unwrap();
+        assert_eq!(payload["reply_to"], expected_id);
+        assert_eq!(payload["reply_to_session"], "factory-prev");
+    }
+
+    // Negative controls: unverified, foreign terminal, foreign supervisor, and non-operator rows.
+    for (id, session) in [
+        (cmd_unverified, "factory-prev"),
+        (term_foreign, "factory-other"),
+        (cmd_foreign, "factory-other"),
+        (worker_msg, "factory-now"),
+    ] {
+        let err = service
+            .message_send(send(id, "Should be refused."))
+            .await
+            .expect_err(&format!("row {id} must be refused"));
+        assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS, "row {id}");
+        assert!(
+            !queue.supervisor_answered(session, id).unwrap(),
+            "refused row {id} must stay unanswered"
+        );
+    }
+    assert_eq!(
+        queue.peek_operator_replies("factory-now", 10).unwrap().len(),
+        2,
+        "refused replies must not queue anything"
+    );
+}

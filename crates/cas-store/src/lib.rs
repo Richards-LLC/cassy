@@ -123,7 +123,10 @@ pub use agent_identity::{resolve_agent_identity, task_assignee_matches_agent};
 pub use agent_store::{
     AGENT_SCHEMA, AGENT_SESSION_END_SCHEMA, AgentStore, LeaseHistoryEntry, SqliteAgentStore,
     factory_name_extends,
-    continuity::{SessionEnd as SupervisorLaneSnapshot, same_registration},
+    continuity::{
+        InheritedOpenAsk, SessionEnd as SupervisorLaneSnapshot, match_inherited_asks_in_reply,
+        match_inherited_terminal_prompt, same_registration, strip_cas_reply_prefix,
+    },
 };
 
 // Event store for activity tracking (sidecar)

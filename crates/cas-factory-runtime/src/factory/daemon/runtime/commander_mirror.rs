@@ -595,6 +595,11 @@ fn scan_transcripts(
             state.cursors.remove(&agent.id);
             continue;
         }
+        let agent_store = cas_store::SqliteAgentStore::open(root).ok();
+        let has_claimed_handoffs = agent_store
+            .as_ref()
+            .and_then(|store| store.supervisor_handoffs_claimed_by(agent).ok())
+            .is_some_and(|handoffs| !handoffs.is_empty());
         let mut notes = progress_notes(&values, cli).into_iter()
             .filter(|note| note.at >= notes_since).peekable();
         'turn: for turn in turns {
@@ -613,15 +618,40 @@ fn scan_transcripts(
             if resumed_since.is_some_and(|floor| turn.completed_at < floor) {
                 continue;
             }
-            // cas-5c89: the answer to a question the operator typed in the
-            // terminal threads under that question, and is mirrored even if it
-            // completed before mirroring started; other turns are not
-            // backfilled, so first activation never floods an old transcript.
+            let at_or_before = if cli == cas_mux::SupervisorCli::Agy {
+                turn.completed_at + chrono::Duration::milliseconds(999)
+            } else {
+                turn.completed_at
+            };
+            let inherited_asks = if has_claimed_handoffs {
+                agent_store
+                    .as_ref()
+                    .and_then(|store| store.inherited_asks_for_supervisor_at(agent, at_or_before).ok())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            // cas-5c89 / cas-8069: the answer to a question the operator typed
+            // in the terminal threads under that question, including open
+            // terminal asks inherited from a claimed predecessor handoff.
+            let mut inherited_terminal_session = None;
             let terminal_question = match turn.prompt.as_deref()
                 .filter(|prompt| !cas_workflow::mail_text::is_harness_prompt(prompt))
-                .map(|prompt| queue.terminal_operator_turn_near(
-                    session, prompt, turn.started_at, TERMINAL_TURN_MATCH_SECS,
-                )).transpose()
+                .map(|prompt| -> cas_store::Result<Option<i64>> {
+                    let current = queue.terminal_operator_turn_near(
+                        session, prompt, turn.started_at, TERMINAL_TURN_MATCH_SECS,
+                    )?;
+                    if current.is_some() {
+                        Ok(current)
+                    } else if let Some(inherited) =
+                        cas_store::match_inherited_terminal_prompt(&inherited_asks, prompt)
+                    {
+                        inherited_terminal_session = inherited.factory_session.clone();
+                        Ok(Some(inherited.id))
+                    } else {
+                        Ok(None)
+                    }
+                }).transpose()
             {
                 Ok(id) => id.flatten(),
                 Err(error) => {
@@ -652,10 +682,14 @@ fn scan_transcripts(
                         continue 'turn;
                     }
                 };
-                if row.factory_session.as_deref() == Some(session)
+                let same_session_target = row.factory_session.as_deref() == Some(session)
+                    && (row.target == "supervisor" || row.target == agent.name);
+                let inherited_commander = inherited_asks
+                    .iter()
+                    .any(|ask| ask.authorizes_commander(*id));
+                if (same_session_target || inherited_commander)
                     && row.origin.as_ref().and_then(cas_store::QueueOrigin::verified_device_id).is_some()
                     && row.source.starts_with("commander:")
-                    && (row.target == "supervisor" || row.target == agent.name)
                 {
                     // The answer goes to one device, so a Codex turn settles
                     // only that device's questions.
@@ -672,6 +706,54 @@ fn scan_transcripts(
             if before_activation && prior.is_none() {
                 continue;
             }
+            let text = bounded_reply(&crate::ai_enrichment::redact_secrets(turn.text).0);
+            if text.is_empty()
+                || (prior.is_none() && terminal_question.is_none() && no_action_reply(&text)) {
+                continue;
+            }
+            // cas-8069: a successor's ordinary pane reply (no explicit reply_to
+            // and not answering a different operator prompt) closes inherited
+            // open asks it substantively answers.
+            let mut inherited_reply_to = None;
+            let mut inherited_reply_session = None;
+            let mut inherited_device = None;
+            if prior.is_none() && terminal_question.is_none() && !inherited_asks.is_empty() {
+                let mut combined = cas_store::match_inherited_asks_in_reply(&inherited_asks, &text);
+                if !combined.is_empty() {
+                    combined.sort_by_key(|ask| ask.id);
+                    let initial_primary = combined
+                        .iter()
+                        .rev()
+                        .find(|ask| ask.is_commander())
+                        .or_else(|| combined.last())
+                        .copied()
+                        .expect("non-empty matched inherited asks");
+                    if cli == cas_mux::SupervisorCli::Codex && initial_primary.device_id.is_some() {
+                        let primary_device = initial_primary.device_id.as_deref();
+                        combined.retain(|ask| {
+                            ask.device_id.is_none() || ask.device_id.as_deref() == primary_device
+                        });
+                    }
+                    let primary = combined
+                        .iter()
+                        .rev()
+                        .find(|ask| ask.is_commander())
+                        .or_else(|| combined.last())
+                        .copied()
+                        .expect("non-empty matched inherited asks");
+                    inherited_reply_to = Some(primary.id);
+                    inherited_reply_session = primary.factory_session.clone();
+                    let devices: HashSet<Option<&str>> =
+                        combined.iter().map(|ask| ask.device_id.as_deref()).collect();
+                    if devices.len() == 1 {
+                        inherited_device = primary.device_id.clone();
+                    }
+                    for ask in &combined {
+                        answered.insert(ask.id);
+                        answered.extend(ask.related_ids.iter().copied());
+                    }
+                }
+            }
             let device = prior
                 .as_ref()
                 .and_then(|row| {
@@ -679,12 +761,8 @@ fn scan_transcripts(
                         .as_ref()
                         .and_then(cas_store::QueueOrigin::verified_device_id)
                 })
+                .or(inherited_device.as_deref())
                 .unwrap_or("*");
-            let text = bounded_reply(&crate::ai_enrichment::redact_secrets(turn.text).0);
-            if text.is_empty()
-                || (prior.is_none() && terminal_question.is_none() && no_action_reply(&text)) {
-                continue;
-            }
             let summary: String = text
                 .lines()
                 .next()
@@ -692,12 +770,26 @@ fn scan_transcripts(
                 .chars()
                 .take(120)
                 .collect();
-            let kind = if prior.is_some() || terminal_question.is_some() {
+            let reply_to = prior
+                .as_ref()
+                .map(|row| row.id)
+                .or(terminal_question)
+                .or(inherited_reply_to);
+            let kind = if reply_to.is_some() {
                 crate::factory::OperatorTurnKind::Answer
             } else {
                 crate::factory::OperatorTurnKind::Status
             };
-            let reply_to = prior.as_ref().map(|row| row.id).or(terminal_question);
+            let reply_to_origin = if let Some(row) = prior.as_ref() {
+                row.factory_session.as_deref()
+            } else if terminal_question.is_some() {
+                inherited_terminal_session.as_deref()
+            } else {
+                inherited_reply_session.as_deref()
+            };
+            let reply_to_session = reply_to_origin
+                .filter(|origin_session| !origin_session.is_empty() && *origin_session != session)
+                .map(str::to_owned);
             if let Some(primary) = reply_to {
                 answered.remove(&primary);
             }
@@ -727,7 +819,7 @@ fn scan_transcripts(
                 // Inline Markdown images resolve via prompt_queue.attachments;
                 // leaving payload.attachments empty avoids duplicate attachment cards.
                 attachments: Vec::new(),
-                reply_to_session: None,
+                reply_to_session,
                 task_id: None,
             };
             let Ok(encoded) = serde_json::to_string(&payload) else {
@@ -753,15 +845,15 @@ fn scan_transcripts(
                 }
                 // An explicit answer may already have reached the device.
                 // Refresh its inputs without changing that immutable reply.
-                Ok(created) if reply_to.is_some() && state.published_answers.insert(key) => {
-                    if created.is_none() {
+                Ok(created) => {
+                    if reply_to.is_some() && state.published_answers.insert(key) && created.is_none()
+                    {
                         for id in reply_to.into_iter().chain(payload.answered_ids) {
                             state.receipt_next_poll.remove(&id);
                             state.pending_operator_receipts.insert(id);
                         }
                     }
                 }
-                Ok(_) => {}
             }
         }
         for note in notes {

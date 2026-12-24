@@ -285,4 +285,249 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     let queued = queue.peek(10).unwrap();
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].task_id.as_deref(), Some(delivery.id.as_str()));
+
+    // cas-5bb2: shutting down a worker mid-repair with an unmerged parked
+    // delivery must preserve branch, tip, worktree and spawn protections
+    // (transitioning to AwaitingMerge rather than Open), allow request_changes
+    // and replacement spawn, and still return an ordinary task to Open/ready.
+    use crate::ui::factory::app::render_and_ops::epic_workers::{
+        CrashCleanup, WorkerRetirement, assign_task_to_new_worker, crash_cleanup_io,
+        settle_retired_worker_bindings,
+    };
+    use crate::worktree::{WorktreeConfig, WorktreeManager};
+    use cas_types::{AgentStatus, FactoryBranchStart, WorkTarget};
+
+    let git = |args: &[&str]| {
+        let output = crate::bounded_process::Command::new("git")
+            .current_dir(project.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let anchor = delivery.deliverables.factory_branch_anchor.clone().unwrap();
+    let base = git(&["rev-parse", "origin/main"]);
+    let bare = project.path().join("origin.git");
+    let repair_branch = "factory/proud-hound-30-cas-repair";
+    let blocked_branch = "factory/proud-hound-30-cas-blocked";
+    git(&[
+        "push",
+        bare.to_str().unwrap(),
+        &format!("{anchor}:refs/heads/{repair_branch}"),
+        &format!("{anchor}:refs/heads/{blocked_branch}"),
+    ]);
+    let target = WorkTarget {
+        repo_selector: "project:pending-fixture".into(),
+        target_branch: "main".into(),
+    };
+
+    let mut repair = Task::new("cas-repair".into(), "Mid-repair parked delivery".into());
+    repair.status = TaskStatus::InProgress;
+    repair.assignee = Some("proud-hound-30".into());
+    repair.deliverables.work_target = Some(target.clone());
+    repair.deliverables.merge_conflicted = true;
+    repair.deliverables.factory_branch_start = Some(FactoryBranchStart {
+        work_target: target.clone(),
+        assignee: "proud-hound-30".into(),
+        branch: repair_branch.into(),
+        base_sha: base.clone(),
+    });
+    repair.deliverables.record_park(Some(repair_branch), Some(&anchor), Some("proud-hound-30"));
+    tasks.add(&repair).unwrap();
+    tasks
+        .add_dependency(&Dependency::new(
+            repair.id.clone(),
+            "cas-active".into(),
+            DependencyType::ParentChild,
+        ))
+        .unwrap();
+
+    let mut blocked_repair = Task::new("cas-blocked-repair".into(), "Blocked mid-repair delivery".into());
+    blocked_repair.status = TaskStatus::Blocked;
+    blocked_repair.assignee = Some("proud-hound-30".into());
+    blocked_repair.deliverables.work_target = Some(target.clone());
+    blocked_repair.deliverables.factory_branch_start = Some(FactoryBranchStart {
+        work_target: target,
+        assignee: "proud-hound-30".into(),
+        branch: blocked_branch.into(),
+        base_sha: base,
+    });
+    blocked_repair
+        .deliverables
+        .record_park(Some(blocked_branch), Some(&anchor), Some("proud-hound-30"));
+    tasks.add(&blocked_repair).unwrap();
+    tasks
+        .add_dependency(&Dependency::new(
+            blocked_repair.id.clone(),
+            "cas-active".into(),
+            DependencyType::ParentChild,
+        ))
+        .unwrap();
+    tasks
+        .patch_execution_state(
+            &blocked_repair.id,
+            &json!({"blocked_hold": {"reason": "repair paused", "who": "proud-hound-30-session", "when": "2026-12-23T00:00:00Z"}}),
+        )
+        .unwrap();
+
+    let mut ordinary = Task::new("cas-ordinary".into(), "Ordinary in-progress task".into());
+    ordinary.status = TaskStatus::InProgress;
+    ordinary.assignee = Some("proud-hound-30".into());
+    tasks.add(&ordinary).unwrap();
+    tasks
+        .add_dependency(&Dependency::new(
+            ordinary.id.clone(),
+            "cas-active".into(),
+            DependencyType::ParentChild,
+        ))
+        .unwrap();
+
+    let mut manager = WorktreeManager::new(
+        project.path(),
+        WorktreeConfig {
+            enabled: true,
+            base_path: cas.join("worktrees").to_string_lossy().into_owned(),
+            branch_prefix: "factory/".into(),
+            auto_merge: false,
+            cleanup_on_close: false,
+            promote_entries_on_merge: false,
+        },
+    )
+    .unwrap();
+    let worker_wt = manager.create_for_worker("proud-hound-30").unwrap();
+    let mut worker = Agent::new_with_role(
+        "proud-hound-30-session".into(),
+        "proud-hound-30".into(),
+        AgentRole::Worker,
+    );
+    worker.pid = Some(u32::MAX - 1);
+    cas_runtime::process_liveness::stamp_pid_fingerprint(&mut worker, u32::MAX - 1);
+    worker
+        .metadata
+        .insert("clone_path".into(), worker_wt.path.display().to_string());
+    agents.register(&worker).unwrap();
+    assert!(agents.try_claim(&repair.id, &worker.id, 600, Some("repair")).unwrap().is_success());
+    assert!(agents.try_claim(&ordinary.id, &worker.id, 600, Some("work")).unwrap().is_success());
+
+    let held = agents.graceful_shutdown(&worker.id).unwrap();
+    assert_eq!(agents.get(&worker.id).unwrap().status, AgentStatus::Shutdown);
+    assert!(agents.get_lease(&repair.id).unwrap().is_none());
+    assert!(agents.get_lease(&ordinary.id).unwrap().is_none());
+    let retired = agents.get(&worker.id).unwrap();
+    settle_retired_worker_bindings(
+        &cas,
+        agents.as_ref(),
+        &retired,
+        &held,
+        WorkerRetirement::Shutdown,
+    );
+
+    let after_repair = tasks.get(&repair.id).unwrap();
+    assert_eq!(after_repair.status, TaskStatus::AwaitingMerge);
+    assert_eq!(after_repair.assignee.as_deref(), Some("proud-hound-30"));
+    assert_eq!(after_repair.deliverables.parked_branch.as_deref(), Some(repair_branch));
+    assert_eq!(after_repair.deliverables.factory_branch_anchor.as_deref(), Some(anchor.as_str()));
+    assert_eq!(
+        crate::pending_delivery::pending_branch(&cas, tasks.as_ref(), &after_repair),
+        Some(repair_branch)
+    );
+    let remote_tip = git(&["ls-remote", "--heads", "origin", &format!("refs/heads/{repair_branch}")]);
+    assert_eq!(remote_tip.split_whitespace().next(), Some(anchor.as_str()));
+
+    let cleanup = crash_cleanup_io(&CrashCleanup {
+        cas_dir: cas.clone(),
+        factory_session: None,
+        worker: "proud-hound-30".into(),
+        worktree: manager.worker_removal_plan("proud-hound-30"),
+    });
+    assert!(cleanup.worktree.is_none());
+    assert!(worker_wt.path.is_dir());
+
+    let after_blocked = tasks.get(&blocked_repair.id).unwrap();
+    assert_eq!(after_blocked.status, TaskStatus::AwaitingMerge);
+    assert_eq!(after_blocked.assignee.as_deref(), Some("proud-hound-30"));
+    assert_eq!(after_blocked.deliverables.parked_branch.as_deref(), Some(blocked_branch));
+    assert_eq!(after_blocked.deliverables.factory_branch_anchor.as_deref(), Some(anchor.as_str()));
+    let blocked_state = tasks.get_execution_state(&blocked_repair.id).unwrap().unwrap_or_default();
+    assert!(blocked_state.get("blocked_hold").is_none());
+
+    // Spawn protection stays intact until the supervisor declines the delivery.
+    let blocked_spawn = serde_json::from_value(json!({
+        "action": "spawn_workers", "task_id": repair.id,
+        "cli": "grok", "isolate": true, "worker_names": "repair-replacement"
+    }))
+    .unwrap();
+    let error = service.factory_spawn_workers_in(&context, blocked_spawn).await.unwrap_err();
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+    assert_eq!(
+        error.data,
+        Some(json!({"code": "delivery_awaiting_merge", "task_id": repair.id, "branch": repair_branch}))
+    );
+
+    // Ready queue excludes pending repair deliveries and includes the ordinary task.
+    let ready_res = service
+        .task(Parameters(serde_json::from_value(json!({
+            "action": "ready", "epic": "cas-active"
+        })).unwrap()))
+        .await
+        .unwrap();
+    let ready_text: String = ready_res
+        .content
+        .iter()
+        .filter_map(|item| item.as_text().map(|t| t.text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!ready_text.contains(repair.id.as_str()));
+    assert!(!ready_text.contains(blocked_repair.id.as_str()));
+    assert!(ready_text.contains(ordinary.id.as_str()));
+
+    // Negative control: ordinary task with no parked delivery returned to Open + unassigned.
+    let after_ordinary = tasks.get(&ordinary.id).unwrap();
+    assert_eq!(after_ordinary.status, TaskStatus::Open);
+    assert!(after_ordinary.assignee.is_none());
+
+    // Store-level request_changes succeeds directly on the formerly-blocked delivery too.
+    cas_store::request_changes_for_parked_delivery(
+        &cas,
+        &blocked_repair.id,
+        "fixture-supervisor",
+        "Resume blocked repair after worker shutdown",
+    )
+    .unwrap();
+    assert_eq!(tasks.get(&blocked_repair.id).unwrap().status, TaskStatus::Open);
+
+    // Supervisor can decline and resume repair without deadlocking, preserving the original branch/tip.
+    let decline_repair = Parameters(serde_json::from_value(json!({
+        "action": "request_changes", "id": repair.id,
+        "reason": "Resume repair on a replacement worker while preserving prior commits."
+    })).unwrap());
+    let response = service.task(decline_repair).await.unwrap();
+    assert_ne!(response.is_error, Some(true), "{response:?}");
+    let declined_repair = tasks.get(&repair.id).unwrap();
+    assert_eq!(declined_repair.status, TaskStatus::Open);
+    assert!(declined_repair.deliverables.factory_branch_anchor.is_none());
+    assert!(declined_repair.deliverables.parked_branch.is_none());
+    assert!(declined_repair.deliverables.historical_factory_branch_anchors.contains(&anchor));
+    let remote_tip_after = git(&["ls-remote", "--heads", "origin", &format!("refs/heads/{repair_branch}")]);
+    assert_eq!(remote_tip_after.split_whitespace().next(), Some(anchor.as_str()));
+
+    let resume_spawn = serde_json::from_value(json!({
+        "action": "spawn_workers", "task_id": repair.id,
+        "cli": "grok", "isolate": true, "worker_names": "repair-replacement"
+    }))
+    .unwrap();
+    let response = service.factory_spawn_workers_in(&context, resume_spawn).await.unwrap();
+    assert_ne!(response.is_error, Some(true), "{response:?}");
+    let queued = queue.peek(10).unwrap();
+    assert!(queued.iter().any(|item| item.task_id.as_deref() == Some(repair.id.as_str())));
+    assert!(assign_task_to_new_worker(&cas, &repair.id, "repair-replacement"));
+    let reassigned = tasks.get(&repair.id).unwrap();
+    assert_eq!(reassigned.assignee.as_deref(), Some("repair-replacement"));
+    assert_eq!(reassigned.status, TaskStatus::Open);
+    assert!(reassigned.deliverables.historical_factory_branch_anchors.contains(&anchor));
 }

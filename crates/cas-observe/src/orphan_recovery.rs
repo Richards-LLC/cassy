@@ -287,7 +287,8 @@ pub fn keep_live_worker_leases(
     }
 }
 
-/// Returns true if the task was parked to Open.
+/// Returns true if the task was parked (to AwaitingMerge when an unmerged
+/// pending delivery exists, or to Open otherwise).
 fn park_orphaned_task(
     cas_root: &Path,
     task_store: &Arc<dyn TaskStore>,
@@ -315,17 +316,41 @@ fn park_orphaned_task(
 
     let prior_status = task.status;
     let prior_assignee = task.assignee.clone();
-    task.status = TaskStatus::Open;
-    task.assignee = None;
+    let pending_delivery = cas_delivery::pending_delivery::pending_branch(
+        cas_root,
+        task_store.as_ref(),
+        &task,
+    )
+    .map(str::to_string);
     let ts = Utc::now().format("%Y-%m-%d %H:%M");
-    let audit = format!(
-        "[{ts}] ⚠ orphan recovery: worker vanished mid-task — parked {prior_status:?}→Open \
-         (prior assignee: {}, worker: {} / {}, reason: {reason}). \
-         Use `task action=reset` only if still stuck; task is now claimable.",
-        prior_assignee.as_deref().unwrap_or("<none>"),
-        agent.name,
-        &agent.id[..8.min(agent.id.len())],
-    );
+    let audit = if let Some(branch) = pending_delivery {
+        // cas-5bb2: a worker stopping mid-repair while an unmerged delivery is
+        // still pending must not drop the task to Open, where spawn_workers
+        // refuses and request_changes rejects Open. Park it at AwaitingMerge
+        // with its assignee, branch, tip and deliverables intact.
+        task.status = TaskStatus::AwaitingMerge;
+        format!(
+            "[{ts}] ⚠ orphan recovery: worker stopped mid-task while unmerged delivery `{branch}` \
+             remained pending — parked {prior_status:?}→AwaitingMerge \
+             (assignee preserved: {}, worker: {} / {}, reason: {reason}). \
+             Review or merge the pending delivery, or decline it with `task action=request_changes` \
+             before spawning or reassigning a worker.",
+            prior_assignee.as_deref().unwrap_or("<none>"),
+            agent.name,
+            &agent.id[..8.min(agent.id.len())],
+        )
+    } else {
+        task.status = TaskStatus::Open;
+        task.assignee = None;
+        format!(
+            "[{ts}] ⚠ orphan recovery: worker vanished mid-task — parked {prior_status:?}→Open \
+             (prior assignee: {}, worker: {} / {}, reason: {reason}). \
+             Use `task action=reset` only if still stuck; task is now claimable.",
+            prior_assignee.as_deref().unwrap_or("<none>"),
+            agent.name,
+            &agent.id[..8.min(agent.id.len())],
+        )
+    };
     task.notes = if task.notes.is_empty() {
         audit
     } else {

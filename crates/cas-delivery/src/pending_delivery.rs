@@ -5,7 +5,6 @@ use cas_store::TaskStore;
 use cas_types::Task;
 
 use crate::bounded_process::{Command, Deadline, run_command};
-use crate::host::Application;
 use crate::git_evidence::{git_commit_is_ancestor, git_merge_base, is_safe_git_refname};
 
 pub trait DeliveryHooks {
@@ -106,9 +105,11 @@ pub fn pending_branch<'task>(
         return Some(branch);
     }
 
-    Application
-        .has_open_pull(&repo, branch, &|head_branch, head| {
-            head_branch == branch && (head == anchor || (unmerged && on_delivery(head)))
+    crate::host::try_host()
+        .is_some_and(|host| {
+            host.has_open_pull(&repo, branch, &|head_branch, head| {
+                head_branch == branch && (head == anchor || (unmerged && on_delivery(head)))
+            })
         })
         .then_some(branch)
 }

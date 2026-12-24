@@ -50,6 +50,11 @@ pub fn install(host: &'static dyn DeliveryHost) {
     let _ = HOST.set(host);
 }
 
+/// The installed host, when the application has registered one.
+pub(crate) fn try_host() -> Option<&'static dyn DeliveryHost> {
+    HOST.get().copied()
+}
+
 /// The installed host.
 ///
 /// # Panics

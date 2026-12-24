@@ -728,6 +728,13 @@ fn release_worker_task_bindings_tasks_only(
         }
         let now = chrono::Utc::now();
         let interrupted = interruption.filter(|_| t.status != cas_types::TaskStatus::Open);
+        let pending_delivery = if interrupted.is_none() {
+            cas_delivery::pending_delivery::pending_branch(cas_dir, task_store, &t)
+                .map(str::to_string)
+        } else {
+            None
+        };
+        let prior_status = t.status;
         if let Some(interruption) = interrupted {
             let note = format!(
                 "[{}] ⏸ Interrupted: factory session {} ended ({}) while {worker_name} held this \
@@ -739,13 +746,26 @@ fn release_worker_task_bindings_tasks_only(
             );
             t.notes = if t.notes.is_empty() { note } else { format!("{}\n\n{note}", t.notes) };
             t.status = cas_types::TaskStatus::Blocked;
+        } else if let Some(branch) = pending_delivery.as_deref() {
+            // cas-5bb2: preserve unmerged parked deliveries across shutdown /
+            // binding release instead of dropping them to Open + unassigned.
+            let note = format!(
+                "[{}] ⚠ Worker {worker_name} stopped while unmerged delivery `{branch}` remained \
+                 pending — parked {prior_status:?}→AwaitingMerge (assignee preserved: {}). \
+                 Review or merge the pending delivery, or decline it with `task action=request_changes` \
+                 before spawning or reassigning a worker.",
+                now.format("%Y-%m-%d %H:%M"),
+                t.assignee.as_deref().unwrap_or("<none>"),
+            );
+            t.notes = if t.notes.is_empty() { note } else { format!("{}\n\n{note}", t.notes) };
+            t.status = cas_types::TaskStatus::AwaitingMerge;
         } else {
             t.status = cas_types::TaskStatus::Open;
             t.assignee = None;
         }
         t.updated_at = now;
-        match (task_store.update(&t), interrupted) {
-            (Ok(_), Some(interruption)) => {
+        match (task_store.update(&t), interrupted, pending_delivery) {
+            (Ok(_), Some(interruption), _) => {
                 let hold = cas_types::TaskBlockedHold {
                     reason: format!(
                         "Interrupted mid-task: factory session {} ended ({}); evidence in task notes.",
@@ -761,7 +781,16 @@ fn release_worker_task_bindings_tasks_only(
                 }
                 settled.held += 1;
             }
-            (Ok(_), None) => {
+            (Ok(_), None, Some(branch)) => {
+                clear_departed_block(task_store, &t.id);
+                tracing::info!(
+                    task_id = %t.id,
+                    worker_name,
+                    %branch,
+                    "cas-5bb2: preserved pending delivery at AwaitingMerge on worker shutdown"
+                );
+            }
+            (Ok(_), None, None) => {
                 clear_departed_block(task_store, &t.id);
                 settled.released += 1;
                 tracing::info!(
@@ -770,7 +799,7 @@ fn release_worker_task_bindings_tasks_only(
                     "cas-7a94: released task binding on worker shutdown/cancel"
                 );
             }
-            (Err(e), _) => {
+            (Err(e), _, _) => {
                 tracing::error!(
                     task_id = %t.id, worker_name, error = %e,
                     "cas-7a94: failed to clear assignee on worker shutdown"
@@ -810,7 +839,8 @@ pub fn release_preassign_if_bound(
     if matches!(
         task.status,
         cas_types::TaskStatus::Closed | cas_types::TaskStatus::AwaitingMerge
-    ) {
+    ) || cas_delivery::pending_delivery::pending_branch(cas_dir, &*store, &task).is_some()
+    {
         return;
     }
     if let Err(e) = cas_store::release_qa_claim_for_reviewer(cas_dir, task_id, worker_name) {

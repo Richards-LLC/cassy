@@ -77,6 +77,7 @@ export function commandPaletteMarkup(input: {
         <section class="palette-group" data-palette-group="conversations" role="group" aria-labelledby="palette-group-conversations">
           <h3 id="palette-group-conversations" class="palette-group-heading" data-testid="palette-group-heading">Conversations</h3>
           ${input.sessionCommands || '<p class="palette-empty">No live conversations yet.</p>'}
+          <button type="button" class="palette-command" data-palette-action="broadcast"><span>Message all your supervisors</span><small>Broadcast to every live one you own</small></button>
         </section>
         <section class="palette-group" data-palette-group="machines" role="group" aria-labelledby="palette-group-machines">
           <h3 id="palette-group-machines" class="palette-group-heading" data-testid="palette-group-heading">Machines</h3>

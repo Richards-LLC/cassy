@@ -1677,6 +1677,19 @@ function openAccounts(): void {
   });
 }
 
+let broadcastSheet: Promise<import("./broadcast-panel").BroadcastSheet> | undefined;
+function openBroadcast(): void {
+  broadcastSheet ??= import("./broadcast-panel").then(({ BroadcastSheet }) => new BroadcastSheet({
+    machines: () => [...machines.values()].map(({ id, label, scopes }) => ({ id, label, scopes })),
+    preview: (machineId, signal) => launchConnection(machineId).previewBroadcast(signal),
+    send: (machineId, request) => launchConnection(machineId).sendBroadcast(request),
+  }));
+  void broadcastSheet.then(sheet => sheet.open()).catch(() => {
+    broadcastSheet = undefined;
+    toast("Could not open the broadcast. Try again or reload Commander.", { failure: true });
+  });
+}
+
 let appearanceSheet: Promise<import("./appearance-panel").AppearanceSheet> | undefined;
 function openAppearance(): void {
   appearanceSheet ??= import("./appearance-panel").then(({ AppearanceSheet }) => new AppearanceSheet(themes));
@@ -6917,6 +6930,8 @@ function bindCommandPalette(palette: HTMLDialogElement): void {
   }
   const paletteAppearance = palette.querySelector<HTMLButtonElement>("[data-palette-action='appearance']");
   if (paletteAppearance) paletteAppearance.onclick = () => { closePalette(); openAppearance(); };
+  const paletteBroadcast = palette.querySelector<HTMLButtonElement>("[data-palette-action='broadcast']");
+  if (paletteBroadcast) paletteBroadcast.onclick = () => { closePalette(); openBroadcast(); };
   const paletteDefaultTheme = palette.querySelector<HTMLButtonElement>("[data-palette-action='default-theme']");
   if (paletteDefaultTheme) paletteDefaultTheme.onclick = () => { void themes.restoreDefault(); markAppearanceCommands(palette); closePalette(); };
   const paletteDormant = palette.querySelector<HTMLButtonElement>("[data-palette-action='dormant']");

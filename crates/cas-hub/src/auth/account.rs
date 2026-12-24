@@ -124,6 +124,16 @@ pub(super) fn enrollment_for(state: &PersistedState, device: &DeviceSession) -> 
 }
 
 impl AuthStore {
+    /// The account this device is verified into, if any.
+    pub fn enrolled_account(&self, context: &AuthContext) -> Result<Option<String>> {
+        let state = self.read_lock()?;
+        let device = state.devices.iter().find(|device| device.device_id == context.device_id);
+        Ok(match device.map(|device| enrollment_for(&state, device)) {
+            Some(AccountEnrollment::Enrolled { account_id, .. }) => Some(account_id),
+            _ => None,
+        })
+    }
+
     /// Issue a one-use challenge to an authenticated device session.
     pub fn issue_account_challenge(
         &self,

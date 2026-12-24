@@ -13,6 +13,7 @@ import { CoalescedRefresh } from "./catalog-refresh";
 import { dpopHeaders } from "./dpop";
 import { uploadRequest } from "./upload-transport";
 import { localNetworkAccessHelp } from "./local-network-access";
+import type { BroadcastPreview, BroadcastRecipient, BroadcastSend } from "./broadcast-panel";
 import type { ArtifactView, ArtifactViewResult } from "./artifact-open";
 import { SessionLaunchGrantError } from "./session-launch-access";
 import type { BrowseListing, LaunchProfiles, LaunchRequest, LaunchTiming, LaunchResult, LaunchTarget, ProjectCatalog } from "./launch-session";
@@ -1050,6 +1051,16 @@ export class HubConnectionSupervisor {
    */
   async operation(session: string, body: { op_id: string; op: Record<string, unknown>; expected: Record<string, unknown> }): Promise<{ op_id: string; outcome?: Record<string, unknown> }> {
     return this.request("POST", `/v1/sessions/${encodeURIComponent(session)}/operations`, body);
+  }
+
+  /** The operator's own live supervisors on this machine, as a broadcast would reach them (GH #2931). */
+  async previewBroadcast(signal: AbortSignal): Promise<BroadcastPreview> {
+    return this.request("GET", "/v1/broadcast", undefined, signal);
+  }
+
+  /** Send one message to the confirmed supervisors. A repeated `client_ref` returns the first answer. */
+  async sendBroadcast(body: BroadcastSend): Promise<{ recipients: BroadcastRecipient[] }> {
+    return this.request("POST", "/v1/broadcast", body);
   }
 
   /**

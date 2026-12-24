@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { renderMarkdown } from "./markdown-renderer";
+import { hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
+
+// jsdom has no modal dialog: the stubs open and close it and fire `close` as a browser does.
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { if (!this.open) return; this.open = false; this.dispatchEvent(new Event("close")); };
+});
+afterEach(() => { document.querySelector<HTMLDialogElement>("dialog.stage")?.close(); document.body.replaceChildren(); });
+
+function reply(source: string): HTMLElement {
+  const root = document.createElement("div"); root.append(...renderMarkdown(document, source));
+  return root;
+}
+const alts = (root: ParentNode, selector: string) => [...root.querySelectorAll<HTMLImageElement>(`${selector} img`)].map(image => image.alt);
+
+it("sets three or more adjacent pictures in one contact sheet, and leaves a pair, a comparison and a run broken by prose alone", () => {
+  const sheet = reply("Every screen:\n\n![Home](a.png)\n![Phone](b.png)\n![Tablet](c.png)\n\n![Watch](d.png)\n\nDone.");
+  const grid = sheet.querySelector<HTMLElement>(".contact-sheet")!;
+  expect(sheet.querySelectorAll(".contact-sheet")).toHaveLength(1);
+  expect(grid.getAttribute("role")).toBe("group");
+  expect(grid.getAttribute("aria-label")).toBe("4 images");
+  // Each stays its own button, in the reply's order, with nothing between them to draw as blank lines.
+  expect([...grid.childNodes].map(node => (node as HTMLElement).className)).toEqual(Array(4).fill("markdown-image"));
+  expect(alts(grid, ".markdown-image")).toEqual(["Home", "Phone", "Tablet", "Watch"]);
+  expect([...grid.parentElement!.childNodes]).toEqual([grid]);
+  expect([...sheet.querySelectorAll("p")].map(paragraph => paragraph.textContent?.trim())).toEqual(["Every screen:", "", "Done."]);
+
+  expect(reply("![Home](a.png)\n\n![Phone](b.png)").querySelector(".contact-sheet")).toBeNull();
+  expect(reply("![Home](a.png)\n\nThen:\n\n![Phone](b.png)\n\n![Tablet](c.png)").querySelector(".contact-sheet")).toBeNull();
+  // A Before and After pair is a comparison, never two cells of a sheet.
+  const mixed = reply("![Before](a.png)\n\n![After](b.png)\n\n![Home](c.png)\n\n![Phone](d.png)\n\n![Tablet](e.png)");
+  expect(alts(mixed, ".image-compare")).toEqual(["Before", "After"]);
+  expect(alts(mixed, ".contact-sheet")).toEqual(["Home", "Phone", "Tablet"]);
+});
+
+it("opens a reply's pictures and file cards in one Stage, in the order drawn, with a comparison as one item", async () => {
+  const root = reply("![Before: home](a.png)\n\n![After: home](b.png)\n\n![Home](c.png)\n![Phone](d.png)\n![Tablet](e.png)\n\n/repo/shot.png");
+  document.body.append(root);
+  const resolve = vi.fn(async (reference: string) => ({ ok: true as const, view: { artifact_id: reference, url: `https://machine.test/${reference}`, ...(reference.startsWith("file-") ? { name: "shot.png", mime: "image/png" } : {}) } }));
+  const nodes = [...root.children] as HTMLElement[];
+  hydrateReplyImages(nodes, resolve); hydrateReplyFiles(nodes, resolve);
+  const pictures = [...root.querySelectorAll<HTMLElement>(".markdown-image")];
+  await vi.waitFor(() => expect(pictures.every(picture => picture.querySelector("img")!.getAttribute("src"))).toBe(true));
+  // A picture that has not arrived opens nothing.
+  pictures[3]!.click();
+  expect(document.querySelector("dialog.stage")).toBeNull();
+  for (const picture of pictures) picture.querySelector("img")!.dispatchEvent(new Event("load"));
+  await vi.waitFor(() => expect(root.querySelector(".reply-file-card")).not.toBeNull());
+
+  const stage = () => document.querySelector<HTMLDialogElement>("dialog.stage");
+  const shown = async () => {
+    await vi.waitFor(() => expect(stage()?.open).toBe(true));
+    return [stage()!.querySelector(".stage-title")!.textContent, stage()!.querySelector(".stage-position")!.textContent];
+  };
+  // The sheet's second picture is third in the turn: the comparison before it is one item.
+  pictures[3]!.click();
+  expect(await shown()).toEqual(["Phone", "3 / 5"]);
+  expect([...stage()!.querySelectorAll(".stage-tile")].map(tile => tile.getAttribute("aria-label"))).toEqual([
+    "Before: home / After: home, 1 of 5", "Home, 2 of 5", "Phone, 3 of 5", "Tablet, 4 of 5", "shot.png, 5 of 5",
+  ]);
+  stage()!.close();
+  // Either half of the comparison opens the one comparison.
+  for (const half of pictures.slice(0, 2)) {
+    half.click();
+    expect(await shown()).toEqual(["Before: home / After: home", "1 / 5"]);
+    stage()!.close();
+  }
+  root.querySelector<HTMLButtonElement>('[aria-label="Open shot.png"]')!.click();
+  expect(await shown()).toEqual(["shot.png", "5 / 5"]);
+});

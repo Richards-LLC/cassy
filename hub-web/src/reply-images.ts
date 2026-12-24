@@ -94,6 +94,11 @@ export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
   /** Draw `together` where its first image stood; paragraphs it emptied go. */
   const gather = (together: readonly HTMLElement[], arrange: () => HTMLElement) => {
     const parents = together.map(image => image.parentElement!);
+    // The line breaks that sat between them would each draw as an empty line.
+    for (let at = 1; at < together.length; at++) {
+      const gap = document.createRange(); gap.setStartAfter(together[at - 1]!); gap.setEndBefore(together[at]!);
+      gap.deleteContents();
+    }
     const marker = document.createTextNode(""); together[0]!.before(marker);
     marker.replaceWith(arrange());
     for (const parent of parents) if (parent.tagName === "P" && !parent.children.length && !parent.textContent?.trim()) parent.remove();

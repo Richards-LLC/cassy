@@ -86,13 +86,14 @@ export async function imageViewer(viewport: HTMLElement, item: StageItem, host: 
   };
   const setZoom = (value: number, most = MAX_ZOOM) => {
     if (!ready) return;
-    zoom = Math.max(1, Math.min(most, value));
+    // 1:1 and fit width may pass 8×; zooming in from there holds, never steps back.
+    zoom = Math.max(1, Math.min(value, Math.max(most, zoom)));
     if (zoom === 1) { x = 0; y = 0; }
     draw();
   };
   const fitWidth = () => {
     if (!image.clientWidth) return;
-    setZoom(canvas.getBoundingClientRect().width / image.clientWidth);
+    setZoom(canvas.getBoundingClientRect().width / image.clientWidth, Infinity);
     // A tall screenshot starts at its top.
     y = Infinity; draw();
   };

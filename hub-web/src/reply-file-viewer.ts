@@ -33,7 +33,7 @@ export async function openReplyFile(opener: HTMLElement, file: ArtifactRef, fetc
       await pdfPreview(viewport, url.href, file.name, true);
     } else {
       const { documentPreview } = await import("./reply-documents");
-      await documentPreview(viewport, file, url.href);
+      await documentPreview(viewport, file, url.href, fetchView);
     }
   } catch { if (dialog.isConnected) viewport.textContent = "Couldn't load the file. Close and open it again to retry."; }
 }

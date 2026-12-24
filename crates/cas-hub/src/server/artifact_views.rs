@@ -148,18 +148,27 @@ pub(super) async fn visual_page<R: SessionReadModel>(
     headers: HeaderMap,
 ) -> Response {
     use crate::hub::visual_pages::{
-        PAGE_MIME_ALLOWLIST, SUB_ASSET_MIME_ALLOWLIST, declare_scheme, page_csp, page_scheme,
+        PAGE_MIME_ALLOWLIST, SUB_ASSET_MIME_ALLOWLIST, declare_scheme, local_page_csp, page_csp,
+        page_scheme,
     };
     let Some(held) = state.pages.resolve(&ticket, Instant::now()) else {
         return generic_not_found();
     };
     let is_page = artifact == held.page;
+    // GH #2987: a reply's local file is one self-contained document. Its
+    // ticket opens no sibling, and its policy names no hub source.
+    let local = held.page.starts_with(super::local_image::LOCAL_FILE_PREFIX);
+    if local && !is_page {
+        return generic_not_found();
+    }
     let allowlist = if is_page {
         PAGE_MIME_ALLOWLIST
     } else {
         SUB_ASSET_MIME_ALLOWLIST
     };
-    let Ok(policy) = HeaderValue::from_str(&page_csp(&held.context.controller_origin)) else {
+    let origin = &held.context.controller_origin;
+    let policy = if local { local_page_csp(origin) } else { page_csp(origin) };
+    let Ok(policy) = HeaderValue::from_str(&policy) else {
         return generic_not_found();
     };
     let mut response = super::artifact_proxy::fetch_session_artifact(
@@ -173,6 +182,14 @@ pub(super) async fn visual_page<R: SessionReadModel>(
     .await;
     // A page is navigated to, never read by script: no origin may read it.
     response.headers_mut().remove("access-control-allow-origin");
+    if local && response.status().is_success() {
+        // The local file resolver proved UTF-8 text; say so, as a file with
+        // no charset of its own would otherwise be read as Latin-1.
+        response.headers_mut().insert(
+            "content-type",
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+    }
     if let Some(scheme) = query.theme.as_deref().and_then(page_scheme)
         && response.status() == StatusCode::OK
         && is_page

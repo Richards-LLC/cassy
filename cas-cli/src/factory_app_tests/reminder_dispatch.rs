@@ -31,10 +31,25 @@ async fn idle_supervisor_reminder_wakes_once(ci: bool) {
         // cas-6e355: a busy pane holds the CI wake with nothing delivered...
         let name = daemon.app.supervisor_name().to_string();
         daemon.pane_silent_since.insert(name.clone(), Instant::now());
-        daemon.process_prompt_queue().await.unwrap();
         let queue = open_prompt_queue_store(daemon.app.cas_dir()).unwrap();
-        let held = queue.message_delivery_report(id).unwrap().unwrap();
+        // cas-bd327b45: on a loaded host the wake read can outlive its 250 ms
+        // evidence, so the first pass selects the row and decides nothing.
+        daemon.queue_jobs.prompt_preparation.read_delay = Duration::from_millis(275);
+        daemon.process_prompt_queue().await.unwrap();
+        let mut held = queue.message_delivery_report(id).unwrap().unwrap();
+        assert_eq!(held.stage, cas_store::DeliveryStage::Selected, "{held:?}");
+        // The queue keeps that batch and re-reads it until the gate decides.
+        daemon.queue_jobs.prompt_preparation.read_delay = Duration::ZERO;
+        let decided = tokio::time::timeout(Duration::from_secs(10), async {
+            while held.stage == cas_store::DeliveryStage::Selected {
+                daemon.process_prompt_queue().await.unwrap();
+                held = queue.message_delivery_report(id).unwrap().unwrap();
+                tokio::task::yield_now().await;
+            }
+        }).await;
+        assert!(decided.is_ok(), "the gate never decided the selected row");
         assert_eq!(held.stage, cas_store::DeliveryStage::Gated, "{held:?}");
+        assert_eq!(held.retry.delivery_attempts, 0, "{held:?}");
         assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
         assert!(teams_messages(&daemon).is_empty());
         // ...and becoming idle wakes it without waiting for the re-nudge

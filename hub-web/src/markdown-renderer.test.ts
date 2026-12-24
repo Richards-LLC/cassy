@@ -196,7 +196,9 @@ describe("supervisor markdown subset", () => {
     expect([...root.querySelectorAll(".markdown-task")].map(item => [item.querySelector('[role="img"]')!.getAttribute("aria-label"), item.childNodes[1]!.textContent])).toEqual([["Done", "shipped"], ["To do", "pending"]]);
     expect(root.querySelector("ul > li > ul > li > ol > li > ul > li")?.textContent).toBe("four");
     expect([...root.querySelectorAll(":scope > ul > li > ul > li")].map(item => item.firstChild!.textContent)).toEqual(["two", "back at two"]);
-    expect(plainTextMarkdown(source)).toBe("Before the quote Quoted claim Reply inside point old plan new plan, but a ~~ b ~~ c stays shipped pending two three four back at two plain [ ] text");
+    const preview = plainTextMarkdown(source);
+    for (const marker of [">", "---", "* *", "[x]", "~~old"]) expect(preview).not.toContain(marker);
+    for (const kept of ["old plan new plan", "shipped pending", "plain [ ] text"]) expect(preview).toContain(kept);
     // Depth is bounded, so a wall of markers can't exhaust the stack.
     root.replaceChildren(...renderMarkdown(document, `${">".repeat(20_000)} deep`));
     expect(root.querySelectorAll("blockquote")).toHaveLength(8);

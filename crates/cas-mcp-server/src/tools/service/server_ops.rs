@@ -74,6 +74,29 @@ impl Application {
 
 }
 
+/// Registry name prefix of an emulator leased by `cas qa android`; the console port follows.
+pub const ANDROID_EMULATOR_PREFIX: &str = "android-emulator-";
+
+/// Where the leased emulator on `port` keeps its gigabyte-sized disk overlays.
+pub fn android_tmp_dir(root: &Path, port: u16) -> std::path::PathBuf {
+    root.join("android").join("tmp").join(port.to_string())
+}
+
+/// Reap a leased emulator's process group, then its overlays, which a killed
+/// emulator cannot delete itself.
+pub fn stop_android_emulator(root: &Path, record: &RegisteredServer) -> io::Result<()> {
+    if let StopOutcome::RefusedUnverified(liveness) = Application::stop(root, record)? {
+        return Err(io::Error::other(format!(
+            "pid {} is no longer the leased emulator ({liveness:?}); nothing was signalled",
+            record.pid
+        )));
+    }
+    if let Some(port) = record.expected_port {
+        let _ = std::fs::remove_dir_all(android_tmp_dir(root, port));
+    }
+    Ok(())
+}
+
 const DEFAULT_SERVER_LIST_LIMIT: usize = 20;
 const MAX_SERVER_LIST_LIMIT: usize = 50;
 const SERVER_LINE_BYTES: usize = 512;
@@ -225,6 +248,29 @@ fn owns_server(record: &RegisteredServer, caller: &crate::types::Agent) -> bool 
 }
 
 impl CasService {
+    /// GH #2914: a cancelled, closed or parked task no longer needs its emulators.
+    pub(super) async fn release_android_leases_after_task_end(&self, task_id: &str) {
+        use cas_types::TaskStatus::{AwaitingMerge, Cancelled, Closed};
+        let ended = self.inner.open_task_store().ok().and_then(|store| store.get(task_id).ok())
+            .is_some_and(|task| matches!(task.status, AwaitingMerge | Cancelled | Closed));
+        if !ended {
+            return;
+        }
+        let (root, task_id) = (self.inner.cas_root.clone(), task_id.to_string());
+        let _ = tokio::task::spawn_blocking(move || {
+            for record in server_registry::list(&root).unwrap_or_default() {
+                if record.state == ServerState::Running
+                    && record.name.starts_with(ANDROID_EMULATOR_PREFIX)
+                    && record.owner_task.as_deref() == Some(task_id.as_str())
+                    && let Err(error) = stop_android_emulator(&root, &record)
+                {
+                    tracing::warn!(task_id, server = %record.name, %error, "could not release an Android emulator lease");
+                }
+            }
+        })
+        .await;
+    }
+
     pub(super) fn server_caller(&self) -> Option<crate::types::Agent> {
         let id = self.inner.get_registered_agent_id_read_only().ok()?;
         self.inner.open_agent_store().ok()?.get(&id).ok()

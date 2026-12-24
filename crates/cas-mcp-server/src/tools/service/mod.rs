@@ -498,6 +498,7 @@ impl CasService {
                         }
                         mutation_receipt::task_committed(&event_task_id);
                         this.db_branch_after_task_end(&event_task_id).await;
+                        this.release_android_leases_after_task_end(&event_task_id).await;
                     }
                     result
                 }
@@ -505,6 +506,7 @@ impl CasService {
                     let result = this.task_cancel(req).await;
                     if result.is_ok() {
                         this.db_branch_after_task_end(&event_task_id).await;
+                        this.release_android_leases_after_task_end(&event_task_id).await;
                     }
                     result
                 }

@@ -852,6 +852,53 @@
         "admit-production": {
           "hidden": true
         },
+        "android": {
+          "subcommands": {
+            "act": {
+              "args": true,
+              "subcommands": {
+                "key": {
+                  "args": true
+                },
+                "open": {
+                  "args": true
+                },
+                "swipe": {
+                  "args": true
+                },
+                "tap": {
+                  "args": true
+                },
+                "type": {
+                  "args": true
+                }
+              }
+            },
+            "capture": {
+              "args": true
+            },
+            "check-release": {
+              "args": true
+            },
+            "index": {
+              "args": true
+            },
+            "lease": {},
+            "list": {},
+            "release": {
+              "args": true
+            },
+            "snapshot-load": {
+              "args": true
+            },
+            "snapshot-save": {
+              "args": true
+            },
+            "walk": {
+              "args": true
+            }
+          }
+        },
         "author-override": {
           "args": true
         },

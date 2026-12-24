@@ -40,6 +40,8 @@ use requests::{coord_req, factory_req};
 #[path = "factory_mcp_ops_test/responses.rs"]
 mod responses;
 use responses::{get_text, queued_notification_id, worker_status_block};
+#[path = "factory_mcp_ops_test/worker_caps.rs"]
+mod worker_caps;
 #[path = "factory_mcp_ops_test/worker_context_status_tests.rs"]
 mod worker_context_status_tests;
 
@@ -1631,16 +1633,17 @@ async fn spawn_workers_admits_against_inherited_user_max_workers_cas_65b9_in_iso
     spawn().await.expect("inherited user limit 20 admits a 10th worker");
     assert_eq!(env.spawn_queue().peek(10).unwrap().len(), 1);
 
+    // The queued spawn holds a slot too: 9 live and 1 starting.
     let project = env.cas_root.join("config.toml");
     let original = std::fs::read_to_string(&project).unwrap_or_default();
     std::fs::write(&project, format!("{original}\n[factory]\nmax_workers = 9\n")).unwrap();
     let refused = spawn().await.unwrap_err().message;
-    assert!(refused.contains("9/9") && refused.contains("source: project"), "{refused}");
+    assert!(refused.contains("10/9") && refused.contains("source: project"), "{refused}");
 
     std::fs::write(&project, original).unwrap();
     std::fs::remove_file(user.join("config.toml")).unwrap();
     let refused = spawn().await.unwrap_err().message;
-    assert!(refused.contains("9/8") && refused.contains("source: default"), "{refused}");
+    assert!(refused.contains("10/8") && refused.contains("source: default"), "{refused}");
 }
 
 /// GH #2118: the project cap counts this project's workers; the user cap
@@ -1681,13 +1684,7 @@ async fn spawn_respects_project_and_machine_worker_caps_cas_08db_in_isolated_chi
         other_agents.register(&agent).unwrap();
     };
     for index in 0..7 { register_other(index); }
-    let sessions = user.join("sessions");
-    std::fs::create_dir_all(&sessions).unwrap();
-    std::fs::write(sessions.join("other.json"), serde_json::json!({
-        "name": "other", "created_at": "2026-11-18T15:06:00Z", "daemon_pid": 0,
-        "socket_path": "/nonexistent", "supervisor": {"name": "other-sup", "pid": null, "worktree_path": null},
-        "workers": [], "project_dir": other.path().display().to_string(),
-    }).to_string()).unwrap();
+    worker_caps::write_other_session(&user, other.path());
     let spawn = |count| {
         let mut req = factory_req("spawn_workers");
         req.count = Some(count);
@@ -1696,8 +1693,8 @@ async fn spawn_respects_project_and_machine_worker_caps_cas_08db_in_isolated_chi
     spawn(1).await.expect("project 3/8 and machine 10/20 must admit a worker");
     assert_eq!(env.spawn_queue().peek(10).unwrap().len(), 1);
 
-    // A batch cannot exceed the project's remaining five slots.
-    let refused = spawn(6).await.unwrap_err();
+    // A batch cannot exceed the project's remaining four slots.
+    let refused = spawn(5).await.unwrap_err();
     assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_REQUEST);
     assert_eq!(env.spawn_queue().peek(10).unwrap().len(), 1);
 
@@ -1707,52 +1704,7 @@ async fn spawn_respects_project_and_machine_worker_caps_cas_08db_in_isolated_chi
     let refused = spawn(1).await.expect_err("project 8/8 must refuse with machine only 15/20");
     assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_REQUEST);
     assert_eq!(env.spawn_queue().peek(10).unwrap().len(), 1);
-    // Prowl, Dec 16: a task-bound spawn was admitted while an earlier one was
-    // still starting, and worker_status then read "project 9/8".
-    env.spawn_queue().clear().unwrap();
-    env.register_stale_worker_with_clone_path("dead-row", "/nonexistent", 3600);
-    let status = || async {
-        let response = env.service.factory_request(Parameters(factory_req("worker_status"))).await.unwrap();
-        get_text(&response).split_whitespace().collect::<Vec<_>>().join(" ")
-    };
-    let spawn_task = |id: &str| {
-        let mut req = factory_req("spawn_workers");
-        req.task_id = Some(id.into());
-        env.service.factory_request(Parameters(req))
-    };
-    for id in ["cas-cap1", "cas-cap2"] {
-        env.task_store().add(&Task::new(id.into(), id.into())).unwrap();
-    }
-    let text = status().await;
-    assert!(text.contains("project 8/8"), "the dead row holds no slot: {text}");
-    let refused = spawn_task("cas-cap1").await.unwrap_err().message;
-    assert!(refused.contains("project 8/8"), "{refused}");
-    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
-
-    let mut freed = env.agent_store().get(&added_workers[0]).unwrap();
-    freed.status = AgentStatus::Shutdown;
-    env.agent_store().update(&freed).unwrap();
-    assert!(status().await.contains("project 7/8"));
-    spawn_task("cas-cap1").await.expect("the freed slot admits one task-bound worker");
-    let queued = env.spawn_queue().peek(10).unwrap();
-    assert_eq!(queued.len(), 1);
-    // Queued, then taken by the daemon but not registered: the slot is held.
-    for state in [None, Some(cas_store::SpawnLifecycleState::Provisioning)] {
-        if let Some(state) = state {
-            env.spawn_queue().mark_processed(queued[0].id).unwrap();
-            env.spawn_queue().record_spawn_state(queued[0].id, state, None, None).unwrap();
-        }
-        let text = status().await;
-        assert!(text.contains("project 8/8"), "{text}");
-        let refused = spawn_task("cas-cap2").await.unwrap_err().message;
-        assert!(refused.contains("project 8/8"), "{refused}");
-    }
-    // A request its daemon abandoned must not hold the slot for good.
-    rusqlite::Connection::open(env.cas_root.join("cas.db")).unwrap()
-        .execute("UPDATE spawn_queue SET created_at = ?1", [(chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339()])
-        .unwrap();
-    assert!(status().await.contains("project 7/8"));
-
+    worker_caps::starting_spawn_holds_its_slot(&env, &added_workers[0]).await;
     for id in added_workers {
         let mut worker = env.agent_store().get(&id).unwrap();
         worker.status = AgentStatus::Shutdown;
@@ -1761,7 +1713,7 @@ async fn spawn_respects_project_and_machine_worker_caps_cas_08db_in_isolated_chi
     for index in 7..17 { register_other(index); }
     let refused = spawn(1).await.expect_err("machine 20/20 must refuse with project only 3/8");
     assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_REQUEST);
-    assert_eq!(env.spawn_queue().peek(10).unwrap().len(), 1);
+    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
 }
 
 #[tokio::test]

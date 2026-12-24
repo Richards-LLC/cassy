@@ -458,6 +458,10 @@ pub trait SpawnQueueStore: Send + Sync {
     /// including provisioning requests already removed from the pending queue.
     fn has_pending_spawn(&self, name: &str, factory_session: Option<&str>) -> Result<bool>;
 
+    /// Session and name of each worker that a spawn queued since `since` has
+    /// yet to register. A worker with no name yet gets one unique to its request.
+    fn starting_workers(&self, since: DateTime<Utc>) -> Result<Vec<(Option<String>, String)>>;
+
     /// Get count of pending requests
     fn pending_count(&self) -> Result<usize>;
 
@@ -1198,6 +1202,38 @@ impl SpawnQueueStore for SqliteSpawnQueueStore {
             }
         }
         Ok(false)
+    }
+
+    fn starting_workers(&self, since: DateTime<Utc>) -> Result<Vec<(Option<String>, String)>> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, count, worker_names, spawn_worker, spawn_completed_workers, factory_session
+             FROM spawn_queue
+             WHERE action = 'spawn' AND created_at >= ?
+               AND (COALESCE(spawn_state, 'queued') IN ('queued', 'provisioning', 'launched')
+                    OR spawn_completed_workers IS NOT NULL)",
+        )?;
+        let mut rows = stmt.query(params![since.to_rfc3339()])?;
+        let mut starting = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (id, requested): (i64, Option<String>) = (row.get(0)?, row.get(2)?);
+            let count = Self::spawn_worker_count(row.get(1)?, requested.clone());
+            let completed: Vec<Option<String>> = row.get::<_, Option<String>>(4)?
+                .map(|json| serde_json::from_str(&json))
+                .transpose()
+                .map_err(|error| crate::StoreError::Other(error.to_string()))?
+                .unwrap_or_default();
+            let session: Option<String> = row.get(5)?;
+            let mut names = Self::parse_worker_names(requested);
+            if names.is_empty() {
+                names.extend(row.get::<_, Option<String>>(3)?);
+            }
+            names.retain(|name| !completed.iter().flatten().any(|done| done == name));
+            names.extend((0..count).map(|slot| format!("spawn {id}.{slot}")));
+            names.truncate(count.saturating_sub(completed.len()));
+            starting.extend(names.into_iter().map(|name| (session.clone(), name)));
+        }
+        Ok(starting)
     }
 
     fn pending_count(&self) -> Result<usize> {

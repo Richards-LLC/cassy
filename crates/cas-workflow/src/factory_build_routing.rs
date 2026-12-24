@@ -20,6 +20,9 @@ pub trait BuildRoutingHooks {
 pub const CAPACITY_META: &str = "build_capacity_v1";
 pub const ROUTE_MARKER: &str = "BUILD_ROUTE: ";
 const FRESH_SECS: i64 = 90;
+/// A spawn that has not registered holds its worker slot for this long; a
+/// request its daemon abandoned then frees it.
+pub const SPAWN_IN_FLIGHT_MINUTES: i64 = 30;
 pub const ROUTE_LIFETIME_SECS: i64 = 15 * 60;
 pub const EXPIRED_MARKER: &str = "BUILD_ROUTE_EXPIRED: ";
 const UNSTAFFED_CAUSE: &str = "unstaffed_delivery";
@@ -99,7 +102,7 @@ fn idle_since(root: &Path, idle: bool, now: DateTime<Utc>) -> Option<DateTime<Ut
     Some(*since.entry(root.to_path_buf()).or_insert(now))
 }
 
-/// Machine-wide live workers, keyed by project so every surface that states
+/// Machine-wide live and starting workers, keyed by project so every surface that states
 /// the limit can also say whose workers fill it. Workers whose only task awaits
 /// a merge verdict are idle by design: they are counted apart and fill no slot.
 #[derive(Debug, Default)]
@@ -107,6 +110,8 @@ pub struct LiveWorkers {
     by_project: std::collections::BTreeMap<String, usize>,
     project_workers: usize,
     pub parked: usize,
+    /// Counted workers whose spawn is still queued or booting.
+    starting: usize,
 }
 
 impl LiveWorkers {
@@ -140,7 +145,8 @@ impl LiveWorkers {
         let project = config.project_max_workers().map(|limit| format!("; project {}/{limit}", self.project_workers))
             .unwrap_or_default();
         let parked = if self.parked == 0 { String::new() } else { format!("; {} parked awaiting merge", self.parked) };
-        format!("{}/{} live on this machine{breakdown}{project}{parked}", self.total(), config.machine_max_workers())
+        let starting = if self.starting == 0 { String::new() } else { format!("; {} of these still starting", self.starting) };
+        format!("{}/{} live on this machine{breakdown}{project}{starting}{parked}", self.total(), config.machine_max_workers())
     }
 }
 
@@ -168,7 +174,13 @@ pub fn live_worker_count(root: &Path) -> Result<usize, String> {
     live_workers(root).map(|workers| workers.total())
 }
 
+/// Queued and booting spawns hold their slot, so a second spawn cannot take it
+/// before the first worker registers.
 pub fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
+    worker_census(root, true)
+}
+
+fn worker_census(root: &Path, count_starting: bool) -> Result<LiveWorkers, String> {
     use std::collections::{HashMap, HashSet};
     let sessions = Application.sessions()?;
     let project_root = root.canonicalize().map_err(|error| error.to_string())?;
@@ -185,6 +197,8 @@ pub fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
     }
     let machine = cas_types::Agent::get_or_generate_machine_id();
     let mut workers = HashMap::new();
+    let mut starting = 0;
+    let since = Utc::now() - chrono::Duration::minutes(SPAWN_IN_FLIGHT_MINUTES);
     for root in roots {
         let agents = crate::store::open_agent_store(&root).map_err(|error| error.to_string())?;
         let tasks = crate::store::open_task_store_local(&root).ok();
@@ -199,6 +213,16 @@ pub fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
                 );
             }
         }
+        if count_starting {
+            let queue = crate::store::open_spawn_queue_store(&root).map_err(|error| error.to_string())?;
+            for (session, name) in queue.starting_workers(since).map_err(|error| error.to_string())? {
+                let key = (session.unwrap_or_else(|| root.display().to_string()), name);
+                workers.entry(key).or_insert_with(|| {
+                    starting += 1;
+                    (project_label(&root), root == project_root, false)
+                });
+            }
+        }
     }
     // A real pane process covers the registration gap; dead metadata names do not.
     for session in sessions {
@@ -210,7 +234,7 @@ pub fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
             }
         }
     }
-    let mut live = LiveWorkers::default();
+    let mut live = LiveWorkers { starting, ..Default::default() };
     for (project, local, parked) in workers.into_values() {
         if parked {
             live.parked += 1;
@@ -700,14 +724,15 @@ fn retire_unstaffed(
     Ok(true)
 }
 
-/// Worker slots a new spawn may take now: the same machine/project limit and
-/// host-pressure guard `spawn_workers` admits against. Unknown is full.
-pub fn free_worker_slots(root: &Path) -> usize {
+/// Worker slots for `enqueue_ready_workers`, which itself subtracts the spawns
+/// still starting: the machine/project limit and host-pressure guard
+/// `spawn_workers` admits against. Unknown is full.
+fn free_worker_slots(root: &Path) -> usize {
     let config = crate::config::Config::load(root).unwrap_or_default();
     if !crate::factory_build_guard::inspect_capacity(root, &config.factory()).violations().is_empty() {
         return 0;
     }
-    live_workers(root).map(|workers| workers.remaining(&config)).unwrap_or(0)
+    worker_census(root, false).map(|workers| workers.remaining(&config)).unwrap_or(0)
 }
 
 /// Settle an accepted ask nobody staffed, at its lifetime or on the

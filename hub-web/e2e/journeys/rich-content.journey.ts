@@ -755,7 +755,8 @@ for (const variant of variants) {
         // and Before shows through untouched outside the narrower After.
         const difference = compare.getByRole("button", { name: "Difference", exact: true });
         await difference.click(); await expect(difference).toHaveAttribute("aria-pressed", "true"); await expect(onion).toHaveAttribute("aria-pressed", "false");
-        await expect(slider).toBeDisabled();
+        // Hidden with nothing to slide, so it is found by class, not by role.
+        await expect(compare.locator(".image-compare-slider")).toBeDisabled();
         await expect(afterPicture).toHaveCSS("mix-blend-mode", "difference");
         await expect(afterPicture).toHaveCSS("opacity", "1");
         expect(Math.max(...await sample(0.4, 0.75)), "equal pixels cancel to black").toBeLessThan(40);

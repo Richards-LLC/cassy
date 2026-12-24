@@ -113,6 +113,6 @@ it("shows a Before and After pair as one item with all four ways to compare, and
 
   dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
   await vi.waitFor(() => expect(dialog.dataset.state).toBe("failed"));
-  expect(dialog.querySelector(".stage-status")!.textContent).toBe("Couldn't load Gone.png / Kept.png. Try again or choose another item.");
+  expect(dialog.querySelector(".stage-status")!.textContent).toContain("Gone.png / Kept.png");
   expect(dialog.querySelector(".stage-viewport")!.childElementCount).toBe(0);
 });

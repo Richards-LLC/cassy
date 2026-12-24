@@ -500,7 +500,12 @@ async fn nondefault_settings_control_worktrees_leases_and_tool_schemas() {
 
     let hb_req: CoordinationRequest =
         serde_json::from_value(json!({"action": "heartbeat", "id": worker.id})).unwrap();
-    service.coordination(Parameters(hb_req)).await.expect("MCP heartbeat succeeds");
+    let hb_res = service.coordination(Parameters(hb_req)).await.expect("MCP heartbeat succeeds");
+    let hb_text = extract_result_text(&hb_res);
+    assert!(
+        hb_text.contains("renewed 1 worktree lease(s)"),
+        "MCP heartbeat must accurately report renewed worktree lease count, got:\n{hb_text}"
+    );
     let wt_after_hb = agent_store.get_worktree_lease(&epic_wt.id).unwrap().expect("wt lease");
     assert!(
         wt_after_hb.remaining_secs() >= 7140,

@@ -79,6 +79,7 @@ pub(crate) fn collect_status_data(
                 t,
                 active_leases_by_task.get(t.id.as_str()).copied(),
                 None,
+                None,
                 now,
             )
         })

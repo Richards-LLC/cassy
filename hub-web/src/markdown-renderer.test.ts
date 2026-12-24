@@ -484,5 +484,14 @@ it("upgrades admitted bare, code and file URL paths while preserving refused mar
   }
   expect(writeText).toHaveBeenCalledTimes(paths.length);
   expect(root.querySelector('[aria-label="Open report.html"]')).not.toBeNull();
+  // Local clips, sound and drawings become cards of their own kind.
+  const media = { "/repo/walk.mp4": "video/mp4", "/repo/walk.webm": "video/webm", "/repo/note.mp3": "audio/mpeg", "/repo/note.opus": "audio/ogg", "/repo/chart.svg": "image/svg+xml", "/repo/shot.avif": "image/avif" };
+  root.replaceChildren(...renderMarkdown(document, Object.keys(media).join("\n\n")));
+  document.body.append(root);
+  hydrateReplyFiles([root], async reference => {
+    const path = atob(reference.slice(5).replace(/-/g, "+").replace(/_/g, "/")) as keyof typeof media;
+    return { ok: true as const, view: { artifact_id: reference, url: "https://machine.test/content?t=opaque", name: path.slice(6), mime: media[path] } };
+  });
+  await vi.waitFor(() => expect([...root.querySelectorAll(".reply-file-card commander-media-preview > :is(video, audio, img)")].map(node => node.tagName)).toEqual(["VIDEO", "VIDEO", "AUDIO", "AUDIO", "IMG", "IMG"]));
   root.remove();
 });

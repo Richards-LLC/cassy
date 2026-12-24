@@ -155,7 +155,7 @@ export function localFileUrlPath(target: string): string | undefined {
 /** File cards accept absolute machine paths; the machine decides roots and type. */
 export function fileReference(path: string): string | undefined {
   return isLocalFilePath(path) && path.length <= 2_048
-    && !/[<>]/.test(path) && /\.(png|jpe?g|webp|gif|avif|svg|mp4|webm|mp3|wav|m4a|ogg|opus|pdf|html?|md|markdown)$/i.test(path)
+    && !/[<>]/.test(path) && /\.(png|jpe?g|webp|gif|avif|svg|mp4|m4v|webm|mp3|wav|m4a|ogg|opus|pdf|html?|md|markdown)$/i.test(path)
     ? `file-${base64Url(path)}` : undefined;
 }
 

@@ -1,18 +1,36 @@
 # Commander chart fences
 
-A supervisor can show how CI durations changed across seven days, or compare stage durations, without leaving the reply. Lines show change over ordered categories; grouped bars compare categories from a zero baseline. The title states the finding, axes name the unit, and the adjacent data table preserves every exact value.
+A supervisor can show how CI durations changed across seven days, compare stage durations, or show what a run is made of, without leaving the reply. The title states the finding, axes name the unit, and the adjacent data table preserves every exact value.
 
-Marks use the existing theme's evidence (`--ink-mid`) and verdict (`--color-verdict`) roles in fixed series order. Line shape/dashes and grouped-bar left/right labels repeat identity without relying on color. No categorical palette or chart dependency is added. The renderer uses DOM SVG nodes and reads no source markup as HTML.
+| Kind | Shows | Shape |
+| --- | --- | --- |
+| `line` | change over ordered categories | `labels` and `series[].values` |
+| `bar` | categories compared from a zero baseline, grouped | as `line` |
+| `area` | change, with the volume under it | as `line` |
+| `stacked` | parts of each category's total, as stacked bars | as `line`; no negative values |
+| `scatter` | how two measures relate | `series[].points` as `[x, y]` pairs; no `labels` |
+| `donut` | parts of one whole | up to 8 `labels` and one series; no negative values |
+| `sparkline` | the shape of several signals, one row each on its own scale, with the last value | as `line` |
 
-The dialect is JSON only, with at most 24 points per series and two series. Invalid or oversized fences retain the original selectable code. Chart previews load only after a chart fence; the existing Source and Copy controls preserve the original text. Long category labels have full titles and remain exact in the data table.
+Every kind takes `kind`, `title`, `xLabel`, `yLabel` and 1–8 uniquely named series; `labels` are 1–256 unique names and a scatter series holds 1–256 points. The dialect is JSON only and at most 64 KiB. A v1 line or bar fence reads unchanged. Invalid or oversized fences retain the original selectable code.
+
+The chart is drawn in CSS pixels at the width of its figure and redrawn when that width changes, so it fills a phone bubble, a desktop bubble or a full-bleed stage with type at one size. The figure carries `data-stage-kind="chart"` and is built by one call, `chart(document, source)`.
+
+Moving a pointer or finger across the chart, or focusing it and pressing the arrow keys, Home or End, shows the values there in a mono, tabular line under the plot: every series at that category, the nearest scatter point, or a slice with its share.
+
+Series take their colour from the theme's evidence and emphasis roles (`--ink-mid`, `--color-verdict`, `--color-action`, `--ink`, then mixes of those) in fixed order. Colour never carries identity alone: line and scatter series each have a mark shape and dash, sparklines name their rows, and bars, stacks and slices are numbered in drawing order in the key. No categorical palette or chart dependency is added. The renderer uses DOM SVG nodes and reads no source markup as HTML.
+
+Chart previews load only after a chart fence; the code frame's Source and Copy controls preserve the original text. Long category labels have full titles and remain exact in the data table, which scrolls inside the figure when it has many series or rows.
 
 Design: `hub-web/DESIGN.md`. The chart uses Commander typography, spacing and semantic colors within the existing code frame; it adds no separate brand treatment.
 
 ## Visual proof
 
-The existing HUB-J22 rich-content journey includes four chart parts (1280×800 and 390×844, light and dark). Set `REPLY_CHART_QA` to the task artifacts directory to retain eight line/bar screenshots there. It checks lazy loading, readable source fallback, keyboard table access, exact values and page/figure width. The two public-fence unit contracts also cover malformed, unsupported and oversized inputs. Execution logs, screenshots and the evidence ledger belong in the task artifacts directory.
+The existing HUB-J22 rich-content journey includes four chart parts (1280×800 and 390×844, light and dark). Set `REPLY_CHART_QA` to the task artifacts directory to retain eight line/bar screenshots there. It checks lazy loading, readable source fallback, keyboard table access, exact values and page/figure width. The unit contracts in `rich-chart.test.ts` cover v1 compatibility, every kind at eight series and 128 points, the readout, redrawing to a new width, and malformed, unsupported and oversized inputs. Execution logs, screenshots and the evidence ledger belong in the task artifacts directory.
 
 ## Critique
+
+The score below is for the v1 line and bar captures; the kinds added since have not been scored.
 
 Scored by cosmic-jaguar-47 on 2026-12-10 after inspecting all eight chart captures from implementation tip `4e9f1c6c7958f72deadfcc6d614f88569637f5a2`. The scoped run passed 24 unit tests across the chart and existing markdown renderer files, plus four chart journey parts. The first browser attempt could not launch because its Chromium version was absent; installing the matching Playwright browser resolved that fixture failure. No runtime assertions were weakened.
 

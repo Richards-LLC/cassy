@@ -2270,3 +2270,234 @@ async fn same_epic_workers_exchange_contracts_with_quiet_supervisor_copies_cas_c
     let intent = parse_envelope(&quiet.prompt).unwrap();
     assert!(!intent.wakes_idle(), "explicit wake=false must survive worker sanitizing");
 }
+
+/// cas-6383: a supervisor re-registering under a new agent ID in the same
+/// verified factory session supersedes its prior Cloud presence row so
+/// discovery shows one active peer and `name@machine` (including a reply to
+/// the prior ID under `same_repo_scope = own`) routes to the same successor,
+/// while distinct live owners on the same machine remain ambiguous.
+#[tokio::test]
+async fn cas_6383_reregistered_supervisor_routes_name_at_machine_and_reply_while_twins_stay_ambiguous() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let cloud = FakeCloud::start();
+    let prowl = TestMachine::new("prowl");
+    let soundwave = TestMachine::new("soundwave");
+    let seed_machine = |machine: &TestMachine, extra: &str| {
+        cloud.config().save_to_cas_dir(&machine.cas_dir).unwrap();
+        std::fs::write(
+            machine.cas_dir.join("config.toml"),
+            format!(
+                "[project]\ncanonical_id = \"github.com/acme/widgets\"\n\n[cloud]\nmachine_label = \"{}\"\n{extra}",
+                machine.name
+            ),
+        )
+        .unwrap();
+    };
+    seed_machine(&prowl, "\n[peers]\nsame_repo_scope = \"own\"\n");
+    seed_machine(&soundwave, "");
+
+    let register_local_and_cloud = |cas_dir: &Path,
+                                    id: &str,
+                                    name: &str,
+                                    machine_id: &str,
+                                    session: &str| {
+        let mut agent = Agent::new(id.to_string(), name.to_string());
+        agent.role = AgentRole::Supervisor;
+        agent.machine_id = Some(machine_id.to_string());
+        agent.factory_session = Some(session.to_string());
+        agent.pid = Some(std::process::id());
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
+        open_agent_store(cas_dir).unwrap().register(&agent).unwrap();
+        let stored = open_agent_store(cas_dir).unwrap().get(id).unwrap();
+        let coordinator = cas::cloud::presence::project_coordinator(cas_dir).unwrap();
+        let rec = cas::cloud::presence::register_now(&coordinator, cas_dir, &stored, chrono::Utc::now());
+        assert_eq!(rec.state, cas::cloud::presence::PresenceState::Registered, "{rec:?}");
+    };
+
+    let (p, s) = (prowl.cas_dir.clone(), soundwave.cas_dir.clone());
+    let old_id = "codex-warm-cardinal-96-4a0909b1";
+    let new_id = "codex-warm-cardinal-96-5c3194b0";
+    let session = "tender-swan-30";
+
+    let (p0, s0) = (p.clone(), s.clone());
+    tokio::task::spawn_blocking(move || {
+        register_local_and_cloud(&p0, "sup-prowl-id", "sup-prowl", "machine-prowl", "factory-prowl");
+        register_local_and_cloud(&s0, old_id, "warm-cardinal-96", "machine-soundwave", session);
+    })
+    .await
+    .unwrap();
+
+    // Old supervisor messages prowl so prowl has a real peer row to reply to.
+    coordinate(
+        &service_for(&s, old_id),
+        json!({
+            "action": "message",
+            "target": "sup-prowl@prowl",
+            "summary": "status check",
+            "message": "ready for cas-b391?",
+            "kind": "ask"
+        }),
+    )
+    .await
+    .unwrap();
+    let p1 = p.clone();
+    let asked = tokio::task::spawn_blocking(move || {
+        let report = cas::cloud::peer_mailbox::PeerMailboxRuntime::start(&p1, "factory-prowl")
+            .unwrap()
+            .tick_blocking();
+        assert_eq!(report.delivered, 1, "{report:?}");
+        inbox(&p1)
+    })
+    .await
+    .unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(parse_envelope(&asked[0].prompt).unwrap().sender_agent_id, old_id);
+
+    // Phase 1: inject 503 on `/shutdown` so Cloud STILL holds BOTH `old_id` and
+    // `new_id` as `status: "active"` (reproducing the incident window).
+    cloud.inject_failure("POST", &format!("/api/agents/{old_id}/shutdown"), 503, 1);
+    let s1 = s.clone();
+    tokio::task::spawn_blocking(move || {
+        register_local_and_cloud(&s1, new_id, "warm-cardinal-96", "machine-soundwave", session);
+    })
+    .await
+    .unwrap();
+    {
+        let state = cloud.state.lock().unwrap();
+        assert_eq!(state.agents[old_id].get("_shutdown"), None, "old row is still active in Cloud during 503");
+        assert!(
+            state.agents[new_id]["metadata"][cas::cloud::peers::META_SUPERSEDES]
+                .as_str()
+                .unwrap_or_default()
+                .contains(old_id),
+            "new registration must publish proven predecessor ID"
+        );
+    }
+
+    // Discovery on prowl shows exactly ONE active peer (the successor).
+    let p2 = p.clone();
+    let active_ids = tokio::task::spawn_blocking(move || {
+        match cas::cloud::peers::discover_peers(&p2, Some("sup-prowl-id")).unwrap() {
+            cas::cloud::peers::PeerDiscovery::Found { peers, .. } => {
+                peers.into_iter().map(|peer| peer.agent_id).collect::<Vec<_>>()
+            }
+            other => panic!("expected peers, got {other:?}"),
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(active_ids, vec![new_id.to_string()]);
+
+    let service_p = service_for(&p, "sup-prowl-id");
+    // Direct `name@machine` send routes cleanly to the successor (not ambiguous).
+    let direct = coordinate(
+        &service_p,
+        json!({
+            "action": "message",
+            "target": "warm-cardinal-96@soundwave",
+            "summary": "direct ping",
+            "message": "routing to successor during 503"
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(direct.contains("warm-cardinal-96@soundwave"), "{direct}");
+
+    // Reply (`in_reply_to`) under `peers.same_repo_scope = own` routes to the SAME successor.
+    coordinate(
+        &service_p,
+        json!({
+            "action": "message",
+            "target": "warm-cardinal-96@soundwave",
+            "summary": "reply to old id",
+            "message": "reply reaches successor",
+            "in_reply_to": asked[0].id
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cloud.messages_to(old_id).len(), 0, "no message sent to superseded ID");
+    assert_eq!(cloud.messages_to(new_id).len(), 2, "both direct and reply routed to successor");
+
+    // Phase 2: shutdown retry drains and marks `old_id` shut down in Cloud;
+    // successor claims both delivered messages into soundwave's inbox.
+    let s2 = s.clone();
+    let delivered = tokio::task::spawn_blocking(move || {
+        let coordinator = cas::cloud::presence::project_coordinator(&s2).unwrap();
+        cas::cloud::shutdown::drain(&s2, &coordinator, chrono::Utc::now() + chrono::Duration::seconds(60)).unwrap();
+        let report = cas::cloud::peer_mailbox::PeerMailboxRuntime::start(&s2, session)
+            .unwrap()
+            .tick_blocking();
+        assert_eq!(report.delivered, 2, "{report:?}");
+        inbox(&s2)
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        cloud.state.lock().unwrap().agents[old_id]["_shutdown"],
+        json!(true),
+        "prior Cloud row must be shut down once drain retries"
+    );
+    for body in ["routing to successor during 503", "reply reaches successor"] {
+        assert!(
+            delivered.iter().any(|row| row.target == "warm-cardinal-96" && row.prompt.ends_with(body)),
+            "missing '{body}' in {delivered:?}"
+        );
+    }
+
+    // Phase 3: distinct live owner (different verified factory session, no
+    // proven supersession) on the same machine MUST remain ambiguous for
+    // `name@machine`, while exact agent IDs still route cleanly.
+    let twin = TestMachine::new("soundwave-twin");
+    seed_machine(&twin, "");
+    let twin_dir = twin.cas_dir.clone();
+    let twin_id = "codex-warm-cardinal-96-distinct-owner";
+    tokio::task::spawn_blocking(move || {
+        // Register with same hostname "soundwave" and same name, distinct session.
+        let mut agent = Agent::new(twin_id.to_string(), "warm-cardinal-96".to_string());
+        agent.role = AgentRole::Supervisor;
+        agent.machine_id = Some("machine-soundwave".to_string());
+        agent.factory_session = Some("other-session-99".to_string());
+        agent.pid = Some(std::process::id());
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
+        open_agent_store(&twin_dir).unwrap().register(&agent).unwrap();
+        let stored = open_agent_store(&twin_dir).unwrap().get(twin_id).unwrap();
+        let coordinator = cas::cloud::presence::project_coordinator(&twin_dir).unwrap();
+        let rec = cas::cloud::presence::register_now(&coordinator, &twin_dir, &stored, chrono::Utc::now());
+        assert_eq!(rec.state, cas::cloud::presence::PresenceState::Registered, "{rec:?}");
+    })
+    .await
+    .unwrap();
+    // Override hostname metadata to "soundwave" so both distinct live owners share `warm-cardinal-96@soundwave`.
+    cloud.state.lock().unwrap().agents.get_mut(twin_id).unwrap()["metadata"][cas::cloud::peers::META_HOSTNAME] =
+        json!("soundwave");
+
+    let ambiguous = coordinate(
+        &service_p,
+        json!({
+            "action": "message",
+            "target": "warm-cardinal-96@soundwave",
+            "summary": "should refuse",
+            "message": "must stay ambiguous"
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        ambiguous.contains(new_id) && ambiguous.contains(twin_id),
+        "distinct live owners must remain ambiguous: {ambiguous}"
+    );
+    // Exact agent ID addressing still succeeds for either live owner.
+    coordinate(
+        &service_p,
+        json!({
+            "action": "message",
+            "target": twin_id,
+            "summary": "exact id",
+            "message": "exact agent id still works"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cloud.messages_to(twin_id).len(), 1);
+}

@@ -9,7 +9,7 @@ use cas_types::Task;
 use std::path::{Path, PathBuf};
 use crate::cloud::presence::{self, PresenceState};
 use crate::cloud::{CloudConfig, PROJECT_SCOPE_KEY};
-use crate::cloud::peers::{META_CANONICAL_ID, META_FACTORY_SESSION, META_FOCUS};
+use crate::cloud::peers::{META_CANONICAL_ID, META_FACTORY_SESSION, META_FOCUS, META_SUPERSEDES};
 use crate::mcp::daemon::{
     EmbeddedDaemon, EmbeddedDaemonConfig, PID_STARTTIME_KEY, PPID_STARTTIME_KEY,
     read_pid_starttime, register_session_start_agent, stamp_pid_fingerprint,
@@ -33,8 +33,11 @@ const SESSION: &str = "cassy-f707-session";
 struct Registry {
     /// Registrations still to refuse with 503.
     reject_registrations: u32,
+    /// When true, `/shutdown` answers 503 so tests can exercise degraded Cloud cleanup.
+    reject_shutdowns: bool,
     agents: HashMap<String, Value>,
     registrations: Vec<Value>,
+    shutdowns: Vec<String>,
     list_queries: Vec<String>,
     heartbeats: Vec<(String, u16)>,
     /// The `metadata` body of every heartbeat, in order.
@@ -123,6 +126,10 @@ impl Respond for FakeCloud {
             }
             ("POST", shutdown) if shutdown.ends_with("/shutdown") => {
                 let id = shutdown.trim_start_matches("/api/agents/").trim_end_matches("/shutdown");
+                state.shutdowns.push(id.to_string());
+                if state.reject_shutdowns {
+                    return ResponseTemplate::new(503).set_body_string("shutdown unavailable");
+                }
                 state.agents.remove(id);
                 ResponseTemplate::new(200).set_body_json(json!({"released_locks": 0}))
             }
@@ -2211,4 +2218,78 @@ async fn start_notice_after_a_terminal_end_starts_nothing_cas_7a27() {
         matches!(resumed.handle_socket_event(DaemonEvent::GetSession { cc_pid: our_cc_pid() }).await,
         DaemonResponse::Session { session_id } if session_id == id)
     );
+}
+
+#[tokio::test]
+async fn cas_6383_supervisor_reregistration_retires_prior_cloud_presence_and_supersedes_during_503() {
+    let (fx, daemon) = fixture("cas-b391").await;
+    let store = open_agent_store(&fx.cas_root).unwrap();
+    let old_id = "codex-warm-cardinal-96-old";
+    let mid_id = "codex-warm-cardinal-96-mid";
+    let new_id = "codex-warm-cardinal-96-new";
+
+    // 1. Initial supervisor registers locally and in Cloud.
+    session_start(&daemon, old_id, "warm-cardinal-96").await;
+    assert_eq!(peer_ids(&fx.peer_root, "someone-else"), vec![(old_id.into(), Some("cas-b391".into()))]);
+
+    // 2. Simulate dead-PID local stale scan (daemon.rs marks stale locally
+    //    while Cloud still shows active), then re-register under `mid_id` in
+    //    the same verified factory session with a new harness process.
+    let mut stale_old = store.get(old_id).unwrap();
+    stale_old.status = AgentStatus::Stale;
+    stale_old.pid = Some(i32::MAX as u32);
+    store.update(&stale_old).unwrap();
+    session_start(&daemon, mid_id, "warm-cardinal-96").await;
+    assert_eq!(store.get(old_id).unwrap().status, AgentStatus::Shutdown);
+    assert!(fx.cloud.state().shutdowns.iter().any(|id| id == old_id));
+    assert!(!fx.cloud.state().agents.contains_key(old_id));
+    assert_eq!(peer_ids(&fx.peer_root, "someone-else"), vec![(mid_id.into(), Some("cas-b391".into()))]);
+
+    // 3. Simulate a force-killed pane (mid_id's process exits while still
+    //    Active locally) and re-register under `new_id` while Cloud `/shutdown`
+    //    fails with 503: both rows stay active in Cloud, yet `META_SUPERSEDES`
+    //    collapses discovery to `new_id` and `name@machine` resolves unambiguously.
+    let mut dead_mid = store.get(mid_id).unwrap();
+    dead_mid.pid = Some(i32::MAX as u32);
+    store.update(&dead_mid).unwrap();
+    fx.cloud.state().reject_shutdowns = true;
+    session_start(&daemon, new_id, "warm-cardinal-96").await;
+    assert_eq!(store.get(mid_id).unwrap().status, AgentStatus::Shutdown);
+    {
+        let state = fx.cloud.state();
+        assert!(state.agents.contains_key(mid_id), "503 left mid_id active in Cloud");
+        assert!(state.agents.contains_key(new_id));
+        let supersedes = state.agents[new_id]["metadata"][META_SUPERSEDES]
+            .as_str()
+            .unwrap_or_default();
+        assert!(supersedes.contains(mid_id), "expected {mid_id} in {supersedes}");
+    }
+    let peers = match crate::cloud::peers::discover_peers(&fx.peer_root, Some("someone-else")).unwrap() {
+        crate::cloud::peers::PeerDiscovery::Found { peers, .. } => peers,
+        other => panic!("expected peers, got {other:?}"),
+    };
+    assert_eq!(
+        peers.iter().map(|peer| peer.agent_id.as_str()).collect::<Vec<_>>(),
+        [new_id]
+    );
+    let target = format!("warm-cardinal-96@{}", crate::cloud::peers::machine_label_for(&fx.cas_root));
+    assert_eq!(
+        crate::cloud::peer_mailbox::resolve_peer_target(&peers, &target)
+            .unwrap()
+            .unwrap()
+            .agent_id,
+        new_id
+    );
+
+    // 4. Once Cloud `/shutdown` recovers, drain retires `mid_id` in Cloud too.
+    fx.cloud.state().reject_shutdowns = false;
+    let coordinator = presence::project_coordinator(&fx.cas_root).unwrap();
+    crate::cloud::shutdown::drain(
+        &fx.cas_root,
+        &coordinator,
+        Utc::now() + chrono::Duration::seconds(60),
+    )
+    .unwrap();
+    assert!(!fx.cloud.state().agents.contains_key(mid_id));
+    assert_eq!(peer_ids(&fx.peer_root, "someone-else"), vec![(new_id.into(), Some("cas-b391".into()))]);
 }

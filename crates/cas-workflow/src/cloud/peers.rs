@@ -25,7 +25,7 @@ use crate::cloud::coordinator::AgentInfo;
 pub use crate::cloud::peer_identity::{
     DISCOVERY_TIMEOUT, META_BRANCH, META_CANONICAL_ID, META_FACTORY_SESSION, META_FOCUS,
     META_FOCUS_TITLE, META_HARNESS_AUTH_FAILED, META_HOSTNAME, META_OWNER, META_ROLE,
-    identity_metadata, machine_label,
+    META_SUPERSEDES, identity_metadata, machine_label,
 };
 
 /// A peer is live while its last heartbeat is at most this old. Matches the
@@ -181,10 +181,11 @@ pub fn repo_peers(
     self_id: Option<&str>,
     now: DateTime<Utc>,
 ) -> Vec<Peer> {
-    repo_rows(agents, canonical_id, alias_class, self_id, now, supervisor_peer)
+    repo_partition(agents, canonical_id, alias_class, self_id, now).0
 }
 
-/// Supervisors of `canonical_id` whose session ended (GH #1319): never
+/// Supervisors of `canonical_id` whose session ended (GH #1319) or was proven
+/// superseded within the same verified factory session (cas-6383): never
 /// listed, kept so their address reaches a successor.
 pub fn repo_ended_peers(
     agents: &[AgentInfo],
@@ -193,29 +194,194 @@ pub fn repo_ended_peers(
     self_id: Option<&str>,
     now: DateTime<Utc>,
 ) -> Vec<Peer> {
-    repo_rows(agents, canonical_id, alias_class, self_id, now, ended_supervisor)
+    repo_partition(agents, canonical_id, alias_class, self_id, now).1
 }
 
-fn repo_rows(
+fn repo_partition(
     agents: &[AgentInfo],
     canonical_id: &str,
     alias_class: &[String],
     self_id: Option<&str>,
     now: DateTime<Utc>,
-    row: fn(&AgentInfo, DateTime<Utc>) -> Option<Peer>,
-) -> Vec<Peer> {
-    let mut peers: Vec<Peer> = agents
-        .iter()
-        .filter(|agent| Some(agent.id.as_str()) != self_id)
-        .filter(|agent| {
-            agent_meta(agent, META_CANONICAL_ID).is_some_and(|repo| {
-                crate::cloud::project_ids_match_with_aliases(&repo, canonical_id, alias_class)
-            })
+) -> (Vec<Peer>, Vec<Peer>) {
+    let scoped = agents.iter().filter(|agent| {
+        agent_meta(agent, META_CANONICAL_ID).is_some_and(|repo| {
+            crate::cloud::project_ids_match_with_aliases(&repo, canonical_id, alias_class)
         })
-        .filter_map(|agent| row(agent, now))
-        .collect();
-    sort_peers(&mut peers);
-    peers
+    });
+    partition_supervisors(scoped, alias_class, self_id, now)
+}
+
+fn superseded_claims(agent: &AgentInfo) -> Vec<String> {
+    let Some(raw) = agent_meta(agent, META_SUPERSEDES) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .ok()
+        .map(|ids| {
+            ids.into_iter()
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn same_account_for_supersession(a: &Peer, b: &Peer) -> bool {
+    match (a.user_id.as_deref(), b.user_id.as_deref()) {
+        (Some(u1), Some(u2)) => u1 == u2,
+        (None, None) => match (a.owner.as_deref(), b.owner.as_deref()) {
+            (Some(o1), Some(o2)) => o1.eq_ignore_ascii_case(o2),
+            (None, None) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// True only when live `successor` explicitly proves it superseded `candidate`
+/// within the exact same account, project, machine, verified factory session,
+/// and supervisor name (cas-6383). Never inferred from heartbeat alone.
+fn proven_supersedes(
+    successor: &Peer,
+    successor_claims: &[String],
+    candidate: &Peer,
+    alias_class: &[String],
+) -> bool {
+    if !successor.live || successor.agent_id == candidate.agent_id {
+        return false;
+    }
+    if !successor_claims.iter().any(|id| id == &candidate.agent_id) {
+        return false;
+    }
+    if !successor.name.eq_ignore_ascii_case(&candidate.name) {
+        return false;
+    }
+    if !same_account_for_supersession(successor, candidate) {
+        return false;
+    }
+    let (Some(succ_machine), Some(cand_machine)) = (
+        successor
+            .machine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty()),
+        candidate
+            .machine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty()),
+    ) else {
+        return false;
+    };
+    if succ_machine != cand_machine {
+        return false;
+    }
+    let (Some(succ_session), Some(cand_session)) = (
+        successor
+            .session
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        candidate
+            .session
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    ) else {
+        return false;
+    };
+    if succ_session != cand_session {
+        return false;
+    }
+    let (Some(succ_repo), Some(cand_repo)) = (
+        successor.canonical_id.as_deref(),
+        candidate.canonical_id.as_deref(),
+    ) else {
+        return false;
+    };
+    crate::cloud::project_ids_match_with_aliases(succ_repo, cand_repo, alias_class)
+}
+
+/// Fail-closed proven supersession closure: only rows reachable from an
+/// unsuperseded live successor along valid `proven_supersedes` edges are
+/// retired. Mutual/cyclic claims leave all members active (ambiguous).
+fn proven_superseded_ids(
+    candidates: &[(Peer, Vec<String>)],
+    alias_class: &[String],
+) -> std::collections::HashSet<String> {
+    let n = candidates.len();
+    let mut edges = vec![Vec::new(); n];
+    let mut has_incoming = vec![false; n];
+    for i in 0..n {
+        let (ref successor, ref claims) = candidates[i];
+        if !successor.live || claims.is_empty() {
+            continue;
+        }
+        for j in 0..n {
+            if i != j && proven_supersedes(successor, claims, &candidates[j].0, alias_class) {
+                edges[i].push(j);
+                has_incoming[j] = true;
+            }
+        }
+    }
+    let mut visited = vec![false; n];
+    let mut stack = Vec::new();
+    for i in 0..n {
+        if candidates[i].0.live && !has_incoming[i] {
+            visited[i] = true;
+            stack.push(i);
+        }
+    }
+    let mut superseded = std::collections::HashSet::new();
+    while let Some(u) = stack.pop() {
+        for &v in &edges[u] {
+            if !visited[v] {
+                visited[v] = true;
+                superseded.insert(candidates[v].0.agent_id.clone());
+                stack.push(v);
+            }
+        }
+    }
+    superseded
+}
+
+fn partition_supervisors<'a>(
+    agents: impl Iterator<Item = &'a AgentInfo>,
+    alias_class: &[String],
+    self_id: Option<&str>,
+    now: DateTime<Utc>,
+) -> (Vec<Peer>, Vec<Peer>) {
+    let mut active_candidates = Vec::new();
+    let mut shutdown_rows = Vec::new();
+    for agent in agents {
+        if let Some(peer) = supervisor_peer(agent, now) {
+            active_candidates.push((peer, superseded_claims(agent)));
+        } else if let Some(peer) = ended_supervisor(agent, now) {
+            shutdown_rows.push(peer);
+        }
+    }
+    let superseded = proven_superseded_ids(&active_candidates, alias_class);
+    let mut active = Vec::new();
+    let mut ended = Vec::new();
+    for (peer, _) in active_candidates {
+        if Some(peer.agent_id.as_str()) == self_id {
+            continue;
+        }
+        if superseded.contains(&peer.agent_id) {
+            ended.push(Peer { live: false, ..peer });
+        } else {
+            active.push(peer);
+        }
+    }
+    for peer in shutdown_rows {
+        if Some(peer.agent_id.as_str()) != self_id {
+            ended.push(peer);
+        }
+    }
+    sort_peers(&mut active);
+    sort_peers(&mut ended);
+    (active, ended)
 }
 
 fn agent_meta(agent: &AgentInfo, key: &str) -> Option<String> {
@@ -418,24 +584,24 @@ pub fn user_peers(
     self_id: Option<&str>,
     now: DateTime<Utc>,
 ) -> Vec<Peer> {
-    user_rows(agents, owner_user_id, self_id, now, supervisor_peer)
+    user_partition(agents, owner_user_id, self_id, now).0
 }
 
-fn user_rows(
+fn user_partition(
     agents: &[AgentInfo],
     owner_user_id: &str,
     self_id: Option<&str>,
     now: DateTime<Utc>,
-    row: fn(&AgentInfo, DateTime<Utc>) -> Option<Peer>,
-) -> Vec<Peer> {
-    let mut peers: Vec<Peer> = agents
-        .iter()
-        .filter(|agent| Some(agent.id.as_str()) != self_id)
-        .filter_map(|agent| row(agent, now))
-        .filter(|peer| peer.user_id.as_deref() == Some(owner_user_id))
-        .collect();
-    sort_peers(&mut peers);
-    peers
+) -> (Vec<Peer>, Vec<Peer>) {
+    let scoped = agents.iter().filter(|agent| {
+        agent
+            .user_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|user| !user.is_empty())
+            == Some(owner_user_id)
+    });
+    partition_supervisors(scoped, &[], self_id, now)
 }
 
 /// `45s`, `15m`, `3h`, `2d`.
@@ -695,6 +861,7 @@ pub fn slot_holder<'a>(peers: &'a [Peer], addressed: &Peer, ended: bool) -> Slot
             && project_of(peer) == project
             && peer.agent_id != addressed.agent_id
             && peer.live
+            && same_account_for_supersession(addressed, peer)
     };
     let on_machine = |peer: &&Peer| {
         same_machine_label(peer, &addressed.machine)
@@ -703,7 +870,26 @@ pub fn slot_holder<'a>(peers: &'a [Peer], addressed: &Peer, ended: bool) -> Slot
                 .as_deref()
                 .is_some_and(|id| same_machine_label(peer, id))
     };
-    let successors: Vec<&Peer> = peers.iter().filter(same_project).filter(on_machine).collect();
+    let mut successors: Vec<&Peer> = peers.iter().filter(same_project).filter(on_machine).collect();
+    if successors.len() > 1
+        && let Some(session) = addressed
+            .session
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        let same_session: Vec<&Peer> = successors
+            .iter()
+            .copied()
+            .filter(|peer| {
+                peer.session.as_deref().map(str::trim) == Some(session)
+                    && peer.name.eq_ignore_ascii_case(&addressed.name)
+            })
+            .collect();
+        if same_session.len() == 1 {
+            successors = same_session;
+        }
+    }
     let project_name = addressed
         .project_name()
         .unwrap_or_else(|| "its project".to_string());
@@ -830,15 +1016,18 @@ pub fn discover_peers(
         .with_timeout(DISCOVERY_TIMEOUT)
         .with_canonical_id(Some(canonical_id.clone()))
         .list_agent_infos()?;
-    let mut peers = repo_peers(&agents, &canonical_id, &alias_class, self_id, Utc::now());
+    let (mut peers, mut ended) =
+        repo_partition(&agents, &canonical_id, &alias_class, self_id, Utc::now());
     exclude_project_agents(cas_root, &mut peers)?;
-    let mut ended = repo_ended_peers(&agents, &canonical_id, &alias_class, self_id, Utc::now());
     exclude_project_agents(cas_root, &mut ended)?;
     // cas-d58d: label each peer with its account; the project's scope may
     // keep only the caller's own.
     // The token's own agent list is asked for only when it can decide
     // something: a peer that carries an account.
-    let any_account = peers.iter().any(|peer| peer.user_id.is_some());
+    let any_account = peers
+        .iter()
+        .chain(&ended)
+        .any(|peer| peer.user_id.is_some());
     let viewer = viewer_user_id(&agents, self_id, || {
         if !any_account {
             return None;
@@ -850,7 +1039,10 @@ pub fn discover_peers(
             .ok()
     });
     mark_own(&mut peers, viewer.as_deref());
-    let (peers, hidden) = apply_same_repo_scope(peers, same_repo_scope(cas_root));
+    mark_own(&mut ended, viewer.as_deref());
+    let scope = same_repo_scope(cas_root);
+    let (peers, hidden) = apply_same_repo_scope(peers, scope);
+    let (ended, _) = apply_same_repo_scope(ended, scope);
     let workers =
         crate::cloud::peers_detail::live_peer_workers(&peers, &agents, &alias_class, Utc::now());
     Ok(PeerDiscovery::Found {
@@ -895,9 +1087,8 @@ pub fn discover_user_peers(
         .with_timeout(DISCOVERY_TIMEOUT)
         .list_agent_infos()?;
     let owner = caller_user_id(&agents, self_id).map_err(crate::error::CasError::Other)?;
-    let mut peers = user_peers(&agents, &owner, self_id, Utc::now());
+    let (mut peers, mut ended) = user_partition(&agents, &owner, self_id, Utc::now());
     exclude_project_agents(cas_root, &mut peers)?;
-    let mut ended = user_rows(&agents, &owner, self_id, Utc::now(), ended_supervisor);
     exclude_project_agents(cas_root, &mut ended)?;
     Ok(UserPeerDiscovery::Found {
         owner_user_id: owner,

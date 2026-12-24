@@ -50,7 +50,7 @@ fn incarnation_path(root: &Path, agent: &Agent, session: &str) -> PathBuf {
     ))
 }
 
-fn write(path: &Path, intent: &Intent, create: bool) -> std::io::Result<()> {
+fn write(path: &Path, intent: &Intent, create: bool) -> std::io::Result<bool> {
     let parent = path.parent().expect("intent directory");
     std::fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
@@ -59,13 +59,16 @@ fn write(path: &Path, intent: &Intent, create: bool) -> std::io::Result<()> {
     if create {
         match tmp.persist_noclobber(path) {
             Ok(_) => {}
-            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Ok(false);
+            }
             Err(error) => return Err(error.error),
         }
     } else {
         tmp.persist(path).map_err(|error| error.error)?;
     }
-    File::open(parent)?.sync_all()
+    File::open(parent)?.sync_all()?;
+    Ok(true)
 }
 
 /// Local, atomic and idempotent. A repeated SessionEnd does not reset the TTL.
@@ -75,9 +78,25 @@ pub fn enqueue(
     session: &str,
     endpoint: &str,
 ) -> std::io::Result<()> {
-    let now = Utc::now();
+    let _ = enqueue_if_absent(root, agent, session, endpoint, Utc::now())?;
+    Ok(())
+}
+
+/// Idempotent enqueue returning `true` only when a new shutdown intent file
+/// was created for this registration incarnation (cas-6383).
+pub(super) fn enqueue_if_absent(
+    root: &Path,
+    agent: &Agent,
+    session: &str,
+    endpoint: &str,
+    now: DateTime<Utc>,
+) -> std::io::Result<bool> {
+    let target = incarnation_path(root, agent, session);
+    if target.exists() {
+        return Ok(false);
+    }
     write(
-        &incarnation_path(root, agent, session),
+        &target,
         &Intent {
             agent_id: agent.id.clone(),
             session_id: session.into(),

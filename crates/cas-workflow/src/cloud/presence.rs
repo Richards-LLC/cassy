@@ -155,6 +155,82 @@ fn publish_focus_title(cas_root: &Path, agent: &mut Agent, focus: Option<&str>) 
         .insert(crate::cloud::peers::META_FOCUS_TITLE.into(), title);
 }
 
+fn superseded_same_session_predecessors(
+    cas_root: &Path,
+    agent: &Agent,
+    now: DateTime<Utc>,
+) -> (Vec<Agent>, Vec<String>) {
+    if agent.role != crate::types::AgentRole::Supervisor || !cas_root.join("cas.db").is_file() {
+        return (Vec::new(), Vec::new());
+    }
+    cas_store::SqliteAgentStore::open(cas_root)
+        .and_then(|store| {
+            store.superseded_same_session_supervisors(
+                agent,
+                now,
+                crate::cloud::peers::PEER_LISTING_WINDOW_SECS,
+            )
+        })
+        .unwrap_or_default()
+}
+
+/// Publish locally proven same-session predecessor IDs (cas-6383), so peers
+/// never treat a superseded row as an active twin while Cloud cleanup is in
+/// flight or retried.
+fn publish_supersedes(cas_root: &Path, agent: &mut Agent, now: DateTime<Utc>) {
+    let (_, ids) = superseded_same_session_predecessors(cas_root, agent, now);
+    if ids.is_empty() {
+        agent.metadata.remove(crate::cloud::peers::META_SUPERSEDES);
+    } else if let Ok(encoded) = serde_json::to_string(&ids) {
+        agent
+            .metadata
+            .insert(crate::cloud::peers::META_SUPERSEDES.into(), encoded);
+    }
+}
+
+/// Enqueue and drain Cloud shutdown for locally retired predecessors that this
+/// live supervisor registration superseded in the same factory session (cas-6383).
+fn retire_superseded_predecessors(
+    coordinator: &CloudCoordinator,
+    cas_root: &Path,
+    agent: &Agent,
+    now: DateTime<Utc>,
+    shutdown: &mut super::shutdown::Snapshot,
+) {
+    if agent.role != crate::types::AgentRole::Supervisor {
+        return;
+    }
+    if !matches!(publication_blocker(cas_root, agent, now, shutdown), Ok(None)) {
+        return;
+    }
+    let (retired, _) = superseded_same_session_predecessors(cas_root, agent, now);
+    if retired.is_empty() {
+        return;
+    }
+    let endpoint = &coordinator.cloud_config().endpoint;
+    let mut enqueued = false;
+    for predecessor in &retired {
+        let session = predecessor
+            .cc_session_id
+            .as_deref()
+            .unwrap_or(&predecessor.id);
+        match super::shutdown::enqueue_if_absent(cas_root, predecessor, session, endpoint, now) {
+            Ok(created) => enqueued |= created,
+            Err(error) => tracing::warn!(
+                agent_id = %predecessor.id,
+                %error,
+                "could not queue cloud shutdown for superseded supervisor"
+            ),
+        }
+    }
+    if enqueued {
+        *shutdown = super::shutdown::Snapshot::load(cas_root);
+        if let Err(error) = super::shutdown::drain_snapshot(cas_root, coordinator, now, shutdown) {
+            tracing::warn!(%error, "cloud shutdown drain for superseded supervisor failed");
+        }
+    }
+}
+
 /// The directory `agent` works in: its registered clone path, else the
 /// project root that holds `cas_root`.
 fn work_dir(cas_root: &Path, agent: &Agent) -> PathBuf {
@@ -228,6 +304,7 @@ pub fn heartbeat_metadata(
         crate::factory_build_routing::CAPACITY_META,
         crate::cloud::peers::META_FOCUS_TITLE,
         crate::cloud::peers::META_HARNESS_AUTH_FAILED,
+        crate::cloud::peers::META_SUPERSEDES,
     ] {
         metadata.insert(key.into(), agent.metadata.get(key).cloned().unwrap_or_default().into());
     }
@@ -322,6 +399,7 @@ fn register_with_shutdown(
     now: DateTime<Utc>,
     shutdown: &mut super::shutdown::Snapshot,
 ) -> PresenceRecord {
+    retire_superseded_predecessors(coordinator, cas_root, agent, now, shutdown);
     let _lease = match super::shutdown::presence_lease(cas_root) {
         Ok(Some(lease)) => lease,
         Ok(None) => {
@@ -359,6 +437,7 @@ fn register_with_shutdown(
     );
     let mut published_agent = super::peers_detail::presence_agent(cas_root, agent);
     publish_focus_title(cas_root, &mut published_agent, focus.as_deref());
+    publish_supersedes(cas_root, &mut published_agent, now);
     crate::factory_build_routing::publish_capacity(cas_root, &mut published_agent);
     let record =
         match coordinator.register_with_presence(&published_agent, focus.as_deref(), branch.as_deref()) {
@@ -487,10 +566,12 @@ pub fn tick_with_shutdown(
             TickAction::Registered,
         );
     }
+    retire_superseded_predecessors(coordinator, cas_root, agent, now, shutdown);
     let focus = current_focus(agent);
     let branch = current_branch(cas_root, agent);
     let mut published_agent = super::peers_detail::presence_agent(cas_root, agent);
     publish_focus_title(cas_root, &mut published_agent, focus.as_deref());
+    publish_supersedes(cas_root, &mut published_agent, now);
     crate::factory_build_routing::publish_capacity(cas_root, &mut published_agent);
     let metadata = heartbeat_metadata(coordinator, &published_agent, focus.as_deref(), branch.as_deref());
     let heartbeat = {

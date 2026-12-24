@@ -313,3 +313,252 @@ fn cas_2f10_peers_show_staffing_and_offer_only_an_idle_own_peer() {
     peers.iter_mut().find(|peer| peer.agent_id == "idle").unwrap().own = Some(false);
     assert_eq!(hint(&peers[..]), "", "another account's supervisor is not offered");
 }
+
+#[test]
+fn cas_6383_proven_same_session_supersession_and_boundary_invariants() {
+    use crate::cloud::peer_mailbox::resolve_peer_target;
+
+    let make = |id: &str,
+                name: &str,
+                repo: &str,
+                machine_id: Option<&str>,
+                session: Option<&str>,
+                user_id: Option<&str>,
+                age_secs: i64,
+                supersedes: &[&str]| {
+        let mut meta = vec![
+            (META_ROLE, "supervisor".to_string()),
+            (META_CANONICAL_ID, repo.to_string()),
+            (META_HOSTNAME, "soundwave".to_string()),
+        ];
+        if let Some(session) = session {
+            meta.push((META_FACTORY_SESSION, session.to_string()));
+        }
+        if !supersedes.is_empty() {
+            meta.push((
+                META_SUPERSEDES,
+                serde_json::to_string(supersedes).unwrap(),
+            ));
+        }
+        let mut agent = AgentInfo {
+            id: id.to_string(),
+            name: name.to_string(),
+            agent_type: "primary".to_string(),
+            status: "active".to_string(),
+            pid: None,
+            session_id: None,
+            machine_id: machine_id.map(str::to_string),
+            last_heartbeat: (now() - Duration::seconds(age_secs)).to_rfc3339(),
+            active_tasks: 0,
+            metadata: meta.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            user_id: user_id.map(str::to_string),
+            team_id: None,
+            project_id: None,
+        };
+        agent.project_id = Some(repo.to_string());
+        agent
+    };
+
+    // Positive: proven same-session supersession retires predecessor even when
+    // the predecessor has a fresher heartbeat (proves supersession is never
+    // inferred by heartbeat), honours project aliases, and collapses chains.
+    let old = make(
+        "codex-old",
+        "warm-cardinal-96",
+        "github.com/acme/widgets-old",
+        Some("machine-sw"),
+        Some("tender-swan-30"),
+        Some("u1"),
+        5,
+        &[],
+    );
+    let mid = make(
+        "codex-mid",
+        "warm-cardinal-96",
+        REPO,
+        Some("machine-sw"),
+        Some("tender-swan-30"),
+        Some("u1"),
+        20,
+        &["codex-old"],
+    );
+    let cur = make(
+        "codex-cur",
+        "warm-cardinal-96",
+        REPO,
+        Some("machine-sw"),
+        Some("tender-swan-30"),
+        Some("u1"),
+        40,
+        &["codex-mid"],
+    );
+    let aliases = vec![REPO.to_string(), "github.com/acme/widgets-old".to_string()];
+    let peers = repo_peers(&[old.clone(), mid.clone(), cur.clone()], REPO, &aliases, None, now());
+    assert_eq!(
+        peers.iter().map(|p| p.agent_id.as_str()).collect::<Vec<_>>(),
+        ["codex-cur"]
+    );
+    let ended = repo_ended_peers(&[old.clone(), mid.clone(), cur.clone()], REPO, &aliases, None, now());
+    assert_eq!(ended.len(), 2);
+    assert!(ended.iter().all(|p| !p.live));
+    assert_eq!(
+        resolve_peer_target(&peers, "warm-cardinal-96@soundwave")
+            .unwrap()
+            .unwrap()
+            .agent_id,
+        "codex-cur"
+    );
+    // Excluding self_id still hides the successor's own superseded predecessors.
+    assert!(
+        repo_peers(
+            &[old.clone(), mid.clone(), cur.clone()],
+            REPO,
+            &aliases,
+            Some("codex-cur"),
+            now()
+        )
+        .is_empty()
+    );
+    // Account-wide discovery applies the same proven supersession.
+    let account_peers = user_peers(&[mid.clone(), cur.clone()], "u1", None, now());
+    assert_eq!(
+        account_peers
+            .iter()
+            .map(|p| p.agent_id.as_str())
+            .collect::<Vec<_>>(),
+        ["codex-cur"]
+    );
+
+    // Negative boundary matrix: every variant without valid proven supersession
+    // must keep BOTH rows active and keep name@machine ambiguous (never picking
+    // by heartbeat); exact agent IDs continue to resolve.
+    let cases: [(&str, AgentInfo, AgentInfo, bool); 10] = [
+        (
+            "unproven_live_twins",
+            make("a", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 120, &[]),
+            make("b", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 1, &[]),
+            true,
+        ),
+        (
+            "mutual_cycle",
+            make("a", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 120, &["b"]),
+            make("b", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 1, &["a"]),
+            true,
+        ),
+        (
+            "stale_claimer_cannot_retire_live",
+            make("a", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 10, &[]),
+            make("b", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), PEER_LIVE_SECS + 60, &["a"]),
+            false,
+        ),
+        (
+            "missing_session",
+            make("a", "warm-cardinal-96", REPO, Some("machine-sw"), None, Some("u1"), 20, &[]),
+            make("b", "warm-cardinal-96", REPO, Some("machine-sw"), None, Some("u1"), 10, &["a"]),
+            true,
+        ),
+        (
+            "distinct_session",
+            make("a", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 20, &[]),
+            make("b", "warm-cardinal-96", REPO, Some("machine-sw"), Some("other-session-99"), Some("u1"), 10, &["a"]),
+            true,
+        ),
+        (
+            "missing_machine_id",
+            make("a", "warm-cardinal-96", REPO, None, Some("tender-swan-30"), Some("u1"), 20, &[]),
+            make("b", "warm-cardinal-96", REPO, None, Some("tender-swan-30"), Some("u1"), 10, &["a"]),
+            true,
+        ),
+        (
+            "distinct_machine_id_same_hostname",
+            make("a", "warm-cardinal-96", REPO, Some("machine-1"), Some("tender-swan-30"), Some("u1"), 20, &[]),
+            make("b", "warm-cardinal-96", REPO, Some("machine-2"), Some("tender-swan-30"), Some("u1"), 10, &["a"]),
+            true,
+        ),
+        (
+            "distinct_account",
+            make("a", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 20, &[]),
+            make("b", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u2"), 10, &["a"]),
+            true,
+        ),
+        (
+            "known_vs_unknown_account",
+            make("a", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), None, 20, &[]),
+            make("b", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 10, &["a"]),
+            true,
+        ),
+        (
+            "distinct_name",
+            make("a", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 20, &[]),
+            make("b", "cool-heron-12", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 10, &["a"]),
+            false,
+        ),
+    ];
+    for (label, first, second, expect_ambiguous) in cases {
+        let got = repo_peers(&[first.clone(), second.clone()], REPO, &[], None, now());
+        assert_eq!(got.len(), 2, "{label}: both rows must stay active: {got:?}");
+        assert!(
+            repo_ended_peers(&[first.clone(), second.clone()], REPO, &[], None, now()).is_empty(),
+            "{label}: neither row may be moved to ended"
+        );
+        if expect_ambiguous {
+            let err = resolve_peer_target(&got, "warm-cardinal-96@soundwave").unwrap_err();
+            assert!(
+                err.contains(&first.id) && err.contains(&second.id),
+                "{label}: {err}"
+            );
+            assert_eq!(
+                resolve_peer_target(&got, &first.id).unwrap().unwrap().agent_id,
+                first.id
+            );
+            assert_eq!(
+                resolve_peer_target(&got, &second.id).unwrap().unwrap().agent_id,
+                second.id
+            );
+        }
+    }
+
+    // Distinct projects on the same user/machine/session must never supersede each other.
+    let proj_a = make("pa", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 20, &[]);
+    let proj_b = make("pb", "warm-cardinal-96", "github.com/acme/gadgets", Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 10, &["pa"]);
+    assert_eq!(user_peers(&[proj_a, proj_b], "u1", None, now()).len(), 2);
+
+    // slot_holder: never redirects across accounts; narrows to unique same-session successor
+    // when another live supervisor runs on the same machine, and refuses if ambiguous.
+    let foreign_live = repo_peers(
+        &[make("u2-live", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u2"), 5, &[])],
+        REPO,
+        &[],
+        None,
+        now(),
+    );
+    let mut ended_u1 = repo_peers(
+        &[make("u1-old", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 5, &[])],
+        REPO,
+        &[],
+        None,
+        now(),
+    )
+    .pop()
+    .unwrap();
+    ended_u1.live = false;
+    assert!(matches!(slot_holder(&foreign_live, &ended_u1, true), SlotHolder::Refused(_)));
+
+    let two_live = repo_peers(
+        &[
+            make("u1-new", "warm-cardinal-96", REPO, Some("machine-sw"), Some("tender-swan-30"), Some("u1"), 5, &[]),
+            make("u1-other", "other-sup", REPO, Some("machine-sw"), Some("other-session"), Some("u1"), 5, &[]),
+        ],
+        REPO,
+        &[],
+        None,
+        now(),
+    );
+    match slot_holder(&two_live, &ended_u1, true) {
+        SlotHolder::Successor { peer, .. } => assert_eq!(peer.agent_id, "u1-new"),
+        other => panic!("expected same-session successor, got {other:?}"),
+    }
+    let mut ended_unrelated = ended_u1.clone();
+    ended_unrelated.session = Some("third-session".into());
+    assert!(matches!(slot_holder(&two_live, &ended_unrelated, true), SlotHolder::Refused(_)));
+}

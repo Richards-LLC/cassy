@@ -51,7 +51,7 @@ pub(super) fn worktree(cas_root: &Path, path: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let workers = cas_root.join("worktrees");
+    let workers = crate::config::worktree_root_for_cas_root(cas_root);
     if path.file_name().is_some_and(|name| name == "target") {
         let tree = path.parent()?;
         if tree.parent() == Some(workers.as_path()) {

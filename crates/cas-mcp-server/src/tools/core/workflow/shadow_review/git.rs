@@ -93,16 +93,15 @@ pub(super) fn create_axis(
     proof: &RepositoryProofBoundary,
 ) -> ReviewResult<AxisRecord> {
     let side_ref = format!("review/{task}/{}", axis.name());
-    let worktree = cas_root
-        .join("worktrees")
-        .join(format!("review-{task}-{}", axis.name()));
+    let worktrees_root = crate::config::worktree_root_for_cas_root(cas_root);
+    let worktree = worktrees_root.join(format!("review-{task}-{}", axis.name()));
     if worktree.exists() {
         return Err(format!(
             "shadow worktree already exists: {}",
             worktree.display()
         ));
     }
-    std::fs::create_dir_all(cas_root.join("worktrees")).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&worktrees_root).map_err(|e| e.to_string())?;
     output(
         Path::new(&proof.worktree_root),
         &[

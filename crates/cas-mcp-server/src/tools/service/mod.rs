@@ -264,12 +264,13 @@ impl CasService {
     }
 
     /// Tool definitions exactly as `tools/list` publishes them, with compact
-    /// input schemas (see `tool_schema`).
+    /// input schemas (see `tool_schema`) rendered against live project config.
     pub fn tool_definitions(&self) -> Vec<rmcp::model::Tool> {
+        let config = self.inner.load_config();
         self.tool_router
             .list_all()
             .into_iter()
-            .map(tool_schema::compact_tool)
+            .map(|tool| tool_schema::compact_tool_for_config(tool, &config))
             .collect()
     }
 

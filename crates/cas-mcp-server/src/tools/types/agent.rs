@@ -87,7 +87,7 @@ pub struct TaskClaimRequest {
     pub task_id: String,
 
     /// Lease duration in seconds
-    #[schemars(description = "Lease duration in seconds (default: 600 = 10 minutes)")]
+    #[schemars(description = "Lease duration in seconds (default: configured lease.default_duration_mins, clamped to lease.max_duration_mins)")]
     #[serde(default = "default_lease_duration")]
     pub duration_secs: i64,
 
@@ -120,7 +120,7 @@ pub struct LeaseRenewRequest {
     pub task_id: String,
 
     /// New lease duration in seconds
-    #[schemars(description = "New lease duration in seconds (default: 600)")]
+    #[schemars(description = "New lease duration in seconds (default: configured lease.default_duration_mins)")]
     #[serde(default = "default_lease_duration")]
     pub duration_secs: i64,
 }

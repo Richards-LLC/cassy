@@ -84,42 +84,51 @@ fn epic_summary(id: &str, title: &str, status: TaskStatus) -> TaskSummary {
     }
 }
 
-/// cas-a91b review finding: `director.rs::load_with_stores` pushes EVERY
-/// epic into `epic_tasks` regardless of status, including `Closed` —
-/// unlike `ready_tasks`/`in_progress_tasks`, which the bucketing switch
-/// already excludes Closed from. `non_closed_task_ids` must filter
-/// `epic_tasks` itself rather than trusting it's already non-closed, or
-/// a task blocked by an already-closed epic stays gated forever (over-
-/// excluding a task `TaskStore::list_ready()` would correctly show ready).
+/// S2 / cas-a91b: `gate_non_ready_tasks` uses `list_ready_tasks` directly so a
+/// task with a `requires-start` prerequisite on a closed epic is un-gated, while
+/// one on an open epic stays gated — with no parallel Rust predicate.
 #[test]
-pub fn test_a91b_non_closed_task_ids_excludes_closed_epics() {
-    let data = DirectorData {
-        ready_tasks: vec![],
-        in_progress_tasks: vec![],
-        epic_tasks: vec![
-            epic_summary("epic-open", "Open Epic", TaskStatus::Open),
-            epic_summary("epic-closed", "Closed Epic", TaskStatus::Closed),
-        ],
-        agents: vec![],
-        activity: vec![],
-        agent_id_to_name: HashMap::new(),
-        changes: vec![],
-        git_loaded: true,
-        reminders: vec![],
-        epic_closed_counts: HashMap::new(),
-        start_gated_task_ids: Default::default(),
-        merge_pipeline_states: Default::default(),
-    };
+pub fn test_a91b_closed_prerequisite_epic_is_not_start_gated() {
+    use cas_store::TaskStore;
+    let temp = tempfile::tempdir().unwrap();
+    let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
+    let store = crate::store::open_task_store(&cas_dir).unwrap();
 
-    let ids = non_closed_task_ids(&data);
+    let mut open_epic = Task::new("epic-open".into(), "Open Epic".into());
+    open_epic.task_type = TaskType::Epic;
+    let mut closed_epic = Task::new("epic-closed".into(), "Closed Epic".into());
+    closed_epic.task_type = TaskType::Epic;
+    closed_epic.status = TaskStatus::Closed;
+    let t_open = Task::new("cas-open-dep".into(), "Waits on open epic".into());
+    let t_closed = Task::new("cas-closed-dep".into(), "Waits on closed epic".into());
+    for task in [&open_epic, &closed_epic, &t_open, &t_closed] {
+        store.add(task).unwrap();
+    }
+    store
+        .add_dependency(&cas_types::Dependency::new(
+            t_open.id.clone(),
+            open_epic.id.clone(),
+            cas_types::DependencyType::RequiresStart,
+        ))
+        .unwrap();
+    store
+        .add_dependency(&cas_types::Dependency::new(
+            t_closed.id.clone(),
+            closed_epic.id.clone(),
+            cas_types::DependencyType::RequiresStart,
+        ))
+        .unwrap();
+
+    let mut data = DirectorData::load_with_stores(&cas_dir, None, false, None).unwrap();
+    crate::ready_tasks::gate_non_ready_tasks_with_store(&cas_dir, store.as_ref(), &mut data);
+
     assert!(
-        ids.contains("epic-open"),
-        "an Open epic must count as non-closed"
+        data.start_gated_task_ids.contains(&t_open.id),
+        "a task requiring an open epic must stay start-gated"
     );
     assert!(
-        !ids.contains("epic-closed"),
-        "a Closed epic must NOT count as non-closed — its blockees should be treated \
-             as ready, matching TaskStore::list_ready()'s blocker.status != 'closed' check"
+        !data.start_gated_task_ids.contains(&t_closed.id),
+        "a task whose prerequisite epic is closed must not stay start-gated"
     );
 }
 

@@ -32,7 +32,8 @@ pub(crate) fn server_instructions() -> String {
 pub(crate) const MCP_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2025_03_26;
 
 const WORKER_MCP_ACTIVITY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-const MCP_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+const MCP_HEARTBEAT_INTERVAL: std::time::Duration =
+    std::time::Duration::from_secs(cas_types::DEFAULT_HEARTBEAT_INTERVAL_SECS);
 
 /// Reserve before any identity/store lookup, without holding a mutex across
 /// SQLite. Concurrent clones skip an in-progress attempt; a failed attempt
@@ -478,10 +479,11 @@ fn committed_task_answer(
     };
     let recovery = receipt.task_id().map(|id| serde_json::json!({
         "kind": kind, "tool": "task",
-        "arguments": {"action": "notes", "id": id, "offset": 0, "limit": 1600},
+        "arguments": {"action": "notes", "id": id, "offset": 0, "limit": crate::tools::core::task::TASK_PAGE_LIMIT},
     }));
     let hint = receipt.task_id().map(|id| format!(
-        "\nRead: task action=notes id={id} offset=0 limit=1600"
+        "\nRead: task action=notes id={id} offset=0 limit={}",
+        crate::tools::core::task::TASK_PAGE_LIMIT
     )).unwrap_or_default();
     let mut answer = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(format!(
         "COMMITTED: {description}. {followup}{hint}\nTiming (inclusive, + running): {}",
@@ -911,7 +913,14 @@ impl CasService {
                     arguments.and_then(|args| {
                         let id = args.get("id")?.as_str()?;
                         let offset = args.get("offset").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                        let limit = args.get("limit").and_then(serde_json::Value::as_u64).unwrap_or(1600).clamp(4, 1600);
+                        let limit = args
+                            .get("limit")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(crate::tools::core::task::TASK_PAGE_LIMIT as u64)
+                            .clamp(
+                                crate::tools::core::task::TASK_PAGE_MIN_LIMIT as u64,
+                                crate::tools::core::task::TASK_PAGE_LIMIT as u64,
+                            );
                         Some(serde_json::json!({
                             "tool": "task", "arguments": {
                                 "action": action, "id": id, "full": false,
@@ -1310,7 +1319,7 @@ impl CasService {
             "mutation_outcome": outcome, "continuation_id": continuation_id, "task_id": task_id,
             "action": receipt.action(), "recovery": {
                 "kind": "close_outcome", "tool": "task",
-                "arguments": {"action": "notes", "id": task_id, "offset": 0, "limit": 1600},
+                "arguments": {"action": "notes", "id": task_id, "offset": 0, "limit": crate::tools::core::task::TASK_PAGE_LIMIT},
             },
             "elapsed_ms": start.elapsed().as_millis() as u64, "budget_ms": budget.as_millis() as u64,
             "timings": timings,

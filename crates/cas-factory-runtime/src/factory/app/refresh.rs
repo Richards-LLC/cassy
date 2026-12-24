@@ -213,7 +213,6 @@ impl FactoryApp {
             answered_blocked_workers,
             recycling_workers,
             data: loaded_data,
-            blocks_deps,
             idle_liveness,
             facts,
             session: session_progress,
@@ -343,11 +342,11 @@ impl FactoryApp {
             self.release_undelivered_idle_wake();
         }
 
-        // cas-09d0: tasks that are Open but have an unmet `Blocks` dependency
-        // must not be counted as "dispatchable" — see `compute_gated_task_ids`.
-        let non_closed_ids = non_closed_task_ids(&unfiltered_data);
-        let gated_task_ids =
-            crate::factory::director::compute_gated_task_ids(&non_closed_ids, &blocks_deps);
+        // S2: `director_refresh` populates `start_gated_task_ids` directly from
+        // `cas_delivery::ready_tasks::list_ready_tasks` + `decision_wait`, so
+        // `dispatchable_ready_count` agrees with `task action=ready` without a
+        // parallel Blocks-only predicate.
+        let gated_task_ids = HashSet::new();
 
         let mut prompts: Vec<Prompt> = Vec::with_capacity(delivery_events.len());
         // Readiness belongs to the delivery, not the worker's idle/park state.
@@ -853,32 +852,6 @@ impl FactoryApp {
     ) -> Option<chrono::DateTime<chrono::Utc>> {
         self.event_detector.worker_attention_episode_start(event)
     }
-}
-
-/// Task ids from `data` that are NOT in a Closed state — the "still open"
-/// universe `compute_gated_task_ids` checks a Blocks-dependency's blocker
-/// against (cas-09d0). `ready_tasks`/`in_progress_tasks` only ever contain
-/// non-closed statuses already (see `director.rs::load_with_stores`'s
-/// bucketing switch), but `epic_tasks` is populated unconditionally — EVERY
-/// epic lands there regardless of status, including `Closed` (cas-a91b
-/// review finding). Without filtering epic_tasks here, a task blocked by an
-/// already-CLOSED epic was incorrectly still counted as "non-closed" and
-/// stayed gated forever — over-excluding a task that `TaskStore::list_ready()`
-/// (`blocker.status != 'closed'`) would correctly treat as ready. Split out
-/// as a standalone function so it's testable against a plain `DirectorData`
-/// literal, without needing real stores.
-pub(super) fn non_closed_task_ids(data: &DirectorData) -> HashSet<&str> {
-    data.ready_tasks
-        .iter()
-        .chain(data.in_progress_tasks.iter())
-        .chain(data.epic_tasks.iter().filter(|e| {
-            !matches!(
-                e.status,
-                cas_types::TaskStatus::Closed | cas_types::TaskStatus::Cancelled
-            )
-        }))
-        .map(|t| t.id.as_str())
-        .collect()
 }
 
 pub(super) fn merge_director_data_preserving_git(

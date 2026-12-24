@@ -322,23 +322,7 @@ impl WorktreeManager {
 
     /// Calculate the worktree path for an epic
     pub fn worktree_path_for_epic(&self, epic_id: &str) -> PathBuf {
-        let project_name = self
-            .repo_root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("project");
-
-        let base = self.config.base_path.replace("{project}", project_name);
-        let base_path = if base.starts_with('/') {
-            PathBuf::from(base)
-        } else {
-            self.repo_root
-                .parent()
-                .unwrap_or(&self.repo_root)
-                .join(base)
-        };
-
-        base_path.join(epic_id)
+        self.worktree_root().join(epic_id)
     }
 
     /// Calculate the branch name for an epic
@@ -785,21 +769,7 @@ impl WorktreeManager {
 
     /// Get the base directory for worktrees
     pub fn worktree_root(&self) -> PathBuf {
-        let project_name = self
-            .repo_root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("project");
-
-        let base = self.config.base_path.replace("{project}", project_name);
-        if base.starts_with('/') {
-            PathBuf::from(base)
-        } else {
-            self.repo_root
-                .parent()
-                .unwrap_or(&self.repo_root)
-                .join(base)
-        }
+        cas_runtime::config::resolve_worktree_base_path(&self.config.base_path, &self.repo_root)
     }
 
     /// Get the main repository root path

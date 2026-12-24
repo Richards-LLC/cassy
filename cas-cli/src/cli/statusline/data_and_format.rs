@@ -63,12 +63,26 @@ pub(crate) fn collect_status_data(
     let blocked_tasks = task_store.list_blocked()?;
     let open_tasks = task_store.list(Some(TaskStatus::Open))?;
 
-    // Available = ready tasks that are not claimed by any agent
+    // Available = ready tasks that are claimable under the authoritative S8 owner.
+    let now = chrono::Utc::now();
+    let active_leases_by_task: std::collections::HashMap<&str, &cas_types::TaskLease> =
+        active_leases
+            .iter()
+            .map(|l| (l.task_id.as_str(), l))
+            .collect();
     let claimed_task_ids: std::collections::HashSet<_> =
         active_leases.iter().map(|l| l.task_id.as_str()).collect();
     let available_count = ready_tasks
         .iter()
-        .filter(|t| !claimed_task_ids.contains(t.id.as_str()))
+        .filter(|t| {
+            cas_types::task_is_claimable_by(
+                t,
+                active_leases_by_task.get(t.id.as_str()).copied(),
+                None,
+                None,
+                now,
+            )
+        })
         .count();
 
     // Orphaned = InProgress tasks that have no active lease (interrupted/abandoned work)
@@ -326,7 +340,7 @@ fn get_update_info(cas_root: &std::path::Path, current_version: &str) -> Option<
     cache.and_then(|c| {
         if c.update_available {
             c.latest_version
-                .filter(|v| is_newer_version(v, current_version))
+                .filter(|v| cas_runtime::is_newer_version(v, current_version))
                 .map(|latest_version| UpdateInfo { latest_version })
         } else {
             None
@@ -347,7 +361,7 @@ fn fetch_and_store_update_cache(
 ) -> UpdateCheckCache {
     let fetched = fetch_latest_version(current_version).map(|latest| UpdateCheckCache {
         checked_at_unix,
-        update_available: is_newer_version(&latest, current_version),
+        update_available: cas_runtime::is_newer_version(&latest, current_version),
         latest_version: Some(latest),
         failed: false,
     });
@@ -392,26 +406,6 @@ fn now_unix() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-
-fn is_newer_version(new: &str, current: &str) -> bool {
-    let parse = |v: &str| -> Option<(u32, u32, u32)> {
-        let parts: Vec<&str> = v.trim_start_matches('v').split('.').collect();
-        if parts.len() >= 3 {
-            Some((
-                parts[0].parse().ok()?,
-                parts[1].parse().ok()?,
-                parts[2].split('-').next()?.parse().ok()?,
-            ))
-        } else {
-            None
-        }
-    };
-
-    match (parse(new), parse(current)) {
-        (Some((n1, n2, n3)), Some((c1, c2, c3))) => (n1, n2, n3) > (c1, c2, c3),
-        _ => false,
-    }
 }
 
 pub(crate) fn format_status_line(data: &StatusLineData, no_color: bool, minimal: bool) -> String {
@@ -992,10 +986,10 @@ mod tests {
 
     #[test]
     fn newer_version_detection_handles_semver() {
-        assert!(is_newer_version("0.5.5", "0.5.4"));
-        assert!(is_newer_version("v1.0.0", "0.9.9"));
-        assert!(!is_newer_version("0.5.4", "0.5.4"));
-        assert!(!is_newer_version("0.5.3", "0.5.4"));
+        assert!(cas_runtime::is_newer_version("0.5.5", "0.5.4"));
+        assert!(cas_runtime::is_newer_version("v1.0.0", "0.9.9"));
+        assert!(!cas_runtime::is_newer_version("0.5.4", "0.5.4"));
+        assert!(!cas_runtime::is_newer_version("0.5.3", "0.5.4"));
     }
 
     #[test]
@@ -1018,5 +1012,41 @@ mod tests {
 
         let line = format_minimal(&data, false);
         assert!(line.contains("↑0.6.0"));
+    }
+
+    #[test]
+    fn collect_status_data_available_count_matches_claimability_owner() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
+        env.set("CAS_ROOT", &cas_root);
+        env.set("GIT_CEILING_DIRECTORIES", temp.path());
+
+        let task_store = open_task_store(&cas_root).unwrap();
+        let agent_store = open_agent_store(&cas_root).unwrap();
+        let worker = cas_types::Agent::new("worker-sl".into(), "worker-sl".into());
+        agent_store.register(&worker).unwrap();
+
+        // Unassigned task with an expired un-reclaimed lease => claimable (available).
+        let t_exp = cas_types::Task::new("cas-sl-exp".into(), "Expired lease".into());
+        task_store.add(&t_exp).unwrap();
+        assert!(agent_store.try_claim("cas-sl-exp", &worker.id, -60, None).unwrap().is_success());
+
+        // Assigned open task without a lease => NOT claimable.
+        let mut t_assigned = cas_types::Task::new("cas-sl-asgn".into(), "Assigned".into());
+        t_assigned.assignee = Some(worker.name.clone());
+        task_store.add(&t_assigned).unwrap();
+
+        // Unassigned open task with a live lease => NOT claimable.
+        let t_live = cas_types::Task::new("cas-sl-live".into(), "Live lease".into());
+        task_store.add(&t_live).unwrap();
+        assert!(agent_store.try_claim("cas-sl-live", &worker.id, 1800, None).unwrap().is_success());
+
+        let data = collect_status_data(None, cas_root).unwrap();
+        assert_eq!(data.tasks.ready, 3);
+        assert_eq!(
+            data.tasks.available, 1,
+            "statusline available_count must match task_is_claimable_by (1 expired-lease task only)"
+        );
     }
 }

@@ -275,8 +275,9 @@ pub fn keep_live_worker_leases(
         let _ = agents.revive(&agent.id);
     }
     let duration = crate::config::Config::load(cas_root)
-        .map(|config| i64::from(config.lease().default_duration_mins.max(1)) * 60)
-        .unwrap_or(30 * 60);
+        .unwrap_or_default()
+        .lease()
+        .default_duration_secs();
     for id in task_ids {
         let Ok(task) = tasks.get(id) else {
             continue;

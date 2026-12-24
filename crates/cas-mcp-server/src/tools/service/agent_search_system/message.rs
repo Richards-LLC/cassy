@@ -37,6 +37,9 @@ pub(crate) fn worker_kind_refusal(kind: &str) -> Option<String> {
 pub const OPERATOR_MESSAGE_KINDS: &[&str] =
     &["answer", "status", "receipt", "ask", "blocker", "secret"];
 
+/// Cooldown window in seconds between worker-requested context respawns.
+pub const WORKER_RESPAWN_COOLDOWN_SECS: i64 = 600;
+
 /// Marker prefixed to any inbox row this poll is handing over for a second
 /// time (cas-99d2, GH #127).
 ///

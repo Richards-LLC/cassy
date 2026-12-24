@@ -14,6 +14,7 @@ pub use cas_repo_facts::project_scope::{ProjectScope, current_project_id, task_b
 pub use cas_landing::project_ownership::task_owned_by_project;
 pub mod proposals;
 mod query;
+pub(crate) use query::{TASK_PAGE_LIMIT, TASK_PAGE_MIN_LIMIT};
 pub mod rebind;
 mod recover_delivery;
 pub mod repo_context;
@@ -43,46 +44,7 @@ pub(crate) fn caller_note_marker_rejection(text: &str) -> Option<&'static str> {
     }
 }
 
-pub fn list_ready_tasks(
-    cas_root: &std::path::Path,
-    store: &dyn cas_store::TaskStore,
-) -> cas_store::Result<(Vec<cas_types::Task>, Vec<(cas_types::Task, String)>)> {
-    let mut tasks = store.list_ready()?;
-    tasks.retain(|task| {
-        !crate::factory_delivery_wake::ready_delivery_contained(cas_root, store, task)
-            && crate::pending_delivery::pending_branch(cas_root, store, task).is_none()
-    });
-    let mut unstaffable = crate::pinned_lane::unstaffable(cas_root, store, &tasks);
-    let (staffable, pinned): (Vec<_>, Vec<_>) =
-        tasks.into_iter().partition(|task| !unstaffable.contains_key(&task.id));
-    let pinned = pinned
-        .into_iter()
-        .filter_map(|task| {
-            let why = unstaffable.remove(&task.id)?;
-            Some((task, why))
-        })
-        .collect();
-    Ok((staffable, pinned))
-}
-
-/// Unassigned work a worker of this project could start now (cas-2f10):
-/// [`list_ready_tasks`]'s staffable tasks that [`ProjectScope`] shows, less
-/// epics, gates and work awaiting a decision, as the idle-factory wake gates it.
-pub fn has_staffable_ready_work(cas_root: &std::path::Path) -> bool {
-    let Ok(store) = crate::store::open_task_store(cas_root) else { return false };
-    let scope = ProjectScope::current(cas_root);
-    list_ready_tasks(cas_root, store.as_ref()).is_ok_and(|(tasks, _)| {
-        tasks.iter().any(|task| {
-            task.assignee.is_none()
-                && !matches!(task.task_type, cas_types::TaskType::Epic | cas_types::TaskType::Gate)
-                && scope.shows(task)
-                && !cas_delivery::decision_wait::awaits_decision(
-                    task,
-                    store.get_parent_epic(&task.id).ok().flatten().as_ref(),
-                )
-        })
-    })
-}
+pub use cas_delivery::ready_tasks::{has_staffable_ready_work, list_ready_tasks};
 
 pub use cas_store::{resolve_agent_identity, task_assignee_matches_agent};
 

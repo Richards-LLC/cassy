@@ -137,7 +137,14 @@ impl DirectorRefreshRequest {
                 stores,
                 project_id,
             ).map(|mut data| {
-                crate::pinned_lane::gate_unstaffable(&self.cas_dir, &mut data);
+                match stores {
+                    Some(stores) => crate::ready_tasks::gate_non_ready_tasks_with_store(
+                        &self.cas_dir,
+                        &stores.task_store,
+                        &mut data,
+                    ),
+                    None => crate::ready_tasks::gate_non_ready_tasks(&self.cas_dir, &mut data),
+                }
                 crate::decision_wait::gate_awaiting_decision(&self.cas_dir, &mut data);
                 data
             }))
@@ -265,7 +272,7 @@ impl IdleLivenessRequest {
 }
 
 /// The delivery stage's fresh read: the unfiltered snapshot events are
-/// revalidated against, and the `Blocks` dependencies that gate dispatch.
+/// revalidated against.
 pub struct DeliveryInputs {
     pub(super) qa_progress: Option<crate::qa_walk_progress::Report>,
     pub(super) answered_blocked_workers: std::collections::HashSet<String>,
@@ -273,7 +280,6 @@ pub struct DeliveryInputs {
     /// flight in the durable spawn queue, read off the loop.
     pub(super) recycling_workers: std::collections::HashSet<String>,
     pub(super) data: anyhow::Result<DirectorData>,
-    pub(super) blocks_deps: Vec<cas_types::Dependency>,
     /// Liveness of each idle worker, observed off the loop.
     pub(super) idle_liveness: IdleLivenessMap,
     /// Supervisor-stall store facts against the fresh read; `None` when the
@@ -298,7 +304,6 @@ impl DeliveryInputs {
             answered_blocked_workers: Default::default(),
             recycling_workers: Default::default(),
             data: Err(anyhow::anyhow!("test: the fresh read failed")),
-            blocks_deps: Vec::new(),
             idle_liveness: HashMap::new(),
             facts: None,
             session: None,
@@ -382,19 +387,17 @@ impl DeliveryRequest {
             self.project_id.as_deref(),
         )
         .map(|mut data| {
-            crate::pinned_lane::gate_unstaffable(&self.cas_dir, &mut data);
+            match stores {
+                Some(stores) => crate::ready_tasks::gate_non_ready_tasks_with_store(
+                    &self.cas_dir,
+                    &stores.task_store,
+                    &mut data,
+                ),
+                None => crate::ready_tasks::gate_non_ready_tasks(&self.cas_dir, &mut data),
+            }
             crate::decision_wait::gate_awaiting_decision(&self.cas_dir, &mut data);
             data
         });
-        let blocks_deps = stores
-            .and_then(|stores| {
-                cas_store::TaskStore::list_dependencies(
-                    &stores.task_store,
-                    Some(cas_types::DependencyType::Blocks),
-                )
-                .ok()
-            })
-            .unwrap_or_default();
         let idle_liveness = IdleLivenessRequest {
             cas_dir: self.cas_dir.clone(),
             workers: self.idle_workers.clone(),
@@ -451,7 +454,6 @@ impl DeliveryRequest {
                     .cloned().collect())
                 .unwrap_or_default(),
             data,
-            blocks_deps,
             idle_liveness,
             facts,
             session,

@@ -89,6 +89,7 @@ pub mod provider_refusal;
 pub mod qa_seed;
 pub mod qa_traffic;
 pub mod qa_upkeep;
+pub mod ready_tasks;
 pub mod recovery_decision;
 pub mod retrieval_eval;
 pub mod retrieval_parity;

@@ -12,7 +12,7 @@ use crate::host::hooks::{build_context, handle_session_end, handle_session_start
 use cas_core::hooks::HookInput;
 use crate::hybrid_search::{DocType, SearchIndex, SearchOptions};
 use crate::types::{
-    BeliefType, ClaimResult, DEFAULT_LEASE_DURATION_SECS, Dependency, DependencyType, Entry,
+    BeliefType, ClaimResult, Dependency, DependencyType, Entry,
     EntryType, LeaseStatus, MemoryTier, ObservationType, Priority, Rule, RuleStatus, Scope, Skill,
     SkillStatus, SkillType, Task, TaskStatus, TaskType, Verification, VerificationIssue,
     VerificationStatus, VerificationType, WorktreeStatus,

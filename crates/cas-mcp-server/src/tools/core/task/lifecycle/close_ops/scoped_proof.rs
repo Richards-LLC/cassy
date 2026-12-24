@@ -547,14 +547,6 @@ fn scoped_proof_changed_path_set(changed_paths: &[String]) -> Vec<String> {
     paths
 }
 
-fn proof_repo_is_git_worktree(repo: &std::path::Path) -> bool {
-    crate::bounded_process::Command::new("git")
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(repo)
-        .output()
-        .is_ok_and(|output| output.status.success() && output.stdout == b"true\n")
-}
-
 /// cas-74cb: one surface-checker run may take no longer than this. The
 /// checker walks every changed path; for cas-f0c7's 1228-path epic range it
 /// ran 38 s, and the close spawned it twice with no bound, so the MCP call
@@ -620,7 +612,7 @@ pub(super) fn resolve_scoped_proof_targets_without_cache(
     // The checker is an inspection helper, not a substitute for repository
     // resolution. In-process fallback is the safe path for lightweight
     // stores, installed binaries without a checkout, and any checker failure.
-    if proof_repo_is_git_worktree(proof_repo) && checker.is_file() {
+    if crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(proof_repo) && checker.is_file() {
         // A file, not a pipe, carries the path list: writing a large request
         // cannot block, and the bounded runner owns the whole lifetime.
         let input = tempfile::tempfile().ok().and_then(|mut input| {
@@ -715,7 +707,7 @@ pub(super) fn proof_validation_targets_within(
     timeout: std::time::Duration,
 ) -> Option<Vec<String>> {
     let checker = target_repo.join("scripts/check-scoped-test-surface.sh");
-    if !proof_repo_is_git_worktree(proof_repo) || !checker.is_file() {
+    if !crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(proof_repo) || !checker.is_file() {
         return None;
     }
     let mut command = crate::bounded_process::Command::new("bash");

@@ -853,7 +853,9 @@ impl CasService {
                 // Retention needs durable owner evidence on the next tick,
                 // including after a preview or a refused unpushed checkout.
                 // Discard the registry row only once its checkout is gone.
-                if self.inner.cas_root.join("worktrees").join(&agent.name).exists()
+                if crate::config::worktree_root_for_cas_root(&self.inner.cas_root)
+                    .join(&agent.name)
+                    .exists()
                     || agent.metadata.get("clone_path").is_some_and(|path| Path::new(path).exists()) {
                     continue;
                 }

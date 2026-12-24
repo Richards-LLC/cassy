@@ -753,11 +753,24 @@ fn foreign_capture(ledger_dir: &Path, cited: &str) -> Option<std::path::PathBuf>
         return None;
     }
     let parts: Vec<_> = cited.components().collect();
-    let artifacts = parts
+    // Match either the default `<home>/.cas/artifacts/<project-key>/<task>/<file>`
+    // layout or a nondefault `[factory] artifacts_root` layout
+    // `<root>/<project-key>/<task>/<file>` whose `<project-key>` matches
+    // `cas_types::factory_scratch::is_project_key` (C-rest #6).
+    let under_project = parts
         .windows(2)
-        .position(|pair| pair[0].as_os_str() == ".cas" && pair[1].as_os_str() == "artifacts")?;
-    // [.., ".cas", "artifacts", <project-key>, <task>, <file>, ..]
-    let under_project = parts.get(artifacts + 3..)?;
+        .position(|pair| pair[0].as_os_str() == ".cas" && pair[1].as_os_str() == "artifacts")
+        .and_then(|artifacts| parts.get(artifacts + 3..))
+        .or_else(|| {
+            let key_idx = parts.iter().position(|part| {
+                matches!(
+                    part,
+                    Component::Normal(seg)
+                        if seg.to_str().is_some_and(cas_types::factory_scratch::is_project_key)
+                )
+            })?;
+            parts.get(key_idx + 1..)
+        })?;
     if under_project.len() < 2 || !under_project.iter().all(|part| matches!(part, Component::Normal(_))) {
         return None;
     }

@@ -91,7 +91,11 @@ pub fn execute(cas_root: &Path, args: &[String], cwd: &Path, test_env: &[String]
         })
         .transpose()?;
     let cas_root = cas_root.canonicalize()?;
-    if !repo.starts_with(cas_root.join("worktrees"))
+    let worktree_root = crate::config::worktree_root_for_cas_root(&cas_root);
+    let canonical_worktree_root = worktree_root
+        .canonicalize()
+        .unwrap_or_else(|_| worktree_root.clone());
+    if !repo.starts_with(&canonical_worktree_root)
         && !crate::factory_review_scratch::is_managed_checkout(&cas_root, &repo)
     {
         return Err(IsolatedCheckoutRequired.into());

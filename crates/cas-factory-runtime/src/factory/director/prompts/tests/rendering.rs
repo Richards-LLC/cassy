@@ -1375,52 +1375,53 @@ pub fn test_9829_worker_stalled_suppressed_for_unknown_worker() {
 }
 
 // -----------------------------------------------------------------
-// cas-09d0: dependency-gated tasks excluded from assignable counts
+// S2 / cas-09d0: director gating delegates to cas_delivery::ready_tasks
 // -----------------------------------------------------------------
 
-fn dep(
-    from_id: &str,
-    to_id: &str,
-    dep_type: cas_types::DependencyType,
-) -> cas_types::Dependency {
-    cas_types::Dependency {
-        from_id: from_id.to_string(),
-        to_id: to_id.to_string(),
-        dep_type,
-        created_at: chrono::Utc::now(),
-        created_by: None,
+#[test]
+pub fn test_s2_director_gating_matches_list_ready_tasks_semantics() {
+    use cas_store::TaskStore;
+    let temp = tempfile::tempdir().unwrap();
+    let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
+    let store = crate::store::open_task_store(&cas_dir).unwrap();
+
+    let blocker = cas_types::Task::new("cas-blk".into(), "Blocker".into());
+    let blocks_dep = cas_types::Task::new("cas-bdep".into(), "Starts behind Blocks".into());
+    let req_dep = cas_types::Task::new("cas-rdep".into(), "Gated by RequiresStart".into());
+    let mut draft = cas_types::Task::new("cas-draft".into(), "Fixy draft".into());
+    draft.labels.push("fixy-draft".into());
+    for task in [&blocker, &blocks_dep, &req_dep, &draft] {
+        store.add(task).unwrap();
     }
-}
+    store
+        .add_dependency(&cas_types::Dependency::new(
+            blocks_dep.id.clone(),
+            blocker.id.clone(),
+            cas_types::DependencyType::Blocks,
+        ))
+        .unwrap();
+    store
+        .add_dependency(&cas_types::Dependency::new(
+            req_dep.id.clone(),
+            blocker.id.clone(),
+            cas_types::DependencyType::RequiresStart,
+        ))
+        .unwrap();
 
-#[test]
-pub fn test_09d0_compute_gated_task_ids_flags_task_with_open_blocker() {
-    let non_closed: HashSet<&str> = ["cas-1", "cas-2"].into_iter().collect();
-    let deps = vec![dep("cas-1", "cas-2", cas_types::DependencyType::Blocks)];
-    let gated = compute_gated_task_ids(&non_closed, &deps);
-    assert!(gated.contains("cas-1"), "cas-1 is blocked by open cas-2");
-}
+    let mut data = cas_factory::DirectorData::load_with_stores(&cas_dir, None, false, None).unwrap();
+    crate::ready_tasks::gate_non_ready_tasks_with_store(&cas_dir, store.as_ref(), &mut data);
 
-#[test]
-pub fn test_09d0_compute_gated_task_ids_ignores_closed_blocker() {
-    // "cas-2" (the blocker) is NOT in non_closed_task_ids, meaning it's
-    // closed — matches list_ready()'s `blocker.status != 'closed'` check.
-    let non_closed: HashSet<&str> = ["cas-1"].into_iter().collect();
-    let deps = vec![dep("cas-1", "cas-2", cas_types::DependencyType::Blocks)];
-    let gated = compute_gated_task_ids(&non_closed, &deps);
     assert!(
-        !gated.contains("cas-1"),
-        "a closed blocker must not gate the dependent task"
+        !data.start_gated_task_ids.contains(&blocks_dep.id),
+        "open Blocks edge gates close, not start, matching list_ready_tasks"
     );
-}
-
-#[test]
-pub fn test_09d0_compute_gated_task_ids_ignores_non_blocks_dep_types() {
-    let non_closed: HashSet<&str> = ["cas-1", "cas-2"].into_iter().collect();
-    let deps = vec![dep("cas-1", "cas-2", cas_types::DependencyType::Related)];
-    let gated = compute_gated_task_ids(&non_closed, &deps);
     assert!(
-        gated.is_empty(),
-        "a Related (non-Blocks) dependency must not gate the task"
+        data.start_gated_task_ids.contains(&req_dep.id),
+        "open RequiresStart edge must remain start-gated"
+    );
+    assert!(
+        data.start_gated_task_ids.contains(&draft.id),
+        "fixy-draft task must be start-gated just like list_ready_tasks"
     );
 }
 

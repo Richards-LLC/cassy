@@ -155,7 +155,7 @@ pub struct TaskRequest {
     /// Action to perform
     #[schemars(
         schema_with = "crate::actions::task_action_schema",
-        description = "get=show. start work, claim manual lease (600s), reset reopens and clears dead lease/assignee."
+        description = "get=show. start work, claim manual lease (1800s, max 14400s), reset reopens and clears dead lease/assignee."
     )]
     pub action: String,
 

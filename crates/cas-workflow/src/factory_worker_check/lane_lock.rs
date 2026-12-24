@@ -216,7 +216,9 @@ pub fn lane_lock_path(cas_root: &Path, repo: &Path) -> std::io::Result<PathBuf> 
         } else { Err(error) }
     })?;
     let key = hex::encode(Sha256::digest(repo.as_os_str().as_encoded_bytes()));
-    Ok(cas_root.join("worker-check-slots").join(format!("lane-{key}.lock")))
+    Ok(cas_root
+        .join(cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR)
+        .join(format!("lane-{key}.lock")))
 }
 
 /// Positive, read-only evidence of a capped check waiting for admission or

@@ -30,11 +30,16 @@ impl SqliteAgentStore {
                 if let Some(expires) = Self::parse_datetime(&expires_str) {
                     if expires > now {
                         if held_by == agent_id {
-                            // Same agent - renew the lease
+                            // Same agent - renew without shortening an already-longer lease
+                            let renewed_expires = if duration_secs > 0 {
+                                expires.max(expires_at)
+                            } else {
+                                expires_at
+                            };
                             tx.execute(
                                 "UPDATE worktree_leases SET expires_at = ?, renewed_at = ?, renewal_count = renewal_count + 1
                                  WHERE worktree_id = ?",
-                                params![expires_at.to_rfc3339(), now.to_rfc3339(), worktree_id],
+                                params![renewed_expires.to_rfc3339(), now.to_rfc3339(), worktree_id],
                             )?;
 
                             let lease = WorktreeLease {
@@ -42,7 +47,7 @@ impl SqliteAgentStore {
                                 agent_id: agent_id.to_string(),
                                 status: LeaseStatus::Active,
                                 acquired_at: now, // Note: should ideally preserve original acquired_at
-                                expires_at,
+                                expires_at: renewed_expires,
                                 renewed_at: now,
                                 renewal_count: 1, // Incremented
                             };
@@ -140,7 +145,26 @@ impl SqliteAgentStore {
     ) -> Result<()> {
         let conn = self.lock_conn()?;
         let now = Utc::now();
-        let expires_at = now + chrono::Duration::seconds(duration_secs);
+        let target_until = now + chrono::Duration::seconds(duration_secs);
+        let existing_expires: Option<String> = conn
+            .query_row(
+                "SELECT expires_at FROM worktree_leases
+                 WHERE worktree_id = ? AND agent_id = ? AND status = 'active'",
+                params![worktree_id, agent_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(existing_expires) = existing_expires else {
+            return Err(StoreError::NotFound(format!(
+                "No active lease found for worktree {worktree_id} owned by {agent_id}"
+            )));
+        };
+        let expires_at = if duration_secs > 0 {
+            Self::parse_datetime(&existing_expires)
+                .map_or(target_until, |existing| existing.max(target_until))
+        } else {
+            target_until
+        };
 
         let rows = conn.execute(
             "UPDATE worktree_leases SET expires_at = ?, renewed_at = ?, renewal_count = renewal_count + 1

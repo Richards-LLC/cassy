@@ -54,8 +54,11 @@ pub struct WorktreesConfig {
     pub sweep_claude_agent_dirs: bool,
 }
 
+/// Default worktree base path template.
+pub const DEFAULT_WORKTREE_BASE_PATH: &str = "{project}/.cas/worktrees";
+
 fn default_worktree_base_path() -> String {
-    "{project}/.cas/worktrees".to_string()
+    DEFAULT_WORKTREE_BASE_PATH.to_string()
 }
 
 fn default_worktree_branch_prefix() -> String {
@@ -87,28 +90,71 @@ impl Default for WorktreesConfig {
     }
 }
 
+/// Resolve a worktree `base_path` template with `{project}` placeholder
+/// substitution. Relative paths resolve against `project_dir`'s parent.
+pub fn resolve_worktree_base_path(
+    base_path: &str,
+    project_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    let project_name = project_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("project");
+
+    let resolved = base_path.replace("{project}", project_name);
+    let path = std::path::PathBuf::from(&resolved);
+
+    if path.is_absolute() {
+        path
+    } else {
+        project_dir
+            .parent()
+            .map(|p| p.join(&path))
+            .unwrap_or_else(|| project_dir.join(&path))
+    }
+}
+
+/// Authoritative worktree root for a `.cas` directory (B6).
+///
+/// Honors a configured `[worktrees] base_path` override; when `base_path` is
+/// left at [`DEFAULT_WORKTREE_BASE_PATH`], preserves `<cas_root>/worktrees` so
+/// isolated test tempdirs whose leaf is not named `.cas` keep resolving under
+/// `cas_root`.
+pub fn worktree_root_for_cas_root(cas_root: &std::path::Path) -> std::path::PathBuf {
+    let worktrees = crate::config::Config::load(cas_root)
+        .unwrap_or_default()
+        .worktrees();
+    if worktrees.base_path == DEFAULT_WORKTREE_BASE_PATH {
+        cas_root.join("worktrees")
+    } else {
+        let repo_root = cas_root.parent().unwrap_or(cas_root);
+        worktrees.resolve_base_path(repo_root)
+    }
+}
+
+/// Authoritative worktree root for an explicit repository root, loading
+/// `[worktrees] base_path` from `cas_root` (B6).
+pub fn worktree_root_for_repo(
+    cas_root: &std::path::Path,
+    repo_root: &std::path::Path,
+) -> std::path::PathBuf {
+    let worktrees = crate::config::Config::load(cas_root)
+        .unwrap_or_default()
+        .worktrees();
+    if worktrees.base_path == DEFAULT_WORKTREE_BASE_PATH {
+        repo_root.join(".cas").join("worktrees")
+    } else {
+        worktrees.resolve_base_path(repo_root)
+    }
+}
+
 impl WorktreesConfig {
     /// Resolve base_path with {project} placeholder substitution.
     ///
     /// The {project} placeholder is replaced with the project directory name.
     /// Relative paths are resolved relative to the project's parent directory.
     pub fn resolve_base_path(&self, project_dir: &std::path::Path) -> std::path::PathBuf {
-        let project_name = project_dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("project");
-
-        let resolved = self.base_path.replace("{project}", project_name);
-        let path = std::path::PathBuf::from(&resolved);
-
-        if path.is_absolute() {
-            path
-        } else {
-            project_dir
-                .parent()
-                .map(|p| p.join(&path))
-                .unwrap_or_else(|| project_dir.join(&path))
-        }
+        resolve_worktree_base_path(&self.base_path, project_dir)
     }
 }
 
@@ -211,10 +257,6 @@ pub struct AgentConfig {
     #[serde(default = "default_agent_name")]
     pub name: String,
 
-    /// Maximum concurrent tasks this agent can claim
-    #[serde(default = "default_max_concurrent_tasks")]
-    pub max_concurrent_tasks: u32,
-
     /// Capabilities this agent advertises
     #[serde(default)]
     pub capabilities: Vec<String>,
@@ -224,18 +266,10 @@ fn default_agent_name() -> String {
     std::env::var("CAS_AGENT_NAME").unwrap_or_else(|_| "Claude".to_string())
 }
 
-fn default_max_concurrent_tasks() -> u32 {
-    std::env::var("CAS_AGENT_MAX_TASKS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(3)
-}
-
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             name: default_agent_name(),
-            max_concurrent_tasks: default_max_concurrent_tasks(),
             capabilities: vec!["coding".to_string()],
         }
     }
@@ -305,11 +339,33 @@ fn default_lease_duration() -> u32 {
     std::env::var("CAS_LEASE_DURATION")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(30)
+        .unwrap_or((cas_types::DEFAULT_LEASE_DURATION_SECS / 60) as u32)
 }
 
 fn default_max_lease_duration() -> u32 {
     240 // 4 hours
+}
+
+impl LeaseConfig {
+    /// Authoritative maximum task lease duration in seconds (at least 60s).
+    pub fn max_duration_secs(&self) -> i64 {
+        i64::from(self.max_duration_mins.max(1)) * 60
+    }
+
+    /// Authoritative default task lease duration in seconds, capped by [`Self::max_duration_secs`].
+    pub fn default_duration_secs(&self) -> i64 {
+        (i64::from(self.default_duration_mins.max(1)) * 60).min(self.max_duration_secs())
+    }
+
+    /// Clamp a requested lease duration in seconds to `1..=max_duration_secs`.
+    pub fn clamp_duration_secs(&self, duration_secs: i64) -> i64 {
+        duration_secs.clamp(1, self.max_duration_secs())
+    }
+
+    /// Lease renewal window in seconds applied on agent heartbeats.
+    pub fn renewal_duration_secs(&self) -> i64 {
+        self.default_duration_secs()
+    }
 }
 
 fn default_heartbeat_interval() -> u32 {

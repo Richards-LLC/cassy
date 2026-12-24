@@ -27,13 +27,20 @@ fn canonical(path: &Path, label: &str) -> Result<PathBuf, String> {
         .map_err(|error| format!("repository proof cannot resolve {label}: {error}"))
 }
 
+/// Authoritative check for whether `path` is a live git worktree root (B8).
+///
+/// Requires both a `.git` entry at `path` (fast-fail and rejects arbitrary
+/// subdirectories inside a parent repo) and a live `git rev-parse
+/// --is-inside-work-tree` check (rejects pruned linked worktrees whose `.git`
+/// file points at a deleted admin dir and empty decoy `.git` directories).
 pub(crate) fn is_git_worktree(path: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
-        .is_ok_and(|output| output.status.success() && output.stdout.starts_with(b"true"))
+    path.join(".git").exists()
+        && Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(["rev-parse", "--is-inside-work-tree"])
+            .output()
+            .is_ok_and(|output| output.status.success() && output.stdout.starts_with(b"true"))
 }
 
 /// Capture the exact Git/worktree state a legacy task verifier is asked to inspect.

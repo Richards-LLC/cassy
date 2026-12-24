@@ -60,7 +60,7 @@ pub fn code_index_role_from(
     // Factory worktrees live under `<cas_root>/worktrees`, even while git is
     // mid-removal and cannot answer for them.
     let cwd_physical = canonical_source_path(cwd);
-    if cwd_physical.starts_with(canonical_source_path(&cas_root.join("worktrees"))) {
+    if cwd_physical.starts_with(canonical_source_path(&crate::config::worktree_root_for_cas_root(cas_root))) {
         return CodeIndexRole::Reader(format!("factory worktree {}", cwd.display()));
     }
     let Some(checkout) = resolve_repository(cwd).0 else {

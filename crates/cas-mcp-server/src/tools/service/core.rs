@@ -835,7 +835,9 @@ impl CasService {
         if let Some(id) = req.id.as_ref() { self.refresh_task_sources(std::slice::from_ref(id)).await?; }
         let inner_req = TaskClaimRequest {
             task_id: req.id.ok_or_else(|| self.missing_id("task", "claim"))?,
-            duration_secs: req.duration_secs.unwrap_or(600),
+            duration_secs: req
+                .duration_secs
+                .unwrap_or_else(|| self.inner.load_config().lease().default_duration_secs()),
             reason: req.reason,
         };
         self.inner.cas_task_claim(Parameters(inner_req)).await

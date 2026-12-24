@@ -20,8 +20,8 @@ use crate::process_liveness::{
 };
 
 /// Heartbeat age at which a worker is considered **stale** for supervision
-/// prune / dual-signal (same constant as `factory_ops::WORKER_STALE_SECS`).
-pub const WORKER_STALE_SECS: i64 = 30;
+/// prune / dual-signal (derived from `cas_types::DEFAULT_HEARTBEAT_INTERVAL_SECS`).
+pub const WORKER_STALE_SECS: i64 = cas_types::DEFAULT_HEARTBEAT_INTERVAL_SECS as i64;
 
 /// Heartbeat age at which an agent with no live process is shown as **dead**
 /// and its transcript offered for salvage. Two missed heartbeats past the

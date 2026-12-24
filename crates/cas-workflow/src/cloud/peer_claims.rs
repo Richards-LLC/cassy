@@ -1891,10 +1891,11 @@ fn release_focus_claim(
 /// The configured lease duration, as a cloud claim duration (the cloud
 /// clamps claims to 1–3600 seconds).
 pub fn lease_duration_secs(cas_root: &Path) -> u32 {
-    let mins = crate::config::Config::load(cas_root)
-        .map(|config| config.lease().default_duration_mins)
-        .unwrap_or(30);
-    (mins.max(1) * 60).min(3600) as u32
+    crate::config::Config::load(cas_root)
+        .unwrap_or_default()
+        .lease()
+        .default_duration_secs()
+        .clamp(1, 3600) as u32
 }
 
 #[cfg(test)]

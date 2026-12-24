@@ -513,7 +513,9 @@ jobs:
 
       - name: Install nextest
         if: needs.ci-diff.outputs.rust-unaffected != 'true'
-        uses: taiki-e/install-action@nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.152
 
       - name: Run change-scoped tests with impact evidence
         if: needs.ci-diff.outputs.rust-unaffected != 'true'
@@ -1131,7 +1133,9 @@ jobs:
 
       - name: Install nextest
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true' && steps.heavy.outputs.adopted != 'true') }}"
-        uses: taiki-e/install-action@nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.152
 
       # cas-c27e: the single `cas` rustc peaks at 13-15 GB RSS here, and the
       # hosted VM has 16 GB RAM + 3 GB swap. When the 19 GB runs out the VM stops
@@ -1538,7 +1542,9 @@ jobs:
 
       - name: Install nextest
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') && runner.environment != 'self-hosted' }}"
-        uses: taiki-e/install-action@nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.152
 
       - name: Prepare the self-hosted slot
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') && runner.environment == 'self-hosted' }}"
@@ -2190,7 +2196,9 @@ jobs:
           cache-key: panic-isolation-release-fast
 
       - name: Install nextest
-        uses: taiki-e/install-action@nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.152
 
       - name: Add swap for the cas compile
         run: |

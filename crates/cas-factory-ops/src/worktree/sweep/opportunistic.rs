@@ -32,7 +32,8 @@ use crate::store::known_repos::{host_cas_dir, privacy_protected};
 use crate::worktree::discovery::list_tracked_repos;
 use crate::worktree::integration;
 use crate::worktree::sweep::{
-    live_owner, registered_agents, resolve_parent_branch, unmerged_count,
+    ensure_worktree_owned_by_repo, live_owner, registered_agents, remove_worktree_dir,
+    resolve_parent_branch, unmerged_count,
 };
 use crate::worktree::{ExternalSymlink, scan_project_node_modules_symlinks_into};
 
@@ -223,11 +224,17 @@ fn sweep_repo(repo_root: &Path, config: &WorktreesConfig) -> RepoOutcome {
 
     let mut candidates: Vec<PathBuf> = Vec::new();
     let cas = repo_root.join(".cas");
-    if privacy_protected(&cas) || privacy_protected(&cas.join("cas.db")) {
-        out.repo_error = Some("privacy-protected agent registry; no worktrees reclaimed".into());
+    if privacy_protected(&cas)
+        || privacy_protected(&cas.join("cas.db"))
+        || privacy_protected(&cas.join("config.toml"))
+        || privacy_protected(&cas.join("config.yaml"))
+    {
+        out.repo_error = Some(
+            "privacy-protected agent registry or config; no worktrees reclaimed".into(),
+        );
         return out;
     }
-    let cas_wt_root = cas.join("worktrees");
+    let cas_wt_root = crate::config::worktree_root_for_repo(&cas, repo_root);
     candidates.extend(list_worktree_dirs(&cas_wt_root, true));
     if config.sweep_claude_agent_dirs {
         let claude_wt_root = repo_root.join(".claude").join("worktrees");
@@ -318,6 +325,7 @@ fn classify_and_act(
     if md.file_type().is_symlink() || privacy_protected(worktree_path) {
         return Ok(OpportunisticOutcome::RefusedSymlink);
     }
+    ensure_worktree_owned_by_repo(repo_root, worktree_path)?;
     let age = SystemTime::now()
         .duration_since(md.modified()?)
         .unwrap_or(Duration::ZERO);
@@ -369,29 +377,6 @@ fn remove_worktree(repo_root: &Path, worktree_path: &Path) -> std::io::Result<()
     remove_worktree_dir(repo_root, worktree_path)?;
     integration::after_worktree_removed(repo_root, worktree_path);
     Ok(())
-}
-
-fn remove_worktree_dir(repo_root: &Path, worktree_path: &Path) -> std::io::Result<()> {
-    let out = Command::new("git")
-        .args([
-            "worktree",
-            "remove",
-            "--force",
-            worktree_path
-                .to_str()
-                .ok_or_else(|| std::io::Error::other("non-utf8 path"))?,
-        ])
-        .current_dir(repo_root)
-        .output()?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    fs::remove_dir_all(worktree_path).map_err(|e| {
-        std::io::Error::other(format!(
-            "git worktree remove failed ({stderr}) and fallback rm-rf also failed: {e}"
-        ))
-    })
 }
 
 fn prune_repo(repo_root: &Path) -> std::io::Result<()> {

@@ -891,7 +891,7 @@ impl StatusBar {
         installed: Option<&str>,
         latest: Option<&str>,
     ) -> Option<String> {
-        if let Some(installed) = installed.filter(|v| Self::is_newer_version(v, running)) {
+        if let Some(installed) = installed.filter(|v| cas_runtime::is_newer_version(v, running)) {
             return Some(format!(
                 "installed v{} · cas factory reexec to load",
                 installed.trim_start_matches('v')
@@ -899,8 +899,8 @@ impl StatusBar {
         }
         latest
             .filter(|v| {
-                Self::is_newer_version(v, running)
-                    && installed.is_none_or(|i| Self::is_newer_version(v, i))
+                cas_runtime::is_newer_version(v, running)
+                    && installed.is_none_or(|i| cas_runtime::is_newer_version(v, i))
             })
             .map(|v| format!("⬆ v{} available", v.trim_start_matches('v')))
     }
@@ -992,7 +992,7 @@ impl StatusBar {
     ) -> UpdateCheckCache {
         let fetched = Self::fetch_latest_version(current_version).map(|latest| UpdateCheckCache {
             checked_at_unix,
-            update_available: Self::is_newer_version(&latest, current_version),
+            update_available: cas_runtime::is_newer_version(&latest, current_version),
             latest_version: Some(latest),
             failed: false,
         });
@@ -1037,26 +1037,6 @@ impl StatusBar {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs()
-    }
-
-    fn is_newer_version(new: &str, current: &str) -> bool {
-        let parse = |v: &str| -> Option<(u32, u32, u32)> {
-            let parts: Vec<&str> = v.trim_start_matches('v').split('.').collect();
-            if parts.len() >= 3 {
-                Some((
-                    parts[0].parse().ok()?,
-                    parts[1].parse().ok()?,
-                    parts[2].split('-').next()?.parse().ok()?,
-                ))
-            } else {
-                None
-            }
-        };
-
-        match (parse(new), parse(current)) {
-            (Some((n1, n2, n3)), Some((c1, c2, c3))) => (n1, n2, n3) > (c1, c2, c3),
-            _ => false,
-        }
     }
 }
 

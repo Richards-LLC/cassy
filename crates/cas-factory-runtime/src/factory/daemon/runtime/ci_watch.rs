@@ -1222,10 +1222,12 @@ fn queue_run_failed(run: &CiRun) -> bool {
 }
 
 /// cas-e722: the PR's newest `merge_group` run still going. A run created
-/// over an hour ago no longer holds an exit; the queue watchdog cancels
-/// stale runs well before that.
+/// over an hour ago no longer holds an exit (intentionally longer than the
+/// 1200s queued-only non-merge-group watchdog in `scripts/watchdog-policy.sh`).
+pub const PENDING_QUEUE_RUN_HORIZON_SECS: i64 = 3600;
+
 fn pending_queue_run(runs: &[CiRun], pr_number: u64) -> Option<u64> {
-    let horizon = chrono::Utc::now() - chrono::Duration::hours(1);
+    let horizon = chrono::Utc::now() - chrono::Duration::seconds(PENDING_QUEUE_RUN_HORIZON_SECS);
     runs.iter()
         .filter(|run| run.event == "merge_group" && run.status != "completed"
             && merge_group_pr_number(&run.head_branch) == Some(pr_number)
@@ -1439,8 +1441,8 @@ pub fn read_github(
         for run in runs.iter().filter(|run|run.conclusion.as_deref()==Some("success")) {
             let stage=match (run.name.as_str(),run.event.as_str()) {
                 ("CI","push") if run.head_branch.starts_with("factory/")=>"lane_ci",
-                ("CI","push") if run.head_branch.starts_with("epic/release-train-")=>"train_tip_suite",
-                ("CI","workflow_dispatch") if run.head_branch.starts_with("epic/release-train-")=>"train_tip_suite",
+                ("CI","push") if cas_repo_facts::release_train::is_release_train_branch(&run.head_branch)=>"train_tip_suite",
+                ("CI","workflow_dispatch") if cas_repo_facts::release_train::is_release_train_branch(&run.head_branch)=>"train_tip_suite",
                 ("CI","merge_group")=>"merge_queue", ("Release","push")=>"release_publish", _=>continue,
             };
             if !pending.contains(&format!("{stage}:{}",run.head_sha)) { continue; }

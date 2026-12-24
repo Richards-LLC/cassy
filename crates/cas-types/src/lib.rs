@@ -85,7 +85,7 @@ mod worktree;
 pub use assignee::task_assignee_matches;
 pub use agent::{
     Agent, AgentCapability, AgentRole, AgentStatus, AgentType, DEFAULT_HEARTBEAT_INTERVAL_SECS,
-    DEFAULT_HEARTBEAT_TIMEOUT_SECS, DEFAULT_LEASE_DURATION_SECS, DEFAULT_MAX_CONCURRENT_TASKS,
+    DEFAULT_HEARTBEAT_TIMEOUT_SECS, DEFAULT_LEASE_DURATION_SECS,
 };
 pub use artifact::{ARTIFACT_MAX_BYTES, ArtifactRef};
 pub use commit_link::{CommitLink, LINK_METHOD_HOOK_OBSERVED};
@@ -98,7 +98,9 @@ pub use entity::{Entity, EntityMention, EntityType, RelationType, Relationship};
 pub use entry::{BeliefType, Entry, EntryType, MemoryTier, ObservationType};
 pub use event::{Event, EventEntityType, EventType};
 pub use file_change::{ChangeType, FileChange};
-pub use lease::{ClaimResult, LeaseStatus, TaskLease, WorktreeClaimResult, WorktreeLease};
+pub use lease::{
+    ClaimResult, LeaseStatus, TaskLease, WorktreeClaimResult, WorktreeLease, task_is_claimable_by,
+};
 pub use lifecycle::{
     CI_PENDING_RETRY_ARMED, CiRedRunEnvelope, LifecycleEnvelope, SUPERVISOR_WAKE_ATTENTION_KINDS,
     VerificationDispatchEnvelope, WorkerAttentionEnvelope, is_supervisor_wake_attention_kind,

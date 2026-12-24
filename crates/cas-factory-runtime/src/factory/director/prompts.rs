@@ -30,42 +30,13 @@ pub use merge_alerts::{
 pub use templates::generate_prompt;
 pub use templates::generate_prompt_at;
 
-/// Task ids that are Open but have at least one unmet `Blocks` dependency (a
-/// blocker task whose status isn't Closed). Mirrors the exact semantics of
-/// `TaskStore::list_ready()`'s SQL predicate (`crates/cas-store`), which
-/// `DirectorData.ready_tasks` does NOT apply — that bucket only splits on
-/// `task.status` (see `crates/cas-factory/src/director.rs`), so a
-/// discussion-gated/dependency-blocked task can otherwise leak into
-/// `dispatchable_ready_count` and get surfaced as "ready tasks exist —
-/// assign" even though the live `task action=ready` query would correctly
-/// exclude it (cas-09d0 bug report point 3).
-///
-/// `non_closed_task_ids` should be every task id NOT in a Closed state —
-/// derivable from `ready_tasks ∪ in_progress_tasks ∪ epic_tasks`, since
-/// together those three buckets exhaustively cover every non-closed
-/// `TaskStatus` (see the bucketing switch in `director.rs::load_with_stores`).
-/// A blocker id absent from that set is therefore closed (or no longer
-/// exists), matching `list_ready()`'s `blocker.status != 'closed'` check.
-pub fn compute_gated_task_ids(
-    non_closed_task_ids: &HashSet<&str>,
-    blocks_deps: &[cas_types::Dependency],
-) -> HashSet<String> {
-    blocks_deps
-        .iter()
-        .filter(|d| d.dep_type == cas_types::DependencyType::Blocks)
-        .filter(|d| non_closed_task_ids.contains(d.to_id.as_str()))
-        .map(|d| d.from_id.clone())
-        .collect()
-}
-
 /// Count tasks that are actually dispatchable to an idle worker.
 ///
 /// `DirectorData::ready_tasks` conflates `Open` and `Blocked` (see
-/// `crates/cas-factory/src/director.rs`). Blocked tasks cannot be started, and
-/// Closed tasks never appear in `ready_tasks` at all, but this count decides
-/// whether the `WorkerIdle` / `AgentRegistered` prompts should offer an assign
-/// command. Count only `Open`, unassigned, and not dependency-gated (cas-09d0)
-/// tasks. See cas-177f.
+/// `crates/cas-factory/src/director.rs`). `director_refresh` populates
+/// `data.start_gated_task_ids` from `cas_delivery::ready_tasks::list_ready_tasks`
+/// and `decision_wait::gate_awaiting_decision` so this count agrees with
+/// `task action=ready`. See cas-177f and S2 (cas-19d6).
 fn dispatchable_ready_count(data: &DirectorData, gated_task_ids: &HashSet<String>) -> usize {
     data.ready_tasks
         .iter()

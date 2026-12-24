@@ -24,6 +24,12 @@ pub struct ReminderHooks {
 /// origin forever.
 pub(crate) const EXTERNAL_REMINDER_DEFAULT_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 
+/// Default lifetime in seconds of a general time or event reminder when `remind_ttl_secs` is omitted.
+pub(crate) const REMINDER_DEFAULT_TTL_SECS: i64 = 3600;
+
+/// Default lifetime in seconds of a task-bound (`task_completed` / `task_blocked`) reminder (`0` = no expiry).
+pub(crate) const TASK_REMINDER_DEFAULT_TTL_SECS: i64 = 0;
+
 /// Default `remind_ttl_secs` for an event (or time) reminder.
 fn default_reminder_ttl_secs(remind_event: Option<&str>, filter: Option<&str>) -> i64 {
     let task_bound = matches!(remind_event, Some("task_completed" | "task_blocked"))
@@ -33,11 +39,11 @@ fn default_reminder_ttl_secs(remind_event: Option<&str>, filter: Option<&str>) -
     if task_bound {
         // A task wait ends with the task, rather than silently timing out
         // during a long peer lane. Explicit TTLs remain real deadlines.
-        0
+        TASK_REMINDER_DEFAULT_TTL_SECS
     } else if remind_event.is_some_and(is_external_reminder_event) {
         EXTERNAL_REMINDER_DEFAULT_TTL_SECS
     } else {
-        3600
+        REMINDER_DEFAULT_TTL_SECS
     }
 }
 

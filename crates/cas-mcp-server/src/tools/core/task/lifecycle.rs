@@ -1978,7 +1978,7 @@ impl CasCore {
         };
 
         let config = self.load_config();
-        let lease_duration = (config.lease().default_duration_mins as i64) * 60;
+        let lease_duration = config.lease().default_duration_secs();
 
         // cas-5f28: a task leased here may be leased in another database of
         // this repository (another machine or clone). Mirror the lease as a

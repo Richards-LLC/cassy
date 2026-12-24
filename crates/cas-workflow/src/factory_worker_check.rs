@@ -2,7 +2,6 @@
 //! and holds OS slot/lane locks until Cargo exits; descendants never inherit them.
 //! A separate target lifetime lease is inherited to protect surviving children.
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
@@ -676,7 +675,7 @@ pub fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) -> Resu
         .get("clone_path")
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
-        .unwrap_or_else(|| cas_root.join("worktrees").join(&worker.name))
+        .unwrap_or_else(|| crate::config::worktree_root_for_cas_root(cas_root).join(&worker.name))
         .canonicalize()
         .context("assigned worker checkout is unavailable")
 }
@@ -1594,11 +1593,16 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let repo = PathBuf::from(git(cwd, &["rev-parse", "--show-toplevel"])?).canonicalize()?;
     let cas_root = cas_root.canonicalize()?;
     // Check only isolated, seeded worker caches; never use a shared target.
-    if !repo.starts_with(cas_root.join("worktrees"))
-        && !crate::factory_review_scratch::is_managed_checkout(&cas_root, &repo) {
+    let worktree_root = crate::config::worktree_root_for_cas_root(&cas_root);
+    let canonical_worktree_root = worktree_root
+        .canonicalize()
+        .unwrap_or_else(|_| worktree_root.clone());
+    if !repo.starts_with(&canonical_worktree_root)
+        && !crate::factory_review_scratch::is_managed_checkout(&cas_root, &repo)
+    {
         bail!(
             "Worker check requires an isolated worktree under {}",
-            cas_root.join("worktrees").display()
+            worktree_root.display()
         );
     }
     let head = clean_head(&repo)?;
@@ -1613,7 +1617,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         bail!("Grouped tests require the Cassy workspace guards");
     }
     let config = crate::config::Config::load(&cas_root)?.factory();
-    let slots = cas_root.join("worker-check-slots");
+    let slots = cas_root.join(cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR);
     let base = if testing {
         admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || capacity_preflight(&cas_root, &repo, &config, &slots))?;
         Some(proof_diff_base(&cas_root, &repo, config.epic_base_branch.as_deref())?)
@@ -1716,7 +1720,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         println!("Live headful: NOT EXERCISED (CAS_HEADFUL_E2E=1 not set)");
     }
     let (admission, slot, snapshot) = admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
-        let admission = lock_file(&slots.join("admission.lock"))?;
+        let admission = lock_file(&slots.join(cas_types::factory_scratch::ADMISSION_LOCK_FILE))?;
         admission.lock_exclusive()?;
         let snapshot = inspect_build(&cas_root, &config, &repo);
         let violations = snapshot.violations();

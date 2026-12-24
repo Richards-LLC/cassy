@@ -541,7 +541,7 @@ pub fn seed_target_from_worker(cas: &Path, checkout: &Path) -> Result<()> {
             .metadata
             .get("clone_path")
             .map(PathBuf::from)
-            .unwrap_or_else(|| cas.join("worktrees").join(&worker.name));
+            .unwrap_or_else(|| crate::config::worktree_root_for_cas_root(cas).join(&worker.name));
         if let Some((snapshot, files, bytes)) =
             Application.seed_review_target_from_worker(cas, &source, checkout)?
         {
@@ -682,7 +682,7 @@ impl Drop for CollectorLock {
 }
 
 fn collector_lock(cas: &Path, wait: bool) -> Result<Option<CollectorLock>> {
-    let slots = cas.join("worker-check-slots");
+    let slots = cas.join(cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR);
     private_dir(&slots)?;
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);

@@ -1650,12 +1650,50 @@ fn delivery_resume_authority_is_derived_only_from_live_registered_supervisor() {
 
 
 #[test]
-fn is_git_worktree_true_when_git_entry_present() {
+fn is_git_worktree_true_for_real_repo_and_false_for_pruned_worktree() {
     let temp = TempDir::new().unwrap();
-    let wt_path = temp.path().join("alice");
-    std::fs::create_dir_all(wt_path.join(".git")).unwrap();
+    let repo = temp.path().join("main-repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let run_git = |dir: &Path, args: &[&str]| {
+        let status = crate::bounded_process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@test")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@test")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    };
+    run_git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("README.md"), "seed\n").unwrap();
+    run_git(&repo, &["add", "README.md"]);
+    run_git(&repo, &["commit", "-q", "-m", "seed"]);
+    assert!(is_git_worktree(&repo), "initialized repository must be recognized");
 
-    assert!(is_git_worktree(&wt_path));
+    // A non-worktree subdirectory inside the repository must NOT match.
+    let subdir = repo.join("subdir");
+    std::fs::create_dir_all(&subdir).unwrap();
+    assert!(!is_git_worktree(&subdir), "plain subdirectory must not count as a worktree root");
+
+    // A live linked worktree returns true; once its admin entry is removed
+    // (pruned) while its `.git` pointer file remains, it must return false (B8).
+    let wt = temp.path().join("linked-worker");
+    run_git(&repo, &["worktree", "add", "-q", "-b", "factory/linked", wt.to_str().unwrap()]);
+    assert!(is_git_worktree(&wt), "live linked worktree must return true");
+    let git_file = std::fs::read_to_string(wt.join(".git")).unwrap();
+    let admin_dir = git_file.trim().strip_prefix("gitdir:").unwrap().trim();
+    std::fs::remove_dir_all(admin_dir).unwrap();
+    assert!(wt.join(".git").exists(), "stale .git pointer file still exists");
+    assert!(!is_git_worktree(&wt), "pruned linked worktree with broken .git pointer must return false");
+
+    // An empty decoy `.git` directory must also return false.
+    let decoy = temp.path().join("decoy");
+    std::fs::create_dir_all(decoy.join(".git")).unwrap();
+    assert!(!is_git_worktree(&decoy), "empty decoy .git dir must return false");
 }
 
 #[test]

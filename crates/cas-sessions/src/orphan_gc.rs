@@ -463,7 +463,8 @@ fn scan_worktree_processes(
     owned_pids: &HashSet<u32>,
     deregistered_worker_worktrees: &HashSet<PathBuf>,
 ) -> Vec<OrphanProcess> {
-    let worktrees = cas_root.join("worktrees");
+    let worktrees = cas_runtime::config::worktree_root_for_cas_root(cas_root);
+    let worktrees = worktrees.canonicalize().unwrap_or(worktrees);
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };

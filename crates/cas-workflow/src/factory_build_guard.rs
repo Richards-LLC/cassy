@@ -891,7 +891,8 @@ fn format_load(load: Option<f64>) -> String {
 /// unverifiable process must not turn a soft guard into a deadlock.
 #[cfg(target_os = "linux")]
 fn proc_cargo_worker_count(cas_root: &Path) -> usize {
-    let worktrees = cas_root.join("worktrees");
+    let worktrees = crate::config::worktree_root_for_cas_root(cas_root);
+    let worktrees = worktrees.canonicalize().unwrap_or(worktrees);
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return 0;
     };
@@ -930,16 +931,14 @@ pub(crate) fn live_cargo_worker_count(cas_root: &Path) -> usize {
     use fs2::FileExt;
     // OS slot locks are the portable source of live capped builders. Empty
     // lock files survive a run; only an occupied lock reserves target growth.
-    let occupied = std::fs::read_dir(cas_root.join("worker-check-slots"))
+    let occupied = std::fs::read_dir(cas_root.join(cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR))
         .into_iter()
         .flatten()
         .flatten()
         .filter(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            name.strip_prefix("slot-")
-                .and_then(|name| name.strip_suffix(".lock"))
-                .is_some_and(|index| index.parse::<usize>().is_ok())
+            cas_types::factory_scratch::parse_slot_lock_index(&name).is_some()
         })
         .filter(|entry| {
             std::fs::OpenOptions::new()

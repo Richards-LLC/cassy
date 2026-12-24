@@ -97,8 +97,11 @@ fn reclaimable_caches(root: &Path) -> Result<ReclaimableCaches> {
     let mut known = Vec::new();
     let mut live = Vec::new();
     for agent in agents {
-        let path = agent.metadata.get("clone_path").map(PathBuf::from)
-            .unwrap_or_else(|| root.join("worktrees").join(&agent.name));
+        let path = agent
+            .metadata
+            .get("clone_path")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| crate::config::worktree_root_for_cas_root(root).join(&agent.name));
         known.push(path.clone());
         if agent.is_alive() { live.push(path); }
     }
@@ -260,7 +263,7 @@ fn binding(root: &Path, repo: &Path, now: DateTime<Utc>) -> Result<Option<Capaci
             .get("clone_path")
             .map(PathBuf::from)
             .filter(|path| path.exists())
-            .unwrap_or_else(|| root.join("worktrees").join(&worker.name));
+            .unwrap_or_else(|| crate::config::worktree_root_for_cas_root(root).join(&worker.name));
         if checkout.canonicalize().ok().as_ref() != Some(&repo) {
             continue;
         }

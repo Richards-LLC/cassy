@@ -459,6 +459,7 @@ pub trait AgentStore: Send + Sync {
 pub struct SqliteAgentStore {
     conn: Arc<Mutex<Connection>>,
     lease_review: Option<Box<LeaseReview>>,
+    lease_renewal_secs: i64,
 }
 
 type LeaseReview = dyn Fn(&str, DateTime<Utc>) -> Result<Option<String>> + Send + Sync;
@@ -468,7 +469,11 @@ impl SqliteAgentStore {
     /// [`crate::shared_db::dedicated_connection`] (cas-ee9ab). The caller owns
     /// schema setup; this never runs DDL.
     pub fn with_connection(conn: Arc<Mutex<Connection>>) -> Self {
-        Self { conn, lease_review: None }
+        Self {
+            conn,
+            lease_review: None,
+            lease_renewal_secs: cas_types::DEFAULT_LEASE_DURATION_SECS,
+        }
     }
     /// Open or create a SQLite agent store
     pub fn open(cas_dir: &Path) -> Result<Self> {
@@ -476,6 +481,12 @@ impl SqliteAgentStore {
         let conn = crate::shared_db::shared_connection(&db_path)?;
 
         Ok(Self::with_connection(conn))
+    }
+
+    /// Configure the renewal window applied to active leases on heartbeat.
+    pub fn with_lease_renewal_secs(mut self, secs: i64) -> Self {
+        self.lease_renewal_secs = secs.max(1);
+        self
     }
 
     /// Resolve and verify artifact bytes outside the database transaction.

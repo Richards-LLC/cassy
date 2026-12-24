@@ -385,13 +385,6 @@ impl Config {
             "notifications.webhook_url" => Some(notifications.webhook_url.unwrap_or_default()),
             // Agent section
             "agent.name" => Some(self.agent.clone().unwrap_or_default().name),
-            "agent.max_concurrent_tasks" => Some(
-                self.agent
-                    .clone()
-                    .unwrap_or_default()
-                    .max_concurrent_tasks
-                    .to_string(),
-            ),
             "agent.capabilities" => Some(
                 self.agent
                     .clone()

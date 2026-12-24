@@ -739,7 +739,11 @@ pub fn open_agent_store(cas_dir: &Path) -> Result<Arc<dyn AgentStore>> {
 }
 
 pub fn open_sqlite_agent_store(cas_dir: &Path) -> Result<SqliteAgentStore> {
-    let store = SqliteAgentStore::open(cas_dir)?;
+    let renewal_secs = Config::load(cas_dir)
+        .unwrap_or_default()
+        .lease()
+        .renewal_duration_secs();
+    let store = SqliteAgentStore::open(cas_dir)?.with_lease_renewal_secs(renewal_secs);
     store.init()?;
     Ok(store)
 }

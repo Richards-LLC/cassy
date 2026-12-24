@@ -45,8 +45,11 @@ pub const ALLOWED_DOMAINS: [&str; 9] = [
 ];
 
 /// Cassy runtime directories the capped runner writes under `CAS_ROOT`.
-pub const CAS_ROOT_RUNNER_DIRS: [&str; 3] =
-    ["worker-check-slots", "worker-target-owners", "worker-checks"];
+pub const CAS_ROOT_RUNNER_DIRS: [&str; 3] = [
+    cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR,
+    cas_types::factory_scratch::WORKER_TARGET_OWNERS,
+    "worker-checks",
+];
 
 /// Secret files a worker cannot write in its checkout: exact names, and
 /// names containing a key or credential file name. File extensions such as

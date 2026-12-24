@@ -44,17 +44,13 @@ fn derive_delivery_supervisor_authority(
 }
 
 
-/// Check whether `path` looks like a live git worktree (has a `.git` entry
-/// — a file for linked worktrees, pointing back at the main repo's
-/// worktree admin dir).
+/// Check whether `path` is a live git worktree root (B8).
 ///
-/// Used to confirm a System B (`spawn_workers isolate=true`) worktree
-/// actually exists at its resolved path before `worktree_merge` acts on
-/// it (cas-1d11). Returns `false` for a path that doesn't exist or isn't a
-/// git worktree — an unknowable worktree is not treated as a false
-/// positive.
+/// Delegates to `repository_proof::is_git_worktree`, which verifies both the
+/// `.git` entry and `git rev-parse --is-inside-work-tree` so pruned worktrees
+/// whose `.git` pointer targets a removed admin directory return `false`.
 fn is_git_worktree(path: &Path) -> bool {
-    path.join(".git").exists()
+    crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(path)
 }
 
 /// Active statuses that count as "this worker still has work tied to an epic"

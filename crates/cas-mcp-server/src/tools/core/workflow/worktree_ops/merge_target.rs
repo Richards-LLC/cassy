@@ -189,13 +189,7 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
 /// Matches `spawn_workers isolate=true` / `WorktreeManager` resolution so
 /// `worktree_list` does not hardcode `<cas_root>/worktrees` (cas-d1a0).
 pub(super) fn resolve_factory_worktree_base(cas_root: &Path) -> PathBuf {
-    use crate::config::Config;
-
-    let Some(project_dir) = cas_root.parent() else {
-        return cas_root.join("worktrees");
-    };
-    let config = Config::load(cas_root).unwrap_or_default();
-    config.worktrees().resolve_base_path(project_dir)
+    crate::config::worktree_root_for_cas_root(cas_root)
 }
 
 /// Whether a live git worktree looks Cassy-managed (factory, epic, cas/*, or

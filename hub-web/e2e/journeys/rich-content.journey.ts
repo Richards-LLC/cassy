@@ -354,7 +354,7 @@ for (const [index, variant] of variants.entries()) {
         } finally { abortTicket(); hub.release(PELICAN); releaseImage(); }
       });
 
-      await journey.stage("Preview an SVG attachment inline and open it in the image viewer", async () => {
+      await journey.stage("Preview an SVG attachment inline and open it in the Stage", async () => {
         const name = "Release chart.svg";
         const mime = "image/svg+xml";
         await page.route(content("art-svg-chart"), route => route.fulfill({

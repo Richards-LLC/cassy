@@ -716,6 +716,24 @@ async fn cas_8069_explicit_mcp_answer_allows_inherited_asks_and_rejects_foreign_
         .mark_supervisor_handoff_queued(&claimed[0].id, &succ)
         .unwrap();
 
+    // Enqueue a newer same-text repeat in the successor session so unified
+    // deduplication picks the newer ID while still preserving explicit
+    // `in_reply_to` authorization for `cmd_inherited`.
+    let _cmd_repeat = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "s2-renamed",
+            "Check deployment status.",
+            Some("factory-now"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+
     let core = crate::mcp::CasCore::with_daemon(cas_root.clone(), None, None);
     core.set_agent_id_for_testing(succ.id.clone());
     #[cfg(feature = "mcp-proxy")]

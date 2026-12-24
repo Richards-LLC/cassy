@@ -2034,7 +2034,7 @@ fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_ch
     queue.init().unwrap();
 
     let machine = "machine-cas-8069";
-    let base = Utc::now() - Duration::minutes(10);
+    let base = Utc::now() - Duration::minutes(30);
     let stamp = OperatorStamp {
         operator: "Fixture".into(),
         device_id: "phone-1".into(),
@@ -2190,6 +2190,35 @@ fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_ch
         }),
         None,
     );
+    // Two-sentence, clarifying-question, and two-line non-final readbacks must
+    // not split off a standalone ask echo and close the ask (FC-2).
+    for (summary, message) in [
+        ("Two-sentence progress", "Export the refund list. It is still in progress."),
+        ("Two-sentence not started", "Export the refund list. I haven't started it yet."),
+        ("Two-sentence blocked", "Export the refund list. This is blocked on Stripe."),
+        ("Two-sentence question", "Export the refund list. Did you want CSV or JSON?"),
+        (
+            "Embedded question + unrelated",
+            "Export the refund list. Did you want CSV or JSON?\nMerged worker branch for cas-9999.",
+        ),
+        (
+            "Two-line progress",
+            "Export the refund list:\nStill in progress — waiting on Stripe.",
+        ),
+    ] {
+        record_reply(
+            "factory-2",
+            "status",
+            serde_json::json!({
+                "schema_version": 2,
+                "kind": "status",
+                "device_id": "*",
+                "summary": summary,
+                "message": message,
+            }),
+            None,
+        );
+    }
     record_reply(
         "factory-2",
         "receipt",
@@ -2372,8 +2401,9 @@ fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_ch
     assert_eq!(rotate_r2[0]["at"], new_at);
     assert_eq!(rotate_r2[0]["status"], "answered");
 
-    // On a subsequent restart, the still-unread older retargeted row must not
-    // resurrect the answered request.
+    // On subsequent restarts, even while retarget keeps carrying the older
+    // unread duplicate row, the retained answered tombstone must keep it out
+    // of pending and never resurrect it as open across R3 or R4 (FC-3A).
     let r3 = make_sup(ret_machine, "ret-sup-3", "r3-sup", "ret-3", base + Duration::minutes(5));
     store.register(&r3).unwrap();
     let claimed_r2 = store.claim_supervisor_handoffs(&r3).unwrap();
@@ -2381,17 +2411,275 @@ fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_ch
     store
         .mark_supervisor_handoff_queued(&claimed_r2[0].id, &r3)
         .unwrap();
-    queue
-        .retarget_operator_rows_to_successor("r2-sup", Some("ret-2"), "r3-sup", Some("ret-3"))
-        .unwrap();
+    assert_eq!(
+        queue
+            .retarget_operator_rows_to_successor("r2-sup", Some("ret-2"), "r3-sup", Some("ret-3"))
+            .unwrap(),
+        vec![old_cmd]
+    );
+    assert!(
+        !r2_end.pending.iter().any(|p| p["id"] == old_cmd),
+        "superseded older unread duplicate must not leak into pending: {:?}",
+        r2_end.pending
+    );
+    assert!(
+        store.inherited_asks_for_supervisor(&r3).unwrap().is_empty(),
+        "answered tombstone must not reopen superseded duplicate as an inherited open ask"
+    );
     store.graceful_shutdown(&r3.id).unwrap();
     let r3_end = store.last_supervisor_end(&r3.id).unwrap().unwrap().1;
+    assert!(
+        !r3_end.pending.iter().any(|p| p["id"] == old_cmd),
+        "superseded older unread duplicate must not leak into R3 pending: {:?}",
+        r3_end.pending
+    );
     assert!(
         !r3_end
             .operator_asks
             .iter()
-            .any(|a| a["ask"] == "Rotate the staging deploy key."),
-        "stale retargeted row must not reopen a newer answered request: {:?}",
+            .any(|a| a["ask"] == "Rotate the staging deploy key." && a["answered_at"].is_null()),
+        "stale retargeted row must not reopen a newer answered request in R3: {:?}",
         r3_end.operator_asks
     );
+    assert_eq!(r3_end.operator_asks[0]["id"], new_cmd);
+    assert_eq!(r3_end.operator_asks[0]["at"], new_at);
+    assert_eq!(r3_end.operator_asks[0]["status"], "answered");
+    let r4 = make_sup(ret_machine, "ret-sup-4", "r4-sup", "ret-4", base + Duration::minutes(6));
+    store.register(&r4).unwrap();
+    let claimed_r3 = store.claim_supervisor_handoffs(&r4).unwrap();
+    assert_eq!(claimed_r3.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_r3[0].id, &r4)
+        .unwrap();
+    assert_eq!(
+        queue
+            .retarget_operator_rows_to_successor("r3-sup", Some("ret-3"), "r4-sup", Some("ret-4"))
+            .unwrap(),
+        vec![old_cmd]
+    );
+    store.graceful_shutdown(&r4.id).unwrap();
+    let r4_end = store.last_supervisor_end(&r4.id).unwrap().unwrap().1;
+    assert!(
+        !r4_end.pending.iter().any(|p| p["id"] == old_cmd),
+        "superseded older unread duplicate must not leak into R4 pending: {:?}",
+        r4_end.pending
+    );
+    assert!(
+        !r4_end
+            .operator_asks
+            .iter()
+            .any(|a| a["ask"] == "Rotate the staging deploy key." && a["answered_at"].is_null()),
+        "superseded unread duplicate must not resurrect on hop 4: {:?}",
+        r4_end.operator_asks
+    );
+    assert_eq!(r4_end.operator_asks[0]["id"], new_cmd);
+    assert_eq!(r4_end.operator_asks[0]["at"], new_at);
+    assert_eq!(r4_end.operator_asks[0]["status"], "answered");
+
+    // --- Scenario 3: ordinary unbound reply closes repeated retargeted ask (FC-3B) ---
+    let rep_machine = "machine-cas-8069-repeat-unbound";
+    let u1 = make_sup(rep_machine, "u-sup-1", "u1-sup", "u-1", base + Duration::minutes(7));
+    store.register(&u1).unwrap();
+    let u_old = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "u1-sup",
+            "Audit the webhook retries.",
+            Some("u-1"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    let u_old_at = (base + Duration::minutes(7) + Duration::seconds(5)).to_rfc3339();
+    {
+        let conn = store.lock_conn().unwrap();
+        conn.execute(
+            "UPDATE prompt_queue SET created_at = ?1 WHERE id = ?2",
+            params![u_old_at, u_old],
+        )
+        .unwrap();
+    }
+    store.graceful_shutdown(&u1.id).unwrap();
+    let u2 = make_sup(rep_machine, "u-sup-2", "u2-sup", "u-2", base + Duration::minutes(8));
+    store.register(&u2).unwrap();
+    let claimed_u = store.claim_supervisor_handoffs(&u2).unwrap();
+    assert_eq!(claimed_u.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_u[0].id, &u2)
+        .unwrap();
+    assert_eq!(
+        queue
+            .retarget_operator_rows_to_successor("u1-sup", Some("u-1"), "u2-sup", Some("u-2"))
+            .unwrap(),
+        vec![u_old]
+    );
+    let u_new = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "u2-sup",
+            "Audit the webhook retries.",
+            Some("u-2"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    let u_new_at = queue.queued_prompt(u_new).unwrap().unwrap().created_at.to_rfc3339();
+    // Unified ask resolution selects newest eligible request (u_new) while
+    // retaining u_old in related_ids and preserving Commander authorization.
+    let u2_inherited = store.inherited_asks_for_supervisor(&u2).unwrap();
+    assert_eq!(u2_inherited.len(), 1, "{u2_inherited:?}");
+    assert_eq!(u2_inherited[0].id, u_new);
+    assert_eq!(u2_inherited[0].related_ids, vec![u_old]);
+    assert!(u2_inherited[0].authorizes_commander(u_old));
+    assert!(u2_inherited[0].authorizes_commander(u_new));
+    assert!(!u2_inherited[0].authorizes_terminal(u_old));
+    record_reply(
+        "u-2",
+        "status",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "status",
+            "device_id": "*",
+            "summary": "Webhook audit done",
+            "message": "Audited the webhook retries — all green."
+        }),
+        None,
+    );
+    store.graceful_shutdown(&u2.id).unwrap();
+    let u2_end = store.last_supervisor_end(&u2.id).unwrap().unwrap().1;
+    assert_eq!(u2_end.operator_asks.len(), 1, "{:?}", u2_end.operator_asks);
+    assert_eq!(u2_end.operator_asks[0]["id"], u_new);
+    assert_eq!(u2_end.operator_asks[0]["at"], u_new_at);
+    assert_eq!(u2_end.operator_asks[0]["status"], "answered");
+    assert!(
+        !u2_end
+            .pending
+            .iter()
+            .any(|p| p["id"] == u_old || p["id"] == u_new),
+        "answered duplicates stay out of pending: {:?}",
+        u2_end.pending
+    );
+
+    // --- Scenario 4: same-session (F1 == F1) unbound-answered terminal ask never resurrects (FC-3A sibling) ---
+    let same_machine = "machine-cas-8069-same-session";
+    let f1 = make_sup(same_machine, "f-sup-1", "f-sup", "same-f1", base + Duration::minutes(9));
+    store.register(&f1).unwrap();
+    let f_term = queue
+        .record_terminal_transcript_turn(
+            "same-f1",
+            "pane-f1",
+            "turn-f1",
+            "Prune stale preview buckets.",
+            base + Duration::minutes(9) + Duration::seconds(5),
+        )
+        .unwrap();
+    store.graceful_shutdown(&f1.id).unwrap();
+    let f2 = make_sup(same_machine, "f-sup-2", "f-sup", "same-f1", base + Duration::minutes(10));
+    store.register(&f2).unwrap();
+    let claimed_f1 = store.claim_supervisor_handoffs(&f2).unwrap();
+    assert_eq!(claimed_f1.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_f1[0].id, &f2)
+        .unwrap();
+    record_reply(
+        "same-f1",
+        "status",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "status",
+            "device_id": "*",
+            "summary": "Buckets pruned",
+            "message": "Pruned the stale preview buckets."
+        }),
+        None,
+    );
+    store.graceful_shutdown(&f2.id).unwrap();
+    let f2_end = store.last_supervisor_end(&f2.id).unwrap().unwrap().1;
+    assert_eq!(f2_end.operator_asks[0]["id"], f_term);
+    assert_eq!(f2_end.operator_asks[0]["status"], "answered");
+    let f3 = make_sup(same_machine, "f-sup-3", "f-sup", "same-f1", base + Duration::minutes(11));
+    store.register(&f3).unwrap();
+    let claimed_f2 = store.claim_supervisor_handoffs(&f3).unwrap();
+    assert_eq!(claimed_f2.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_f2[0].id, &f3)
+        .unwrap();
+    store.graceful_shutdown(&f3.id).unwrap();
+    let f3_end = store.last_supervisor_end(&f3.id).unwrap().unwrap().1;
+    assert!(f3_end.operator_asks.is_empty(), "{:?}", f3_end.operator_asks);
+    let f4 = make_sup(same_machine, "f-sup-4", "f-sup", "same-f1", base + Duration::minutes(12));
+    store.register(&f4).unwrap();
+    let claimed_f3 = store.claim_supervisor_handoffs(&f4).unwrap();
+    assert_eq!(claimed_f3.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_f3[0].id, &f4)
+        .unwrap();
+    store.graceful_shutdown(&f4.id).unwrap();
+    let f4_end = store.last_supervisor_end(&f4.id).unwrap().unwrap().1;
+    assert!(
+        f4_end.operator_asks.is_empty(),
+        "same-session unbound-answered terminal ask must not resurrect in S4: {:?}",
+        f4_end.operator_asks
+    );
+
+    // --- Scenario 5: stale S1 snapshot sees late predecessor-session answer (FC-7) ---
+    let stale_machine = "machine-cas-8069-stale-snapshot";
+    let st1 = make_sup(stale_machine, "st-sup-1", "st1-sup", "stale-1", base + Duration::minutes(13));
+    store.register(&st1).unwrap();
+    let st_ask = queue
+        .record_terminal_transcript_turn(
+            "stale-1",
+            "pane-st1",
+            "turn-st1",
+            "Verify the nightly backup checksum.",
+            base + Duration::minutes(13) + Duration::seconds(5),
+        )
+        .unwrap();
+    // Transport-loss snapshot captures before S1's final answer lands.
+    store
+        .record_session_end(&st1.id, Some("front_transport_closed"))
+        .unwrap();
+    record_reply(
+        "stale-1",
+        "answer",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "answer",
+            "reply_to": st_ask,
+            "device_id": "*",
+            "summary": "Backup checksum verified",
+            "message": "Nightly backup checksum matched."
+        }),
+        Some(st_ask),
+    );
+    // promote_end updates reason only; payload still shows unanswered.
+    store
+        .record_session_end(&st1.id, Some("prompt_input_exit"))
+        .unwrap();
+    store.unregister(&st1.id).unwrap();
+    let st2 = make_sup(stale_machine, "st-sup-2", "st2-sup", "stale-2", base + Duration::minutes(14));
+    store.register(&st2).unwrap();
+    let claimed_st = store.claim_supervisor_handoffs(&st2).unwrap();
+    assert_eq!(claimed_st.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_st[0].id, &st2)
+        .unwrap();
+    let st2_inherited = store.inherited_asks_for_supervisor(&st2).unwrap();
+    assert_eq!(st2_inherited.len(), 1);
+    assert_eq!(st2_inherited[0].id, st_ask);
+    assert!(
+        st2_inherited[0].answered,
+        "refresh_inherited_asks must observe answers recorded in predecessor session"
+    );
+    store.graceful_shutdown(&st2.id).unwrap();
+    let st2_end = store.last_supervisor_end(&st2.id).unwrap().unwrap().1;
+    assert_eq!(st2_end.operator_asks[0]["status"], "answered");
 }

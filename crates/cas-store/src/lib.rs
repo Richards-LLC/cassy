@@ -125,7 +125,7 @@ pub use agent_store::{
     factory_name_extends,
     continuity::{
         InheritedOpenAsk, SessionEnd as SupervisorLaneSnapshot, match_inherited_asks_in_reply,
-        match_inherited_terminal_prompt, same_registration,
+        match_inherited_terminal_prompt, same_registration, strip_cas_reply_prefix,
     },
 };
 

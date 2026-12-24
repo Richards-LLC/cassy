@@ -565,7 +565,6 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
             if label == DIRECTIONS && rows.is_empty() {
                 continue;
             }
-            detail.push_str(&format!("{label} ({}):\n", rows.len()));
             let mut used = 0;
             let mut ordered: Vec<_> = rows.iter().collect();
             ordered.sort_by_key(|row| {
@@ -575,7 +574,16 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                     row["deliverables"]["parked_branch"].is_null()
                 }
             });
-            for (index, row) in ordered.iter().enumerate() {
+            let visible: Vec<_> = if label == "Pending asks and blockers" {
+                ordered
+                    .into_iter()
+                    .filter(|row| !pending_row_covered_by_asks(row, &handoff.operator_asks))
+                    .collect()
+            } else {
+                ordered
+            };
+            detail.push_str(&format!("{label} ({}):\n", visible.len()));
+            for (rendered, row) in visible.iter().enumerate() {
                 let line = if let Some(inherited) = row["inherited_handoff"].as_str() {
                     format!(
                         "{EARLIER_RECEIPT}{}\n",
@@ -584,29 +592,6 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                 } else if label == DIRECTIONS {
                     format!("- #{} at {} from {}\n", row["id"],
                         row["created_at"].as_str().unwrap_or_default(), row["source"].as_str().unwrap_or_default())
-                } else if matches!(row["delivery"].as_str(), Some("uncertain" | "pending"))
-                    && handoff.operator_asks.iter().any(|ask| {
-                        ask["id"] == row["id"]
-                            || row["prompt"].as_str().is_some_and(|prompt| {
-                                let key = prompt
-                                    .split_whitespace()
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                                    .to_lowercase();
-                                let ask_key = ask["key"]
-                                    .as_str()
-                                    .or_else(|| ask["ask"].as_str())
-                                    .map(|text| {
-                                        text.split_whitespace()
-                                            .collect::<Vec<_>>()
-                                            .join(" ")
-                                            .to_lowercase()
-                                    });
-                                !key.is_empty() && ask_key.as_deref() == Some(key.as_str())
-                            })
-                    })
-                {
-                    continue;
                 } else if row["delivery"] == "uncertain" {
                     format!("- Commander #{} delivery uncertain. Check the receipt before acting. Do not replay.\n", row["id"])
                 } else if codex {
@@ -616,10 +601,10 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                 };
                 // Reserve startup space for every group and the exact
                 // receipt path. Long timelines and large fleets stay in JSON.
-                if used + line.len() > 650 || (codex && index >= 2 && label != DIRECTIONS) {
+                if used + line.len() > 650 || (codex && rendered >= 2 && label != DIRECTIONS) {
                     detail.push_str(&format!(
                         "- {} additional row(s): see receipt.\n",
-                        rows.len() - index
+                        visible.len() - rendered
                     ));
                     break;
                 }
@@ -656,6 +641,64 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
         store.mark_supervisor_handoff_queued(&handoff.id, successor)?;
     }
     Ok(())
+}
+
+/// Suppress raw `pending` / `uncertain` Commander rows in `Pending asks and
+/// blockers` when `operator_asks` already covers the same ask (by ID, key, or
+/// stripped threaded prompt / compacted excerpt) so each open ask renders once.
+fn pending_row_covered_by_asks(row: &Value, asks: &[Value]) -> bool {
+    if !matches!(row["delivery"].as_str(), Some("uncertain" | "pending")) {
+        return false;
+    }
+    let normalized_prompt = row["prompt"].as_str().map(|prompt| {
+        cas_store::strip_cas_reply_prefix(prompt)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    });
+    asks.iter().any(|ask| {
+        if ask["id"] == row["id"] {
+            return true;
+        }
+        let Some(prompt_key) = normalized_prompt.as_deref().filter(|key| !key.is_empty()) else {
+            return false;
+        };
+        if let Some(ask_key) = ask["key"].as_str() {
+            let normalized_key = ask_key
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            return normalized_key == prompt_key;
+        }
+        if let Some(ask_text) = ask["ask"].as_str() {
+            let normalized_ask = ask_text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            if normalized_ask == prompt_key {
+                return true;
+            }
+            if let Some(prefix) = normalized_ask
+                .strip_suffix('…')
+                .or_else(|| normalized_ask.strip_suffix("..."))
+                && !prefix.is_empty()
+            {
+                if prompt_key.starts_with(prefix) {
+                    return true;
+                }
+                if let Some(prompt_prefix) = prompt_key.strip_suffix("...")
+                    && prompt_prefix.len() >= 40
+                    && prefix.starts_with(prompt_prefix)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    })
 }
 
 /// cas-131a: the predecessor's asks lead the handoff, one numbered line each

@@ -595,9 +595,11 @@ fn scan_transcripts(
             state.cursors.remove(&agent.id);
             continue;
         }
-        let mut inherited_asks = cas_store::SqliteAgentStore::open(root)
-            .and_then(|store| store.inherited_asks_for_supervisor(agent))
-            .unwrap_or_default();
+        let agent_store = cas_store::SqliteAgentStore::open(root).ok();
+        let has_claimed_handoffs = agent_store
+            .as_ref()
+            .and_then(|store| store.supervisor_handoffs_claimed_by(agent).ok())
+            .is_some_and(|handoffs| !handoffs.is_empty());
         let mut notes = progress_notes(&values, cli).into_iter()
             .filter(|note| note.at >= notes_since).peekable();
         'turn: for turn in turns {
@@ -616,6 +618,19 @@ fn scan_transcripts(
             if resumed_since.is_some_and(|floor| turn.completed_at < floor) {
                 continue;
             }
+            let at_or_before = if cli == cas_mux::SupervisorCli::Agy {
+                turn.completed_at + chrono::Duration::milliseconds(999)
+            } else {
+                turn.completed_at
+            };
+            let inherited_asks = if has_claimed_handoffs {
+                agent_store
+                    .as_ref()
+                    .and_then(|store| store.inherited_asks_for_supervisor_at(agent, at_or_before).ok())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             // cas-5c89 / cas-8069: the answer to a question the operator typed
             // in the terminal threads under that question, including open
             // terminal asks inherited from a claimed predecessor handoff.
@@ -671,7 +686,7 @@ fn scan_transcripts(
                     && (row.target == "supervisor" || row.target == agent.name);
                 let inherited_commander = inherited_asks
                     .iter()
-                    .any(|ask| ask.id == *id && ask.is_commander());
+                    .any(|ask| ask.authorizes_commander(*id));
                 if (same_session_target || inherited_commander)
                     && row.origin.as_ref().and_then(cas_store::QueueOrigin::verified_device_id).is_some()
                     && row.source.starts_with("commander:")
@@ -703,24 +718,39 @@ fn scan_transcripts(
             let mut inherited_reply_session = None;
             let mut inherited_device = None;
             if prior.is_none() && terminal_question.is_none() && !inherited_asks.is_empty() {
-                let matched = cas_store::match_inherited_asks_in_reply(&inherited_asks, &text);
-                if !matched.is_empty() {
-                    let primary = matched
+                let mut combined = cas_store::match_inherited_asks_in_reply(&inherited_asks, &text);
+                if !combined.is_empty() {
+                    combined.sort_by_key(|ask| ask.id);
+                    let initial_primary = combined
                         .iter()
                         .rev()
                         .find(|ask| ask.is_commander())
-                        .or_else(|| matched.last())
+                        .or_else(|| combined.last())
+                        .copied()
+                        .expect("non-empty matched inherited asks");
+                    if cli == cas_mux::SupervisorCli::Codex && initial_primary.device_id.is_some() {
+                        let primary_device = initial_primary.device_id.as_deref();
+                        combined.retain(|ask| {
+                            ask.device_id.is_none() || ask.device_id.as_deref() == primary_device
+                        });
+                    }
+                    let primary = combined
+                        .iter()
+                        .rev()
+                        .find(|ask| ask.is_commander())
+                        .or_else(|| combined.last())
                         .copied()
                         .expect("non-empty matched inherited asks");
                     inherited_reply_to = Some(primary.id);
                     inherited_reply_session = primary.factory_session.clone();
                     let devices: HashSet<Option<&str>> =
-                        matched.iter().map(|ask| ask.device_id.as_deref()).collect();
+                        combined.iter().map(|ask| ask.device_id.as_deref()).collect();
                     if devices.len() == 1 {
                         inherited_device = primary.device_id.clone();
                     }
-                    for ask in matched {
+                    for ask in &combined {
                         answered.insert(ask.id);
+                        answered.extend(ask.related_ids.iter().copied());
                     }
                 }
             }
@@ -750,20 +780,19 @@ fn scan_transcripts(
             } else {
                 crate::factory::OperatorTurnKind::Status
             };
-            let reply_to_session = prior
-                .as_ref()
-                .and_then(|row| row.factory_session.as_deref())
-                .or(inherited_terminal_session.as_deref())
-                .or(inherited_reply_session.as_deref())
+            let reply_to_origin = if let Some(row) = prior.as_ref() {
+                row.factory_session.as_deref()
+            } else if terminal_question.is_some() {
+                inherited_terminal_session.as_deref()
+            } else {
+                inherited_reply_session.as_deref()
+            };
+            let reply_to_session = reply_to_origin
                 .filter(|origin_session| !origin_session.is_empty() && *origin_session != session)
                 .map(str::to_owned);
             if let Some(primary) = reply_to {
                 answered.remove(&primary);
             }
-            let resolved_ids: Vec<i64> = reply_to
-                .into_iter()
-                .chain(answered.iter().copied())
-                .collect();
             let attachments = match resolve_mirrored_inline_attachments(
                 root,
                 session,
@@ -817,11 +846,6 @@ fn scan_transcripts(
                 // An explicit answer may already have reached the device.
                 // Refresh its inputs without changing that immutable reply.
                 Ok(created) => {
-                    for ask in &mut inherited_asks {
-                        if resolved_ids.contains(&ask.id) {
-                            ask.answered = true;
-                        }
-                    }
                     if reply_to.is_some() && state.published_answers.insert(key) && created.is_none()
                     {
                         for id in reply_to.into_iter().chain(payload.answered_ids) {

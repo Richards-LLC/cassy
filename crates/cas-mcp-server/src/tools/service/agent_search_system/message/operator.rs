@@ -301,7 +301,7 @@ impl CasService {
                     .any(|target| prior.target.eq_ignore_ascii_case(target));
                 let inherited_commander = inherited
                     .iter()
-                    .any(|ask| ask.id == prior.id && ask.is_commander());
+                    .any(|ask| ask.authorizes_commander(prior.id));
                 if !direct_target && !inherited_commander {
                     return Err(Self::error(
                         ErrorCode::INVALID_PARAMS,
@@ -318,7 +318,7 @@ impl CasService {
                 let same_session = prior.factory_session.as_deref() == Some(factory_session);
                 let inherited_terminal = inherited
                     .iter()
-                    .any(|ask| ask.id == prior.id && ask.is_terminal());
+                    .any(|ask| ask.authorizes_terminal(prior.id));
                 if !same_session && !inherited_terminal {
                     return Err(Self::error(
                         ErrorCode::INVALID_PARAMS,

@@ -10501,11 +10501,17 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 tx.execute(
                     "INSERT OR IGNORE INTO commander_explicit_answers(prompt_id, reply_id)
                      SELECT id, ?1 FROM prompt_queue
-                      WHERE (factory_session = ?2
-                             OR factory_session = json_extract(?3, '$.reply_to_session'))
-                        AND id IN (
+                      WHERE id IN (
                             SELECT json_extract(?3, '$.reply_to')
                             UNION ALL SELECT value FROM json_each(?3, '$.answered_ids')
+                        )
+                        AND (
+                            factory_session = ?2
+                            OR factory_session = json_extract(?3, '$.reply_to_session')
+                            OR (source = 'terminal' AND target = 'terminal-history')
+                            OR (source LIKE 'commander:%'
+                                AND origin_kind = 'paired_device'
+                                AND operator_verified = 1)
                         )",
                     params![reply_id, factory_session, payload],
                 )?;

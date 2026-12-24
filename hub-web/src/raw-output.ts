@@ -128,17 +128,45 @@ abstract class BoundedSource implements TranscriptSource {
   scrollToBottom(): void { /* the view pins its own tail */ }
 }
 
+/** Where a tail's read of its pane stands: asked, asked again without an answer, or answered. */
+export type TailState = "reading" | "unanswered" | "settled";
+
+/**
+ * What the drawer says in place of text it does not have (cas-42fc): before a
+ * pane is connected, by where the read of its rows stands, and for a daemon
+ * without paged rows that has sent no output.
+ */
+export const RAW_OUTPUT_NOTICE = {
+  disconnected: "The supervisor's output appears here once the conversation is connected.",
+  reading: "Reading the terminal…",
+  unanswered: "The terminal has not answered. Asking again…",
+  settled: "The terminal shows no text right now.",
+  noOutput: "No output has arrived from the terminal yet.",
+} as const;
+
+/**
+ * One read of the pane's tail. The end row a tail starts from is the one the
+ * daemon announced when the hub attached, which can be hours old, so a read
+ * first finds where the pane ends now (rows below `floor` exist, none exist
+ * from `ceiling` up), then loads the rows before that end.
+ */
+type TailRead =
+  | { readonly phase: "locate"; window: number; floor: number; ceiling: number | undefined; step: number }
+  | { readonly phase: "load"; readonly until: number };
+
 /**
  * The newest rows of a pane, read page by page from the daemon. `refresh`
  * re-reads the tail (a TUI redraws rows in place, and new rows extend it);
  * one request is in flight at a time, and a refresh asked for meanwhile runs
- * when it lands.
+ * when it lands. A page that is refused or never comes back is asked for
+ * again by `retry`, so a quiet pane does not wait for new output to be read.
  */
 export class ScrollbackTail extends BoundedSource {
   private readonly byRow = new Map<number, TranscriptRow>();
   private end: number;
-  private inFlight: number | undefined;
-  private inFlightAt = 0;
+  private read: TailRead | undefined;
+  private asked: { readonly start: number; readonly at: number; readonly sent: boolean } | undefined;
+  private unanswered = false;
   private refreshOwed = false;
 
   constructor(
@@ -152,32 +180,40 @@ export class ScrollbackTail extends BoundedSource {
     this.end = Math.max(0, endRow);
   }
 
+  get state(): TailState {
+    return this.asked === undefined ? "settled" : this.unanswered ? "unanswered" : "reading";
+  }
+
   /** Reads the newest `limit` rows. */
-  open(): void { this.read(Math.max(0, this.end - this.limit)); }
+  open(): void { this.locate(this.limit); }
 
   /** Re-reads the last page of rows and anything after it. */
   refresh(now = Date.now()): void {
+    if (this.waiting(now)) { this.refreshOwed = true; return; }
     // A page that never came back (a dropped stream) stops holding the tail.
-    if (this.inFlight !== undefined && now - this.inFlightAt < PAGE_WAIT_MS) { this.refreshOwed = true; return; }
-    this.read(Math.max(0, this.end - SCROLLBACK_PAGE_ROWS));
+    if (this.asked) this.unanswered = true;
+    this.locate(SCROLLBACK_PAGE_ROWS);
+  }
+
+  /** Asks again for a page the connection refused, or that has not come back in time. */
+  retry(now = Date.now()): void {
+    if (!this.asked || this.waiting(now)) return;
+    this.unanswered = true;
+    this.ask(this.asked.start);
   }
 
   /** Takes a page for this pane and generation; returns whether it was this tail's. */
   accept(page: ScrollbackPage): boolean {
-    if (page.pane_id !== this.paneId || page.generation !== this.generation || page.start_row !== this.inFlight) return false;
-    this.inFlight = undefined;
+    if (page.pane_id !== this.paneId || page.generation !== this.generation || page.start_row !== this.asked?.start || !this.read) return false;
+    this.asked = undefined;
+    this.unanswered = false;
     for (const row of page.rows) this.byRow.set(row.screen_row, rowFromScrollback(row));
     const last = page.rows.at(-1)?.screen_row;
-    if (page.rows.length >= SCROLLBACK_PAGE_ROWS && last !== undefined) {
-      // A full page: more rows follow it.
-      this.end = Math.max(this.end, last + 1);
-      this.read(page.next_row ?? last + 1);
-      return true;
-    }
-    // A short page ends at the pane's newest row.
-    this.end = last === undefined ? Math.min(this.end, page.start_row) : last + 1;
-    for (const row of [...this.byRow.keys()]) if (row >= this.end || row < this.end - this.limit) this.byRow.delete(row);
-    if (this.refreshOwed) { this.refreshOwed = false; this.refresh(); }
+    if (this.read.phase === "locate") this.located(this.read, page, last);
+    else if (last === undefined) this.loaded(page.start_row);
+    else if (last + 1 >= this.read.until) this.loaded(last + 1);
+    // The rows up to the pane's end are still to come.
+    else this.ask(last + 1);
     return true;
   }
 
@@ -185,10 +221,60 @@ export class ScrollbackTail extends BoundedSource {
     return [...this.byRow.entries()].sort(([left], [right]) => left - right).map(([, row]) => row);
   }
 
-  private read(startRow: number): void {
-    if (!this.request(startRow, SCROLLBACK_PAGE_ROWS)) { this.inFlight = undefined; return; }
-    this.inFlight = startRow;
-    this.inFlightAt = Date.now();
+  private waiting(now: number): boolean {
+    return this.asked !== undefined && this.asked.sent && now - this.asked.at < PAGE_WAIT_MS;
+  }
+
+  /** Starts a read at the row the pane was last known to end on. */
+  private locate(window: number): void {
+    this.read = { phase: "locate", window, floor: 0, ceiling: undefined, step: SCROLLBACK_PAGE_ROWS };
+    this.ask(Math.max(0, this.end - 1));
+  }
+
+  private located(read: Extract<TailRead, { phase: "locate" }>, page: ScrollbackPage, last: number | undefined): void {
+    // A short page ends at the pane's newest row.
+    if (last !== undefined && page.rows.length < SCROLLBACK_PAGE_ROWS) { this.load(last + 1, read.window, page.start_row); return; }
+    // The pane does not end where it was last known to: its whole tail is read again.
+    read.window = this.limit;
+    if (last !== undefined) {
+      // A full page: the pane ends beyond it, and beyond any ceiling it has outgrown.
+      read.floor = last + 1;
+      if (read.ceiling !== undefined && read.ceiling <= read.floor) read.ceiling = undefined;
+    } else {
+      // No rows from here up: the rows held are no longer the pane's.
+      this.byRow.clear();
+      if (page.start_row === read.floor) { this.load(read.floor, read.window, read.floor); return; }
+      read.ceiling = page.start_row;
+    }
+    if (read.ceiling === undefined) {
+      this.ask(read.floor + read.step);
+      read.step *= 2;
+    } else if (read.floor === 0 || read.ceiling - read.floor <= SCROLLBACK_PAGE_ROWS) {
+      // One page from the floor reaches the ceiling, or shows that a pane with no known rows is a small one.
+      this.ask(read.floor);
+    } else {
+      this.ask(read.floor + Math.floor((read.ceiling - read.floor) / 2));
+    }
+  }
+
+  /** The pane ends at `end`: reads the `window` rows before it, unless they are held from `heldFrom`. */
+  private load(end: number, window: number, heldFrom: number): void {
+    const from = Math.max(0, end - window);
+    if (heldFrom <= from) { this.loaded(end); return; }
+    this.read = { phase: "load", until: end };
+    this.ask(from);
+  }
+
+  /** The tail is read up to `end`: only the newest `limit` rows before it stay. */
+  private loaded(end: number): void {
+    this.read = undefined;
+    this.end = end;
+    for (const row of [...this.byRow.keys()]) if (row >= end || row < end - this.limit) this.byRow.delete(row);
+    if (this.refreshOwed) { this.refreshOwed = false; this.refresh(); }
+  }
+
+  private ask(startRow: number): void {
+    this.asked = { start: startRow, at: Date.now(), sent: this.request(startRow, SCROLLBACK_PAGE_ROWS) };
   }
 }
 

@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, journeyPart } from "./journey";
-import { SCOPES, type HubDouble } from "./hub-double";
+import { SCOPES, type HubDouble, type PaneWorld } from "./hub-double";
 import { ATLAS, STUDIO, PELICAN } from "./world";
 
 // cas-0546: Conversations is Commander's only surface. The supervisor's
@@ -49,6 +49,9 @@ async function readRawOutput(page: Page, hub: HubDouble, sheet: boolean): Promis
   await expect(drawer).toHaveAccessibleDescription(/\S/);
   const transcript = drawer.getByRole("log", { name: "Raw output" });
   await expect(transcript).toBeVisible();
+  // The pane is quiet: its newest row is read without any output arriving.
+  await expect(transcript).toContainText("The supervisor is ready.");
+  await expect(drawer.getByRole("status")).toBeHidden();
   // Focus moved into the drawer, and the drawer is the only thing on top.
   expect(await drawer.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
   // Read-only: nothing in it takes text, and typing in it sends nothing.
@@ -227,7 +230,11 @@ for (const [width, colorScheme] of [[390, "light"], [1280, "dark"]] as const) {
       const phone = width === 390;
       // The light phone pairing may not force a take: it is told who holds control instead.
       const admin = !(phone && colorScheme === "light");
-      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], scopes: { atlas: admin ? [...SCOPES, "hub-admin"] : SCOPES.filter((scope) => scope !== "message-send") } });
+      // cas-42fc: the hub replays the Welcome it cached when the session's
+      // upstream connected, so the end row it announces is far from where
+      // this quiet pane ends now.
+      const pane: PaneWorld = { rows: [...Array.from({ length: 39 }, (_, index) => `earlier line ${index + 1}`), "The supervisor is ready."], announcedEndRow: 5_000 };
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], scopes: { atlas: admin ? [...SCOPES, "hub-admin"] : SCOPES.filter((scope) => scope !== "message-send") }, panes: { [PELICAN]: pane } });
       const interrupt = page.getByRole("button", { name: "Interrupt the cas-src supervisor", exact: true });
       const raw = page.getByRole("button", { name: "Raw output", exact: true });
       const toast = toastOf(page);
@@ -301,6 +308,46 @@ for (const [width, colorScheme] of [[390, "light"], [1280, "dark"]] as const) {
       await journey.stage(`Read the raw output at ${width} in ${colorScheme}`, async () => {
         await readRawOutput(page, hub, phone);
         await expectOnlyTheThread(page);
+      });
+
+      // cas-42fc: with no text to show, the drawer says where its read of the
+      // terminal stands, and reads again without waiting for new output.
+      const drawer = page.getByRole("dialog", { name: "Raw output" });
+      const notice = drawer.getByRole("status");
+      const transcript = drawer.getByRole("log", { name: "Raw output" });
+      const openDrawer = async () => { await raw.focus(); await page.keyboard.press("Enter"); await expect(drawer).toBeVisible(); };
+
+      await journey.stage(`A page that never comes back is said to be unanswered at ${width} in ${colorScheme}`, async () => {
+        pane.silent = true;
+        await openDrawer();
+        await expect(notice).toHaveText("Reading the terminal…");
+        await expect(notice).toBeInViewport({ ratio: 1 });
+        await page.clock.fastForward(6_000);
+        await expect(notice).toHaveText("The terminal has not answered. Asking again…");
+      });
+
+      await journey.stage(`The quiet terminal is read once it answers at ${width} in ${colorScheme}`, async () => {
+        pane.silent = false;
+        await page.clock.fastForward(6_000);
+        await expect(transcript).toContainText("The supervisor is ready.");
+        await expect(notice).toBeHidden();
+        // A restarted daemon refuses the old generation; its next Welcome is read at once.
+        pane.epoch = 1;
+        pane.rows = ["The supervisor restarted."];
+        hub.announce(PELICAN);
+        await expect(transcript).toContainText("The supervisor restarted.");
+        await expect(transcript).not.toContainText("The supervisor is ready.");
+      });
+
+      await journey.stage(`A blank terminal says so at ${width} in ${colorScheme}`, async () => {
+        await page.keyboard.press("Escape");
+        await expect(drawer).toBeHidden();
+        pane.rows = Array.from({ length: 28 }, () => "");
+        await openDrawer();
+        await expect(notice).toHaveText("The terminal shows no text right now.");
+        await expect(transcript.getByRole("paragraph")).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(drawer).toBeHidden();
       });
     });
   });

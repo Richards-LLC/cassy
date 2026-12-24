@@ -78,7 +78,7 @@ import { sendPairingCode } from "./pair-share";
 import { DEFAULT_PAIRING_SCOPES, PairingRelayError, acknowledgePairing, createPairingRequest, pairingRelayOrigin, pollPairingRequest } from "./pairing-relay";
 import { browserSupport, unsupportedBrowserNotice } from "./browser-support";
 import { attentionStore, catalog } from "./storage";
-import { OutputBytesSource, ScrollbackTail, appendOutputTail, type ScrollbackPage } from "./raw-output";
+import { OutputBytesSource, RAW_OUTPUT_NOTICE, ScrollbackTail, appendOutputTail, type ScrollbackPage } from "./raw-output";
 import { firstAttachRetry, machineConnection, sessionConnection } from "./session-connection";
 import { toastPlacementInThread, toastTopAboveAction, toastTopClearOfBanner } from "./toast-placement";
 import { relativeTimestamp } from "./time";
@@ -2820,10 +2820,9 @@ async function renderSessionState(machineId: string, session: string, state: Ses
     if (other.startsWith(`${machineId}:${session}:`) && other !== key) releaseThread(other);
   }
   mountConversation(key, slot);
-  if (!mountedThreads.has(key)) {
-    mountedThreads.add(key);
-    syncRawOutput();
-  }
+  mountedThreads.add(key);
+  // A reattach announces the pane again: an open drawer reads its new generation (cas-42fc).
+  syncRawOutput();
   syncConversationActions();
 }
 
@@ -3038,6 +3037,9 @@ let rawOutputThread: string | undefined;
 /** A pending re-read of the open drawer's rows: output arrives in bursts. */
 let rawOutputRefreshTimer: number | undefined;
 const RAW_OUTPUT_REFRESH_MS = 400;
+/** A pending check on a page the open drawer asked for and has not been given (cas-42fc). */
+let rawOutputRetryTimer: number | undefined;
+const RAW_OUTPUT_RETRY_MS = 1_000;
 
 /** The drawer lives on document.body, so a shell rebuild never closes it. */
 function rawOutputDialog(): HTMLDialogElement {
@@ -3130,6 +3132,8 @@ function openRawOutput(): void {
 function releaseRawOutputView(): void {
   window.clearTimeout(rawOutputRefreshTimer);
   rawOutputRefreshTimer = undefined;
+  window.clearTimeout(rawOutputRetryTimer);
+  rawOutputRetryTimer = undefined;
   if (!rawOutput) return;
   rawOutput.view.dispose();
   rawOutput.view.element.remove();
@@ -3142,14 +3146,37 @@ function refreshRawOutput(machineId: string, session: string): void {
   rawOutputRefreshTimer = window.setTimeout(() => {
     rawOutputRefreshTimer = undefined;
     if (rawOutput?.source instanceof ScrollbackTail) rawOutput.source.refresh();
-    else rawOutput?.view.update();
+    paintRawOutput();
   }, RAW_OUTPUT_REFRESH_MS);
+}
+
+/**
+ * Repaint the open drawer: the pane's text, or in its place where the read of
+ * it stands (cas-42fc). A quiet pane sends nothing to prompt another read, so
+ * a page that was refused or has not come back is asked for again from here.
+ */
+function paintRawOutput(): void {
+  const notice = document.querySelector<HTMLElement>("#raw-output .raw-output-empty");
+  if (!notice) return;
+  rawOutput?.view.update();
+  const source = rawOutput?.source;
+  const text = !rawOutput ? RAW_OUTPUT_NOTICE.disconnected
+    : !rawOutput.view.isBlank ? undefined
+    : RAW_OUTPUT_NOTICE[source instanceof ScrollbackTail ? source.state : "noOutput"];
+  notice.hidden = text === undefined;
+  if (text !== undefined && notice.textContent !== text) notice.textContent = text;
+  if (!(source instanceof ScrollbackTail) || source.state === "settled" || rawOutputRetryTimer !== undefined) return;
+  rawOutputRetryTimer = window.setTimeout(() => {
+    rawOutputRetryTimer = undefined;
+    if (rawOutput?.source instanceof ScrollbackTail) rawOutput.source.retry();
+    paintRawOutput();
+  }, RAW_OUTPUT_RETRY_MS);
 }
 
 /** A page of rendered rows for the open drawer's pane. */
 function acceptRawOutputPage(machineId: string, session: string, page: ScrollbackPage): void {
   if (rawOutput?.key !== paneKey(machineId, session, page.pane_id) || !(rawOutput.source instanceof ScrollbackTail)) return;
-  if (rawOutput.source.accept(page)) rawOutput.view.update();
+  if (rawOutput.source.accept(page)) paintRawOutput();
 }
 
 /**
@@ -3168,9 +3195,7 @@ function syncRawOutput(): void {
   // A reattach brings a new daemon generation: the rows are read afresh.
   const stale = rawOutput && (rawOutput.key !== current?.key || (rawOutput.source instanceof ScrollbackTail ? rawOutput.source.generation !== bootstrap?.epoch : bootstrap !== undefined));
   if (stale) releaseRawOutputView();
-  dialog.querySelector<HTMLElement>(".raw-output-empty")!.hidden = current !== undefined;
-  if (!current) return;
-  if (!rawOutput) {
+  if (current && !rawOutput) {
     const source = bootstrap
       ? new ScrollbackTail(current.paneId, bootstrap.epoch, bootstrap.scrollback_end_row,
         (start, count) => connection?.requestScrollback(current.session, current.paneId, bootstrap.epoch, start, count) ?? false)
@@ -3181,7 +3206,7 @@ function syncRawOutput(): void {
     rawOutput = { key: current.key, view, source };
     if (source instanceof ScrollbackTail) source.open();
   }
-  rawOutput.view.update();
+  paintRawOutput();
 }
 
 function hubSupports(machineId: string, capability: string): boolean {

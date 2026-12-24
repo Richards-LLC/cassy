@@ -179,6 +179,11 @@ export class TranscriptView {
     this.pinTail();
   }
 
+  /** True when the last update left no line of text to read. */
+  get isBlank(): boolean {
+    return this.lines.childElementCount === 0;
+  }
+
   /** True while new output pins the tail rather than leaving the reader in place. */
   get isFollowing(): boolean {
     return this.following;

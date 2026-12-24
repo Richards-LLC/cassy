@@ -73,62 +73,95 @@ describe("an old daemon's raw bytes (cas-f285 fallback)", () => {
 });
 
 describe("the scrollback tail Raw output reads (cas-f285)", () => {
-  function tail(endRow: number) {
-    const requests: Array<[number, number]> = [];
-    const source = new ScrollbackTail("supervisor", 7, endRow, (start, count) => { requests.push([start, count]); return true; }, 600);
-    return { source, requests };
+  /** A tail given `endRow` at attach, and a pane of `total` rows answering its requests as the daemon does. */
+  function tail(endRow: number, total = endRow) {
+    const requests: number[] = [];
+    let connected = true;
+    const source = new ScrollbackTail("supervisor", 7, endRow, (start) => { requests.push(start); return connected; }, 600);
+    const answer = () => source.accept(page(requests.at(-1)!, Math.max(0, Math.min(SCROLLBACK_PAGE_ROWS, total - requests.at(-1)!))));
+    return { source, requests, answer, connect: (up: boolean) => { connected = up; }, settle: () => { while (source.state !== "settled") answer(); } };
   }
 
-  it("reads the newest rows page by page until a short page ends them", () => {
-    const { source, requests } = tail(1000);
+  it("finds where the pane ends, then reads the newest rows before it page by page", () => {
+    // The pane grew by 12 rows since attach.
+    const { source, requests, settle } = tail(1000, 1012);
     source.open();
-    expect(requests).toEqual([[400, SCROLLBACK_PAGE_ROWS]]);
-    expect(source.accept(page(400, 200))).toBe(true);
-    expect(requests.at(-1)).toEqual([600, SCROLLBACK_PAGE_ROWS]);
-    source.accept(page(600, 200));
-    source.accept(page(800, 200));
-    // The pane grew since attach: the fourth page is short and ends the tail.
-    source.accept(page(1000, 12));
-    expect(requests).toHaveLength(4);
+    expect(requests).toEqual([999]);
+    settle();
+    expect(requests).toEqual([999, 412, 612, 812]);
     const rows = source.rows();
     expect(rows).toHaveLength(600);
     expect(rows[0]?.text).toBe("row 412");
     expect(rows.at(-1)?.text).toBe("row 1011");
   });
 
-  it("re-reads the last page on refresh, and a refresh asked for mid-read waits its turn", () => {
-    const { source, requests } = tail(150);
+  // cas-42fc: the hub replays the Welcome it cached when the session's
+  // upstream first connected, so the end row can be far from the pane's.
+  it.each([
+    { given: 5000, total: 40, why: "a quiet pane now far shorter (the incident: no row was ever read)" },
+    { given: 5000, total: 1300, why: "a pane that was cleared and has grown again" },
+    { given: 900, total: 0, why: "a pane with no rows at all" },
+    { given: 40, total: 5000, why: "a pane that has grown far past its attach" },
+  ])("reads the pane's newest rows without new output when its end row is stale: $why", ({ given, total }) => {
+    const { source, requests, settle } = tail(given, total);
     source.open();
-    expect(requests).toEqual([[0, SCROLLBACK_PAGE_ROWS]]);
+    settle();
+    const rows = source.rows();
+    expect(rows).toHaveLength(Math.min(600, total));
+    expect(rows.at(-1)?.text).toBe(total > 0 ? `row ${total - 1}` : undefined);
+    expect(rows[0]?.text).toBe(total > 0 ? `row ${Math.max(0, total - 600)}` : undefined);
+    // Found by halving and doubling, not by walking every page between.
+    expect(requests.length).toBeLessThanOrEqual(12);
+  });
+
+  it("re-reads the last page on refresh, and a refresh asked for mid-read waits its turn", () => {
+    const { source, requests, answer } = tail(150);
+    source.open();
     source.refresh();
-    expect(requests).toHaveLength(1);
-    source.accept(page(0, 150));
+    expect(requests).toEqual([149]);
+    answer();
+    answer();
     // The owed refresh runs once the read lands.
-    expect(requests.at(-1)).toEqual([0, SCROLLBACK_PAGE_ROWS]);
-    const redrawn = { ...page(0, 150), rows: [...page(0, 149).rows, row(149, "redrawn")] };
-    source.accept(redrawn);
+    expect(requests).toEqual([149, 0, 149]);
+    answer();
+    expect(requests.at(-1)).toBe(0);
+    source.accept({ ...page(0, 150), rows: [...page(0, 149).rows, row(149, "redrawn")] });
+    expect(source.state).toBe("settled");
     expect(source.rows().at(-1)?.text).toBe("redrawn");
   });
 
   it("ignores another pane's, generation's or request's page, and never pages above its bounded log", () => {
-    const { source } = tail(10);
+    const { source, settle } = tail(10);
     expect(source.hasScrollbackAbove()).toBe(false);
     expect(source.theme()).toBe(RAW_OUTPUT_THEME);
     source.open();
-    expect(source.accept(page(0, 10, 8))).toBe(false);
-    expect(source.accept(page(0, 10, 7, "worker-1"))).toBe(false);
+    expect(source.accept(page(9, 1, 8))).toBe(false);
+    expect(source.accept(page(9, 1, 7, "worker-1"))).toBe(false);
     expect(source.accept(page(5, 5))).toBe(false);
     expect(source.rows()).toEqual([]);
-    expect(source.accept(page(0, 10))).toBe(true);
+    expect(source.state).toBe("reading");
+    settle();
     expect(source.rows()).toHaveLength(10);
   });
 
-  it("stops waiting for a page that never came back", () => {
-    const { source, requests } = tail(10);
+  it("asks again for a page that was refused or never came back, and says so until one lands (cas-42fc)", () => {
+    const { source, requests, connect, settle } = tail(10);
+    connect(false);
     source.open();
-    source.refresh(Date.now() + 1_000);
-    expect(requests).toHaveLength(1);
-    source.refresh(Date.now() + 6_000);
-    expect(requests).toHaveLength(2);
+    // Refused by a connection that is not up: asked again at once, with no new output.
+    source.retry();
+    expect(requests).toEqual([9, 9]);
+    expect(source.state).toBe("unanswered");
+    connect(true);
+    source.retry();
+    // Sent this time: it is given its wait before being asked for again.
+    source.retry(Date.now() + 1_000);
+    expect(requests).toHaveLength(3);
+    source.retry(Date.now() + 6_000);
+    expect(requests).toEqual([9, 9, 9, 9]);
+    expect(source.state).toBe("unanswered");
+    settle();
+    expect(source.state).toBe("settled");
+    expect(source.rows()).toHaveLength(10);
   });
 });

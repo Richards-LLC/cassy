@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use cas_types::{DependencyType, QaPassState, TaskType, VerificationStatus};
+use cas_types::{DependencyType, QaPassState, VerificationStatus};
 use chrono::{DateTime, Utc};
 
 pub use cas_repo_facts::finding_origin::{FINDING_LABEL, origin_note};
@@ -26,16 +26,15 @@ pub(crate) struct SpawnRequest<'a> {
     pub(crate) affected: Option<&'a str>,
     pub(crate) title: &'a str,
     pub(crate) description: &'a str,
-    pub(crate) priority: u8,
-    pub(crate) task_type: TaskType,
     /// The caller is itself reviewing: a verifier, or a worker on a QA task.
     pub(crate) reviewer_origin: Option<&'a str>,
     /// Factory workers are never the operator or supervisor observing directly.
     pub(crate) is_worker: bool,
 }
 
-/// Text that names a review finding as its source. A P0/P1 from the operator or a
-/// supervisor can mention these words about its own observation.
+/// Text that names a review finding as its source. Read only for workers: an
+/// operator or supervisor can mention these words about its own observation, and
+/// marks a real follow-up with `finding_origin`.
 fn origin_in_text(text: &str) -> Option<String> {
     let text = text.to_ascii_lowercase();
     if let Some(start) = text.find("ver-") {
@@ -57,11 +56,10 @@ pub(crate) fn spawn_gate(request: &SpawnRequest<'_>) -> Result<Option<String>, S
         (Some(reviewer), _) => reviewer.to_string(),
         (None, Some(origin)) if origin.eq_ignore_ascii_case(NOT_A_FINDING) => return Ok(None),
         (None, Some(origin)) => origin.to_string(),
+        (None, None) if !request.is_worker => return Ok(None),
         (None, None) => {
-            let own_observation =
-                !request.is_worker && request.task_type == TaskType::Bug && request.priority <= 1;
             let text = format!("{}\n{}", request.title, request.description);
-            match origin_in_text(&text).filter(|_| !own_observation) {
+            match origin_in_text(&text) {
                 Some(origin) => origin,
                 None => return Ok(None),
             }
@@ -177,7 +175,7 @@ pub(crate) fn notify_when_tripped(cas_root: &Path, epic: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cas_types::{Dependency, Task, Verification};
+    use cas_types::{Dependency, Task, TaskType, Verification};
 
     fn request<'a>() -> SpawnRequest<'a> {
         SpawnRequest {
@@ -186,10 +184,8 @@ mod tests {
             affected: None,
             title: "Tighten a check",
             description: "Non-blocking verifier findings on cas-4d4f (ver-7e87d441000d).",
-            priority: 3,
-            task_type: TaskType::Task,
             reviewer_origin: None,
-            is_worker: false,
+            is_worker: true,
         }
     }
 
@@ -210,15 +206,13 @@ mod tests {
         assert_eq!(spawn_gate(&declared).unwrap(), None);
     }
 
-    /// A supervisor's own P1 bug may mention a verifier; a worker's may not, and
-    /// naming a finding as its origin removes the exemption.
+    /// A supervisor's own task may mention a verifier; naming a finding as its
+    /// origin still records one.
     #[test]
-    fn own_observed_p0_p1_bugs_are_exempt() {
-        let own = SpawnRequest { priority: 1, task_type: TaskType::Bug, ..request() };
+    fn supervisor_text_is_not_read_as_a_finding() {
+        let own = SpawnRequest { is_worker: false, ..request() };
         assert_eq!(spawn_gate(&own).unwrap(), None);
-        let worker = SpawnRequest { priority: 1, task_type: TaskType::Bug, is_worker: true, ..request() };
-        assert!(spawn_gate(&worker).unwrap().is_some());
-        let named = SpawnRequest { priority: 1, task_type: TaskType::Bug, origin: Some("verification:ver-1"), ..request() };
+        let named = SpawnRequest { origin: Some("verification:ver-1"), ..own };
         assert!(spawn_gate(&named).unwrap().is_some());
     }
 

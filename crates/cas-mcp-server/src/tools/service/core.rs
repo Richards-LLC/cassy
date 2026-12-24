@@ -1,5 +1,15 @@
 use crate::tools::service::imports::*;
 
+/// The runtime evidence line that finding triage reads from a task's notes.
+fn notes_with_repro(notes: Option<String>, repro: Option<&str>, affected: Option<&str>) -> Option<String> {
+    let Some(repro) = repro.filter(|repro| !repro.trim().is_empty()) else { return notes };
+    let evidence = format!("Repro: {repro}\nAffected: {}", affected.unwrap_or_default());
+    Some(match notes {
+        Some(notes) => format!("{notes}\n{evidence}"),
+        None => evidence,
+    })
+}
+
 impl CasService {
     pub(super) fn missing_id(&self, tool: &str, action: &str) -> McpError {
         let prefix = self.inner.guidance_prefix();
@@ -272,8 +282,6 @@ impl CasService {
                 affected: req.affected.as_deref(),
                 title: req.title.as_deref().unwrap_or_default(),
                 description: req.description.as_deref().unwrap_or_default(),
-                priority: req.priority.unwrap_or(2),
-                task_type,
                 reviewer_origin: reviewer_origin.as_deref(),
                 is_worker: crate::harness_policy::is_worker_from_env(),
             },
@@ -306,8 +314,7 @@ impl CasService {
         let mut req = req;
         if req.repro.as_deref().is_some_and(|s| !s.trim().is_empty()) {
             req.labels = Some(format!("{},runtime-repro", req.labels.as_deref().unwrap_or_default()));
-            let evidence = format!("Repro: {}\nAffected: {}", req.repro.as_deref().unwrap_or_default(), req.affected.as_deref().unwrap_or_default());
-            req.notes = Some(format!("{}\n{evidence}", req.notes.as_deref().unwrap_or_default()));
+            req.notes = notes_with_repro(req.notes.take(), req.repro.as_deref(), req.affected.as_deref());
         }
         if let Some(origin) = finding_origin.as_deref() {
             use crate::tools::core::task::lifecycle::review_loop::{FINDING_LABEL, origin_note};
@@ -523,7 +530,7 @@ impl CasService {
         let inner_req = TaskUpdateRequest {
             id: req.id.ok_or_else(|| self.missing_id("task", "update"))?,
             title: req.title,
-            notes: req.notes,
+            notes: notes_with_repro(req.notes, req.repro.as_deref(), req.affected.as_deref()),
             priority: req.priority,
             labels: req.labels,
             // cas-d45f (GH #98): blocked_by used to be dropped on the floor here.

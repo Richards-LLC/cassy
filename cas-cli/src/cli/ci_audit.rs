@@ -383,7 +383,7 @@ mod tests {
     fn the_report_counts_verdicts_and_names_the_largest_outage_runs() {
         let text = render(&report(&detect::tests::outage(), 0));
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(flat.contains("default branch: 4 infra, 0 cancelled, 1 code; other branches: 3 infra, 1 cancelled, 3 code"), "{text}");
+        assert!(flat.contains("default branch: 4 infra, 0 cancelled, 1 code; other branches: 4 infra, 1 cancelled, 5 code"), "{text}");
         assert!(flat.contains("Initialize containers hit 3 runs within an hour: 1, 2, 3 "), "{text}");
         assert!(flat.contains("compile 1 jobs on other branches"), "{text}");
     }

@@ -25,9 +25,12 @@ static TEST: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)\btests?\b|\bshard\b|\b
 /// Steps that prepare the runner; a failure there is infrastructure, not code.
 static SETUP: LazyLock<Regex> =
     LazyLock::new(|| rx(r"(?i)^(set ?up|initialize containers|install|checkout|download|cache|restore|login)\b|[/ ]setup[-_ ]|actions/(checkout|cache|setup-)|rust-(toolchain|cache)"));
+/// Setup named by its verb or its action, which may mention tests: `Install test dependencies`.
+static SETUP_VERB: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^(set ?up|install|download|restore)\b|actions/"));
 /// Steps that only judge other jobs' results.
-static GATE: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?i)^(require|ensure|verify|check)\b.*\b(pass(ed)?|succe(ss|ssful|ed|eded))$|\$\{?result\b|\bneeds\."));
+static GATE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?i)^(require|ensure|verify|check)\b.*\b(jobs?|lanes?|checks|needs)\b.*\b(pass(ed)?|succe(ss|ssful|ed|eded))$|^require (selected|successful)\b|\$\{?result\b.*\bsuccess|\bneeds\.\S*result")
+});
 static DEFER: LazyLock<Regex> =
     LazyLock::new(|| rx(r"(?i)\b(is|was|are|were|been|being) deferred\b|\bdeferr(ed|ing) to\b|\bnothing to (do|validate|test|check)\b"));
 static DEATHS: LazyLock<[(&str, Regex); 4]> = LazyLock::new(|| {
@@ -376,7 +379,7 @@ pub struct JobRed {
     pub job: String,
     pub step: Option<String>,
     pub verdict: Verdict,
-    /// The job failed only because an earlier job did, so it has that job's verdict.
+    /// The failing step only judges other jobs, so this is the earlier red job's verdict.
     pub gate: bool,
     /// A code red in a step that compiles.
     pub compile: bool,
@@ -602,7 +605,7 @@ fn false_greens(s: &Snapshot) -> Vec<FalseGreen> {
 
 fn verdict(f: &Fix) -> &'static str {
     let all_tests = |files: &[String]| !files.is_empty() && files.iter().all(|x| TESTPATH.is_match(x));
-    if f.step.as_deref().is_some_and(|s| SETUP.is_match(s)) {
+    if f.step.as_deref().is_some_and(is_setup) {
         "infra"
     } else if f.error.is_none() {
         "unresolved"
@@ -649,6 +652,12 @@ fn default_branch_reds(s: &Snapshot, dpush: &[&Run]) -> Reds {
     out
 }
 
+/// `Checkout flow tests` runs tests although it starts like a setup step.
+fn is_setup(step: &str) -> bool {
+    let runs_tests = TEST.is_match(step) && (!SETUP_VERB.is_match(step) || step.to_ascii_lowercase().ends_with("tests"));
+    SETUP.is_match(step) && !runs_tests
+}
+
 fn is_red(j: &Job) -> bool {
     matches!(j.conclusion.as_deref(), Some("failure" | "cancelled" | "timed_out"))
 }
@@ -670,30 +679,22 @@ fn job_verdict(j: &Job) -> (Verdict, Option<&str>) {
         return (Verdict::Cancelled, None);
     }
     match red_step(j) {
-        Some(step) if SETUP.is_match(step) => (Verdict::Infra, Some(step)),
+        Some(step) if is_setup(step) => (Verdict::Infra, Some(step)),
         None if !timed_out => (Verdict::Infra, Some("no runner")),
         _ => (Verdict::Code, None),
     }
 }
 
-/// The red jobs a gate reports on: it took under two minutes, and its failing
-/// step judges other jobs or it started after every earlier job had finished.
-/// Empty when job `i` is no such gate.
+/// The red jobs that finished before gate `i` started. Empty unless its
+/// failing step only judges other jobs: start times alone cannot tell a gate
+/// from a later test job, and calling a real break infra would hide it.
 fn gated_reds(r: &Run, i: usize) -> Vec<usize> {
     let gate = &r.jobs[i];
-    let Some(start) = ts(gate.started_at.as_deref()) else { return Vec::new() };
-    if r.jobs.len() < 3 || job_secs(gate) >= 120.0 {
+    let Some(start) = ts(gate.started_at.as_deref()).filter(|_| red_step(gate).is_some_and(|step| GATE.is_match(step))) else {
         return Vec::new();
-    }
-    let earlier: Vec<usize> = (0..r.jobs.len())
-        .filter(|&k| k != i && !is(&r.jobs[k].conclusion, "skipped"))
-        .filter(|&k| ts(r.jobs[k].started_at.as_deref()).is_some_and(|t| t < start))
-        .collect();
-    let finished = |k: &usize| ts(r.jobs[*k].completed_at.as_deref()).is_some_and(|done| done <= start + chrono::Duration::seconds(2));
-    if !red_step(gate).is_some_and(|step| GATE.is_match(step)) && !earlier.iter().all(finished) {
-        return Vec::new();
-    }
-    earlier.into_iter().filter(|k| finished(k) && is_red(&r.jobs[*k])).collect()
+    };
+    let finished = |j: &Job| ts(j.completed_at.as_deref()).is_some_and(|done| done <= start + chrono::Duration::seconds(2));
+    (0..r.jobs.len()).filter(|&k| k != i && is_red(&r.jobs[k]) && finished(&r.jobs[k])).collect()
 }
 
 /// Every red job on every branch: infra, cancelled or code by its failing step.
@@ -1088,10 +1089,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// Seven trimmed runs shaped like the Dec 16 registry outage: `Initialize
+    /// Eight trimmed runs shaped like the Dec 16 registry outage: `Initialize
     /// containers` failed on main and two worker branches within an hour and
     /// again later, among a gate over a gate, a compile red, a test red, a
-    /// timeout, a user cancel, a lost runner and a fork's branch named main.
+    /// timeout, a user cancel, a lost runner, a fork's branch named main and
+    /// short test reds that start after an infra red.
     pub(crate) fn outage() -> Snapshot {
         let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ci_audit/container-outage.json"));
         serde_json::from_str(text).expect("parse fixture")
@@ -1115,9 +1117,12 @@ pub(crate) mod tests {
             (61, Code, false, false),
             (62, Infra, false, false),
             (71, Code, false, false),
+            (81, Infra, false, false),
+            (83, Code, false, false),
+            (84, Code, false, false),
         ]);
         assert_eq!(r.default_branch, VerdictCounts { infra: 4, cancelled: 0, code: 1 });
-        assert_eq!(r.other_branches, VerdictCounts { infra: 3, cancelled: 1, code: 3 });
+        assert_eq!(r.other_branches, VerdictCounts { infra: 4, cancelled: 1, code: 5 });
         assert_eq!(r.other_branch_compile_reds, 1);
         let clusters: Vec<(&str, &[u64])> = r.infra_clusters.iter().map(|c| (c.cause.as_str(), c.run_ids.as_slice())).collect();
         assert_eq!(clusters, [("Initialize containers", &[1, 2, 3][..])], "run 4 failed there two hours later");

@@ -63,7 +63,11 @@ gh run list --branch "main" --limit 3
 
 ## Charts
 
-Use a line for change over time, or bars for category comparisons. Supply a claim as the title and units in the axis label. Chart JSON is limited to 16 KiB, 1–24 unique labels, and 1–2 uniquely named series with one finite value per label (absolute value at most one trillion). Axis names are at most 24 characters; labels and series names 80; title 160. Invalid input stays source. CSV is not supported. The chart's Data table disclosure exposes every exact value; Source keeps the original JSON available.
+Use a line for change over time, or bars for category comparisons. Supply a claim as the title and units in the axis label. Supported kinds are `line`, `bar`, `area`, `stacked`, `scatter`, `donut`, and `sparkline`.
+
+Chart JSON is limited to 64 KiB and 1–8 uniquely named series. Supply 1–256 unique labels and one `values` entry per label in each series. For `scatter`, use 1–256 `points` per series as `[x, y]` pairs. For `donut`, supply exactly one series and up to 8 slices. All values and coordinates must be finite, with an absolute value of at most one trillion. `stacked` and `donut` values must be nonnegative, and a `donut` needs at least one positive value. Axis names are at most 24 characters, labels and series names 80, and title 160.
+
+Invalid input stays source. Use JSON for the chart fence. Open Data table for every exact value or Source for the original JSON.
 
 ````markdown
 ```chart

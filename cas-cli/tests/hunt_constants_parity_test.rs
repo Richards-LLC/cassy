@@ -325,12 +325,13 @@ fn skill_prose_and_chart_limits_match_enforcers() {
     );
 
     // Chart limits: hub-web/src/rich-chart.ts vs cas-supervisor/references/operator-reply.md.
-    assert!(RICH_CHART_TS.contains("16_384"));
-    assert!(OPERATOR_REPLY_MD.contains("16 KiB"));
-    assert!(RICH_CHART_TS.contains("data.labels.length > 24"));
-    assert!(OPERATOR_REPLY_MD.contains("1–24 unique labels"));
-    assert!(RICH_CHART_TS.contains("data.series.length > 2"));
-    assert!(OPERATOR_REPLY_MD.contains("1–2 uniquely named series"));
+    assert!(RICH_CHART_TS.contains("MAX_SOURCE = 65_536"));
+    assert!(OPERATOR_REPLY_MD.contains("64 KiB"));
+    assert!(RICH_CHART_TS.contains("MAX_POINTS = 256"));
+    assert!(OPERATOR_REPLY_MD.contains("1–256 unique labels"));
+    assert!(OPERATOR_REPLY_MD.contains("1–256 `points` per series"));
+    assert!(RICH_CHART_TS.contains("MAX_SERIES = 8"));
+    assert!(OPERATOR_REPLY_MD.contains("1–8 uniquely named series"));
     assert!(RICH_CHART_TS.contains("!label(data.title, 160)"));
     assert!(OPERATOR_REPLY_MD.contains("title 160"));
     assert!(RICH_CHART_TS.contains("!label(data.xLabel, 24)"));

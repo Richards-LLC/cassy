@@ -449,6 +449,49 @@ pub(in super::super) fn append_spawn_audit(
     outcome: &str,
     detail: &str,
 ) {
+    append_spawn_audit_with_scope(
+        cas_dir,
+        factory_session,
+        request_id,
+        worker_name,
+        stage,
+        outcome,
+        detail,
+        false,
+    );
+}
+
+pub(in super::super) fn append_whole_request_spawn_audit(
+    cas_dir: &std::path::Path,
+    factory_session: &str,
+    request_id: Option<i64>,
+    stage: &str,
+    outcome: &str,
+    detail: &str,
+) {
+    append_spawn_audit_with_scope(
+        cas_dir,
+        factory_session,
+        request_id,
+        None,
+        stage,
+        outcome,
+        detail,
+        true,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_spawn_audit_with_scope(
+    cas_dir: &std::path::Path,
+    factory_session: &str,
+    request_id: Option<i64>,
+    worker_name: Option<&str>,
+    stage: &str,
+    outcome: &str,
+    detail: &str,
+    whole_request: bool,
+) {
     let request_id_text = request_id
         .map(|id| id.to_string())
         .unwrap_or_else(|| "direct".to_string());
@@ -475,17 +518,12 @@ pub(in super::super) fn append_spawn_audit(
         ],
     );
 
-    // GH #60: the same transition, persisted on the queue row so the
-    // supervisor can query "what became of request N?" instead of parsing
-    // these log lines or correlating inbox prose. Hooked here — the single
-    // choke point every spawn stage already flows through — so no call site
-    // can report a stage to the log and forget to report it to the store.
-    //
     if let Some(id) = request_id {
         if let Some(state) = cas_store::SpawnLifecycleState::from_stage_outcome(stage, outcome) {
             let worker_name = worker_name.filter(|name| !name.is_empty());
             if state.is_terminal() {
-                let unnamed_slot = worker_name.is_none()
+                let unnamed_slot = !whole_request
+                    && worker_name.is_none()
                     && (matches!(stage, "prepare" | "provision" | "launch")
                         || (stage == "dequeue" && outcome == "cancelled"));
                 record_terminal_spawn_state(cas_dir, id, state, worker_name, detail, unnamed_slot);

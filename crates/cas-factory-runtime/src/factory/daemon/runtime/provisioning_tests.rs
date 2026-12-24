@@ -103,6 +103,7 @@ pub fn daemon(cas_dir: &Path) -> FactoryDaemon {
         last_prompt_poison_sweep: Some(Instant::now()),
         resumed_epic_ids: std::collections::HashSet::new(),
         spawn_started_at: None,
+        build_skew: None,
         spawn_cancellation: None,
         last_spawn_queue_stall_scan: None,
         external_wake: Default::default(),
@@ -588,4 +589,428 @@ pub async fn accepted_request_whose_binding_fails_ends_failed_and_notifies_cas_3
     assert_eq!(daemon.spawn_task.as_ref().map(|task| task.1), Some(Some(next)));
     assert_eq!(daemon.app.spawning_count, 1, "only the live spawn holds a slot");
     daemon.cancel_provisioning();
+}
+
+fn write_test_script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
+fn spawn_row_accounting(cas_dir: &Path, request_id: i64) -> (Option<String>, Option<String>) {
+    rusqlite::Connection::open(cas_dir.join("cas.db"))
+        .unwrap()
+        .query_row(
+            "SELECT spawn_state, spawn_completed_workers FROM spawn_queue WHERE id = ?1",
+            [request_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+pub(super) async fn finish_spawn_with(
+    daemon: &mut FactoryDaemon,
+    worker: &str,
+    request_id: Option<i64>,
+    error: anyhow::Error,
+) {
+    let handle = tokio::spawn(async move { Err(error) });
+    while !handle.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    daemon.app.add_pending_worker(worker.into(), false);
+    daemon.spawn_task = Some((worker.into(), request_id, None, None, handle));
+    daemon.spawn_started_at = Some(Instant::now());
+}
+
+pub(super) fn build_mismatch() -> anyhow::Error {
+    crate::factory::app::provisioning::ProvisionBuildMismatch {
+        daemon_build: crate::factory::session::build_hash().into(),
+        provisioner_build: "different-build".into(),
+        detail: format!(
+            "provision_build_mismatch: daemon build {} differs from provisioner build different-build; run cas factory reexec after update",
+            crate::factory::session::build_hash()
+        ),
+    }
+    .into()
+}
+
+pub(super) async fn settle_build_skew(daemon: &mut FactoryDaemon) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        daemon.process_worker_control_tick().await;
+        if daemon.spawn_task.is_none() && !daemon.build_skew_probing() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "build-skew recovery did not settle");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(super::store_worker::global().wait_idle(Duration::from_secs(5)));
+}
+
+pub(super) fn active_notices(daemon: &FactoryDaemon) -> Vec<cas_store::QueuedPrompt> {
+    crate::store::open_prompt_queue_store(daemon.app.cas_dir())
+        .unwrap()
+        .peek_all(30)
+        .unwrap()
+}
+
+pub(super) fn assert_blocker_notice(notice: &cas_store::QueuedPrompt) {
+    assert_eq!(notice.priority, cas_store::NotificationPriority::Critical);
+    assert_eq!(notice.origin, Some(cas_store::QueueOrigin::Daemon));
+    assert_eq!(
+        FactoryDaemon::supervisor_wake_class(
+            &super::queue_and_events::WakeSender::Daemon,
+            "supervisor",
+            &notice.source,
+            &notice.prompt,
+        ),
+        Some(super::queue_and_events::SupervisorWakeClass::Blocker)
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+pub async fn build_skew_accounts_two_worker_request_single_notice_and_recovers_under_older_provisioner_cas_cdf6()
+{
+    use super::queue_control_jobs::SpawnPollRequest;
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (dir, mut daemon) = setup();
+    let named = |name: &str| PendingSpawn::Named {
+        request_id: None,
+        name: name.into(),
+        isolate: false,
+        spec: None,
+        task_id: None,
+    };
+
+    // Negative control: an ordinary error quoting the marker stays ordinary.
+    finish_spawn_with(
+        &mut daemon,
+        "quoted-worker",
+        None,
+        anyhow::anyhow!(
+            "provision_build_mismatch: daemon build old differs from provisioner build next"
+        ),
+    )
+    .await;
+    daemon.pending_spawns.push_back(named("kept-worker"));
+    daemon.app.spawning_count = 2;
+    daemon.process_pending_spawns().await;
+    assert!(daemon.build_skew.is_none());
+    assert_eq!(daemon.pending_spawns.len(), 1);
+    daemon.pending_spawns.clear();
+    daemon.app.spawning_count = 0;
+
+    let (dir, mut daemon) = setup();
+    let older_provisioner = write_test_script(
+        dir.path(),
+        "older-provisioner",
+        r#"if [ "$1" = "--internal-factory-build-id" ]; then printf 'older-build\n'; exit 0; fi
+printf 'factory provisioner failed: provision_build_mismatch: older binary\n' >&2
+exit 1"#,
+    );
+    let installed = write_test_script(
+        dir.path(),
+        "installed-cas",
+        r#"if [ "$1" = "--internal-factory-build-id" ]; then printf 'installed-build\n'; exit 0; fi
+exit 3"#,
+    );
+    env.set("CAS_PROVISIONER_TEST_BINARY", &older_provisioner);
+    env.set("CAS_SELF_REEXEC_TEST_BINARY", &installed);
+
+    let spawn_store = crate::store::open_spawn_queue_store(daemon.app.cas_dir()).unwrap();
+    let req_expanded = spawn_store
+        .enqueue_spawn(2, &[], false, None, Some("provision-test"), None)
+        .unwrap();
+    daemon.enqueue_spawn_requests().unwrap();
+    assert_eq!(daemon.pending_spawns.len(), 2);
+    assert_eq!(daemon.app.spawning_count, 2);
+
+    let req_ingress = spawn_store
+        .enqueue_spawn(2, &[], false, None, Some("provision-test"), None)
+        .unwrap();
+    let mut ingress = std::mem::take(&mut daemon.queue_jobs.spawn_ingress);
+    ingress.advance(
+        &mut daemon.queue_jobs,
+        || SpawnPollRequest {
+            cas_dir: daemon.app.cas_dir().to_path_buf(),
+            session: "provision-test".into(),
+            supervisor: daemon.app.supervisor_name().to_owned(),
+            scan_stalls: false,
+            reported: Default::default(),
+        },
+        Instant::now() + Duration::from_secs(1),
+    );
+    daemon.queue_jobs.spawn_ingress = ingress;
+    assert_eq!(
+        daemon.queue_jobs.spawn_ingress.undelivered_request_ids(),
+        vec![req_ingress]
+    );
+
+    // Slot 1 runs real provisioning against the older provisioner, triggers build skew, and settles.
+    daemon.process_pending_spawns().await;
+    assert!(daemon.spawn_task.is_some());
+    settle_build_skew(&mut daemon).await;
+
+    assert!(daemon.pending_spawns.is_empty());
+    assert_eq!(daemon.app.spawning_count, 0);
+    assert!(daemon.queue_jobs.spawn_ingress.undelivered_request_ids().is_empty());
+    assert_eq!(
+        spawn_row_accounting(daemon.app.cas_dir(), req_expanded),
+        (Some("failed".into()), None),
+        "expanded 2-worker request must leave no [null] slot"
+    );
+    assert_eq!(
+        spawn_row_accounting(daemon.app.cas_dir(), req_ingress),
+        (Some("failed".into()), None),
+        "ingress 2-worker request must leave no [null] slot"
+    );
+    assert!(
+        spawn_store
+            .starting_workers(chrono::Utc::now() - chrono::Duration::hours(1))
+            .unwrap()
+            .is_empty()
+    );
+
+    let notices = active_notices(&daemon);
+    assert_eq!(notices.len(), 1, "expected 1 active notice: {notices:#?}");
+    assert_blocker_notice(&notices[0]);
+    for expected in [
+        format!("request {req_expanded}"),
+        format!("request {req_ingress}"),
+        "--session=provision-test".into(),
+    ] {
+        assert!(
+            notices[0].prompt.contains(&expected),
+            "missing {expected} in {}",
+            notices[0].prompt
+        );
+    }
+
+    // Later 2-worker request while Refusing and provisioner unchanged is refused in one pass.
+    let req_later = spawn_store
+        .enqueue_spawn(2, &[], false, None, Some("provision-test"), None)
+        .unwrap();
+    daemon.enqueue_spawn_requests().unwrap();
+    assert_eq!(daemon.pending_spawns.len(), 2);
+    daemon.process_pending_spawns().await;
+    assert!(super::store_worker::global().wait_idle(Duration::from_secs(5)));
+    assert!(daemon.spawn_task.is_none());
+    assert!(daemon.pending_spawns.is_empty());
+    assert_eq!(daemon.app.spawning_count, 0);
+    assert_eq!(
+        spawn_row_accounting(daemon.app.cas_dir(), req_later),
+        (Some("failed".into()), None)
+    );
+    assert!(
+        spawn_store
+            .starting_workers(chrono::Utc::now() - chrono::Duration::hours(1))
+            .unwrap()
+            .is_empty()
+    );
+    let notices = active_notices(&daemon);
+    assert_eq!(notices.len(), 2, "2-worker refusal must add 1 notice: {notices:#?}");
+    assert_blocker_notice(&notices[1]);
+
+    // Changing the provisioner executable in Refusing allows spawns to provision again.
+    let updated_provisioner = write_test_script(
+        dir.path(),
+        "updated-provisioner",
+        "sleep 30",
+    );
+    env.set("CAS_PROVISIONER_TEST_BINARY", &updated_provisioner);
+    daemon.pending_spawns.push_back(named("recovered-worker"));
+    daemon.app.spawning_count = 1;
+    daemon.process_pending_spawns().await;
+    assert!(daemon.build_skew.is_none());
+    assert!(daemon.spawn_task.is_some());
+    daemon.cancel_provisioning();
+}
+
+#[tokio::test(flavor = "current_thread")]
+pub async fn build_skew_survives_changing_provisioner_during_probe_and_bounds_stalled_probe_cas_cdf6()
+{
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let named = |name: &str| PendingSpawn::Named {
+        request_id: None,
+        name: name.into(),
+        isolate: false,
+        spec: None,
+        task_id: None,
+    };
+
+    // Case A: provisioner and installed binary change during probe -> bounded 1 re-probe, 1 notice.
+    let (dir, mut daemon) = setup();
+    let p1 = write_test_script(dir.path(), "p1", "exit 1");
+    let p2 = write_test_script(dir.path(), "p2", "exit 1");
+    let p3 = write_test_script(dir.path(), "p3", "exit 1");
+    let probe1_entered = dir.path().join("probe1-entered");
+    let probe1_release = dir.path().join("probe1-release");
+    let probe2_entered = dir.path().join("probe2-entered");
+    let probe2_release = dir.path().join("probe2-release");
+    let i1 = write_test_script(
+        dir.path(),
+        "installed-1",
+        &format!(
+            "touch '{}'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\nprintf 'build-v1\\n'\nexit 0",
+            probe1_entered.display(),
+            probe1_release.display(),
+        ),
+    );
+    let i2 = write_test_script(
+        dir.path(),
+        "installed-2",
+        &format!(
+            "if [ \"$1\" = \"--internal-factory-build-id\" ]; then\n  touch '{}'\n  while [ ! -f '{}' ]; do sleep 0.01; done\n  printf 'build-v2\\n'\n  exit 0\nfi\nexit 3",
+            probe2_entered.display(),
+            probe2_release.display(),
+        ),
+    );
+    let candidate = write_test_script(
+        dir.path(),
+        "manual-candidate",
+        r#"printf '{"supported_schemas":[1],"post_reexec_notice":true}\n'"#,
+    );
+    env.set("CAS_PROVISIONER_TEST_BINARY", &p1);
+    env.set("CAS_SELF_REEXEC_TEST_BINARY", &i1);
+
+    finish_spawn_with(&mut daemon, "initial-worker", None, build_mismatch()).await;
+    daemon.app.spawning_count = 1;
+    daemon.process_worker_control_tick().await;
+    assert!(daemon.build_skew_probing());
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !probe1_entered.exists() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(probe1_entered.exists());
+
+    // Change both provisioner and installed binary while probe 1 is running; add another spawn.
+    env.set("CAS_PROVISIONER_TEST_BINARY", &p2);
+    env.set("CAS_SELF_REEXEC_TEST_BINARY", &i2);
+    daemon.pending_spawns.push_back(named("held-worker"));
+    daemon.app.spawning_count = 1;
+    daemon.process_worker_control_tick().await;
+    assert!(
+        daemon.build_skew_probing(),
+        "provisioner change during probe must not discard the incident"
+    );
+    assert_eq!(daemon.pending_spawns.len(), 1);
+    assert!(active_notices(&daemon).is_empty());
+
+    assert!(
+        daemon
+            .reexec(&candidate, "next", None, "during-probe")
+            .await
+            .is_err()
+    );
+    assert!(daemon.build_skew_probing());
+    assert_eq!(daemon.pending_spawns.len(), 1);
+
+    // Release probe 1; snapshot changed -> triggers 1 bounded re-probe onto i2.
+    std::fs::write(&probe1_release, "go").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !probe2_entered.exists() && Instant::now() < deadline {
+        daemon.process_worker_control_tick().await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(probe2_entered.exists(), "changed provisioner must trigger 1 re-probe");
+    assert!(active_notices(&daemon).is_empty());
+
+    // Mutate provisioner again during probe 2; re-probe budget is spent, so it settles cleanly.
+    env.set("CAS_PROVISIONER_TEST_BINARY", &p3);
+    std::fs::write(&probe2_release, "go").unwrap();
+    settle_build_skew(&mut daemon).await;
+    assert!(daemon.pending_spawns.is_empty());
+    assert_eq!(daemon.app.spawning_count, 0);
+    let notices = active_notices(&daemon);
+    assert_eq!(notices.len(), 1, "single notice after bounded re-probe: {notices:#?}");
+    assert_blocker_notice(&notices[0]);
+    for expected in ["initial-worker", "held-worker", "build-v2"] {
+        assert!(
+            notices[0].prompt.contains(expected),
+            "missing {expected} in {}",
+            notices[0].prompt
+        );
+    }
+
+    // Case B: provisioner and installed binary revert to daemon build during probe -> Idle, held spawn runs.
+    let (dir, mut daemon) = setup();
+    let p_old = write_test_script(dir.path(), "p-old", "exit 1");
+    let recover_entered = dir.path().join("recover-entered");
+    let recover_release = dir.path().join("recover-release");
+    let i_old = write_test_script(
+        dir.path(),
+        "i-old",
+        &format!(
+            "touch '{}'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\nprintf 'other-build\\n'\nexit 0",
+            recover_entered.display(),
+            recover_release.display(),
+        ),
+    );
+    let matching = write_test_script(
+        dir.path(),
+        "matching-cas",
+        &format!(
+            "if [ \"$1\" = \"--internal-factory-build-id\" ]; then printf '%s\\n' '{}'; exit 0; fi\nsleep 30",
+            crate::factory::session::build_hash()
+        ),
+    );
+    env.set("CAS_PROVISIONER_TEST_BINARY", &p_old);
+    env.set("CAS_SELF_REEXEC_TEST_BINARY", &i_old);
+    finish_spawn_with(&mut daemon, "failed-before-revert", None, build_mismatch()).await;
+    daemon.pending_spawns.push_back(named("queued-after-revert"));
+    daemon.app.spawning_count = 2;
+    daemon.process_worker_control_tick().await;
+    assert!(daemon.build_skew_probing());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !recover_entered.exists() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(recover_entered.exists());
+    env.set("CAS_PROVISIONER_TEST_BINARY", &matching);
+    env.set("CAS_SELF_REEXEC_TEST_BINARY", &matching);
+    std::fs::write(&recover_release, "go").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while daemon.build_skew_probing() {
+        daemon.process_worker_control_tick().await;
+        assert!(
+            Instant::now() < deadline,
+            "build-skew revert probe did not settle"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(super::store_worker::global().wait_idle(Duration::from_secs(5)));
+    assert!(daemon.build_skew.is_none(), "matching provisioner must clear build_skew");
+    let notices = active_notices(&daemon);
+    assert_eq!(notices.len(), 1, "{notices:#?}");
+    assert!(notices[0].prompt.contains("failed-before-revert"));
+    assert_eq!(
+        daemon.spawn_task.as_ref().map(|t| t.0.as_str()),
+        Some("queued-after-revert"),
+        "held spawn must resume provisioning once matching provisioner clears build_skew"
+    );
+    daemon.cancel_provisioning();
+
+    // Case C: stalled installed-build probe stays off the control loop and hits its bounded deadline.
+    let (dir, mut daemon) = setup();
+    let stalled = write_test_script(dir.path(), "stalled-cas", "sleep 30");
+    env.set("CAS_PROVISIONER_TEST_BINARY", &stalled);
+    env.set("CAS_SELF_REEXEC_TEST_BINARY", &stalled);
+    finish_spawn_with(&mut daemon, "stalled-probe-worker", None, build_mismatch()).await;
+    daemon.app.spawning_count = 1;
+    daemon.process_worker_control_tick().await;
+    assert!(daemon.build_skew_probing());
+    for _ in 0..3 {
+        let tick_start = Instant::now();
+        daemon.process_worker_control_tick().await;
+        assert!(tick_start.elapsed() < Duration::from_millis(100));
+    }
+    assert!(daemon.build_skew_probing());
+    settle_build_skew(&mut daemon).await;
+    let notices = active_notices(&daemon);
+    assert_eq!(notices.len(), 1, "{notices:#?}");
+    assert_blocker_notice(&notices[0]);
 }

@@ -13,6 +13,191 @@ use std::time::{Duration, Instant};
 
 pub use cas_sessions::provisioner::*;
 
+const BUILD_MISMATCH_FILE: &str = "build_mismatch.json";
+const BUILD_ID_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProvisionBuildMismatch {
+    pub daemon_build: String,
+    pub provisioner_build: String,
+    pub detail: String,
+}
+
+impl std::fmt::Display for ProvisionBuildMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for ProvisionBuildMismatch {}
+
+fn valid_build_hash_token(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.chars().any(char::is_whitespace))
+    .then(|| trimmed.to_owned())
+}
+
+struct KillGroupOnDrop(Option<u32>);
+
+impl Drop for KillGroupOnDrop {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0.take() {
+            kill_group(pid);
+        }
+    }
+}
+
+pub(crate) async fn probe_build_hash_within(
+    executable: &Path,
+    deadline: Duration,
+) -> anyhow::Result<String> {
+    let mut sync_cmd = Command::new(executable);
+    sync_cmd
+        .arg("--internal-factory-build-id")
+        .stdin(Stdio::null());
+    #[cfg(unix)]
+    sync_cmd.process_group(0);
+    let mut command = crate::bounded_process::AsyncCommand::from(sync_cmd);
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = command.spawn().with_context(|| {
+        format!(
+            "failed to inspect the factory executable at {}",
+            executable.display()
+        )
+    })?;
+    let output = tokio::time::timeout(deadline, async {
+        let mut guard = KillGroupOnDrop(child.id());
+        let output = child.wait_with_output().await;
+        guard.0 = None;
+        output
+    })
+    .await
+    .with_context(|| {
+        format!(
+            "inspecting factory build ID of {} timed out after {}s",
+            executable.display(),
+            deadline.as_secs()
+        )
+    })?
+    .with_context(|| {
+        format!(
+            "failed to inspect the factory executable at {}",
+            executable.display()
+        )
+    })?;
+    anyhow::ensure!(
+        output.status.success(),
+        "installed CAS executable at {} did not return its factory build ID (status {})",
+        executable.display(),
+        output.status
+    );
+    let stdout = String::from_utf8(output.stdout)
+        .context("installed CAS executable returned a non-UTF-8 factory build ID")?;
+    valid_build_hash_token(&stdout).ok_or_else(|| {
+        anyhow::anyhow!("installed CAS executable returned an invalid factory build ID")
+    })
+}
+
+fn recorded_build_mismatch(path: &Path) -> Option<ProvisionBuildMismatch> {
+    let file = std::fs::File::open(path).ok()?;
+    let mismatch: ProvisionBuildMismatch = serde_json::from_reader(file).ok()?;
+    (mismatch.daemon_build == build_hash()
+        && valid_build_hash_token(&mismatch.provisioner_build).is_some()
+        && mismatch.provisioner_build != build_hash())
+    .then_some(mismatch)
+}
+
+fn parse_older_provisioner_build_mismatch_stderr(
+    path: &Path,
+    expected_daemon: &str,
+) -> Option<ProvisionBuildMismatch> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    let _ = file.take(8192).read_to_end(&mut bytes);
+    let text = String::from_utf8_lossy(&bytes);
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        let body = line
+            .strip_prefix("factory provisioner failed: ")
+            .unwrap_or(line);
+        let Some(rest) = body.strip_prefix("provision_build_mismatch: daemon build ") else {
+            continue;
+        };
+        let Some((daemon, rest)) = rest.split_once(" differs from provisioner build ") else {
+            continue;
+        };
+        let provisioner = rest.split(';').next().unwrap_or("").trim();
+        if daemon == expected_daemon
+            && let Some(provisioner_build) = valid_build_hash_token(provisioner)
+            && provisioner_build != expected_daemon
+        {
+            return Some(ProvisionBuildMismatch {
+                daemon_build: expected_daemon.to_owned(),
+                provisioner_build,
+                detail: body.to_owned(),
+            });
+        }
+    }
+    None
+}
+
+fn detect_older_provisioner_build_mismatch(
+    executable: &Path,
+    job_dir: &Path,
+    cancellation: &ProvisioningCancellation,
+    started: Instant,
+    timeout: Duration,
+) -> Option<ProvisionBuildMismatch> {
+    if cancellation.cancelled.load(Ordering::SeqCst) {
+        return None;
+    }
+    let remaining = timeout.checked_sub(started.elapsed())?;
+    if remaining.is_zero() {
+        return None;
+    }
+    let out_path = job_dir.join("build-id.out");
+    let probe_result = std::fs::File::create(&out_path).ok().and_then(|stdout| {
+        let mut command = Command::new(executable);
+        command
+            .arg("--internal-factory-build-id")
+            .stdin(Stdio::null())
+            .stdout(stdout)
+            .stderr(Stdio::null());
+        Some(run_command(
+            command,
+            cancellation,
+            Instant::now(),
+            remaining.min(BUILD_ID_PROBE_TIMEOUT),
+        ))
+    });
+    if let Some(Ok(())) = probe_result {
+        let raw = std::fs::read_to_string(&out_path).ok()?;
+        if let Some(probed) = valid_build_hash_token(&raw) {
+            if probed == build_hash() {
+                return None;
+            }
+            return Some(ProvisionBuildMismatch {
+                daemon_build: build_hash().into(),
+                provisioner_build: probed.clone(),
+                detail: format!(
+                    "provision_build_mismatch: daemon build {} differs from provisioner build {probed}; run cas factory reexec after update",
+                    build_hash()
+                ),
+            });
+        }
+    }
+    if cancellation.cancelled.load(Ordering::SeqCst) {
+        return None;
+    }
+    parse_older_provisioner_build_mismatch_stderr(&job_dir.join("stderr.log"), build_hash())
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ProvisionedWorker {
     pub result: WorkerSpawnResult,
@@ -301,12 +486,21 @@ fn kill_group(pid: u32) {
 /// Input/output contain paths and spawn metadata, never credential values.
 pub fn run_internal_provisioner(input: &Path, output: &Path) -> anyhow::Result<()> {
     let input_data: ProvisionerInput = serde_json::from_reader(std::fs::File::open(input)?)?;
-    anyhow::ensure!(
-        input_data.build_hash == build_hash(),
-        "provision_build_mismatch: daemon build {} differs from provisioner build {}; run cas factory reexec after update",
-        input_data.build_hash,
-        build_hash()
-    );
+    if input_data.build_hash != build_hash() {
+        let mismatch = ProvisionBuildMismatch {
+            daemon_build: input_data.build_hash.clone(),
+            provisioner_build: build_hash().into(),
+            detail: format!(
+                "provision_build_mismatch: daemon build {} differs from provisioner build {}; run cas factory reexec after update",
+                input_data.build_hash,
+                build_hash()
+            ),
+        };
+        if let Ok(file) = std::fs::File::create(input.with_file_name(BUILD_MISMATCH_FILE)) {
+            let _ = serde_json::to_writer(file, &mismatch);
+        }
+        return Err(mismatch.into());
+    }
     let context: WorkerSpawnContext = serde_json::from_value(input_data.context)?;
     let outcome = (|| {
         let worker_name = context.worker_name.clone();
@@ -439,11 +633,11 @@ fn launch_with_executable(
             Some(executable) => executable,
             None => provisioner_executable()?,
         };
-        let mut command = Command::new(executable);
+        let mut command = Command::new(&executable);
         command
             .current_dir(project_path)
             .arg("--internal-factory-provisioner")
-            .arg(input)
+            .arg(&input)
             .arg(&output)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -486,6 +680,25 @@ fn launch_with_executable(
                 Ok(worker)
             }
             Err(error) => {
+                if let Some(mismatch) = recorded_build_mismatch(&job.path().join(BUILD_MISMATCH_FILE))
+                {
+                    return Err(mismatch.into());
+                }
+                if !stop.cancelled.load(Ordering::SeqCst)
+                    && started.elapsed() < timeout
+                    && !output.exists()
+                    && !job.path().join("prepared.json").exists()
+                    && plan.is_none()
+                    && let Some(mismatch) = detect_older_provisioner_build_mismatch(
+                        &executable,
+                        job.path(),
+                        &stop,
+                        started,
+                        timeout,
+                    )
+                {
+                    return Err(mismatch.into());
+                }
                 let cleanup = if let Some(plan) = plan {
                     let (tx, rx) = std::sync::mpsc::channel();
                     std::thread::Builder::new()
@@ -686,12 +899,111 @@ pub mod tests {
         )
         .unwrap();
         let error = run_internal_provisioner(&input, &output).unwrap_err();
-        assert!(error.to_string().contains("provision_build_mismatch"));
+        let mismatch = error
+            .downcast_ref::<ProvisionBuildMismatch>()
+            .expect("mismatch returns typed ProvisionBuildMismatch");
+        assert_eq!(mismatch.daemon_build, "different-fixture-build");
+        assert_eq!(mismatch.provisioner_build, build_hash());
+        assert!(dir.path().join(BUILD_MISMATCH_FILE).is_file());
         assert!(!output.exists());
         assert_eq!(
             strip_deleted_suffix(PathBuf::from("/bin/cas (deleted)")),
             PathBuf::from("/bin/cas")
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    pub async fn older_and_typed_provisioner_build_mismatch_detection_cas_cdf6() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let cas_dir = crate::store::init_cas_dir(&project).unwrap();
+        let context = || {
+            serde_json::json!({
+                "worker_name": "probe-worker",
+                "spawn_type": "dynamic",
+                "isolate": false,
+                "task_id": null,
+                "project_path": project,
+                "cas_dir": cas_dir,
+                "worktree_repo_root": null,
+                "worktree_root": null,
+                "epic_branch": null,
+                "current_epic_id": null,
+                "factory_session": "provision-test",
+            })
+        };
+        let script = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+        let daemon_build = build_hash();
+
+        let typed = script(
+            "typed-provisioner",
+            &format!(
+                r#"job_dir=$(dirname "$2")
+printf '{{"daemon_build":"%s","provisioner_build":"typed-next-build","detail":"provision_build_mismatch: daemon build %s differs from provisioner build typed-next-build; run cas factory reexec after update"}}' '{daemon_build}' '{daemon_build}' > "$job_dir/build_mismatch.json"
+exit 1"#
+            ),
+        );
+        let older_with_build_id = script(
+            "older-with-build-id",
+            r#"if [ "$1" = "--internal-factory-build-id" ]; then printf 'older-build-id\n'; exit 0; fi
+printf 'factory provisioner failed: provision_build_mismatch: mismatched\n' >&2
+exit 1"#,
+        );
+        let older_stderr_only = script(
+            "older-stderr-only",
+            &format!(
+                r#"if [ "$1" = "--internal-factory-build-id" ]; then exit 2; fi
+printf 'factory provisioner failed: provision_build_mismatch: daemon build %s differs from provisioner build legacy-build; run cas factory reexec after update\n' '{daemon_build}' >&2
+exit 1"#
+            ),
+        );
+        let same_build_quoting_marker = script(
+            "same-build-quoting-marker",
+            &format!(
+                r#"if [ "$1" = "--internal-factory-build-id" ]; then printf '%s\n' '{daemon_build}'; exit 0; fi
+printf 'factory provisioner failed: provision_build_mismatch: daemon build %s differs from provisioner build fake-build; run cas factory reexec after update\n' '{daemon_build}' >&2
+exit 1"#
+            ),
+        );
+        let ordinary_with_output = script(
+            "ordinary-with-output",
+            &format!(
+                r#"if [ "$1" = "--internal-factory-build-id" ]; then printf 'other-build\n'; exit 0; fi
+printf '{{"Err":"provision_build_mismatch: daemon build %s differs from provisioner build other-build"}}' '{daemon_build}' > "$3"
+exit 0"#
+            ),
+        );
+
+        let cases = [
+            ("typed", typed, Some("typed-next-build")),
+            ("older_with_build_id", older_with_build_id, Some("older-build-id")),
+            ("older_stderr_only", older_stderr_only, Some("legacy-build")),
+            ("same_build_negative", same_build_quoting_marker, None),
+            ("ordinary_output_negative", ordinary_with_output, None),
+        ];
+        for (label, binary, expected_build) in cases {
+            let error = launch_provisioner_for_test(binary, context())
+                .await
+                .err()
+                .expect("provisioner test fixture must fail");
+            let mismatch = error.downcast_ref::<ProvisionBuildMismatch>();
+            assert_eq!(
+                mismatch.map(|m| m.provisioner_build.as_str()),
+                expected_build,
+                "{label}: {error:#}"
+            );
+            if let Some(mismatch) = mismatch {
+                assert_eq!(mismatch.daemon_build, daemon_build, "{label}");
+            }
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@ use crate::factory::daemon::imports::*;
 #[cfg(any(test, feature = "test-support"))]
 use message_attention::MessageAttention;
 
+mod build_skew;
 pub mod commander;
 pub mod delivery_attention;
 pub mod delivery_probes;
@@ -157,7 +158,12 @@ pub use spawn_verification::{
     spawn_brief_note,
     worker_spawn_prompt,
 };
-pub(super) use spawn_verification::{append_spawn_audit, backfill_closed_rapid_response_windows};
+pub(in crate::factory::daemon) use build_skew::{
+    BuildSkew, ExecutableIdentity, enqueue_build_skew_notice_now, retract_build_skew_notice,
+};
+pub(super) use spawn_verification::{
+    append_spawn_audit, append_whole_request_spawn_audit, backfill_closed_rapid_response_windows,
+};
 #[cfg(any(test, feature = "test-support"))]
 use commander::commander_history_turns;
 #[cfg(any(test, feature = "test-support"))]

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::factory::daemon::hooks;
 use super::jobs::{Criticality, JobSpec, Lane, Submitted};
 use super::prompt_queue_jobs::{ExternalOutcome, QueueJobs};
-use super::queue_and_events::append_spawn_audit;
+use super::queue_and_events::{append_spawn_audit, append_whole_request_spawn_audit};
 
 pub const SPAWN_QUEUE_POLL: &str = "SpawnQueuePoll";
 pub const POLL_CADENCE: Duration = Duration::from_millis(100);
@@ -192,6 +192,29 @@ impl SpawnIngress {
         self.ready.pop_front()
     }
 
+    pub fn pause(&mut self) {
+        self.stopped = true;
+    }
+
+    pub fn resume(&mut self) {
+        self.stopped = false;
+        self.last_submitted = None;
+    }
+
+    pub fn take_undelivered_batches(
+        &mut self,
+        jobs: &mut QueueJobs,
+    ) -> Vec<Result<SpawnBatch, String>> {
+        self.collect(jobs);
+        let mut batches: Vec<_> = self.ready.drain(..).collect();
+        if let Some(state) = &self.handoff
+            && let Some(result) = state.lock().unwrap().result.take()
+        {
+            batches.push(result);
+        }
+        batches
+    }
+
     /// cas-c7bf: spawn request ids a finished poll dequeued that control has
     /// not taken yet. Their rows are already marked processed, so a reexec
     /// now would lose them (recovering them is cas-cdf6).
@@ -244,11 +267,10 @@ fn account_cancelled_spawn_batch(
         "{reason}: dropped dequeued spawn requests {ids}; re-issue these requests if still wanted."
     );
     for row in batch.requests {
-        append_spawn_audit(
+        append_whole_request_spawn_audit(
             &request.cas_dir,
             &request.session,
             Some(row.id),
-            None,
             "dequeue",
             "cancelled",
             &detail,
@@ -386,7 +408,14 @@ fn drop_orphaned_spawn_request(request: &SpawnPollRequest, id: i64, action: &str
         Ok(()) => ("cancelled", format!("Spawn request {id} ({action}) dropped: its factory session '{target}' has ended, so no daemon will dequeue it.")),
         Err(error) => ("stalled", format!("Spawn request {id} ({action}) targets ended factory session '{target}'; dropping it failed: {error}")),
     };
-    append_spawn_audit(&request.cas_dir, &request.session, Some(id), None, "dequeue", outcome, &detail);
+    append_whole_request_spawn_audit(
+        &request.cas_dir,
+        &request.session,
+        Some(id),
+        "dequeue",
+        outcome,
+        &detail,
+    );
     detail
 }
 

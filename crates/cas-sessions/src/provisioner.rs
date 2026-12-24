@@ -19,6 +19,9 @@ pub fn provisioner_executable() -> anyhow::Result<PathBuf> {
     // Unit tests provision the workspace's cas binary. A cas binary built with
     // the test-support feature (the unified test build) still provisions itself.
     if cas_runtime::in_unit_test_process() {
+        if let Some(binary) = std::env::var_os("CAS_PROVISIONER_TEST_BINARY") {
+            return Ok(PathBuf::from(binary));
+        }
         return Ok(crate::test_paths::cas_binary());
     }
     // Linux keeps the old executable inode here after an atomic update.

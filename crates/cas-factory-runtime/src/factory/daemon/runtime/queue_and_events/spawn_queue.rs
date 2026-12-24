@@ -251,6 +251,7 @@ impl FactoryDaemon {
             dropped.push(format!("{description}{}", request_label(request_id)));
         }
 
+        self.clear_build_skew_on_reset(&mut dropped);
         self.reported_stalled_spawn_requests.clear();
         self.last_spawn_queue_stall_scan = None;
         let mut ingress = std::mem::take(&mut self.queue_jobs.spawn_ingress);
@@ -443,75 +444,103 @@ impl FactoryDaemon {
                         }
                     }
                 }
-                SpawnAction::Shutdown => {
-                    let expected_generation = match request.worker_spec.as_deref() {
-                        None => None,
-                        Some(json) => match serde_json::from_str::<crate::factory::app::PhantomWorkerTarget>(json) {
-                            Ok(target) if request.worker_names.as_slice() == std::slice::from_ref(&target.name)
-                                && (target.process_group_id.is_some() || target.harness_session_id.is_some()) => Some(target),
-                            _ => {
-                                record_terminal_spawn_state(
-                                    self.app.cas_dir(), request.id,
-                                    cas_store::SpawnLifecycleState::Failed, None,
-                                    "Invalid scoped teardown generation; no process stopped",
-                                    false,
-                                );
-                                continue;
-                            }
-                        },
-                    };
-                    self.pending_spawns.push_back(PendingSpawn::Shutdown {
-                        request_id: Some(request.id),
-                        count: request.count.map(|c| c as usize),
-                        names: request.worker_names,
-                        force: request.force,
-                        expected_generation,
-                    });
-                }
-                SpawnAction::Respawn => {
-                    for name in request.worker_names {
-                        self.pending_spawns.push_back(PendingSpawn::Respawn(name));
-                    }
-                }
-                SpawnAction::Recycle => {
-                    let spec = request
-                        .worker_spec
-                        .as_deref()
-                        .and_then(|json| serde_json::from_str::<cas_mux::WorkerSpec>(json).ok());
-                    let dead_worker_recovery = request.worker_spec.as_deref()
-                        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-                        .and_then(|value| value.get("dead_worker_recovery").and_then(|value| value.as_bool()))
-                        .unwrap_or(false);
-                    // Refuse persisted pre-upgrade automatic switches before they
-                    // can reach shutdown or respawn. Even null/malformed metadata
-                    // belongs to the retired limit-switch path.
-                    if request.worker_spec.as_deref()
-                        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-                        .is_some_and(|value| value.get("limit_recycle").is_some())
-                    {
-                        record_terminal_spawn_state(
-                            self.app.cas_dir(), request.id,
-                            cas_store::SpawnLifecycleState::Failed, None,
-                            "Automatic account switching removed; usage-limited worker kept waiting on its current account.",
-                            false,
-                        );
-                        continue;
-                    }
-                    for name in request.worker_names {
-                        self.pending_spawns.push_back(PendingSpawn::Recycle {
-                            request_id: request.id,
-                            name,
-                            spec: spec.clone(),
-                            dead_worker_recovery,
-                            stopped: false,
-                            hold_until: None,
-                        });
-                    }
+                other => {
+                    let _ = other;
+                    self.enqueue_non_spawn_request(request);
                 }
             }
         }
 
         Ok(())
+    }
+
+    pub(super) fn enqueue_non_spawn_request(&mut self, request: cas_store::SpawnRequest) {
+        match request.action {
+            SpawnAction::Spawn => {}
+            SpawnAction::Shutdown => {
+                let expected_generation = match request.worker_spec.as_deref() {
+                    None => None,
+                    Some(json) => match serde_json::from_str::<
+                        crate::factory::app::PhantomWorkerTarget,
+                    >(json)
+                    {
+                        Ok(target)
+                            if request.worker_names.as_slice()
+                                == std::slice::from_ref(&target.name)
+                                && (target.process_group_id.is_some()
+                                    || target.harness_session_id.is_some()) =>
+                        {
+                            Some(target)
+                        }
+                        _ => {
+                            record_terminal_spawn_state(
+                                self.app.cas_dir(),
+                                request.id,
+                                cas_store::SpawnLifecycleState::Failed,
+                                None,
+                                "Invalid scoped teardown generation; no process stopped",
+                                false,
+                            );
+                            return;
+                        }
+                    },
+                };
+                self.pending_spawns.push_back(PendingSpawn::Shutdown {
+                    request_id: Some(request.id),
+                    count: request.count.map(|c| c as usize),
+                    names: request.worker_names,
+                    force: request.force,
+                    expected_generation,
+                });
+            }
+            SpawnAction::Respawn => {
+                for name in request.worker_names {
+                    self.pending_spawns.push_back(PendingSpawn::Respawn(name));
+                }
+            }
+            SpawnAction::Recycle => {
+                let spec = request
+                    .worker_spec
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str::<cas_mux::WorkerSpec>(json).ok());
+                let dead_worker_recovery = request
+                    .worker_spec
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+                    .and_then(|value| {
+                        value
+                            .get("dead_worker_recovery")
+                            .and_then(|value| value.as_bool())
+                    })
+                    .unwrap_or(false);
+                if request
+                    .worker_spec
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+                    .is_some_and(|value| value.get("limit_recycle").is_some())
+                {
+                    record_terminal_spawn_state(
+                        self.app.cas_dir(),
+                        request.id,
+                        cas_store::SpawnLifecycleState::Failed,
+                        None,
+                        "Automatic account switching removed; usage-limited worker kept waiting on its current account.",
+                        false,
+                    );
+                    return;
+                }
+                for name in request.worker_names {
+                    self.pending_spawns.push_back(PendingSpawn::Recycle {
+                        request_id: request.id,
+                        name,
+                        spec: spec.clone(),
+                        dead_worker_recovery,
+                        stopped: false,
+                        hold_until: None,
+                    });
+                }
+            }
+        }
     }
 
     // An intentional stop ends only the old launch's watch. Leave an
@@ -579,6 +608,7 @@ impl FactoryDaemon {
 
     pub async fn process_pending_spawns(&mut self) {
         self.poll_worker_cleanup_jobs_at(Instant::now());
+        self.advance_build_skew().await;
         // Step 1: Check if in-flight background spawn completed
         let spawn_finished = self
             .spawn_task
@@ -989,6 +1019,19 @@ impl FactoryDaemon {
                             &pending_name,
                         );
                     }
+                    if let Some(mismatch) =
+                        e.downcast_ref::<crate::factory::app::provisioning::ProvisionBuildMismatch>()
+                    {
+                        self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
+                        let _ = self.app.sync_pane_sizes();
+                        self.open_build_skew(
+                            mismatch,
+                            request_id,
+                            &pending_name,
+                            pending_task_id.as_deref(),
+                        );
+                        return;
+                    }
                     self.app.set_error(format!("Failed to spawn worker: {e}"));
                     report_provision_failure(
                         self.app.cas_dir(),
@@ -1033,12 +1076,16 @@ impl FactoryDaemon {
 
         // Step 2: Pop FIFO when no spawn is active. While one is active, only
         // a shutdown may pass so it can mark/cancel that in-flight worker.
-        let action =
-            match take_next_pending_spawn(&mut self.pending_spawns,
-                self.spawn_task.is_some() || cas_store::project_hold::is_held(self.app.cas_dir())) {
-                Some(a) => a,
-                None => return,
-            };
+        let hold_spawns = self.spawn_task.is_some()
+            || cas_store::project_hold::is_held(self.app.cas_dir())
+            || self.build_skew_probing();
+        let action = match take_next_pending_spawn(&mut self.pending_spawns, hold_spawns) {
+            Some(a) => a,
+            None => return,
+        };
+        let Some(action) = self.refuse_spawn_during_build_skew(action) else {
+            return;
+        };
 
         // cas-58a3 review H1: a name whose crash cleanup is still pending is
         // busy: its late reap and worktree check would act on the new worker.

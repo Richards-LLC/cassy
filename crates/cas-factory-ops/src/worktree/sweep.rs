@@ -151,7 +151,7 @@ pub fn sweep_one_repo(repo_root: &Path, opts: SweepOptions) -> RepoSweepReport {
         ..Default::default()
     };
 
-    let wt_root = repo_root.join(".cas").join("worktrees");
+    let wt_root = crate::config::worktree_root_for_repo(&repo_root.join(".cas"), repo_root);
     if !wt_root.exists() {
         // Nothing to do — not an error, just a repo with no factory worktrees.
         return report;

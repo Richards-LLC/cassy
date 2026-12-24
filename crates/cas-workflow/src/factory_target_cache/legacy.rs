@@ -309,7 +309,7 @@ pub(super) fn owner_gate(
 }
 
 pub fn lane_target(cas_root: &Path, worktree: &Path, cache: &Path) -> bool {
-    let workers = cas_root.join("worktrees");
+    let workers = crate::config::worktree_root_for_cas_root(cas_root);
     // Equality to canonical paths rejects symlinked intermediate components too.
     workers.canonicalize().ok().as_ref() == Some(&workers)
         && (worktree.canonicalize().ok().as_deref() == Some(worktree)

@@ -1109,7 +1109,8 @@ fn discover_caches_scoped(
         })
         .collect();
     let mut roots = HashMap::from([(repo_root.to_path_buf(), CacheOwnership::Durable)]);
-    if let Ok(entries) = fs::read_dir(cas_root.join("worktrees")) {
+    let worktrees_root = crate::config::worktree_root_for_cas_root(cas_root);
+    if let Ok(entries) = fs::read_dir(&worktrees_root) {
         for path in entries.flatten().map(|entry| entry.path()) {
             if path.is_dir() {
                 insert_root(&mut roots, path, CacheOwnership::Durable);
@@ -1211,7 +1212,7 @@ fn discover_caches_scoped(
             } else {
                 &name
             };
-            let worktree = cas_root.join("worktrees").join(worker);
+            let worktree = worktrees_root.join(worker);
             let mut ownership = scratch_owners
                 .get(&worktree)
                 .copied()
@@ -1319,7 +1320,8 @@ pub fn missing_gitdir_checkouts(
     cas_root: &std::path::Path,
 ) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
     let mut found = Vec::new();
-    for root in [cas_root.to_path_buf(), cas_root.join("worktrees")] {
+    let worktrees_root = crate::config::worktree_root_for_cas_root(cas_root);
+    for root in [cas_root.to_path_buf(), worktrees_root] {
         let Ok(entries) = std::fs::read_dir(root) else {
             continue;
         };
@@ -1339,8 +1341,9 @@ pub fn missing_gitdir_checkouts(
 
 /// Validate one supported checkout's missing Git metadata without enumerating siblings.
 fn missing_gitdir_checkout(cas_root: &Path, checkout: &Path) -> Option<PathBuf> {
+    let worktrees_root = crate::config::worktree_root_for_cas_root(cas_root);
     if checkout.parent() != Some(cas_root)
-        && checkout.parent() != Some(cas_root.join("worktrees").as_path()) {
+        && checkout.parent() != Some(worktrees_root.as_path()) {
         return None;
     }
     let metadata = fs::symlink_metadata(checkout).ok()?;

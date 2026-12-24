@@ -29,7 +29,9 @@ pub fn resume(cas_root: &Path, worktree: &Path) -> io::Result<()> {
 
 fn identity(cas_root: &Path, worktree: &Path) -> Option<ParkedCache> {
     let worktree = worktree.canonicalize().ok()?;
-    let workers = cas_root.join("worktrees").canonicalize().ok()?;
+    let workers = crate::config::worktree_root_for_cas_root(cas_root)
+        .canonicalize()
+        .ok()?;
     // Never prune the main checkout, an external worktree or a lane preview here.
     if worktree.parent() != Some(workers.as_path()) {
         return None;

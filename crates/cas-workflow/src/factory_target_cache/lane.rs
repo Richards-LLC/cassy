@@ -49,7 +49,7 @@ pub(super) fn is_preview_path(cas_root: &Path, worktree: &Path) -> bool {
     let Some(parent) = metadata.parent().and_then(|path| path.canonicalize().ok()) else {
         return false;
     };
-    Some(parent) == cas_root.join("worktrees").canonicalize().ok()
+    Some(parent) == crate::config::worktree_root_for_cas_root(cas_root).canonicalize().ok()
 }
 
 fn owned(cas_root: &Path, worktree: &Path) -> Option<GitWorktreeCandidate> {
@@ -124,7 +124,7 @@ pub(super) fn inspect(
     policy: TargetCachePolicy,
     live: &[PathBuf],
 ) -> Vec<LanePreviewRecord> {
-    let Ok(entries) = fs::read_dir(cas_root.join("worktrees")) else {
+    let Ok(entries) = fs::read_dir(crate::config::worktree_root_for_cas_root(cas_root)) else {
         return Vec::new();
     };
     entries

@@ -269,7 +269,7 @@ pub fn deep_reclaim(cas_root: &Path, worker: &str) -> io::Result<bool> {
     {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected one exact worker name"));
     }
-    let worktree = cas_root.join("worktrees").join(worker);
+    let worktree = crate::config::worktree_root_for_cas_root(cas_root).join(worker);
     if !fs::symlink_metadata(&worktree)?.is_dir() {
         return Ok(false);
     }
@@ -399,7 +399,7 @@ fn retire_with_reason(
     } else {
         worktree.canonicalize()?
     };
-    let workers = cas_root.join("worktrees").canonicalize()?;
+    let workers = crate::config::worktree_root_for_cas_root(cas_root).canonicalize()?;
     if worktree.parent() != Some(workers.as_path()) {
         return Ok(Err("checkout is outside the worker directory".into()));
     }

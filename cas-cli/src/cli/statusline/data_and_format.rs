@@ -63,12 +63,25 @@ pub(crate) fn collect_status_data(
     let blocked_tasks = task_store.list_blocked()?;
     let open_tasks = task_store.list(Some(TaskStatus::Open))?;
 
-    // Available = ready tasks that are not claimed by any agent
+    // Available = ready tasks that are claimable under the authoritative S8 owner.
+    let now = chrono::Utc::now();
+    let active_leases_by_task: std::collections::HashMap<&str, &cas_types::TaskLease> =
+        active_leases
+            .iter()
+            .map(|l| (l.task_id.as_str(), l))
+            .collect();
     let claimed_task_ids: std::collections::HashSet<_> =
         active_leases.iter().map(|l| l.task_id.as_str()).collect();
     let available_count = ready_tasks
         .iter()
-        .filter(|t| !claimed_task_ids.contains(t.id.as_str()))
+        .filter(|t| {
+            cas_types::task_is_claimable_by(
+                t,
+                active_leases_by_task.get(t.id.as_str()).copied(),
+                None,
+                now,
+            )
+        })
         .count();
 
     // Orphaned = InProgress tasks that have no active lease (interrupted/abandoned work)
@@ -998,5 +1011,41 @@ mod tests {
 
         let line = format_minimal(&data, false);
         assert!(line.contains("↑0.6.0"));
+    }
+
+    #[test]
+    fn collect_status_data_available_count_matches_claimability_owner() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
+        env.set("CAS_ROOT", &cas_root);
+        env.set("GIT_CEILING_DIRECTORIES", temp.path());
+
+        let task_store = open_task_store(&cas_root).unwrap();
+        let agent_store = open_agent_store(&cas_root).unwrap();
+        let worker = cas_types::Agent::new("worker-sl".into(), "worker-sl".into());
+        agent_store.register(&worker).unwrap();
+
+        // Unassigned task with an expired un-reclaimed lease => claimable (available).
+        let t_exp = cas_types::Task::new("cas-sl-exp".into(), "Expired lease".into());
+        task_store.add(&t_exp).unwrap();
+        assert!(agent_store.try_claim("cas-sl-exp", &worker.id, -60, None).unwrap().is_success());
+
+        // Assigned open task without a lease => NOT claimable.
+        let mut t_assigned = cas_types::Task::new("cas-sl-asgn".into(), "Assigned".into());
+        t_assigned.assignee = Some(worker.name.clone());
+        task_store.add(&t_assigned).unwrap();
+
+        // Unassigned open task with a live lease => NOT claimable.
+        let t_live = cas_types::Task::new("cas-sl-live".into(), "Live lease".into());
+        task_store.add(&t_live).unwrap();
+        assert!(agent_store.try_claim("cas-sl-live", &worker.id, 1800, None).unwrap().is_success());
+
+        let data = collect_status_data(None, cas_root).unwrap();
+        assert_eq!(data.tasks.ready, 3);
+        assert_eq!(
+            data.tasks.available, 1,
+            "statusline available_count must match task_is_claimable_by (1 expired-lease task only)"
+        );
     }
 }

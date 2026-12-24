@@ -541,7 +541,7 @@ pub fn seed_target_from_worker(cas: &Path, checkout: &Path) -> Result<()> {
             .metadata
             .get("clone_path")
             .map(PathBuf::from)
-            .unwrap_or_else(|| cas.join("worktrees").join(&worker.name));
+            .unwrap_or_else(|| crate::config::worktree_root_for_cas_root(cas).join(&worker.name));
         if let Some((snapshot, files, bytes)) =
             Application.seed_review_target_from_worker(cas, &source, checkout)?
         {

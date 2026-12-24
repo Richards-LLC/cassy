@@ -15,14 +15,14 @@ use cas_factory_ops::qa_ledger::{evidence_cell_name, evidence_cell_path};
 use cas_factory_runtime::factory::daemon::runtime::ci_watch::PENDING_QUEUE_RUN_HORIZON_SECS;
 use cas_mcp_server::server::CasCore;
 use cas_mcp_server::tools::core::workflow::worktree_ops::branch_ci::DELIVERY_TIP_RUST_TEST_JOBS;
-use cas_mcp_server::tools::service::{CasService, TaskRequest};
+use cas_mcp_server::tools::service::{CasService, CoordinationRequest, TaskRequest};
 use cas_observe::transcripts::{WorkerClonePathResolve, resolve_worker_clone_path};
-use cas_project::store::{open_agent_store, open_task_store};
+use cas_project::store::{open_agent_store, open_task_store, open_worktree_store};
 use cas_runtime::agent_liveness::WORKER_STALE_SECS;
 use cas_runtime::config::{Config, FactoryConfig, worktree_root_for_cas_root};
 use cas_runtime::is_newer_version;
 use cas_types::factory_scratch::{is_project_key, parse_slot_lock_index, project_key, slot_lock_name};
-use cas_types::{Agent, AgentRole, Task, TaskStatus};
+use cas_types::{Agent, AgentRole, Task, TaskStatus, Worktree};
 use cas_workflow::cloud::peer_mailbox::OUTBOX_TTL_SECS;
 use cas_workflow::factory_worker_check::assigned_worker_checkout;
 use cas_workflow::quality_ledger::estimates::PIPELINE_WORKFLOWS;
@@ -481,6 +481,48 @@ async fn nondefault_settings_control_worktrees_leases_and_tool_schemas() {
     assert!(
         (2650..=2705).contains(&short_after),
         "heartbeat should extend short lease to configured 2700s renewal window, got {short_after}s"
+    );
+
+    // P1 MCP heartbeat & explicit renewals must NEVER shorten already-longer worktree or task leases,
+    // and MCP coordination action=heartbeat must not double-increment worktree renewal_count.
+    let worktree_store = open_worktree_store(&cas_root).unwrap();
+    worktree_store.init().unwrap();
+    let epic_wt = Worktree::for_epic(
+        "wt-p1".into(),
+        "epic-p1".into(),
+        "epic/p1".into(),
+        "main".into(),
+        alt_worktrees.join("epic-p1"),
+        None,
+    );
+    worktree_store.add(&epic_wt).unwrap();
+    agent_store.try_claim_worktree(&epic_wt.id, &worker.id, 7200).unwrap();
+
+    let hb_req: CoordinationRequest =
+        serde_json::from_value(json!({"action": "heartbeat", "id": worker.id})).unwrap();
+    service.coordination(Parameters(hb_req)).await.expect("MCP heartbeat succeeds");
+    let wt_after_hb = agent_store.get_worktree_lease(&epic_wt.id).unwrap().expect("wt lease");
+    assert!(
+        wt_after_hb.remaining_secs() >= 7140,
+        "MCP heartbeat shortened a 7200s worktree lease down to {}s",
+        wt_after_hb.remaining_secs()
+    );
+    assert_eq!(
+        wt_after_hb.renewal_count, 1,
+        "MCP heartbeat must renew worktree lease once (not twice)"
+    );
+
+    // Sibling explicit renewals (orphan_recovery renew_lease, renew_worktree_lease, same-agent re-claim).
+    agent_store.renew_lease("cas-p1-max", &worker.id, 1800).unwrap();
+    assert!(
+        agent_store.get_lease("cas-p1-max").unwrap().unwrap().remaining_secs() >= 3540,
+        "renew_lease shortened an already-longer 3600s task lease"
+    );
+    agent_store.renew_worktree_lease(&epic_wt.id, &worker.id, 1800).unwrap();
+    agent_store.try_claim_worktree(&epic_wt.id, &worker.id, 1800).unwrap();
+    assert!(
+        agent_store.get_worktree_lease(&epic_wt.id).unwrap().unwrap().remaining_secs() >= 7140,
+        "worktree lease renewal shortened an already-longer 7200s worktree lease"
     );
 }
 

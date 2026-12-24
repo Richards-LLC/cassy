@@ -227,7 +227,11 @@ fn sweep_repo(repo_root: &Path, config: &WorktreesConfig) -> RepoOutcome {
         out.repo_error = Some("privacy-protected agent registry; no worktrees reclaimed".into());
         return out;
     }
-    let cas_wt_root = cas.join("worktrees");
+    let cas_wt_root = if config.base_path == crate::config::DEFAULT_WORKTREE_BASE_PATH {
+        cas.join("worktrees")
+    } else {
+        config.resolve_base_path(repo_root)
+    };
     candidates.extend(list_worktree_dirs(&cas_wt_root, true));
     if config.sweep_claude_agent_dirs {
         let claude_wt_root = repo_root.join(".claude").join("worktrees");

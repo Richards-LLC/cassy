@@ -153,7 +153,7 @@ pub fn worker_target_dir(worktree: &Path) -> PathBuf {
 /// A vanished direct worker checkout, with no symlinked ancestors. This is
 /// path evidence only; target GC must separately prove durable provenance.
 pub fn removed_worker(cas_dir: &Path, worktree: &Path) -> bool {
-    let workers = cas_dir.join("worktrees");
+    let workers = crate::config::worktree_root_for_cas_root(cas_dir);
     worktree.parent() == Some(workers.as_path())
         && workers.canonicalize().ok().as_ref() == Some(&workers)
         && std::fs::symlink_metadata(worktree)

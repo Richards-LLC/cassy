@@ -349,7 +349,12 @@ impl SqliteAgentStore {
                     "No renewable lease for task {task_id}: {agent_id} must be live and assigned to its in-progress task"
                 )))?;
             let now = Utc::now();
-            let expires_at = now + chrono::Duration::seconds(duration_secs);
+            let target_until = now + chrono::Duration::seconds(duration_secs);
+            let expires_at = if duration_secs > 0 {
+                lease.expires_at.max(target_until)
+            } else {
+                target_until
+            };
             tx.execute(
                 "UPDATE task_leases SET expires_at = ?, renewed_at = ?, renewal_count = renewal_count + 1
                  WHERE task_id = ? AND agent_id = ? AND status = 'active' AND epoch = ?",

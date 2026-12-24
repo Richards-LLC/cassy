@@ -187,7 +187,8 @@ fn owner_directory(cas_root: &Path, worktree: &Path) -> io::Result<PathBuf> {
             Err(error)
         }
     })?;
-    if worktree.parent() != Some(cas_root.join("worktrees").canonicalize()?.as_path()) {
+    let workers = crate::config::worktree_root_for_cas_root(&cas_root).canonicalize()?;
+    if worktree.parent() != Some(workers.as_path()) {
         return Err(io::Error::other(
             "target ownership requires a private worker checkout",
         ));
@@ -237,7 +238,11 @@ pub(super) fn slot_worktree(cas_root: &Path, path: &Path) -> Option<PathBuf> {
     if path.parent()? != slot_directory(cas_root) { return None; }
     let record = read_record(&cas_root.join(WORKER_TARGET_OWNERS)
         .join(format!("{}.json", slot_key(path)?))).ok()?;
-    (record.worktree.parent()? == cas_root.join("worktrees")).then_some(record.worktree)
+    let workers = crate::config::worktree_root_for_cas_root(cas_root);
+    let canonical_workers = workers.canonicalize().ok();
+    let parent = record.worktree.parent()?;
+    (parent == workers.as_path() || canonical_workers.as_deref() == Some(parent))
+        .then_some(record.worktree)
 }
 
 pub fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> io::Result<()> {

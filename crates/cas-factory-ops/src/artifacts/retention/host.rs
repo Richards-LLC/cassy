@@ -73,6 +73,7 @@ impl SweepReport {
 
 struct Project {
     root: PathBuf,
+    worktree_root: PathBuf,
     worktrees: Vec<PathBuf>,
     tasks: Vec<cas_types::Task>,
     agents: Vec<cas_types::Agent>,
@@ -215,7 +216,9 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
         };
         checked_exists(&root)?;
         if !seen.insert(root.clone()) { continue; }
-        let worktrees = children(&root.join("worktrees"))?;
+        let worktree_root = crate::config::worktree_root_for_cas_root(&root);
+        let worktrees = children(&worktree_root)?;
+        let worktree_root = worktree_root.canonicalize().unwrap_or(worktree_root);
         for category in ["scratch", "review-scratch"] {
             checked_exists(&root.join(category))?;
         }
@@ -254,7 +257,7 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
         checked_exists(&artifacts)?;
         let artifacts = artifacts.canonicalize().unwrap_or(artifacts);
         let agents = cas_store::SqliteAgentStore::open(&root)?.list(None)?;
-        projects.push(Project { root, worktrees, tasks, agents, artifacts });
+        projects.push(Project { root, worktree_root, worktrees, tasks, agents, artifacts });
     }
     // Close citations transitively: live task -> old task -> published alias ->
     // another task. A terminal intermediary must not sever evidence protection.
@@ -465,11 +468,12 @@ fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<boo
     let project = projects.iter().find(|project| project.root == candidate.project).context("unregistered trash owner")?;
     let valid = match candidate.category.as_str() {
         "artifacts" => candidate.path.parent() == Some(project.artifacts.as_path()),
-        "scratch" | "review-scratch" | "worktrees" => candidate.path.parent() == Some(project.root.join(&candidate.category).as_path()),
+        "scratch" | "review-scratch" => candidate.path.parent() == Some(project.root.join(&candidate.category).as_path()),
+        "worktrees" => candidate.path.parent() == Some(project.worktree_root.as_path()),
         "targets" => candidate.keys.first().is_some_and(|worker| {
             Path::new(worker).components().count() == 1
                 && !worker.starts_with('.')
-                && crate::factory_scratch::worker_target_dir(&project.root.join("worktrees").join(worker)) == candidate.path
+                && crate::factory_scratch::worker_target_dir(&project.worktree_root.join(worker)) == candidate.path
         }),
         _ => false,
     };

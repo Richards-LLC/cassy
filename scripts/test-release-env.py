@@ -376,6 +376,7 @@ class ProjectKeyParity(unittest.TestCase):
         vectors = [
             "/tmp/my-project/.cas",
             "/tmp/caf\u00e9-repo/.cas",
+            "/tmp/" + ("\u00e9" * 50) + "/.cas",
             "/tmp/" + ("a" * 60) + "/.cas",
             "/tmp/!!!/.cas",
             "/.cas",
@@ -388,14 +389,21 @@ class ProjectKeyParity(unittest.TestCase):
         for cas_dir in vectors:
             py_env = release_env.project_key(cas_dir)
             py_journey = journey_receipt.project_key(Path(cas_dir))
-            bash_out = subprocess.run(
-                ["bash", "-c", bash_script, "_", cas_dir],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
             self.assertEqual(py_env, py_journey, f"release_env vs journey-receipt for {cas_dir!r}")
-            self.assertEqual(py_env, bash_out, f"release_env vs refresh-worker-build-cache.sh for {cas_dir!r}")
+            for extra_env in ({}, {"LC_ALL": "C"}):
+                run_env = {**os.environ, **extra_env}
+                bash_out = subprocess.run(
+                    ["bash", "-c", bash_script, "_", cas_dir],
+                    capture_output=True,
+                    text=True,
+                    env=run_env,
+                    check=True,
+                ).stdout.strip()
+                self.assertEqual(
+                    py_env,
+                    bash_out,
+                    f"release_env vs refresh-worker-build-cache.sh ({extra_env}) for {cas_dir!r}",
+                )
 
         # Nondefault [factory] artifacts_root flows through journey-receipt.py::default_artifacts.
         with tempfile.TemporaryDirectory() as tmp:

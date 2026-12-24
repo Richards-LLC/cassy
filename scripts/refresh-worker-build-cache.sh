@@ -18,21 +18,42 @@ configured_scratch_root() {
 project_key() {
     local store parent label hash i ch out=""
     store="$(cd "$1" 2>/dev/null && pwd -P || printf '%s' "$1")"
+    if command -v python3 >/dev/null 2>&1; then
+        PYTHONUTF8=1 python3 - "${store}" <<'PY'
+import hashlib, os, sys
+raw = os.fsencode(sys.argv[1])
+parent = os.path.dirname(raw)
+if parent not in (b"", b"/", b".", raw):
+    try:
+        name = os.path.basename(parent).decode("utf-8")
+    except UnicodeDecodeError:
+        name = "project"
+    name = name or "project"
+else:
+    name = "project"
+label = "".join(ch if (ch.isascii() and (ch.isalnum() or ch in "-_")) else "-" for ch in name[:48])
+print(f"{label}-{hashlib.sha256(raw).hexdigest()}")
+PY
+        return 0
+    fi
     parent="$(dirname -- "${store}")"
     label="project"
     if [[ "${parent}" != "/" && "${parent}" != "." && "${parent}" != "${store}" ]]; then
         label="$(basename -- "${parent}")"
         [[ -z "${label}" ]] && label="project"
     fi
-    label="${label:0:48}"
-    for ((i = 0; i < ${#label}; i++)); do
-        ch="${label:i:1}"
-        case "${ch}" in
-            [abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]) out+="${ch}" ;;
-            *) out+="-" ;;
-        esac
-    done
-    label="${out}"
+    label="$(LC_ALL=C.UTF-8 LANG=C.UTF-8 bash -c '
+        label="${1:0:48}"
+        out=""
+        for ((i = 0; i < ${#label}; i++)); do
+            ch="${label:i:1}"
+            case "${ch}" in
+                [abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]) out+="${ch}" ;;
+                *) out+="-" ;;
+            esac
+        done
+        printf "%s" "${out}"
+    ' _ "${label}")"
     if command -v sha256sum >/dev/null 2>&1; then
         hash="$(printf '%s' "${store}" | sha256sum | cut -d' ' -f1)"
     else

@@ -181,7 +181,7 @@ fn registered_checkout(root: &Path, worker: &cas_types::Agent) -> PathBuf {
         .metadata
         .get("clone_path")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("worktrees").join(&worker.name))
+        .unwrap_or_else(|| crate::config::worktree_root_for_cas_root(root).join(&worker.name))
 }
 
 fn live_workers(agents: &dyn crate::store::AgentStore) -> Result<Vec<cas_types::Agent>> {
@@ -308,7 +308,8 @@ pub fn recycle_waits_for_build(root: &Path, worker: &str, session: &str) -> Resu
     // Non-isolated workers need not have a conventional private checkout.
     if !repo.exists() { return Ok(false); }
     let repo = repo.canonicalize()?;
-    if repo.parent() != root.join("worktrees").canonicalize().ok().as_deref() {
+    let worktree_root = crate::config::worktree_root_for_cas_root(root);
+    if repo.parent() != worktree_root.canonicalize().ok().as_deref() {
         return Ok(false);
     }
     if let Ok(Some((pid, fingerprint))) = crate::factory_target_cache::owner::builder_identity(root, &repo)
@@ -349,7 +350,9 @@ pub async fn stop_before_recycle(root: &Path, workers: &[&cas_types::Agent]) -> 
             .filter_map(|run| workers.get(&run.worker_id).map(|owner| (run, owner)))
             .map(|(run, (name, checkout))| {
                 let checkout = checkout.canonicalize()?;
-                if checkout != root.join("worktrees").canonicalize()?.join(name)
+                let worktree_root = crate::config::worktree_root_for_cas_root(&root)
+                    .canonicalize()?;
+                if checkout != worktree_root.join(name)
                     || !run.repo.canonicalize()?.starts_with(&checkout)
                 {
                     return Err(std::io::Error::new(
@@ -671,6 +674,58 @@ mod tests {
             );
             std::fs::remove_file(path(&root, &id).unwrap()).unwrap();
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn recycle_honors_nondefault_worktrees_base_path() {
+        let (_env, root, repo, log) = fixture();
+        let alt_root = repo.parent().unwrap().join("custom-worktrees");
+        let checkout = alt_root.join("run-worker");
+        let foreign = alt_root.join("another-worker");
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::create_dir_all(&foreign).unwrap();
+        // Deliberately do not create `.cas/worktrees`.
+        assert!(!root.join("worktrees").exists());
+        std::fs::write(
+            root.join("config.toml"),
+            format!("[worktrees]\nbase_path = {:?}\n", alt_root.to_str().unwrap()),
+        )
+        .unwrap();
+
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        let mut worker = agents.get("run-worker-id").unwrap();
+        worker.metadata.insert("clone_path".into(), checkout.display().to_string());
+        agents.update(&worker).unwrap();
+
+        let now = Utc::now();
+        let id = register(&root, &checkout, &log, now - chrono::Duration::minutes(3))
+            .unwrap()
+            .unwrap();
+        reconcile(&root, Some("run-session"), now).unwrap();
+        stop_before_recycle(&root, &[&worker])
+            .await
+            .expect("stop_before_recycle must accept runs inside nondefault worktrees.base_path");
+        assert!(
+            !recycle_waits_for_build(&root, "run-worker", "run-session").unwrap(),
+            "idle checkout under nondefault worktrees.base_path must not fail recycle_waits_for_build"
+        );
+        std::fs::remove_file(path(&root, &id).unwrap()).unwrap();
+
+        // Negative control: a run recorded in another worker's checkout under alt_root is still refused.
+        worker.metadata.insert("clone_path".into(), foreign.display().to_string());
+        agents.update(&worker).unwrap();
+        let foreign_id = register(&root, &foreign, &log, now - chrono::Duration::minutes(3))
+            .unwrap()
+            .unwrap();
+        reconcile(&root, Some("run-session"), now).unwrap();
+        worker.metadata.insert("clone_path".into(), checkout.display().to_string());
+        agents.update(&worker).unwrap();
+        let error = stop_before_recycle(&root, &[&worker]).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::PermissionDenied,
+        );
+        std::fs::remove_file(path(&root, &foreign_id).unwrap()).unwrap();
     }
 
     #[test]

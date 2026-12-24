@@ -85,20 +85,12 @@ impl CasCore {
             data: None,
         })?;
 
-        // Also renew any active worktree leases for this agent
-        let renewal_secs = self.load_config().lease().renewal_duration_secs();
-        let worktree_leases = store
+        // `store.heartbeat` atomically renews all active task and worktree
+        // leases for this agent without shortening already-longer leases.
+        let renewed_count = store
             .list_agent_worktree_leases(&req.id)
-            .unwrap_or_default();
-        let mut renewed_count = 0;
-        for lease in worktree_leases {
-            if store
-                .renew_worktree_lease(&lease.worktree_id, &req.id, renewal_secs)
-                .is_ok()
-            {
-                renewed_count += 1;
-            }
-        }
+            .unwrap_or_default()
+            .len();
 
         let msg = if renewed_count > 0 {
             format!(

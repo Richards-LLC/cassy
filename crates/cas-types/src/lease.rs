@@ -140,10 +140,16 @@ impl TaskLease {
         self.status == LeaseStatus::Expired || Utc::now() >= self.expires_at
     }
 
-    /// Renew the lease with a new duration
+    /// Renew the lease with a new duration without shortening an already-longer
+    /// active lease when `duration_secs > 0`.
     pub fn renew(&mut self, duration_secs: i64) {
         let now = Utc::now();
-        self.expires_at = now + Duration::seconds(duration_secs);
+        let target_until = now + Duration::seconds(duration_secs);
+        self.expires_at = if duration_secs > 0 && self.status == LeaseStatus::Active {
+            self.expires_at.max(target_until)
+        } else {
+            target_until
+        };
         self.renewed_at = now;
         self.renewal_count += 1;
         self.status = LeaseStatus::Active;
@@ -307,10 +313,16 @@ impl WorktreeLease {
         self.status == LeaseStatus::Expired || Utc::now() >= self.expires_at
     }
 
-    /// Renew the lease with a new duration
+    /// Renew the lease with a new duration without shortening an already-longer
+    /// active lease when `duration_secs > 0`.
     pub fn renew(&mut self, duration_secs: i64) {
         let now = Utc::now();
-        self.expires_at = now + Duration::seconds(duration_secs);
+        let target_until = now + Duration::seconds(duration_secs);
+        self.expires_at = if duration_secs > 0 && self.status == LeaseStatus::Active {
+            self.expires_at.max(target_until)
+        } else {
+            target_until
+        };
         self.renewed_at = now;
         self.renewal_count += 1;
         self.status = LeaseStatus::Active;

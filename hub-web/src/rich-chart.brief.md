@@ -18,7 +18,7 @@ The chart is drawn in CSS pixels at the width of its figure and redrawn when tha
 
 Moving a pointer or finger across the chart, or focusing it and pressing the arrow keys, Home or End, shows the values there in a mono, tabular line under the plot: every series at that category, the nearest scatter point, or a slice with its share.
 
-Series take their colour from the theme's evidence and emphasis roles (`--ink-mid`, `--color-verdict`, `--color-action`, `--ink`, then mixes of those) in fixed order. Colour never carries identity alone: line and scatter series each have a mark shape and dash, sparklines name their rows, and bars, stacks and slices are numbered in drawing order in the key. No categorical palette or chart dependency is added. The renderer uses DOM SVG nodes and reads no source markup as HTML.
+Series take their colour from the theme's evidence and emphasis roles (`--ink-mid`, `--color-verdict`, `--color-action`, `--ink`, then mixes of those) in fixed order. Colour never carries identity alone: line and scatter series each have a mark shape and dash, sparklines name their rows, bars, stacks and slices are numbered in drawing order in the key, and a donut slice carries that number. Value axes run between round bounds in even steps. No categorical palette or chart dependency is added. The renderer uses DOM SVG nodes and reads no source markup as HTML.
 
 Chart previews load only after a chart fence; the code frame's Source and Copy controls preserve the original text. Long category labels have full titles and remain exact in the data table, which scrolls inside the figure when it has many series or rows.
 

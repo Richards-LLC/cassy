@@ -76,10 +76,14 @@ function tick(value: number): string {
     ? value.toExponential(1) : new Intl.NumberFormat("en", { maximumSignificantDigits: 3 }).format(value);
 }
 
-/** The low and high of a set, from zero when asked, and never one value wide: a scale must not divide by zero. */
-function span(values: number[], zero: boolean): [number, number] {
-  const low = Math.min(...values, ...(zero ? [0] : [])), high = Math.max(...values, ...(zero ? [0] : []));
-  return low < high ? [low, high] : zero ? [0, 1] : [low - 1, high + 1];
+/** A readable axis over a set of values, from zero when asked: round bounds, and about five even steps of 1, 2, 2.5 or 5 times a power of ten. */
+function axis(values: number[], zero: boolean): number[] {
+  let low = Math.min(...values, ...(zero ? [0] : [])), high = Math.max(...values, ...(zero ? [0] : []));
+  if (low === high) { low -= zero ? 0 : 1; high += 1; }
+  const rough = (high - low) / 5, power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].find(multiple => multiple * power >= rough)! * power;
+  const first = Math.floor(low / step);
+  return Array.from({ length: Math.ceil(high / step) - first + 1 }, (_, index) => (first + index) * step);
 }
 
 /** One of four shapes, filled for the first four series and hollow for the rest. */
@@ -97,15 +101,15 @@ function cartesian(data: Chart, add: Add, svg: Element, width: number, height: n
   const scatter = kind === "scatter", stacked = kind === "stacked";
   const left = 56, right = width - 12, top = 28, bottom = height - 44;
   const sums = labels.map((_, index) => series.reduce((sum, item) => sum + item.values[index]!, 0));
-  const [low, high] = span(scatter ? series.flatMap(item => item.points.map(point => point[1])) : stacked ? sums : series.flatMap(item => item.values), !scatter);
+  const yTicks = axis(scatter ? series.flatMap(item => item.points.map(point => point[1])) : stacked ? sums : series.flatMap(item => item.values), !scatter);
+  const xTicks = scatter ? axis(series.flatMap(item => item.points.map(point => point[0])), false) : [0, 1];
+  const low = yTicks[0]!, high = yTicks.at(-1)!, xLow = xTicks[0]!, xHigh = xTicks.at(-1)!;
   const y = (value: number): number => bottom - (value - low) / (high - low) * (bottom - top);
-  const [xLow, xHigh] = scatter ? span(series.flatMap(item => item.points.map(point => point[0])), false) : [0, 1];
   const step = (right - left) / Math.max(1, labels.length);
   const x = (index: number): number => left + step * (index + 0.5);
   const px = (value: number): number => left + (value - xLow) / (xHigh - xLow) * (right - left);
 
-  for (let index = 0; index <= 4; index++) {
-    const value = low + (high - low) * index / 4;
+  for (const value of yTicks) {
     add(svg, "line", { x1: left, x2: right, y1: y(value), y2: y(value), class: "chart-grid" });
     add(svg, "text", { x: left - 6, y: y(value) + 4, "text-anchor": "end", class: "chart-figure" }, tick(value));
   }
@@ -113,17 +117,15 @@ function cartesian(data: Chart, add: Add, svg: Element, width: number, height: n
   add(svg, "line", { x1: left, x2: right, y1: base, y2: base, class: "chart-axis" });
   add(svg, "text", { x: left, y: 14 }, data.yLabel);
   add(svg, "text", { x: (left + right) / 2, y: height - 8, "text-anchor": "middle" }, data.xLabel);
-  // As many category names as fit, spread evenly; the data table keeps every one.
-  const room = Math.max(2, Math.floor((right - left) / 72));
   if (scatter) {
-    for (let index = 0; index < room; index++) {
-      const value = xLow + (xHigh - xLow) * index / (room - 1);
-      add(svg, "text", { x: px(value), y: bottom + 18, "text-anchor": "middle", class: "chart-figure" }, tick(value));
-    }
+    // Every other step when the plot is too narrow for all of them.
+    const every = Math.ceil(xTicks.length * 48 / (right - left));
+    xTicks.forEach((value, index) => { if (index % every === 0) add(svg, "text", { x: px(value), y: bottom + 18, "text-anchor": "middle", class: "chart-figure" }, tick(value)); });
   } else {
-    const count = Math.min(room, labels.length);
-    const ticks = new Set(Array.from({ length: count }, (_, index) => count === 1 ? 0 : Math.round(index * (labels.length - 1) / (count - 1))));
-    for (const index of ticks) add(add(svg, "text", { x: x(index), y: bottom + 18, "text-anchor": "middle" }, short(labels[index]!, 10)), "title", {}, labels[index]!);
+    // As many category names as fit, at an even stride; the data table keeps every one.
+    const slot = Math.min(10, Math.max(...labels.map(name => name.length))) * 7 + 16;
+    const every = Math.ceil(labels.length * slot / (right - left));
+    labels.forEach((name, index) => { if (index % every === 0) add(add(svg, "text", { x: x(index), y: bottom + 18, "text-anchor": "middle" }, short(name, 10)), "title", {}, name); });
   }
 
   const floor = labels.map(() => 0);
@@ -163,6 +165,8 @@ function donut(data: Chart, add: Add, svg: Element, width: number, height: numbe
     start += share;
     return { x: cx + r * Math.sin(middle), y: cy - r * Math.cos(middle), text: `${data.labels[index]} · ${value} · ${round(share * 100)}%` };
   });
+  // Each slice wide enough to hold it carries its number from the key, so no slice is told apart by colour alone.
+  stops.forEach((stop, index) => { if (values[index]! / total >= 0.04) add(svg, "text", { x: stop.x, y: stop.y + 4, "text-anchor": "middle", class: "chart-figure chart-number" }, String(index + 1)); });
   add(svg, "text", { x: cx, y: cy + 2, "text-anchor": "middle", class: "chart-figure chart-total" }, tick(total));
   add(svg, "text", { x: cx, y: cy + 18, "text-anchor": "middle" }, short(data.yLabel, 14));
   return stops;
@@ -175,8 +179,8 @@ function sparkline(data: Chart, add: Add, svg: Element, width: number, row: numb
   const x = (index: number): number => labels.length === 1 ? (left + right) / 2 : left + (right - left) * index / (labels.length - 1);
   series.forEach((item, seriesIndex) => {
     const top = seriesIndex * row + 6, bottom = (seriesIndex + 1) * row - 6;
-    const [low, high] = span(item.values, false);
-    const y = (value: number): number => bottom - (value - low) / (high - low) * (bottom - top);
+    const low = Math.min(...item.values), high = Math.max(...item.values);
+    const y = (value: number): number => high > low ? bottom - (value - low) / (high - low) * (bottom - top) : (top + bottom) / 2;
     const group = add(svg, "g", { class: `chart-series chart-series-${seriesIndex}` });
     add(add(group, "text", { x: 0, y: (top + bottom) / 2 + 4, class: "chart-name" }, short(item.name, Math.max(4, Math.floor(name / 7)))), "title", {}, item.name);
     add(group, "polyline", { points: item.values.map((value, index) => `${round(x(index))},${round(y(value))}`).join(" "), class: "chart-line" });

@@ -291,6 +291,7 @@ fn prepare_finish(harness: SupervisorCli, target_dir: &Path) -> std::io::Result<
 
 /// All built-in skills managed by Cassy
 pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
+    BuiltinFile { path: "skills/cas-android-qa/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-android-qa/SKILL.md") },
     BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/configuration.md") },
@@ -1211,6 +1212,7 @@ pub const BUILTIN_WORKFLOWS: &[BuiltinFile] = &[
 /// (prefix-neutral, audit D1) files plus the Codex-tailored
 /// `cas-codex-supervisor-checklist` and the `agents/openai.yaml` policies.
 pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
+    BuiltinFile { path: "skills/cas-android-qa/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-android-qa/SKILL.md") },
     BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/configuration.md") },
@@ -2125,6 +2127,7 @@ pub const GROK_BUILTIN_AGENTS: &[BuiltinFile] = &[
 /// supervisor checklist is the Claude one (not Codex's tailored twin), since
 /// Grok's SessionStart hooks follow the Claude contract.
 pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
+    BuiltinFile { path: "skills/cas-android-qa/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-android-qa/SKILL.md") },
     BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/configuration.md") },
@@ -3310,13 +3313,7 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         grok: Some("skills/cas-html-reports"),
         note: "",
     },
-    RequiredCapability {
-        id: "cas-cli-craft",
-        claude: Some("skills/cas-cli-craft"),
-        codex: Some("skills/cas-cli-craft"),
-        grok: Some("skills/cas-cli-craft"),
-        note: "",
-    },
+    RequiredCapability { id: "cas-cli-craft", claude: Some("skills/cas-cli-craft"), codex: Some("skills/cas-cli-craft"), grok: Some("skills/cas-cli-craft"), note: "" },
     RequiredCapability {
         // cas-1e7e: all harnesses need the same claim-first visualization guidance.
         id: "cas-dataviz",
@@ -3344,6 +3341,7 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability { id: "cas-writing-tests", claude: Some("skills/cas-writing-tests"), codex: Some("skills/cas-writing-tests"), grok: Some("skills/cas-writing-tests"), note: "" },
+    RequiredCapability { id: "cas-android-qa", claude: Some("skills/cas-android-qa"), codex: Some("skills/cas-android-qa"), grok: Some("skills/cas-android-qa"), note: "" },
     RequiredCapability { id: "cas-playwright-tests", claude: Some("skills/cas-playwright-tests"), codex: Some("skills/cas-playwright-tests"), grok: Some("skills/cas-playwright-tests"), note: "" },
     RequiredCapability {
         // cas-5e54: failure triage is tool-neutral shell work, so every

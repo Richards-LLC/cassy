@@ -53,6 +53,8 @@ mod mcp_proxy_test;
 mod openclaw_bridge_test;
 #[path = "../provider_shortcuts_test.rs"]
 mod provider_shortcuts_test;
+#[path = "../qa_android_test.rs"]
+mod qa_android_test;
 #[path = "../real_store_isolation_test.rs"]
 mod real_store_isolation_test;
 #[path = "../release_report_test.rs"]

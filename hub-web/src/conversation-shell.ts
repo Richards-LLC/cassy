@@ -658,7 +658,7 @@ export function ensureConversationStage(grid: HTMLElement): HTMLElement {
 
 /** The Raw output drawer's contents; main.ts mounts the transcript in its body. */
 export function rawOutputDrawerMarkup(): string {
-  return '<header class="raw-output-header"><div class="raw-output-heading"><h2 id="raw-output-title">Raw output</h2><p id="raw-output-subject" class="raw-output-subject"></p></div><button type="button" class="raw-output-close" aria-label="Close raw output">×</button></header><div class="raw-output-body"><p class="raw-output-empty" role="status" hidden>The supervisor\'s output appears here once the conversation is connected.</p></div>';
+  return '<header class="raw-output-header"><div class="raw-output-heading"><h2 id="raw-output-title">Raw output</h2><p id="raw-output-subject" class="raw-output-subject"></p></div><button type="button" class="raw-output-close" aria-label="Close raw output">×</button></header><div class="raw-output-body"><p class="raw-output-empty" role="status" hidden></p></div>';
 }
 
 /** The regions an open conversation's shell holds; each keeps the id its updater reads. */

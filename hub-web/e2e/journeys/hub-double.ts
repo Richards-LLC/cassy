@@ -138,6 +138,20 @@ export type DoubleOptions = {
   work?: Record<string, WorkWorld>;
   /** cas-6a6f: one machine's theme store, shared by every context that pairs it; GET/PUT /v1/theme, POST /v1/theme/revert and ThemeChanged. */
   theme?: ThemeDouble;
+  /** cas-42fc: each session's supervisor pane as its daemon holds it now; a journey changes it in place. */
+  panes?: Record<string, PaneWorld>;
+};
+
+/** A supervisor pane as its daemon holds it, apart from what the hub's cached Welcome says of it. */
+export type PaneWorld = {
+  /** The pane's rendered rows, oldest first. */
+  rows: string[];
+  /** The end row the Welcome announces: the hub replays the one from when the session's upstream connected. */
+  announcedEndRow?: number;
+  /** The daemon's generation: a read at any other is refused, and the next Welcome announces it. */
+  epoch?: number;
+  /** Page requests get no answer, as when a page is dropped on the way. */
+  silent?: boolean;
 };
 
 /** One work event on the wire (schema v1). */
@@ -1663,10 +1677,13 @@ export class HubDouble {
         ...(this.options.commands?.includes(session) ? { supervisor_commands: commandList(this.options.machines.flatMap(machine => machine.sessions).find(row => row.name === session)?.harness) } : {}),
         capabilities: ["conversation_history", "paged_scrollback", ...(this.options.commands?.includes(session) ? ["supervisor_commands"] : []), ...(this.options.work?.[session] ? ["work_events", ...(this.options.work[session]!.live === false ? [] : ["work_events_live"])] : [])],
         // cas-f285: the pane's rows are paged, not replayed as bytes.
-        pane_bootstrap: [{ pane_id: "supervisor", epoch: PANE_EPOCH, cols: 100, rows: 28, scrollback_start_row: 0, scrollback_end_row: PANE_ROWS.length }],
+        pane_bootstrap: [{ pane_id: "supervisor", epoch: this.options.panes?.[session]?.epoch ?? PANE_EPOCH, cols: 100, rows: 28, scrollback_start_row: 0, scrollback_end_row: this.options.panes?.[session]?.announcedEndRow ?? (this.options.panes?.[session]?.rows ?? PANE_ROWS).length }],
       },
     };
   }
+
+  /** The daemon announces the session again, as on a reattach to a restarted daemon. */
+  announce(session: string): void { this.send(session, this.welcomeFor(session)); }
 
   /**
    * The real hub's machine socket (protocol v2, cas-cli hub/server.rs): a
@@ -1768,9 +1785,10 @@ export class HubDouble {
     if (message.ScrollbackRequest) {
       // The daemon's bounded page of rendered rows (ws_client.rs ScrollbackRequest).
       const request = message.ScrollbackRequest as { pane_id: string; generation: number; start_row: number; count: number };
-      const rows = PANE_ROWS.slice(request.start_row, request.start_row + Math.min(request.count, 200))
+      const pane = this.options.panes?.[session];
+      const rows = (pane?.rows ?? PANE_ROWS).slice(request.start_row, request.start_row + Math.min(request.count, 200))
         .map((text, index) => ({ screen_row: request.start_row + index, text, style_runs: [{ text, fg: [0, 0, 0], bg: [0, 0, 0], flags: 0 }] }));
-      ws.send(JSON.stringify(request.generation === PANE_EPOCH && request.pane_id === "supervisor"
+      if (!pane?.silent) ws.send(JSON.stringify(request.generation === (pane?.epoch ?? PANE_EPOCH) && request.pane_id === "supervisor"
         ? { ScrollbackPage: { pane_id: request.pane_id, generation: request.generation, start_row: request.start_row, next_row: rows.length > 0 ? request.start_row + rows.length : null, rows } }
         : { Error: { message: `scrollback generation expired for pane '${request.pane_id}'` } }));
     }

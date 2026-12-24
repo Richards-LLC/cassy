@@ -742,9 +742,7 @@ mod tests {
         git(&here, before, &["commit", "-q", "--allow-empty", "-m", "base"]);
         git(&here, before, &["push", "-q", "origin", "main", "main:epic/x"]);
         let root = crate::store::init_cas_dir(&here).unwrap();
-        let mut config = crate::config::Config::load(&root).unwrap();
-        config.set("project.canonical_id", "fixture").unwrap();
-        config.save(&root).unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = \"fixture\"\n").unwrap();
         crate::store::open_prompt_queue_store(&root).unwrap();
         let tasks = crate::store::open_task_store(&root).unwrap();
         for (id, target) in [("peer", "main"), ("pr", "main"), ("both", "main"), ("unmerged", "main"), ("other-target", "epic/x"), ("already", "main")] {

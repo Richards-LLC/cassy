@@ -245,9 +245,6 @@ pub enum WorkerRetirement {
     Recycle,
 }
 
-/// Settle the task bindings of a worker whose process has just been retired.
-/// Returns how many bindings were released.
-#[cfg(any(test, feature = "test-support"))]
 /// Outcome of settling a retired worker's tasks on shutdown (cas-b06f, cas-5bb2).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RetiredWorkerSettlement {
@@ -288,6 +285,9 @@ pub(crate) fn classify_shutdown_tasks(
     (released, preserved)
 }
 
+/// Settle the task bindings of a worker whose process has just been retired.
+/// Returns how many bindings were released.
+#[cfg(any(test, feature = "test-support"))]
 pub fn settle_retired_worker_bindings(
     cas_dir: &std::path::Path,
     agent_store: &dyn cas_store::AgentStore,

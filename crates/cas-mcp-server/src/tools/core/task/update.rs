@@ -1010,6 +1010,24 @@ impl CasCore {
             crate::finding_triage::normalize_labels(&main_journeys, &mut triaged_labels,
                 &format!("{}\n{}", task.notes, req.notes.as_deref().unwrap_or_default()))
         } else { None };
+        // Normalization drops an unknown axis word and a reach without a
+        // recorded repro; reporting that as success hid the refusal (cas-857a).
+        let dropped = req.labels.as_deref().unwrap_or_default().split(',').map(str::trim)
+            .filter(|label| !label.is_empty() && !triaged_labels.iter().any(|kept| kept == label))
+            .collect::<Vec<_>>();
+        if !dropped.is_empty() {
+            return Err(McpError {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from(format!(
+                    "FINDING UPDATE REJECTED: {} would not be stored. No task fields were changed. Use one label per axis: severity:money|data_loss|broken|awkward|cosmetic and reach:main|secondary|theoretical. Reach main or secondary needs a recorded reproduction; pass repro=\"<command and wrong output>\" in this update. Omit runtime-repro and triage-backlog, which are derived.",
+                    dropped.join(", "),
+                )),
+                data: Some(serde_json::json!({
+                    "rule_id": "finding_labels_not_applied", "dropped": dropped,
+                    "labels": task.labels, "priority": task.priority.0, "applied_fields": [],
+                })),
+            });
+        }
         if let Some((requested, derived)) = req.priority.zip(derived_priority)
             && let Some(notice) = crate::finding_triage::priority_not_applied(
                 &triaged_labels, Priority(requested.min(4) as i32), derived, task.priority)

@@ -29,6 +29,10 @@ pub const META_BRANCH: &str = "branch";
 /// turn for an account reason (GH #1319): the harness's message, e.g.
 /// "Login expired · Please run /login". Empty or absent when healthy.
 pub const META_HARNESS_AUTH_FAILED: &str = "harness_auth_failed";
+/// Metadata key carrying a JSON array of locally retired predecessor agent IDs
+/// proven superseded by this supervisor registration within the same machine,
+/// project, supervisor name and factory session (cas-6383).
+pub const META_SUPERSEDES: &str = "supersedes_agent_ids";
 
 /// Per-request cap for a peer lookup; status views must not hang on the cloud.
 pub const DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);

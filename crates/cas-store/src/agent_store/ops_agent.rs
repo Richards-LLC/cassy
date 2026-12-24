@@ -61,14 +61,27 @@ fn reconcile_restarted_factory_supervisor(
         .collect::<std::result::Result<Vec<_>, _>>()?;
     drop(prior_stmt);
 
-    if prior_sessions.is_empty() {
+    let mut prior = conn.prepare(
+        "SELECT id FROM agents
+         WHERE id <> ?1 AND name = ?2 AND role = ?3 AND machine_id IS ?4
+           AND ((status IN ('active', 'idle') AND factory_session IS NOT NULL)
+                OR (status = 'stale' AND factory_session = ?5))",
+    )?;
+    let prior_ids = prior
+        .query_map(
+            params![agent.id, agent.name, role, agent.machine_id, factory_session],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(prior);
+
+    if prior_sessions.is_empty() && prior_ids.is_empty() {
         return Ok(());
     }
 
-    let mut prior = conn.prepare("SELECT id FROM agents WHERE id<>?1 AND name=?2 AND role=?3 AND machine_id IS ?4 AND status IN ('active','idle')")?;
-    let prior_ids = prior.query_map(params![agent.id,agent.name,role,agent.machine_id], |row| row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(prior);
-    for id in prior_ids { super::continuity::capture(conn, &id, Some("supervisor_restart"))?; }
+    for id in prior_ids {
+        super::continuity::capture(conn, &id, Some("supervisor_restart"))?;
+    }
 
     let rehomed_at = Utc::now().to_rfc3339();
     for prior_session in prior_sessions
@@ -121,8 +134,9 @@ fn reconcile_restarted_factory_supervisor(
            AND name = ?2
            AND role = ?3
            AND machine_id IS ?4
-           AND status IN ('active', 'idle')",
-        params![agent.id, agent.name, role, agent.machine_id],
+           AND ((status IN ('active', 'idle') AND factory_session IS NOT NULL)
+                OR (status = 'stale' AND factory_session = ?5))",
+        params![agent.id, agent.name, role, agent.machine_id, factory_session],
     )?;
 
     Ok(())
@@ -356,11 +370,20 @@ impl SqliteAgentStore {
                 // Only the three stamped columns: the process, transcript,
                 // liveness and metadata belong to the session that wrote them.
                 Some(_) => {
-                    tx.execute(
+                    let changed = tx.execute(
                         "UPDATE agents SET name=?1, role='supervisor', factory_session=?2
                          WHERE id=?3 AND (name<>?1 OR role<>'supervisor' OR factory_session IS NOT ?2)",
                         params![name, factory_session, id],
                     )?;
+                    if changed > 0
+                        && let Some(mut stamped) = Self::get_with_conn(&tx, id)?
+                        && stamped.is_alive()
+                    {
+                        if stamped.machine_id.is_none() {
+                            stamped.machine_id = Some(Agent::get_or_generate_machine_id());
+                        }
+                        reconcile_restarted_factory_supervisor(&tx, &stamped, Some(factory_session))?;
+                    }
                     true
                 }
             };
@@ -439,6 +462,132 @@ impl SqliteAgentStore {
         let conn = self.lock_conn()?;
         Self::get_with_conn(&conn, id)?
             .ok_or_else(|| StoreError::NotFound(format!("Agent not found: {id}")))
+    }
+
+    /// Locally retired supervisor rows proven superseded by `agent` within the
+    /// same `(name, role=supervisor, machine_id, non-empty factory_session)`
+    /// within `window_secs` of `now`, newest first (cas-6383).
+    ///
+    /// Returns `(retired_agent_rows_still_in_agents, all_proven_predecessor_ids)`.
+    pub fn superseded_same_session_supervisors(
+        &self,
+        agent: &Agent,
+        now: chrono::DateTime<Utc>,
+        window_secs: i64,
+    ) -> Result<(Vec<Agent>, Vec<String>)> {
+        const MAX_PREDECESSORS: usize = 16;
+        if agent.role != AgentRole::Supervisor || !agent.is_alive() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let Some(session) = agent
+            .factory_session
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let Some(machine_id) = agent
+            .machine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let conn = self.lock_conn()?;
+        let Some(current) = Self::get_with_conn(&conn, &agent.id)? else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        if current.role != AgentRole::Supervisor
+            || !current.is_alive()
+            || !super::continuity::same_registration(agent, &current)
+        {
+            return Ok((Vec::new(), Vec::new()));
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT id, name, agent_type, role, status, pid, ppid, cc_session_id, parent_id,
+                    machine_id, registered_at, last_heartbeat, active_tasks, metadata, pid_starttime, factory_session
+             FROM agents
+             WHERE id <> ?1
+               AND role = 'supervisor'
+               AND status = 'shutdown'
+               AND machine_id = ?2
+               AND factory_session = ?3",
+        )?;
+        let mut retired: Vec<Agent> = stmt
+            .query_map(params![agent.id, machine_id, session], Self::agent_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|row| {
+                row.name.eq_ignore_ascii_case(&agent.name)
+                    && row.registered_at <= agent.registered_at
+                    && (now - row.last_heartbeat).num_seconds() <= window_secs
+            })
+            .collect();
+        drop(stmt);
+        retired.sort_by(|a, b| {
+            b.last_heartbeat
+                .cmp(&a.last_heartbeat)
+                .then_with(|| b.registered_at.cmp(&a.registered_at))
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        retired.truncate(MAX_PREDECESSORS);
+
+        let mut ids: Vec<String> = retired.iter().map(|row| row.id.clone()).collect();
+        let mut ends_stmt = conn.prepare(
+            "SELECT e.agent_id, e.ended_at, e.payload
+             FROM agent_session_ends e
+             WHERE e.agent_id <> ?1
+               AND e.role = 'supervisor'
+               AND e.machine_id = ?2
+               AND NOT EXISTS (
+                   SELECT 1 FROM agents a
+                   WHERE a.id = e.agent_id AND a.status IN ('active', 'idle')
+               )
+             ORDER BY e.ended_at DESC
+             LIMIT 64",
+        )?;
+        let end_rows = ends_stmt
+            .query_map(params![agent.id, machine_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(ends_stmt);
+
+        for (pred_id, ended_at, payload) in end_rows {
+            if ids.len() >= MAX_PREDECESSORS {
+                break;
+            }
+            if ids.iter().any(|existing| existing == &pred_id) {
+                continue;
+            }
+            let Ok(ended_at) = chrono::DateTime::parse_from_rfc3339(&ended_at) else {
+                continue;
+            };
+            if (now - ended_at.with_timezone(&Utc)).num_seconds() > window_secs {
+                continue;
+            }
+            let Ok(end) = serde_json::from_str::<super::continuity::SessionEnd>(&payload) else {
+                continue;
+            };
+            let Ok(reg_at) = chrono::DateTime::parse_from_rfc3339(&end.registered_at) else {
+                continue;
+            };
+            if end.name.eq_ignore_ascii_case(&agent.name)
+                && end.factory_session.as_deref().map(str::trim) == Some(session)
+                && reg_at.with_timezone(&Utc) <= agent.registered_at
+            {
+                ids.push(pred_id);
+            }
+        }
+
+        Ok((retired, ids))
     }
     pub(super) fn get_with_conn(conn: &Connection, id: &str) -> Result<Option<Agent>> {
         Ok(conn.query_row(

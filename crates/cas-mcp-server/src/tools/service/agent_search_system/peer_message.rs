@@ -209,72 +209,105 @@ impl CasService {
             if urgent {
                 return Err(refuse_urgent());
             }
-            // cas-d58d: under `own`, a reply to another account's supervisor
-            // of this repo is refused like a new message.
-            if envelope.scope == peer_mailbox::PeerScope::Project
-                && crate::cloud::peers::same_repo_scope(&cas_root)
-                    == crate::config::SameRepoScope::Own
-            {
-                let (root, self_id) = (cas_root.clone(), sender.id.clone());
-                let discovery =
-                    tokio::task::spawn_blocking(move || discover_peers(&root, Some(&self_id)))
-                        .await
-                        .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                let own = match discovery {
-                    Ok(PeerDiscovery::Found { peers, .. }) => {
-                        peers.iter().any(|peer| peer.agent_id == envelope.sender_agent_id)
-                    }
-                    _ => false,
-                };
-                if !own {
-                    return Err(Self::error(
-                        ErrorCode::INVALID_REQUEST,
-                        format!(
-                            "{}@{} is not a supervisor of your own Cassy Cloud account (or its \
-                             account could not be confirmed); this project's \
-                             peers.same_repo_scope is own, so only your own supervisors are \
-                             messaged. Nothing was sent.",
-                            envelope.sender_name, envelope.machine
-                        ),
-                    ));
-                }
-            }
-            // GH #1319: a reply to a supervisor that has since ended (or whose
-            // harness is logged out) goes to its successor, or is refused.
-            // Best effort: an unreadable directory leaves the reply addressed
-            // to the original sender, as before.
-            let redirect = if envelope.scope == peer_mailbox::PeerScope::Project {
-                let (root, self_id) = (cas_root.clone(), sender.id.clone());
-                let discovery =
-                    tokio::task::spawn_blocking(move || discover_peers(&root, Some(&self_id)))
-                        .await
-                        .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                match discovery {
-                    Ok(PeerDiscovery::Found { peers, ended, .. }) => {
-                        let original = peers
-                            .iter()
-                            .find(|peer| peer.agent_id == envelope.sender_agent_id)
-                            .map(|peer| (peer, false))
-                            .or_else(|| {
-                                ended
+            // cas-d58d + GH #1319 + cas-6383: discover peers once for account
+            // scope validation and ended/superseded successor redirection.
+            let redirect = match envelope.scope {
+                peer_mailbox::PeerScope::Project => {
+                    let (root, self_id) = (cas_root.clone(), sender.id.clone());
+                    let discovery =
+                        tokio::task::spawn_blocking(move || discover_peers(&root, Some(&self_id)))
+                            .await
+                            .map_err(|error| {
+                                Self::error(ErrorCode::INTERNAL_ERROR, error.to_string())
+                            })?;
+                    let own_only = crate::cloud::peers::same_repo_scope(&cas_root)
+                        == crate::config::SameRepoScope::Own;
+                    match discovery {
+                        Ok(PeerDiscovery::Found { peers, ended, .. }) => {
+                            if own_only
+                                && !peers
                                     .iter()
-                                    .find(|peer| peer.agent_id == envelope.sender_agent_id)
-                                    .map(|peer| (peer, true))
-                            });
-                        match original {
-                            Some((original, was_ended)) => {
-                                match Self::slot_holder(&peers, original, was_ended)? {
-                                    (Some(successor), Some(note)) => Some((successor, note)),
-                                    _ => None,
-                                }
+                                    .chain(&ended)
+                                    .any(|peer| peer.agent_id == envelope.sender_agent_id)
+                            {
+                                return Err(Self::error(
+                                    ErrorCode::INVALID_REQUEST,
+                                    format!(
+                                        "{}@{} is not a supervisor of your own Cassy Cloud \
+                                         account (or its account could not be confirmed); this \
+                                         project's peers.same_repo_scope is own, so only your own \
+                                         supervisors are messaged. Nothing was sent.",
+                                        envelope.sender_name, envelope.machine
+                                    ),
+                                ));
                             }
-                            None => None,
+                            let original = peers
+                                .iter()
+                                .find(|peer| peer.agent_id == envelope.sender_agent_id)
+                                .map(|peer| (peer, false))
+                                .or_else(|| {
+                                    ended
+                                        .iter()
+                                        .find(|peer| peer.agent_id == envelope.sender_agent_id)
+                                        .map(|peer| (peer, true))
+                                });
+                            match original {
+                                Some((original, was_ended)) => {
+                                    match Self::slot_holder(&peers, original, was_ended)? {
+                                        (Some(successor), Some(note)) => Some((successor, note)),
+                                        _ => None,
+                                    }
+                                }
+                                None => None,
+                            }
                         }
+                        _ if own_only => {
+                            return Err(Self::error(
+                                ErrorCode::INVALID_REQUEST,
+                                format!(
+                                    "{}@{} is not a supervisor of your own Cassy Cloud account \
+                                     (or its account could not be confirmed); this project's \
+                                     peers.same_repo_scope is own, so only your own supervisors \
+                                     are messaged. Nothing was sent.",
+                                    envelope.sender_name, envelope.machine
+                                ),
+                            ));
+                        }
+                        _ => None,
                     }
-                    _ => None,
                 }
-            } else {
-                None
+                peer_mailbox::PeerScope::User => {
+                    let (root, self_id) = (cas_root.clone(), sender.id.clone());
+                    let discovery = tokio::task::spawn_blocking(move || {
+                        discover_user_peers(&root, Some(&self_id))
+                    })
+                    .await
+                    .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+                    match discovery {
+                        Ok(UserPeerDiscovery::Found { peers, ended, .. }) => {
+                            let original = peers
+                                .iter()
+                                .find(|peer| peer.agent_id == envelope.sender_agent_id)
+                                .map(|peer| (peer, false))
+                                .or_else(|| {
+                                    ended
+                                        .iter()
+                                        .find(|peer| peer.agent_id == envelope.sender_agent_id)
+                                        .map(|peer| (peer, true))
+                                });
+                            match original {
+                                Some((original, was_ended)) => {
+                                    match Self::slot_holder(&peers, original, was_ended)? {
+                                        (Some(successor), Some(note)) => Some((successor, note)),
+                                        _ => None,
+                                    }
+                                }
+                                None => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                }
             };
             let (sender_id, sender_name) = (sender.id.clone(), sender.name.clone());
             let message = self.peer_body(message, attachment).await?;

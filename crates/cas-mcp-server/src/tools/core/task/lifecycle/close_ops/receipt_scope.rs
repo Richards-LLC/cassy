@@ -1591,6 +1591,301 @@ mod tests {
         );
     }
 
+    /// cas-6803: full workspace inventory without source-text prefiltering
+    /// discovers cross-crate `#[path]` and `include!` targets, root packages
+    /// with workspace members, touched nested/excluded crates (including via
+    /// Cargo.toml), and multi-root siblings without pulling in unrelated vendor
+    /// crates. Lib-only receipts fail and matching target receipts clear.
+    #[test]
+    fn class_audit_covers_cross_crate_includes_root_members_and_touched_nested_excluded_cas_6803() {
+        use crate::factory_worker_check::{Selection, TestTarget};
+
+        let parse_prescribed_all = |text: &str| -> Vec<Selection> {
+            text.split('`')
+                .skip(1)
+                .step_by(2)
+                .filter_map(|cmd| cmd.split_once(" -- ").map(|(_, rest)| rest))
+                .map(|rest| {
+                    let (before_filter, filter) = match rest.split_once(" -E '") {
+                        Some((head, tail)) => (head, Some(tail.trim_end_matches('\''))),
+                        None => (rest, None),
+                    };
+                    let mut args: Vec<String> = before_filter.split_whitespace().map(str::to_owned).collect();
+                    if let Some(filter) = filter {
+                        args.push("-E".into());
+                        args.push(filter.to_owned());
+                    }
+                    Selection::parse(&args).expect("prescribed command must parse")
+                })
+                .collect()
+        };
+
+        // 1. Cross-crate #[path] and include! sharing a source file owned by a
+        // touched lib crate and an untouched crate's integration harnesses
+        // (mirroring cas-cli/tests/integration/factory.rs -> crates/cas-runtime).
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        let repo = root.join("worktrees/shared-sources");
+        let git = |repo: &Path, args: &[&str]| {
+            let output = crate::bounded_process::Command::new("git").current_dir(repo)
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        let write_tree = |repo: &Path, files: &[(&str, &str)]| {
+            for (path, body) in files {
+                let full = repo.join(path);
+                std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+                std::fs::write(&full, body).unwrap();
+            }
+        };
+        write_tree(&repo, &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"cas-cli\", \"crates/*\"]\n"),
+            ("crates/cas-runtime/Cargo.toml", "[package]\nname = \"cas-runtime\"\nversion = \"0.1.0\"\n"),
+            ("crates/cas-runtime/src/lib.rs", "pub fn f() {}\nmod test_env_guard;\ninclude!(\"shared_inc.rs\");\n"),
+            ("crates/cas-runtime/src/test_env_guard.rs", "#[test] fn guard_case() {}\n"),
+            ("crates/cas-runtime/src/shared_inc.rs", "#[test] fn inc_case() {}\n"),
+            ("cas-cli/Cargo.toml", "[package]\nname = \"cas\"\nversion = \"0.1.0\"\nautotests = false\n[[test]]\nname = \"integration_factory\"\npath = \"tests/integration/factory.rs\"\n[[test]]\nname = \"inc_harness\"\npath = \"tests/inc_harness.rs\"\n"),
+            ("cas-cli/src/lib.rs", "pub fn cli() {}\n"),
+            ("cas-cli/tests/integration/factory.rs", "#[path = \"../../../crates/cas-runtime/src/test_env_guard.rs\"]\nmod test_env_guard;\n"),
+            ("cas-cli/tests/inc_harness.rs", "include!(\"../../crates/cas-runtime/src/shared_inc.rs\");\n"),
+            ("vendor/dep/Cargo.toml", "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n"),
+            ("vendor/dep/src/lib.rs", "#[test] fn guard_case() {}\n#[test] fn inc_case() {}\n"),
+        ]);
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "base"]);
+        let base = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", &base]);
+        std::fs::write(
+            repo.join("crates/cas-runtime/src/lib.rs"),
+            "pub fn f() { let _ = 1; }\nmod test_env_guard;\ninclude!(\"shared_inc.rs\");\n",
+        ).unwrap();
+        git(&repo, &["commit", "-qam", "touch cas-runtime lib only"]);
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        let changed = vec!["crates/cas-runtime/src/lib.rs".to_string()];
+
+        let mut task = Task::new("cas-6803-shared".into(), "shared sources class audit".into());
+        task.notes = "[2026-12-24 10:00] ✅ DECISION no changelog: fixture".into();
+        let store = crate::store::open_task_store(&root).unwrap();
+        store.add(&task).unwrap();
+
+        for (filter, harness) in [
+            ("test(guard_case)", "integration_factory"),
+            ("test(inc_case)", "inc_harness"),
+        ] {
+            store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": filter})).unwrap();
+            crate::factory_worker_check::record_passing_test_for_tests(&root, &repo, &head, "cas-runtime", filter);
+            let refusals = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+            let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED"))
+                .expect("shared source harness must stay uncovered after lib-only receipt");
+            assert_eq!(
+                parse_prescribed_all(class_refusal),
+                vec![Selection::Test {
+                    package: "cas".into(),
+                    target: TestTarget::Test(harness.into()),
+                    filter: Some(filter.into()),
+                    workspace: None,
+                }]
+            );
+            crate::factory_worker_check::record_passing_harness_test_for_tests(
+                &root, &repo, &head, "cas", Some(harness), filter,
+            );
+            let after = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+            assert!(after.is_empty(), "matching harness receipt clears {filter}: {after:?}");
+        }
+
+        // 2. Root package with workspace members + touched nested crate under an
+        // outer [package] + touched excluded crate (via Cargo.toml) + touched
+        // excluded crate inside an excluded nested workspace.
+        let repo2 = root.join("worktrees/root-and-nested");
+        write_tree(&repo2, &[
+            ("Cargo.toml", "[package]\nname = \"root-pkg\"\nversion = \"0.1.0\"\n[workspace]\nmembers = [\"crates/member\"]\nexclude = [\"crates/excluded\", \"tools\"]\n"),
+            ("src/lib.rs", "pub fn root_fn() {}\n#[test] fn root_and_member() {}\n"),
+            ("tests/root_h.rs", "#[test] fn root_and_member() {}\n"),
+            ("crates/member/Cargo.toml", "[package]\nname = \"member\"\nversion = \"0.1.0\"\n"),
+            ("crates/member/src/lib.rs", "pub fn m() {}\n"),
+            ("crates/member/tests/member_h.rs", "#[test] fn root_and_member() {}\n"),
+            ("crates/member/nested/Cargo.toml", "[package]\nname = \"nested\"\nversion = \"0.1.0\"\n"),
+            ("crates/member/nested/src/lib.rs", "pub fn n() {}\n#[test] fn nested_case() {}\n"),
+            ("crates/member/nested/tests/nested_h.rs", "#[test] fn nested_case() {}\n"),
+            ("crates/excluded/Cargo.toml", "[package]\nname = \"excluded\"\nversion = \"0.1.0\"\n"),
+            ("crates/excluded/src/lib.rs", "pub fn ex() {}\n#[test] fn excluded_case() {}\n"),
+            ("crates/excluded/tests/excluded_h.rs", "#[test] fn excluded_case() {}\n"),
+            ("tools/Cargo.toml", "[workspace]\nmembers = [\"member\"]\nexclude = [\"excluded\"]\n"),
+            ("tools/member/Cargo.toml", "[package]\nname = \"tool-member\"\nversion = \"0.1.0\"\n"),
+            ("tools/member/src/lib.rs", "pub fn tm() {}\n"),
+            ("tools/member/tests/tool_h.rs", "#[test] fn tool_case() {}\n"),
+            ("tools/excluded/Cargo.toml", "[package]\nname = \"tool-excluded\"\nversion = \"0.1.0\"\n"),
+            ("tools/excluded/src/lib.rs", "pub fn te() {}\n#[test] fn tool_case() {}\n"),
+            ("tools/excluded/tests/tool_ex_h.rs", "#[test] fn tool_case() {}\n"),
+            ("vendor/dep/Cargo.toml", "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n"),
+            ("vendor/dep/src/lib.rs", "#[test] fn root_and_member() {}\n#[test] fn nested_case() {}\n#[test] fn excluded_case() {}\n#[test] fn tool_case() {}\n"),
+        ]);
+        git(&repo2, &["init", "-q", "-b", "main"]);
+        git(&repo2, &["add", "."]);
+        git(&repo2, &["commit", "-qm", "base"]);
+        let base2 = git(&repo2, &["rev-parse", "HEAD"]);
+        git(&repo2, &["update-ref", "refs/remotes/origin/main", &base2]);
+        std::fs::write(repo2.join("src/lib.rs"), "pub fn root_fn() { let _ = 1; }\n#[test] fn root_and_member() {}\n").unwrap();
+        std::fs::write(repo2.join("crates/member/nested/src/lib.rs"), "pub fn n() { let _ = 1; }\n#[test] fn nested_case() {}\n").unwrap();
+        std::fs::write(repo2.join("crates/excluded/Cargo.toml"), "[package]\nname = \"excluded\"\nversion = \"0.1.0\"\n# touch manifest\n").unwrap();
+        std::fs::write(repo2.join("tools/excluded/src/lib.rs"), "pub fn te() { let _ = 1; }\n#[test] fn tool_case() {}\n").unwrap();
+        git(&repo2, &["commit", "-qam", "touch root, nested, excluded manifest, and nested-workspace excluded crate"]);
+        let head2 = git(&repo2, &["rev-parse", "HEAD"]);
+        let changed2 = vec![
+            "src/lib.rs".to_string(),
+            "crates/member/nested/src/lib.rs".to_string(),
+            "crates/excluded/Cargo.toml".to_string(),
+            "tools/excluded/src/lib.rs".to_string(),
+        ];
+
+        // 2a. Root package with members: root-pkg --lib alone leaves root_h and member_h uncovered.
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(root_and_member)"})).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo2, &head2, "root-pkg", "test(root_and_member)");
+        let refusals = park_refusals(&root, &repo2, &task, &changed2, &head2, "main", None);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("root_h and member_h uncovered");
+        assert_eq!(
+            parse_prescribed_all(class_refusal),
+            vec![
+                Selection::Test {
+                    package: "member".into(),
+                    target: TestTarget::Test("member_h".into()),
+                    filter: Some("test(root_and_member)".into()),
+                    workspace: None,
+                },
+                Selection::Test {
+                    package: "root-pkg".into(),
+                    target: TestTarget::Test("root_h".into()),
+                    filter: Some("test(root_and_member)".into()),
+                    workspace: None,
+                },
+            ]
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, &repo2, &head2, "root-pkg", Some("root_h"), "test(root_and_member)",
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, &repo2, &head2, "member", Some("member_h"), "test(root_and_member)",
+        );
+        let after_root = park_refusals(&root, &repo2, &task, &changed2, &head2, "main", None);
+        assert!(after_root.is_empty(), "root + member receipts clear: {after_root:?}");
+
+        // 2b. Touched nested crate under outer [package]: nested --lib alone leaves nested_h uncovered.
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(nested_case)"})).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo2, &head2, "nested", "test(nested_case)");
+        let refusals = park_refusals(&root, &repo2, &task, &changed2, &head2, "main", None);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("nested_h uncovered");
+        assert_eq!(
+            parse_prescribed_all(class_refusal),
+            vec![Selection::Test {
+                package: "nested".into(),
+                target: TestTarget::Test("nested_h".into()),
+                filter: Some("test(nested_case)".into()),
+                workspace: None,
+            }]
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, &repo2, &head2, "nested", Some("nested_h"), "test(nested_case)",
+        );
+        let after_nested = park_refusals(&root, &repo2, &task, &changed2, &head2, "main", None);
+        assert!(after_nested.is_empty(), "nested harness receipt clears: {after_nested:?}");
+
+        // 2c. Touched excluded crate (touched via Cargo.toml): excluded --lib alone leaves excluded_h uncovered.
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(excluded_case)"})).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo2, &head2, "excluded", "test(excluded_case)");
+        let refusals = park_refusals(&root, &repo2, &task, &changed2, &head2, "main", None);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("excluded_h uncovered");
+        assert_eq!(
+            parse_prescribed_all(class_refusal),
+            vec![Selection::Test {
+                package: "excluded".into(),
+                target: TestTarget::Test("excluded_h".into()),
+                filter: Some("test(excluded_case)".into()),
+                workspace: None,
+            }]
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, &repo2, &head2, "excluded", Some("excluded_h"), "test(excluded_case)",
+        );
+        let after_excluded = park_refusals(&root, &repo2, &task, &changed2, &head2, "main", None);
+        assert!(after_excluded.is_empty(), "excluded harness receipt clears: {after_excluded:?}");
+
+        // 2d. Touched excluded crate inside an excluded nested workspace:
+        // preserves both the touched nearest package (tool-excluded) and the
+        // ancestor workspace's sibling member (tool-member).
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(tool_case)"})).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo2, &head2, "tool-excluded", "test(tool_case)");
+        let refusals = park_refusals(&root, &repo2, &task, &changed2, &head2, "main", None);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("tool harnesses uncovered");
+        assert_eq!(
+            parse_prescribed_all(class_refusal),
+            vec![
+                Selection::Test {
+                    package: "tool-excluded".into(),
+                    target: TestTarget::Test("tool_ex_h".into()),
+                    filter: Some("test(tool_case)".into()),
+                    workspace: None,
+                },
+                Selection::Test {
+                    package: "tool-member".into(),
+                    target: TestTarget::Test("tool_h".into()),
+                    filter: Some("test(tool_case)".into()),
+                    workspace: None,
+                },
+            ]
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, &repo2, &head2, "tool-excluded", Some("tool_ex_h"), "test(tool_case)",
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, &repo2, &head2, "tool-member", Some("tool_h"), "test(tool_case)",
+        );
+        let after_tools = park_refusals(&root, &repo2, &task, &changed2, &head2, "main", None);
+        assert!(after_tools.is_empty(), "nested workspace receipts clear: {after_tools:?}");
+
+        // 3. No root Cargo.toml: touching one top-level crate never drops an
+        // untouched top-level sibling crate, while unrelated vendor stays out.
+        let repo3 = root.join("worktrees/multi-root");
+        write_tree(&repo3, &[
+            ("svc-a/Cargo.toml", "[package]\nname = \"svc-a\"\nversion = \"0.1.0\"\n"),
+            ("svc-a/src/lib.rs", "pub fn a() {}\n#[test] fn shared_rootless() {}\n"),
+            ("svc-b/Cargo.toml", "[package]\nname = \"svc-b\"\nversion = \"0.1.0\"\n"),
+            ("svc-b/src/lib.rs", "pub fn b() {}\n"),
+            ("svc-b/tests/b_h.rs", "#[test] fn shared_rootless() {}\n"),
+            ("vendor/dep/Cargo.toml", "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n"),
+            ("vendor/dep/src/lib.rs", "#[test] fn shared_rootless() {}\n"),
+        ]);
+        git(&repo3, &["init", "-q", "-b", "main"]);
+        git(&repo3, &["add", "."]);
+        git(&repo3, &["commit", "-qm", "base"]);
+        let base3 = git(&repo3, &["rev-parse", "HEAD"]);
+        git(&repo3, &["update-ref", "refs/remotes/origin/main", &base3]);
+        std::fs::write(repo3.join("svc-a/src/lib.rs"), "pub fn a() { let _ = 1; }\n#[test] fn shared_rootless() {}\n").unwrap();
+        git(&repo3, &["commit", "-qam", "touch svc-a only"]);
+        let head3 = git(&repo3, &["rev-parse", "HEAD"]);
+        let changed3 = vec!["svc-a/src/lib.rs".to_string()];
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(shared_rootless)"})).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo3, &head3, "svc-a", "test(shared_rootless)");
+        let refusals = park_refusals(&root, &repo3, &task, &changed3, &head3, "main", None);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("svc-b --test b_h uncovered");
+        assert_eq!(
+            parse_prescribed_all(class_refusal),
+            vec![Selection::Test {
+                package: "svc-b".into(),
+                target: TestTarget::Test("b_h".into()),
+                filter: Some("test(shared_rootless)".into()),
+                workspace: None,
+            }]
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, &repo3, &head3, "svc-b", Some("b_h"), "test(shared_rootless)",
+        );
+        let after_multi_root = park_refusals(&root, &repo3, &task, &changed3, &head3, "main", None);
+        assert!(after_multi_root.is_empty(), "sibling top-level harness receipt clears: {after_multi_root:?}");
+    }
+
     #[test]
     fn park_requires_owned_test_stability_with_shared_carry_forward_cas_9e02e() {
         use crate::factory_worker_check::{PassingTests, widened, stability::{self, Identity, Proof}};

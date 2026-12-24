@@ -506,6 +506,28 @@ fn workspace_pattern_matches(pattern: &str, dir: &str) -> Result<bool> {
     Ok(compiled.matches_with(dir, options))
 }
 
+fn is_vendor_dir(dir: &str) -> bool {
+    dir == "vendor" || dir.starts_with("vendor/")
+}
+
+fn workspace_dir_excluded(excludes: &[String], dir: &str) -> Result<bool> {
+    for exc in excludes {
+        if workspace_pattern_matches(exc, dir)? {
+            return Ok(true);
+        }
+        if !exc.is_empty() {
+            let mut cur = dir;
+            while let Some((parent, _)) = cur.rsplit_once('/') {
+                if workspace_pattern_matches(exc, parent)? {
+                    return Ok(true);
+                }
+                cur = parent;
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn expand_workspace_root(
     repo: &Path,
     head: &str,
@@ -545,20 +567,25 @@ fn expand_workspace_root(
                 continue;
             };
             for dir in &tree.manifests {
-                let mut excluded = false;
-                for exc in &excludes {
-                    if workspace_pattern_matches(exc, dir)?
-                        || (!exc.is_empty() && dir.starts_with(&format!("{exc}/")))
-                    {
-                        excluded = true;
-                        break;
-                    }
-                }
-                if !excluded && workspace_pattern_matches(&pattern, dir)? {
+                if !workspace_dir_excluded(&excludes, dir)? && workspace_pattern_matches(&pattern, dir)? {
                     members.insert(dir.clone());
                 }
             }
         }
+    }
+    Ok(())
+}
+
+fn expand_manifest_once(
+    repo: &Path,
+    head: &str,
+    tree: &DeliveredTree,
+    dir: &str,
+    expanded: &mut BTreeSet<String>,
+    members: &mut BTreeSet<String>,
+) -> Result<()> {
+    if expanded.insert(dir.to_owned()) {
+        expand_workspace_root(repo, head, tree, dir, members)?;
     }
     Ok(())
 }
@@ -568,41 +595,17 @@ fn workspace_manifest_dirs(
     head: &str,
     tree: &DeliveredTree,
     paths: &[String],
-) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+) -> Result<BTreeSet<String>> {
     if tree.manifests.is_empty() {
-        return Ok((BTreeSet::new(), BTreeSet::new()));
+        return Ok(BTreeSet::new());
     }
     let mut members = BTreeSet::new();
-    let mut roots = BTreeSet::new();
+    let mut expanded = BTreeSet::new();
     if tree.manifests.contains("") {
-        roots.insert(String::new());
-        expand_workspace_root(repo, head, tree, "", &mut members)?;
-    }
-    let mut extra_roots = BTreeSet::new();
-    for path in paths.iter().filter(|path| path.ends_with(".rs")) {
-        if let Some(dir) = tree.manifest_dir_for_source(path)
-            && !members.contains(&dir)
-        {
-            let mut cur = dir.as_str();
-            let mut root = dir.clone();
-            while let Some((parent, _)) = cur.rsplit_once('/') {
-                if tree.manifests.contains(parent) {
-                    root = parent.to_owned();
-                }
-                cur = parent;
-            }
-            if !roots.contains(&root) {
-                extra_roots.insert(root);
-            }
-        }
-    }
-    for ws_root in extra_roots {
-        roots.insert(ws_root.clone());
-        expand_workspace_root(repo, head, tree, &ws_root, &mut members)?;
-    }
-    if roots.is_empty() {
+        expand_manifest_once(repo, head, tree, "", &mut expanded, &mut members)?;
+    } else {
         for dir in &tree.manifests {
-            if dir == "vendor" || dir.starts_with("vendor/") {
+            if is_vendor_dir(dir) {
                 continue;
             }
             let mut cur = dir.as_str();
@@ -615,18 +618,42 @@ fn workspace_manifest_dirs(
                 cur = parent;
             }
             if !has_ancestor {
-                roots.insert(dir.clone());
-                expand_workspace_root(repo, head, tree, dir, &mut members)?;
+                expand_manifest_once(repo, head, tree, dir, &mut expanded, &mut members)?;
             }
         }
     }
-    Ok((members, roots))
+    for path in paths.iter().filter(|path| {
+        path.ends_with(".rs") || *path == "Cargo.toml" || path.ends_with("/Cargo.toml")
+    }) {
+        let Some(dir) = tree.manifest_dir_for_source(path) else {
+            continue;
+        };
+        if members.contains(&dir) {
+            continue;
+        }
+        let mut ancestors = Vec::new();
+        let mut cur = dir.as_str();
+        while let Some((parent, _)) = cur.rsplit_once('/') {
+            if tree.manifests.contains(parent) {
+                ancestors.push(parent.to_owned());
+            }
+            cur = parent;
+        }
+        for ancestor in ancestors.into_iter().rev() {
+            expand_manifest_once(repo, head, tree, &ancestor, &mut expanded, &mut members)?;
+        }
+        if !members.contains(&dir) {
+            expand_manifest_once(repo, head, tree, &dir, &mut expanded, &mut members)?;
+        }
+    }
+    Ok(members)
 }
 
 /// The Cargo targets `(package, harness)` (`None` is `--lib`) and the class
 /// operands each target owns across workspace crates at `head` (cas-8a5c,
-/// cas-6803). Scans every workspace crate whose Rust sources can match any
-/// operand so a touched crate never shadows an untouched crate's target.
+/// cas-6803). Inventories every workspace package (plus any touched nearest
+/// package omitted by ancestor expansion) before matching operands, so shared
+/// `#[path]`/`include!` sources and untouched crates are never dropped.
 pub fn class_target_operands(
     repo: &Path,
     head: &str,
@@ -643,45 +670,11 @@ pub fn class_target_operands(
         return Ok(BTreeMap::new());
     }
     let tree = delivered_tree(repo, head).context("STABILITY_DELIVERY_TREE")?;
-    let (workspace_manifests, workspace_roots) = workspace_manifest_dirs(repo, head, &tree, paths)?;
+    let workspace_manifests = workspace_manifest_dirs(repo, head, &tree, paths)?;
     if workspace_manifests.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let sources = tree.rust_sources(repo).context("STABILITY_SOURCE_READ")?;
-    let mut candidate_manifests = BTreeSet::new();
-    let mut scan_all_workspace = false;
-    for (path, body) in sources {
-        let relevant = operands.iter().any(|operand| {
-            let value = operand
-                .trim_start_matches("test(")
-                .trim_end_matches(')')
-                .trim_start_matches('=');
-            let mut segments = value.split(':').filter(|segment| !segment.is_empty()).peekable();
-            if segments.peek().is_none() {
-                return true;
-            }
-            segments.any(|segment| path.contains(segment) || body.contains(segment))
-        });
-        if !relevant {
-            continue;
-        }
-        if let Some(dir) = tree.manifest_dir_for_source(path) {
-            if workspace_manifests.contains(&dir) {
-                candidate_manifests.insert(dir);
-            } else if workspace_roots.contains(&dir) {
-                // A shared `.rs` file directly under a virtual workspace root
-                // can be wired into any member crate via `#[path]` or `include!`.
-                scan_all_workspace = true;
-            }
-        }
-    }
-    if scan_all_workspace {
-        candidate_manifests.extend(workspace_manifests);
-    }
-    if candidate_manifests.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let (tests, _) = inventory_for_manifests(repo, head, &tree, &candidate_manifests)?;
+    let (tests, _) = inventory_for_manifests(repo, head, &tree, &workspace_manifests)?;
     let mut map: BTreeMap<(String, Option<String>), Vec<String>> = BTreeMap::new();
     for operand in &operands {
         for test in &tests {

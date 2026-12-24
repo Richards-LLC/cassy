@@ -608,6 +608,55 @@ fn epic_pre_close_derives_anchor_from_target_when_its_branch_is_retired_cas_fe25
 }
 
 #[test]
+fn tracking_only_epic_pre_close_derives_anchor_from_target_without_receipt_cas_0d51() {
+    let dir = init_worker_repo();
+    let p = dir.path();
+    git(p, &["checkout", "-q", "main"]);
+    std::fs::write(p.join("shipped_tracking.rs"), "pub fn shipped_tracking() {}\n").unwrap();
+    git(p, &["add", "shipped_tracking.rs"]);
+    git(p, &["commit", "-q", "-m", "feat: tracking-only child delivery"]);
+    let target_tip = head_sha(p);
+
+    let mut tracking = Task::new("cas-0d51-tracking-epic".to_string(), "tracking epic".to_string());
+    tracking.task_type = TaskType::Epic;
+    tracking.branch = None;
+    tracking.labels = vec![cas_types::TRACKING_ONLY_EPIC_LABEL.to_string()];
+    let evidence = run_declared_pre_close_hook(&tracking, &declared_main_context(p), None, None, false)
+        .expect("a tracking-only epic derives its pre-close anchor from its declared target without commit_receipt");
+    assert_eq!(evidence.task_tip.as_deref(), Some(target_tip.as_str()));
+
+    // Negative control: an unreachable explicit commit_receipt on a tracking-only
+    // epic is still refused rather than falling back to the derived target anchor.
+    git(p, &["checkout", "-q", "-b", "factory/unmerged-probe"]);
+    std::fs::write(p.join("unmerged_probe.rs"), "pub fn unmerged_probe() {}\n").unwrap();
+    git(p, &["add", "unmerged_probe.rs"]);
+    git(p, &["commit", "-q", "-m", "feat: unmerged probe"]);
+    let unmerged_sha = head_sha(p);
+    git(p, &["checkout", "-q", "main"]);
+    assert!(
+        run_declared_pre_close_hook(
+            &tracking,
+            &declared_main_context(p),
+            None,
+            Some(&unmerged_sha),
+            false,
+        )
+        .is_err(),
+        "an explicit unmerged commit_receipt must still fail closed on a tracking-only epic"
+    );
+
+    // Negative control: a plain branchless non-tracking epic still fails closed without a receipt.
+    let mut plain_branchless = Task::new("cas-0d51-plain-epic".to_string(), "plain epic".to_string());
+    plain_branchless.task_type = TaskType::Epic;
+    plain_branchless.branch = None;
+    assert!(
+        run_declared_pre_close_hook(&plain_branchless, &declared_main_context(p), None, None, false)
+            .is_err(),
+        "a non-tracking branchless epic must still require a branch or commit_receipt"
+    );
+}
+
+#[test]
 fn cas892_epic_pre_close_accepts_target_receipt_when_epic_ref_lags() {
     let (dir, _origin) = init_worker_repo_with_origin();
     let p = dir.path();

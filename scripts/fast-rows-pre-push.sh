@@ -98,6 +98,18 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
         printf 'pre-push: reusing proven integration content for %s\n' "${local_sha:0:12}" >&2
         continue
     fi
+    # Publishing a freshly created epic branch that points directly at verified
+    # origin/main introduces no unproven commits; allow it from any checkout
+    # state (including a dirty or unrelated HEAD) while keeping full checks on
+    # updates, unproven commits, local-only main, and factory/* refs (cas-0d51).
+    if [[ "$remote_ref" == refs/heads/epic/* && "$remote_sha" == "$zero" ]]; then
+        origin_main="$(git rev-parse --verify --quiet --end-of-options 'refs/remotes/origin/main^{commit}' 2>/dev/null || :)"
+        if [[ -n "$origin_main" && "$local_sha" == "$origin_main" ]]; then
+            printf 'pre-push: allowing new epic branch %s at verified origin/main (%s)\n' \
+                "${remote_ref#refs/heads/}" "${local_sha:0:12}" >&2
+            continue
+        fi
+    fi
     if [[ -n "${CAS_SKIP_FAST_ROWS:-}" ]]; then
         # Persist the same typed per-code facts that `cas gates report` reads.
         # A skip is accepted only after recording succeeds.

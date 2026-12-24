@@ -345,50 +345,59 @@ pub(crate) fn normalize_branch_ref(reference: &str) -> String {
         .into()
 }
 
-/// Resolve which branch a task integrates into.
+/// Resolve which branch a task integrates into (cas-0d51 / HUNT B1, S6).
 ///
-/// Order (cas-580e): an epic's recorded integration parent wins, then its
-/// coordination branch; a task's own target is next, else it is standalone
-/// and belongs on trunk.
+/// Shares the canonical target-resolution owners (`effective_task_work_target`
+/// / `default_child_work_target_from_epic`, `effective_epic_branch`, and
+/// `get_parent_epic`) with show, spawn, merge, and close so G-149 enforces the
+/// same integration branch:
+/// - pinned task targets (`work_target_pinned`) stay authoritative;
+/// - unpinned children follow the parent epic's live lane before its base;
+/// - branchless tracking-only epics resolve to their declared target (`main`).
 pub(super) fn task_branch_affinity(
     store: &dyn crate::store::TaskStore,
     task: &cas_types::Task,
 ) -> BranchAffinity {
-    fn non_empty(value: Option<&String>) -> Option<String> {
-        value
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    }
+    use crate::tools::core::task::repo_context::{
+        effective_epic_branch, effective_task_work_target,
+    };
 
-    fn epic_parent_or_branch(epic: &cas_types::Task) -> Option<String> {
-        epic.deliverables
+    if task.task_type == cas_types::TaskType::Epic {
+        if let Some(branch) = effective_epic_branch(task) {
+            return BranchAffinity::Branch(branch.to_string());
+        }
+        if let Some(branch) = task
+            .deliverables
             .work_target
             .as_ref()
             .map(|target| target.target_branch.trim())
             .filter(|branch| !branch.is_empty())
-            .map(str::to_string)
-            .or_else(|| non_empty(epic.branch.as_ref()))
+        {
+            return BranchAffinity::Branch(branch.to_string());
+        }
+        return BranchAffinity::Trunk;
     }
 
-    if task.task_type == cas_types::TaskType::Epic
-        && let Some(branch) = epic_parent_or_branch(task)
-    {
-        return BranchAffinity::Branch(branch);
+    let parent_epic = store.get_parent_epic(&task.id).ok().flatten();
+    if let Some(target) = effective_task_work_target(task, parent_epic.as_ref()) {
+        let branch = target.target_branch.trim();
+        if !branch.is_empty() {
+            return BranchAffinity::Branch(branch.to_string());
+        }
     }
-    if let Ok(Some(epic)) = store.get_parent_epic(&task.id)
-        && let Some(branch) = epic_parent_or_branch(&epic)
-    {
-        return BranchAffinity::Branch(branch);
-    }
-    if let Some(target) = task
-        .deliverables
-        .work_target
-        .as_ref()
-        .map(|wt| wt.target_branch.trim())
-        .filter(|b| !b.is_empty())
-    {
-        return BranchAffinity::Branch(target.to_string());
+    if let Some(epic) = parent_epic.as_ref() {
+        if let Some(branch) = effective_epic_branch(epic) {
+            return BranchAffinity::Branch(branch.to_string());
+        }
+        if let Some(branch) = epic
+            .deliverables
+            .work_target
+            .as_ref()
+            .map(|target| target.target_branch.trim())
+            .filter(|branch| !branch.is_empty())
+        {
+            return BranchAffinity::Branch(branch.to_string());
+        }
     }
     BranchAffinity::Trunk
 }

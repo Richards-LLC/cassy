@@ -16,7 +16,7 @@ fn update_result(task: &Task, message: String) -> CallToolResult {
 // Branch-only retargeting preserves a declared repository, but legacy
 // targetless tasks default to the project exactly as public creation does.
 // gate-audit[input]: Validates the requested branch target exists and matches the repository input contract.
-fn branch_update_work_target(
+pub(super) fn branch_update_work_target(
     cas_root: &std::path::Path,
     existing: Option<&cas_types::WorkTarget>,
     branch: &str,
@@ -67,6 +67,93 @@ fn divergent_unparked_target(
     let tip = crate::git_evidence::resolve_branch_sha(&context.repo_root, &reference)?;
     (!crate::git_evidence::git_commit_is_ancestor(&context.repo_root, &start.base_sha, &tip))
         .then_some(reference)
+}
+
+/// Whether `target` diverges from `epic`'s own delivery lane and therefore
+/// must be pinned as task-owned authority (`work_target_pinned = true`).
+///
+/// Targeting the epic's live lane (or a tracking-only epic's own target)
+/// stays unpinned so future lane renames continue to propagate (cas-1cc7).
+pub(super) fn work_target_is_off_epic_lane(
+    target: &cas_types::WorkTarget,
+    epic: &Task,
+) -> bool {
+    if epic
+        .deliverables
+        .work_target
+        .as_ref()
+        .is_some_and(|epic_target| epic_target.repo_selector != target.repo_selector)
+    {
+        return true;
+    }
+    if let Some(lane) = epic.effective_epic_branch() {
+        lane != target.target_branch
+            && epic.branch.as_deref() != Some(target.target_branch.as_str())
+            && !(target.target_branch.starts_with("epic/")
+                && target.target_branch.ends_with(&format!("-{}", epic.id)))
+    } else {
+        super::repo_context::inherited_work_target_from_epic(epic)
+            .is_some_and(|inherited| inherited != *target)
+    }
+}
+
+impl CasCore {
+    pub(super) fn refuse_divergent_unparked_target(
+        &self,
+        task: &Task,
+        target: &cas_types::WorkTarget,
+    ) -> Result<(), McpError> {
+        let Some(base) = divergent_unparked_target(&self.cas_root, task, target) else {
+            return Ok(());
+        };
+        let agents = self.open_agent_store()?;
+        let assignee = task.assignee.as_deref().unwrap_or_else(|| {
+            &task
+                .deliverables
+                .factory_branch_start
+                .as_ref()
+                .expect("validated start")
+                .assignee
+        });
+        let worker = super::resolve_agent_identity(agents.as_ref(), assignee);
+        let name = worker.as_ref().map_or(assignee, |worker| worker.name.as_str());
+        let branch = format!(
+            "{}-retarget",
+            crate::factory_isolation::worker_task_branch(name, &task.id)
+        );
+        let reason = "Approve divergent unparked target migration while preserving the old lane";
+        let target_update = serde_json::json!({
+            "action":"update", "id":task.id, "proof_scope_fix":true,
+            "target_branch":target.target_branch, "reason":reason,
+        });
+        let rebind = serde_json::json!({
+            "action":"rebind_branch", "id":task.id, "branch":branch, "reason":reason,
+        });
+        let prefix = self.guidance_prefix();
+        let mut recovery = serde_json::json!({
+            "target_update":target_update, "branch":branch, "base":base, "rebind":rebind,
+        });
+        let prepare = if task.status == TaskStatus::Open {
+            recovery["start"] = serde_json::json!({"action":"start", "id":task.id});
+            format!(
+                "The assigned worker first runs `{prefix}task action=start id={}` on the unchanged old lane. ",
+                task.id
+            )
+        } else {
+            String::new()
+        };
+        Err(McpError {
+            code: ErrorCode::INVALID_PARAMS,
+            message: Cow::from(crate::gates::tag("G-151", format!(
+                "WORK TARGET MIGRATION REQUIRED: task {} has a recorded start outside {base}. No task fields were changed. Preserve its old branch and any dirty or foreign work; do not reset it. {prepare}A live supervisor runs `{prefix}task action=update id={} proof_scope_fix=true target_branch={} reason=\"<approval>\"`. Create a clean replacement branch `{branch}` from `{base}`, then the supervisor runs `{prefix}task action=rebind_branch id={} branch={branch} reason=\"<approval>\"` before the worker starts again. Rebind refuses dirty work or an old lane with unpreserved delivery.",
+                task.id, task.id, target.target_branch, task.id,
+            ))),
+            data: Some(serde_json::json!({
+                "rule_id":"unparked_target_base_migration",
+                "recovery":recovery,
+            })),
+        })
+    }
 }
 
 
@@ -1010,6 +1097,24 @@ impl CasCore {
             crate::finding_triage::normalize_labels(&main_journeys, &mut triaged_labels,
                 &format!("{}\n{}", task.notes, req.notes.as_deref().unwrap_or_default()))
         } else { None };
+        // Normalization drops an unknown axis word and a reach without a
+        // recorded repro; reporting that as success hid the refusal (cas-857a).
+        let dropped = req.labels.as_deref().unwrap_or_default().split(',').map(str::trim)
+            .filter(|label| !label.is_empty() && !triaged_labels.iter().any(|kept| kept == label))
+            .collect::<Vec<_>>();
+        if !dropped.is_empty() {
+            return Err(McpError {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from(format!(
+                    "FINDING UPDATE REJECTED: {} would not be stored. No task fields were changed. Use one label per axis: severity:money|data_loss|broken|awkward|cosmetic and reach:main|secondary|theoretical. Reach main or secondary needs a recorded reproduction; pass repro=\"<command and wrong output>\" in this update. Omit runtime-repro and triage-backlog, which are derived.",
+                    dropped.join(", "),
+                )),
+                data: Some(serde_json::json!({
+                    "rule_id": "finding_labels_not_applied", "dropped": dropped,
+                    "labels": task.labels, "priority": task.priority.0, "applied_fields": [],
+                })),
+            });
+        }
         if let Some((requested, derived)) = req.priority.zip(derived_priority)
             && let Some(notice) = crate::finding_triage::priority_not_applied(
                 &triaged_labels, Priority(requested.min(4) as i32), derived, task.priority)
@@ -1075,6 +1180,42 @@ impl CasCore {
         // merely because a stale code anchor is no longer resolvable.
         // cas-c85e: an explicit target in this same call outranks the
         // WorkTarget an epic move would otherwise inherit.
+        let resulting_tracking_only = task.task_type == TaskType::Epic
+            && triaged_labels
+                .iter()
+                .any(|label| label.eq_ignore_ascii_case(cas_types::TRACKING_ONLY_EPIC_LABEL));
+        if resulting_tracking_only {
+            if let Some(branch) = task
+                .branch
+                .as_deref()
+                .map(str::trim)
+                .filter(|branch| !branch.is_empty())
+            {
+                return Err(McpError {
+                    code: ErrorCode::INVALID_PARAMS,
+                    message: Cow::from(format!(
+                        "TRACKING-ONLY EPIC REJECTED: epic {} already has recorded branch `{branch}`; a tracking-only epic cannot carry an epic branch.",
+                        task.id
+                    )),
+                    data: None,
+                });
+            }
+            let resulting_target_branch = target_branch.or_else(|| {
+                task.deliverables
+                    .work_target
+                    .as_ref()
+                    .map(|target| target.target_branch.as_str())
+            });
+            if super::lifecycle::epic_lane::adopted_epic_lane(resulting_target_branch).is_some() {
+                return Err(McpError {
+                    code: ErrorCode::INVALID_PARAMS,
+                    message: Cow::from(
+                        "TRACKING-ONLY EPIC REJECTED: a tracking-only epic creates no epic branch and cannot target an `epic/` branch.",
+                    ),
+                    data: None,
+                });
+            }
+        }
         let work_target_supplied = target_repo.is_some() || target_branch.is_some();
         let branch_only_target = if target_repo.is_none() {
             target_branch.map(|branch| branch_update_work_target(
@@ -1244,54 +1385,19 @@ impl CasCore {
             }
             if task.deliverables.work_target != previous_target
                 && let Some(target) = task.deliverables.work_target.as_ref()
-                && let Some(base) = divergent_unparked_target(&self.cas_root, &task, target)
             {
-                let agents = self.open_agent_store()?;
-                let assignee = task.assignee.as_deref().unwrap_or_else(||
-                    &task.deliverables.factory_branch_start.as_ref().expect("validated start").assignee);
-                let worker = super::resolve_agent_identity(agents.as_ref(), assignee);
-                let name = worker.as_ref().map_or(assignee, |worker| worker.name.as_str());
-                let branch = format!("{}-retarget", crate::factory_isolation::worker_task_branch(name, &task.id));
-                let reason = "Approve divergent unparked target migration while preserving the old lane";
-                let target_update = serde_json::json!({
-                    "action":"update", "id":task.id, "proof_scope_fix":true,
-                    "target_branch":target.target_branch, "reason":reason,
-                });
-                let rebind = serde_json::json!({
-                    "action":"rebind_branch", "id":task.id, "branch":branch, "reason":reason,
-                });
-                let prefix = self.guidance_prefix();
-                let mut recovery = serde_json::json!({
-                    "target_update":target_update, "branch":branch, "base":base, "rebind":rebind,
-                });
-                let prepare = if task.status == TaskStatus::Open {
-                    recovery["start"] = serde_json::json!({"action":"start", "id":task.id});
-                    format!("The assigned worker first runs `{prefix}task action=start id={}` on the unchanged old lane. ", task.id)
-                } else { String::new() };
-                return Err(McpError {
-                    code: ErrorCode::INVALID_PARAMS,
-                    message: Cow::from(crate::gates::tag("G-151", format!(
-                        "WORK TARGET MIGRATION REQUIRED: task {} has a recorded start outside {base}. No task fields were changed. Preserve its old branch and any dirty or foreign work; do not reset it. {prepare}A live supervisor runs `{prefix}task action=update id={} proof_scope_fix=true target_branch={} reason=\"<approval>\"`. Create a clean replacement branch `{branch}` from `{base}`, then the supervisor runs `{prefix}task action=rebind_branch id={} branch={branch} reason=\"<approval>\"` before the worker starts again. Rebind refuses dirty work or an old lane with unpreserved delivery.",
-                        task.id, task.id, target.target_branch, task.id,
-                    ))),
-                    data: Some(serde_json::json!({
-                        "rule_id":"unparked_target_base_migration",
-                        "recovery":recovery,
-                    })),
-                });
+                self.refuse_divergent_unparked_target(&task, target)?;
             }
-            // cas-7305: an explicit retarget off the parent epic's lane, such
-            // as to trunk, is the task's own delivery authority, and
-            // worktree_merge accepts it without allow_trunk. A target on the
-            // epic's lane stays inherited, so it follows a lane rename (cas-1cc7).
+            // cas-7305 / cas-0d51: an explicit retarget off the parent epic's
+            // lane, such as to trunk, is the task's own delivery authority, and
+            // worktree_merge accepts it without allow_trunk. Explicitly targeting
+            // the epic's live lane clears any prior pin so it follows a lane
+            // rename (cas-1cc7).
             if let Some(target) = task.deliverables.work_target.as_ref()
                 && let Some(epic) = task_store.get_parent_epic(&task.id).ok().flatten()
-                && epic.effective_epic_branch().is_some_and(|lane| lane != target.target_branch)
-                && epic.branch.as_deref() != Some(target.target_branch.as_str())
-                && !(target.target_branch.starts_with("epic/")
-                    && target.target_branch.ends_with(&format!("-{}", epic.id)))
             {
-                task.deliverables.work_target_pinned = true;
+                task.deliverables.work_target_pinned =
+                    work_target_is_off_epic_lane(target, &epic);
             }
             refresh_epic_lane_binding(&mut task);
             changes.push("work_target");
@@ -1848,6 +1954,7 @@ impl CasCore {
                     changes.push("factory_branch_start");
                 }
                 task.deliverables.work_target = Some(target);
+                task.deliverables.work_target_pinned = false;
                 changes.push("work_target");
             } else if !already_matches && !epic_id.is_empty() && !work_target_supplied
                 && let Some(target) = task.deliverables.work_target.as_ref()

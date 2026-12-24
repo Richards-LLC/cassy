@@ -1081,6 +1081,37 @@ fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run(
     assert!(ci.contains(&format!("msg {red_new}")), "{ci}");
     assert!(!ci.contains(&format!("msg {red_old}")), "{ci}");
 
+    // cas-6ef5: a fresh named repair artifact + live supervisor decision clears
+    // changes requested; revoking the artifact restores it.
+    let art_store = cas_store::SqliteArtifactStore::open(&root).unwrap();
+    let repair_art = art_store
+        .record_local(&cas_store::NewArtifact {
+            id: "art-6ef5state".into(),
+            task_id: delivery.id.clone(),
+            name: "backfill.sql".into(),
+            mime: "application/octet-stream".into(),
+            size_bytes: 32,
+            sha256: "a".repeat(64),
+        })
+        .unwrap();
+    assert!(field_line("merge:").contains("cas-68d8-delivery changes requested"));
+    let art_decision = cas_types::Event::new(
+        cas_types::EventType::TaskNoteAdded,
+        cas_types::EventEntityType::Task,
+        &delivery.id,
+        "Accept backfill.sql",
+    )
+    .with_metadata(serde_json::json!({
+        "note_type": "decision",
+        "supervisor_decision": "Accept backfill.sql for same-commit re-review",
+    }));
+    events.record(&art_decision).unwrap();
+    assert_eq!(field_line("merge:"), "merge: none");
+    art_store
+        .revoke(&repair_art.id, &supervisor.id, "revoked")
+        .unwrap();
+    assert!(field_line("merge:").contains("cas-68d8-delivery changes requested"));
+
     delivery.acceptance_criteria = "amended AC1".into();
     tasks.update(&delivery).unwrap();
     let decision = cas_types::Event::new(

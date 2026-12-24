@@ -363,6 +363,19 @@ impl CasCore {
                     data: None,
                 }
             })?;
+        let tracking_only_epic = task_type == TaskType::Epic
+            && labels
+                .iter()
+                .any(|label| label.eq_ignore_ascii_case(cas_types::TRACKING_ONLY_EPIC_LABEL));
+        if tracking_only_epic && epic_lane::adopted_epic_lane(target_branch).is_some() {
+            return Err(McpError {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from(
+                    "TRACKING-ONLY EPIC REJECTED: a tracking-only epic creates no epic branch and cannot target an `epic/` branch. Omit target_branch (defaults to trunk) or remove the `tracking-only` label.",
+                ),
+                data: None,
+            });
+        }
         let declared_work_target =
             super::repo_context::declare_work_target(&self.cas_root, target_repo, target_branch)
                 .map_err(|message| McpError {
@@ -421,7 +434,7 @@ impl CasCore {
             (target.clone(), None)
         } else if let Some(target) = inherited_from_epic.or(declared_work_target) {
             (Some(target), None)
-        } else if task_type == TaskType::Epic {
+        } else if task_type == TaskType::Epic && !tracking_only_epic {
             // The branch created below is the epic's canonical WorkTarget.
             // A standalone trunk default here would persist `main` first and
             // prevent that branch from replacing it (cas-70ec).
@@ -710,13 +723,26 @@ impl CasCore {
         // GH #1216 (cas-cf8e0): an explicit `epic/` target_branch is the
         // epic's lane. Record it as epic.branch, which children and
         // worktree_merge follow, and create no auto lane.
+        // cas-0d51: tracking-only epics intentionally stay branchless so
+        // children deliver directly to the epic's target branch (typically main).
         let new_epic_without_branch = task.task_type == crate::types::TaskType::Epic
+            && !task.is_tracking_only_epic()
             && task.branch.as_deref().unwrap_or("").is_empty();
         let adopted_lane = new_epic_without_branch
             .then(|| epic_lane::adopted_epic_lane(target_branch))
             .flatten()
             .zip(task.deliverables.work_target.as_ref());
-        let branch_info = if let Some((lane, target)) = adopted_lane {
+        let branch_info = if task.is_tracking_only_epic() {
+            let landing = task
+                .deliverables
+                .work_target
+                .as_ref()
+                .map(|target| format!("{} @ {}", target.repo_selector, target.target_branch))
+                .unwrap_or_else(|| "default trunk".to_string());
+            Some(format!(
+                "\n\n📋 Tracking-only epic: no epic branch created; children deliver directly to {landing}."
+            ))
+        } else if let Some((lane, target)) = adopted_lane {
             let context = super::repo_context::resolve_repo_context(&self.cas_root, target)
                 .map_err(|message| McpError {
                     code: ErrorCode::INVALID_PARAMS,
@@ -2260,7 +2286,9 @@ impl CasCore {
             // This ensures we can't stop while epic subtasks remain incomplete
             let _ = agent_store.add_working_epic(&agent_id, &req.id);
 
-            if let Some(manager) = self.worktree_manager() {
+            if !task.is_tracking_only_epic()
+                && let Some(manager) = self.worktree_manager()
+            {
                 match manager.create_for_epic(&req.id, Some(&agent_id)) {
                     Ok(worktree) => {
                         // Store the worktree record

@@ -291,25 +291,32 @@ pub(crate) fn run_declared_pre_close_hook(
                 commit_is_merged_into_parent(repo, commit, &repo_context.target_branch)
             }
     };
-    let derived_epic_anchor = (worker_worktree_path.is_none()
+    let derived_epic_anchor = if worker_worktree_path.is_none()
         && task.task_type == TaskType::Epic
-        && normalized_receipt.is_none())
-        .then(|| task.branch.as_deref())
-        .flatten()
-        .and_then(|epic_branch| {
-            resolve_epic_close_anchor(
-                receipt_repo,
-                epic_branch,
-                &repo_context.target_branch,
-            )
-            .or_else(|| {
-                (is_safe_git_refname(epic_branch)
-                    && resolve_branch_sha(receipt_repo, &preferred_diff_target_ref(receipt_repo, epic_branch))
+        && normalized_receipt.is_none()
+    {
+        if let Some(epic_branch) = task.branch.as_deref() {
+            resolve_epic_close_anchor(receipt_repo, epic_branch, &repo_context.target_branch)
+                .or_else(|| {
+                    (is_safe_git_refname(epic_branch)
+                        && resolve_branch_sha(
+                            receipt_repo,
+                            &preferred_diff_target_ref(receipt_repo, epic_branch),
+                        )
                         .is_none())
-                .then(|| resolve_branch_sha(receipt_repo, &live_target_ref))
-                .flatten()
-            })
-        });
+                    .then(|| resolve_branch_sha(receipt_repo, &live_target_ref))
+                    .flatten()
+                })
+        } else if task.is_tracking_only_epic() {
+            // cas-0d51: a tracking-only epic has no epic branch; its delivered
+            // children land directly on its declared target branch (typically main).
+            resolve_branch_sha(receipt_repo, &live_target_ref)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let (execution_root, worktree_branch, task_tip, lint_parent) = match worker_worktree_path {
         Some(path) => {
             let head_branch = git_branch_name(path).ok_or_else(|| {
@@ -466,14 +473,16 @@ pub(crate) fn run_declared_pre_close_hook(
                      executable gate was run."
                         .to_string()
                 })?;
+            let evidence_source = if normalized_receipt.is_some() {
+                "commit_receipt"
+            } else if derived_epic_anchor.is_some() {
+                "derived_epic_anchor"
+            } else {
+                "factory_branch_anchor"
+            };
             if !git_ref_exists(&repo_context.repo_root, tip) {
                 return Err(format!(
-                    "PRE-CLOSE HOOK CONTEXT REJECTED: task commit evidence `{tip}` from {} does not resolve in the declared repository; live target_branch `{}` resolved as `{}` ({}). No close-time executable gate was run.",
-                    if normalized_receipt.is_some() {
-                        "commit_receipt"
-                    } else {
-                        "factory_branch_anchor"
-                    },
+                    "PRE-CLOSE HOOK CONTEXT REJECTED: task commit evidence `{tip}` from {evidence_source} does not resolve in the declared repository; live target_branch `{}` resolved as `{}` ({}). No close-time executable gate was run.",
                     repo_context.target_branch,
                     live_target_ref,
                     live_target_source,
@@ -499,11 +508,7 @@ pub(crate) fn run_declared_pre_close_hook(
                 return Err(pre_close_unreachable_rejection(
                     &task.id,
                     tip,
-                    if normalized_receipt.is_some() {
-                        "commit_receipt"
-                    } else {
-                        "factory_branch_anchor"
-                    },
+                    evidence_source,
                     &repo_context.target_branch,
                     &live_target_ref,
                     live_target_source,

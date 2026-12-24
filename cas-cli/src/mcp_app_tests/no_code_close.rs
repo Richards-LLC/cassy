@@ -1332,7 +1332,10 @@ async fn epic_retarget_rebinds_unchanged_started_source_before_no_delivery_close
         )).unwrap();
     }
     let retarget = if via_dep_add {
-        serde_json::json!({"action":"dep_add", "id":id, "to_id":"cas-aac3-new", "dep_type":"parent"})
+        serde_json::json!({
+            "action":"dep_add", "id":id, "to_id":"cas-aac3-new",
+            "dep_type":"parent", "target_branch":"epic/next",
+        })
     } else {
         serde_json::json!({"action":"update", "id":id, "epic":"cas-aac3-new"})
     };

@@ -317,7 +317,9 @@ pub(crate) fn write_manifest(dir: &Path, manifest: &PairManifest) -> anyhow::Res
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer_pretty(&mut file, manifest)?;
     file.write_all(b"\n")?;
-    file.as_file().sync_all()?;
+    // No fsync: on a busy disk it held a timed-out capture seconds past its
+    // budget (cas-832b). The rename is atomic, the images are not synced
+    // either, and readers report a damaged manifest for recapture.
     file.persist(dir.join("pairs.json"))?;
     Ok(())
 }

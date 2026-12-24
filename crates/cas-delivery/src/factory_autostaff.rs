@@ -45,8 +45,6 @@ Reproduce on main first; if it is already fixed, block the task citing the fixin
 Make the smallest fix at the source, add one test through the real path, \
 add a changelog.d fragment, run the affected tests once on the final commit, then park.";
 
-/// Spawns still booting count against the cap for this long.
-const IN_FLIGHT_WINDOW_MINUTES: i64 = 30;
 /// Refused spawns tried per pass before waiting for the next change.
 const MAX_REFUSALS_PER_PASS: usize = 3;
 const SAMPLE_RETENTION_HOURS: i64 = 48;
@@ -200,7 +198,7 @@ pub async fn staff_pass(cas_root: &Path, session: &str) -> Vec<Decision> {
         .into_iter()
         .filter(|row| {
             !row.state.is_terminal()
-                && now - row.created_at < Duration::minutes(IN_FLIGHT_WINDOW_MINUTES)
+                && now - row.created_at < Duration::minutes(cas_workflow::factory_build_routing::SPAWN_IN_FLIGHT_MINUTES)
         })
         .collect();
     let mut state = load_state(cas_root, session);

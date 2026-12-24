@@ -402,6 +402,10 @@ async fn gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940() {
         }
     }
 
+    // No daemon drains this queue, and a queued spawn holds a worker slot:
+    // each group of independent scenarios starts with an empty queue.
+    queue.clear().unwrap();
+
     // B: Neutral shared base dirs + stale local folders lacking auth.json / .credentials.json / fresh models_cache.json.
     let claude_base = env.home().join(".cas/claude-base");
     let codex_base = env.home().join(".cas/codex-base");
@@ -704,6 +708,10 @@ exit 1
     let spec: cas_mux::WorkerSpec = serde_json::from_str(queue.peek(32).unwrap().last().unwrap().worker_spec.as_deref().unwrap()).unwrap();
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
 
+    // No daemon drains this queue, and a queued spawn holds a worker slot:
+    // each group of independent scenarios starts with an empty queue.
+    queue.clear().unwrap();
+
     // 4. Claude exhausted (95%) + Agy in hub cooldown -> lane=standard shifts to Codex automatically.
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
         {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
@@ -822,6 +830,8 @@ exit 1
         status_no_agy_text.contains("Quota headroom: claude 80% left · codex 50% left · agy unavailable"),
         "{status_no_agy_text}"
     );
+
+    queue.clear().unwrap();
 
     // 4d. End-to-end lane=heavy model cooldown fallback:
     //     - claude-fable-5-2 cooled down -> intra-harness fallback to the stock model
@@ -1011,6 +1021,8 @@ exit 1
         {"provider": "antigravity", "email": "a@example.com", "disabled": false, "unavailable": false},
     ]})
     .to_string();
+
+    queue.clear().unwrap();
 
     // 8a. Global enabled = false with user dashboard set (hub says Claude/Codex
     //     95% used, Agy 80% left): stays on Claude (never unprobed `agy`).

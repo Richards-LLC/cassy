@@ -552,3 +552,105 @@ fn cas_2c0b_assigning_first_child_publishes_unpublished_epic() {
     }
     assert!(unpublished.is_empty(), "first assignment left the epic lane off origin via: {unpublished:?}");
 }
+
+/// cas-0d51: publishing a freshly created epic branch at verified origin/main
+/// succeeds through the real fast-rows pre-push hook even when the supervisor
+/// checkout is dirty on an unrelated branch (leaving dirty files intact),
+/// while a new epic branch carrying unproven commits is still refused [H-38].
+#[cfg(unix)]
+#[test]
+fn cas_0d51_publishes_new_epic_at_origin_main_from_dirty_unrelated_checkout_and_refuses_unproven() {
+    use std::os::unix::fs::PermissionsExt;
+
+    with_fixture(|repo, origin, root, base| {
+        let scripts_dst = repo.join("scripts");
+        std::fs::create_dir_all(&scripts_dst).unwrap();
+        for (name, body) in [
+            (
+                "fast-rows-pre-push.sh",
+                include_str!("../../../scripts/fast-rows-pre-push.sh"),
+            ),
+            (
+                "worker-run.sh",
+                include_str!("../../../scripts/worker-run.sh"),
+            ),
+            (
+                "classify-web-inputs.py",
+                include_str!("../../../scripts/classify-web-inputs.py"),
+            ),
+        ] {
+            std::fs::write(scripts_dst.join(name), body).unwrap();
+        }
+        let hook = repo.join(".git/hooks/pre-push");
+        std::fs::write(
+            &hook,
+            "#!/bin/sh\nexec bash scripts/fast-rows-pre-push.sh \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Prepare a second unpublished epic carrying an unproven commit ahead of origin/main.
+        git(repo, &["checkout", "-q", "-b", "epic/unproven", base]);
+        std::fs::write(repo.join("unproven.txt"), "unproven commit\n").unwrap();
+        git(repo, &["add", "unproven.txt"]);
+        git(repo, &["commit", "-q", "-m", "unproven epic change"]);
+        let mut unproven = cas_types::Task::new("cas-unproven".into(), "Unproven epic".into());
+        unproven.task_type = cas_types::TaskType::Epic;
+        unproven.branch = Some("epic/unproven".into());
+        unproven.deliverables.epic_branch_origin =
+            crate::mcp::tools::core::task::lifecycle::epic_lane::branch_origin("epic/unproven");
+        unproven.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:publication-test".into(),
+            target_branch: "main".into(),
+        });
+        crate::store::open_task_store(root)
+            .unwrap()
+            .add(&unproven)
+            .unwrap();
+
+        // Move the supervisor checkout to an unrelated branch with both tracked
+        // modifications and an untracked file.
+        git(repo, &["checkout", "-q", "-b", "feature/unrelated", base]);
+        std::fs::write(repo.join("base"), "dirty tracked edit\n").unwrap();
+        std::fs::write(repo.join("scratch.txt"), "untracked operator notes\n").unwrap();
+        let base_before = std::fs::read(repo.join("base")).unwrap();
+        let scratch_before = std::fs::read(repo.join("scratch.txt")).unwrap();
+        git(repo, &["update-ref", "refs/remotes/origin/main", base]);
+
+        // Positive case: fresh epic at verified origin/main publishes cleanly.
+        let receipt = focus(root);
+        assert_eq!(
+            git(origin, &["rev-parse", "refs/heads/epic/unpublished"]),
+            base,
+            "origin must receive epic/unpublished at exact origin/main: {receipt}"
+        );
+        assert_eq!(git(repo, &["symbolic-ref", "--short", "HEAD"]), "feature/unrelated");
+        assert_eq!(std::fs::read(repo.join("base")).unwrap(), base_before);
+        assert_eq!(std::fs::read(repo.join("scratch.txt")).unwrap(), scratch_before);
+
+        // Negative control: unproven commit ahead of origin/main is refused [H-38].
+        let refused = focus_epic(
+            root,
+            "publication-test",
+            FocusEpic::Pin {
+                epic_id: "cas-unproven",
+                delivery_mode: None,
+            },
+        )
+        .unwrap();
+        assert!(
+            refused.contains("[H-38]"),
+            "unproven epic commits must still be refused by pre-push: {refused}"
+        );
+        assert!(
+            git(
+                origin,
+                &["for-each-ref", "--format=%(refname)", "refs/heads/epic/unproven"]
+            )
+            .is_empty(),
+            "origin must remain untouched after pre-push refusal"
+        );
+        assert_eq!(std::fs::read(repo.join("base")).unwrap(), base_before);
+        assert_eq!(std::fs::read(repo.join("scratch.txt")).unwrap(), scratch_before);
+    });
+}

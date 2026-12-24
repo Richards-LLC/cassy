@@ -159,11 +159,14 @@ pub(super) async fn visual_page<R: SessionReadModel>(
     };
     let is_page = path == held.page;
     let local = held.page.starts_with(super::local_image::LOCAL_FILE_PREFIX);
-    let mut response = if is_page || !local {
-        let allowlist = if is_page { PAGE_MIME_ALLOWLIST } else { artifact_proxy::ANY_MIME };
-        artifact_proxy::fetch_session_artifact(&state, held.context, &held.session, &path, &headers, allowlist).await
-    } else {
+    // A sibling is resolved by the kind of page the ticket opened, never by
+    // what its own name looks like.
+    let mut response = if is_page {
+        artifact_proxy::fetch_session_artifact(&state, held.context, &held.session, &path, &headers, PAGE_MIME_ALLOWLIST).await
+    } else if local {
         artifact_proxy::fetch_page_sibling(&state, held.context, &held.session, &held.page, &path, &headers).await
+    } else {
+        artifact_proxy::fetch_thread_artifact(&state, held.context, &held.session, &path, &headers).await
     };
     // No origin may read a refusal, or the page itself: it is navigated to.
     response.headers_mut().remove("access-control-allow-origin");

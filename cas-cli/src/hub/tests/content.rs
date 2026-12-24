@@ -178,9 +178,20 @@ async fn visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_
         assert_eq!(body, expected, "{path}");
     }
 
-    // Another session's file, a missing artifact and an unknown ticket are
-    // refused under Commander's own strict policy.
+    // A published page opens its thread and nothing on disk. The file is a
+    // real file card of this session, yet not one of the page's siblings.
+    let on_disk = f.cas_dir.parent().unwrap().join("chart.png");
+    std::fs::write(&on_disk, b"\x89PNG\r\n\x1a\n0000").unwrap();
+    let encode = |path: &str| base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, path);
+    let card = format!("file-{}", encode(on_disk.to_str().unwrap()));
+    let (status, _) = f.call("POST", &format!("/v1/sessions/{OPS_SESSION}/artifacts/{card}/ticket"), None).await;
+    assert_eq!(status, StatusCode::OK, "the file card itself opens");
+
+    // A file or image reference, another session's file, a missing artifact
+    // and an unknown ticket are refused under Commander's own strict policy.
     for path in [
+        format!("{ticket_root}{card}"),
+        format!("{ticket_root}local-{}", encode("cas-ops1/shot.png")),
         format!("{ticket_root}art-foreign"),
         format!("{ticket_root}art-missing"),
         "/v1/pages/not-a-ticket/art-page".to_owned(),
@@ -681,6 +692,26 @@ async fn local_files_frame_pages_with_their_siblings_and_stream_large_media_by_r
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{refused}");
         assert_eq!(response.headers()["x-frame-options"], "DENY", "{refused}");
         assert!(!response.headers().contains_key("access-control-allow-origin"), "{refused}");
+    }
+
+    // A sibling's real target stays in the page's own directory. A link that
+    // leads up to another readable project file is refused; one that stays is not.
+    #[cfg(unix)]
+    {
+        let detail = project.join("pages/detail.html");
+        write("pages/local.json", b"[]");
+        std::os::unix::fs::symlink(project.join("data.json"), project.join("pages/up.json")).unwrap();
+        std::os::unix::fs::symlink(project.join("assets"), project.join("pages/up")).unwrap();
+        std::os::unix::fs::symlink(project.join("pages/local.json"), project.join("pages/alias.json")).unwrap();
+        let (status, minted) = f.call("POST", &artifact(&file_id(&detail), "page"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let nested_root = minted["url"].as_str().unwrap().strip_suffix(&file_id(&detail)).unwrap().to_owned();
+        for (path, expected) in [("local.json", StatusCode::OK), ("alias.json", StatusCode::OK),
+            ("up.json", StatusCode::NOT_FOUND), ("up/app.js", StatusCode::NOT_FOUND)] {
+            let response = get(format!("{nested_root}{path}")).await.unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            assert_eq!(response.headers().contains_key("access-control-allow-origin"), expected == StatusCode::OK, "{path}");
+        }
     }
 
     // A clip past the old 10 and 25 MiB caps seeks to its last bytes, as a

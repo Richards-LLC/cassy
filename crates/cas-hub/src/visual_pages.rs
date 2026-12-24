@@ -169,6 +169,7 @@ pub(crate) fn with_scheme(page: &[u8], scheme: &str) -> Option<Vec<u8>> {
         return None;
     }
     let at = after_doctype(&lower)?;
+    // The bridge recognises this rule by its exact text (`stage_bridge.js`).
     let rule =
         format!("<style>@media screen{{html:root{{color-scheme:{scheme}!important}}}}</style>");
     let mut out = Vec::with_capacity(page.len() + rule.len());
@@ -589,7 +590,11 @@ mod tests {
         let tail = "<style>@media screen and (prefers-color-scheme: dark){}</style>";
         let response = page_response(vec![Ok(head), Ok(tail)], head.len() + tail.len());
         let text = staged(stage_document(response, Some("dark")).await).await;
-        assert!(text.starts_with(&format!("{doctype}{bridge}<style>@media screen{{html:root")), "{text}");
+        // The bridge finds the hub's scheme rule right after itself, by its text.
+        let rule = "@media screen{html:root{color-scheme:dark!important}}";
+        assert!(text.starts_with(&format!("{doctype}{bridge}<style>{rule}</style>")), "{text}");
+        let pattern = rule.replace('{', r"\{").replace('}', r"\}").replace("dark", "(light|dark)");
+        assert!(STAGE_BRIDGE.contains(&format!("/^{pattern}$/")), "the bridge must match the rule the hub writes");
         assert!(text.ends_with("<style>@media screen{}</style>"), "{text}");
 
         // A page with no doctype and no scheme still gets the bridge.

@@ -92,7 +92,7 @@ pub(crate) fn open_local_image(cas_root: &Path, reference: &str) -> anyhow::Resu
     if let Some(encoded) = reference.strip_prefix(LOCAL_FILE_PREFIX) {
         anyhow::ensure!(!encoded.is_empty() && encoded.len() <= 4_096, "file unavailable");
         let written = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded)?)?;
-        return open_reply_file(cas_root, Path::new(&written), reference);
+        return open_reply_file(cas_root, Path::new(&written), reference, None);
     }
     let encoded = reference.strip_prefix(LOCAL_IMAGE_PREFIX).filter(|value| !value.is_empty() && value.len() <= 4_096);
     let encoded = encoded.ok_or_else(|| anyhow::anyhow!("image unavailable"))?;
@@ -147,21 +147,24 @@ pub(crate) fn open_local_image(cas_root: &Path, reference: &str) -> anyhow::Resu
 }
 
 /// A file beside the local page `page` (a `file-…` reference): `path` names it
-/// from the page's own directory, never above it, and it passes every check a
-/// file card does.
+/// from the page's own directory, its real target is still inside that
+/// directory, and it passes every check a file card does.
 pub(crate) fn open_page_sibling(cas_root: &Path, page: &str, path: &str) -> anyhow::Result<(PublishedArtifact, File)> {
     let encoded = page.strip_prefix(LOCAL_FILE_PREFIX).ok_or_else(|| anyhow::anyhow!("file unavailable"))?;
     let page = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded)?)?;
     let relative = Path::new(path);
     anyhow::ensure!(relative.components().all(|part| matches!(part, Component::Normal(_))), "file unavailable");
     let directory = Path::new(&page).parent().ok_or_else(|| anyhow::anyhow!("file unavailable"))?;
-    open_reply_file(cas_root, &directory.join(relative), path)
+    open_reply_file(cas_root, &directory.join(relative), path, Some(&directory.canonicalize()?))
 }
 
 /// The same grants as the write guard, without granting session transcripts.
-fn open_reply_file(cas_root: &Path, written: &Path, reference: &str) -> anyhow::Result<(PublishedArtifact, File)> {
+/// With `within`, a canonical directory, the real target must also lie inside
+/// it, so a symlink cannot lead out of it to another admitted file.
+fn open_reply_file(cas_root: &Path, written: &Path, reference: &str, within: Option<&Path>) -> anyhow::Result<(PublishedArtifact, File)> {
     anyhow::ensure!(written.is_absolute() && written.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_))), "file unavailable");
     let resolved = written.canonicalize()?;
+    anyhow::ensure!(within.is_none_or(|directory| resolved.starts_with(directory)), "file unavailable");
     let project = cas_root.parent().ok_or_else(|| anyhow::anyhow!("file unavailable"))?.canonicalize()?;
     let config = crate::config::Config::load(cas_root)?;
     let factory = config.factory();

@@ -17,7 +17,7 @@ pub(crate) struct AdditionalContentSecurityPolicy(pub HeaderValue);
 
 const MEDIA_MIME_ALLOWLIST: &[&str] = &["image/*", "video/*", "audio/*", "application/pdf"];
 /// Every type: for what a page loads under its own sandbox policy.
-pub(crate) const ANY_MIME: &[&str] = &["*/*"];
+const ANY_MIME: &[&str] = &["*/*"];
 /// A published artifact's bytes never change under its id, so the device may
 /// keep them for as long as a ticket lasts. Never a shared cache.
 const IMMUTABLE_CACHE: &str = "private, max-age=28800, immutable";
@@ -65,6 +65,9 @@ struct ScopedArtifact {
 enum Target<'a> {
     /// A published artifact, an own upload or a `local-…`/`file-…` reference.
     Artifact(&'a str),
+    /// Only an artifact attached to the session's thread: never a path on
+    /// disk and never an upload, whatever the reference looks like.
+    Attached(&'a str),
     /// The file at `path` beside the local page `page`.
     Beside { page: &'a str, path: &'a str },
 }
@@ -115,8 +118,9 @@ async fn scoped<R: SessionReadModel>(
         .find(|candidate| candidate.name == session)
         .ok_or_else(generic_not_found)?;
     let project = found.project_dir.ok_or_else(generic_not_found)?;
+    let attached_only = matches!(target, Target::Attached(_));
     let (artifact, beside) = match target {
-        Target::Artifact(artifact) => (artifact.to_owned(), None),
+        Target::Artifact(artifact) | Target::Attached(artifact) => (artifact.to_owned(), None),
         Target::Beside { page, path } => (path.to_owned(), Some(page.to_owned())),
     };
     let session = session.to_owned();
@@ -126,12 +130,13 @@ async fn scoped<R: SessionReadModel>(
             let (record, file) = super::local_image::open_page_sibling(&root, &page, &artifact).ok()?;
             return Some(ScopedArtifact { record, source: ArtifactSource::Local(file) });
         }
-        if artifact.starts_with(super::local_image::LOCAL_IMAGE_PREFIX) || artifact.starts_with(super::local_image::LOCAL_FILE_PREFIX) {
+        if !attached_only && (artifact.starts_with(super::local_image::LOCAL_IMAGE_PREFIX) || artifact.starts_with(super::local_image::LOCAL_FILE_PREFIX)) {
             let (record, file) = super::local_image::open_local_image(&root, &artifact).ok()?;
             return Some(ScopedArtifact { record, source: ArtifactSource::Local(file) });
         }
         let store = cas_store::SqliteArtifactStore::open(&root).ok()?;
-        if let Some(record) = store.get(&artifact).ok()?
+        if !attached_only
+            && let Some(record) = store.get(&artifact).ok()?
             && record.revocation.is_none()
             && record.task_id == format!("commander-{session}")
         {
@@ -433,6 +438,20 @@ pub async fn fetch_session_artifact<R: SessionReadModel>(
     allowlist: &'static [&'static str],
 ) -> Response {
     fetch_artifact(state, context, session, Target::Artifact(artifact), headers, allowlist, &[]).await
+}
+
+/// Fetch what a published page names beside itself: an artifact of any type
+/// attached to the session's thread, and nothing else. A `file-…` or `local-…`
+/// reference, or an upload's id, is not found. The caller applies the page's
+/// sandbox policy.
+pub(crate) async fn fetch_thread_artifact<R: SessionReadModel>(
+    state: &HubState<R>,
+    context: AuthContext,
+    session: &str,
+    artifact: &str,
+    headers: &HeaderMap,
+) -> Response {
+    fetch_artifact(state, context, session, Target::Attached(artifact), headers, ANY_MIME, &[]).await
 }
 
 /// Fetch the file at `path` beside the local page `page`, of any known type.

@@ -1684,7 +1684,7 @@ async fn spawn_respects_project_and_machine_worker_caps_cas_08db_in_isolated_chi
         other_agents.register(&agent).unwrap();
     };
     for index in 0..7 { register_other(index); }
-    worker_caps::write_other_session(&user, other.path());
+    worker_caps::write_session(&user, "other", other.path(), &[]);
     let spawn = |count| {
         let mut req = factory_req("spawn_workers");
         req.count = Some(count);
@@ -1704,7 +1704,7 @@ async fn spawn_respects_project_and_machine_worker_caps_cas_08db_in_isolated_chi
     let refused = spawn(1).await.expect_err("project 8/8 must refuse with machine only 15/20");
     assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_REQUEST);
     assert_eq!(env.spawn_queue().peek(10).unwrap().len(), 1);
-    worker_caps::starting_spawn_holds_its_slot(&env, &added_workers[0]).await;
+    worker_caps::starting_spawn_holds_its_slot(&env, &user, &added_workers).await;
     for id in added_workers {
         let mut worker = env.agent_store().get(&id).unwrap();
         worker.status = AgentStatus::Shutdown;

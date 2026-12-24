@@ -191,7 +191,7 @@ fn worker_census(root: &Path, count_starting: bool) -> Result<LiveWorkers, Strin
             && let Ok(root) = crate::store::find_cas_root_ignoring_env(Path::new(project))
         {
             let root = root.canonicalize().map_err(|error| error.to_string())?;
-            session_projects.insert(session.name.clone(), (project_label(&root), root == project_root));
+            session_projects.insert(session.name.clone(), (project_label(&root), root == project_root, root.display().to_string()));
             roots.insert(root);
         }
     }
@@ -216,7 +216,9 @@ fn worker_census(root: &Path, count_starting: bool) -> Result<LiveWorkers, Strin
         if count_starting {
             let queue = crate::store::open_spawn_queue_store(&root).map_err(|error| error.to_string())?;
             for (session, name) in queue.starting_workers(since).map_err(|error| error.to_string())? {
-                let key = (session.unwrap_or_else(|| root.display().to_string()), name);
+                let unscoped = (root.display().to_string(), name);
+                if workers.contains_key(&unscoped) { continue; }
+                let key = (session.unwrap_or(unscoped.0), unscoped.1);
                 workers.entry(key).or_insert_with(|| {
                     starting += 1;
                     (project_label(&root), root == project_root, false)
@@ -226,10 +228,13 @@ fn worker_census(root: &Path, count_starting: bool) -> Result<LiveWorkers, Strin
     }
     // A real pane process covers the registration gap; dead metadata names do not.
     for session in sessions {
-        let (label, local) = session_projects.get(&session.name).cloned()
-            .unwrap_or_else(|| (session.name.clone(), false));
+        let (label, local, root) = session_projects.get(&session.name).cloned()
+            .unwrap_or_else(|| (session.name.clone(), false, String::new()));
         for (name, pid) in session.workers {
-            if pid.is_some_and(cas_runtime::process_liveness::pid_alive) {
+            // A worker that registered without a session is already counted under its root.
+            if pid.is_some_and(cas_runtime::process_liveness::pid_alive)
+                && !workers.contains_key(&(root.clone(), name.clone()))
+            {
                 workers.entry((session.name.clone(), name)).or_insert_with(|| (label.clone(), local, false));
             }
         }

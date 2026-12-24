@@ -2,7 +2,9 @@
 use super::*;
 use hmac::{Hmac, Mac};
 
-const MEDIA_TTL_SECONDS: i64 = 300;
+/// A working session, so a clip left open keeps seeking. Permission is
+/// rechecked on every fetch.
+const MEDIA_TTL_SECONDS: i64 = 8 * 60 * 60;
 const DOMAIN: &[u8] = b"cas-media-v1.";
 
 #[derive(Serialize, Deserialize)]

@@ -73,11 +73,12 @@ pub(super) async fn artifact_view_url<R: SessionReadModel>(
     response
 }
 
-/// Mint a ticket that opens one HTML page attached to the session's thread,
-/// framed only by the minting device's Commander origin (cas-3aff). The page
-/// is served by [`visual_page`]; an iframe or tab can't send DPoP, so the
+/// Mint a ticket that opens one HTML page, framed only by the minting
+/// device's Commander origin (cas-3aff): a published page attached to the
+/// session's thread (`art-…`) or a local file a reply names (`file-…`). The
+/// page is served by [`visual_page`]; an iframe or tab can't send DPoP, so the
 /// ticket is the capability. The shared artifact path refuses, before any
-/// fetch, a page that isn't committed HTML in this session's thread.
+/// fetch, a reference that isn't an HTML page this session may read.
 pub(super) async fn visual_page_ticket<R: SessionReadModel>(
     State(state): State<HubState<R>>,
     Path((session, artifact)): Path<(String, String)>,
@@ -137,84 +138,65 @@ pub(super) struct PageQuery {
     theme: Option<String>,
 }
 
-/// Serve a visual reply page, or a passive asset it references by artifact
-/// id, under the sandbox policy (cas-3aff). Bytes come through the shared
+/// Serve a page, or what it loads from beside itself, under the page's
+/// sandbox policy (cas-3aff). A published page's siblings are the artifacts
+/// attached to its session's thread, named by id; a local page's are the files
+/// in its own directory, named by relative path. Bytes come through the shared
 /// session artifact path with the minting device's context, rechecked live;
 /// every refusal keeps Commander's own strict policy.
 pub(super) async fn visual_page<R: SessionReadModel>(
     State(state): State<HubState<R>>,
-    Path((ticket, artifact)): Path<(String, String)>,
+    Path((ticket, path)): Path<(String, String)>,
     Query(query): Query<PageQuery>,
     headers: HeaderMap,
 ) -> Response {
-    use crate::hub::visual_pages::{
-        PAGE_MIME_ALLOWLIST, SUB_ASSET_MIME_ALLOWLIST, declare_scheme, local_page_csp, page_csp,
-        page_scheme,
-    };
+    use crate::hub::visual_pages::{PAGE_MIME_ALLOWLIST, page_csp, page_scheme, stage_document};
     let Some(held) = state.pages.resolve(&ticket, Instant::now()) else {
         return generic_not_found();
     };
-    let is_page = artifact == held.page;
-    // GH #2987: a reply's local file is one self-contained document. Its
-    // ticket opens no sibling, and its policy names no hub source.
+    let Ok(policy) = HeaderValue::from_str(&page_csp(&held.context.controller_origin)) else {
+        return generic_not_found();
+    };
+    let is_page = path == held.page;
     let local = held.page.starts_with(super::local_image::LOCAL_FILE_PREFIX);
-    if local && !is_page {
-        return generic_not_found();
-    }
-    let allowlist = if is_page {
-        PAGE_MIME_ALLOWLIST
+    // A sibling is resolved by the kind of page the ticket opened, never by
+    // what its own name looks like.
+    let mut response = if is_page {
+        artifact_proxy::fetch_session_artifact(&state, held.context, &held.session, &path, &headers, PAGE_MIME_ALLOWLIST).await
+    } else if local {
+        artifact_proxy::fetch_page_sibling(&state, held.context, &held.session, &held.page, &path, &headers).await
     } else {
-        SUB_ASSET_MIME_ALLOWLIST
+        artifact_proxy::fetch_thread_artifact(&state, held.context, &held.session, &path, &headers).await
     };
-    let origin = &held.context.controller_origin;
-    let policy = if local { local_page_csp(origin) } else { page_csp(origin) };
-    let Ok(policy) = HeaderValue::from_str(&policy) else {
-        return generic_not_found();
-    };
-    let mut response = super::artifact_proxy::fetch_session_artifact(
-        &state,
-        held.context,
-        &held.session,
-        &artifact,
-        &headers,
-        allowlist,
-    )
-    .await;
-    // A page is navigated to, never read by script: no origin may read it.
+    // No origin may read a refusal, or the page itself: it is navigated to.
     response.headers_mut().remove("access-control-allow-origin");
-    if local && response.status().is_success() {
-        // The local file resolver proved UTF-8 text; say so, as a file with
-        // no charset of its own would otherwise be read as Latin-1.
+    if !response.status().is_success() {
+        return response;
+    }
+    let html = response.headers().get("content-type").is_some_and(|mime| mime == "text/html");
+    if html && local {
+        // A file with no charset of its own would otherwise be read as Latin-1.
         response.headers_mut().insert(
             "content-type",
             HeaderValue::from_static("text/html; charset=utf-8"),
         );
     }
-    if let Some(scheme) = query.theme.as_deref().and_then(page_scheme)
-        && response.status() == StatusCode::OK
-        && is_page
-        && !headers.contains_key("range")
-    {
-        response = declare_scheme(response, scheme).await;
+    // A ranged read keeps the stored bytes; a whole document gets the bridge.
+    if html && response.status() == StatusCode::OK {
+        let scheme = query.theme.as_deref().and_then(page_scheme).filter(|_| is_page);
+        response = stage_document(response, scheme).await;
     }
-    if response.status().is_success() {
-        let svg = response.headers().get("content-type").is_some_and(|mime| {
-            mime.to_str()
-                .is_ok_and(|mime| mime.eq_ignore_ascii_case("image/svg+xml"))
-        });
-        response
-            .headers_mut()
-            .insert("content-disposition", HeaderValue::from_static("inline"));
-        let extensions = response.extensions_mut();
-        extensions.insert(crate::hub::visual_pages::PageContentSecurityPolicy(policy));
-        // cas-a473: SVG is a document when opened alone; it keeps the media
-        // route's own sandbox on top of the page policy.
-        if svg {
-            extensions.insert(artifact_proxy::AdditionalContentSecurityPolicy(
-                HeaderValue::from_static("default-src 'none'; sandbox"),
-            ));
-        }
+    let out = response.headers_mut();
+    if !is_page {
+        // The page's origin is opaque, so its own module scripts, fetches and
+        // fonts are cross-origin reads. The ticket in the path is the
+        // capability, and no credential is sent.
+        out.insert("access-control-allow-origin", HeaderValue::from_static("*"));
     }
+    out.insert("content-disposition", HeaderValue::from_static("inline"));
+    response
+        .extensions_mut()
+        .insert(crate::hub::visual_pages::PageContentSecurityPolicy(policy));
     response
 }
 

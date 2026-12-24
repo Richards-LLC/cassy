@@ -270,7 +270,8 @@ pub use loop_store::{LOOP_SCHEMA, LoopStore, SqliteLoopStore};
 // Verification store for task quality gates
 pub use verification_store::{
     IssuedVerifierCapability, ParentDependencyUpdate, ProofScopeCorrectionOutcome,
-    REPEAT_REVIEW_REQUIRED, REQUEST_CHANGES_AUDIT_PREFIX, RequestChangesBoundary, RequestChangesOutcome,
+    REPEAT_REVIEW_REQUIRED, REQUEST_CHANGES_AUDIT_PREFIX, ReopenedChangesOutcome,
+    RequestChangesBoundary, RequestChangesOutcome,
     SqliteVerificationStore,
     VERIFICATION_DISPATCH_OWNER_FACTORY_SESSION_STATEMENT, VERIFICATION_DISPATCH_OWNER_MACHINE_STATEMENT,
     VERIFICATION_DISPATCH_REPOSITORY_PROOF_STATEMENT, VERIFICATION_DISPATCH_REVIEWED_PROOF_STATEMENT,
@@ -293,7 +294,11 @@ pub use verification_store::{
     current_verification, get_latest_verification_dispatch, get_latest_verification_dispatch_with_conn,
     get_verification_dispatch, get_verification_dispatch_with_conn, get_verification_for_dispatch,
     get_verification_for_dispatch_with_conn,
-    has_active_verification_dispatch, import_peer_premerge_verification, latest_verification_dispatch_states, premerge_repair_amended, verification_dispatch_is_stale, inspect_bound_server_verifier_handoff,
+    has_active_verification_dispatch, import_peer_premerge_verification, is_already_reopened_delivery,
+    latest_verification_dispatch_states, premerge_repair_amended_with_conn,
+    premerge_repair_criteria_amended, premerge_repair_named_artifacts,
+    record_changes_for_reopened_task,
+    verification_dispatch_is_stale, inspect_bound_server_verifier_handoff,
     inspect_verifier_capability, invalidate_verification_dispatch_and_reopen_task_exact,
     invalidate_verification_dispatch_for_new_cycle, invalidate_verification_dispatch_for_proof_drift,
     release_failed_verifier_dispatch,

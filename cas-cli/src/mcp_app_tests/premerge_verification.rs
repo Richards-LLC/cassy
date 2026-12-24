@@ -124,6 +124,7 @@ async fn replay_premerge_rejection(transactional: bool) {
         issue.problem = "AC3 evidence is missing".into();
         cases.push((category, vec![issue], true));
     }
+    cases.push(("artifact_repair", vec![simplicity.clone()], true));
     if transactional { cases = vec![("transactional", vec![simplicity.clone()], true)]; }
     let mut expected_worker_prompts = std::collections::HashMap::<&str, usize>::new();
     for (name, issues, eligible) in cases {
@@ -307,6 +308,340 @@ async fn replay_premerge_rejection(transactional: bool) {
                 assert_ne!(held.data.as_ref().map(|data| &data["reason"]), Some(&serde_json::json!("premerge_repair_requires_new_commit")), "{name}");
                 let reviewed = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
                 assert_ne!(reviewed.id, dispatch.id, "{name}");
+            }
+            if name == "artifact_repair" {
+                // cas-6ef5: a fresh non-revoked same-task repair artifact named by
+                // a live supervisor decision note unlocks same-commit re-review
+                // without amending G-29-locked acceptance criteria.
+                let config = crate::config::Config::load(&root).unwrap();
+                let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
+                let [task_dir, _] = crate::config::factory_task_artifact_dirs(&root, &base, &task.id);
+                std::fs::create_dir_all(&task_dir).unwrap();
+                let worker_core = CasCore::with_daemon(root.clone(), None, None);
+                worker_core.set_agent_id_for_testing(worker.id.clone());
+                let publish = |target_task: &str, file_path: &Path| {
+                    let core_ref = worker_core.clone();
+                    let target_task = target_task.to_string();
+                    let file_path = file_path.to_path_buf();
+                    async move {
+                        core_ref.artifact_publish(rmcp::handler::server::wrapper::Parameters(
+                            serde_json::from_value(serde_json::json!({
+                                "action": "publish", "task_id": target_task, "path": file_path,
+                            })).unwrap(),
+                        )).await.unwrap();
+                    }
+                };
+                let refuses_store = |current: &Task, step: &str| {
+                    let refused = restarted.prepare_premerge_verification(current, repo, "factory/w", "main").unwrap_err();
+                    assert_eq!(refused.data.as_ref().unwrap()["reason"], "premerge_repair_requires_new_commit", "{name} {step}");
+                    let minted = cas_store::create_verification_dispatch(&root, &task.id, &worker.id, &owner.id,
+                        chrono::Utc::now() + chrono::Duration::minutes(10)).unwrap_err();
+                    assert!(matches!(minted, cas_store::StoreError::PremergeRepairRequiresNewCommit { .. }), "{name} {step}: {minted:?}");
+                };
+                let refuses_fs = |current: &Task, step: &str| {
+                    let refused = restarted.prepare_premerge_verification(current, repo, "factory/w", "main").unwrap_err();
+                    assert_eq!(refused.data.as_ref().unwrap()["reason"], "premerge_repair_requires_new_commit", "{name} {step}");
+                };
+                // 1. Fresh artifact with NO supervisor decision note: refusal stands.
+                let sql_path = task_dir.join("backfill.sql");
+                std::fs::write(&sql_path, "UPDATE orders SET status = 'fixed' WHERE id = 1;\n").unwrap();
+                publish(&task.id, &sql_path).await;
+                let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap().list_for_task(&task.id).unwrap();
+                let backfill = artifacts.iter().find(|a| a.name == "backfill.sql").unwrap().clone();
+                refuses_store(&current, "without_decision");
+
+                // 2. Worker-authored decision note (not live supervisor authority): refusal stands.
+                worker_core.cas_task_notes(rmcp::handler::server::wrapper::Parameters(
+                    crate::mcp::tools::TaskNotesRequest {
+                        id: task.id.clone(), note_type: "decision".into(),
+                        note: "Accept backfill.sql for same-commit re-review".into(),
+                        reason: None, supervisor_override: None,
+                    },
+                )).await.unwrap();
+                refuses_store(&current, "worker_decision");
+
+                // 3. Supervisor decision naming an unrelated/absent/substring artifact: refusal stands.
+                decide("Accept missing.sql, my-backfill.sql, backfill.sql.bak, and ../other-task/backfill.sql").await.unwrap();
+                refuses_store(&current, "unrelated_or_substring");
+
+                // 4. Supervisor decision naming a stale artifact (recorded before rejection): refusal stands.
+                let stale_path = task_dir.join("stale.sql");
+                std::fs::write(&stale_path, "SELECT 1;\n").unwrap();
+                publish(&task.id, &stale_path).await;
+                let stale_art = cas_store::SqliteArtifactStore::open(&root).unwrap()
+                    .list_for_task(&task.id).unwrap().into_iter().find(|a| a.name == "stale.sql").unwrap();
+                {
+                    let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+                    let old_ts = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
+                    conn.execute("UPDATE artifacts SET created_at = ?2 WHERE id = ?1",
+                        rusqlite::params![stale_art.id, old_ts]).unwrap();
+                }
+                decide("Accept stale.sql for same-commit re-review").await.unwrap();
+                refuses_store(&current, "stale_artifact");
+
+                // 5. Other-task artifact cannot unlock this task's re-review.
+                let foreign = Task::new("cas-foreign-art".into(), "Foreign".into());
+                core.open_task_store().unwrap().add(&foreign).unwrap();
+                let [foreign_dir, _] = crate::config::factory_task_artifact_dirs(&root, &base, &foreign.id);
+                std::fs::create_dir_all(&foreign_dir).unwrap();
+                let foreign_path = foreign_dir.join("foreign.sql");
+                std::fs::write(&foreign_path, "SELECT 2;\n").unwrap();
+                publish(&foreign.id, &foreign_path).await;
+                let foreign_art = cas_store::SqliteArtifactStore::open(&root).unwrap()
+                    .list_for_task(&foreign.id).unwrap().into_iter().find(|a| a.name == "foreign.sql").unwrap();
+                decide(&format!("Accept {} (foreign.sql) for re-review", foreign_art.id)).await.unwrap();
+                refuses_store(&current, "other_task_artifact");
+
+                // 6. Revoked artifact cannot unlock re-review.
+                let revoked_path = task_dir.join("revoked.sql");
+                std::fs::write(&revoked_path, "DELETE FROM bad;\n").unwrap();
+                publish(&task.id, &revoked_path).await;
+                let revoked_art = cas_store::SqliteArtifactStore::open(&root).unwrap()
+                    .list_for_task(&task.id).unwrap().into_iter().find(|a| a.name == "revoked.sql").unwrap();
+                cas_store::SqliteArtifactStore::open(&root).unwrap()
+                    .revoke(&revoked_art.id, &owner.id, "superseded").unwrap();
+                decide(&format!("Accept revoked.sql ({}) for re-review", revoked_art.id)).await.unwrap();
+                refuses_store(&current, "revoked_artifact");
+
+                // 7. Live supervisor decision naming backfill.sql: tampered bytes and
+                //    symlink escapes still refuse; intact bytes dispatch same-commit re-review
+                //    without amending G-29-locked acceptance criteria, and reach verifier prompt.
+                decide("Accept `backfill.sql` for same-commit re-review without a new commit.").await.unwrap();
+                let original_sql = std::fs::read(&sql_path).unwrap();
+                std::fs::write(&sql_path, "TAMPERED SQL;\n").unwrap();
+                refuses_fs(&current, "tampered_bytes");
+                #[cfg(unix)]
+                {
+                    let outside = dir.path().join("outside-backfill.sql");
+                    std::fs::write(&outside, &original_sql).unwrap();
+                    std::fs::remove_file(&sql_path).unwrap();
+                    std::os::unix::fs::symlink(&outside, &sql_path).unwrap();
+                    refuses_fs(&current, "symlink_escape");
+                    std::fs::remove_file(&sql_path).unwrap();
+                }
+                std::fs::write(&sql_path, &original_sql).unwrap();
+                assert_eq!(current.acceptance_criteria, task.acceptance_criteria, "criteria stay untouched under G-29");
+                restarted.set_agent_id_for_testing(owner.id.clone());
+                let held = restarted.prepare_premerge_verification(&current, repo, "factory/w", "main").unwrap_err();
+                assert_ne!(
+                    held.data.as_ref().map(|data| &data["reason"]),
+                    Some(&serde_json::json!("premerge_repair_requires_new_commit")),
+                    "{name}: expected re-review dispatch, got: {held:?}"
+                );
+                let reviewed = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
+                assert_ne!(reviewed.id, dispatch.id, "{name}");
+                // Both daemon prompt and independent_prompt deliver verified backfill.sql access!
+                let mut verified_path = PathBuf::new();
+                for (label, prompt_text) in [
+                    ("daemon", automatic::prompt(&core, &current, &reviewed).unwrap()),
+                    ("independent", automatic::independent_prompt(&core, &current).unwrap()),
+                ] {
+                    let inputs = prompt_text.lines()
+                        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                        .find(|value| value.get("artifacts").is_some())
+                        .unwrap_or_else(|| panic!("{label} prompt missing JSON inputs"));
+                    if label == "daemon" {
+                        assert_eq!(inputs["review"]["mode"], "delta", "{label}");
+                        assert_eq!(inputs["review"]["prior_reviewed_sha"], source, "{label}");
+                        assert_eq!(inputs["review"]["head"], source, "{label}");
+                    }
+                    let found = inputs["artifacts"].as_array().unwrap().iter()
+                        .find(|a| a["artifact_id"] == backfill.id)
+                        .unwrap_or_else(|| panic!("{label} prompt missing backfill.sql in artifacts: {}", inputs["artifacts"]));
+                    assert_eq!(found["name"], "backfill.sql", "{label}");
+                    assert_eq!(found["sha256"], backfill.sha256, "{label}");
+                    assert_eq!(found["repair_artifact"], true, "{label}");
+                    let path = PathBuf::from(found["path"].as_str().unwrap());
+                    assert_eq!(std::fs::read(&path).unwrap(), original_sql, "{label}");
+                    if label == "daemon" {
+                        verified_path = path;
+                    }
+                    assert!(inputs["supervisor_decisions"].as_array().unwrap().iter()
+                        .any(|d| d.as_str().is_some_and(|s| s.contains("backfill.sql"))), "{label}");
+                }
+
+                // 8. Dispatch scope is bound to the exact artifact identified for D2:
+                //    a later supervisor decision naming other.sql must neither widen D2's
+                //    prompt nor allow other.sql to block on D2.
+                let other_path = task_dir.join("other.sql");
+                std::fs::write(&other_path, "SELECT 99;\n").unwrap();
+                publish(&task.id, &other_path).await;
+                let other_art = cas_store::SqliteArtifactStore::open(&root).unwrap()
+                    .list_for_task(&task.id).unwrap().into_iter().find(|a| a.name == "other.sql").unwrap();
+                decide("Also note other.sql after D2 was dispatched.").await.unwrap();
+                let d2_prompt_after = automatic::prompt(&core, &current, &reviewed).unwrap();
+                let d2_inputs_after = d2_prompt_after.lines()
+                    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .find(|value| value.get("artifacts").is_some()).unwrap();
+                assert!(
+                    d2_inputs_after["artifacts"].as_array().unwrap().iter()
+                        .all(|a| a["artifact_id"] != other_art.id),
+                    "D2 prompt must stay bound to backfill.sql and exclude post-dispatch other.sql"
+                );
+
+                // 9. Delta verdict normalization & real persistence on same-commit D2:
+                //    a new blocking defect in verified backfill.sql (published name, line or
+                //    line-less, or exact materialized path) stays Rejected + Blocking;
+                //    unrelated files, repo subpaths sharing a basename, and unbound post-dispatch
+                //    artifacts still use normal delta rules.
+                let approach_json = serde_json::json!({
+                    "stands": false,
+                    "why": "backfill.sql misses the WHERE guard",
+                    "simplest": "fix the SQL predicate or replace with code"
+                }).to_string();
+                let make_issue = |file: &str, line: Option<u32>, problem: &str| serde_json::json!({
+                    "file": file,
+                    "line": line,
+                    "category": "correctness",
+                    "severity": "blocking",
+                    "impact": "correctness",
+                    "problem": problem,
+                    "triage": {
+                        "severity": "data_loss",
+                        "reach": "main",
+                        "repro": "run the SQL statement against orders; rows are corrupted"
+                    }
+                });
+                let judge_d2 = |issues_json: serde_json::Value| {
+                    let req = crate::mcp::tools::VerificationAddRequest {
+                        task_id: task.id.clone(),
+                        status: "rejected".into(),
+                        summary: "New defect in repair review".into(),
+                        confidence: Some(1.0),
+                        coverage: Some(r#"{"task goal":"findings"}"#.into()),
+                        approach: Some(approach_json.clone()),
+                        issues: Some(serde_json::to_string(&issues_json).unwrap()),
+                        files_reviewed: Some("backfill.sql, work.txt".into()),
+                        duration_ms: None,
+                        verification_type: None,
+                        verifier_capability: None,
+                        dispatch_id: Some(reviewed.id.clone()),
+                    };
+                    crate::mcp::tools::core::workflow::verification_tools::review_content(
+                        &restarted, &req, Some(&reviewed),
+                    ).unwrap()
+                };
+                let verified_path_str = verified_path.to_string_lossy().into_owned();
+                for (case_label, file, line) in [
+                    ("published_name_with_line", "backfill.sql", Some(1)),
+                    ("published_name_without_line", "backfill.sql", None),
+                    ("materialized_path_with_line", verified_path_str.as_str(), Some(1)),
+                ] {
+                    let judged = judge_d2(serde_json::json!([
+                        make_issue(file, line, "UPDATE omits tenant filter")
+                    ]));
+                    assert_eq!(judged.status, VerificationStatus::Rejected, "{case_label}: {judged:?}");
+                    assert_eq!(judged.issues[0].severity, cas_types::IssueSeverity::Blocking, "{case_label}");
+                }
+                let other_canon = other_path.canonicalize().unwrap().to_string_lossy().into_owned();
+                for (case_label, file) in [
+                    ("unrelated_repo_file", "work.txt"),
+                    ("same_basename_repo_subpath", "migrations/backfill.sql"),
+                    ("unbound_post_dispatch_artifact_name", "other.sql"),
+                    ("unbound_post_dispatch_artifact_path", other_canon.as_str()),
+                ] {
+                    let judged = judge_d2(serde_json::json!([
+                        make_issue(file, Some(1), "New finding outside D2 repair scope")
+                    ]));
+                    assert_eq!(
+                        judged.status, VerificationStatus::Approved,
+                        "{case_label}: unrelated/unbound finding must follow normal delta rules: {judged:?}"
+                    );
+                    assert_eq!(judged.issues[0].severity, cas_types::IssueSeverity::Warning, "{case_label}");
+                }
+
+                // Persist the real rejection on D2 citing the exact materialized path.
+                let persisted_issue = make_issue(&verified_path_str, Some(1), "UPDATE omits tenant filter");
+                restarted.cas_verification_add(rmcp::handler::server::wrapper::Parameters(
+                    crate::mcp::tools::VerificationAddRequest {
+                        task_id: task.id.clone(),
+                        status: "rejected".into(),
+                        summary: "backfill.sql defect reproduced".into(),
+                        confidence: Some(1.0),
+                        coverage: Some(r#"{"task goal":"findings"}"#.into()),
+                        approach: Some(approach_json.clone()),
+                        issues: Some(serde_json::to_string(&serde_json::json!([persisted_issue])).unwrap()),
+                        files_reviewed: Some(verified_path_str.clone()),
+                        duration_ms: None,
+                        verification_type: None,
+                        verifier_capability: None,
+                        dispatch_id: Some(reviewed.id.clone()),
+                    },
+                )).await.unwrap();
+                let stored_d2 = cas_store::get_verification_for_dispatch(&root, &reviewed.id)
+                    .unwrap().expect("D2 verdict persisted");
+                assert_eq!(stored_d2.status, VerificationStatus::Rejected);
+                assert_eq!(stored_d2.issues.len(), 1);
+                assert_eq!(stored_d2.issues[0].severity, cas_types::IssueSeverity::Blocking);
+                assert_eq!(stored_d2.issues[0].problem, "UPDATE omits tenant filter");
+                // Host paths are redacted on persistence after repair_may_block matches them.
+                assert!(
+                    stored_d2.issues[0].file == "[REDACTED_PATH]"
+                        || stored_d2.issues[0].file == verified_path_str,
+                    "unexpected persisted file: {}", stored_d2.issues[0].file
+                );
+
+                // 10. Newer commit C2 != rejected_anchor in the same repair cycle:
+                //     after abandoning/deleting local backfill.sql and other.sql from C1,
+                //     dispatching D3 on C2 must succeed without reading abandoned C1 artifacts,
+                //     and D3 delta verdict checks must tolerate D2's absolute artifact path.
+                std::fs::remove_file(&sql_path).unwrap();
+                std::fs::remove_file(&other_path).unwrap();
+                decide("approach: simplify — replace SQL artifact with code fix in work.txt").await.unwrap();
+                run(repo, &["checkout", "-q", "factory/w"]);
+                let c2 = commit_file(repo, "work.txt", "delivery\nrepaired in c2\n", "replace abandoned sql artifact");
+                run(repo, &["checkout", "-q", "--detach", &c2]);
+                let mut current_c2 = core.open_task_store().unwrap().get(&task.id).unwrap();
+                current_c2.status = task.status;
+                current_c2.deliverables.factory_branch_anchor = Some(c2.clone());
+                current_c2.deliverables.parked_branch = Some("factory/w".into());
+                core.open_task_store().unwrap().update(&current_c2).unwrap();
+                let held_c2 = restarted.prepare_premerge_verification(&current_c2, repo, "factory/w", "main").unwrap_err();
+                assert_ne!(
+                    held_c2.data.as_ref().map(|data| &data["reason"]),
+                    Some(&serde_json::json!("premerge_repair_requires_new_commit")),
+                    "C2 != rejected_anchor must dispatch without failing on abandoned C1 artifacts: {held_c2:?}"
+                );
+                let d3 = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
+                assert_ne!(d3.id, reviewed.id);
+                for (label, prompt_text) in [
+                    ("daemon_c2", automatic::prompt(&core, &current_c2, &d3).unwrap()),
+                    ("independent_c2", automatic::independent_prompt(&core, &current_c2).unwrap()),
+                ] {
+                    let inputs = prompt_text.lines()
+                        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                        .find(|value| value.get("artifacts").is_some())
+                        .unwrap_or_else(|| panic!("{label} prompt missing JSON inputs"));
+                    assert!(
+                        inputs["artifacts"].as_array().unwrap().iter()
+                            .all(|a| a["repair_artifact"] != true),
+                        "{label}: C2 prompt must not include abandoned C1 repair artifacts: {}", inputs["artifacts"]
+                    );
+                }
+                // Sibling check: D3 repair_may_block must not fail git-diff on D2's
+                // absolute materialized path, and still downgrades an unmodified line.
+                let d3_unrelated = crate::mcp::tools::core::workflow::verification_tools::review_content(
+                    &restarted,
+                    &crate::mcp::tools::VerificationAddRequest {
+                        task_id: task.id.clone(),
+                        status: "rejected".into(),
+                        summary: "Unrelated line in C2".into(),
+                        confidence: Some(1.0),
+                        coverage: Some(r#"{"task goal":"findings"}"#.into()),
+                        approach: Some(approach_json),
+                        issues: Some(serde_json::to_string(&serde_json::json!([
+                            make_issue("work.txt", Some(1), "Unchanged line 1 finding")
+                        ])).unwrap()),
+                        files_reviewed: Some("work.txt".into()),
+                        duration_ms: None,
+                        verification_type: None,
+                        verifier_capability: None,
+                        dispatch_id: Some(d3.id.clone()),
+                    },
+                    Some(&d3),
+                ).unwrap();
+                assert_eq!(d3_unrelated.status, VerificationStatus::Approved);
+                assert_eq!(d3_unrelated.issues[0].severity, cas_types::IssueSeverity::Warning);
             }
             if name != "cas-2f46" { continue; }
             // A corrected delivery in this repair cycle gets review, but

@@ -6987,6 +6987,7 @@ journeys:
   - hub-web/src/rich-diagram.ts
   - hub-web/src/rich-chart.ts
   - hub-web/src/rich-chart.css
+  - hub-web/src/stage-pdf.css
   - hub-web/src/rich-diff.ts
   - hub-web/src/rich-attachment.ts
   - hub-web/src/rich-media.ts

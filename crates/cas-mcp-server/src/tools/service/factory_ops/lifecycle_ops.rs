@@ -198,7 +198,7 @@ impl CasService {
         // A launched PTY has a durable lifecycle row before it has an Agent
         // row. Keep that control-plane identity available to shutdown instead
         // of making a wedged pre-registration process untargetable.
-        let recent_spawns = factory_session
+        let launched_workers = factory_session
             .as_deref()
             .map(|session| queue.recent_spawn_lifecycle(session, 200))
             .transpose()
@@ -208,13 +208,11 @@ impl CasService {
                     format!("Failed to list launched workers: {e}"),
                 )
             })?
-            .unwrap_or_default();
-        let launched_workers = recent_spawns
-            .iter()
+            .unwrap_or_default()
+            .into_iter()
             .filter(|spawn| {
                 spawn.state == SpawnLifecycleState::Launched && spawn.worker_name.is_some()
             })
-            .cloned()
             .collect::<Vec<_>>();
         let all_agents = agent_store.list(None).map_err(|e| {
             Self::error(
@@ -499,19 +497,17 @@ impl CasService {
             }
         }
 
-        // cas-f692: a retired worker with no checkout and no held work has
-        // nothing left to stop. Only its unread mail is retired; a live worker
-        // or a pending spawn under the same name still takes the queued path.
+        // SAFETY: a live worker, or a pending spawn or recycle, under a retired
+        // worker's name must still take the queued path, or it keeps running.
         let mut already_retired: Vec<String> = Vec::new();
         for (worker, snapshot) in selected.iter().zip(&snapshots) {
             if worker.status != AgentStatus::Shutdown
                 || adopted_workers.contains(&worker.id)
                 || snapshot.clone_path.is_some()
                 || snapshot.requires_force()
-                || recent_spawns.iter().any(|spawn| {
-                    !spawn.state.is_terminal()
-                        && spawn.worker_name.as_deref() == Some(worker.name.as_str())
-                })
+                || queue
+                    .has_pending_spawn(&worker.name, factory_session.as_deref())
+                    .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
             {
                 continue;
             }

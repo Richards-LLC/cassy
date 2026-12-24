@@ -1,5 +1,3 @@
-//! What `shutdown_workers` says about a worker's checkout.
-
 use super::*;
 
 #[tokio::test]
@@ -43,10 +41,6 @@ async fn test_shutdown_workers_dirty_or_unpushed_worktree_requires_force() {
     assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
 }
 
-/// cas-f692: a retired worker's checkout is deleted under a dirty project.
-/// Git run in the leftover directory answers for the project instead, so the
-/// guard blamed the worker for its files; once the directory is gone the
-/// request has nothing to do.
 #[tokio::test]
 async fn test_shutdown_workers_retired_worker_never_reports_the_parent_checkout_cas_f692() {
     let _guard = EnvGuard::set_optional(&[
@@ -74,14 +68,13 @@ async fn test_shutdown_workers_retired_worker_never_reports_the_parent_checkout_
         env.service.factory_request(Parameters(req))
     };
 
-    // Mid-removal: files remain, but the directory is no longer a checkout.
     std::fs::remove_file(worker_path.join(".git")).unwrap();
     let parent_before = git_stdout(project, &["status", "--porcelain"]);
     assert!(parent_before.contains("operator-notes.txt"), "{parent_before}");
     let err = shutdown(false).await.expect_err("leftover files are uncertain work");
     assert!(err.message.contains("G-136"), "{err:?}");
-    shutdown(true).await.expect("force still proceeds");
-    // The project's own files are never published as the worker's work.
+    let text = get_text(&shutdown(true).await.expect("force still proceeds"));
+    assert!(!text.contains("dirty_files="), "{text}");
     assert_eq!(git_stdout(project, &["for-each-ref", "refs/cas/rescue"]), "");
     assert_eq!(env.spawn_queue().poll("retired-f692", 10).unwrap().len(), 1);
 
@@ -92,4 +85,25 @@ async fn test_shutdown_workers_retired_worker_never_reports_the_parent_checkout_
     assert!(!text.contains("dirty_files="), "{text}");
     assert!(env.spawn_queue().peek(10).unwrap().is_empty());
     assert_eq!(git_stdout(project, &["status", "--porcelain"]), parent_before);
+
+    let queue = env.spawn_queue();
+    for pending in ["recycle", "batch spawn"] {
+        let request = if pending == "recycle" {
+            queue.enqueue_recycle("alice", None, Some("retired-f692"))
+        } else {
+            let names = ["bob".to_string(), "alice".to_string()];
+            queue.enqueue_spawn(2, &names, true, None, Some("retired-f692"), None)
+        }
+        .unwrap();
+        shutdown(false).await.expect("a pending worker can be shut down");
+        let queued = queue.poll("retired-f692", 10).unwrap();
+        assert!(
+            queued.iter().any(|row| row.action == cas_store::SpawnAction::Shutdown
+                && row.worker_names == ["alice"]),
+            "{pending}: {queued:?}"
+        );
+        queue
+            .record_spawn_state(request, cas_store::SpawnLifecycleState::Failed, None, None)
+            .unwrap();
+    }
 }

@@ -96,6 +96,12 @@ impl ShutdownWorkerSnapshot {
                 path.display()
             ));
         }
+        if !is_own_checkout(path) {
+            return Some(format!(
+                "{worker}: no rescue ref was written; worktree={} is no longer a git checkout",
+                path.display()
+            ));
+        }
         let git = crate::worktree::GitOperations::new(path.to_path_buf());
         Some(match git.rescue_unpushed_work(worker, None, "HEAD", Some(path)) {
             Ok(Some(work)) => format!("{worker}: {}", work.describe()),
@@ -123,6 +129,12 @@ impl ShutdownWorkerSnapshot {
             self.worker_name, self.worker_id, tasks, self.worktree_state
         )
     }
+}
+
+/// Whether `path` has its own `.git`. Without one, git run there answers for
+/// the parent checkout.
+fn is_own_checkout(path: &std::path::Path) -> bool {
+    matches!(path.join(".git").try_exists(), Ok(true))
 }
 
 pub(super) fn shutdown_worker_snapshot(
@@ -176,7 +188,10 @@ pub(super) fn shutdown_worker_snapshot(
             None,
             false,
         ),
-        Ok(true) => unknown(path, "the directory is not a git checkout of its own".to_string()),
+        Ok(true) => match path.join(".git").try_exists() {
+            Err(error) => unknown(path, format!("cannot read the path: {error}")),
+            Ok(_) => unknown(path, "the directory is not a git checkout of its own".to_string()),
+        },
         Err(error) => unknown(path, format!("cannot read the path: {error}")),
     };
     let (worktree_state, worktree_cleanup_verdict, unsafe_worktree, clone_path, shared_checkout) =
@@ -187,21 +202,23 @@ pub(super) fn shutdown_worker_snapshot(
                 let shared_checkout = cas_root.parent().is_some_and(|project| {
                     project.canonicalize().ok() == path.canonicalize().ok()
                 });
-                let (state, unsafe_worktree) =
-                    shutdown_worktree_safety(&path, local_merge_delivery, &target_branches);
-                // cas-f692: without its own `.git`, git answers for the parent
-                // checkout. Checked after the probes, because a removal can
-                // delete `.git` while they run.
-                let own_checkout = matches!(path.join(".git").try_exists(), Ok(true));
-                if !shared_checkout && !own_checkout {
+                if !shared_checkout && !is_own_checkout(&path) {
                     absent(&path)
                 } else {
+                    let (state, unsafe_worktree) =
+                        shutdown_worktree_safety(&path, local_merge_delivery, &target_branches);
                     let verdict = if shared_checkout {
                         format!("worktree {} kept (shared checkout)", path.display())
                     } else {
                         shutdown_worktree_cleanup_verdict(cas_root, &path, !assigned.is_empty())
                     };
-                    (state, verdict, unsafe_worktree, Some(path), shared_checkout)
+                    // SAFETY: a removal can delete `.git` while the probes run,
+                    // so their answers count only if it is still there.
+                    if !shared_checkout && !is_own_checkout(&path) {
+                        absent(&path)
+                    } else {
+                        (state, verdict, unsafe_worktree, Some(path), shared_checkout)
+                    }
                 }
             }
             WorkerClonePathResolve::NotOnDisk { candidate, .. } => absent(&candidate),

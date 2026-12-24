@@ -2006,5 +2006,88 @@ fn live_worker_build_folder_is_cleared_after_the_build_that_passes_its_limit() {
     }
 }
 
+/// B6: Rust worker-check (through `owner::acquire` and check receipt), JS/TS
+/// worker-check admission, and target-cache ownership honor nondefault
+/// `[worktrees] base_path` even when `.cas/worktrees` does not exist, while
+/// still refusing checkouts outside that configured root.
+#[cfg(unix)]
+#[test]
+fn worker_check_honors_nondefault_worktrees_base_path() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_FACTORY_BUILD_GUARD", "off");
+    env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
+
+    let temp = tempfile::tempdir().unwrap();
+    let main_repo = temp.path().join("main-repo");
+    let cas_root = main_repo.join(".cas");
+    let alt_root = temp.path().join("alt-worktrees");
+    let wt = alt_root.join("worker-a");
+    let outside = temp.path().join("outside-repo");
+    std::fs::create_dir_all(&cas_root).unwrap();
+    // Deliberately do NOT create `cas_root.join("worktrees")`.
+    assert!(!cas_root.join("worktrees").exists());
+
+    for repo in [&wt, &outside] {
+        fixture_commit(repo);
+        std::fs::write(repo.join("smoke.test.ts"), "export const ok = true;\n").unwrap();
+        fixture_commit_as(repo, "add js spec");
+    }
+
+    std::fs::write(
+        cas_root.join("config.toml"),
+        format!("[worktrees]\nbase_path = {:?}\n", alt_root.to_str().unwrap()),
+    )
+    .unwrap();
+
+    let cargo = temp.path().join("fake-cargo");
+    fake_cargo(&cargo, "exit 0");
+    let args = ["-p", "cas", "--lib"].map(str::to_string);
+
+    // Negative control: checkout outside configured alt_root is refused naming alt_root.
+    let refused = execute_at(&cas_root, &args, &outside, &cargo)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains(alt_root.to_str().unwrap()), "{refused}");
+
+    // Positive control: checkout under alt_root passes admission, clean_head,
+    // host target seed, factory_target_cache::owner::acquire, and records a check receipt.
+    execute_at(&cas_root, &args, &wt, &cargo)
+        .expect("Rust worker-check must succeed end-to-end under nondefault worktrees.base_path");
+    assert!(!cas_root.join("worktrees").exists());
+    let wt_canon = wt.canonicalize().unwrap();
+    let head = fixture_head(&wt_canon);
+    let receipt_path = check_receipt_path(
+        &cas_root,
+        &wt_canon,
+        &head,
+        false,
+        None,
+        Some((&["cas".to_owned()], "--lib")),
+    );
+    assert!(
+        receipt_path.is_file(),
+        "expected check receipt at {}",
+        receipt_path.display()
+    );
+
+    // JS/TS worker-check admission: outside is refused as non-isolated;
+    // checkout under alt_root passes the isolated-checkout gate.
+    let js_args = ["vitest", "smoke.test.ts"].map(str::to_string);
+    let js_outside = javascript::execute(&cas_root, &js_args, &outside, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        js_outside.contains("isolated worktree"),
+        "outside checkout must fail with IsolatedCheckoutRequired, got: {js_outside}"
+    );
+    if let Err(js_wt) = javascript::execute(&cas_root, &js_args, &wt, &[]) {
+        let msg = js_wt.to_string();
+        assert!(
+            !msg.contains("isolated worktree"),
+            "checkout under nondefault worktrees.base_path must pass isolated-checkout gate, got: {msg}"
+        );
+    }
+}
+
 // Keep the application tests in this harness for private fixtures and exact child test names.
 include!("../../tests/artifacts_factory_check/worker.rs");

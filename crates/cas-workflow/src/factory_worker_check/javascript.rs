@@ -25,7 +25,7 @@ pub use importers::related_tests;
 
 #[derive(Debug, thiserror::Error)]
 #[error("Worker check requires an isolated worktree or a managed review checkout")]
-pub(super) struct IsolatedCheckoutRequired;
+struct IsolatedCheckoutRequired;
 
 /// A focused run selected no test to execute (GH #2369). Its owning package's
 /// own run proves the input instead: unsure means run more, never refuse.

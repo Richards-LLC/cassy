@@ -101,6 +101,21 @@ pub(super) fn update_withdrawals(cas_root: &Path, repo: &Path, head: &str, recei
     Ok(())
 }
 
+/// Receipt files a run changed before it launched, in order, each with its
+/// earlier bytes (`None`: the run created it).
+pub type Withdrawn = Vec<(PathBuf, Option<Vec<u8>>)>;
+
+/// Undo a withdrawal once a run has proved every test it withdrew.
+pub(super) fn restore(withdrawn: Withdrawn) -> Result<()> {
+    for (path, bytes) in withdrawn.into_iter().rev() {
+        match bytes {
+            Some(bytes) => std::fs::write(path, bytes)?,
+            None => std::fs::remove_file(path)?,
+        }
+    }
+    Ok(())
+}
+
 fn visible(hidden: &BTreeSet<String>, receipt: &Path) -> bool {
     selection_key(receipt).is_some_and(|key| !hidden.contains(key))
 }

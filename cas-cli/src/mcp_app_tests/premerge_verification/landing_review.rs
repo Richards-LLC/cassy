@@ -371,7 +371,9 @@ async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
 /// before the review. The review waits for the lane script's own set, a clean
 /// merge of main keeps the run, and only a supervisor can rule a crate out.
 /// cas-d9ccd1d2: a narrower pass over a changed test keeps the whole suite's
-/// run; a narrower failure withdraws it.
+/// run, whether the worker or the supervisor ran it and also when an exact
+/// name runs no test and its crate runs instead. A failure or an unproven pass
+/// withdraws it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
     for case in ["carried", "narrowed", "ruled", "no_rust"] {
@@ -393,7 +395,8 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
             run(lane, &["checkout", "-q", "main", "--", "crates"]);
             commit_file(lane, "tools/turn.py", "print('turn')\n", "feat(cas-br01): turn tool")
         } else {
-            commit_file(lane, "crates/widget/src/gear.rs", "pub fn turn() {}\n#[test] fn turns() {}\n", "fix(cas-br01): turn gear")
+            let test = if case == "narrowed" { "#[test] fn spins() {}\n#[rstest] #[case(1)] fn turns(#[case] _n: u8) {}" } else { "#[test] fn turns() {}" };
+            commit_file(lane, "crates/widget/src/gear.rs", &format!("pub fn turn() {{}}\n{test}\n"), "fix(cas-br01): turn gear")
         };
         // Main gives the changed crate a test module the worker never saw.
         commit_file(repo, "crates/widget/src/cog.rs", "#[test] fn meshes() {}\n", "cog");
@@ -448,31 +451,64 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
                 env.set("CAS_FACTORY_BUILD_GUARD", "off");
                 let config = fs::read_to_string(root.join("config.toml")).unwrap();
                 fs::write(root.join("config.toml"), format!("{config}[factory]\nepic_base_branch='main'\n")).unwrap();
-                let (cargo, broken) = (root.join("cargo"), root.join("broken"));
+                let (cargo, fault, log) = (root.join("cargo"), root.join("fault"), root.join("record.log"));
+                let gear = "        PASS [ 0.01s] (1/1) widget gear::turns::case_1";
+                let summary = "     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped";
                 crate::test_paths::warm_stub(&cargo, &format!(r#"#!/bin/sh
 [ "$1" = locate-project ] && {{ echo '{}/Cargo.toml'; exit 0; }}
-if test -f '{}'; then
-  printf '%s\n' '        FAIL [ 0.01s] (1/1) widget gear::turns' '     Summary [ 0.01s] 1 test run: 0 passed, 1 failed, 0 skipped'
-  exit 100
-fi
-echo '        PASS [ 0.01s] (1/1) widget gear::turns'
+cog='        PASS [ 0.01s] (1/1) widget cog::meshes'
 case "$*" in
-  *cog::*) printf '%s\n' '        PASS [ 0.01s] (2/2) widget cog::meshes' '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped' ;;
-  *) echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped' ;;
+  *=gear::turns*) echo '     Summary [ 0.01s] 0 tests run: 0 passed, 1 skipped'; exit 0 ;;
 esac
-"#, lane.display(), broken.display()));
-                let check = |filter: &str| {
-                    let args = ["nextest", "run", "-p", "widget", "--lib", "-E", filter].map(str::to_owned);
-                    crate::factory_worker_check::execute_at(&root, &args, lane, &cargo)
+case "$(cat '{}' 2>/dev/null)" in
+  fail) printf '%s\n' '        FAIL [ 0.01s] (1/1) widget gear::turns::case_1' '     Summary [ 0.01s] 1 test run: 0 passed, 1 failed, 0 skipped'; exit 100 ;;
+  hide) printf '%s\n' "$cog" '{summary}'; exit 0 ;;
+esac
+case "$*" in
+  *"gear::turns)"*) printf '%s\n' '{gear}' '{summary}' ;;
+  *) printf '%s\n' "$cog" '        PASS [ 0.01s] (2/3) widget gear::spins' '{gear}' '     Summary [ 0.01s] 3 tests run: 3 passed, 0 skipped' ;;
+esac
+"#, lane.display(), fault.display()));
+                let args = |filter: &str| ["nextest", "run", "-p", "widget", "--lib", "-E", filter].map(str::to_owned);
+                let check = |filter: &str| crate::factory_worker_check::execute_at(&root, &args(filter), lane, &cargo);
+                let head = run(lane, &["rev-parse", "HEAD"]);
+                let (suite, narrow, exact) = ("test(cog::) | test(gear::)", "test(gear::turns)", "test(=gear::turns)");
+                let record = |lines: &str, exit_code: i32| {
+                    fs::write(&log, lines).unwrap();
+                    crate::factory_worker_check::record_supervisor_test(&core, ID, &serde_json::json!({
+                        "head": head, "repo": lane, "log_path": log, "exit_code": exit_code, "cargo_args": args(narrow),
+                    }).to_string())
                 };
-                let (suite, narrow) = ("test(cog::) | test(gear::)", "test(gear::turns)");
+                let passing = format!("{gear}\n{summary}\n");
+                for lost in ["narrow fails", "crate retry fails", "crate retry hides it", "record fails", "record shows no test"] {
+                    check(suite).unwrap();
+                    fs::write(&fault, if lost == "crate retry hides it" { "hide" } else { "fail" }).unwrap();
+                    match lost {
+                        "narrow fails" => drop(check(narrow).unwrap_err()),
+                        "crate retry fails" => drop(check(exact).unwrap_err()),
+                        "crate retry hides it" => check(exact).unwrap(),
+                        "record fails" => drop(record(&passing, 100).unwrap_err()),
+                        _ => drop(record(&format!("{summary}\n"), 0).unwrap()),
+                    }
+                    fs::remove_file(&fault).unwrap();
+                    eprintln!("withdrawn when {lost}");
+                    waits(&["widget --lib"]);
+                }
                 check(suite).unwrap();
-                fs::write(&broken, "").unwrap();
-                check(narrow).unwrap_err();
-                waits(&["widget --lib"]);
-                fs::remove_file(&broken).unwrap();
-                check(suite).unwrap();
+                // A pass writes its own receipt and changes no other.
+                let others = || {
+                    let mut filters = crate::factory_worker_check::PassingTests::new(&root, lane, &head).filters();
+                    filters.retain(|filter| filter != narrow && filter != exact);
+                    filters
+                };
+                let before = others();
+                assert!(before.contains(&suite.to_owned()), "{before:?}");
                 check(narrow).unwrap();
+                assert_eq!(others(), before, "narrow pass");
+                check(exact).unwrap();
+                assert_eq!(others(), before, "crate retry pass");
+                record(&passing, 0).unwrap();
+                assert_eq!(others(), before, "recorded pass");
             }
             _ => {}
         }
@@ -484,7 +520,7 @@ esac
             .find_map(|value| value.get("tests").cloned()).unwrap();
         match case {
             "carried" => assert!(tests["passed"].to_string().contains(&format!("{tested} widget --lib test(gear::) 1")), "{tests}"),
-            "narrowed" => assert!(tests["passed"].to_string().contains("widget --lib test(cog::) | test(gear::) 2"), "{tests}"),
+            "narrowed" => assert!(tests["passed"].to_string().contains("widget --lib test(cog::) | test(gear::) 3"), "{tests}"),
             "ruled" => assert!(tests["not_run"].to_string().contains("widget --lib: needs a GPU"), "{tests}"),
             _ => assert!(tests.is_null(), "{tests}"),
         }

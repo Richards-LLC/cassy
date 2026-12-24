@@ -293,8 +293,7 @@ pub fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof, count: u64
     Ok(())
 }
 
-/// Returns the removed files, which a passing rerun puts back.
-pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, scope: &Scope) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, scope: &Scope) -> Result<Withdrawn> {
     let mut withdrawn = Vec::new();
     let directory = receipt_path(cas_root, &repo.canonicalize()?, head);
     let Some(directory) = directory.parent().filter(|directory| directory.is_dir()) else { return Ok(withdrawn) };
@@ -309,7 +308,7 @@ pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, scope: &Scope) -> Re
             && receipt.test.and_then(|test| test.widened).is_some_and(|proof| &proof.scope == scope)
         {
             std::fs::remove_file(entry.path())?;
-            withdrawn.push((entry.path(), bytes));
+            withdrawn.push((entry.path(), Some(bytes)));
         }
     }
     Ok(withdrawn)

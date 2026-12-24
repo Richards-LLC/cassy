@@ -395,18 +395,40 @@ fn passing_run_proves(tree: (&Path, &str), run: &str, package: &str, harness: Op
         Some(harness) => format!("{name}::{harness}"),
         None => name.to_string(),
     };
-    let line = regex::Regex::new(r"^ *(?:PASS|LEAK) +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?(\S+) +(\S+)$").expect("PASS line");
-    let passes = run.lines().filter_map(|text| line.captures(text)).collect::<Vec<_>>();
+    let passes = pass_rows(run);
     let summary = passing_summary_count(run)?;
     if summary != count || passes.len() as u64 != count {
         bail!("counted {count} passing tests, but the log has {} PASS lines and a summary of {summary}", passes.len());
     }
-    if let Some(pass) = passes.iter().find(|pass| pass[1] != binary || !stability::rust::filter_matches(filter, &pass[2])) {
-        bail!("{} {} passed outside the selection {binary} {filter}", &pass[1], &pass[2]);
+    if let Some(pass) = passes.iter().find(|pass| pass.0 != binary || !stability::rust::filter_matches(filter, pass.1)) {
+        bail!("{} {} passed outside the selection {binary} {filter}", pass.0, pass.1);
     }
     let Some(proof) = proof else { return Ok(()) };
     stability::rust::proves_declarations(tree.0, tree.1, name, harness, proof,
-        &passes.iter().map(|pass| &pass[2]).collect::<Vec<_>>())
+        &passes.iter().map(|pass| pass.1).collect::<Vec<_>>())
+}
+
+/// Each PASS line's test binary and test name.
+fn pass_rows(run: &str) -> Vec<(&str, &str)> {
+    let line = regex::Regex::new(r"^ *(?:PASS|LEAK) +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?(\S+) +(\S+)$").expect("PASS line");
+    run.lines().filter_map(|text| line.captures(text)).map(|row| row.extract::<2>().1.into()).collect()
+}
+
+/// Whether a whole-crate run's log shows each of these changed tests passing.
+fn crate_run_proves(tree: (&Path, &str), log: &str, test: &TargetedTest, owned: &[stability::Identity]) -> bool {
+    let Some((name, _)) = package_selector(&test.package) else { return false };
+    let binary = test.harness.as_ref().map_or_else(|| name.to_string(), |harness| format!("{name}::{harness}"));
+    let run = passing_run_lines(log);
+    let names = pass_rows(&run).into_iter().filter(|pass| pass.0 == binary).map(|pass| pass.1).collect::<Vec<_>>();
+    owned.is_empty() || stability::rust::proves_declarations(tree.0, tree.1, name, test.harness.as_deref(),
+        &changed_proof(owned.to_vec(), 0), &names).is_ok()
+}
+
+/// One passing nextest run of these changed tests.
+fn changed_proof(tests: Vec<stability::Identity>, elapsed_ms: u128) -> stability::Proof {
+    stability::Proof {
+        runner: "nextest".into(), tests, consecutive_passes: stability::REQUIRED_PASSES, elapsed_ms, inactive: Vec::new(),
+    }
 }
 
 /// cas-2517: the union terms of a selected filter that no PASS line matched.
@@ -755,8 +777,8 @@ pub fn record_supervisor_test(
     let target = task.deliverables.work_target.as_ref()
         .map(|work| work.target_branch.clone()).or(config.epic_base_branch);
     let (owned, _) = stability::rust::selected_inputs(&repo, &diff_base(&repo, target.as_deref())?, &evidence.head, &test, package_dir.as_deref())?;
-    stability::invalidate(&root, &repo, &evidence.head,
-        &owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>())?;
+    let identities = owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
+    let withdrawn = stability::invalidate(&root, &repo, &evidence.head, &identities)?;
     if evidence.exit_code != 0 {
         bail!(
             "supervisor test exited {}; no PASS receipt recorded",
@@ -764,6 +786,9 @@ pub fn record_supervisor_test(
         );
     }
     let (log_path, bytes, log, count) = read_selected_log(&evidence.log_path)?;
+    // A log that does not show every changed test passing revives nothing.
+    let proven = passing_run_proves((&repo, &evidence.head), &passing_run_lines(&log), &test.package,
+        test.harness.as_deref(), &test.filter, count, Some(&changed_proof(identities, 0))).is_ok();
     let mut repeat_logs = Vec::new();
     let stability = if evidence.repeat_log_paths.is_empty() { None } else {
         if owned.is_empty() {
@@ -860,6 +885,7 @@ pub fn record_supervisor_test(
         ),
     )?;
     std::fs::create_dir_all(path.parent().context("receipt directory")?)?;
+    if proven { restore(withdrawn)?; }
     std::fs::write(&path, serde_json::to_vec(&record)?)?;
     update_withdrawals(&root, &record.repo, &record.head, &[path], false)?;
     Ok(receipt)
@@ -1511,13 +1537,24 @@ const ZERO_SELECTION_STATUS: i32 = 4;
 /// runner runs the owning crate once instead, and park accepts that crate
 /// receipt for the selection's changed tests. A failing run still fails.
 pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>, test_env: &[String]) -> Result<()> {
-    match execute_selection_at(cas_root, args, cwd, cargo, scope_runner, isolated_test_env, test_env, false) {
+    let mut check = LogicalCheck::default();
+    match execute_selection_at(cas_root, args, cwd, cargo, scope_runner, isolated_test_env, test_env, false, &mut check) {
         Err(error) if error.downcast_ref::<ZeroSelection>().is_some() => {
             eprintln!("{error:#}; running the owning crate once instead");
-            execute_selection_at(cas_root, args, cwd, cargo, scope_runner, isolated_test_env, test_env, true)
+            execute_selection_at(cas_root, args, cwd, cargo, scope_runner, isolated_test_env, test_env, true, &mut check)
         }
         result => result,
     }
+}
+
+/// What a zero-test selection hands to its owning-crate retry: one checkout
+/// lane, one head, and the receipts and changed tests the pair must prove.
+#[derive(Default)]
+struct LogicalCheck {
+    lane: Option<LaneLock>,
+    head: Option<String>,
+    withdrawn: Withdrawn,
+    owned: Vec<stability::Identity>,
 }
 
 struct TestRun {
@@ -1532,7 +1569,7 @@ struct TestRun {
 
 // gate-audit[crate_run]: selector Runs the owning crate once after a named selection ran zero tests; admission, the zero-test guard and every refusal still apply, and a failing crate run still fails.
 #[allow(clippy::too_many_arguments)]
-fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>, test_env: &[String], crate_run: bool) -> Result<()> {
+fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Path, scope_runner: Option<&Path>, isolated_test_env: Option<&Path>, test_env: &[String], crate_run: bool, logical: &mut LogicalCheck) -> Result<()> {
     if javascript::allowed_args(args) {
         validate_test_environment(args, test_env)?;
         if isolated_test_env.is_some() {
@@ -1565,6 +1602,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         );
     }
     let head = clean_head(&repo)?;
+    if logical.head.get_or_insert_with(|| head.clone()) != &head {
+        bail!("Worker checkout moved before the owning crate could run; run the check again");
+    }
     let workspace = cargo_workspace(&repo, cwd, manifest, cargo)?;
     let workspace_id = nested_workspace(&repo, &workspace);
     let guarded = workspace == repo && repo.join("cas-cli/Cargo.toml").is_file()
@@ -1579,11 +1619,15 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         Some(proof_diff_base(&cas_root, &repo, config.epic_base_branch.as_deref())?)
     } else { None };
     // One lane covers invalidation, the shared guard and every selected run.
-    let lane_path = lane_lock_path(&cas_root, &repo)?;
-    let _lane = try_lock_lane_with_command(&cas_root, &repo, &worker_check_command(original_args))?
-        .ok_or_else(|| lane_lock_refusal(&lane_path))?;
-    if let Some(stale) = &_lane.stale_holder {
-        eprintln!("{}", stale_lane_holder_notice(stale, chrono::Utc::now()));
+    // An owning-crate retry keeps the lane its zero-test selection took.
+    if logical.lane.is_none() {
+        let lane_path = lane_lock_path(&cas_root, &repo)?;
+        let lane = try_lock_lane_with_command(&cas_root, &repo, &worker_check_command(original_args))?
+            .ok_or_else(|| lane_lock_refusal(&lane_path))?;
+        if let Some(stale) = &lane.stale_holder {
+            eprintln!("{}", stale_lane_holder_notice(stale, chrono::Utc::now()));
+        }
+        logical.lane = Some(lane);
     }
     crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
     let no_default_features = args.iter().any(|arg| arg == "--no-default-features");
@@ -1594,7 +1638,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         update_withdrawals(&cas_root, &repo, &head, &receipts, true)?;
     }
     let mut runs = Vec::new();
-    let mut withdrawn = Vec::new();
     for (test, receipt) in tests.into_iter().zip(&receipts) {
         validate_harness(&workspace, &test)?;
         let package_dir = nested_package(&repo, &workspace, &test.package)?;
@@ -1619,14 +1662,15 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         } else { reason };
         let widened = if let Some(reason) = reason {
             let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
-            withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
+            logical.withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
             Some(widened::Proof { runner: "nextest".into(), scope, reason, configs: Default::default() })
         } else { None };
         let identities = owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
         let prior = if grouped { Vec::new() } else {
             stability::prior(&PassingTests::new(&cas_root, &repo, &head), &identities)
         };
-        withdrawn.extend(stability::invalidate(&cas_root, &repo, &head, &identities)?);
+        logical.withdrawn.extend(stability::invalidate(&cas_root, &repo, &head, &identities)?);
+        logical.owned.extend(identities);
         let directory = receipt.parent().context("receipt directory")?.join("logs");
         #[cfg(unix)]
         let directory = stdout_log_path()
@@ -1807,7 +1851,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             command.arg("--and").arg(&run.count).arg(run.log.path());
         }
         command.args(["nextest", "run", "-p", &run.test.package]);
-        if grouped || !run.owned.is_empty() {
+        if grouped || !logical.owned.is_empty() {
             command.args(["--status-level", "pass"]);
         }
         if run.widened.is_none() {
@@ -1942,6 +1986,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     // Validate all counts and captures before publishing any grouped result.
     let mut records = Vec::new();
+    let mut proven = true;
     if let Some((packages, target)) = check {
         records.push((check_path.expect("compile receipt"), CheckReceipt {
             no_default_features, target: Some(target.to_owned()), head: head.clone(),
@@ -1960,12 +2005,10 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         }
         let selected_log = run.log.keep()?.1;
         let log = std::fs::read_to_string(&selected_log)?;
-        let proof = (!run.owned.is_empty()).then(|| stability::Proof {
-            runner: "nextest".into(), tests: run.owned.into_iter().map(|test| test.identity).collect(),
-            consecutive_passes: stability::REQUIRED_PASSES,
-            elapsed_ms: started.elapsed().as_millis(),
-            inactive: Vec::new(),
-        });
+        // A focused run proves its changed tests below or fails the check.
+        if run.widened.is_some() { proven &= crate_run_proves((&repo, &head), &log, &test, &logical.owned); }
+        let proof = (!run.owned.is_empty()).then(|| changed_proof(
+            run.owned.into_iter().map(|test| test.identity).collect(), started.elapsed().as_millis()));
         if (grouped || proof.is_some()) && run.widened.is_none()
             && let Err(cause) = passing_run_proves((&repo, &head), &passing_run_lines(&log), &test.package,
             test.harness.as_deref(), &test.filter, count, proof.as_ref()) {
@@ -1991,11 +2034,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             }),
         }));
     }
-    // This pass withdraws nothing: other selections that share its tests keep
-    // their receipts, and its own receipt below replaces any earlier one.
-    for (receipt, bytes) in withdrawn {
-        std::fs::write(receipt, bytes)?;
-    }
+    // This pass proved every test it withdrew, so other selections that share
+    // them keep their receipts. Its own receipt below replaces any earlier one.
+    if proven { restore(std::mem::take(&mut logical.withdrawn))?; }
     for (receipt, record) in &records {
         std::fs::create_dir_all(receipt.parent().context("receipt directory")?)?;
         std::fs::write(receipt, serde_json::to_vec(record)?)?;

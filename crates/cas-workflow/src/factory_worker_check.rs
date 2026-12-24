@@ -1594,6 +1594,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         update_withdrawals(&cas_root, &repo, &head, &receipts, true)?;
     }
     let mut runs = Vec::new();
+    let mut withdrawn = Vec::new();
     for (test, receipt) in tests.into_iter().zip(&receipts) {
         validate_harness(&workspace, &test)?;
         let package_dir = nested_package(&repo, &workspace, &test.package)?;
@@ -1618,14 +1619,14 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         } else { reason };
         let widened = if let Some(reason) = reason {
             let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
-            widened::invalidate(&cas_root, &repo, &head, &scope)?;
+            withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
             Some(widened::Proof { runner: "nextest".into(), scope, reason, configs: Default::default() })
         } else { None };
         let identities = owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
         let prior = if grouped { Vec::new() } else {
             stability::prior(&PassingTests::new(&cas_root, &repo, &head), &identities)
         };
-        stability::invalidate(&cas_root, &repo, &head, &identities)?;
+        withdrawn.extend(stability::invalidate(&cas_root, &repo, &head, &identities)?);
         let directory = receipt.parent().context("receipt directory")?.join("logs");
         #[cfg(unix)]
         let directory = stdout_log_path()
@@ -1989,6 +1990,11 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 host_path_opt_out: host_path_opt_out.clone(), supervisor_recorded: None,
             }),
         }));
+    }
+    // This pass withdraws nothing: other selections that share its tests keep
+    // their receipts, and its own receipt below replaces any earlier one.
+    for (receipt, bytes) in withdrawn {
+        std::fs::write(receipt, bytes)?;
     }
     for (receipt, record) in &records {
         std::fs::create_dir_all(receipt.parent().context("receipt directory")?)?;

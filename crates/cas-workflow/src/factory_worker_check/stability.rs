@@ -327,19 +327,23 @@ pub fn rerun_commands(cas_root: &Path, repo: &Path, head: &str, tests: &[Identit
 
 /// A failed rerun may not leave an earlier overlapping five-pass proof usable.
 /// Only the rerun tests lose credit: a receipt that also covered other tests
-/// keeps them under a receipt of their own (cas-69a0).
-pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) -> Result<()> {
-    if tests.is_empty() { return Ok(()); }
+/// keeps them under a receipt of their own (cas-69a0). Returns the removed
+/// files, which a passing rerun puts back.
+pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let mut withdrawn = Vec::new();
+    if tests.is_empty() { return Ok(withdrawn); }
     for (path, record) in records(cas_root, repo, head)? {
         let Some(proof) = record.test.and_then(|test| test.stability) else { continue };
         if !proof.tests.iter().chain(&proof.inactive).any(|test| tests.contains(test)) { continue; }
-        std::fs::remove_file(path)?;
+        let bytes = std::fs::read(&path)?;
+        std::fs::remove_file(&path)?;
+        withdrawn.push((path, bytes));
         let mut kept = proof;
         kept.tests.retain(|test| !tests.contains(test));
         kept.inactive.retain(|test| !tests.contains(test));
         if valid(&kept) { persist(cas_root, &record.repo, &record.head, kept)?; }
     }
-    Ok(())
+    Ok(withdrawn)
 }
 
 /// Non-Rust adapters use the same envelope without claiming Rust crate proof.

@@ -370,9 +370,11 @@ async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
 /// cas-311ba680: 17 of 21 landing runs broke a Rust test that no one had run
 /// before the review. The review waits for the lane script's own set, a clean
 /// merge of main keeps the run, and only a supervisor can rule a crate out.
+/// cas-d9ccd1d2: a narrower pass over a changed test keeps the whole suite's
+/// run; a narrower failure withdraws it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
-    for case in ["carried", "ruled", "no_rust"] {
+    for case in ["carried", "narrowed", "ruled", "no_rust"] {
         let mut env = TestEnvGuard::temp_home();
         let (f, core) = landing_fixture(&mut env);
         let (repo, root, lane) = (f.dir.path(), f.cas_dir(), &f.worker_path);
@@ -441,6 +443,37 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
         match case {
             "carried" => passed("widget", "test(gear::)"),
             "ruled" => drop(call(&f.supervisor, note).await),
+            "narrowed" => {
+                env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
+                env.set("CAS_FACTORY_BUILD_GUARD", "off");
+                let config = fs::read_to_string(root.join("config.toml")).unwrap();
+                fs::write(root.join("config.toml"), format!("{config}[factory]\nepic_base_branch='main'\n")).unwrap();
+                let (cargo, broken) = (root.join("cargo"), root.join("broken"));
+                crate::test_paths::warm_stub(&cargo, &format!(r#"#!/bin/sh
+[ "$1" = locate-project ] && {{ echo '{}/Cargo.toml'; exit 0; }}
+if test -f '{}'; then
+  printf '%s\n' '        FAIL [ 0.01s] (1/1) widget gear::turns' '     Summary [ 0.01s] 1 test run: 0 passed, 1 failed, 0 skipped'
+  exit 100
+fi
+echo '        PASS [ 0.01s] (1/1) widget gear::turns'
+case "$*" in
+  *cog::*) printf '%s\n' '        PASS [ 0.01s] (2/2) widget cog::meshes' '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped' ;;
+  *) echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped' ;;
+esac
+"#, lane.display(), broken.display()));
+                let check = |filter: &str| {
+                    let args = ["nextest", "run", "-p", "widget", "--lib", "-E", filter].map(str::to_owned);
+                    crate::factory_worker_check::execute_at(&root, &args, lane, &cargo)
+                };
+                let (suite, narrow) = ("test(cog::) | test(gear::)", "test(gear::turns)");
+                check(suite).unwrap();
+                fs::write(&broken, "").unwrap();
+                check(narrow).unwrap_err();
+                waits(&["widget --lib"]);
+                fs::remove_file(&broken).unwrap();
+                check(suite).unwrap();
+                check(narrow).unwrap();
+            }
             _ => {}
         }
         let held = core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap_err();
@@ -451,6 +484,7 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
             .find_map(|value| value.get("tests").cloned()).unwrap();
         match case {
             "carried" => assert!(tests["passed"].to_string().contains(&format!("{tested} widget --lib test(gear::) 1")), "{tests}"),
+            "narrowed" => assert!(tests["passed"].to_string().contains("widget --lib test(cog::) | test(gear::) 2"), "{tests}"),
             "ruled" => assert!(tests["not_run"].to_string().contains("widget --lib: needs a GPU"), "{tests}"),
             _ => assert!(tests.is_null(), "{tests}"),
         }

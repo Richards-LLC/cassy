@@ -293,20 +293,26 @@ pub fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof, count: u64
     Ok(())
 }
 
-pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, scope: &Scope) -> Result<()> {
+/// Returns the removed files, which a passing rerun puts back.
+pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, scope: &Scope) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let mut withdrawn = Vec::new();
     let directory = receipt_path(cas_root, &repo.canonicalize()?, head);
-    let Some(directory) = directory.parent().filter(|directory| directory.is_dir()) else { return Ok(()) };
+    let Some(directory) = directory.parent().filter(|directory| directory.is_dir()) else { return Ok(withdrawn) };
     for entry in std::fs::read_dir(directory)? {
         let entry = entry?;
         if !entry.file_type()?.is_file() { continue; }
-        let Ok(receipt) = serde_json::from_slice::<CheckReceipt>(&std::fs::read(entry.path())?) else { continue; };
+        let bytes = std::fs::read(entry.path())?;
+        let Ok(receipt) = serde_json::from_slice::<CheckReceipt>(&bytes) else { continue; };
         // A failed rerun also withdraws the ancestor run it would carry.
         if receipt.repo == repo.canonicalize()?
             && (receipt.head == head || receipt_head_is_ancestor(&receipt.repo, &receipt.head, head))
             && receipt.test.and_then(|test| test.widened).is_some_and(|proof| &proof.scope == scope)
-        { std::fs::remove_file(entry.path())?; }
+        {
+            std::fs::remove_file(entry.path())?;
+            withdrawn.push((entry.path(), bytes));
+        }
     }
-    Ok(())
+    Ok(withdrawn)
 }
 
 #[cfg(test)]

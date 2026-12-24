@@ -1,4 +1,0 @@
-title: Linking an in-flight task to a new epic silently retargeted its delivery and blocked clean-origin epic publication
-statement: Adding a parent link to an active branched task overwrote its trunk delivery target with an unpublished epic branch, worker sync disagreed with effective target resolution on pinned and tracking-only epics, and the pre-push hook refused publishing a brand-new epic branch at verified origin/main from a dirty or unrelated checkout.
-tasks: [cas-0d51]
-journeys: [FACTORY-SUPERVISE, FACTORY-MERGE, FACTORY-CLOSE, FACTORY-SPAWN]

@@ -3945,6 +3945,40 @@ bug_families:
     title: A committed single-task spawn delivers one brief and one wake after SQLite contention clears, provided the worker still owns the open task
     tasks: [cas-b853]
     journeys: [FACTORY-SPAWN]
+  commander-desktop-header-resize:
+    title: Commander's desktop conversation header lost its session name, a row or a visible Model and Usage control as the window changed size
+    statement: At 1418 to 1419px the actions' words returned, which cost a row and the session name. At 1262px the actions came back beside the identity and stacked the pills, a row taller. The machine sat 14px above the pills beside it. A 480px-tall window kept both pills as tab stops inside a clipped line. The rail's resize grip widened the pane with no refit, so the same row and session name were lost without a window resize. With one pill, a plain model label or a long machine and session name, the actions came back beside the identity one pixel past 30rem and cut the session name; a plain label that had stepped aside came back and took its place. A Model or Usage card open while the window shrank kept hanging from its hidden pill, at the window's corner, and Escape lost focus.
+    tasks: [cas-c4bbb3f7]
+    invariants: [HUB-CONVERSATION-HEADER-ROW]
+    journeys: [HUB-J27]
+  commander-raw-output-quiet-pane:
+    title: Raw output stayed an empty black panel on a quiet pane until new terminal output arrived
+    statement: Raw output finds where a quiet terminal ends now and shows its newest rows without new output, asks again for a page that was refused or lost, and says why whenever it has no text to show.
+    tasks: [cas-42fc]
+    invariants: [HUB-J18-GOAL]
+    journeys: [HUB-J18]
+  commander-short-desktop-window-collapses-thread:
+    title: Commander in a short, narrow desktop window (849 x 500) kept both side columns open, shrank the thread to nothing and cut Send off
+    tasks: [cas-4f27a099]
+    journeys: [HUB-J4, HUB-J9]
+    invariants: [HUB-J4-GOAL, HUB-J9-GOAL]
+  epic-parent-link-target-retargeting:
+    title: Linking an in-flight task to a new epic silently retargeted its delivery and blocked clean-origin epic publication
+    statement: Adding a parent link to an active branched task overwrote its trunk delivery target with an unpublished epic branch, worker sync disagreed with effective target resolution on pinned and tracking-only epics, and the pre-push hook refused publishing a brand-new epic branch at verified origin/main from a dirty or unrelated checkout.
+    tasks: [cas-0d51]
+    journeys: [FACTORY-SUPERVISE, FACTORY-MERGE, FACTORY-CLOSE, FACTORY-SPAWN]
+  mirrored-qa-inline-images:
+    title: Mirrored supervisor replies left published QA PNGs as literal Markdown instead of inline images
+    statement: Verified same-session supervisor PNG publications bind to mirrored replies and survive reload without duplicate attachment cards, while foreign, unbound, and revoked artifacts stay unavailable.
+    tasks: [cas-678b3620]
+    invariants: [HUB-J22-REPLY-IMAGES, HUB-J4-IMAGE-INSPECTION]
+    journeys: [HUB-J22, HUB-J4]
+  palette-enter-acts-on-unseen:
+    title: Enter in the Commands filter acted on notices and commands the operator could not see
+    statement: Dismiss all info clears only the info notices its label counted, and a marked command scrolled out of view is brought back instead of run.
+    tasks: [cas-0f78d589]
+    invariants: [HUB-J3-GOAL]
+    journeys: [HUB-J3]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

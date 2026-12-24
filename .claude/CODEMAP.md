@@ -26,7 +26,7 @@
 - `crates/cas-project/` — stores that queue Cloud sync (`store/syncing_*.rs`), revision reconciliation (`cloud/sync_queue/revisions.rs`), project discovery (`store/known_repos.rs`, `store/detect.rs`), saves committed with their queued push (`store/queued_save.rs`), hybrid search, knowledge distillation, migrations and rule/skill sync.
 - `crates/cas-cloud/` — Cloud client, push/pull sync (`syncer/`), auth, device identity, embeddings drain and project aliases.
 - `crates/cas-factory-ops/` — worktrees, Git operations, artifacts/proofs, binding coordination, maintenance daemon, gates, QA evidence/registry, preflight, scratch locations (`factory_scratch.rs`) and the scan for fixed waits and long text pins in tests (`test_smells.rs`).
-- `crates/cas-workflow/` — accounts, agent identity, peer coordination (`cloud/presence.rs`, `cloud/peer_claims.rs`, `cloud/crown.rs`, `cloud/epic_split.rs`), worker lifecycle and build slot ownership (`factory_target_cache/`), supervisor continuity/notices, build guard/routing, QA batch/impact/post-release and quality ledger.
+- `crates/cas-workflow/` — accounts, agent identity, peer coordination (`cloud/presence.rs`, `cloud/peer_claims.rs`, `cloud/crown.rs`, `cloud/epic_split.rs`), worker lifecycle and build slot ownership (`factory_target_cache/`), test selection and receipts (`factory_worker_check/selection.rs`, `factory_worker_check/receipts.rs`), supervisor continuity/notices, build guard/routing, QA batch/impact/post-release and quality ledger.
 - `crates/cas-delivery/` — deliverable reports, themes, Fixy sync, fast lane, peer-ask/design-review gates, autostaff, candidate queue, standby, permission relay, context reset, QA traffic/upkeep, retrieval parity, Sentry and the factory socket protocol (`factory_wire/protocol.rs`).
 - `crates/cas-repo-facts/` — which repository, branch, project and evidence directory a task belongs to (`repo_context.rs`, `project_scope.rs`, `evidence_dir.rs`).
 - `crates/cas-landing/` — what landing reads: branch CI (`branch_ci.rs`), merge and close targets, commit ownership, review tier (`review_tier.rs`).
@@ -48,7 +48,7 @@
 
 - `cas-cli/src/main.rs`, `cas-cli/src/lib.rs`, `cas-cli/src/cli/mod.rs` — executable entrypoint, crate re-exports and Clap command dispatch.
 - `cas-cli/src/ops/` — host trait installations for extracted crates (`factory_ops_host.rs`, `workflow_host.rs`, `delivery_host.rs`, `hooks_adapter.rs`).
-- `cas-cli/src/cli/` — subcommands: `init.rs`, `setup.rs`, `first_run.rs`, `doctor/`, `update.rs`, `factory/`, `hub.rs`, `task_cmd.rs`, `ledger.rs`, `ci_audit.rs`, `fixy_cmd.rs`, `theme_cmd.rs`, `tools_cmd.rs`, `integrate/`, `violet_cmd/`, `wait.rs`, `release_automation.rs`, `release_precheck.rs`.
+- `cas-cli/src/cli/` — subcommands: `init.rs`, `setup.rs`, `first_run.rs`, `doctor/`, `update.rs`, `factory/`, `hub.rs`, `task_cmd.rs`, `ledger.rs`, `ci_audit.rs` and `ci_audit/` (collection and job verdicts), `fixy_cmd.rs`, `theme_cmd.rs`, `tools_cmd.rs`, `integrate/`, `violet_cmd/`, `wait.rs`, `release_automation.rs`, `release_precheck.rs`.
 - `cas-cli/src/builtins/` — canonical builtin skills (`skills/cas-supervisor/`, `skills/cas-cut-release/`, `skills/violet/`, `skills/cas-writing-tests/`, `skills/cas-qa-craft/`), agents and reference-history manifest.
 - `cas-cli/src/bridge/server/`, `cas-cli/src/hub/`, `cas-cli/src/mcp/`, `cas-cli/src/ui/` — CLI-side bridge, hub/MCP/UI facades and host bindings.
 - `cas-cli/src/*_app_tests/`, `cas-cli/tests/` — application-level integration tests (`hooks_app_tests/`, `mcp_app_tests/`, `workflow_app_tests/`, `factory_app_tests/`, `factory_ops_app_tests/`, `delivery_app_tests/`).
@@ -64,7 +64,7 @@
 - `crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/` — `automatic.rs` handles review notices, `automatic/prompt.rs` builds the review request, `automatic/reviewer.rs` picks the model that does it, and `automatic/rejection.rs` selects the outcome for a rejected delivery.
 - `crates/cas-factory/src/director.rs` tracks merge activity. `crates/cas-workflow/src/factory_delivery_wake.rs` selects the live supervisor and reports stalled merges.
 - `crates/cas-mcp-server/src/tools/service/` — bounded tool dispatch (`server_handler.rs`, `mutation_receipt.rs`, `merge_response.rs`, `close_continuation.rs`, `factory_ops/`, `agent_search_system/`).
-- `crates/cas-store/src/agent_store/` — `ops_agent.rs` (transactional registration, claim-metadata preservation, `patch_metadata`), `continuity.rs` (`SessionEnd` snapshots, Commander handoff receipts, claims and lineage checks).
+- `crates/cas-store/src/agent_store/` — `ops_agent.rs` (transactional registration, claim-metadata preservation, `patch_metadata`), `continuity.rs` (`SessionEnd` snapshots, Commander handoff receipts, inherited request resolution, claims and lineage checks).
 - `crates/cas-store/src/prompt_queue_store/recipient_delivery.rs` — automatic inbox delivery and reference-only reads of commands reserved during handoff.
 - `crates/cas-store/src/prompt_queue_store/delivery_classification.rs` classifies actionable status updates. `crates/cas-workflow/src/supervisor_message_wakes.rs` applies wake limits and reports the requested wake.
 - `crates/cas-store/src/verification_store/current.rs` — current dispatch and verdict selection for close and recovery.

@@ -1,5 +1,0 @@
-title: Mirrored supervisor replies left published QA PNGs as literal Markdown instead of inline images
-statement: Verified same-session supervisor PNG publications bind to mirrored replies and survive reload without duplicate attachment cards, while foreign, unbound, and revoked artifacts stay unavailable.
-tasks: [cas-678b3620]
-invariants: [HUB-J22-REPLY-IMAGES, HUB-J4-IMAGE-INSPECTION]
-journeys: [HUB-J22, HUB-J4]

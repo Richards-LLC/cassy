@@ -1,5 +1,0 @@
-title: Raw output stayed an empty black panel on a quiet pane until new terminal output arrived
-statement: Raw output finds where a quiet terminal ends now and shows its newest rows without new output, asks again for a page that was refused or lost, and says why whenever it has no text to show.
-tasks: [cas-42fc]
-invariants: [HUB-J18-GOAL]
-journeys: [HUB-J18]

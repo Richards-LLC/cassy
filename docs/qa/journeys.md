@@ -774,7 +774,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 7. A supervisor reply shows its screenshot inline and keeps refused images as text — machine and `https` images, each in its own shape
 8. Read quotes, rules, struck text, tasks and a four-level list
 9. Drag the divider with mouse or touch, then use the keyboard
-10. Choose side by side, tap an image, and close the existing viewer
+10. Choose 2-up, onion skin and difference, tap an image, and close the Stage
 11. Read four admitted path previews; refused paths remain text — the report runs with the script and data beside it, sized to its content, and the notes show the picture they name
 12. Copy the machine path and open every type full-screen
 

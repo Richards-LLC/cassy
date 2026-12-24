@@ -98,14 +98,28 @@ pub fn declared_system_b_merge_target(
         .work_target
         .as_ref()
         .filter(|target| !target.target_branch.trim().is_empty())?;
+    let (reason, epic_lane) = if epic.is_tracking_only_epic() {
+        (
+            format!(
+                "tracking-only parent epic {} WorkTarget {} branch {} (task {task_id}; delivers directly to target)",
+                epic.id, target.repo_selector, target.target_branch
+            ),
+            false,
+        )
+    } else {
+        (
+            format!(
+                "parent epic {} WorkTarget {} branch {} (task {task_id}; legacy epic.branch absent)",
+                epic.id, target.repo_selector, target.target_branch
+            ),
+            true,
+        )
+    };
     Some(ResolvedSystemBMergeTarget {
         branch: target.target_branch.clone(),
-        reason: format!(
-            "parent epic {} WorkTarget {} branch {} (task {task_id}; legacy epic.branch absent)",
-            epic.id, target.repo_selector, target.target_branch
-        ),
+        reason,
         trunk_fallback: false,
-        epic_lane: true,
+        epic_lane,
     })
 }
 

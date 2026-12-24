@@ -136,37 +136,72 @@ fn epic_lane_worker_still_syncs_to_its_own_epic_branch() {
 }
 
 #[test]
-fn worker_affinity_uses_its_epics_recorded_parent_branch_cas_580e() {
+fn worker_affinity_unifies_live_epic_lane_pins_and_tracking_epics_cas_0d51() {
     let temp = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let store = crate::store::open_task_store(&cas_dir).unwrap();
-    let mut epic = cas_types::Task::new("cas-580e-epic".into(), "stacked epic".into());
-    epic.task_type = cas_types::TaskType::Epic;
-    epic.branch = Some("epic/stale-base".into());
-    epic.deliverables.work_target = Some(cas_types::WorkTarget {
+    let target = |branch: &str| cas_types::WorkTarget {
         repo_selector: "project:active-project".into(),
-        target_branch: "main".into(),
-    });
-    store.add(&epic).unwrap();
+        target_branch: branch.into(),
+    };
 
-    let mut child = cas_types::Task::new("cas-580e-child".into(), "worker task".into());
-    child.assignee = Some("worker".into());
-    store.add(&child).unwrap();
-    store
-        .add_dependency(&cas_types::Dependency {
-            from_id: child.id.clone(),
-            to_id: epic.id.clone(),
-            dep_type: cas_types::DependencyType::ParentChild,
-            created_at: chrono::Utc::now(),
-            created_by: None,
-        })
-        .unwrap();
+    let mut lane_epic = cas_types::Task::new("cas-0d51-lane-epic".into(), "lane epic".into());
+    lane_epic.task_type = cas_types::TaskType::Epic;
+    lane_epic.branch = Some("epic/live-lane".into());
+    lane_epic.deliverables.work_target = Some(target("main"));
+    store.add(&lane_epic).unwrap();
 
-    assert_eq!(
-        task_branch_affinity(store.as_ref(), &child),
-        BranchAffinity::Branch("main".into()),
-        "sync must use the epic's declared integration parent, not its stale coordination ref"
-    );
+    let mut tracking_epic =
+        cas_types::Task::new("cas-0d51-tracking-epic".into(), "tracking epic".into());
+    tracking_epic.task_type = cas_types::TaskType::Epic;
+    tracking_epic
+        .labels
+        .push(cas_types::TRACKING_ONLY_EPIC_LABEL.into());
+    tracking_epic.deliverables.work_target = Some(target("main"));
+    store.add(&tracking_epic).unwrap();
+
+    for (id, parent, work_target, pinned, expected_branch, refused_sync_target) in [
+        // Unpinned child under lane epic follows the live epic branch (HUNT B1/S6).
+        ("cas-0d51-unpinned", "cas-0d51-lane-epic", Some("main"), false, "epic/live-lane", "main"),
+        // Pinned child (e.g. preserved by dep_add or explicit retarget) keeps main.
+        ("cas-0d51-pinned", "cas-0d51-lane-epic", Some("main"), true, "main", "epic/live-lane"),
+        // Child of a branchless tracking-only epic resolves to main.
+        ("cas-0d51-tracking", "cas-0d51-tracking-epic", None, false, "main", "epic/live-lane"),
+    ] {
+        let mut child = cas_types::Task::new(id.into(), "worker task".into());
+        child.assignee = Some("worker".into());
+        child.deliverables.work_target = work_target.map(target);
+        child.deliverables.work_target_pinned = pinned;
+        store.add(&child).unwrap();
+        store
+            .add_dependency(&cas_types::Dependency {
+                from_id: child.id.clone(),
+                to_id: parent.into(),
+                dep_type: cas_types::DependencyType::ParentChild,
+                created_at: chrono::Utc::now(),
+                created_by: None,
+            })
+            .unwrap();
+
+        let affinity = task_branch_affinity(store.as_ref(), &child);
+        assert_eq!(
+            affinity,
+            BranchAffinity::Branch(expected_branch.into()),
+            "{id}: expected {expected_branch}"
+        );
+        assert_eq!(
+            sync_affinity_gate("worker", Some(id), &affinity, expected_branch, "main", false),
+            SyncGate::Proceed,
+            "{id}: sync to own affinity {expected_branch} must proceed"
+        );
+        assert!(
+            matches!(
+                sync_affinity_gate("worker", Some(id), &affinity, refused_sync_target, "main", false),
+                SyncGate::Refuse(_)
+            ),
+            "{id}: G-149 must refuse cross-lane sync onto {refused_sync_target}"
+        );
+    }
 }
 
 #[test]

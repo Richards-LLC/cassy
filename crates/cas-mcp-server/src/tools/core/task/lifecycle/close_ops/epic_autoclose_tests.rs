@@ -562,6 +562,312 @@ async fn epic_ci_binds_to_where_children_landed_not_moving_main_cas_c46f() {
     }
 }
 
+/// cas-0d51: a tracking-only epic (`branch=None`, `work_target=main`) closes
+/// without `commit_receipt` (passing G-41 pre-close hook) and binds CI in a
+/// confirmed no-queue GitHub repo to where its children landed rather than an
+/// unrelated newer commit on moving `origin/main`.
+#[cfg(unix)]
+#[tokio::test]
+async fn tracking_only_epic_closes_without_receipt_and_pins_ci_to_child_landing_cas_0d51() {
+    use crate::CasService;
+    use crate::store::{
+        open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
+    };
+    use cas_types::{Agent, AgentRole, Dependency, DependencyType};
+
+    // Guard check: Task::effective_epic_branch excludes tracking-only epics even
+    // if legacy state recorded an epic/ work_target.
+    let mut legacy_tracking = Task::new("cas-0d51-legacy".into(), "Legacy".into());
+    legacy_tracking.task_type = TaskType::Epic;
+    legacy_tracking.labels = vec![cas_types::TRACKING_ONLY_EPIC_LABEL.into()];
+    legacy_tracking.deliverables.work_target = Some(cas_types::WorkTarget {
+        repo_selector: "project:tracking-close-fixture".into(),
+        target_branch: "epic/legacy".into(),
+    });
+    assert_eq!(legacy_tracking.effective_epic_branch(), None);
+
+    let checks = |status: &str, conclusion: &str| {
+        format!(
+            r#"{{"check_runs":[{{"name":"Tests","status":"{status}","conclusion":{conclusion}}}]}}"#
+        )
+    };
+    let green = checks("completed", r#""success""#);
+    let red = checks("completed", r#""failure""#);
+    let pending = checks("in_progress", "null");
+
+    for (case, beta_on_main, explicit_receipt, first_checks, landing_checks, tip_checks, closes) in [
+        ("last child landing green, moving tip pending", true, false, &pending, &green, &pending, true),
+        ("only first child green; last child pending names last child landing SHA", true, false, &green, &pending, &pending, false),
+        ("last child landing red, later moving tip green", true, false, &pending, &red, &green, true),
+        ("explicit commit_receipt at last child landing still honored", true, true, &pending, &green, &pending, true),
+        ("unlanded second child still blocks close", false, false, &green, &green, &green, false),
+    ] {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let bare = tempfile::tempdir().unwrap();
+        git(bare.path(), &["init", "-q", "--bare"]);
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        commit_file(p, "seed.txt");
+        git(p, &["remote", "add", "origin", bare.path().to_str().unwrap()]);
+        git(p, &["push", "-q", "origin", "main"]);
+
+        // First delivered code child lands on origin/main.
+        git(p, &["checkout", "-q", "-b", "factory/alpha"]);
+        commit_file(p, "alpha.rs");
+        let alpha_anchor = resolve_branch_sha(p, "HEAD").unwrap();
+        git(p, &["checkout", "-q", "main"]);
+        git(p, &["merge", "-q", "--no-ff", "-m", "ship alpha", "factory/alpha"]);
+        git(p, &["push", "-q", "origin", "main"]);
+        let landing_first = resolve_branch_sha(p, "refs/remotes/origin/main").unwrap();
+        git(p, &["branch", "-D", "factory/alpha"]);
+
+        // Second delivered code child lands later on origin/main (or stays unlanded).
+        git(p, &["checkout", "-q", "-b", "factory/beta"]);
+        commit_file(p, "beta.rs");
+        let beta_anchor = resolve_branch_sha(p, "HEAD").unwrap();
+        git(p, &["checkout", "-q", "main"]);
+        if beta_on_main {
+            git(p, &["merge", "-q", "--no-ff", "-m", "ship beta", "factory/beta"]);
+            git(p, &["push", "-q", "origin", "main"]);
+        } else {
+            git(p, &["tag", "unlanded-beta", &beta_anchor]);
+        }
+        let landing = resolve_branch_sha(p, "refs/remotes/origin/main").unwrap();
+        git(p, &["branch", "-D", "factory/beta"]);
+        if beta_on_main {
+            assert_ne!(landing_first, landing);
+        }
+
+        // Advance origin/main with an unrelated commit after the last child landing.
+        commit_file(p, "unrelated_later.rs");
+        git(p, &["push", "-q", "origin", "main"]);
+        let moved_tip = resolve_branch_sha(p, "refs/remotes/origin/main").unwrap();
+        assert_ne!(landing, moved_tip);
+
+        // Unmerged commit used to verify explicit commit_receipt fails closed.
+        let unmerged_receipt = if explicit_receipt {
+            git(p, &["checkout", "-q", "-b", "probe/unmerged-receipt"]);
+            commit_file(p, "unmerged_receipt.rs");
+            let sha = resolve_branch_sha(p, "HEAD").unwrap();
+            git(p, &["checkout", "-q", "main"]);
+            Some(sha)
+        } else {
+            None
+        };
+
+        let gh = env.home().join("gh");
+        let write_gh = |first: &str, last: &str, tip: &str| {
+            crate::test_paths::warm_stub(
+                &gh,
+                &format!(
+                    r#"#!/bin/sh
+case "$1 $2" in
+'repo view') printf '%s\n' '{{"nameWithOwner":"acme/epic"}}' ;;
+'api graphql') printf '%s\n' '{{"data":{{"repository":{{"mergeQueue":null}}}}}}' ;;
+'api --method')
+  case "$4" in
+  repos/acme/epic/branches/main/protection/required_status_checks) printf '%s\n' '{{"checks":[]}}' ;;
+  repos/acme/epic/commits/{landing_first}/check-runs) printf '%s\n' '{first}' ;;
+  repos/acme/epic/commits/{landing}/check-runs) printf '%s\n' '{last}' ;;
+  repos/acme/epic/commits/{moved_tip}/check-runs) printf '%s\n' '{tip}' ;;
+  *) exit 97 ;;
+  esac ;;
+*) exit 97 ;;
+esac
+"#
+                ),
+            );
+        };
+        if explicit_receipt {
+            // Keep CI pending during approval so auto-close leaves the epic
+            // open for the direct explicit commit_receipt close assertions.
+            write_gh(first_checks, &pending, tip_checks);
+        } else {
+            write_gh(first_checks, landing_checks, tip_checks);
+        }
+        env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+        let bare_str = bare.path().to_str().unwrap();
+        git(
+            p,
+            &["config", &format!("url.{bare_str}.insteadOf"), "https://github.com/acme/epic"],
+        );
+        git(p, &["config", "remote.origin.url", "https://github.com/acme/epic"]);
+
+        let cas_dir = p.join(".cas");
+        std::fs::create_dir_all(&cas_dir).unwrap();
+        env.set("CAS_ROOT", &cas_dir);
+        env.set("XDG_CONFIG_HOME", env.home().join(".config"));
+        std::fs::write(
+            cas_dir.join("config.toml"),
+            "[project]\ncanonical_id = \"tracking-close-fixture\"\n[verification]\nenabled = true\n",
+        )
+        .unwrap();
+        open_store(&cas_dir).unwrap().init().unwrap();
+        open_rule_store(&cas_dir).unwrap().init().unwrap();
+        open_skill_store(&cas_dir).unwrap().init().unwrap();
+        let store = open_task_store(&cas_dir).unwrap();
+        store.init().unwrap();
+        let agents = open_agent_store(&cas_dir).unwrap();
+        agents.init().unwrap();
+        let actor = "cas-0d51-supervisor";
+        agents
+            .register(&Agent::new_with_role(
+                actor.into(),
+                "live-sup".into(),
+                AgentRole::Supervisor,
+            ))
+            .unwrap();
+        let core = CasCore::with_daemon(cas_dir.clone(), None, None);
+        core.set_agent_id_for_testing(actor.into());
+        let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
+
+        let main_target = cas_types::WorkTarget {
+            repo_selector: "project:tracking-close-fixture".into(),
+            target_branch: "main".into(),
+        };
+        let mut epic = Task {
+            id: "cas-0d51-track-epic".into(),
+            title: "tracking-only epic".into(),
+            task_type: TaskType::Epic,
+            status: TaskStatus::InProgress,
+            branch: None,
+            labels: vec![cas_types::TRACKING_ONLY_EPIC_LABEL.into()],
+            epic_verification_owner: Some(actor.into()),
+            risk: vec![TaskRisk::None],
+            ..Default::default()
+        };
+        epic.deliverables.work_target = Some(main_target.clone());
+        store.add(&epic).unwrap();
+
+        for (child_id, assignee, branch, anchor) in [
+            ("cas-0d51-track-child-a", "alpha", "factory/alpha", alpha_anchor),
+            ("cas-0d51-track-child-b", "beta", "factory/beta", beta_anchor),
+        ] {
+            let mut child_task = Task {
+                id: child_id.into(),
+                title: format!("shipped child {assignee}"),
+                status: TaskStatus::Closed,
+                assignee: Some(assignee.into()),
+                ..Default::default()
+            };
+            child_task.deliverables.factory_branch_anchor = Some(anchor);
+            child_task.deliverables.parked_branch = Some(branch.into());
+            child_task.deliverables.work_target = Some(main_target.clone());
+            store.add(&child_task).unwrap();
+            store
+                .add_dependency(&Dependency::new(
+                    child_task.id.clone(),
+                    epic.id.clone(),
+                    DependencyType::ParentChild,
+                ))
+                .unwrap();
+        }
+
+        let mut close_payload = serde_json::json!({
+            "action": "close",
+            "id": epic.id,
+            "reason": "all children landed on main",
+        });
+        if explicit_receipt {
+            close_payload["commit_receipt"] = serde_json::json!(landing);
+        }
+        let close_req: cas_mcp::TaskRequest = serde_json::from_value(close_payload).unwrap();
+        let mut response = service.task(Parameters(close_req.clone())).await;
+        if beta_on_main {
+            let dispatch = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id)
+                .unwrap()
+                .unwrap_or_else(|| panic!("{case}: missing verification dispatch: {response:?}"));
+            let verdict = service
+                .verification(Parameters(
+                    serde_json::from_value(serde_json::json!({
+                        "action": "add",
+                        "task_id": epic.id,
+                        "dispatch_id": dispatch.id,
+                        "verification_type": "epic",
+                        "status": "approved",
+                        "summary": "Verified tracking-only epic delivery on main.",
+                    }))
+                    .unwrap(),
+                ))
+                .await
+                .unwrap();
+            assert_ne!(verdict.is_error, Some(true), "{case}: {verdict:?}");
+            if explicit_receipt {
+                assert_ne!(
+                    store.get(&epic.id).unwrap().status,
+                    TaskStatus::Closed,
+                    "{case}: pending CI must hold auto-close open before explicit receipt close"
+                );
+                write_gh(first_checks, landing_checks, tip_checks);
+                let bad_receipt_req: cas_mcp::TaskRequest = serde_json::from_value(serde_json::json!({
+                    "action": "close",
+                    "id": epic.id,
+                    "reason": "attempt unmerged receipt",
+                    "commit_receipt": unmerged_receipt.as_deref().unwrap(),
+                }))
+                .unwrap();
+                let bad_resp = service.task(Parameters(bad_receipt_req)).await.unwrap();
+                assert_eq!(
+                    bad_resp.is_error,
+                    Some(true),
+                    "{case}: unmerged explicit commit_receipt must fail closed"
+                );
+                let bad_text = bad_resp
+                    .content
+                    .iter()
+                    .filter_map(|content| match content {
+                        rmcp::model::ContentBlock::Text(text) => Some(text.text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(bad_text.contains("[G-41]"), "{case}: {bad_text}");
+            }
+            if store.get(&epic.id).unwrap().status != TaskStatus::Closed {
+                response = service.task(Parameters(close_req)).await;
+            } else {
+                response = Ok(verdict);
+            }
+        }
+        let (is_error, text) = match response {
+            Ok(resp) => (
+                resp.is_error == Some(true),
+                resp.content
+                    .iter()
+                    .filter_map(|content| match content {
+                        rmcp::model::ContentBlock::Text(text) => Some(text.text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            Err(error) => (true, error.message.to_string()),
+        };
+        let final_epic = store.get(&epic.id).unwrap();
+        assert_eq!(final_epic.status == TaskStatus::Closed, closes, "{case}: {text}");
+        assert_eq!(is_error, !closes, "{case}: {text}");
+        if closes {
+            let hook = final_epic
+                .deliverables
+                .pre_close_hook
+                .as_ref()
+                .unwrap_or_else(|| panic!("{case}: declared pre-close hook must run and record evidence"));
+            assert_eq!(hook.repo_selector, "project:tracking-close-fixture", "{case}");
+            assert_eq!(hook.target_branch, "main", "{case}");
+            let expected_hook_tip = if explicit_receipt { &landing } else { &moved_tip };
+            assert_eq!(hook.task_tip.as_deref(), Some(expected_hook_tip.as_str()), "{case}");
+        } else if beta_on_main {
+            assert!(text.contains("[G-71]"), "{case}: {text}");
+            let expected_receipt = format!("ASSEMBLY_PROOF: head={landing} result=PASS");
+            assert!(
+                text.contains(&expected_receipt),
+                "{case}: expected last-child landing SHA {landing}, got: {text}"
+            );
+        }
+    }
+}
+
 /// GH #2377: spec criteria no delivered child or supervisor ruling names warn
 /// in the close response; the epic still closes.
 #[cfg(unix)]

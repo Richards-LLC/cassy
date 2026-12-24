@@ -341,8 +341,9 @@ fn fetch_needs(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Annotations of every failed, cancelled or timed-out job that ran, plus the
-/// 12 newest successes over a minute per job identity (false greens, cache rates).
+/// Annotations of every failed, cancelled or timed-out job that ran or waited
+/// out GitHub's 24-hour queue limit, plus the 12 newest successes over a
+/// minute per job identity (false greens, cache rates).
 fn annotate(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
     let mut want: Vec<(usize, usize)> = Vec::new();
     let mut per_ident: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
@@ -350,7 +351,7 @@ fn annotate(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
         for (ji, j) in r.jobs.iter().enumerate() {
             let dur = detect::job_secs(j);
             match j.conclusion.as_deref() {
-                Some("failure" | "timed_out" | "cancelled") if !j.steps.is_empty() && dur > 0.0 => want.push((ri, ji)),
+                Some("failure" | "timed_out" | "cancelled") if (!j.steps.is_empty() && dur > 0.0) || dur >= 23.0 * 3600.0 => want.push((ri, ji)),
                 Some("success") if dur > 60.0 => per_ident.entry(detect::ident(&j.name)).or_default().push((ri, ji)),
                 _ => {}
             }

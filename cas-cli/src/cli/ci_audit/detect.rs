@@ -18,13 +18,19 @@ static SHARD: LazyLock<Regex> = LazyLock::new(|| rx(r"\b\d+/(\d+)\b"));
 static BOOK: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?i)^(set up job|complete job|set up runner|complete runner|post |run actions/(checkout|upload-artifact|download-artifact|cache))")
 });
-static BUILD: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)(\bbuild\b|compil|clippy|doctest|check workspace|typecheck)"));
+static BUILD: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)(\bbuild\b|compil|clippy|doctest|check workspace|typecheck|cargo check|\btsc\b)"));
 static NOT_BUILD: LazyLock<Regex> =
     LazyLock::new(|| rx(r"(?i)(no-build|upload|download|cache|decide|measure|audit|publish|benchmark|timings)"));
 static TEST: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)\btests?\b|\bshard\b|\bspecs?\b|\bjourneys?\b|\be2e\b"));
 /// Steps that prepare the runner; a failure there is infrastructure, not code.
 static SETUP: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?i)^(set ?up|install|checkout|download|cache|login)\b|[/ ]setup[-_ ]|actions/(checkout|cache|setup-)"));
+    LazyLock::new(|| rx(r"(?i)^(set ?up|initialize containers|install|checkout|download|cache|restore|login)\b|[/ ]setup[-_ ]|actions/(checkout|cache|setup-)|rust-(toolchain|cache)"));
+/// Setup named by its verb or its action, which may mention tests: `Install test dependencies`.
+static SETUP_VERB: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^(set ?up|install|download|restore)\b|actions/"));
+/// Steps that only judge other jobs' results.
+static GATE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?i)^(require|ensure|verify|check)\b.*\b(jobs?|lanes?|checks|needs)\b.*\b(pass(ed)?|succe(ss|ssful|ed|eded))$|^require (selected|successful)\b|\$\{?result\b.*\bsuccess|\bneeds\.\S*result")
+});
 static DEFER: LazyLock<Regex> =
     LazyLock::new(|| rx(r"(?i)\b(is|was|are|were|been|being) deferred\b|\bdeferr(ed|ing) to\b|\bnothing to (do|validate|test|check)\b"));
 static DEATHS: LazyLock<[(&str, Regex); 4]> = LazyLock::new(|| {
@@ -244,6 +250,7 @@ pub struct Findings {
     pub zero_catch: ZeroCatch,
     pub runner_deaths: Deaths,
     pub default_branch_reds: Reds,
+    pub job_reds: JobReds,
     pub critical_path: Vec<Critical>,
     pub cache: CacheHealth,
 }
@@ -347,6 +354,57 @@ pub struct Reds {
     pub runs: Vec<Red>,
 }
 
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    Infra,
+    Cancelled,
+    Code,
+}
+
+#[derive(Serialize, Default, PartialEq, Debug)]
+pub struct VerdictCounts {
+    pub infra: usize,
+    pub cancelled: usize,
+    pub code: usize,
+}
+
+/// One failed, cancelled or timed-out job on any branch.
+#[derive(Serialize)]
+pub struct JobRed {
+    pub run_id: u64,
+    pub job_id: u64,
+    pub branch: Option<String>,
+    pub default_branch: bool,
+    pub job: String,
+    pub step: Option<String>,
+    pub verdict: Verdict,
+    /// The failing step only judges other jobs, so this is the earlier red job's verdict.
+    pub gate: bool,
+    /// A code red in a step that compiles.
+    pub compile: bool,
+}
+
+/// One infra cause that hit two or more runs within an hour.
+#[derive(Serialize)]
+pub struct InfraCluster {
+    /// The setup step, or what happened to the runner.
+    pub cause: String,
+    pub first_at: DateTime<Utc>,
+    pub last_at: DateTime<Utc>,
+    pub run_ids: Vec<u64>,
+}
+
+#[derive(Serialize)]
+pub struct JobReds {
+    pub default_branch: VerdictCounts,
+    pub other_branches: VerdictCounts,
+    /// Most runs first.
+    pub infra_clusters: Vec<InfraCluster>,
+    pub other_branch_compile_reds: usize,
+    pub jobs: Vec<JobRed>,
+}
+
 #[derive(Serialize)]
 pub struct Critical {
     pub workflow: String,
@@ -392,6 +450,7 @@ pub fn analyze(s: &Snapshot) -> Findings {
         critical_path: critical_path(s),
         cache: cache_health(s),
         default_branch_reds: reds,
+        job_reds: job_reds(s),
     }
 }
 
@@ -546,7 +605,7 @@ fn false_greens(s: &Snapshot) -> Vec<FalseGreen> {
 
 fn verdict(f: &Fix) -> &'static str {
     let all_tests = |files: &[String]| !files.is_empty() && files.iter().all(|x| TESTPATH.is_match(x));
-    if f.step.as_deref().is_some_and(|s| SETUP.is_match(s)) {
+    if f.step.as_deref().is_some_and(is_setup) {
         "infra"
     } else if f.error.is_none() {
         "unresolved"
@@ -590,6 +649,129 @@ fn default_branch_reds(s: &Snapshot, dpush: &[&Run]) -> Reds {
         });
     }
     out.stale_minutes = out.stale_minutes.round();
+    out
+}
+
+/// `Checkout flow tests` runs tests although it starts like a setup step.
+fn is_setup(step: &str) -> bool {
+    let runs_tests = TEST.is_match(step) && (!SETUP_VERB.is_match(step) || step.to_ascii_lowercase().ends_with("tests"));
+    SETUP.is_match(step) && !runs_tests
+}
+
+fn is_red(j: &Job) -> bool {
+    matches!(j.conclusion.as_deref(), Some("failure" | "cancelled" | "timed_out"))
+}
+
+fn red_step(j: &Job) -> Option<&str> {
+    let first = |want: &str| j.steps.iter().find(|s| is(&s.conclusion, want));
+    first("failure").or_else(|| first("cancelled")).map(|s| s.name.as_str())
+}
+
+/// A red job's own verdict and, for infra, its cause. GitHub reports a job
+/// that ran out of time as cancelled, so a timeout is judged by its step.
+fn job_verdict(j: &Job) -> (Verdict, Option<&str>) {
+    let died = deaths(j);
+    if let Some(cause) = died.iter().find(|k| matches!(**k, "lost runner" | "queue starved")) {
+        return (Verdict::Infra, Some(cause));
+    }
+    let timed_out = is(&j.conclusion, "timed_out") || died.contains(&"timeout");
+    if is(&j.conclusion, "cancelled") && !timed_out {
+        return (Verdict::Cancelled, None);
+    }
+    match red_step(j) {
+        Some(step) if is_setup(step) => (Verdict::Infra, Some(step)),
+        None if !timed_out => (Verdict::Infra, Some("no runner")),
+        _ => (Verdict::Code, None),
+    }
+}
+
+/// The red jobs that finished before gate `i` started. Empty unless its
+/// failing step only judges other jobs: start times alone cannot tell a gate
+/// from a later test job, and calling a real break infra would hide it.
+fn gated_reds(r: &Run, i: usize) -> Vec<usize> {
+    let gate = &r.jobs[i];
+    let Some(start) = ts(gate.started_at.as_deref()).filter(|_| red_step(gate).is_some_and(|step| GATE.is_match(step))) else {
+        return Vec::new();
+    };
+    let finished = |j: &Job| ts(j.completed_at.as_deref()).is_some_and(|done| done <= start + chrono::Duration::seconds(2));
+    (0..r.jobs.len()).filter(|&k| k != i && is_red(&r.jobs[k]) && finished(&r.jobs[k])).collect()
+}
+
+/// Every red job on every branch: infra, cancelled or code by its failing step.
+fn job_reds(s: &Snapshot) -> JobReds {
+    let mut out = JobReds {
+        default_branch: VerdictCounts::default(),
+        other_branches: VerdictCounts::default(),
+        infra_clusters: Vec::new(),
+        other_branch_compile_reds: 0,
+        jobs: Vec::new(),
+    };
+    let mut causes: BTreeMap<String, BTreeMap<u64, DateTime<Utc>>> = BTreeMap::new();
+    for r in &s.runs {
+        // A fork's pull request can come from a branch with the default's name.
+        let default_branch = r.branch.as_deref() == Some(s.default_branch.as_str()) && !r.event.starts_with("pull_request");
+        // In start order, so a gate over a gate gets the first job's verdict.
+        let mut red: Vec<usize> = (0..r.jobs.len()).filter(|&i| is_red(&r.jobs[i])).collect();
+        red.sort_by_key(|&i| ts(r.jobs[i].started_at.as_deref()));
+        let mut judged: HashMap<usize, Verdict> = HashMap::new();
+        for i in red {
+            let j = &r.jobs[i];
+            let (mut verdict, cause) = job_verdict(j);
+            let step = red_step(j);
+            let compile = verdict == Verdict::Code && step.is_some_and(|n| BUILD.is_match(n) && !NOT_BUILD.is_match(n));
+            let gated = if verdict == Verdict::Code && !compile { gated_reds(r, i) } else { Vec::new() };
+            if !gated.is_empty() {
+                let needed: Vec<Verdict> = gated.iter().filter_map(|k| judged.get(k).copied()).collect();
+                verdict = [Verdict::Code, Verdict::Infra].into_iter().find(|v| needed.contains(v)).unwrap_or(Verdict::Cancelled);
+            }
+            judged.insert(i, verdict);
+            if let (Some(cause), Some(at)) = (cause, ts(j.completed_at.as_deref().or(j.started_at.as_deref()))) {
+                let first = causes.entry(cause.to_string()).or_default().entry(r.id).or_insert(at);
+                *first = at.min(*first);
+            }
+            let counts = if default_branch { &mut out.default_branch } else { &mut out.other_branches };
+            match verdict {
+                Verdict::Infra => counts.infra += 1,
+                Verdict::Cancelled => counts.cancelled += 1,
+                Verdict::Code => counts.code += 1,
+            }
+            out.other_branch_compile_reds += usize::from(compile && !default_branch);
+            out.jobs.push(JobRed {
+                run_id: r.id,
+                job_id: j.id,
+                branch: r.branch.clone(),
+                default_branch,
+                job: j.name.clone(),
+                step: step.map(str::to_string),
+                verdict,
+                gate: !gated.is_empty(),
+                compile,
+            });
+        }
+    }
+    out.infra_clusters = infra_clusters(causes);
+    out
+}
+
+/// Groups each cause's runs into the fullest one-hour windows of two or more.
+fn infra_clusters(causes: BTreeMap<String, BTreeMap<u64, DateTime<Utc>>>) -> Vec<InfraCluster> {
+    let mut out = Vec::new();
+    for (cause, runs) in causes {
+        let mut hits: Vec<(DateTime<Utc>, u64)> = runs.into_iter().map(|(run, at)| (at, run)).collect();
+        hits.sort_unstable();
+        loop {
+            let window = |i: usize| i..hits.partition_point(|h| h.0 <= hits[i].0 + chrono::Duration::hours(1));
+            let Some(best) = (0..hits.len()).map(window).rev().max_by_key(|w| w.len()).filter(|w| w.len() > 1) else { break };
+            let hit: Vec<(DateTime<Utc>, u64)> = hits.drain(best).collect();
+            out.push(InfraCluster {
+                cause: cause.clone(),
+                first_at: hit[0].0,
+                last_at: hit[hit.len() - 1].0,
+                run_ids: hit.into_iter().map(|(_, run)| run).collect(),
+            });
+        }
+    }
+    out.sort_by(|a, b| b.run_ids.len().cmp(&a.run_ids.len()).then(a.first_at.cmp(&b.first_at)));
     out
 }
 
@@ -905,6 +1087,45 @@ pub(crate) mod tests {
         for id in [46551313506, 46554776400] {
             assert_eq!(verdict(id), Some("infra"), "run {id}");
         }
+    }
+
+    /// Eight trimmed runs shaped like the Dec 16 registry outage: `Initialize
+    /// containers` failed on main and two worker branches within an hour and
+    /// again later, among a gate over a gate, a compile red, a test red, a
+    /// timeout, a user cancel, a lost runner, a fork's branch named main and
+    /// short test reds that start after an infra red.
+    pub(crate) fn outage() -> Snapshot {
+        let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ci_audit/container-outage.json"));
+        serde_json::from_str(text).expect("parse fixture")
+    }
+
+    #[test]
+    fn job_reds_judge_every_red_on_every_branch_by_its_failing_step() {
+        let r = analyze(&outage()).job_reds;
+        let got: Vec<(u64, Verdict, bool, bool)> = r.jobs.iter().map(|j| (j.job_id, j.verdict, j.gate, j.compile)).collect();
+        use Verdict::{Cancelled, Code, Infra};
+        assert_eq!(got, [
+            (11, Infra, false, false),
+            (12, Infra, true, false),
+            (13, Infra, true, false),
+            (21, Infra, false, false),
+            (31, Infra, false, false),
+            (41, Infra, false, false),
+            (51, Code, false, true),
+            (52, Code, false, false),
+            (53, Cancelled, false, false),
+            (61, Code, false, false),
+            (62, Infra, false, false),
+            (71, Code, false, false),
+            (81, Infra, false, false),
+            (83, Code, false, false),
+            (84, Code, false, false),
+        ]);
+        assert_eq!(r.default_branch, VerdictCounts { infra: 4, cancelled: 0, code: 1 });
+        assert_eq!(r.other_branches, VerdictCounts { infra: 4, cancelled: 1, code: 5 });
+        assert_eq!(r.other_branch_compile_reds, 1);
+        let clusters: Vec<(&str, &[u64])> = r.infra_clusters.iter().map(|c| (c.cause.as_str(), c.run_ids.as_slice())).collect();
+        assert_eq!(clusters, [("Initialize containers", &[1, 2, 3][..])], "run 4 failed there two hours later");
     }
 
     #[test]

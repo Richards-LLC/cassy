@@ -323,6 +323,17 @@ fn render(r: &Report) -> String {
         "g reds      {} red pushes: {} real, {} stale test, {} infra, {} unresolved",
         g.total, g.real, g.stale_test, g.infra, g.unresolved
     ));
+    let j = &f.job_reds;
+    let counts = |c: &detect::VerdictCounts| format!("{} infra, {} cancelled, {} code", c.infra, c.cancelled, c.code);
+    lines.push(format!("  jobs      default branch: {}; other branches: {}", counts(&j.default_branch), counts(&j.other_branches)));
+    match j.infra_clusters.first() {
+        Some(c) => {
+            let ids: Vec<String> = c.run_ids.iter().map(u64::to_string).collect();
+            lines.push(format!("  outage    {} hit {} runs within an hour: {}", c.cause, ids.len(), ids.join(", ")));
+        }
+        None => lines.push("  outage    no infra cause hit 2 runs within an hour".to_string()),
+    }
+    lines.push(format!("  compile   {} jobs on other branches failed to compile or lint", j.other_branch_compile_reds));
     for c in f.critical_path.iter().take(2) {
         lines.push(format!(
             "h path      {} {} min (slowest {}); {} sets the wall: {} min run, {} min queued on its path",
@@ -366,6 +377,15 @@ mod tests {
         assert_eq!(order[..2], ["vacuous_gates", "false_greens"]);
         assert_eq!(order.len(), 3);
         assert!(render(&r).lines().all(|l| l.chars().count() <= 80));
+    }
+
+    #[test]
+    fn the_report_counts_verdicts_and_names_the_largest_outage_runs() {
+        let text = render(&report(&detect::tests::outage(), 0));
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains("default branch: 4 infra, 0 cancelled, 1 code; other branches: 4 infra, 1 cancelled, 5 code"), "{text}");
+        assert!(flat.contains("Initialize containers hit 3 runs within an hour: 1, 2, 3 "), "{text}");
+        assert!(flat.contains("compile 1 jobs on other branches"), "{text}");
     }
 
     #[test]

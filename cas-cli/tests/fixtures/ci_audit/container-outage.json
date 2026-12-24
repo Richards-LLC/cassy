@@ -1,0 +1,42 @@
+{
+ "repo": "example/app",
+ "since": "2026-12-16",
+ "until": "2026-12-16",
+ "default_branch": "main",
+ "private": false,
+ "runs": [
+  {"id": 1, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "main", "sha": "sha1", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [
+    {"id": 11, "name": "API tests", "conclusion": "failure", "started_at": "2026-12-16T20:00:10Z", "completed_at": "2026-12-16T20:01:00Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Initialize containers", "conclusion": "failure", "started_at": null, "completed_at": null}]},
+    {"id": 12, "name": "Full-set gate", "conclusion": "failure", "started_at": "2026-12-16T20:01:05Z", "completed_at": "2026-12-16T20:01:40Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Require every lane to pass", "conclusion": "failure", "started_at": null, "completed_at": null}], "annotations": [{"level": "failure", "message": "Process completed with exit code 1."}]},
+    {"id": 14, "name": "Advisory lint", "conclusion": "success", "started_at": "2026-12-16T20:00:10Z", "completed_at": "2026-12-16T20:30:00Z", "steps": []},
+    {"id": 13, "name": "Validation", "conclusion": "failure", "started_at": "2026-12-16T20:01:45Z", "completed_at": "2026-12-16T20:01:50Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Run test \"$RESULT\" = success", "conclusion": "failure", "started_at": null, "completed_at": null}], "annotations": [{"level": "failure", "message": "Process completed with exit code 1."}]}
+  ]},
+  {"id": 2, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/a", "sha": "sha2", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T20:20:00Z", "started_at": "2026-12-16T20:20:00Z", "jobs": [
+    {"id": 21, "name": "API tests", "conclusion": "failure", "started_at": "2026-12-16T20:20:10Z", "completed_at": "2026-12-16T20:21:00Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Initialize containers", "conclusion": "failure", "started_at": null, "completed_at": null}]}
+  ]},
+  {"id": 3, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/b", "sha": "sha3", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T20:55:00Z", "started_at": "2026-12-16T20:55:00Z", "jobs": [
+    {"id": 31, "name": "API tests", "conclusion": "failure", "started_at": "2026-12-16T20:55:10Z", "completed_at": "2026-12-16T20:56:00Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Initialize containers", "conclusion": "failure", "started_at": null, "completed_at": null}]}
+  ]},
+  {"id": 4, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/c", "sha": "sha4", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T22:55:00Z", "started_at": "2026-12-16T22:55:00Z", "jobs": [
+    {"id": 41, "name": "API tests", "conclusion": "failure", "started_at": "2026-12-16T22:55:10Z", "completed_at": "2026-12-16T22:56:00Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Initialize containers", "conclusion": "failure", "started_at": null, "completed_at": null}]}
+  ]},
+  {"id": 5, "name": "CI", "path": ".github/workflows/ci.yml", "event": "pull_request", "branch": "factory/d", "sha": "sha5", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T22:00:00Z", "started_at": "2026-12-16T22:00:00Z", "jobs": [
+    {"id": 51, "name": "Lint", "conclusion": "failure", "started_at": "2026-12-16T22:00:10Z", "completed_at": "2026-12-16T22:03:00Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Run cargo check --workspace", "conclusion": "failure", "started_at": null, "completed_at": null}], "annotations": [{"level": "failure", "message": "Process completed with exit code 1."}]},
+    {"id": 52, "name": "Unit tests", "conclusion": "failure", "started_at": "2026-12-16T22:00:10Z", "completed_at": "2026-12-16T22:06:00Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Run unit tests", "conclusion": "failure", "started_at": null, "completed_at": null}], "annotations": [{"level": "failure", "message": "Process completed with exit code 1."}]},
+    {"id": 53, "name": "Browser tests", "conclusion": "cancelled", "started_at": "2026-12-16T22:00:10Z", "completed_at": "2026-12-16T22:06:05Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Run browser tests", "conclusion": "cancelled", "started_at": null, "completed_at": null}], "annotations": [{"level": "failure", "message": "The run was canceled by @someone."}, {"level": "failure", "message": "The operation was canceled."}]}
+  ]},
+  {"id": 6, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "main", "sha": "sha6", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T23:00:00Z", "started_at": "2026-12-16T23:00:00Z", "jobs": [
+    {"id": 61, "name": "Unit tests", "conclusion": "cancelled", "started_at": "2026-12-16T23:00:10Z", "completed_at": "2026-12-16T23:15:10Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Run unit tests", "conclusion": "cancelled", "started_at": null, "completed_at": null}], "annotations": [{"level": "failure", "message": "The job has exceeded the maximum execution time of 15m0s"}, {"level": "failure", "message": "The operation was canceled."}]},
+    {"id": 62, "name": "Browser tests", "conclusion": "failure", "started_at": "2026-12-16T23:00:10Z", "completed_at": "2026-12-16T23:09:00Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Run browser tests", "conclusion": "cancelled", "started_at": null, "completed_at": null}], "annotations": [{"level": "failure", "message": "The hosted runner lost communication with the server."}]}
+  ]},
+  {"id": 7, "name": "CI", "path": ".github/workflows/ci.yml", "event": "pull_request", "branch": "main", "sha": "sha7", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T23:30:00Z", "started_at": "2026-12-16T23:30:00Z", "jobs": [
+    {"id": 71, "name": "Unit tests", "conclusion": "failure", "started_at": "2026-12-16T23:30:10Z", "completed_at": "2026-12-16T23:36:00Z", "steps": [{"name": "Set up job", "conclusion": "success", "started_at": null, "completed_at": null}, {"name": "Run unit tests", "conclusion": "failure", "started_at": null, "completed_at": null}], "annotations": [{"level": "failure", "message": "Process completed with exit code 1."}]}
+  ]},
+  {"id": 8, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/e", "sha": "sha8", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [
+    {"id": 81, "name": "API tests", "conclusion": "failure", "started_at": "2026-12-16T20:00:10Z", "completed_at": "2026-12-16T20:01:00Z", "steps": [{"name": "Run actions/checkout@v5", "conclusion": "failure", "started_at": null, "completed_at": null}]},
+    {"id": 82, "name": "Build", "conclusion": "success", "started_at": "2026-12-16T20:00:10Z", "completed_at": "2026-12-16T20:02:00Z", "steps": [{"name": "Build", "conclusion": "success", "started_at": null, "completed_at": null}]},
+    {"id": 83, "name": "Unit tests", "conclusion": "failure", "started_at": "2026-12-16T20:02:05Z", "completed_at": "2026-12-16T20:03:00Z", "steps": [{"name": "Run unit tests", "conclusion": "failure", "started_at": null, "completed_at": null}]},
+    {"id": 84, "name": "Browser tests", "conclusion": "failure", "started_at": "2026-12-16T20:03:05Z", "completed_at": "2026-12-16T20:04:00Z", "steps": [{"name": "Checkout flow tests", "conclusion": "failure", "started_at": null, "completed_at": null}]}
+  ]}
+ ]
+}

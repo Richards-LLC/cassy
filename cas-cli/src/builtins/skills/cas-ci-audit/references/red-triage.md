@@ -9,24 +9,25 @@ R=<owner>/<repo>; MAIN=<default branch>; CI=<main CI workflow file>; SINCE=<YYYY
 ## 1. Classify the red by its failing step
 
 ```bash
-gh api "repos/$R/actions/runs/<run-id>/jobs" --paginate --jq '.jobs[]
-  | select(.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="timed_out")
-  | {id, name, conclusion, runner: .runner_name,
-     step: ([.steps[]? | select(.conclusion=="failure" or .conclusion=="cancelled")][0].name)}'
-gh api "repos/$R/check-runs/<job-id>/annotations" --jq '.[] | [.annotation_level, .message] | @tsv'
+cas ci audit --repo "$R" --json > audit.json
+jq '.findings.job_reds | {default_branch, other_branches, infra_clusters, other_branch_compile_reds}' audit.json
+jq -c '.findings.job_reds.jobs[] | {run_id, job_id, branch, job, step, verdict, gate, compile}' audit.json
 ```
+
+`.findings.job_reds.jobs` holds every failed, cancelled or timed-out job in the window, on every branch, judged by this table:
 
 | Evidence | Verdict |
 |---|---|
 | Failing step is `Set up job`, `Initialize containers` (service-image pull), checkout, cache or toolchain setup | infra |
 | No failing step and no runner, or an annotation says `lost communication`, `shutdown signal` or `awaiting a runner` | infra |
 | Job `cancelled` by a newer push or by hand | cancelled, not a result |
-| Failing step builds, lints or runs tests | code |
-| A gate job (`needs:` fan-in) fails only because a needed job failed | the needed job's verdict |
+| Failing step builds, lints or runs tests, or the job ran out of time in one | code |
+| A gate job (`needs:` fan-in) fails only because a needed job failed | the needed job's verdict (`gate: true`) |
 
-- Infra: rerun only that job, once (`gh run rerun --job <job-id>`, the `id` from the jobs query above), and send nobody into a repair round, because the code was never tested. Never use `--failed` on the whole run, and rerun nothing while the same run also holds a code red, because the rerun would retry that code red too. When the same infra step fails across several runs within an hour, write one outage note naming the step and the run IDs instead of one per change.
+- Infra: rerun only that job, once (`gh run rerun --job <job-id>`, the `job_id` above), and send nobody into a repair round, because the code was never tested. Never use `--failed` on the whole run, and rerun nothing while the same run also holds a code red, because the rerun would retry that code red too. For each entry in `infra_clusters` (one cause across several runs within an hour), write one outage note naming its `cause` and `run_ids` instead of one per change.
 - Code: never rerun to get green; the rerun hides a real defect or a flake that needs a baseline (section 3).
-- `cas ci audit --json | jq '.findings.default_branch_reds.runs[] | {run_id, verdict, job, file}'` gives this verdict for default-branch reds; check its `infra` rows against the table, because its setup-step list is a heuristic.
+- `other_branch_compile_reds` counts jobs off the default branch that failed to compile or lint: agents using CI as their first compiler.
+- The step match is by name, so open the job before acting on an unusual `step`. A run missing from the list finished after the audit's last read, which is reused for an hour; another `--days` value reads again.
 
 Done when every red in the window has one verdict and a run ID.
 

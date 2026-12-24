@@ -371,7 +371,7 @@ for (const [index, variant] of variants.entries()) {
         await expect(image).toBeInViewport();
         await page.screenshot({ path: testInfo.outputPath("svg-inline.png") });
         await link.click();
-        const viewer = page.getByRole("dialog", { name: "Image viewer" });
+        const viewer = page.getByRole("dialog", { name, exact: true });
         const chart = viewer.getByRole("img", { name, exact: true });
         await expect(chart).toBeVisible();
         await page.screenshot({ path: testInfo.outputPath("svg-viewer.png") });
@@ -396,7 +396,7 @@ for (const [index, variant] of variants.entries()) {
         expect((await outside()).far, "the far corner comes into view").toBeLessThanOrEqual(1);
         await drag(0.05, 0.95);
         expect((await outside()).near, "the near corner comes into view").toBeLessThanOrEqual(1);
-        await viewer.getByRole("button", { name: "Close image viewer" }).click();
+        await viewer.getByRole("button", { name: "Close", exact: true }).click();
         await expect(viewer).toBeHidden();
       });
 
@@ -556,7 +556,7 @@ for (const variant of variants) {
       await journey.stage("Tap the image to enlarge it, then close back to the reply", async () => {
         const opener = log.getByRole("button", { name: "Epic progress at desktop width. Enlarge image" });
         await opener.click();
-        const viewer = page.getByRole("dialog", { name: "Image viewer" });
+        const viewer = page.getByRole("dialog", { name: "Epic progress at desktop width", exact: true });
         await expect(viewer).toBeVisible();
         if (process.env.REPLY_IMAGE_QA) await page.screenshot({ path: `${process.env.REPLY_IMAGE_QA}/inline-reply-image-${variant.width}-${variant.scheme}-enlarged.png` });
         await page.keyboard.press("Escape");
@@ -694,14 +694,12 @@ for (const variant of variants) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await capture("swipe");
       });
-      await journey.stage("Choose side by side, tap an image, and close the existing viewer", async () => {
-        const toggle = compare.getByRole("button", { name: "Side by side", exact: true });
+      await journey.stage("Choose 2-up, onion skin and difference, tap an image, and close the Stage", async () => {
+        const toggle = compare.getByRole("button", { name: "2-up", exact: true });
         const height = (await compare.boundingBox())!.height;
         await toggle.click(); await expect(toggle).toHaveAttribute("aria-pressed", "true");
-        expect((await compare.boundingBox())!.height).toBe(height);
         const left = (await compare.getByRole("img", { name: "Before: conversation" }).boundingBox())!;
         const right = (await compare.getByRole("img", { name: "After: conversation" }).boundingBox())!;
-        expect(Math.abs(left.x + left.width - right.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(left.width - right.width)).toBeLessThanOrEqual(1);
         const beforeSideBadge = compare.locator('.image-compare-pane[data-side="before"] > .image-compare-badge');
         const afterSideBadge = compare.locator('.image-compare-pane[data-side="after"] > .image-compare-badge');
@@ -713,14 +711,74 @@ for (const variant of variants) {
         expect(beforeSideBox.x + beforeSideBox.width).toBeLessThan(left.x + left.width);
         expect(afterSideBox.x).toBeGreaterThanOrEqual(right.x);
         expect(afterSideBox.x + afterSideBox.width).toBeLessThan(right.x + right.width);
-        expect(beforeSideBox.x + beforeSideBox.width).toBeLessThan(afterSideBox.x);
+        if (isPhone) {
+          // A phone stacks 2-up: Before over After, each at the full width, so neither is a sliver.
+          expect(Math.abs(left.x - right.x)).toBeLessThanOrEqual(1);
+          expect(Math.abs(left.y + left.height - right.y)).toBeLessThanOrEqual(1);
+          expect(beforeSideBox.y + beforeSideBox.height).toBeLessThan(afterSideBox.y);
+          expect(left.height).toBeGreaterThan(left.width / 2);
+        } else {
+          expect((await compare.boundingBox())!.height).toBe(height);
+          expect(Math.abs(left.x + left.width - right.x)).toBeLessThanOrEqual(1);
+          expect(beforeSideBox.x + beforeSideBox.width).toBeLessThan(afterSideBox.x);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await capture("side");
+
+        // Onion skin fades the whole of After over Before; the slider is its opacity.
+        const stageEl = compare.locator(".image-compare-stage");
+        const sample = async (fx: number, fy: number) => {
+          const shot = await stageEl.screenshot();
+          return page.evaluate(async ([data, px, py]: [string, number, number]) => {
+            const img = new Image(); img.src = data; await img.decode();
+            const canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+            const ctx = canvas.getContext("2d")!; ctx.drawImage(img, 0, 0);
+            const [r, g, b] = ctx.getImageData(Math.round(img.naturalWidth * px), Math.round(img.naturalHeight * py), 1, 1).data;
+            return [r!, g!, b!] as const;
+          }, [`data:image/png;base64,${shot.toString("base64")}`, fx, fy] as [string, number, number]);
+        };
+        const afterPicture = compare.locator('.image-compare-pane[data-side="after"] > .markdown-image');
+        const onion = compare.getByRole("button", { name: "Onion skin", exact: true });
+        await onion.click(); await expect(onion).toHaveAttribute("aria-pressed", "true"); await expect(toggle).toHaveAttribute("aria-pressed", "false");
+        await expect(slider).toBeEnabled(); await expect(slider).toHaveValue("50");
+        await expect(slider).toHaveAttribute("aria-valuetext", "After at 50% over Before");
+        await expect(afterPicture).toHaveCSS("opacity", "0.5");
+        await slider.focus(); await page.keyboard.press("Home");
+        await expect(afterPicture).toHaveCSS("opacity", "0");
+        await page.keyboard.press("End");
+        await expect(afterPicture).toHaveCSS("opacity", "1");
+        for (let step = 0; step < 5; step++) await page.keyboard.press("PageDown");
+        await expect(slider).toHaveValue("50");
+        await capture("onion");
+
+        // Difference blends After into Before: where the two agree the picture goes black,
+        // and Before shows through untouched outside the narrower After.
+        const difference = compare.getByRole("button", { name: "Difference", exact: true });
+        await difference.click(); await expect(difference).toHaveAttribute("aria-pressed", "true"); await expect(onion).toHaveAttribute("aria-pressed", "false");
+        await expect(slider).toBeDisabled();
+        await expect(afterPicture).toHaveCSS("mix-blend-mode", "difference");
+        await expect(afterPicture).toHaveCSS("opacity", "1");
+        expect(Math.max(...await sample(0.4, 0.75)), "equal pixels cancel to black").toBeLessThan(40);
+        const outside = await sample(0.12, 0.75);
+        expect(outside[2] - outside[1], "Before alone keeps its purple").toBeGreaterThan(80);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await capture("difference");
+
+        // Either picture opens the one comparison in the Stage, with the same four ways to compare.
         const opener = compare.getByRole("button", { name: "After: conversation. Enlarge image" });
         if (isPhone) await opener.tap(); else await opener.click();
-        const viewer = page.getByRole("dialog", { name: "Image viewer" });
+        const viewer = page.getByRole("dialog", { name: "Before: conversation / After: conversation", exact: true });
         await expect(viewer).toBeVisible(); await expect(viewer.getByRole("img", { name: "After: conversation" })).toBeVisible();
+        const large = viewer.getByRole("group", { name: "Before and after screenshots" });
+        for (const mode of ["2-up", "Onion skin", "Difference"]) await expect(large.getByRole("button", { name: mode, exact: true })).toHaveAttribute("aria-pressed", "false");
+        await large.getByRole("button", { name: "2-up", exact: true }).click();
+        const [largeBefore, largeAfter] = [(await large.getByRole("img", { name: "Before: conversation" }).boundingBox())!, (await large.getByRole("img", { name: "After: conversation" }).boundingBox())!];
+        if (isPhone) expect(Math.abs(largeBefore.y + largeBefore.height - largeAfter.y)).toBeLessThanOrEqual(1);
+        else expect(Math.abs(largeBefore.x + largeBefore.width - largeAfter.x)).toBeLessThanOrEqual(1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await capture("stage");
         await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
-        await toggle.click(); await expect(toggle).toHaveAttribute("aria-pressed", "false"); await expect(slider).toBeEnabled();
+        await difference.click(); await expect(difference).toHaveAttribute("aria-pressed", "false"); await expect(slider).toBeEnabled();
       });
     });
   });
@@ -862,7 +920,7 @@ for (const variant of variants) {
           await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(file.path);
           const opener = log.getByRole("button", { name: `Open ${file.name}`, exact: true });
           await opener.click();
-          const viewer = page.getByRole("dialog", { name: file.mime.startsWith("image/") ? "Image viewer" : file.name, exact: true });
+          const viewer = page.getByRole("dialog", { name: file.name, exact: true });
           await expect(viewer).toBeVisible();
           if (file.mime.startsWith("image/")) await expect(viewer.getByRole("img", { name: file.name })).toBeVisible();
           else if (file.mime === "application/pdf") await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();

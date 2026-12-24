@@ -850,26 +850,42 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await tab.getByTitle("foreign host", { exact: true }).evaluate((frame) => frame.remove());
     });
 
-    await journey.stage(`Open the page in its own tab, still sandboxed (${name})`, async () => {
-      const opened = tab.waitForEvent("popup");
+    await journey.stage(`Open the page in the Stage and in its own tab, still sandboxed (${name})`, async () => {
+      // The card opens the Stage: the page full-bleed, the turn's other page one step away.
       await fileCard(tab, "Gate report.html").click();
+      const stage = tab.getByRole("dialog", { name: "Gate report.html", exact: true });
+      await expect(stage).toBeVisible();
+      await expect(stage.locator(".stage-position")).toHaveText("1 / 2");
+      await expect(stage.frameLocator("iframe").getByRole("heading", { name: "Gate report" })).toBeVisible();
+      const opened = tab.waitForEvent("popup");
+      await stage.getByRole("button", { name: "Open original", exact: true }).click();
       const popup = await opened;
       await popup.waitForURL(/^https:\/\/atlas\.test\/v1\/pages\/ticket-\d+-x+\/art-report$/);
       await expect(popup.getByRole("heading", { name: "Gate report" })).toBeVisible();
       expect(hub.artifactRequests, "the raw stored file is never opened").toEqual([]);
       await popup.close();
+      // The hostile page is as inert full-bleed as it is inline.
+      await tab.keyboard.press("ArrowRight");
+      const hostileStage = tab.getByRole("dialog", { name: "Flagged page.html", exact: true });
+      await expect(hostileStage.locator(".stage-position")).toHaveText("2 / 2");
+      const staged = hostileStage.frameLocator("iframe");
+      await expect(staged.getByRole("heading", { name: "Hostile page" })).toBeVisible();
+      await expect(staged.locator("body")).not.toHaveAttribute("data-ran", "1");
+      expect(await tab.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual([]);
       // In a tab there is no iframe attribute: the machine's CSP sandbox alone
       // keeps the hostile page scriptless, in place and silent. (A link the
       // operator clicks there navigates that tab only, by design.)
       const hostileOpened = tab.waitForEvent("popup");
-      await fileCard(tab, "Flagged page.html").click();
+      await hostileStage.getByRole("button", { name: "Open original", exact: true }).click();
       const hostileTab = await hostileOpened;
       await expect(hostileTab.getByRole("heading", { name: "Hostile page" })).toBeVisible();
       await hostileTab.waitForLoadState("load");
       await expect(hostileTab.locator("body")).not.toHaveAttribute("data-ran", "1");
       expect(hostileTab.url()).toMatch(/\/v1\/pages\/ticket-\d+-x+\/art-hostile$/);
-      expect(leaked, "nothing was sent to another host from the tab either").toEqual([]);
+      expect(leaked, "nothing was sent to another host from the Stage or the tab either").toEqual([]);
       await hostileTab.close();
+      await tab.keyboard.press("Escape");
+      await expect(hostileStage).toBeHidden();
     });
   };
   // cas-stability-identities: ["HUB-J4 cas-3aff phone: a supervisor's page shows inline, and a hostile page stays in its sandbox"]

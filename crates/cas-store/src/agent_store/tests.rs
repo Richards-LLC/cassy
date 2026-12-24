@@ -2015,3 +2015,383 @@ fn factory_names_cannot_share_a_branch_namespace_cas_ea31() {
     assert!(rename.to_string().contains("WORKER_NAME_OVERLAPS"), "{rename}");
     assert!(store.get("abcd-id").is_err());
 }
+
+/// cas-8069: open operator asks carry across multi-hop supervisor restarts with
+/// original identity and time, close on an ordinary successor reply without
+/// explicit `reply_to` (while unrelated replies, receipts, questions, and
+/// non-final readbacks leave them open), and retain the newest `(id, time)`
+/// when an older unread row is retargeted into a successor session.
+#[test]
+fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_chronology() {
+    use crate::prompt_queue_store::{
+        OperatorStamp, OperatorTurn, OperatorTurnMetadata, PromptQueueStore, QueueOrigin,
+        SqlitePromptQueueStore,
+    };
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (temp, store) = create_test_store(&mut env);
+    let queue = SqlitePromptQueueStore::open(temp.path()).unwrap();
+    queue.init().unwrap();
+
+    let machine = "machine-cas-8069";
+    let base = Utc::now() - Duration::minutes(10);
+    let stamp = OperatorStamp {
+        operator: "Fixture".into(),
+        device_id: "phone-1".into(),
+        device_label: "Phone".into(),
+        scopes: vec!["message:send".into()],
+        verified: true,
+    };
+    let make_sup = |machine: &str, id: &str, name: &str, session: &str, reg_at| {
+        let mut sup = Agent::new_with_role(id.into(), name.into(), AgentRole::Supervisor);
+        sup.machine_id = Some(machine.into());
+        sup.factory_session = Some(session.into());
+        sup.registered_at = reg_at;
+        sup
+    };
+
+    // --- Scenario 1: multi-hop inheritance, negative controls, ordinary reply ---
+    let s1 = make_sup(machine, "sup-1", "s1-sup", "factory-1", base);
+    store.register(&s1).unwrap();
+
+    let t1 = base + Duration::seconds(10);
+    let t2 = base + Duration::seconds(20);
+    let a1 = queue
+        .record_terminal_transcript_turn(
+            "factory-1",
+            "pane-1",
+            "turn-1",
+            "For the finance meeting:\nExport the refund list.",
+            t1,
+        )
+        .unwrap();
+    let a2 = queue
+        .record_terminal_transcript_turn(
+            "factory-1",
+            "pane-1",
+            "turn-2",
+            "For the finance meeting:\nMatch the outstanding orders.",
+            t2,
+        )
+        .unwrap();
+    let a3 = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "s1-sup",
+            "Verify billing webhook retries.",
+            Some("factory-1"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    queue.mark_transport_delivered(a3).unwrap();
+    let unverified = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "s1-sup",
+            "Spoofed unverified instruction.",
+            Some("factory-1"),
+            None,
+            None,
+            false,
+            None,
+            &OperatorStamp {
+                verified: false,
+                ..stamp.clone()
+            },
+        )
+        .unwrap()
+        .id();
+    queue.mark_transport_delivered(unverified).unwrap();
+
+    store.graceful_shutdown(&s1.id).unwrap();
+    let s1_end = store.last_supervisor_end(&s1.id).unwrap().unwrap().1;
+    let s1_ids: Vec<(i64, &str)> = s1_end
+        .operator_asks
+        .iter()
+        .map(|a| (a["id"].as_i64().unwrap(), a["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        s1_ids,
+        vec![(a1, "unanswered"), (a2, "unanswered"), (a3, "uncertain")],
+        "S1 carries verified asks oldest-first and excludes unverified rows"
+    );
+
+    let s2 = make_sup(machine, "sup-2", "s2-sup", "factory-2", base + Duration::minutes(1));
+    store.register(&s2).unwrap();
+    let claimed_1 = store.claim_supervisor_handoffs(&s2).unwrap();
+    assert_eq!(claimed_1.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_1[0].id, &s2)
+        .unwrap();
+
+    let inherited_before = store.inherited_asks_for_supervisor(&s2).unwrap();
+    assert_eq!(
+        inherited_before.iter().map(|a| (a.id, a.answered)).collect::<Vec<_>>(),
+        vec![(a1, false), (a2, false), (a3, false)]
+    );
+
+    // Negative controls: unrelated reply, non-final progress readback, question,
+    // and receipt must all keep inherited asks open.
+    let record_reply = |session: &str, kind: &str, payload: serde_json::Value, ack: Option<i64>| {
+        queue
+            .record_operator_turn(&OperatorTurn {
+                source: "supervisor",
+                target: "operator",
+                prompt: &payload.to_string(),
+                factory_session: Some(session),
+                metadata: OperatorTurnMetadata {
+                    summary: payload["summary"].as_str(),
+                    origin: Some(&QueueOrigin::Daemon),
+                    kind: Some(kind),
+                    acknowledge_prompt_id: ack,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+    };
+    record_reply(
+        "factory-2",
+        "status",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "status",
+            "device_id": "*",
+            "summary": "Unrelated update",
+            "message": "Merged worker branch for cas-9999 and ran unit checks."
+        }),
+        None,
+    );
+    record_reply(
+        "factory-2",
+        "status",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "status",
+            "device_id": "*",
+            "summary": "Progress readback",
+            "message": "1. Export the refund list. Still in progress.\n2. Match the outstanding orders — pending review."
+        }),
+        None,
+    );
+    record_reply(
+        "factory-2",
+        "status",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "status",
+            "device_id": "*",
+            "summary": "Clarifying question",
+            "message": "Should I still export the refund list?"
+        }),
+        None,
+    );
+    record_reply(
+        "factory-2",
+        "receipt",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "receipt",
+            "reply_to": a3,
+            "reply_to_session": "factory-1",
+            "device_id": "phone-1",
+            "summary": "Received",
+            "message": "Got it, checking billing webhook retries."
+        }),
+        Some(a3),
+    );
+    assert!(
+        store
+            .inherited_asks_for_supervisor(&s2)
+            .unwrap()
+            .iter()
+            .all(|ask| !ask.answered),
+        "negative controls must leave every inherited ask open"
+    );
+    assert!(
+        !queue.supervisor_answered("factory-1", a3).unwrap(),
+        "a receipt must not mark a cross-session ask answered"
+    );
+
+    // Positive: ordinary reply without explicit `reply_to` closes ONLY sibling A1,
+    // and explicit cross-session answer closes A3.
+    record_reply(
+        "factory-2",
+        "status",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "status",
+            "device_id": "*",
+            "summary": "Refund list exported",
+            "message": "Exported the refund list to refunds.csv for the finance meeting."
+        }),
+        None,
+    );
+    record_reply(
+        "factory-2",
+        "answer",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "answer",
+            "reply_to": a3,
+            "reply_to_session": "factory-1",
+            "device_id": "phone-1",
+            "summary": "Webhook retries verified",
+            "message": "Billing webhook retries succeeded on staging."
+        }),
+        Some(a3),
+    );
+    assert!(queue.supervisor_answered("factory-1", a3).unwrap());
+    assert!(!queue.supervisor_answered("factory-other", a3).unwrap());
+
+    store.graceful_shutdown(&s2.id).unwrap();
+    let s2_end = store.last_supervisor_end(&s2.id).unwrap().unwrap().1;
+    let s2_asks: Vec<(i64, &str, &str)> = s2_end
+        .operator_asks
+        .iter()
+        .map(|a| {
+            (
+                a["id"].as_i64().unwrap(),
+                a["status"].as_str().unwrap(),
+                a["at"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(s2_asks.len(), 3, "{s2_asks:?}");
+    assert_eq!((s2_asks[0].0, s2_asks[0].1), (a1, "answered"));
+    assert_eq!(s2_asks[0].2, t1.to_rfc3339());
+    assert_eq!((s2_asks[1].0, s2_asks[1].1), (a2, "unanswered"));
+    assert_eq!(s2_asks[1].2, t2.to_rfc3339());
+    assert_eq!((s2_asks[2].0, s2_asks[2].1), (a3, "answered"));
+
+    // Hop 3: answered asks drop out; still-open sibling A2 keeps original id and time.
+    let s3 = make_sup(machine, "sup-3", "s3-sup", "factory-3", base + Duration::minutes(2));
+    store.register(&s3).unwrap();
+    let claimed_2 = store.claim_supervisor_handoffs(&s3).unwrap();
+    assert_eq!(claimed_2.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_2[0].id, &s3)
+        .unwrap();
+    store.graceful_shutdown(&s3.id).unwrap();
+    let s3_end = store.last_supervisor_end(&s3.id).unwrap().unwrap().1;
+    assert_eq!(s3_end.operator_asks.len(), 1, "{:?}", s3_end.operator_asks);
+    assert_eq!(s3_end.operator_asks[0]["id"], a2);
+    assert_eq!(s3_end.operator_asks[0]["status"], "unanswered");
+    assert_eq!(s3_end.operator_asks[0]["at"], t2.to_rfc3339());
+
+    // --- Scenario 2: older retargeted Commander row never overwrites a newer request ---
+    let ret_machine = "machine-cas-8069-retarget";
+    let r1 = make_sup(ret_machine, "ret-sup-1", "r1-sup", "ret-1", base + Duration::minutes(3));
+    store.register(&r1).unwrap();
+    let old_cmd = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "r1-sup",
+            "Rotate the staging deploy key.",
+            Some("ret-1"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    let old_at = (base + Duration::minutes(3) + Duration::seconds(5)).to_rfc3339();
+    {
+        let conn = store.lock_conn().unwrap();
+        conn.execute(
+            "UPDATE prompt_queue SET created_at = ?1 WHERE id = ?2",
+            params![old_at, old_cmd],
+        )
+        .unwrap();
+    }
+    store.graceful_shutdown(&r1.id).unwrap();
+
+    let r2 = make_sup(ret_machine, "ret-sup-2", "r2-sup", "ret-2", base + Duration::minutes(4));
+    store.register(&r2).unwrap();
+    let claimed_r = store.claim_supervisor_handoffs(&r2).unwrap();
+    assert_eq!(claimed_r.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_r[0].id, &r2)
+        .unwrap();
+    let moved = queue
+        .retarget_operator_rows_to_successor("r1-sup", Some("ret-1"), "r2-sup", Some("ret-2"))
+        .unwrap();
+    assert_eq!(moved, vec![old_cmd]);
+
+    let new_cmd = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "r2-sup",
+            "Rotate the staging deploy key.",
+            Some("ret-2"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    let new_at = (base + Duration::minutes(4) + Duration::seconds(15)).to_rfc3339();
+    {
+        let conn = store.lock_conn().unwrap();
+        conn.execute(
+            "UPDATE prompt_queue SET created_at = ?1 WHERE id = ?2",
+            params![new_at, new_cmd],
+        )
+        .unwrap();
+    }
+    record_reply(
+        "ret-2",
+        "answer",
+        serde_json::json!({
+            "schema_version": 2,
+            "kind": "answer",
+            "reply_to": new_cmd,
+            "device_id": "phone-1",
+            "summary": "Key rotated",
+            "message": "Rotated the staging deploy key."
+        }),
+        Some(new_cmd),
+    );
+    store.graceful_shutdown(&r2.id).unwrap();
+    let r2_end = store.last_supervisor_end(&r2.id).unwrap().unwrap().1;
+    let rotate_r2: Vec<_> = r2_end
+        .operator_asks
+        .iter()
+        .filter(|a| a["ask"] == "Rotate the staging deploy key.")
+        .collect();
+    assert_eq!(rotate_r2.len(), 1, "{rotate_r2:?}");
+    assert_eq!(rotate_r2[0]["id"], new_cmd);
+    assert_eq!(rotate_r2[0]["at"], new_at);
+    assert_eq!(rotate_r2[0]["status"], "answered");
+
+    // On a subsequent restart, the still-unread older retargeted row must not
+    // resurrect the answered request.
+    let r3 = make_sup(ret_machine, "ret-sup-3", "r3-sup", "ret-3", base + Duration::minutes(5));
+    store.register(&r3).unwrap();
+    let claimed_r2 = store.claim_supervisor_handoffs(&r3).unwrap();
+    assert_eq!(claimed_r2.len(), 1);
+    store
+        .mark_supervisor_handoff_queued(&claimed_r2[0].id, &r3)
+        .unwrap();
+    queue
+        .retarget_operator_rows_to_successor("r2-sup", Some("ret-2"), "r3-sup", Some("ret-3"))
+        .unwrap();
+    store.graceful_shutdown(&r3.id).unwrap();
+    let r3_end = store.last_supervisor_end(&r3.id).unwrap().unwrap().1;
+    assert!(
+        !r3_end
+            .operator_asks
+            .iter()
+            .any(|a| a["ask"] == "Rotate the staging deploy key."),
+        "stale retargeted row must not reopen a newer answered request: {:?}",
+        r3_end.operator_asks
+    );
+}

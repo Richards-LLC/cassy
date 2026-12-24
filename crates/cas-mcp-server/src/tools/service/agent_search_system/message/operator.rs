@@ -248,49 +248,6 @@ impl CasService {
         } else {
             None
         };
-        if let Some(prior) = prior.as_ref() {
-            let notification_id = req.in_reply_to.expect("answer kind requires reply id");
-            if !prior.source.starts_with(COMMANDER_SOURCE_PREFIX) {
-                return Err(Self::error(
-                    ErrorCode::INVALID_PARAMS,
-                    format!(
-                        "in_reply_to notification {notification_id} is not a Commander operator message"
-                    ),
-                ));
-            }
-            let expected_targets = [
-                "supervisor",
-                route.environment_name.unwrap_or_default(),
-                route.registered_name.unwrap_or_default(),
-            ];
-            if !expected_targets
-                .iter()
-                .filter(|target| !target.is_empty())
-                .any(|target| prior.target.eq_ignore_ascii_case(target))
-            {
-                return Err(Self::error(
-                    ErrorCode::INVALID_PARAMS,
-                    format!(
-                        "in_reply_to notification {notification_id} targets {}, not this supervisor",
-                        prior.target
-                    ),
-                ));
-            }
-            if prior
-                .origin
-                .as_ref()
-                .and_then(cas_store::QueueOrigin::verified_device_id)
-                .filter(|device_id| !device_id.trim().is_empty())
-                .is_none()
-            {
-                return Err(Self::error(
-                    ErrorCode::INVALID_PARAMS,
-                    format!(
-                        "in_reply_to notification {notification_id} has no verified paired-device origin"
-                    ),
-                ));
-            }
-        }
         // cas-e829: a turn belongs to the session it is sent from. The
         // answered row may come from another session, including one that
         // has ended; `in_reply_to` then only refers to it. Inheriting its
@@ -305,6 +262,80 @@ impl CasService {
                     "target='operator' requires an active factory session",
                 )
             })?;
+        if let Some(prior) = prior.as_ref() {
+            let notification_id = req.in_reply_to.expect("answer kind requires reply id");
+            let inherited = self
+                .inner
+                .get_agent_id()
+                .ok()
+                .and_then(|agent_id| {
+                    use cas_store::AgentStore as _;
+                    let store = cas_store::SqliteAgentStore::open(&self.inner.cas_root).ok()?;
+                    let agent = store.get(&agent_id).ok()?;
+                    store.inherited_asks_for_supervisor(&agent).ok()
+                })
+                .unwrap_or_default();
+            if prior.source.starts_with(COMMANDER_SOURCE_PREFIX) {
+                if prior
+                    .origin
+                    .as_ref()
+                    .and_then(cas_store::QueueOrigin::verified_device_id)
+                    .filter(|device_id| !device_id.trim().is_empty())
+                    .is_none()
+                {
+                    return Err(Self::error(
+                        ErrorCode::INVALID_PARAMS,
+                        format!(
+                            "in_reply_to notification {notification_id} has no verified paired-device origin"
+                        ),
+                    ));
+                }
+                let expected_targets = [
+                    "supervisor",
+                    route.environment_name.unwrap_or_default(),
+                    route.registered_name.unwrap_or_default(),
+                ];
+                let direct_target = expected_targets
+                    .iter()
+                    .filter(|target| !target.is_empty())
+                    .any(|target| prior.target.eq_ignore_ascii_case(target));
+                let inherited_commander = inherited
+                    .iter()
+                    .any(|ask| ask.id == prior.id && ask.is_commander());
+                if !direct_target && !inherited_commander {
+                    return Err(Self::error(
+                        ErrorCode::INVALID_PARAMS,
+                        format!(
+                            "in_reply_to notification {notification_id} targets {}, not this supervisor",
+                            prior.target
+                        ),
+                    ));
+                }
+            } else if prior.source == "terminal"
+                && prior.target == "terminal-history"
+                && prior.processed_at.is_some()
+            {
+                let same_session = prior.factory_session.as_deref() == Some(factory_session);
+                let inherited_terminal = inherited
+                    .iter()
+                    .any(|ask| ask.id == prior.id && ask.is_terminal());
+                if !same_session && !inherited_terminal {
+                    return Err(Self::error(
+                        ErrorCode::INVALID_PARAMS,
+                        format!(
+                            "in_reply_to notification {notification_id} belongs to another session and was not inherited by this supervisor"
+                        ),
+                    ));
+                }
+            } else {
+                return Err(Self::error(
+                    ErrorCode::INVALID_PARAMS,
+                    format!(
+                        "in_reply_to notification {notification_id} is not a Commander or terminal operator message"
+                    ),
+                ));
+            }
+        }
         let reply_to_session = prior
             .as_ref()
             .and_then(|prior| prior.factory_session.as_deref())

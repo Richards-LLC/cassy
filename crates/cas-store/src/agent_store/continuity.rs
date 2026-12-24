@@ -219,16 +219,36 @@ fn snapshot(
         // current task/worker rows for those IDs, never replay old ownership.
         let mut inherited_tasks = std::collections::HashSet::new();
         let mut inherited_workers = std::collections::HashSet::new();
-        let mut inherited = conn.prepare("SELECT id,payload FROM agent_session_ends WHERE claimed_by=? AND claimed_epoch=? AND queued_at IS NOT NULL")?;
+        let mut inherited = conn.prepare(
+            "SELECT id,payload,ended_at FROM agent_session_ends
+             WHERE claimed_by=? AND claimed_epoch=? AND queued_at IS NOT NULL
+             ORDER BY ended_at, id",
+        )?;
         let inherited = inherited
             .query_map(params![id, epoch], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut inherited_receipts = Vec::new();
-        for (receipt, payload) in inherited {
+        let mut inherited_asks = InheritedAskContext {
+            has_claimed_predecessor: !inherited.is_empty(),
+            ..Default::default()
+        };
+        for (receipt, payload, ended_at) in inherited {
             let previous: SessionEnd =
                 serde_json::from_str(&payload).map_err(|e| StoreError::Other(e.to_string()))?;
+            if previous.factory_session == handoff.factory_session {
+                let newer = inherited_asks.same_session_cutoff.as_deref().is_none_or(|prior| {
+                    ask_chrono_cmp(&ended_at, 0, prior, 0) == std::cmp::Ordering::Greater
+                });
+                if newer {
+                    inherited_asks.same_session_cutoff = Some(ended_at);
+                }
+            }
             for task in previous.tasks {
                 if let Some(id) = task["id"].as_str() {
                     inherited_tasks.insert(id.to_string());
@@ -239,6 +259,7 @@ fn snapshot(
                     inherited_workers.insert(id.to_string());
                 }
             }
+            record_predecessor_asks(&mut inherited_asks, previous.operator_asks, &previous.factory_session);
             inherited_receipts.push(
                 serde_json::json!({"inherited_handoff":receipt,"predecessor":previous.agent_id}),
             );
@@ -297,7 +318,7 @@ fn snapshot(
                 task["deliverables"] = deliverables;
             }
         }
-        capture_prompts(conn, &mut handoff)?;
+        capture_prompts(conn, &mut handoff, &inherited_asks)?;
         handoff.pending.extend(rows(conn, "supervisor_queue", "SELECT id,event_type,payload,created_at FROM supervisor_queue WHERE supervisor_id=? AND processed_at IS NULL ORDER BY id", &[&id])?);
         handoff.pending.extend(rows(conn, "reminders", "SELECT id,message,trigger_type,trigger_at,trigger_event,trigger_filter,created_at,task_id FROM reminders WHERE supervisor_id=?1 AND status IN ('pending','suspended') AND (session_id IS NULL OR session_id IS ?2 OR cross_session=1) ORDER BY id", &[&id, &session])?);
         // A delivered Commander ask is still open while its deadline reminder
@@ -327,14 +348,693 @@ fn snapshot(
     Ok(Some((handoff, role, machine)))
 }
 
+/// An open operator ask inherited from a claimed predecessor handoff and
+/// independently verified against `prompt_queue` (cas-8069).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InheritedOpenAsk {
+    pub id: i64,
+    pub key: String,
+    pub factory_session: Option<String>,
+    pub source: String,
+    pub device_id: Option<String>,
+    pub answered: bool,
+}
+
+impl InheritedOpenAsk {
+    pub fn is_terminal(&self) -> bool {
+        self.source == "terminal"
+    }
+
+    pub fn is_commander(&self) -> bool {
+        self.source.starts_with("commander:") && self.device_id.is_some()
+    }
+}
+
+#[derive(Default)]
+struct InheritedAskContext {
+    open_asks: Vec<(Value, Option<String>)>,
+    previously_answered_ids: std::collections::HashSet<i64>,
+    previously_answered_by_key: std::collections::HashMap<String, (String, i64)>,
+    has_claimed_predecessor: bool,
+    same_session_cutoff: Option<String>,
+}
+
+fn collapse_ws(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn parse_timestamp(raw: &str) -> Option<chrono::DateTime<Utc>> {
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|at| at.with_timezone(&Utc))
+        .or_else(|_| {
+            chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f")
+                .or_else(|_| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S"))
+                .map(|at| at.and_utc())
+        })
+        .ok()
+}
+
+fn ask_chrono_cmp(a_at: &str, a_id: i64, b_at: &str, b_id: i64) -> std::cmp::Ordering {
+    match (parse_timestamp(a_at), parse_timestamp(b_at)) {
+        (Some(a), Some(b)) => a.cmp(&b).then_with(|| a_id.cmp(&b_id)),
+        _ => a_at.cmp(b_at).then_with(|| a_id.cmp(&b_id)),
+    }
+}
+
+fn ask_key_from_value(ask: &Value) -> String {
+    ask["key"]
+        .as_str()
+        .map(|key| collapse_ws(key).to_lowercase())
+        .filter(|key| !key.is_empty())
+        .unwrap_or_else(|| collapse_ws(ask["ask"].as_str().unwrap_or_default()).to_lowercase())
+}
+
+fn record_predecessor_asks(
+    ctx: &mut InheritedAskContext,
+    asks: Vec<Value>,
+    predecessor_session: &Option<String>,
+) {
+    for ask in asks {
+        if !ask.is_object() {
+            continue;
+        }
+        let Some(id) = ask["id"].as_i64() else {
+            continue;
+        };
+        let at = ask["at"].as_str().unwrap_or_default().to_owned();
+        let key = ask_key_from_value(&ask);
+        if !ask["answered_at"].is_null() {
+            ctx.previously_answered_ids.insert(id);
+            if !key.is_empty() {
+                let replace = ctx
+                    .previously_answered_by_key
+                    .get(&key)
+                    .is_none_or(|(old_at, old_id)| {
+                        ask_chrono_cmp(&at, id, old_at, *old_id) == std::cmp::Ordering::Greater
+                    });
+                if replace {
+                    ctx.previously_answered_by_key.insert(key, (at, id));
+                }
+            }
+        } else {
+            ctx.open_asks.push((ask, predecessor_session.clone()));
+        }
+    }
+}
+
+fn ask_status_rank(status: &str) -> u8 {
+    match status {
+        "answered" => 3,
+        "surfaced" => 2,
+        "uncertain" => 1,
+        _ => 0,
+    }
+}
+
+fn status_and_next_step(answered: bool, delivery: Option<&str>, prior_status: Option<&str>) -> (&'static str, &'static str) {
+    if answered {
+        return ("answered", "check the recorded answer before taking further action");
+    }
+    let effective = match (delivery, prior_status) {
+        (Some("surfaced"), _) | (_, Some("surfaced")) => "surfaced",
+        (Some("uncertain"), _) | (_, Some("uncertain")) => "uncertain",
+        _ => "unanswered",
+    };
+    match effective {
+        "surfaced" => ("surfaced", "verify the outcome with the operator. Do not replay"),
+        "uncertain" => ("uncertain", "check with the operator before acting. Do not replay"),
+        _ => ("unanswered", "check what remains before responding"),
+    }
+}
+
+fn excerpt_ask(text: &str) -> String {
+    let mut ask: String = text.chars().take(140).collect();
+    if ask.len() < text.len() {
+        ask.push('…');
+    }
+    ask
+}
+
+const OPERATOR_ACKS: &[&str] = &[
+    "ok", "okay", "k", "yes", "yep", "yeah", "sure", "thanks", "thank you", "thx", "ty",
+    "got it", "sounds good", "cool", "go", "go ahead", "no", "nope", "👍", "🙏", "✅", "👌",
+];
+
+fn dedup_trailing_consonant(word: &mut String) {
+    let bytes = word.as_bytes();
+    if bytes.len() >= 3 {
+        let last = bytes[bytes.len() - 1];
+        let prev = bytes[bytes.len() - 2];
+        let is_vowel = matches!(last, b'a' | b'e' | b'i' | b'o' | b'u');
+        if last == prev
+            && last.is_ascii_alphabetic()
+            && !is_vowel
+            && last != b's'
+            && !(bytes.len() <= 4 && last == b'l')
+        {
+            word.pop();
+        }
+    }
+}
+
+fn stem_token(word: &str) -> String {
+    let mut w = word.to_ascii_lowercase();
+    if w.len() > 4 && (w.ends_with("ies") || w.ends_with("ied")) {
+        w.truncate(w.len() - 3);
+        w.push('y');
+    } else if w.len() > 5 && w.ends_with("ing") {
+        w.truncate(w.len() - 3);
+        dedup_trailing_consonant(&mut w);
+    } else if w.len() > 4 && w.ends_with("ed") {
+        w.truncate(w.len() - 2);
+        dedup_trailing_consonant(&mut w);
+    } else if w.len() > 3
+        && w.ends_with('s')
+        && !w.ends_with("ss")
+        && !w.ends_with("us")
+        && !w.ends_with("is")
+    {
+        w.truncate(w.len() - 1);
+    }
+    if w.len() >= 4 && w.ends_with('e') {
+        w.truncate(w.len() - 1);
+    }
+    w
+}
+
+fn content_stems(text: &str) -> std::collections::BTreeSet<String> {
+    const STOP_WORDS: &[&str] = &[
+        "a", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by", "can", "could",
+        "did", "do", "does", "for", "from", "had", "has", "have", "he", "her", "him", "his", "how",
+        "i", "if", "in", "into", "is", "it", "its", "just", "me", "my", "no", "not", "now", "of",
+        "on", "or", "our", "out", "please", "pls", "she", "should", "so", "some", "still", "that",
+        "the", "their", "them", "then", "there", "these", "they", "this", "those", "to", "too",
+        "up", "us", "was", "we", "were", "what", "when", "where", "which", "who", "why", "will",
+        "with", "would", "yes", "you", "your",
+    ];
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|tok| tok.chars().count() >= 2)
+        .map(str::to_lowercase)
+        .filter(|tok| !STOP_WORDS.contains(&tok.as_str()))
+        .map(|tok| stem_token(&tok))
+        .filter(|stem| stem.chars().count() >= 2)
+        .collect()
+}
+
+fn normalize_phrase_space(text: &str) -> String {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|tok| !tok.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        String::new()
+    } else {
+        format!(" {} ", words.join(" "))
+    }
+}
+
+fn starts_like_list_item(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("• ") {
+        return true;
+    }
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0
+        && trimmed[digits..]
+            .strip_prefix('.')
+            .or_else(|| trimmed[digits..].strip_prefix(')'))
+            .is_some_and(|rest| rest.starts_with(' '))
+}
+
+fn split_sentences(line: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let bytes = line.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if matches!(bytes[i], b'.' | b'!' | b'?')
+            && i + 1 < bytes.len()
+            && bytes[i + 1].is_ascii_whitespace()
+        {
+            let candidate = line[start..=i].trim();
+            // Do not split on a numbered list prefix like "1. Export..."
+            let is_list_num = bytes[i] == b'.'
+                && candidate.len() <= 4
+                && candidate[..candidate.len() - 1].bytes().all(|b| b.is_ascii_digit());
+            if !is_list_num && !candidate.is_empty() {
+                parts.push(candidate);
+                start = i + 1;
+            }
+        }
+        i += 1;
+    }
+    let tail = line[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+fn is_non_final_segment(segment: &str, padded_ask: &str) -> bool {
+    const NON_FINAL_PHRASES: &[&str] = &[
+        "in progress", "not done", "not finished", "not complete", "not completed", "not yet",
+        "not started", "haven t started", "hasn t started", "haven t finished", "hasn t finished",
+        "haven t done", "hasn t done", "pending", "waiting on", "waiting for", "blocked on",
+        "blocked by", "is blocked", "still blocked", "still working", "working on", "will do",
+        "starting now", "running now", "queued to", "next step",
+    ];
+    if segment.trim_end().ends_with('?') {
+        return true;
+    }
+    let padded = normalize_phrase_space(segment);
+    NON_FINAL_PHRASES
+        .iter()
+        .any(|phrase| {
+            let needle = format!(" {phrase} ");
+            padded.contains(&needle) && !padded_ask.contains(&needle)
+        })
+}
+
+fn is_bare_status_continuation(sentence: &str) -> bool {
+    const OPENERS: &[&str] = &[
+        "still ", "in progress", "pending", "not yet", "not done", "not started", "blocked",
+        "waiting ", "working ", "next step",
+    ];
+    let lower = normalize_phrase_space(sentence);
+    let trimmed = lower.trim();
+    OPENERS.iter().any(|opener| trimmed.starts_with(opener))
+}
+
+fn reply_segments(reply: &str) -> Vec<&str> {
+    let lines: Vec<&str> = reply.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let mut segments = Vec::new();
+    let mut is_checklist = false;
+    for line in &lines {
+        let bullet = starts_like_list_item(line);
+        if bullet {
+            is_checklist = true;
+        }
+        segments.push(*line);
+        if !bullet {
+            let sentences = split_sentences(line);
+            if sentences.len() > 1 {
+                for (index, sentence) in sentences.iter().enumerate() {
+                    // Do not split "Export the refund list. Still in progress." into a
+                    // standalone ask echo followed by an unattached status fragment.
+                    if sentences
+                        .get(index + 1)
+                        .is_some_and(|next| is_bare_status_continuation(next))
+                    {
+                        continue;
+                    }
+                    segments.push(*sentence);
+                }
+            }
+        }
+    }
+    if lines.len() > 1 && !is_checklist {
+        segments.push(reply.trim());
+    }
+    segments
+}
+
+fn reply_matches_ask_keys(keys: &[&str], reply: &str) -> Vec<usize> {
+    let trimmed = collapse_ws(reply);
+    let lower = trimmed.to_lowercase();
+    if lower.is_empty() || OPERATOR_ACKS.contains(&lower.trim_end_matches(['.', '!', '?'])) {
+        return Vec::new();
+    }
+    let ask_stems: Vec<std::collections::BTreeSet<String>> =
+        keys.iter().map(|key| content_stems(key)).collect();
+    let padded_asks: Vec<String> = keys.iter().map(|key| normalize_phrase_space(key)).collect();
+    let segments = reply_segments(reply);
+    let segment_stems: Vec<(&str, std::collections::BTreeSet<String>)> = segments
+        .into_iter()
+        .map(|seg| (seg, content_stems(seg)))
+        .collect();
+    let mut matched_indices = Vec::new();
+    for (index, stems) in ask_stems.iter().enumerate() {
+        let total = stems.len();
+        if total == 0 {
+            continue;
+        }
+        let required = match total {
+            1 => 1,
+            2 => 2,
+            3 => 2,
+            4 => 3,
+            5 | 6 => 3,
+            7 | 8 => 4,
+            _ => 5.min(total.div_ceil(2)),
+        };
+        let unique_stems: Vec<&String> = stems
+            .iter()
+            .filter(|stem| {
+                ask_stems
+                    .iter()
+                    .enumerate()
+                    .all(|(other, other_stems)| other == index || !other_stems.contains(*stem))
+            })
+            .collect();
+        let hits = segment_stems.iter().any(|(seg, seg_stems)| {
+            if is_non_final_segment(seg, &padded_asks[index]) {
+                return false;
+            }
+            let overlap = stems.iter().filter(|stem| seg_stems.contains(*stem)).count();
+            if overlap < required {
+                return false;
+            }
+            unique_stems.is_empty() || unique_stems.iter().any(|stem| seg_stems.contains(*stem))
+        });
+        if hits {
+            matched_indices.push(index);
+        }
+    }
+    matched_indices
+}
+
+/// Match a non-harness operator prompt against claimed-predecessor open
+/// terminal asks (cas-8069). Exact whitespace-collapsed case-insensitive
+/// match; newest `(at, id)` wins because `asks` is ordered oldest-first.
+pub fn match_inherited_terminal_prompt<'a>(
+    asks: &'a [InheritedOpenAsk],
+    prompt: &str,
+) -> Option<&'a InheritedOpenAsk> {
+    let key = collapse_ws(prompt).to_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    asks.iter()
+        .rev()
+        .find(|ask| !ask.answered && ask.is_terminal() && ask.key == key)
+}
+
+/// Match an ordinary successor reply (without explicit `reply_to`) against
+/// currently unanswered inherited asks (cas-8069). Unrelated replies,
+/// `no_action` updates, questions (`?`), and non-final progress readbacks
+/// (`in progress`, `pending`, `blocked`, etc.) return empty.
+pub fn match_inherited_asks_in_reply<'a>(
+    asks: &'a [InheritedOpenAsk],
+    reply: &str,
+) -> Vec<&'a InheritedOpenAsk> {
+    let open: Vec<&InheritedOpenAsk> = asks.iter().filter(|ask| !ask.answered).collect();
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let keys: Vec<&str> = open.iter().map(|ask| ask.key.as_str()).collect();
+    reply_matches_ask_keys(&keys, reply)
+        .into_iter()
+        .map(|index| open[index])
+        .collect()
+}
+
+struct RefreshedInheritedAsk {
+    value: Value,
+    factory_session: Option<String>,
+    source: String,
+    device_id: Option<String>,
+}
+
+fn refresh_inherited_asks(
+    conn: &Connection,
+    name: &str,
+    id: &str,
+    session: &Option<String>,
+    inherited: &InheritedAskContext,
+) -> Result<Vec<RefreshedInheritedAsk>> {
+    use crate::prompt_queue_store::SURFACED_RECEIPT_SOURCES_SQL;
+
+    if inherited.open_asks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let has_queue = table_exists(conn, "prompt_queue")?;
+    let mut refreshed = Vec::new();
+    for (ask_val, predecessor_session) in &inherited.open_asks {
+        let Some(ask_id) = ask_val["id"].as_i64() else {
+            continue;
+        };
+        if inherited.previously_answered_ids.contains(&ask_id) {
+            continue;
+        }
+        let prior_status = ask_val["status"].as_str();
+        if has_queue {
+            let row = conn
+                .query_row(
+                    &format!(
+                        "WITH replies AS MATERIALIZED (
+                            SELECT id,created_at,prompt,COALESCE(kind,json_extract(prompt,'$.kind'),'answer') AS reply_kind
+                            FROM prompt_queue WHERE factory_session IS ?3 AND lower(target)='operator' AND source='supervisor'
+                              AND json_valid(prompt)
+                         ), links AS (
+                            SELECT r.id,r.created_at,r.reply_kind,json_extract(r.prompt,'$.reply_to') AS ask,
+                                   json_extract(r.prompt,'$.reply_to_session') AS ask_session
+                            FROM replies r
+                            UNION ALL SELECT r.id,r.created_at,r.reply_kind,j.value,NULL FROM replies r, json_each(r.prompt,'$.answered_ids') j
+                            UNION ALL SELECT r.id,r.created_at,r.reply_kind,a.prompt_id,NULL FROM replies r
+                              JOIN commander_explicit_answers a ON a.reply_id=r.id
+                         )
+                         SELECT q.source, q.target, q.prompt, q.created_at, q.factory_session,
+                                COALESCE(NULLIF(trim(q.origin_agent_id), ''), NULLIF(trim(q.operator_device_id), '')) AS device_id,
+                                CASE WHEN json_valid(q.attribution_json) THEN json_extract(q.attribution_json,'$.reply_text') END AS reply_text,
+                                (SELECT MIN(l.created_at) FROM links l
+                                  WHERE l.ask=q.id AND l.id>q.id AND l.reply_kind IN ('answer','status')
+                                    AND (l.ask_session IS NULL OR l.ask_session IS q.factory_session)) AS answered_at,
+                                (SELECT MIN(l.created_at) FROM links l
+                                  WHERE l.ask=q.id AND l.id>q.id AND l.reply_kind='receipt'
+                                    AND (l.ask_session IS NULL OR l.ask_session IS q.factory_session)) AS receipt_at,
+                                q.highest_stage, q.acked_at, q.acked_via, q.processed_at, q.transport_delivered_at,
+                                q.operator_verified, q.origin_kind, q.origin_agent_id,
+                                EXISTS (SELECT 1 FROM prompt_queue_recipient_ack a
+                                        WHERE a.prompt_id=q.id AND a.recipient IN (?1,?2,q.target,'supervisor')) AS recipient_acked,
+                                EXISTS (SELECT 1 FROM prompt_queue_recipient_seen s
+                                        WHERE s.prompt_id=q.id AND s.recipient IN (?1,?2,q.target,'supervisor')
+                                          AND s.source IN {SURFACED_RECEIPT_SOURCES_SQL}) AS recipient_seen
+                         FROM prompt_queue q
+                         WHERE q.id = ?4"
+                    ),
+                    params![name, id, session, ask_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, Option<String>>(4)?,
+                            row.get::<_, Option<String>>(5)?,
+                            row.get::<_, Option<String>>(6)?,
+                            row.get::<_, Option<String>>(7)?,
+                            row.get::<_, Option<String>>(8)?,
+                            row.get::<_, Option<String>>(9)?,
+                            row.get::<_, Option<String>>(10)?,
+                            row.get::<_, Option<String>>(11)?,
+                            row.get::<_, Option<String>>(12)?,
+                            row.get::<_, Option<String>>(13)?,
+                            row.get::<_, Option<i64>>(14)?,
+                            row.get::<_, Option<String>>(15)?,
+                            row.get::<_, Option<String>>(16)?,
+                            row.get::<_, bool>(17)?,
+                            row.get::<_, bool>(18)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            if let Some((
+                source,
+                target,
+                prompt,
+                created_at,
+                row_session,
+                device_id,
+                reply_text,
+                answered_at,
+                receipt_at,
+                highest_stage,
+                acked_at,
+                acked_via,
+                processed_at,
+                transport_delivered_at,
+                operator_verified,
+                origin_kind,
+                origin_agent_id,
+                recipient_acked,
+                recipient_seen,
+            )) = row
+            {
+                let verified_terminal =
+                    source == "terminal" && target == "terminal-history" && processed_at.is_some();
+                let verified_commander = source.starts_with("commander:")
+                    && operator_verified == Some(1)
+                    && origin_kind.as_deref() == Some("paired_device")
+                    && origin_agent_id.as_deref().is_some_and(|v| !v.trim().is_empty());
+                if !verified_terminal && !verified_commander {
+                    continue;
+                }
+                let delivery = if answered_at.is_some() {
+                    Some("answered")
+                } else if verified_terminal {
+                    None
+                } else if matches!(
+                    highest_stage.as_deref(),
+                    Some("dropped" | "suppressed" | "abandoned")
+                ) || recipient_acked
+                {
+                    Some("settled")
+                } else if acked_via.as_deref() == Some("hook_surfaced")
+                    || (receipt_at.is_some() && receipt_at == acked_at)
+                {
+                    Some("surfaced")
+                } else if acked_at.is_some() || highest_stage.as_deref() == Some("confirmed") {
+                    Some("settled")
+                } else if recipient_seen {
+                    Some("surfaced")
+                } else if processed_at.is_some() || transport_delivered_at.is_some() {
+                    Some("uncertain")
+                } else {
+                    Some("pending")
+                };
+                if delivery == Some("settled") {
+                    continue;
+                }
+                let text = collapse_ws(reply_text.as_deref().unwrap_or(&prompt));
+                let key = text.to_lowercase();
+                if key.is_empty() || OPERATOR_ACKS.contains(&key.trim_end_matches(['.', '!', '?'])) {
+                    continue;
+                }
+                let (status, next_step) =
+                    status_and_next_step(answered_at.is_some(), delivery, prior_status);
+                refreshed.push(RefreshedInheritedAsk {
+                    value: serde_json::json!({
+                        "id": ask_id,
+                        "key": key,
+                        "ask": excerpt_ask(&text),
+                        "at": created_at,
+                        "status": status,
+                        "answered_at": answered_at,
+                        "next_step": next_step,
+                    }),
+                    factory_session: row_session,
+                    source,
+                    device_id: if verified_commander { device_id } else { None },
+                });
+                continue;
+            }
+        }
+        // Fallback when the original prompt_queue row is absent (e.g. aged/synthetic receipt).
+        let answered_at: Option<String> = if has_queue {
+            conn.query_row(
+                "WITH replies AS MATERIALIZED (
+                    SELECT id,created_at,prompt,COALESCE(kind,json_extract(prompt,'$.kind'),'answer') AS reply_kind
+                    FROM prompt_queue WHERE factory_session IS ?1 AND lower(target)='operator' AND source='supervisor'
+                      AND json_valid(prompt)
+                 ), links AS (
+                    SELECT r.id,r.created_at,r.reply_kind,json_extract(r.prompt,'$.reply_to') AS ask,
+                           json_extract(r.prompt,'$.reply_to_session') AS ask_session
+                    FROM replies r
+                    UNION ALL SELECT r.id,r.created_at,r.reply_kind,j.value,NULL FROM replies r, json_each(r.prompt,'$.answered_ids') j
+                    UNION ALL SELECT r.id,r.created_at,r.reply_kind,a.prompt_id,NULL FROM replies r
+                      JOIN commander_explicit_answers a ON a.reply_id=r.id
+                 )
+                 SELECT MIN(created_at) FROM links
+                 WHERE ask=?2 AND id>?2 AND reply_kind IN ('answer','status')
+                   AND (ask_session IS NULL OR ask_session IS ?3)",
+                params![session, ask_id, predecessor_session],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten()
+        } else {
+            None
+        };
+        let mut carried = ask_val.clone();
+        let key = ask_key_from_value(&carried);
+        if key.is_empty() {
+            continue;
+        }
+        carried["key"] = Value::String(key);
+        let (status, next_step) = status_and_next_step(answered_at.is_some(), None, prior_status);
+        carried["status"] = Value::String(status.into());
+        carried["answered_at"] = answered_at.map(Value::String).unwrap_or(Value::Null);
+        carried["next_step"] = Value::String(next_step.into());
+        refreshed.push(RefreshedInheritedAsk {
+            value: carried,
+            factory_session: predecessor_session.clone(),
+            source: String::new(),
+            device_id: None,
+        });
+    }
+
+    // Resolve still-open inherited asks answered by an ordinary unbound reply
+    // (no explicit `reply_to`) in this successor's session (cas-8069).
+    if has_queue && refreshed.iter().any(|item| item.value["answered_at"].is_null()) {
+        let mut stmt = conn.prepare(
+            "SELECT r.id, r.created_at, json_extract(r.prompt, '$.message')
+             FROM prompt_queue r
+             WHERE r.factory_session IS ?1 AND lower(r.target) = 'operator' AND r.source = 'supervisor'
+               AND json_valid(r.prompt)
+               AND COALESCE(r.kind, json_extract(r.prompt, '$.kind'), 'answer') IN ('answer', 'status')
+               AND json_extract(r.prompt, '$.reply_to') IS NULL
+               AND COALESCE(json_array_length(json_extract(r.prompt, '$.answered_ids')), 0) = 0
+               AND NOT EXISTS (SELECT 1 FROM commander_explicit_answers a WHERE a.reply_id = r.id)
+               AND (?2 IS NULL OR julianday(r.created_at) > julianday(?2))
+             ORDER BY r.id ASC",
+        )?;
+        let unbound = stmt
+            .query_map(params![session, inherited.same_session_cutoff], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (reply_id, reply_at, message) in unbound {
+            let Some(message) = message.filter(|m| !m.trim().is_empty()) else {
+                continue;
+            };
+            let open_indices: Vec<usize> = refreshed
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| {
+                    item.value["answered_at"].is_null()
+                        && item.value["id"].as_i64().is_some_and(|ask_id| reply_id > ask_id)
+                })
+                .map(|(index, _)| index)
+                .collect();
+            if open_indices.is_empty() {
+                continue;
+            }
+            let keys: Vec<&str> = open_indices
+                .iter()
+                .map(|&index| refreshed[index].value["key"].as_str().unwrap_or_default())
+                .collect();
+            for matched in reply_matches_ask_keys(&keys, &message) {
+                let target = &mut refreshed[open_indices[matched]].value;
+                let (status, next_step) = status_and_next_step(true, None, None);
+                target["status"] = Value::String(status.into());
+                target["answered_at"] = Value::String(reply_at.clone());
+                target["next_step"] = Value::String(next_step.into());
+            }
+        }
+    }
+    Ok(refreshed)
+}
+
 /// Transport can finish while the pane is busy. Recover that input as evidence
 /// only, using the same identity and answer receipts as the direction history.
-fn capture_prompts(conn: &Connection, handoff: &mut SessionEnd) -> Result<()> {
+fn capture_prompts(
+    conn: &Connection,
+    handoff: &mut SessionEnd,
+    inherited: &InheritedAskContext,
+) -> Result<()> {
     use crate::prompt_queue_store::SURFACED_RECEIPT_SOURCES_SQL;
 
     let session = &handoff.factory_session;
     let name = &handoff.name;
     let id = &handoff.agent_id;
+    let registered_floor = (!inherited.has_claimed_predecessor
+        || inherited.same_session_cutoff.is_some())
+    .then_some(handoff.registered_at.as_str());
     handoff.pending = rows(
         conn,
         "prompt_queue",
@@ -381,14 +1081,46 @@ fn capture_prompts(conn: &Connection, handoff: &mut SessionEnd) -> Result<()> {
           WHERE factory_session IS ?3 AND (
             (source LIKE 'commander:%' AND operator_verified=1 AND origin_kind='paired_device'
              AND origin_agent_id IS NOT NULL AND (target IN (?1,?2) OR (target='supervisor' AND ?3 IS NOT NULL))
-             AND julianday(created_at) BETWEEN julianday(?4) AND julianday(?5))
+             AND julianday(created_at) <= julianday(?5)
+             AND ((?4 IS NULL AND ?6 IS NULL)
+                  OR (?4 IS NOT NULL AND julianday(created_at) >= julianday(?4))
+                  OR (?6 IS NOT NULL AND julianday(created_at) > julianday(?6))))
             OR (source='terminal' AND target='terminal-history' AND processed_at IS NOT NULL))
           ORDER BY julianday(created_at) DESC, id DESC"),
-        &[name, id, session, &handoff.registered_at, &Utc::now().to_rfc3339()],
+        &[
+            name,
+            id,
+            session,
+            &registered_floor,
+            &Utc::now().to_rfc3339(),
+            &inherited.same_session_cutoff,
+        ],
     )?;
-    handoff.operator_asks = operator_asks(&handoff.directions);
+    let refreshed_inherited = refresh_inherited_asks(conn, name, id, session, inherited)?;
+    handoff.operator_asks = merge_operator_asks(
+        refreshed_inherited.into_iter().map(|item| item.value),
+        &handoff.directions,
+        inherited,
+    );
+    let answered_by_id: std::collections::HashMap<i64, String> = handoff
+        .operator_asks
+        .iter()
+        .filter_map(|ask| {
+            Some((
+                ask["id"].as_i64()?,
+                ask["answered_at"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
     // Exclude the envelope's reply text copy from both serialized views.
     for row in &mut handoff.directions {
+        if let Some(id) = row["id"].as_i64()
+            && row["answered_at"].is_null()
+            && let Some(answered_at) = answered_by_id.get(&id)
+        {
+            row["answered_at"] = Value::String(answered_at.clone());
+            row["delivery"] = Value::String("answered".into());
+        }
         if let Some(fields) = row.as_object_mut() {
             fields.remove("reply_text");
             fields.retain(|_, v| !v.is_null());
@@ -400,50 +1132,96 @@ fn capture_prompts(conn: &Connection, handoff: &mut SessionEnd) -> Result<()> {
     Ok(())
 }
 
-/// cas-131a: an ask lost among 64 id-only directions across a restart. Every
-/// direction of this session but a bare acknowledgement (ok, thanks, go) is an
+/// cas-131a / cas-8069: an ask lost among 64 id-only directions across a
+/// restart. Every direction of this session (plus open asks inherited from
+/// claimed predecessors) except a bare acknowledgement (ok, thanks, go) is an
 /// ask, keyed by its whole whitespace-collapsed text, so two asks sharing a
-/// first line stay two; the operator repeating an ask keeps one row, at its
-/// newest time. A threaded Commander reply is classified by the text fleet.rs
-/// stores in `reply_text`, not its `[CAS reply: …]` envelope. An answer is a
-/// supervisor reply in this session, explicit or mirrored, whose `reply_to`
-/// names the ask and whose kind is answer or status; a schema-1 reply has no
-/// kind and decodes as an answer.
-fn operator_asks(directions: &[Value]) -> Vec<Value> {
-    const ACKS: &[&str] = &["ok", "okay", "k", "yes", "yep", "yeah", "sure", "thanks", "thank you", "thx", "ty",
-        "got it", "sounds good", "cool", "go", "go ahead", "no", "nope", "👍", "🙏", "✅", "👌"];
-    let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut asks: Vec<Value> = Vec::new();
-    let candidates = directions.iter().rev().filter_map(|direction| {
+/// first line stay two. Deduplication keeps the newest `(original_time, id)`
+/// per key so a resume-retargeted older row never overwrites a newer request,
+/// merges same-id live status updates, drops asks already reported answered by
+/// a claimed predecessor, and orders output oldest-first by original time.
+fn merge_operator_asks(
+    inherited_asks: impl IntoIterator<Item = Value>,
+    directions: &[Value],
+    inherited: &InheritedAskContext,
+) -> Vec<Value> {
+    let current = directions.iter().rev().filter_map(|direction| {
         if direction["delivery"] == "settled" {
             return None;
         }
         let reply = direction["reply_text"].as_str();
-        let text = collapse(reply.or(direction["prompt"].as_str()).unwrap_or_default());
+        let text = collapse_ws(reply.or(direction["prompt"].as_str()).unwrap_or_default());
         let key = text.to_lowercase();
-        if key.is_empty() || ACKS.contains(&key.trim_end_matches(['.', '!', '?'])) {
+        if key.is_empty() || OPERATOR_ACKS.contains(&key.trim_end_matches(['.', '!', '?'])) {
             return None;
         }
-        let mut ask: String = text.chars().take(140).collect();
-        if ask.len() < text.len() {
-            ask.push('…');
-        }
-        let (status, next_step) = if !direction["answered_at"].is_null() {
-            ("answered", "check the recorded answer before taking further action")
-        } else if direction["delivery"] == "uncertain" {
-            ("uncertain", "check with the operator before acting. Do not replay")
-        } else if direction["delivery"] == "surfaced" {
-            ("surfaced", "verify the outcome with the operator. Do not replay")
-        } else {
-            ("unanswered", "check what remains before responding")
-        };
-        Some(serde_json::json!({"id": direction["id"], "key": key, "ask": ask, "at": direction["created_at"],
-            "status": status, "answered_at": direction["answered_at"], "next_step": next_step}))
+        let (status, next_step) = status_and_next_step(
+            !direction["answered_at"].is_null(),
+            direction["delivery"].as_str(),
+            None,
+        );
+        Some(serde_json::json!({
+            "id": direction["id"],
+            "key": key,
+            "ask": excerpt_ask(&text),
+            "at": direction["created_at"],
+            "status": status,
+            "answered_at": direction["answered_at"],
+            "next_step": next_step,
+        }))
     });
-    for ask in candidates {
-        asks.retain(|other| other["key"] != ask["key"]);
-        asks.push(ask);
+    let mut by_key: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    for ask in inherited_asks.into_iter().chain(current) {
+        let Some(id) = ask["id"].as_i64() else {
+            continue;
+        };
+        if inherited.previously_answered_ids.contains(&id) {
+            continue;
+        }
+        let key = ask_key_from_value(&ask);
+        if key.is_empty() {
+            continue;
+        }
+        let at = ask["at"].as_str().unwrap_or_default();
+        if let Some((prev_at, prev_id)) = inherited.previously_answered_by_key.get(&key)
+            && ask_chrono_cmp(at, id, prev_at, *prev_id) != std::cmp::Ordering::Greater
+        {
+            continue;
+        }
+        match by_key.get_mut(&key) {
+            Some(existing) => {
+                let existing_id = existing["id"].as_i64().unwrap_or_default();
+                let existing_at = existing["at"].as_str().unwrap_or_default();
+                if existing_id == id {
+                    let cand_rank = ask_status_rank(ask["status"].as_str().unwrap_or_default());
+                    let cur_rank = ask_status_rank(existing["status"].as_str().unwrap_or_default());
+                    if cand_rank > cur_rank {
+                        let original_at = existing["at"].clone();
+                        *existing = ask;
+                        if !original_at.is_null() {
+                            existing["at"] = original_at;
+                        }
+                    }
+                } else if ask_chrono_cmp(at, id, existing_at, existing_id)
+                    == std::cmp::Ordering::Greater
+                {
+                    *existing = ask;
+                }
+            }
+            None => {
+                by_key.insert(key, ask);
+            }
+        }
     }
+    let mut asks: Vec<Value> = by_key.into_values().collect();
+    asks.sort_by(|a, b| {
+        ask_chrono_cmp(
+            a["at"].as_str().unwrap_or_default(),
+            a["id"].as_i64().unwrap_or_default(),
+            b["at"].as_str().unwrap_or_default(),
+            b["id"].as_i64().unwrap_or_default(),
+        )
+    });
     asks
 }
 
@@ -773,13 +1551,23 @@ impl SqliteAgentStore {
             // A watchdog restart can inherit the same inbox. Reserve previously
             // delivered commands for reconciliation without claiming a body read
             // or an acknowledgement. The original receipt and its source survive.
-            if end.factory_session == successor.factory_session && !end.directions.is_empty() {
+            if end.factory_session == successor.factory_session
+                && (!end.directions.is_empty() || !end.operator_asks.is_empty())
+            {
                 tx.execute(
                     "INSERT INTO prompt_queue_recipient_seen (prompt_id,recipient,seen_at,source,poll_settled)
-                     SELECT q.id,q.target,COALESCE(q.transport_delivered_at,q.processed_at), 'transport_delivered', ?1
-                     FROM agent_session_ends e, json_each(e.payload,'$.directions') d
-                     JOIN prompt_queue q ON q.id=json_extract(d.value,'$.id')
-                     WHERE e.id=?2 AND json_extract(d.value,'$.delivery') IN ('uncertain','surfaced','answered')
+                     SELECT DISTINCT q.id,q.target,COALESCE(q.transport_delivered_at,q.processed_at), 'transport_delivered', ?1
+                     FROM (
+                         SELECT json_extract(d.value,'$.id') AS id, json_extract(d.value,'$.delivery') AS state
+                         FROM agent_session_ends e1, json_each(e1.payload,'$.directions') d
+                         WHERE e1.id=?2
+                         UNION
+                         SELECT json_extract(a.value,'$.id') AS id, json_extract(a.value,'$.status') AS state
+                         FROM agent_session_ends e2, json_each(e2.payload,'$.operator_asks') a
+                         WHERE e2.id=?2
+                     ) item
+                     JOIN prompt_queue q ON q.id=item.id
+                     WHERE item.state IN ('uncertain','surfaced','answered')
                        AND q.factory_session IS ?3 AND q.target IN (?4,?5,'supervisor')
                        AND q.origin_kind='paired_device' AND q.operator_verified=1 AND q.source LIKE 'commander:%'
                        AND (q.transport_delivered_at IS NOT NULL OR q.processed_at IS NOT NULL)
@@ -801,7 +1589,7 @@ impl SqliteAgentStore {
         if !table_exists(&conn, "agent_session_ends")? {
             return Ok(Vec::new());
         }
-        let mut stmt = conn.prepare("SELECT payload,reason FROM agent_session_ends WHERE role='supervisor' AND claimed_by=? AND claimed_epoch=? ORDER BY ended_at")?;
+        let mut stmt = conn.prepare("SELECT payload,reason FROM agent_session_ends WHERE role='supervisor' AND claimed_by=? AND claimed_epoch=? ORDER BY ended_at, id")?;
         let rows = stmt
             .query_map(
                 params![successor.id, successor.registered_at.to_rfc3339()],
@@ -811,6 +1599,108 @@ impl SqliteAgentStore {
         rows.into_iter()
             .map(|(payload, reason)| decode(payload, reason))
             .collect()
+    }
+
+    /// Verified operator asks inherited from handoffs claimed by this exact
+    /// successor incarnation, deduplicated to newest `(original_time, id)` per
+    /// key and ordered oldest-first by original time (cas-8069).
+    pub fn inherited_asks_for_supervisor(
+        &self,
+        successor: &Agent,
+    ) -> Result<Vec<InheritedOpenAsk>> {
+        let conn = self.lock_conn()?;
+        if !table_exists(&conn, "agent_session_ends")? {
+            return Ok(Vec::new());
+        }
+        let mut stmt = conn.prepare(
+            "SELECT payload,reason,ended_at FROM agent_session_ends
+             WHERE role='supervisor' AND claimed_by=? AND claimed_epoch=?
+             ORDER BY ended_at, id",
+        )?;
+        let rows = stmt
+            .query_map(
+                params![successor.id, successor.registered_at.to_rfc3339()],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut ctx = InheritedAskContext {
+            has_claimed_predecessor: true,
+            ..Default::default()
+        };
+        for (payload, reason, ended_at) in rows {
+            let previous = decode(payload, reason)?;
+            if previous.factory_session == successor.factory_session {
+                let newer = ctx.same_session_cutoff.as_deref().is_none_or(|prior| {
+                    ask_chrono_cmp(&ended_at, 0, prior, 0) == std::cmp::Ordering::Greater
+                });
+                if newer {
+                    ctx.same_session_cutoff = Some(ended_at);
+                }
+            }
+            record_predecessor_asks(&mut ctx, previous.operator_asks, &previous.factory_session);
+        }
+        let refreshed = refresh_inherited_asks(
+            &conn,
+            &successor.name,
+            &successor.id,
+            &successor.factory_session,
+            &ctx,
+        )?;
+        let mut by_key: std::collections::HashMap<String, (String, InheritedOpenAsk)> =
+            std::collections::HashMap::new();
+        for item in refreshed {
+            if item.source.is_empty() {
+                continue;
+            }
+            let Some(id) = item.value["id"].as_i64() else {
+                continue;
+            };
+            let key = ask_key_from_value(&item.value);
+            if key.is_empty() {
+                continue;
+            }
+            let at = item.value["at"].as_str().unwrap_or_default().to_owned();
+            if let Some((prev_at, prev_id)) = ctx.previously_answered_by_key.get(&key)
+                && ask_chrono_cmp(&at, id, prev_at, *prev_id) != std::cmp::Ordering::Greater
+            {
+                continue;
+            }
+            let entry = InheritedOpenAsk {
+                id,
+                key: key.clone(),
+                factory_session: item.factory_session,
+                source: item.source,
+                device_id: item.device_id,
+                answered: !item.value["answered_at"].is_null(),
+            };
+            match by_key.get_mut(&key) {
+                Some((existing_at, existing)) => {
+                    if existing.id == entry.id {
+                        existing.answered |= entry.answered;
+                    } else if ask_chrono_cmp(&at, entry.id, existing_at, existing.id)
+                        == std::cmp::Ordering::Greater
+                    {
+                        *existing_at = at;
+                        *existing = entry;
+                    }
+                }
+                None => {
+                    by_key.insert(key, (at, entry));
+                }
+            }
+        }
+        let mut asks: Vec<(String, InheritedOpenAsk)> = by_key.into_values().collect();
+        asks.sort_by(|(a_at, a), (b_at, b)| ask_chrono_cmp(a_at, a.id, b_at, b.id));
+        Ok(asks.into_iter().map(|(_, ask)| ask).collect())
     }
 
     pub fn ended_supervisor_session(

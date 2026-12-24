@@ -584,10 +584,30 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
                 } else if label == DIRECTIONS {
                     format!("- #{} at {} from {}\n", row["id"],
                         row["created_at"].as_str().unwrap_or_default(), row["source"].as_str().unwrap_or_default())
+                } else if matches!(row["delivery"].as_str(), Some("uncertain" | "pending"))
+                    && handoff.operator_asks.iter().any(|ask| {
+                        ask["id"] == row["id"]
+                            || row["prompt"].as_str().is_some_and(|prompt| {
+                                let key = prompt
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                                    .to_lowercase();
+                                let ask_key = ask["key"]
+                                    .as_str()
+                                    .or_else(|| ask["ask"].as_str())
+                                    .map(|text| {
+                                        text.split_whitespace()
+                                            .collect::<Vec<_>>()
+                                            .join(" ")
+                                            .to_lowercase()
+                                    });
+                                !key.is_empty() && ask_key.as_deref() == Some(key.as_str())
+                            })
+                    })
+                {
+                    continue;
                 } else if row["delivery"] == "uncertain" {
-                    if open.iter().any(|ask| ask["id"] == row["id"]) {
-                        continue;
-                    }
                     format!("- Commander #{} delivery uncertain. Check the receipt before acting. Do not replay.\n", row["id"])
                 } else if codex {
                     codex_handoff_row(row)

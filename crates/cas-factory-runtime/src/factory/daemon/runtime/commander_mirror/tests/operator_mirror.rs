@@ -521,3 +521,156 @@ pub fn ct2_p3_operator_mirror_opt_out_does_not_backfill_disabled_turns() {
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0].message, "Public status.");
 }
+
+/// cas-8069: a successor's ordinary pane reply (no explicit `reply_to`) closes
+/// inherited open terminal and Commander asks in `commander_mirror` with
+/// cross-session `reply_to_session`, while unrelated replies, non-final progress
+/// readbacks, and unclaimed foreign-session asks remain untouched.
+#[test]
+pub fn cas_8069_commander_mirror_resolves_inherited_asks_on_ordinary_successor_reply() {
+    let (temp, root, queue) = terminal_session(vec![]);
+    let agents = SqliteAgentStore::open(&root).unwrap();
+    let mut successor = agents.get("supervisor-id").unwrap();
+    let machine = "mirror-machine-8069";
+    let base = Utc::now() - chrono::Duration::minutes(5);
+
+    let mut predecessor = Agent::new_with_role(
+        "predecessor-id".into(),
+        "predecessor-sup".into(),
+        AgentRole::Supervisor,
+    );
+    predecessor.machine_id = Some(machine.into());
+    predecessor.factory_session = Some("factory-prev".into());
+    predecessor.registered_at = base;
+    agents.register(&predecessor).unwrap();
+
+    let stamp = OperatorStamp {
+        operator: "Fixture".into(),
+        device_id: "phone-1".into(),
+        device_label: "Phone".into(),
+        scopes: vec!["message:send".into()],
+        verified: true,
+    };
+    let term_ask = queue
+        .record_terminal_transcript_turn(
+            "factory-prev",
+            "pane-prev",
+            "turn-prev-1",
+            "Export the refund list.",
+            base + chrono::Duration::seconds(10),
+        )
+        .unwrap();
+    let cmd_ask = queue
+        .enqueue_operator_message(
+            "commander:Fixture@Phone",
+            "predecessor-sup",
+            "Verify the invoice totals.",
+            Some("factory-prev"),
+            None,
+            None,
+            false,
+            None,
+            &stamp,
+        )
+        .unwrap()
+        .id();
+    queue.mark_transport_delivered(cmd_ask).unwrap();
+    // Unclaimed foreign session with the exact same ask text must remain isolated.
+    let foreign_ask = queue
+        .record_terminal_transcript_turn(
+            "factory-foreign",
+            "pane-foreign",
+            "turn-foreign-1",
+            "Export the refund list.",
+            base + chrono::Duration::seconds(15),
+        )
+        .unwrap();
+
+    agents.graceful_shutdown(&predecessor.id).unwrap();
+
+    successor.machine_id = Some(machine.into());
+    agents.update(&successor).unwrap();
+    let successor = agents.get("supervisor-id").unwrap();
+    let claimed = agents.claim_supervisor_handoffs(&successor).unwrap();
+    assert_eq!(claimed.len(), 1);
+    agents
+        .mark_supervisor_handoff_queued(&claimed[0].id, &successor)
+        .unwrap();
+
+    let path = temp
+        .path()
+        .join("account/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl");
+    let now = Utc::now();
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    for value in codex_turn_at(
+        "neg-unrelated",
+        "[cas #78 agent-authored] worker notice",
+        "Merged worker branch for cas-9999.",
+        now + chrono::Duration::seconds(1),
+    )
+    .into_iter()
+    .chain(codex_turn_at(
+        "neg-progress",
+        "[cas #79 agent-authored] handoff check",
+        "1. Export the refund list — still in progress.\n2. Verify the invoice totals — pending.",
+        now + chrono::Duration::seconds(2),
+    )) {
+        writeln!(file, "{value}").unwrap();
+    }
+    drop(file);
+
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    let replies = operator_replies(&queue);
+    assert_eq!(replies.len(), 2);
+    assert!(
+        replies
+            .iter()
+            .all(|r| r.kind == crate::factory::OperatorTurnKind::Status && r.reply_to.is_none()),
+        "unrelated and non-final replies must not bind inherited asks: {replies:?}"
+    );
+    assert!(!queue.supervisor_answered("factory-prev", term_ask).unwrap());
+    assert!(!queue.supervisor_answered("factory-prev", cmd_ask).unwrap());
+
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    for value in codex_turn_at(
+        "ans-term",
+        "[cas #80 agent-authored] handoff followup",
+        "Exported the refund list to refunds.csv.",
+        now + chrono::Duration::seconds(3),
+    )
+    .into_iter()
+    .chain(codex_turn_at(
+        "ans-cmd",
+        "[cas #81 agent-authored] handoff followup",
+        "Verified the invoice totals against the ledger.",
+        now + chrono::Duration::seconds(4),
+    )) {
+        writeln!(file, "{value}").unwrap();
+    }
+    drop(file);
+
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+    mirror_supervisor_replies(&root, temp.path(), "factory-1", &queue);
+
+    let replies = operator_replies(&queue);
+    assert_eq!(replies.len(), 4, "{replies:?}");
+    // conversation_history returns newest first (`ORDER BY id DESC`).
+    let cmd_reply = &replies[0];
+    assert_eq!(cmd_reply.kind, crate::factory::OperatorTurnKind::Answer);
+    assert_eq!(cmd_reply.reply_to, Some(cmd_ask));
+    assert_eq!(cmd_reply.reply_to_session.as_deref(), Some("factory-prev"));
+    assert_eq!(cmd_reply.device_id, "phone-1");
+
+    let term_reply = &replies[1];
+    assert_eq!(term_reply.kind, crate::factory::OperatorTurnKind::Answer);
+    assert_eq!(term_reply.reply_to, Some(term_ask));
+    assert_eq!(term_reply.reply_to_session.as_deref(), Some("factory-prev"));
+    assert_eq!(term_reply.device_id, "*");
+
+    assert!(queue.supervisor_answered("factory-prev", term_ask).unwrap());
+    assert!(queue.supervisor_answered("factory-prev", cmd_ask).unwrap());
+    assert!(
+        !queue.supervisor_answered("factory-foreign", foreign_ask).unwrap(),
+        "unclaimed foreign-session ask must never be closed"
+    );
+}

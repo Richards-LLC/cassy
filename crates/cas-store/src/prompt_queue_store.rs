@@ -10434,23 +10434,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
     }
 
     fn supervisor_answered(&self, session: &str, prompt_id: i64) -> Result<bool> {
-        let conn = crate::shared_db::lock_connection(&self.conn)?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT EXISTS (
-                SELECT 1 FROM prompt_queue r
-                 WHERE r.factory_session = ?1 AND r.source = 'supervisor'
-                   AND r.target = 'operator' AND r.id > ?2
-                   AND CASE WHEN json_valid(r.prompt) THEN
-                       (json_extract(r.prompt, '$.reply_to') = ?2
-                        AND coalesce(json_extract(r.prompt, '$.reply_to_session'), ?1) = ?1)
-                       OR EXISTS (SELECT 1 FROM json_each(r.prompt, '$.answered_ids') WHERE value = ?2)
-                   END
-                UNION ALL
-                SELECT 1 FROM commander_explicit_answers a JOIN prompt_queue r ON r.id = a.reply_id
-                 WHERE a.prompt_id = ?2 AND r.factory_session = ?1
-            )",
-        )?;
-        Ok(stmt.query_row(params![session, prompt_id], |row| row.get(0))?)
+        self.supervisor_answered_impl(session, prompt_id)
     }
 
     fn supervisor_body_receipts(
@@ -10516,10 +10500,13 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             if let Some(reply_id) = explicit {
                 tx.execute(
                     "INSERT OR IGNORE INTO commander_explicit_answers(prompt_id, reply_id)
-                     SELECT id, ?1 FROM prompt_queue WHERE factory_session = ?2 AND id IN (
-                         SELECT json_extract(?3, '$.reply_to')
-                         UNION ALL SELECT value FROM json_each(?3, '$.answered_ids')
-                     )",
+                     SELECT id, ?1 FROM prompt_queue
+                      WHERE (factory_session = ?2
+                             OR factory_session = json_extract(?3, '$.reply_to_session'))
+                        AND id IN (
+                            SELECT json_extract(?3, '$.reply_to')
+                            UNION ALL SELECT value FROM json_each(?3, '$.answered_ids')
+                        )",
                     params![reply_id, factory_session, payload],
                 )?;
                 tx.commit()?;

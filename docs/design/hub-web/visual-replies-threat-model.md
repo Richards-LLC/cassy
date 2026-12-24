@@ -39,6 +39,21 @@ The route marks its response with a page policy that the machine's shared securi
 
 One response is not the stored file byte for byte. Safari gives a framed page the device's colour scheme, not Commander's, and a page without script can't be told otherwise. The frame's URL carries `?theme=light|dark`. For a whole-page request with that parameter, if the page is at most 4 MiB and its first 16 KiB declare both schemes, the route changes two things: it adds one inline `<style>` rule after the doctype, on screen only, that sets `color-scheme` on the root for `light-dark()`, and it rewrites each `@media` query in the page's own `<style>` elements that tests `prefers-color-scheme`, so that on screen it answers for that scheme and in print it stays exactly what the page wrote. Paper therefore keeps each page's own palette under either scheme. A query shape the route does not read (`or`, `not`, nesting) is left as written. Nothing added is script or an external reference, and the policy above already allows inline style. Ranged reads and sub-assets are never touched.
 
+## Local file pages
+
+A reply can also name an HTML file by its path on the machine. The file card frames that file from the same two routes, with a `file-…` reference in place of an artifact id, so the file's own response policy governs it. Commander's policy would otherwise apply to a `srcdoc` frame and block the file's embedded styles and `data:` media (GH #2987). The machine admits the path exactly as it does for any file card: a real `.html` file under a project write root, opened without following symlinks, at most 10 MiB of UTF-8 text.
+
+A local file is one self-contained document, so the route is stricter than for a published page:
+
+```text
+Content-Security-Policy: sandbox; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors <minting origin>
+Content-Type: text/html; charset=utf-8
+```
+
+The policy is the page policy without `'self'`, so the file loads nothing from the machine and nothing from any other host. Its ticket opens no sibling: any other reference under the same ticket is a 404, including one that would be a file card of its own. T1 to T4 apply unchanged, with the same residual for a link the operator clicks inside the frame.
+
+*Proof.* `file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairing` asserts the exact headers, the sibling refusal, the refusal of a non-HTML file and of a file outside the write roots, and that revoking the device closes the page. The HUB-J22 reply paths journey frames a hostile self-contained report under the hub's real Commander policy, in the card and in Open, and reads its computed styles, inline SVG, `data:` image and two playing WebM clips while no script runs and no named URL is requested.
+
 ## Threats and controls
 
 ### T1: XSS, where the page runs script against Commander

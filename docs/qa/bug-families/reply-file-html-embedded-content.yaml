@@ -1,0 +1,5 @@
+title: An HTML file card lost the file's embedded styles, inline SVG and clips under Commander's own page policy
+statement: The preview was a sanitized srcdoc frame, which inherits Commander's style-src and media-src, so every embedded style and data clip was blocked and SVG was stripped. The machine now serves the file as a sandboxed page under the file's own response policy, with no hub source and no sibling, in both the card and Open.
+tasks: [cas-28f052f6]
+invariants: [HUB-J22-REPLY-FILES]
+journeys: [HUB-J22]

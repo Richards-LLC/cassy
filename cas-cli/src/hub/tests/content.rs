@@ -568,11 +568,15 @@ async fn mirrored_supervisor_answer_serves_verified_published_png_only_to_origin
 async fn file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairing() {
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    // A host write grant can cover the fixture's temporary directory.
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let f = ops_fixture([Scope::SessionRead].into_iter().collect());
-    let report = f.cas_dir.parent().unwrap().join("report.html");
+    let project = f.cas_dir.parent().unwrap();
+    let report = project.join("report.html");
     let bytes = "<h1>Report</h1><script>parent.compromised=true</script>";
     std::fs::write(&report, bytes).unwrap();
-    let id = format!("file-{}", URL_SAFE_NO_PAD.encode(report.to_str().unwrap()));
+    let file_id = |path: &std::path::Path| format!("file-{}", URL_SAFE_NO_PAD.encode(path.to_str().unwrap()));
+    let id = file_id(&report);
     let route = format!("/v1/sessions/{OPS_SESSION}/artifacts/{id}");
     let (status, ticket) = f.call("POST", &format!("{route}/ticket"), None).await;
     assert_eq!(status, StatusCode::OK);
@@ -585,8 +589,41 @@ async fn file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairi
     assert_eq!(response.headers()["content-type"], "text/plain; charset=utf-8");
     assert!(response.headers().get_all("content-security-policy").iter().any(|policy| policy == "default-src 'none'; sandbox"));
     assert_eq!(axum::body::to_bytes(response.into_body(), 1024).await.unwrap().as_ref(), bytes.as_bytes());
+
+    // GH #2987: the same file opens as a page under its own response policy,
+    // which names no hub source, and its ticket opens no sibling.
+    let chart = project.join("chart.png");
+    std::fs::write(&chart, b"\x89PNG\r\n\x1a\n0000").unwrap();
+    let notes = project.join("notes.md");
+    std::fs::write(&notes, "# Notes").unwrap();
+    let outside = project.parent().unwrap().join("outside.html");
+    std::fs::write(&outside, bytes).unwrap();
+    let artifact = |id: &str, action: &str| format!("/v1/sessions/{OPS_SESSION}/artifacts/{id}/{action}");
+    let (status, _) = f.call("POST", &artifact(&file_id(&chart), "ticket"), None).await;
+    assert_eq!(status, StatusCode::OK, "the image is a file card of its own");
+    for refused in [&chart, &notes, &outside] {
+        let (status, _) = f.call("POST", &artifact(&file_id(refused), "page"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{} is not an HTML file under a write root", refused.display());
+    }
+    let (status, minted) = f.call("POST", &artifact(&id, "page"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let page_url = minted["url"].as_str().unwrap().to_owned();
+    let page = || f.app.clone().oneshot(Request::get(&page_url).body(Body::empty()).unwrap());
+    let response = page().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let policies: Vec<_> = response.headers().get_all("content-security-policy").iter().collect();
+    assert_eq!(policies, ["sandbox; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"]);
+    assert_eq!(response.headers()["content-type"], "text/html; charset=utf-8");
+    assert!(!response.headers().contains_key("x-frame-options") && !response.headers().contains_key("access-control-allow-origin"));
+    assert_eq!(axum::body::to_bytes(response.into_body(), 1024).await.unwrap().as_ref(), bytes.as_bytes());
+    let sibling = page_url.replace(&id, &file_id(&chart));
+    let response = f.app.clone().oneshot(Request::get(&sibling).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND, "a local page has no siblings");
+    assert_eq!(response.headers()["x-frame-options"], "DENY");
+
     f.auth.revoke_device(&f.device_id, chrono::Utc::now()).unwrap();
     assert_eq!(get().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_ne!(page().await.unwrap().status(), StatusCode::OK);
 }
 
 #[tokio::test]

@@ -215,7 +215,7 @@ function followScheme(document: Document): void {
   if (!view || followingScheme.has(document)) return;
   followingScheme.add(document);
   new view.MutationObserver(() => {
-    for (const iframe of document.querySelectorAll<HTMLIFrameElement>(".visual-frame > iframe")) {
+    for (const iframe of document.querySelectorAll("iframe")) {
       void framedPages.get(iframe)?.().then((url) => {
         const next = url && framedPageUrl(document, url);
         if (next && next !== iframe.src && iframe.isConnected) iframe.src = next;
@@ -225,13 +225,28 @@ function followScheme(document: Document): void {
 }
 
 /**
- * Visual reply (cas-3aff): the sheet stays the file's card and its tap opens
- * the page in a tab; beneath it the page itself, in a frame the browser locks
- * down twice — `sandbox=""` here (no script, no same-origin, no popups, no top
- * navigation) and the machine's CSP sandbox on the response. The page's
- * markup never enters this document: the frame only ever gets a URL on the
- * paired machine's origin. Threat model:
+ * A machine page in a frame the browser locks down twice: `sandbox=""` here
+ * (no script, no same-origin, no popups, no top navigation) and the machine's
+ * CSP sandbox on the response. The page's markup never enters this document:
+ * the frame only ever gets a URL on the paired machine's origin, which
+ * `pageUrl` mints again when Commander's scheme changes. Threat model:
  * docs/design/hub-web/visual-replies-threat-model.md.
+ */
+export function sandboxedPageFrame(document: Document, title: string, url: string, pageUrl: () => Promise<string | undefined>): HTMLIFrameElement {
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("sandbox", "");
+  iframe.setAttribute("referrerpolicy", "no-referrer");
+  iframe.setAttribute("allow", "");
+  iframe.title = title;
+  iframe.src = framedPageUrl(document, url);
+  framedPages.set(iframe, pageUrl);
+  followScheme(document);
+  return iframe;
+}
+
+/**
+ * Visual reply (cas-3aff): the sheet stays the file's card and its tap opens
+ * the page in a tab; beneath it the page itself, in a {@link sandboxedPageFrame}.
  */
 export function renderVisualPage(document: Document, attachment: ArtifactRef, sheet: HTMLAnchorElement, pageUrl: () => Promise<string | undefined>): HTMLElement {
   const figure = document.createElement("figure");
@@ -251,16 +266,8 @@ export function renderVisualPage(document: Document, attachment: ArtifactRef, sh
     started = true;
     void pageUrl().then((url) => {
       if (!url) { status.textContent = "This page can't be shown here. Open the file above to try it in a tab."; return; }
-      const iframe = document.createElement("iframe");
-      iframe.setAttribute("sandbox", "");
-      iframe.setAttribute("referrerpolicy", "no-referrer");
-      iframe.setAttribute("allow", "");
-      iframe.title = `${attachment.name}, a page from the supervisor`;
-      iframe.src = framedPageUrl(document, url);
-      framedPages.set(iframe, pageUrl);
-      followScheme(document);
       status.remove();
-      frame.append(iframe);
+      frame.append(sandboxedPageFrame(document, `${attachment.name}, a page from the supervisor`, url, pageUrl));
     }, () => { status.textContent = "This page can't be shown here. Open the file above to try it in a tab."; });
   };
   // Mint the ticket only once the page is near the screen, so a long

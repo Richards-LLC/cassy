@@ -429,10 +429,12 @@ installAttachmentSheet((sheet, file, context) => {
 // cas-85bfb: a reply's inline images come from the machine that published
 // the reply, through its media ticket; a view is reused until it expires.
 const replyImageViews = new Map<string, { view: Promise<ArtifactViewResult | undefined>; until: number }>();
-registerReplyImageResolver((reference, context) => {
+registerReplyImageResolver((reference, context, page) => {
   const thread = threadOf(context);
   const connection = thread && connectionStates.get(thread.machineId)?.phase === "live" ? connections.get(thread.machineId) : undefined;
   if (!thread || !connection) return Promise.resolve(undefined);
+  // GH #2987: an HTML file card frames the machine's sandboxed page, as a visual reply does.
+  if (page) return visualPageView(thread.machineId, thread.session, reference).then((ticket) => ticket && { ok: true, view: { artifact_id: reference, url: ticket.url, expires_at: new Date(ticket.until).toISOString() } });
   const key = JSON.stringify([thread.machineId, thread.session, reference]);
   const cached = replyImageViews.get(key);
   if (cached && cached.until > Date.now()) return cached.view;

@@ -87,7 +87,7 @@ On the media route (`/ticket` and `/content`), a local HTML file's ticket names 
 - Commander never parses, sanitizes or inserts page markup. No agent HTML reaches Commander's document.
 - The only message Commander takes from a page is the bridge's size, from that frame's own window, clamped.
 
-*Proof.* `visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_thread` and `local_files_frame_pages_with_their_siblings_and_stream_large_media_by_range` assert the exact policy as the only policy on the page and on each sibling, and that it carries neither `allow-same-origin` nor `allow-top-navigation`. The browser proof, that reading `localStorage`, `indexedDB` and `parent.document` from a running page throws, belongs to the Commander page-renderer journey and is not yet recorded here.
+*Proof.* `visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_thread` and `local_files_frame_pages_with_their_siblings_and_stream_large_media_by_range` assert the exact policy as the only policy on the page and on each sibling, and that it carries neither `allow-same-origin` nor `allow-top-navigation`. For what a browser has shown so far, see the first limit below.
 
 ### T2: the page sends data to another host
 
@@ -132,7 +132,7 @@ On the media route (`/ticket` and `/content`), a local HTML file's ticket names 
 
 ## Limits, stated plainly
 
-- Two browser behaviours rest on the policy text and are not yet proved in a browser. First, that `'self'` in the page policy matches the machine for a page whose origin is opaque. Second, that `Access-Control-Allow-Origin: *` is enough for such a page's module scripts, `fetch()` and fonts. The Commander journey for an interactive local page settles both; until it is recorded, treat them as unverified.
+- Browser proof so far is one loopback probe, not a Commander journey. Headless Chrome framed a page from a second origin under the policy file and the bridge script as shipped. The page's origin was `null`; reading `localStorage`, `indexedDB`, `document.cookie` and `parent.document` threw; assigning `top.location` threw and the top window stayed; a canvas drew; `fetch("./data.json")` and a module import from `./assets/app.js` succeeded, so `'self'` matches the machine for an opaque page and `Access-Control-Allow-Origin: *` is enough; and the parent received the bridge's size message from the frame's own window. Safari, and the same checks through the real route in the Commander journey, are still owed.
 - A theme's scene (T5) keeps its own, stricter policy with no network. It is its own literal in `crates/cas-hub/src/visual_pages.rs` and did not change when pages gained script.
 - Agent-published WebM and MP4 upload to Cloud within its 25 MiB ceiling. Audio does not, because Cloud's upload type list excludes it; a local audio file plays from its path instead.
 - The hosted Commander origin (`hub.petrastella.io`) sets its CSP outside this repository. It needs the same `frame-src` amendment before inline pages render there, and `img-src https:` before a remote image in a reply does.

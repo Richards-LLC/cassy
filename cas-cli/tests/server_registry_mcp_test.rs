@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use cas::mcp::{CasCore, CasService};
 use cas::store::init_cas_dir;
 use cas_mcp::types::CoordinationRequest;
+use cas_runtime::process_liveness::pid_alive;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::ContentBlock;
 use tempfile::TempDir;
@@ -203,18 +204,6 @@ fn extract_id(output: &str) -> String {
         .find(|token| token.starts_with("srv-"))
         .map(|token| token.trim_end_matches(')').to_string())
         .unwrap_or_else(|| panic!("no server id in output: {output}"))
-}
-
-fn pid_alive(pid: u32) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists() || {
-        // SAFETY: signal 0 only probes for existence.
-        #[cfg(unix)]
-        unsafe {
-            libc::kill(pid as libc::pid_t, 0) == 0
-        }
-        #[cfg(not(unix))]
-        false
-    }
 }
 
 fn extract_pid(output: &str) -> u32 {

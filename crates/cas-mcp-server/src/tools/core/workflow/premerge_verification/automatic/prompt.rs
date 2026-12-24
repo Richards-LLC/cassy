@@ -121,8 +121,25 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
             "frame_review_evidence":frame_review_evidence,
         }));
     }
-    let (repair_ids, repair_entries) =
-        materialize_repair_artifacts_excluding(&core.cas_root, task, &fetched_ids)?;
+    let candidate = if independent { None } else { candidate_for_dispatch(&core.cas_root, dispatch)? };
+    let mut review = if independent { super::super::review_scope::independent(core, task)? }
+        else { super::super::review_scope::inputs(core, task, parent.as_ref(), dispatch)? };
+    let bound_repair_artifacts = if independent {
+        None
+    } else {
+        super::super::review_scope::recorded_repair_artifacts(&core.cas_root, &dispatch.id)?
+    };
+    let active_tip = candidate
+        .as_ref()
+        .map(|candidate| candidate.source_sha.as_str())
+        .or_else(|| review["head"].as_str());
+    let (repair_ids, repair_entries) = materialize_repair_artifacts_for_prompt(
+        &core.cas_root,
+        task,
+        active_tip,
+        bound_repair_artifacts.as_deref(),
+        &fetched_ids,
+    )?;
     for id in &repair_ids {
         if let Some(existing) = artifacts
             .iter_mut()
@@ -133,7 +150,6 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
     }
     artifacts.extend(repair_entries);
     artifacts.extend(materialize_parent_plan_artifacts(&core.cas_root, task)?);
-    let candidate = if independent { None } else { candidate_for_dispatch(&core.cas_root, dispatch)? };
     let inherited = candidate.as_ref().and_then(|candidate| candidate.inherited_supervisor_call.as_ref());
     use crate::tools::core::task::lifecycle::qa_evidence_gate as evidence_gate;
     let evidence_dir = evidence_gate::task_evidence_dir(&core.cas_root, task)?;
@@ -179,8 +195,6 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
     // The delta task input drops notes, and a verifier trusts only authenticated
     // sources, so a supervisor's ruling on a criterion would never reach it.
     let supervisor_decisions = crate::tools::core::task::supervisor_decisions(&core.cas_root, &task.id);
-    let mut review = if independent { super::super::review_scope::independent(core, task)? }
-        else { super::super::review_scope::inputs(core, task, parent.as_ref(), dispatch)? };
     // From the second round a review also judges the approach, over every earlier rejection.
     let rejected_before = crate::tools::core::task::repeat_review::rejected_before(&core.cas_root, &task.id, &dispatch.id)
         .map_err(|error| error.to_string())?;

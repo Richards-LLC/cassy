@@ -8,6 +8,8 @@ struct Scope {
     files: Vec<String>,
     criteria: String,
     parent_criteria: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repair_artifacts: Vec<RepairArtifactScope>,
 }
 
 /// What every review of this task covers: each acceptance criterion and each
@@ -130,7 +132,28 @@ fn path(root: &Path, dispatch: &str) -> PathBuf {
     root.join("verification-scopes").join(format!("{dispatch}.json"))
 }
 
-fn capture(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<Option<Scope>, String> {
+fn read_recorded(root: &Path, dispatch: &str) -> Result<Option<Scope>, String> {
+    match std::fs::read(path(root, dispatch)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| e.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+pub(super) fn recorded_repair_artifacts(
+    root: &Path,
+    dispatch: &str,
+) -> Result<Option<Vec<RepairArtifactScope>>, String> {
+    Ok(read_recorded(root, dispatch)?.map(|scope| scope.repair_artifacts))
+}
+
+fn capture_with_repair_artifacts(
+    core: &CasCore,
+    task: &Task,
+    parent: Option<&Task>,
+    dispatch: &VerificationDispatch,
+    explicit_repair_artifacts: Option<&[RepairArtifactScope]>,
+) -> Result<Option<Scope>, String> {
     let (repository, head, base) = if let Some(candidate) = candidate_for_dispatch(&core.cas_root, dispatch)? {
         let base = git(&candidate.repository, &["merge-base", &candidate.target_sha, &candidate.source_sha])?;
         (candidate.repository, candidate.source_sha, base)
@@ -150,8 +173,43 @@ fn capture(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Verifi
     let Some(files) = changed_paths(&repository, &base, &head)?.into_iter().collect::<Option<Vec<_>>>() else {
         return Ok(None);
     };
-    Ok(Some(Scope { repository, head, base, files, criteria: task.acceptance_criteria.clone(),
-        parent_criteria: parent.map(|parent| parent.acceptance_criteria.clone()) }))
+    let repair_artifacts = match explicit_repair_artifacts {
+        Some(artifacts) => artifacts.to_vec(),
+        None => materialize_repair_artifacts(&core.cas_root, task, Some(&head))?,
+    };
+    Ok(Some(Scope {
+        repository,
+        head,
+        base,
+        files,
+        criteria: task.acceptance_criteria.clone(),
+        parent_criteria: parent.map(|parent| parent.acceptance_criteria.clone()),
+        repair_artifacts,
+    }))
+}
+
+/// Bind a dispatch's review scope (including the exact repair artifacts
+/// materialized for this dispatch) at dispatch creation time so later decision
+/// notes or branch moves cannot widen or alter it.
+pub(super) fn record_for_dispatch(
+    core: &CasCore,
+    task: &Task,
+    dispatch: &VerificationDispatch,
+    repair_artifacts: &[RepairArtifactScope],
+) -> Result<(), String> {
+    let parent = core
+        .open_task_store()
+        .map_err(|e| e.message.to_string())?
+        .get_parent_epic(&task.id)
+        .map_err(|e| e.to_string())?;
+    let current =
+        capture_with_repair_artifacts(core, task, parent.as_ref(), dispatch, Some(repair_artifacts))?;
+    if let Some(current) = &current {
+        let scope_path = path(&core.cas_root, &dispatch.id);
+        std::fs::create_dir_all(scope_path.parent().unwrap()).map_err(|e| e.to_string())?;
+        write_once(&scope_path, current)?;
+    }
+    Ok(())
 }
 
 /// Paths changed between two commits, read NUL-delimited so Git never quotes
@@ -164,9 +222,13 @@ fn changed_paths(repository: &Path, from: &str, to: &str) -> Result<Vec<Option<S
 }
 
 /// Capture this dispatch's scope and keep it, so a later repair review can
-/// compare against it whichever route reviewed this one (cas-aa157).
+/// compare against it whichever route reviewed this one (cas-aa157). Once
+/// recorded for a dispatch, the bound scope stands unchanged.
 fn record(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<Option<Scope>, String> {
-    let current = capture(core, task, parent, dispatch)?;
+    if let Some(existing) = read_recorded(&core.cas_root, &dispatch.id)? {
+        return Ok(Some(existing));
+    }
+    let current = capture_with_repair_artifacts(core, task, parent, dispatch, None)?;
     if let Some(current) = &current {
         let scope_path = path(&core.cas_root, &dispatch.id);
         std::fs::create_dir_all(scope_path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -324,6 +386,52 @@ fn normalized(file: &str) -> &str {
     file.trim().trim_start_matches("./")
 }
 
+fn is_repo_relative_pathspec(file: &str) -> bool {
+    let path = Path::new(file);
+    !file.is_empty()
+        && !path.is_absolute()
+        && !path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+}
+
+/// Whether `issue` targets one of the exact verified repair artifacts bound to
+/// this dispatch: by exact published name, artifact id, `<id>-<name>`, or exact
+/// (or canonicalized) materialized path. Never matches repo subpaths that only
+/// share a basename (e.g. `migrations/backfill.sql`) or unrelated files.
+fn issue_matches_repair_artifact(
+    issue: &VerificationIssue,
+    artifacts: &[RepairArtifactScope],
+) -> bool {
+    let raw = issue.file.trim();
+    if raw.is_empty() || artifacts.is_empty() {
+        return false;
+    }
+    let norm = normalized(raw);
+    let raw_path = Path::new(raw);
+    let raw_canon = raw_path
+        .is_absolute()
+        .then(|| std::fs::canonicalize(raw_path).ok())
+        .flatten();
+    artifacts.iter().any(|artifact| {
+        norm == artifact.name
+            || norm == artifact.artifact_id
+            || norm == format!("{}-{}", artifact.artifact_id, artifact.name)
+            || raw_path == artifact.path.as_path()
+            || raw_canon.as_ref().is_some_and(|canon| {
+                canon == &artifact.path
+                    || std::fs::canonicalize(&artifact.path)
+                        .ok()
+                        .is_some_and(|art_canon| canon == &art_canon)
+            })
+    })
+}
+
 /// cas-aa157: on a repair review, whether each finding may block. Lines are
 /// in the coordinates of the commit each review read (the bound candidate).
 /// A finding may block when:
@@ -388,7 +496,13 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
     let blockers: Vec<&VerificationIssue> = prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect();
     for issue in &blockers {
         let file = normalized(&issue.file);
-        if file.is_empty() || issue.line.is_none() || moved.contains_key(file) { continue; }
+        if !is_repo_relative_pathspec(file)
+            || issue.line.is_none()
+            || moved.contains_key(file)
+            || issue_matches_repair_artifact(issue, &previous.repair_artifacts)
+        {
+            continue;
+        }
         let hunks = git(repo, &["--literal-pathspecs", "diff", "-U0", "--inter-hunk-context=0", "--no-color",
             "--no-renames", "--no-ext-diff", "--no-textconv", was, now, "--", file])?;
         moved.insert(file, hunks.lines().filter_map(hunk_sides).collect());
@@ -408,6 +522,7 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
             };
         issue.triage.is_regression()
             || blockers.iter().any(restates)
+            || issue_matches_repair_artifact(issue, &current.repair_artifacts)
             || issue.line.zip(repaired.get(file)).is_some_and(|(line, lines)| lines.contains(&(line as usize)))
     }).collect())
 }

@@ -411,4 +411,29 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     assert!(fourth.to_ascii_lowercase().contains("in_progress"), "{fourth}");
     assert_eq!(tasks.get(&task.id).unwrap().notes.matches(reason2).count(), 1);
     assert_eq!(tasks.get(&task.id).unwrap().updated_at, after_third.updated_at);
+
+    // 6. Expired un-reclaimed lease (status='active' in DB, expires_at in the past)
+    //    must NOT be reported as an active lease.
+    {
+        let conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
+        let expired_at = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+        let updated = conn.execute(
+            "UPDATE task_leases SET expires_at = ?2 WHERE task_id = ?1 AND status = 'active'",
+            rusqlite::params![task.id, expired_at],
+        ).unwrap();
+        assert_eq!(updated, 1, "expected one active lease row to expire");
+    }
+    let expired_lease = agents.get_lease(&task.id).unwrap().expect("expired row still present before reclamation");
+    assert!(!expired_lease.is_valid(), "lease must be expired");
+    let fifth = text(core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
+        class_audit: None, id: task.id.clone(), reason: reason2.into(),
+    })).await.expect("request_changes with expired lease must succeed"));
+    assert!(
+        !fifth.contains("active lease"),
+        "expired un-reclaimed lease must not be reported as active: {fifth}"
+    );
+    assert!(
+        fifth.contains(&format!("expired lease held by {} (epoch {})", worker.id, lease.epoch)),
+        "expired lease must be accurately reported: {fifth}"
+    );
 }

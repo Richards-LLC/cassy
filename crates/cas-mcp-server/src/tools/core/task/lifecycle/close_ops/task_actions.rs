@@ -803,7 +803,19 @@ impl CasCore {
                 .open_agent_store()
                 .ok()
                 .and_then(|store| store.get_lease(&task.id).ok().flatten())
-                .map(|lease| format!("active lease held by {} (epoch {})", lease.agent_id, lease.epoch))
+                .map(|lease| {
+                    if lease.is_valid() {
+                        format!(
+                            "active lease held by {} (epoch {})",
+                            lease.agent_id, lease.epoch
+                        )
+                    } else {
+                        format!(
+                            "expired lease held by {} (epoch {})",
+                            lease.agent_id, lease.epoch
+                        )
+                    }
+                })
                 .unwrap_or_else(|| "no active lease".to_string());
             let record_status = if outcome.already_recorded {
                 "Change request was already recorded for this cycle (idempotent replay; recorded once)."

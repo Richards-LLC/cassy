@@ -400,7 +400,13 @@ pub use automatic::{DispatchTiming, run_harness_with_timing};
 pub use automatic::{LaunchError, Retry, retry_for_code};
 pub use cas_review_facts::verdict::direct_verdict;
 pub mod review_scope;
+mod repair_artifacts;
 mod test_receipts;
+
+use repair_artifacts::{
+    RepairArtifactScope, active_premerge_repair, materialize_repair_artifacts,
+    materialize_repair_artifacts_for_prompt, repair_artifact_digest,
+};
 pub(crate) use test_receipts::lane_command;
 #[cfg(any(test, feature = "test-support"))]
 pub use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
@@ -1030,115 +1036,6 @@ fn verified_local_parent_path(
     verified_local_artifact_path(root, &owner.id, record)
 }
 
-struct VerifiedRepairArtifact {
-    record: cas_store::PublishedArtifact,
-    local_path: Option<PathBuf>,
-}
-
-fn active_premerge_repair(root: &Path, task: &Task) -> Option<cas_types::PremergeRepair> {
-    let fresh = crate::store::open_task_store(root)
-        .ok()
-        .and_then(|tasks| tasks.get(&task.id).ok());
-    let source = fresh.as_ref().unwrap_or(task);
-    let repair = source.deliverables.premerge_repair.as_ref()?;
-    let active = repair.repair_cycle == source.deliverables.delivery_cycle
-        || (source.deliverables.delivery_cycle == 0 && repair.repair_cycle == 1);
-    active.then(|| repair.clone())
-}
-
-fn referenced_repair_artifacts(
-    root: &Path,
-    task: &Task,
-    repair: &cas_types::PremergeRepair,
-) -> Result<Vec<VerifiedRepairArtifact>, String> {
-    let named = cas_store::premerge_repair_named_artifacts(root, &task.id, repair)
-        .map_err(|error| error.to_string())?;
-    named
-        .into_iter()
-        .map(|record| {
-            let unavailable = |error: anyhow::Error| {
-                format!("Repair artifact {} ({}) unavailable: {error:#}", record.id, record.name)
-            };
-            let local_path = if record.status == "committed" {
-                crate::artifacts::proof::validate(&record, &task.id).map_err(unavailable)?;
-                None
-            } else {
-                Some(verified_local_artifact_path(root, &task.id, &record).map_err(unavailable)?)
-            };
-            Ok(VerifiedRepairArtifact { record, local_path })
-        })
-        .collect()
-}
-
-/// cas-6ef5: verify and materialize repair artifacts named by a post-rejection
-/// live supervisor decision note. Returns `(all_named_ids, newly_materialized)`
-/// so callers that already fetched committed task artifacts avoid duplicate
-/// downloads while still tagging them as repair evidence.
-pub(crate) fn materialize_repair_artifacts_excluding(
-    root: &Path,
-    task: &Task,
-    already_fetched: &std::collections::BTreeSet<String>,
-) -> Result<(Vec<String>, Vec<serde_json::Value>), String> {
-    let Some(repair) = active_premerge_repair(root, task) else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-    let verified = referenced_repair_artifacts(root, task, &repair)?;
-    let mut ids = Vec::with_capacity(verified.len());
-    let mut entries = Vec::new();
-    for artifact in verified {
-        ids.push(artifact.record.id.clone());
-        if already_fetched.contains(&artifact.record.id) {
-            continue;
-        }
-        let (record, path) = match artifact.local_path {
-            Some(path) => (artifact.record, path),
-            None => crate::artifacts::proof::fetch_task(root, &task.id, &artifact.record.id)
-                .map_err(|error| {
-                    format!(
-                        "Repair artifact {} ({}) unavailable: {error:#}",
-                        artifact.record.id, artifact.record.name
-                    )
-                })?,
-        };
-        let frame_review_evidence = (record.name == "LEDGER.md")
-            .then(|| crate::qa_batch::frame_review::for_ledger(&path));
-        entries.push(serde_json::json!({
-            "task_id": record.task_id,
-            "name": record.name,
-            "artifact_id": record.id,
-            "path": path,
-            "sha256": record.sha256,
-            "repair_artifact": true,
-            "frame_review_evidence": frame_review_evidence,
-        }));
-    }
-    Ok((ids, entries))
-}
-
-fn materialize_repair_artifacts(
-    root: &Path,
-    task: &Task,
-) -> Result<Vec<serde_json::Value>, String> {
-    let (_, entries) =
-        materialize_repair_artifacts_excluding(root, task, &std::collections::BTreeSet::new())?;
-    Ok(entries)
-}
-
-fn repair_artifact_digest(root: &Path, task: &Task) -> Result<Option<Vec<u8>>, String> {
-    let Some(repair) = active_premerge_repair(root, task) else {
-        return Ok(None);
-    };
-    let verified = referenced_repair_artifacts(root, task, &repair)?;
-    if verified.is_empty() {
-        return Ok(None);
-    }
-    let records: Vec<&cas_store::PublishedArtifact> =
-        verified.iter().map(|artifact| &artifact.record).collect();
-    serde_json::to_vec(&records)
-        .map(Some)
-        .map_err(|error| error.to_string())
-}
-
 fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArtifact>, String> {
     let tasks = crate::store::open_task_store(root).map_err(|error| error.to_string())?;
     let Some(parent) = tasks.get_parent_epic(&task.id).map_err(|error| error.to_string())? else {
@@ -1245,11 +1142,19 @@ fn hash_plan_context(root: &Path, task: &Task, hash: &mut Sha256) -> Result<(), 
 }
 
 pub fn context_digest(root: &Path, task: &Task) -> Result<String, String> {
+    context_digest_for_tip(root, task, None)
+}
+
+pub(crate) fn context_digest_for_tip(
+    root: &Path,
+    task: &Task,
+    active_tip: Option<&str>,
+) -> Result<String, String> {
     let mut hash = Sha256::new();
     hash.update(b"cas-premerge-candidate-v2-regenerated\0");
     hash_plan_context(root, task, &mut hash)?;
     hash.update(parent_artifact_digest(root, task)?);
-    if let Some(repair_bytes) = repair_artifact_digest(root, task)? {
+    if let Some(repair_bytes) = repair_artifact_digest(root, task, active_tip)? {
         hash.update(b"repair_artifacts\0");
         hash.update(repair_bytes);
     }
@@ -1398,7 +1303,7 @@ impl Candidate {
         if matches!(standing, Ok(Standing::Changed(_) | Standing::Conflicts { .. })) {
             return standing;
         }
-        if context_digest(root, task)? != self.context_digest {
+        if context_digest_for_tip(root, task, Some(&self.source_sha))? != self.context_digest {
             return Ok(Standing::Changed("the review's plan, policy or evidence changed".into()));
         }
         standing
@@ -2313,10 +2218,15 @@ impl CasCore {
         if let Some(owed) = crate::tools::core::task::repeat_review::approach_ruling_owed(&self.cas_root, &task.id, None).map_err(fail)? {
             return Err(owed);
         }
-        if let Some(receipt) = &current.deliverables.premerge_repair
-            && receipt.repair_cycle == current.deliverables.delivery_cycle
-            && git(repo, &["rev-parse", source]).map_err(fail)? == receipt.rejected_anchor
-            && !self.premerge_repair_allows_same_tip(&current, receipt)?
+        let source_tip = if current.deliverables.premerge_repair.is_some() {
+            Some(git(repo, &["rev-parse", source]).map_err(fail)?)
+        } else {
+            None
+        };
+        if let Some(receipt) = source_tip
+            .as_deref()
+            .and_then(|tip| active_premerge_repair(&self.cas_root, &current, Some(tip)))
+            && !self.premerge_repair_allows_same_tip(&current, &receipt)?
         {
             let mut error = fail("the automatic repair needs a new source commit, amended acceptance criteria followed by a supervisor decision note, or a fresh non-revoked task repair artifact named by a supervisor decision note, before another review");
             error.data = Some(serde_json::json!({"reason": "premerge_repair_requires_new_commit", "dispatch_id": receipt.dispatch_id}));
@@ -2346,8 +2256,13 @@ impl CasCore {
         // before the digest so a restored LEDGER.md is part of this candidate.
         crate::artifacts::proof::materialize_peer_evidence(&self.cas_root, task).map_err(fail)?;
         materialize_parent_plan_artifacts(&self.cas_root, task).map_err(fail)?;
-        materialize_repair_artifacts(&self.cas_root, &current).map_err(fail)?;
-        let digest = context_digest(&self.cas_root, task).map_err(fail)?;
+        let source_tip = match source_tip {
+            Some(tip) => tip,
+            None => git(repo, &["rev-parse", source]).map_err(fail)?,
+        };
+        let repair_artifacts =
+            materialize_repair_artifacts(&self.cas_root, &current, Some(&source_tip)).map_err(fail)?;
+        let digest = context_digest_for_tip(&self.cas_root, task, Some(&source_tip)).map_err(fail)?;
         let repository = repo.canonicalize().map_err(|error| {
             fail(format!("could not resolve candidate repository {}: {error}", repo.display()))
         })?;
@@ -2609,6 +2524,12 @@ impl CasCore {
         )
         .map_err(fail)?;
         drop(conn);
+        if let Err(error) = review_scope::record_for_dispatch(self, &current, &dispatch, &repair_artifacts) {
+            if !repair_artifacts.is_empty() {
+                return Err(fail(error));
+            }
+            tracing::warn!(task_id = %task.id, dispatch_id = %dispatch.id, %error, "review scope not recorded at dispatch creation");
+        }
         if let Err(error) = carryover::record_scope(&self.cas_root, task, &candidate) {
             tracing::warn!(task_id = %task.id, %error, "plan scope not recorded; a merge-only re-park will dispatch a new review");
         }
@@ -2658,12 +2579,13 @@ impl CasCore {
             true,
         )
         .map_err(fail)?;
+        let source_tip = git(repo, &["rev-parse", source]).map_err(fail)?;
         let candidate = self.build_verification_candidate(
             task,
             repo,
             source,
             target,
-            context_digest(&self.cas_root, task).map_err(fail)?,
+            context_digest_for_tip(&self.cas_root, task, Some(&source_tip)).map_err(fail)?,
             None,
         )?;
         candidate.validate(&self.cas_root, task).map_err(fail)?;
@@ -2673,7 +2595,15 @@ impl CasCore {
     pub fn build_verification_candidate_for_batch(
         &self, task: &Task, repo: &Path, source: &str, target: &str,
     ) -> Result<Candidate, McpError> {
-        self.build_verification_candidate(task, repo, source, target, context_digest(&self.cas_root, task).map_err(fail)?, None)
+        let source_tip = git(repo, &["rev-parse", source]).map_err(fail)?;
+        self.build_verification_candidate(
+            task,
+            repo,
+            source,
+            target,
+            context_digest_for_tip(&self.cas_root, task, Some(&source_tip)).map_err(fail)?,
+            None,
+        )
     }
 
     pub fn build_verification_candidate(

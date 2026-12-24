@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use cas::mcp::{CasCore, CasService};
 use cas::store::init_cas_dir;
 use cas_mcp::types::CoordinationRequest;
+use cas_runtime::process_liveness::pid_alive;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::ContentBlock;
 use tempfile::TempDir;
@@ -203,18 +204,6 @@ fn extract_id(output: &str) -> String {
         .find(|token| token.starts_with("srv-"))
         .map(|token| token.trim_end_matches(')').to_string())
         .unwrap_or_else(|| panic!("no server id in output: {output}"))
-}
-
-fn pid_alive(pid: u32) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists() || {
-        // SAFETY: signal 0 only probes for existence.
-        #[cfg(unix)]
-        unsafe {
-            libc::kill(pid as libc::pid_t, 0) == 0
-        }
-        #[cfg(not(unix))]
-        false
-    }
 }
 
 fn extract_pid(output: &str) -> u32 {
@@ -532,6 +521,11 @@ async fn cas_7694_immediate_exit_reports_failure_and_log_tail() {
 #[tokio::test]
 async fn cas_9723_worker_stops_owned_server_but_not_another_workers() {
     use cas::types::{Agent, AgentRole, Task, TaskStatus};
+    // Orphaned servers reparent here and are never reaped, so each stopped one
+    // stays a zombie: the state a busy init leaves for a moment (cas-776b).
+    // SAFETY: only changes which process adopts this process's orphans.
+    #[cfg(target_os = "linux")]
+    assert_eq!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) }, 0);
     let env = TestEnv::new();
     let mut alice = Agent::new_with_role("alice-id".into(), "alice".into(), AgentRole::Worker);
     alice.factory_session = Some("session-a".into());

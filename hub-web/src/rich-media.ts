@@ -62,7 +62,6 @@ const PREVIEW_REASONS = {
   noConnection: "No connection to the machine right now. This loads when it's back.",
   unreadable: "This file couldn't be loaded. It may be damaged or gone from the machine.",
   wrongFile: "The machine answered with a different file, so it wasn't shown.",
-  unsafeAddress: "The machine's preview address wasn't safe to open.",
 } as const;
 
 /**
@@ -87,8 +86,6 @@ export async function loadMedia(viewport: HTMLElement, file: ArtifactRef, fetchV
       if (!result.ok) { fallback(explain(result), result.status === 408 || result.status === 429 || result.status >= 500); return; }
       if (result.view.artifact_id !== file.artifact_id) { fallback(PREVIEW_REASONS.wrongFile); return; }
       const url = new URL(result.view.url);
-      const loopback = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-      if (url.protocol !== "https:" && !loopback || url.username || url.password) { fallback(PREVIEW_REASONS.unsafeAddress); return; }
       let media: HTMLImageElement | HTMLVideoElement | HTMLAudioElement | undefined;
       let restart: HTMLMediaElement | undefined;
       let wantedPlayback = false;

@@ -261,7 +261,7 @@ pub(super) fn reuse(
     target: &str,
     digest: &str,
     dispatch: Option<&VerificationDispatch>,
-    refreshed_target: &mut bool,
+    target_refresh: &mut Option<TargetRefresh>,
 ) -> Result<Option<Approval>, McpError> {
     let Some(dispatch) = dispatch else { return Ok(None) };
     if !matches!(dispatch.state, cas_types::VerificationDispatchState::Resolved | cas_types::VerificationDispatchState::Invalidated) { return Ok(None); }
@@ -287,9 +287,11 @@ pub(super) fn reuse(
         || auth.scope != semantic_scope || auth.cycle != task.deliverables.delivery_cycle { return Ok(None); }
     let source_sha = git(repo,&["rev-parse",source]).map_err(fail)?;
     if same_target && source_sha == original.source_sha { return Ok(None); }
-    if same_target && !*refreshed_target {
-        refresh_review_target_for_mode(repo, target, task.delivery_mode)?;
-        *refreshed_target = true;
+    if same_target {
+        ensure_target_refreshed(target_refresh, repo, target, task.delivery_mode)?;
+    }
+    if target_refresh.as_ref().and_then(TargetRefresh::fetch_error).is_some() {
+        return Ok(None);
     }
     let target_sha = review_target_for_mode(repo, target, task.delivery_mode).map_err(fail)?;
     let mut preview = original.clone();

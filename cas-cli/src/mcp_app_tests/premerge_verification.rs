@@ -1220,17 +1220,41 @@ fn queued_review_conflict_recovery_uses_one_target_resolver_cas_80a2() {
         run(repo, &["update-ref", "refs/remotes/origin/main", &conflict]);
         assert_eq!(run(bare.as_path(), &["rev-parse", "refs/heads/main"]), resolved);
 
-        // Fetch-failure safeguard: unreachable origin must not retire approval on stale cached conflict.
+        // Fetch-failure safeguards: unreachable origin must not retire approval on either
+        // a stale cached conflict or a stale cached non-conflicting near-edit.
+        let near_edit = {
+            run(repo, &["worktree", "add", "-q", "--detach", writer.to_str().unwrap(), &base]);
+            let sha = commit_file(
+                &writer,
+                "README.md",
+                &train_readme("heading", "base")
+                    .replacen("base\nfiller\nfiller\nfiller\n", "base\nfiller\nfiller\nedited\n", 1),
+                "stale near edit",
+            );
+            run(repo, &["worktree", "remove", "--force", writer.to_str().unwrap()]);
+            sha
+        };
         let missing = root.join("missing-origin.git");
         run(repo, &["remote", "set-url", "origin", missing.to_str().unwrap()]);
-        let offline = runtime.block_on(core.worktree_merge(
-            "factory/worker", false, Some(&task.id), true, Some(false), false, None,
-        ));
-        assert!(offline.is_err(), "unreachable origin with stale cache must not merge: {offline:?}");
-        assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
-            VerificationDispatchState::Resolved, "fetch failure must preserve unchanged approval");
-        assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status,
-            TaskStatus::AwaitingMerge, "fetch failure must not return task to repair");
+        for (stale_kind, stale_sha) in [("conflict", conflict.as_str()), ("near-edit", near_edit.as_str())] {
+            run(repo, &["update-ref", "refs/remotes/origin/main", stale_sha]);
+            let recheck = core.prepare_premerge_verification(&task, repo, "factory/worker", "main")
+                .expect_err(&format!("unreachable origin with stale {stale_kind} cache must hold review"));
+            let data = recheck.data.clone().unwrap_or_default();
+            assert_eq!(data["reason"], "review_recheck_failed", "{stale_kind}: {recheck:?}");
+            assert_eq!(data["dispatch_id"], dispatch.id, "{stale_kind}: {recheck:?}");
+            let offline = runtime.block_on(core.worktree_merge(
+                "factory/worker", false, Some(&task.id), true, Some(false), false, None,
+            ));
+            assert!(offline.is_err(), "unreachable origin with stale {stale_kind} cache must not merge: {offline:?}");
+            assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
+                VerificationDispatchState::Resolved, "{stale_kind}: fetch failure must preserve unchanged approval");
+            assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id,
+                dispatch.id, "{stale_kind}: fetch failure must not create a replacement review");
+            assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status,
+                TaskStatus::AwaitingMerge, "{stale_kind}: fetch failure must not return task to repair");
+        }
+        run(repo, &["update-ref", "refs/remotes/origin/main", &conflict]);
 
         // Restore published origin: probe refreshes to `resolved`, approval stands, merge lands on `resolved`.
         run(repo, &["remote", "set-url", "origin", bare.to_str().unwrap()]);
@@ -1367,6 +1391,107 @@ fn queued_review_conflict_recovery_uses_one_target_resolver_cas_80a2() {
             "worker notice must agree on local commit {local_tip}: {}", worker_notices[0].prompt);
         assert_eq!(run(repo, &["rev-parse", "main"]), local_tip);
         assert_eq!(run(bare.as_path(), &["rev-parse", "refs/heads/main"]), origin_tip);
+
+        // Immediate post-conflict LocalMerge landing with origin/main still diverged:
+        // worker resolves against local_tip, gets fresh approval bound to local_tip,
+        // and worktree_merge lands cleanly on local main without G-112 rollback or
+        // touching origin/main; reverse close-gate return also honors local main.
+        let lane = root.join("worktrees/worker");
+        assert!(!Command::new("git").current_dir(&lane).args(["merge", "main"]).status().unwrap().success());
+        std::fs::write(lane.join("README.md"), train_readme("heading", "resolved local + worker")).unwrap();
+        run(&lane, &["add", "README.md"]);
+        run(&lane, &["commit", "-q", "-m", "resolve local conflict"]);
+        let resolved_source = run(&lane, &["rev-parse", "HEAD"]);
+        let mut reparked = store.get(&task.id).unwrap();
+        reparked.status = TaskStatus::AwaitingMerge;
+        reparked.deliverables.factory_branch_anchor = Some(resolved_source.clone());
+        reparked.deliverables.parked_branch = Some("factory/worker".into());
+        reparked.deliverables.parked_close_reason = Some("CI passed".into());
+        store.update(&reparked).unwrap();
+        let held = runtime.block_on(core.worktree_merge(
+            "factory/worker", false, Some(&task.id), true, Some(false), false, None,
+        )).expect_err("re-parked LocalMerge delivery must dispatch review against local_tip");
+        let fresh_dispatch_id = held.data.as_ref().and_then(|d| d["dispatch_id"].as_str()).unwrap().to_string();
+        let fresh_dispatch = cas_store::get_verification_dispatch(&root, &fresh_dispatch_id).unwrap();
+        let fresh_candidate = original_candidate_for_dispatch(&root, &fresh_dispatch).unwrap().unwrap();
+        assert_eq!(fresh_candidate.target_sha, local_tip, "fresh LocalMerge candidate must bind local_tip");
+        record_approval(&root, &fresh_dispatch, &fresh_dispatch.owner_agent_id);
+        let merged = runtime.block_on(core.worktree_merge(
+            "factory/worker", false, Some(&task.id), true, Some(false), false, None,
+        )).unwrap();
+        assert!(!merged.is_error.unwrap_or(false), "approved diverged LocalMerge must not roll back: {merged:?}");
+        let landed = run(repo, &["rev-parse", "main"]);
+        assert_eq!(run(repo, &["rev-parse", &format!("{landed}^1")]), local_tip);
+        assert_eq!(run(repo, &["rev-parse", &format!("{landed}^2")]), resolved_source);
+        assert_eq!(run(bare.as_path(), &["rev-parse", "refs/heads/main"]), origin_tip, "origin must stay untouched");
+        assert!(fresh_candidate.directory().unwrap().join("promotion.json").is_file(), "promotion must persist");
+        let after_merge = store.get(&task.id).unwrap();
+        assert_eq!(after_merge.status, TaskStatus::AwaitingMerge, "held close gate keeps task parked for return check");
+        let returned_msg = crate::mcp::tools::core::task::lifecycle::merge_close::return_merged_delivery_for_source_fix(
+            &root, "owner", &after_merge, repo, "main", "qa gate failed",
+        ).unwrap();
+        assert!(!returned_msg.is_empty(), "LocalMerge reverse close-gate return must resolve local main");
+        assert_eq!(store.get(&task.id).unwrap().status, TaskStatus::Open);
+    }
+
+    // Case 3b/3c: LocalMerge lands cleanly when local main is ahead of origin/main
+    // (no G-110 rollback) and when origin/main is ahead of local main (both approved
+    // and unreviewed sibling: lands on local main without G-112 or merging origin).
+    for (case, approved) in [
+        ("local-ahead", true),
+        ("origin-ahead-approved", true),
+        ("origin-ahead-unreviewed", false),
+    ] {
+        let delivery = train_delivery_with_origin("main", None, None, TrainOrigin::Lane);
+        if approved {
+            record_approval(&delivery.root, &delivery.dispatch, &delivery.dispatch.owner_agent_id);
+        }
+        let ApprovedTrainDelivery { _env, dir, root, core, task, source, .. } = delivery;
+        let repo = dir.path();
+        let bare = repo.join(".git/origin.git");
+        run(repo, &["remote", "set-url", "origin", bare.to_str().unwrap()]);
+        attach_worker(&core, &task.id);
+        allow_trunk_for(&root, &task.id);
+        if !approved {
+            std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[verification]\nenabled = false\n").unwrap();
+        }
+        let store = core.open_task_store().unwrap();
+        let mut local_task = store.get(&task.id).unwrap();
+        local_task.delivery_mode = DeliveryMode::LocalMerge;
+        store.update(&local_task).unwrap();
+        let base = run(repo, &["rev-parse", "main"]);
+        let (expected_parent, expected_origin, origin_only) = if case == "local-ahead" {
+            let local_ahead = commit_file(repo, "local_only.txt", "unpushed local work\n", "unpushed local commit");
+            (local_ahead, base.clone(), None)
+        } else {
+            let writer = root.join("ahead-origin-writer");
+            run(repo, &["worktree", "add", "-q", "--detach", writer.to_str().unwrap(), &base]);
+            let origin_ahead = commit_file(&writer, "origin_only.txt", "origin work\n", "origin ahead commit");
+            run(&writer, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+            run(repo, &["worktree", "remove", "--force", writer.to_str().unwrap()]);
+            run(repo, &["fetch", "-q", "origin", "main"]);
+            (base.clone(), origin_ahead.clone(), Some(origin_ahead))
+        };
+        let cleanup = case != "origin-ahead-approved";
+        let merged = runtime.block_on(core.worktree_merge(
+            "factory/worker", false, Some(&task.id), true, Some(cleanup), false, None,
+        )).unwrap();
+        assert!(!merged.is_error.unwrap_or(false), "{case}: LocalMerge must succeed cleanly: {merged:?}");
+        if cleanup {
+            assert!(!root.join("worktrees/worker").exists(), "{case}: LocalMerge cleanup must remove worktree");
+            assert!(!Command::new("git").current_dir(repo)
+                .args(["show-ref", "--verify", "--quiet", "refs/heads/factory/worker"]).status().unwrap().success(),
+                "{case}: LocalMerge cleanup must delete merged source branch");
+        }
+        let landed = run(repo, &["rev-parse", "main"]);
+        assert_eq!(run(repo, &["rev-parse", &format!("{landed}^1")]), expected_parent, "{case}");
+        assert_eq!(run(repo, &["rev-parse", &format!("{landed}^2")]), source, "{case}");
+        assert_eq!(run(bare.as_path(), &["rev-parse", "refs/heads/main"]), expected_origin, "{case}: origin untouched");
+        if let Some(origin_ahead) = origin_only {
+            assert!(!Command::new("git").current_dir(repo)
+                .args(["merge-base", "--is-ancestor", &origin_ahead, "main"]).status().unwrap().success(),
+                "{case}: LocalMerge must not pull origin/main into local main");
+        }
     }
 }
 

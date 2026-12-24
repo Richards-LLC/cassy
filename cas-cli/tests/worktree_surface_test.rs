@@ -4505,6 +4505,8 @@ fn concurrent_worktree_merges_publish_and_retry_against_origin_cas_f438() {
     run_git(&["push", "origin", "epic/race"], &repo.root);
     let (epic, _) = create_epic_and_worker_task(&root, "epic/race", Some("alice"));
     let tasks = open_task_store(&root).unwrap();
+    let mut alice = tasks.get("worker-task-1").unwrap();
+    alice.delivery_mode = cas::types::DeliveryMode::PushBranch; tasks.update(&alice).unwrap();
     let mut tips = Vec::new();
     for name in ["alice", "bob", "charlie"] {
         if name != "alice" {

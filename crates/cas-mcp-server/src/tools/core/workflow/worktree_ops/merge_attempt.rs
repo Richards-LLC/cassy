@@ -523,15 +523,16 @@ impl CasCore {
         let local_merge = delivery_mode == cas_types::DeliveryMode::LocalMerge;
         let verification_enabled = self.load_config().verification_enabled();
         let refreshed_target = if scoped_task.is_some() && verification_enabled {
-            super::super::premerge_verification::refresh_review_target_for_mode(
+            Some(super::super::premerge_verification::refresh_review_target_status(
                 &cwd,
                 &worktree.parent_branch,
                 delivery_mode,
-            )?
+            )?)
         } else {
             None
         };
-        if let Some(target_tip) = refreshed_target.as_deref()
+        if let Some(super::super::premerge_verification::TargetRefresh::Resolved(Some(target_tip))) =
+            refreshed_target.as_ref()
             && let Some(paths) = delivery_conflicts(manager.git(), target_tip, &worktree.branch)
         {
             return Err(self.queued_delivery_conflict(
@@ -565,14 +566,16 @@ impl CasCore {
                 },
                 None => false,
             };
-            let target = refreshed_target.clone().or_else(|| {
-                super::super::premerge_verification::review_target_for_mode(
+            let target = match refreshed_target.as_ref() {
+                Some(super::super::premerge_verification::TargetRefresh::Resolved(tip)) => tip.clone(),
+                Some(super::super::premerge_verification::TargetRefresh::FetchFailed(_)) => None,
+                None => super::super::premerge_verification::review_target_for_mode(
                     &cwd,
                     &worktree.parent_branch,
                     task.delivery_mode,
                 )
-                .ok()
-            });
+                .ok(),
+            };
             !bound
                 && target
                     .as_deref()
@@ -617,7 +620,7 @@ impl CasCore {
                 &cwd,
                 &worktree.branch,
                 &worktree.parent_branch,
-                verification_enabled.then_some(refreshed_target.as_deref()),
+                refreshed_target.as_ref(),
             ) {
                 Ok(approval) => approval,
                 Err(refusal) => {
@@ -625,8 +628,10 @@ impl CasCore {
                     // returns the delivery to its worker using the same
                     // delivery-mode target resolver (never stale origin after
                     // a failed fetch).
-                    let conflict = (refreshed_target.is_some()
-                        && refusal.data.is_none()
+                    let conflict = (matches!(
+                        refreshed_target,
+                        Some(super::super::premerge_verification::TargetRefresh::Resolved(_))
+                    ) && refusal.data.is_none()
                         && crate::gates::codes_in(&refusal.message).contains(&"G-104"))
                     .then(|| {
                         super::super::premerge_verification::review_target_for_mode(
@@ -659,7 +664,7 @@ impl CasCore {
         };
         let landing_member = remote_source.as_ref().map(|source| source.anchor.clone())
             .or_else(|| manager.git().resolve_commit(&worktree.branch))
-            .filter(|_| !scoped_task.as_deref().is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge))
+            .filter(|_| !local_merge)
             .map(|sha| landing_candidate::Member {
                 task: task_id.map_or_else(|| format!("merge-{sha}"), str::to_string),
                 branch: worktree.branch.clone(),
@@ -749,9 +754,7 @@ impl CasCore {
         // cas-46b9: the origin tip this merge fetched; local target may lag it.
         let fetched_target_tip: Option<String>;
         {
-            let refreshed = if scoped_task.as_deref()
-                .is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge)
-            { Ok(None) } else {
+            let refreshed = if local_merge { Ok(None) } else {
                 let _phase = crate::tools::service::mutation_receipt::phase("target_fetch");
                 manager.git().fetch_merge_target(&worktree.parent_branch)
             };
@@ -845,8 +848,7 @@ impl CasCore {
         // workers default to preserving the worktree mid-session.
         let mut do_cleanup =
             resolve_worktree_merge_cleanup(cleanup, is_system_b, wt_config.cleanup_on_close);
-        let publish_before_ref = manager.git().has_origin_remote()
-            && !scoped_task.as_deref().is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge);
+        let publish_before_ref = manager.git().has_origin_remote() && !local_merge;
         // A default-branch publication may require a PR even without a task
         // verifier. Keep its source until publication, including cleanup=true.
         let defer_reviewed_cleanup = (premerge_approval.is_some() || publish_before_ref);
@@ -1471,9 +1473,7 @@ impl CasCore {
                 .or(dirty_pushed_anchor);
             // GH #2151: a local_merge delivery integrates its exact local
             // anchor; only a pushed delivery owes origin source-ref proof.
-            let source_proof = if scoped_task.as_deref()
-                .is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge)
-            {
+            let source_proof = if local_merge {
                 crate::worktree::SourceProof::LocalAnchor
             } else {
                 crate::worktree::SourceProof::PushedRef
@@ -1675,9 +1675,11 @@ impl CasCore {
                     .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, restore_refused_landing(
                         manager.git(), &worktree.parent_branch, unpublished_merge_base.as_deref(), merge_commit.as_deref(), error,
                     )))?;
-                if let Some(message) = unrelated_target_history(
-                    &cwd, manager.git(), &worktree.parent_branch, &landed, &approval.candidate.source_sha,
-                ) {
+                if !local_merge
+                    && let Some(message) = unrelated_target_history(
+                        &cwd, manager.git(), &worktree.parent_branch, &landed, &approval.candidate.source_sha,
+                    )
+                {
                     return Err(Self::error(ErrorCode::INVALID_PARAMS, restore_refused_landing(
                         manager.git(), &worktree.parent_branch, unpublished_merge_base.as_deref(),
                         merge_commit.as_deref(), crate::gates::tag("G-110", message),
@@ -1688,9 +1690,13 @@ impl CasCore {
         } else { None };
         let (push_branch, push_outcome) = early_target_push.unwrap_or_else(|| {
             let branch = worktree.parent_branch.clone();
-            // Peer reconciliation would change the reviewed tree. A reviewed
-            // candidate publishes exactly once; a raced push holds its lane.
-            let outcome = if premerge_approval.is_some() || production_batch_checked {
+            // cas-80a2: LocalMerge lands on its local target ref without
+            // pushing to or reconciling against origin. Peer reconciliation
+            // would change the reviewed tree; a reviewed PushBranch candidate
+            // publishes exactly once and holds its lane on race.
+            let outcome = if local_merge {
+                crate::worktree::git::TargetPushOutcome::NoRemote
+            } else if premerge_approval.is_some() || production_batch_checked {
                 manager.git().publish_branch_to_origin(&branch)
             } else {
                 manager.git().publish_merge_target_with_retry(&branch)
@@ -1780,7 +1786,14 @@ impl CasCore {
                 tracing::warn!(%error, "parked sibling conflict check deferred to daemon scan");
             }
         }
-        let push_note = describe_target_push_state(&push_branch, &push_outcome);
+        let push_note = if local_merge {
+            format!(
+                "\nPush state: local_merge — local {} is authoritative (origin untouched).",
+                crate::worktree::GitOperations::visible_git_label(&push_branch),
+            )
+        } else {
+            describe_target_push_state(&push_branch, &push_outcome)
+        };
         let trunk_notice = if trunk_fallback {
             // cas-7305: without allow_trunk, a pinned task retarget authorized it.
             let authorization = if allow_trunk { "allow_trunk=true" } else { "the task's explicit retarget to trunk" };

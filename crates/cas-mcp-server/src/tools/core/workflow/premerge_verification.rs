@@ -667,22 +667,64 @@ pub fn review_target_for_mode(
     .or_else(|_| git(repo, &["rev-parse", target]))
 }
 
+/// Outcome of refreshing a delivery target tip once per attempt (cas-80a2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetRefresh {
+    /// Target tip resolved cleanly (or `None` when the ref does not exist yet).
+    Resolved(Option<String>),
+    /// `PushBranch` fetch against `origin` failed; cached remote tracking refs
+    /// must not be trusted as current published state.
+    FetchFailed(String),
+}
+
+impl TargetRefresh {
+    pub(super) fn resolved(&self) -> Option<&str> {
+        match self {
+            Self::Resolved(Some(tip)) => Some(tip.as_str()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn fetch_error(&self) -> Option<&str> {
+        match self {
+            Self::FetchFailed(error) => Some(error.as_str()),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn ensure_target_refreshed(
+    state: &mut Option<TargetRefresh>,
+    repo: &Path,
+    target: &str,
+    mode: cas_types::DeliveryMode,
+) -> Result<(), McpError> {
+    if state.is_none() {
+        *state = Some(refresh_review_target_status(repo, target, mode)?);
+    }
+    Ok(())
+}
+
 /// Capture the published base before deciding whether review is required.
 /// A local-only target has local authority. A failed fetch grants no exemption.
 pub fn refresh_review_target(repo: &Path, target: &str) -> Result<Option<String>, McpError> {
-    refresh_review_target_for_mode(repo, target, cas_types::DeliveryMode::PushBranch)
+    match refresh_review_target_status(repo, target, cas_types::DeliveryMode::PushBranch)? {
+        TargetRefresh::Resolved(tip) => Ok(tip),
+        TargetRefresh::FetchFailed(_) => Ok(None),
+    }
 }
 
 /// Refresh and resolve the merge/review target tip once per attempt according
 /// to `mode` (cas-80a2). `LocalMerge` never touches `origin`; `PushBranch`
 /// fetches `origin/{target}`, preserves divergence refusal (G-110) and
-/// origin-only targets (cas-bfa8), and returns `Ok(None)` on fetch failure so
-/// stale cached remote refs are neither trusted nor granted an exemption.
-pub fn refresh_review_target_for_mode(
+/// origin-only targets (cas-bfa8), and returns `TargetRefresh::FetchFailed` on
+/// fetch failure so stale cached remote refs are neither trusted nor granted an
+/// exemption.
+pub fn refresh_review_target_status(
     repo: &Path,
     target: &str,
     mode: cas_types::DeliveryMode,
-) -> Result<Option<String>, McpError> {
+) -> Result<TargetRefresh, McpError> {
     let operations = crate::worktree::GitOperations::new(repo.to_path_buf());
     let local_commit = || {
         operations
@@ -690,12 +732,12 @@ pub fn refresh_review_target_for_mode(
             .or_else(|| operations.resolve_commit(target))
     };
     if mode == cas_types::DeliveryMode::LocalMerge {
-        return Ok(local_commit());
+        return Ok(TargetRefresh::Resolved(local_commit()));
     }
     let remote = match operations.fetch_merge_target(target) {
         Ok(Some(remote)) => remote,
-        Ok(None) => return Ok(local_commit()),
-        Err(_) => return Ok(None),
+        Ok(None) => return Ok(TargetRefresh::Resolved(local_commit())),
+        Err(error) => return Ok(TargetRefresh::FetchFailed(error.to_string())),
     };
     // cas-bfa8: a train created on another machine has no local branch until
     // the merge creates it. Origin is then the only copy, so nothing diverges.
@@ -703,7 +745,7 @@ pub fn refresh_review_target_for_mode(
         repo,
         &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{target}^{{commit}}")],
     ) else {
-        return Ok(Some(remote));
+        return Ok(TargetRefresh::Resolved(Some(remote)));
     };
     if local != remote {
         let count = |from: &str, to: &str| {
@@ -712,7 +754,7 @@ pub fn refresh_review_target_for_mode(
         };
         let ahead = count(&remote, &local)?;
         if ahead == 0 {
-            return Ok(Some(remote));
+            return Ok(TargetRefresh::Resolved(Some(remote)));
         }
         let behind = count(&local, &remote)?;
         if behind > 0 {
@@ -722,7 +764,7 @@ pub fn refresh_review_target_for_mode(
             return Err(McpError::invalid_params(message, None));
         }
     }
-    Ok(Some(remote))
+    Ok(TargetRefresh::Resolved(Some(remote)))
 }
 
 // Keep the registered refusal producer unambiguous for authority-site audits.
@@ -2299,7 +2341,7 @@ impl CasCore {
         repo: &Path,
         source: &str,
         target: &str,
-        prefetched_target: Option<Option<&str>>,
+        prefetched_target: Option<&TargetRefresh>,
     ) -> Result<Option<Approval>, McpError> {
         // A target/context change must not buy another review of an unchanged
         // rejected delivery. The replicated receipt survives dispatch invalidation.
@@ -2336,15 +2378,11 @@ impl CasCore {
         let latest = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).map_err(fail)?;
         // A prior dispatch already rules out both delivery-specific exemptions.
         // Otherwise refresh once, before a skip can return from this function.
-        let mut refreshed_target = prefetched_target.is_some();
-        let base = match prefetched_target {
-            Some(tip) => tip.map(str::to_string),
-            None if latest.is_none() => {
-                refreshed_target = true;
-                refresh_review_target_for_mode(repo, target, task.delivery_mode)?
-            }
-            None => None,
-        };
+        let mut target_refresh = prefetched_target.cloned();
+        if latest.is_none() {
+            ensure_target_refreshed(&mut target_refresh, repo, target, task.delivery_mode)?;
+        }
+        let base = target_refresh.as_ref().and_then(TargetRefresh::resolved).map(str::to_string);
         if !review_required(&self.cas_root, &current, repo, source, target, base.as_deref(), &report, latest.is_some())? {
             return Ok(None);
         }
@@ -2371,7 +2409,7 @@ impl CasCore {
                 target,
                 &digest,
                 latest.as_ref(),
-                &mut refreshed_target,
+                &mut target_refresh,
             )?
         {
             return Ok(Some(approval));
@@ -2418,17 +2456,19 @@ impl CasCore {
                 && candidate.repository == repository
                 && candidate.source_branch == source
                 && candidate.target_branch == target;
-            if same_boundary
-                && target_advance == TargetAdvancePolicy::RequireDisjoint
-                && !refreshed_target
-            {
-                refresh_review_target_for_mode(repo, target, task.delivery_mode)?;
-                refreshed_target = true;
+            if same_boundary && target_advance == TargetAdvancePolicy::RequireDisjoint {
+                ensure_target_refreshed(&mut target_refresh, repo, target, task.delivery_mode)?;
             }
             let standing = (same_boundary
                 && !unbound_report_approval
                 && dispatch.state != cas_types::VerificationDispatchState::Invalidated)
-                .then(|| candidate.validate_on_target(&self.cas_root, task));
+                .then(|| {
+                    if let Some(error) = target_refresh.as_ref().and_then(TargetRefresh::fetch_error) {
+                        Err(format!("could not refresh origin/{target}: {error}"))
+                    } else {
+                        candidate.validate_on_target(&self.cas_root, task)
+                    }
+                });
             let transactional_proof = || receipt.transaction().is_some()
                 && repository_proof::verify_repository_proof(&candidate.proof).is_ok();
             // cas-e4d3: only a measured change or conflict retires the review.
@@ -2564,8 +2604,11 @@ impl CasCore {
             true,
         )
         .map_err(fail)?;
-        if !refreshed_target {
-            refresh_review_target_for_mode(repo, target, task.delivery_mode)?;
+        ensure_target_refreshed(&mut target_refresh, repo, target, task.delivery_mode)?;
+        if let Some(error) = target_refresh.as_ref().and_then(TargetRefresh::fetch_error) {
+            return Err(fail(format!(
+                "could not refresh origin/{target} before preparing verification candidate: {error}. Retry once origin is reachable"
+            )));
         }
         let tests = test_receipts::require(self, task, repo, source, target)?;
         // cas-c896 / cas-80a2: bounded preparation or a failed build (including

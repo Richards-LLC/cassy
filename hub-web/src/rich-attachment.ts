@@ -27,7 +27,7 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
   const mime = file.mime.split(";")[0]!.trim().toLowerCase();
   const image = INLINE_IMAGE_MIME.test(mime);
   const textDocument = file.artifact_id.startsWith("file-") && /^text\/(html|markdown)$/.test(mime);
-  if (!image && !textDocument && !/^(video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf)$/.test(mime)) return sheet;
+  if (!image && !textDocument && !/^(video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf)$/.test(mime)) return sheet;
   const document = sheet.ownerDocument;
   const note = document.createElement("span"); note.className = "preview-note"; note.setAttribute("role", "status"); note.setAttribute("aria-label", "Preview status");
   let viewerUnavailable = false, previewReason = "";
@@ -67,7 +67,9 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
   if (image) viewport.classList.add("rich-inline-image");
   else {
     viewport.style.width = "100%"; viewport.style.display = "grid"; viewport.style.overflow = "hidden";
-    if (mime.startsWith("audio/")) viewport.style.height = "64px"; else viewport.style.aspectRatio = mime === "application/pdf" ? "4 / 5" : "16 / 9";
+    // A page or document is as tall as its content, up to the limit in styles.css.
+    if (textDocument) viewport.classList.add("rich-document");
+    else if (mime.startsWith("audio/")) viewport.style.height = "64px"; else viewport.style.aspectRatio = mime === "application/pdf" ? "4 / 5" : "16 / 9";
   }
   viewport.setAttribute("aria-label", `${file.name} preview`);
   const label = document.createElement("p"); label.textContent = "Loading preview…"; viewport.append(label);

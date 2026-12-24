@@ -2166,6 +2166,14 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 @media (forced-colors: active) {
   :where(.thread, .pinned-ask, .operator-inbox-bubble) .markdown-callout[data-kind] > .markdown-callout-label { color: CanvasText; }
 }
+/* Quotes, rules, struck text and tasks look the same in a reply, a reasoning note and a file preview. */
+.markdown-quote { min-width: 0; margin: var(--space-2) 0; padding-inline-start: var(--space-3); border-inline-start: var(--line-width) var(--line-style) var(--line-strong); overflow-wrap: anywhere; }
+.markdown-quote > :first-child { margin-top: 0; }
+.markdown-quote > :last-child { margin-bottom: 0; }
+.markdown-rule { height: 0; margin: var(--space-3) 0; border: 0; border-top: var(--line-width) var(--line-style) color-mix(in srgb, currentColor 35%, transparent); }
+.markdown-task { list-style: none; }
+.markdown-task-box { display: inline-grid; place-items: center; width: 1em; height: 1em; margin-inline: -1.3em 0.3em; border: var(--line-width) var(--line-style) currentColor; border-radius: var(--radius-tag); vertical-align: -0.12em; }
+.markdown-task-box[data-done="true"]::before { content: "✓"; font: var(--weight-semibold) 0.8em/1 var(--font-ui); }
 .thread .markdown-list, .pinned-ask .markdown-list { margin: var(--space-2) 0 0; padding-inline-start: 1.35em; }
 .thread .markdown-list:first-child, .pinned-ask .markdown-list:first-child { margin-top: 0; }
 .thread .markdown-list li, .pinned-ask .markdown-list li { min-width: 0; overflow-wrap: anywhere; }
@@ -2558,8 +2566,9 @@ button.chip:disabled { cursor: default; }
  * the frame. The transparent border is the frame's edge when forced colours
  * drop the shadow. */
 .thread .visual-page { display: flex; flex-direction: column; gap: calc(10 * var(--space-unit)); width: 720px; max-width: 100%; margin: 0; }
-.thread .visual-frame { position: relative; overflow: hidden; height: 440px; border: var(--line-width) var(--line-style) transparent; border-radius: var(--radius-container) var(--radius-container) var(--radius-container) var(--radius-control); background: var(--sheet-bg); }
-.thread .visual-frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+.thread .visual-frame { position: relative; overflow: hidden; border: var(--line-width) var(--line-style) transparent; border-radius: var(--radius-container) var(--radius-container) var(--radius-container) var(--radius-control); background: var(--sheet-bg); }
+/* A page is as tall as the height it reports, up to 80dvh; one that reports none gets a readable default. */
+.page-frame { display: block; width: 100%; height: min(var(--page-height, 27.5rem), 80dvh); border: 0; }
 .thread .visual-status { margin: 0; padding: calc(18 * var(--space-unit)) calc(20 * var(--space-unit)); font: var(--weight-regular) var(--fs-meta)/1.4 var(--font-ui); color: var(--ink-mid); }
 /* Journey F6: why the file did not open, on the card that was pressed. */
 .thread .fnote { display: block; margin-top: var(--space-1); font: var(--weight-medium) calc(12.5 * var(--type-unit))/1.35 var(--font-ui); color: var(--state-warn); overflow-wrap: anywhere; text-wrap: pretty; }
@@ -2571,7 +2580,7 @@ button.chip:disabled { cursor: default; }
 .thread .sheet.sheet-image { display: block; padding: 0; background: none; border-radius: var(--radius-control); cursor: zoom-in; }
 .thread .sheet.sheet-image::before, .thread .sheet.sheet-image::after { content: none; }
 .thread .sheet.sheet-image :is(.fname, .fsub) { display: none; }
-.rich-inline-image { position: relative; display: grid; place-items: center; width: 100%; max-height: min(24rem, 60vh); aspect-ratio: 16 / 9; overflow: hidden; border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-control); background: var(--bg-raised); color: var(--ink-mid); }
+.rich-inline-image { position: relative; display: grid; place-items: center; width: min(100%, 40rem, var(--media-width, 40rem), min(40rem, 80dvh) * var(--media-ratio, 1.7778)); aspect-ratio: var(--media-ratio, 16 / 9); overflow: hidden; border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-control); background: var(--bg-raised); color: var(--ink-mid); }
 .rich-inline-image > img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .rich-inline-image > p { padding: var(--space-3); font: var(--weight-regular) var(--fs-meta)/1.4 var(--font-ui); text-align: center; }
 .rich-inline-image:is([data-preview-state="failed"], [data-preview-state="waiting"]) { align-content: center; gap: var(--space-2); aspect-ratio: auto; padding: var(--space-4); border-style: dashed; border-color: var(--line-strong); }
@@ -2810,7 +2819,6 @@ button.chip:disabled { cursor: default; }
   .thread .msgs { padding: var(--space-4) var(--space-4) var(--space-2); gap: calc(14 * var(--space-unit)); }
   .thread .turn { max-width: 88%; }
   .thread .sheet { padding: calc(11 * var(--space-unit)) calc(18 * var(--space-unit)) calc(11 * var(--space-unit)) calc(11 * var(--space-unit)); gap: var(--space-3); }
-  .thread .visual-frame { height: min(60vh, 480px); }
   .thread .empty { padding: calc(40 * var(--space-unit)) calc(22 * var(--space-unit)); }
   .thread .evi-row > :is(th, td) + :is(th, td) { padding-left: var(--space-2); }
   .pinned-ask { padding: var(--space-2) var(--space-4) calc(10 * var(--space-unit)); }
@@ -3710,19 +3718,22 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
    any bytes arrive (the machine publishes no dimensions) and the image sits
    inside it, so the thread below never moves when the image loads; a bounded
    box also keeps a screenshot from taking over the thread. The viewer enlarges it. */
-.markdown-image { display: block; width: min(100%, 40rem); max-height: min(24rem, 60vh); aspect-ratio: 16 / 9; margin: var(--space-2) 0; padding: 0; overflow: hidden; border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-control); background: var(--bg-raised); cursor: zoom-in; }
+/* An image box takes the picture's own shape once it loads (showNaturalAspect); 16:9 only holds its place until then. */
+.markdown-image { display: block; width: min(100%, 40rem, var(--media-width, 40rem), min(40rem, 80dvh) * var(--media-ratio, 1.7778)); min-width: var(--rail-item-min); min-height: var(--rail-item-min); aspect-ratio: var(--media-ratio, 16 / 9); margin: var(--space-2) 0; padding: 0; overflow: hidden; border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-control); background: var(--bg-raised); cursor: zoom-in; }
 .markdown-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .markdown-image:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: 2px; }
 @media (forced-colors: active) { .markdown-image { border-color: CanvasText; } }
 
-.image-compare { display: block; width: 40rem; max-width: 100%; margin-block: var(--space-3); }
+.image-compare { --compare-panes: 1; display: block; width: 40rem; max-width: 100%; margin-block: var(--space-3); }
 .image-compare-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); font-size: var(--fs-meta); }
 .image-compare-toolbar button { min-height: var(--rail-item-min); }
-.image-compare-stage { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-control); background: var(--bg-raised); }
+.image-compare[data-layout="side"] { --compare-panes: 2; }
+.image-compare :is(.image-compare-stage, .image-compare-slider) { width: min(100%, var(--media-width, 40rem) * var(--compare-panes), min(40rem, 80dvh) * var(--media-ratio, 1.7778) * var(--compare-panes)); }
+.image-compare-stage { position: relative; display: block; aspect-ratio: calc(var(--media-ratio, 1.7778) * var(--compare-panes)); overflow: hidden; border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-control); background: var(--bg-raised); }
 .image-compare-pane { position: absolute; inset: 0; }
 .image-compare-pane[data-side="before"] { z-index: 0; }
 .image-compare-pane[data-side="after"] { z-index: 1; clip-path: inset(0 calc(100% - var(--compare-position)) 0 0); }
-.image-compare-stage .markdown-image { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; aspect-ratio: auto; margin: 0; border: 0; border-radius: 0; }
+.image-compare-stage .markdown-image { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; margin: 0; border: 0; border-radius: 0; }
 .image-compare-stage .markdown-image:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
 .image-compare-badge { position: absolute; z-index: 1; top: var(--space-2); display: inline-flex; align-items: center; min-height: var(--space-6); padding: 0 var(--space-2); border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-tag); background: var(--bg-panel); color: var(--ink); font: var(--weight-semibold) var(--fs-xs)/1 var(--font-ui); letter-spacing: var(--tracking-label); text-transform: uppercase; white-space: nowrap; pointer-events: none; user-select: none; }
 .image-compare-pane[data-side="before"] > .image-compare-badge { right: var(--space-2); }
@@ -3730,7 +3741,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .image-compare-handle { position: absolute; z-index: 2; top: 0; bottom: 0; left: var(--compare-position); transform: translateX(-50%); display: grid; place-items: center; width: var(--rail-item-min); touch-action: none; cursor: ew-resize; color: var(--ink); font-weight: var(--weight-semibold); }
 .image-compare-handle::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; width: var(--focus-ring-width); background: var(--ink); }
 .image-compare-handle::after { content: ""; position: absolute; z-index: -1; width: var(--rail-item-min); height: var(--rail-item-min); border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-pill); background: var(--bg-panel); }
-.image-compare-slider { display: block; box-sizing: border-box; width: 100%; height: var(--rail-item-min); margin: 0; accent-color: var(--color-action); }
+.image-compare-slider { display: block; box-sizing: border-box; height: var(--rail-item-min); margin: 0; accent-color: var(--color-action); }
 .image-compare-slider:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); }
 .image-compare[data-layout="side"] .image-compare-pane { width: 50%; }
 .image-compare[data-layout="side"] .image-compare-pane[data-side="after"] { left: 50%; clip-path: none; }
@@ -4049,11 +4060,12 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .reply-file-name { display: block; overflow-wrap: anywhere; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); }
 .reply-file-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .reply-file-actions button { min-height: var(--rail-item-min); }
-.reply-file-card .rich-media { max-height: min(24rem, 60vh); }
-.reply-file-card iframe { width: 100%; height: 100%; border: 0; background: var(--bg-panel); }
+.reply-file-card .rich-media:not(.rich-document, .rich-inline-image) { max-height: min(24rem, 60vh); }
+.reply-file-card .page-frame { background: var(--bg-panel); }
 .reply-markdown-document { padding: var(--space-3); overflow: auto; max-height: 100%; box-sizing: border-box; }
+.reply-file-card .reply-markdown-document { max-height: min(24rem, 60vh); }
 .reply-file-viewer[open] { display: flex; flex-direction: column; }
 .reply-file-viewer header h2 { flex: 1; }
 .reply-file-document { flex: 1; min-height: 0; overflow: auto; }
-.reply-file-document iframe { display: block; width: 100%; height: 100%; border: 0; }
+.reply-file-document .page-frame { height: 100%; }
 .reply-file-document > img { display: block; max-width: 100%; height: auto; margin: auto auto var(--space-3); }

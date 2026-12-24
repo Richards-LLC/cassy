@@ -180,6 +180,28 @@ describe("supervisor markdown subset", () => {
     expect(root.textContent).not.toContain("```sh");
   });
 
+  it("renders quotes, rules, struck text, task lists and deep lists, and strips their markers from previews", () => {
+    const root = document.createElement("div");
+    const source = [
+      "Before the quote", "> Quoted **claim**", ">> Reply inside", ">", "> - point", "---", "~~old plan~~ new plan, but a ~~ b ~~ c stays",
+      "* * *", "- [x] shipped", "- [ ] pending", "  - two", "    1. three", "       - four", "  - back at two", "- plain [ ] text",
+    ].join("\n");
+    root.append(...renderMarkdown(document, source));
+    expect([...root.children].map(node => node.tagName)).toEqual(["P", "BLOCKQUOTE", "HR", "P", "HR", "UL"]);
+    const quote = root.querySelector("blockquote")!;
+    expect([...quote.children].map(node => node.tagName)).toEqual(["P", "BLOCKQUOTE", "UL"]);
+    expect(quote.querySelector("blockquote")?.textContent).toBe("Reply inside");
+    expect([...root.querySelectorAll("del")].map(node => node.textContent)).toEqual(["old plan"]);
+    expect(root.textContent).toContain("a ~~ b ~~ c stays");
+    expect([...root.querySelectorAll(".markdown-task")].map(item => [item.querySelector('[role="img"]')!.getAttribute("aria-label"), item.childNodes[1]!.textContent])).toEqual([["Done", "shipped"], ["To do", "pending"]]);
+    expect(root.querySelector("ul > li > ul > li > ol > li > ul > li")?.textContent).toBe("four");
+    expect([...root.querySelectorAll(":scope > ul > li > ul > li")].map(item => item.firstChild!.textContent)).toEqual(["two", "back at two"]);
+    expect(plainTextMarkdown(source)).toBe("Before the quote Quoted claim Reply inside point old plan new plan, but a ~~ b ~~ c stays shipped pending two three four back at two plain [ ] text");
+    // Depth is bounded, so a wall of markers can't exhaust the stack.
+    root.replaceChildren(...renderMarkdown(document, `${">".repeat(20_000)} deep`));
+    expect(root.querySelectorAll("blockquote")).toHaveLength(8);
+  });
+
   it("keeps tags, entities, and unsafe links literal", () => {
     const root = document.createElement("div");
     root.append(...renderMarkdown(document, "<script>alert(1)</script> &lt;b&gt; [run](javascript:alert(1)) [safe](https://example.com)"));
@@ -379,7 +401,8 @@ it("pairs only consecutive Before/After image alt text, including admitted file-
     ["![After](artifact:art-after) ![Before](artifact:art-before)", 0],
     ["![Before](artifact:art-before) ![Desktop](artifact:art-after)", 0],
     ["![Before](artifact:art-before)", 0],
-    ["![Before](https://example.com/before.png) ![After](artifact:art-after)", 0],
+    ["![Before](https://example.com/before.png) ![After](artifact:art-after)", 1],
+    ["![Before](http://example.com/before.png) ![After](artifact:art-after)", 0],
     ["~~~md\n![Before](artifact:art-before) ![After](artifact:art-after)\n~~~", 0],
   ] as const) {
     const root = document.createElement("div"); root.append(...renderMarkdown(document, source));
@@ -391,19 +414,23 @@ it("pairs only consecutive Before/After image alt text, including admitted file-
   }
 });
 
-it("renders only artifact and artifacts-directory images, and falls back to the reply's text when the machine refuses (cas-85bfb)", async () => {
+it("renders artifact, artifacts-directory and https images, and falls back to the reply's text when one is refused or doesn't load (cas-85bfb)", async () => {
   const { hydrateReplyImages } = await import("./reply-images");
-  const lines = ["![After](artifact:art-1)", "![Phone](cas-1/after/phone.png)", "![Remote](https://example.com/x.png)", "![Data](data:image/png;base64,AA)", "![Script](javascript:alert(1))", "![Text](notes.txt)", "![Refused](/etc/shadow.png)"];
+  const lines = ["![After](artifact:art-1)", "![Phone](cas-1/after/phone.png)", "![Remote](http://example.com/x.png)", "![Data](data:image/png;base64,AA)", "![Script](javascript:alert(1))", "![Text](notes.txt)", "![Refused](/etc/shadow.png)", "![Web](https://example.com/x.png)"];
   const root = document.createElement("div");
   root.append(...renderMarkdown(document, lines.join("\n\n")));
   const refs = [...root.querySelectorAll<HTMLElement>(".markdown-image")].map(node => node.dataset.imageRef);
-  expect(refs).toEqual(["art-1", `local-${btoa("cas-1/after/phone.png").replace(/=+$/, "")}`, `local-${btoa("/etc/shadow.png").replace(/=+$/, "")}`]);
+  expect(refs).toEqual(["art-1", `local-${btoa("cas-1/after/phone.png").replace(/=+$/, "")}`, `local-${btoa("/etc/shadow.png").replace(/=+$/, "")}`, "https://example.com/x.png"]);
   for (const literal of lines.slice(2, 6)) expect(root.textContent).toContain(literal);
-  expect(root.querySelector("img[src]")).toBeNull();
+  // Only the https image loads without the machine.
+  expect([...root.querySelectorAll("img[src]")].map(image => image.getAttribute("src"))).toEqual(["https://example.com/x.png"]);
   const resolve = vi.fn(async (reference: string) => reference === "art-1"
     ? { ok: true as const, view: { artifact_id: reference, url: "https://machine.test/v1/sessions/s/artifacts/art-1/content?t=x" } }
     : { ok: false as const, status: 404 });
   hydrateReplyImages([root], resolve);
+  expect(resolve).not.toHaveBeenCalledWith("https://example.com/x.png");
+  root.querySelector('img[alt="Web"]')!.dispatchEvent(new Event("error"));
+  expect(root.textContent).toContain("![Web](https://example.com/x.png)");
   await vi.waitFor(() => expect(root.querySelectorAll(".markdown-image")).toHaveLength(1));
   expect(root.querySelector("img")?.getAttribute("src")).toBe("https://machine.test/v1/sessions/s/artifacts/art-1/content?t=x");
   expect(root.querySelector("img")?.getAttribute("loading")).toBe("lazy");

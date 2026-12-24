@@ -69,12 +69,21 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     }
 }
 
+/// The page policy Commander frames, for `https://controller.example`: script
+/// in an opaque sandbox. The one wall is what the sandbox leaves out.
+const STAGE_CSP: &str = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-presentation; default-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https:; style-src 'self' 'unsafe-inline' https:; worker-src 'self' blob:; base-uri 'self'; frame-ancestors https://controller.example";
+
+/// The hub's bridge, as the first script of a served document.
+fn stage_bridge() -> String {
+    format!("<script>{}</script>", include_str!("../../../../crates/cas-hub/src/stage_bridge.js"))
+}
+
 /// cas-3aff: a visual reply page opens only through a DPoP-minted ticket for
-/// committed HTML in the session's thread, under a sandbox policy framed by the
-/// minting origin alone, and serves only the page and passive sibling assets
-/// through the shared session artifact path.
+/// committed HTML in the session's thread, runs script in an opaque sandbox
+/// framed by the minting origin alone, and loads any artifact of its own
+/// thread through the shared session artifact path.
 #[tokio::test]
-async fn visual_reply_page_is_ticketed_sandboxed_and_serves_only_passive_assets() {
+async fn visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_thread() {
     use cas_store::{NewArtifact, SqliteArtifactStore};
     let mut f = ops_fixture([Scope::SessionRead].into_iter().collect());
     let upstream = wiremock::MockServer::start().await;
@@ -143,32 +152,46 @@ async fn visual_reply_page_is_ticketed_sandboxed_and_serves_only_passive_assets(
     assert!(ticket_root.starts_with("/v1/pages/") && ticket_root.len() > "/v1/pages/".len() + 40, "{page_url}");
     assert!(upstream.received_requests().await.unwrap().is_empty(), "minting never fetches the page");
 
-    let expected_csp = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example";
-    for (path, mime) in [(page_url.clone(), "text/html"), (format!("{ticket_root}art-chart"), "image/png")] {
+    // The one wall: script runs, but never with the hub's origin or the top window.
+    assert!(STAGE_CSP.starts_with("sandbox allow-scripts ") && !STAGE_CSP.contains("allow-same-origin") && !STAGE_CSP.contains("allow-top-navigation"));
+    // The page, an image, an SVG, a second page and JSON from the same thread.
+    for (id, mime) in [("art-page", "text/html"), ("art-chart", "image/png"), ("art-diagram", "image/svg+xml"),
+        ("art-other-page", "text/html"), ("art-data", "application/json")] {
+        let path = format!("{ticket_root}{id}");
         let response = get(path.clone(), Some("null")).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         let headers = response.headers();
-        assert_eq!(headers["content-security-policy"], expected_csp, "{path}");
-        assert_eq!(headers.get_all("content-security-policy").iter().count(), 1);
+        let policies: Vec<_> = headers.get_all("content-security-policy").iter().collect();
+        assert_eq!(policies, [STAGE_CSP], "{path}");
         assert_eq!(headers["content-type"], mime);
         assert_eq!(headers["x-content-type-options"], "nosniff");
         assert_eq!(headers["referrer-policy"], "no-referrer");
-        assert!(headers["cache-control"].to_str().unwrap().contains("no-store"));
+        // A published artifact never changes under its id.
+        assert_eq!(headers["cache-control"], "private, max-age=28800, immutable", "{path}");
         assert!(!headers.contains_key("x-frame-options"), "frame-ancestors replaces DENY for the minting origin");
-        assert!(!headers.contains_key("access-control-allow-origin"), "no origin may read a page by script");
+        // The sandboxed page has no origin, so it reads its siblings across
+        // origins; the page itself is navigated to and read by no one.
+        assert_eq!(headers.get("access-control-allow-origin").map(|value| value.to_str().unwrap()), (id != "art-page").then_some("*"), "{path}");
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let stored = &b"<h1></h1>"[..6];
+        let expected = if mime == "text/html" { [stage_bridge().as_bytes(), stored].concat() } else { stored.to_vec() };
+        assert_eq!(body, expected, "{path}");
     }
-    // cas-a473: an SVG sibling, a document when opened alone, also keeps the
-    // media route's own sandbox beside the page policy.
-    let svg = get(format!("{ticket_root}art-diagram"), None).await.unwrap();
-    assert_eq!(svg.status(), StatusCode::OK);
-    let policies: Vec<_> = svg.headers().get_all("content-security-policy").iter().map(|value| value.to_str().unwrap().to_owned()).collect();
-    assert_eq!(policies, [expected_csp, "default-src 'none'; sandbox"]);
 
-    // A second page, JSON, another session's file, a missing artifact and an
-    // unknown ticket are refused under Commander's own strict policy.
+    // A published page opens its thread and nothing on disk. The file is a
+    // real file card of this session, yet not one of the page's siblings.
+    let on_disk = f.cas_dir.parent().unwrap().join("chart.png");
+    std::fs::write(&on_disk, b"\x89PNG\r\n\x1a\n0000").unwrap();
+    let encode = |path: &str| base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, path);
+    let card = format!("file-{}", encode(on_disk.to_str().unwrap()));
+    let (status, _) = f.call("POST", &format!("/v1/sessions/{OPS_SESSION}/artifacts/{card}/ticket"), None).await;
+    assert_eq!(status, StatusCode::OK, "the file card itself opens");
+
+    // A file or image reference, another session's file, a missing artifact
+    // and an unknown ticket are refused under Commander's own strict policy.
     for path in [
-        format!("{ticket_root}art-other-page"),
-        format!("{ticket_root}art-data"),
+        format!("{ticket_root}{card}"),
+        format!("{ticket_root}local-{}", encode("cas-ops1/shot.png")),
         format!("{ticket_root}art-foreign"),
         format!("{ticket_root}art-missing"),
         "/v1/pages/not-a-ticket/art-page".to_owned(),
@@ -562,45 +585,55 @@ async fn mirrored_supervisor_answer_serves_verified_published_png_only_to_origin
     );
 }
 
-/// Media elements need reusable, narrowly scoped capabilities instead of a
-/// pairing credential in a URL (cas-1b35). One table drives the public router.
+/// A reply's local files (GH #2987): Markdown streams only as inert text, an
+/// HTML file is a page that runs with the files beside it and nothing private,
+/// and a clip of any size streams by Range.
 #[tokio::test]
-async fn file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairing() {
+async fn local_files_frame_pages_with_their_siblings_and_stream_large_media_by_range() {
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use std::io::{Seek, Write};
     // A host write grant can cover the fixture's temporary directory.
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let f = ops_fixture([Scope::SessionRead].into_iter().collect());
     let project = f.cas_dir.parent().unwrap();
     let report = project.join("report.html");
-    let bytes = "<h1>Report</h1><script>parent.compromised=true</script>";
-    std::fs::write(&report, bytes).unwrap();
-    let file_id = |path: &std::path::Path| format!("file-{}", URL_SAFE_NO_PAD.encode(path.to_str().unwrap()));
-    let id = file_id(&report);
-    let route = format!("/v1/sessions/{OPS_SESSION}/artifacts/{id}");
-    let (status, ticket) = f.call("POST", &format!("{route}/ticket"), None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(ticket["name"], "report.html");
-    assert_eq!(ticket["mime"], "text/html");
-    let content = format!("{route}/content?t={}", ticket["ticket"].as_str().unwrap());
-    let get = || f.app.clone().oneshot(Request::get(&content).body(Body::empty()).unwrap());
-    let response = get().await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["content-type"], "text/plain; charset=utf-8");
-    assert!(response.headers().get_all("content-security-policy").iter().any(|policy| policy == "default-src 'none'; sandbox"));
-    assert_eq!(axum::body::to_bytes(response.into_body(), 1024).await.unwrap().as_ref(), bytes.as_bytes());
-
-    // GH #2987: the same file opens as a page under its own response policy,
-    // which names no hub source, and its ticket opens no sibling.
-    let chart = project.join("chart.png");
-    std::fs::write(&chart, b"\x89PNG\r\n\x1a\n0000").unwrap();
-    let notes = project.join("notes.md");
-    std::fs::write(&notes, "# Notes").unwrap();
+    let bytes = "<!doctype html><h1>Report</h1><script type=module src=./assets/app.js></script>";
+    let write = |path: &str, bytes: &[u8]| {
+        let path = project.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    write("report.html", bytes.as_bytes());
+    let notes = write("notes.md", b"# Notes");
+    let chart = write("chart.png", b"\x89PNG\r\n\x1a\n0000");
     let outside = project.parent().unwrap().join("outside.html");
     std::fs::write(&outside, bytes).unwrap();
+    let file_id = |path: &std::path::Path| format!("file-{}", URL_SAFE_NO_PAD.encode(path.to_str().unwrap()));
+    let id = file_id(&report);
     let artifact = |id: &str, action: &str| format!("/v1/sessions/{OPS_SESSION}/artifacts/{id}/{action}");
-    let (status, _) = f.call("POST", &artifact(&file_id(&chart), "ticket"), None).await;
-    assert_eq!(status, StatusCode::OK, "the image is a file card of its own");
+    // A sandboxed page's own requests carry an opaque origin.
+    let get = |path: String| f.app.clone().oneshot(Request::get(path).header("origin", "null").body(Body::empty()).unwrap());
+
+    // Markdown is drawn by Commander from inert text. An HTML file's media
+    // ticket only names it: its bytes are a page, never text at the hub origin.
+    let mut content = Vec::new();
+    for (path, name, mime, served) in [(&notes, "notes.md", "text/markdown", StatusCode::OK), (&report, "report.html", "text/html", StatusCode::NOT_FOUND)] {
+        let (status, ticket) = f.call("POST", &artifact(&file_id(path), "ticket"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!((ticket["name"].as_str().unwrap(), ticket["mime"].as_str().unwrap()), (name, mime));
+        content.push(format!("{}?t={}", artifact(&file_id(path), "content"), ticket["ticket"].as_str().unwrap()));
+        let response = f.app.clone().oneshot(Request::get(content.last().unwrap()).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), served, "{name}");
+        if served == StatusCode::OK {
+            assert_eq!(response.headers()["content-type"], "text/plain; charset=utf-8");
+            assert!(response.headers().get_all("content-security-policy").iter().any(|policy| policy == "default-src 'none'; sandbox"));
+            assert_eq!(response.headers()["cache-control"], "private, no-store", "a file on disk can change");
+            assert_eq!(axum::body::to_bytes(response.into_body(), 1024).await.unwrap().as_ref(), b"# Notes");
+        }
+    }
+
     for refused in [&chart, &notes, &outside] {
         let (status, _) = f.call("POST", &artifact(&file_id(refused), "page"), None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{} is not an HTML file under a write root", refused.display());
@@ -608,22 +641,107 @@ async fn file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairi
     let (status, minted) = f.call("POST", &artifact(&id, "page"), None).await;
     assert_eq!(status, StatusCode::OK);
     let page_url = minted["url"].as_str().unwrap().to_owned();
-    let page = || f.app.clone().oneshot(Request::get(&page_url).body(Body::empty()).unwrap());
-    let response = page().await.unwrap();
+    let ticket_root = page_url.strip_suffix(&id).unwrap().to_owned();
+    let response = get(page_url.clone()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let policies: Vec<_> = response.headers().get_all("content-security-policy").iter().collect();
-    assert_eq!(policies, ["sandbox; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"]);
+    assert_eq!(policies, [STAGE_CSP]);
     assert_eq!(response.headers()["content-type"], "text/html; charset=utf-8");
     assert!(!response.headers().contains_key("x-frame-options") && !response.headers().contains_key("access-control-allow-origin"));
-    assert_eq!(axum::body::to_bytes(response.into_body(), 1024).await.unwrap().as_ref(), bytes.as_bytes());
-    let sibling = page_url.replace(&id, &file_id(&chart));
-    let response = f.app.clone().oneshot(Request::get(&sibling).body(Body::empty()).unwrap()).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND, "a local page has no siblings");
-    assert_eq!(response.headers()["x-frame-options"], "DENY");
+    assert_eq!(
+        axum::body::to_bytes(response.into_body(), 4096).await.unwrap().as_ref(),
+        bytes.replacen("<!doctype html>", &format!("<!doctype html>{}", stage_bridge()), 1).as_bytes(),
+        "the bridge follows the doctype"
+    );
+
+    // The files beside the page, by the relative path the page names them.
+    write("assets/app.js", b"import './data.js'");
+    write("data.json", b"{}");
+    write("chapters.vtt", b"WEBVTT");
+    write("pages/detail.html", b"<h2>Detail</h2>");
+    for (path, mime, body) in [
+        ("assets/app.js", "text/javascript", b"import './data.js'".to_vec()),
+        ("data.json", "application/json", b"{}".to_vec()),
+        ("chapters.vtt", "text/vtt", b"WEBVTT".to_vec()),
+        ("chart.png", "image/png", b"\x89PNG\r\n\x1a\n0000".to_vec()),
+        ("pages/detail.html", "text/html; charset=utf-8", [stage_bridge().as_bytes(), b"<h2>Detail</h2>"].concat()),
+    ] {
+        let response = get(format!("{ticket_root}{path}")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()["content-type"], mime, "{path}");
+        assert_eq!(response.headers()["access-control-allow-origin"], "*", "{path}: the page's own origin is opaque");
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        let policies: Vec<_> = response.headers().get_all("content-security-policy").iter().collect();
+        assert_eq!(policies, [STAGE_CSP], "{path}");
+        assert_eq!(axum::body::to_bytes(response.into_body(), 4096).await.unwrap().as_ref(), body.as_slice(), "{path}");
+    }
+
+    // Nothing above the page's directory, nothing private, no untyped file and
+    // no other file card: each is a plain 404 under Commander's own policy.
+    for private in [".git/config.js", ".cas/state.json", "transcripts/turn.json", "sessions/live.json", "nested/.git/hooks.js", ".env", "key.pem"] {
+        write(private, b"{}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, project.join("escape.html")).unwrap();
+    for refused in [
+        ".git/config.js", ".cas/state.json", "transcripts/turn.json", "sessions/live.json", "nested/.git/hooks.js",
+        ".env", "key.pem", "escape.html", "missing.js", "assets", "%2e%2e/outside.html", "assets/%2e%2e/%2e%2e/outside.html",
+        &file_id(&chart), &file_id(&outside),
+    ] {
+        let response = get(format!("{ticket_root}{refused}")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{refused}");
+        assert_eq!(response.headers()["x-frame-options"], "DENY", "{refused}");
+        assert!(!response.headers().contains_key("access-control-allow-origin"), "{refused}");
+    }
+
+    // A sibling's real target stays in the page's own directory. A link that
+    // leads up to another readable project file is refused; one that stays is not.
+    #[cfg(unix)]
+    {
+        let detail = project.join("pages/detail.html");
+        write("pages/local.json", b"[]");
+        std::os::unix::fs::symlink(project.join("data.json"), project.join("pages/up.json")).unwrap();
+        std::os::unix::fs::symlink(project.join("assets"), project.join("pages/up")).unwrap();
+        std::os::unix::fs::symlink(project.join("pages/local.json"), project.join("pages/alias.json")).unwrap();
+        let (status, minted) = f.call("POST", &artifact(&file_id(&detail), "page"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let nested_root = minted["url"].as_str().unwrap().strip_suffix(&file_id(&detail)).unwrap().to_owned();
+        for (path, expected) in [("local.json", StatusCode::OK), ("alias.json", StatusCode::OK),
+            ("up.json", StatusCode::NOT_FOUND), ("up/app.js", StatusCode::NOT_FOUND)] {
+            let response = get(format!("{nested_root}{path}")).await.unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            assert_eq!(response.headers().contains_key("access-control-allow-origin"), expected == StatusCode::OK, "{path}");
+        }
+    }
+
+    // A clip past the old 10 and 25 MiB caps seeks to its last bytes, as a
+    // file card and as the page's sibling.
+    let clip = project.join("walk.mp4");
+    let size = 26 * 1024 * 1024 + 3;
+    let mut file = std::fs::File::create(&clip).unwrap();
+    file.write_all(b"\0\0\0\x18ftypmp42").unwrap();
+    file.seek(std::io::SeekFrom::Start(size - 3)).unwrap();
+    file.write_all(b"end").unwrap();
+    drop(file);
+    let (status, ticket) = f.call("POST", &artifact(&file_id(&clip), "ticket"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ticket["mime"], "video/mp4");
+    let card = format!("{}?t={}", artifact(&file_id(&clip), "content"), ticket["ticket"].as_str().unwrap());
+    for (path, origin) in [(card, None), (format!("{ticket_root}walk.mp4"), Some("*"))] {
+        let response = f.app.clone().oneshot(Request::get(&path).header("range", "bytes=-3").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT, "{path}");
+        assert_eq!(response.headers()["content-type"], "video/mp4");
+        assert_eq!(response.headers()["accept-ranges"], "bytes");
+        assert_eq!(response.headers()["content-range"], format!("bytes {}-{}/{size}", size - 3, size - 1).as_str());
+        assert_eq!(response.headers().get("access-control-allow-origin").map(|value| value.to_str().unwrap()), origin);
+        assert_eq!(axum::body::to_bytes(response.into_body(), 16).await.unwrap().as_ref(), b"end");
+    }
 
     f.auth.revoke_device(&f.device_id, chrono::Utc::now()).unwrap();
-    assert_eq!(get().await.unwrap().status(), StatusCode::UNAUTHORIZED);
-    assert_ne!(page().await.unwrap().status(), StatusCode::OK);
+    assert_eq!(f.app.clone().oneshot(Request::get(&content[0]).body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    for path in [page_url, format!("{ticket_root}data.json")] {
+        assert_ne!(get(path).await.unwrap().status(), StatusCode::OK);
+    }
 }
 
 #[tokio::test]
@@ -721,7 +839,9 @@ async fn media_tickets_bind_thread_pairing_and_stream_ranges() {
             assert!(body.get("url").is_none());
             let expires = chrono::DateTime::parse_from_rfc3339(body["expires_at"].as_str().unwrap()).unwrap();
             assert!(expires > chrono::Utc::now());
-            assert!(expires <= chrono::Utc::now() + chrono::Duration::minutes(5));
+            // A working session, not five minutes: a clip left open keeps seeking.
+            assert!(expires > chrono::Utc::now() + chrono::Duration::hours(7));
+            assert!(expires <= chrono::Utc::now() + chrono::Duration::hours(8));
         }
         assert!(upstream.received_requests().await.unwrap().is_empty(), "ticket issuance never fetches upstream");
     }
@@ -803,7 +923,8 @@ async fn media_tickets_bind_thread_pairing_and_stream_ranges() {
         }
         assert_eq!(response.headers()["content-type"], mime);
         assert_eq!(response.headers()["accept-ranges"], "bytes");
-        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        // A published artifact never changes under its id.
+        assert_eq!(response.headers()["cache-control"], "private, max-age=28800, immutable");
         assert!(response.headers()["access-control-expose-headers"].to_str().unwrap().contains("Content-Range"));
         if requested.is_some() {
             assert_eq!(response.headers()["content-range"], if bytes.len() == 1 { "bytes 0-0/6" } else { "bytes 2-4/6" });
@@ -845,7 +966,7 @@ async fn media_tickets_bind_thread_pairing_and_stream_ranges() {
         .body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(upstream.received_requests().await.unwrap().len(), before_revoke);
-    let expired = f.auth.issue_media_ticket(&context, OPS_SESSION, "art-video", now - chrono::Duration::minutes(6)).unwrap().ticket;
+    let expired = f.auth.issue_media_ticket(&context, OPS_SESSION, "art-video", now - chrono::Duration::hours(9)).unwrap().ticket;
     let valid = tickets["art-image"].clone();
     let mut tampered = valid.clone();
     tampered.replace_range(3..4, if &tampered[3..4] == "A" { "B" } else { "A" });

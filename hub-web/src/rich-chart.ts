@@ -123,7 +123,7 @@ function cartesian(data: Chart, add: Add, svg: Element, width: number, height: n
     xTicks.forEach((value, index) => { if (index % every === 0) add(svg, "text", { x: px(value), y: bottom + 18, "text-anchor": "middle", class: "chart-figure" }, tick(value)); });
   } else {
     // As many category names as fit, at an even stride; the data table keeps every one.
-    const slot = Math.min(10, Math.max(...labels.map(name => name.length))) * 7 + 16;
+    const slot = Math.min(10, Math.max(...labels.map(name => name.length))) * 6.5 + 12;
     const every = Math.ceil(labels.length * slot / (right - left));
     labels.forEach((name, index) => { if (index % every === 0) add(add(svg, "text", { x: x(index), y: bottom + 18, "text-anchor": "middle" }, short(name, 10)), "title", {}, name); });
   }

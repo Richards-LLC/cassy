@@ -146,11 +146,6 @@ pub(crate) fn coordination_descriptions_for_config(
     descriptions
 }
 
-#[allow(dead_code)]
-pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
-    coordination_descriptions_for_config(&crate::config::Config::default())
-}
-
 /// Messaging and reminder parameters the supervisor `factory` tool does not
 /// publish: they belong to `coordination`.
 pub(crate) const FACTORY_HIDDEN_FIELDS: &[&str] = &[

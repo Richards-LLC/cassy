@@ -2,12 +2,12 @@
 
 use crate::bounded_process::{Command, Deadline, run_command_cancellable};
 use crate::mcp::tools::service::server_ops::{
-    ANDROID_EMULATOR_PREFIX, android_tmp_dir, stop_android_emulator,
+    ANDROID_EMULATOR_PREFIX, android_tmp_root, stop_android_emulator,
 };
 use crate::ui::factory::server_registry::{self, RegisteredServer, ServerSpec, ServerState};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -94,10 +94,31 @@ pub struct Request {
     pub avd: String,
     pub snapshot: Option<String>,
     pub writable: bool,
-    pub task: Option<String>,
-    /// A port to reuse; `None` takes the first free one.
-    pub port: Option<u16>,
+    pub owner: Owner,
     pub timeout: Duration,
+}
+
+/// Who may drive a lease, and the task whose end releases it.
+pub struct Owner {
+    task: Option<String>,
+    worker: Option<String>,
+    session: Option<String>,
+    agent: Option<String>,
+}
+
+impl Owner {
+    pub fn caller(task: Option<String>) -> Self {
+        Self { task, worker: env("CAS_AGENT_NAME"), session: env("CAS_FACTORY_SESSION"), agent: env("CAS_SESSION_ID") }
+    }
+
+    fn of(record: &RegisteredServer) -> Self {
+        Self {
+            task: record.owner_task.clone(),
+            worker: record.owner_worker.clone(),
+            session: record.factory_session.clone(),
+            agent: record.owner_agent_id.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -141,7 +162,10 @@ struct Emulator {
 
 impl Emulator {
     fn parse(command: &str) -> Option<Self> {
-        let words: Vec<&str> = command.split_whitespace().collect();
+        // A record quotes its paths, which may hold spaces; a process table does not.
+        let words = shell_words::split(command)
+            .unwrap_or_else(|_| command.split_whitespace().map(str::to_owned).collect());
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
         if !words.iter().any(|word| word.ends_with("/emulator") || *word == "emulator" || word.contains("qemu-system-")) {
             return None;
         }
@@ -162,6 +186,14 @@ pub fn screen_state(root: &Path, port: &str) -> PathBuf {
 }
 
 fn records(root: &Path) -> Result<Vec<RegisteredServer>> {
+    // An emulator that crashed left its overlays, and maybe helpers in its cgroup.
+    for record in server_registry::list(root)? {
+        if record.name.starts_with(ANDROID_EMULATOR_PREFIX) && record.state != ServerState::Stopped
+            && server_registry::liveness(&record) == server_registry::ServerLiveness::Gone
+        {
+            stop_android_emulator(root, &record).with_context(|| format!("clean up crashed {}", record.name))?;
+        }
+    }
     Ok(server_registry::refresh(root)?.into_iter()
         .filter(|record| record.state == ServerState::Running && record.name.starts_with(ANDROID_EMULATOR_PREFIX))
         .collect())
@@ -195,49 +227,75 @@ pub fn acquire(root: &Path, sdk: &Sdk, request: &Request) -> Result<Lease> {
         ensure!(valid_name(name), "invalid snapshot name {name:?}");
     }
     reap_on_cancel();
-    let record = launch(root, sdk, request)?;
-    let booted = wait_for_boot(sdk, &record, request);
-    if let Err(error) = booted {
-        stop_android_emulator(root, &record).with_context(|| format!("{error:#}; its emulator could not be reaped"))?;
-        return Err(error);
-    }
-    Lease::of(&record).context("lease record has no emulator command")
+    let record = launch(root, sdk, request, None, &lock_host()?)?;
+    finish_boot(root, sdk, &record, request)
 }
 
-/// Pick a port and register the emulator. The host-wide lock makes the choice
-/// exclusive across projects: the new process is visible before it is dropped.
-fn launch(root: &Path, sdk: &Sdk, request: &Request) -> Result<RegisteredServer> {
+/// From here every failure must reap the emulator that is already running.
+fn finish_boot(root: &Path, sdk: &Sdk, record: &RegisteredServer, request: &Request) -> Result<Lease> {
+    wait_for_boot(sdk, record, request)
+        .and_then(|()| Lease::of(record).context("lease record has no emulator command"))
+        .or_else(|error| {
+            stop_android_emulator(root, record).with_context(|| format!("{error:#}; its emulator could not be reaped"))?;
+            Err(error)
+        })
+}
+
+/// Held while a port is chosen and its emulator starts. A new emulator is in
+/// the process table before the lock drops, so the choice is exclusive across projects.
+fn lock_host() -> Result<std::fs::File> {
     // SAFETY: getuid has no preconditions.
     let lock_path = std::env::temp_dir().join(format!("cas-android-emulators-{}.lock", unsafe { libc::getuid() }));
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path)
         .with_context(|| format!("open {}", lock_path.display()))?;
     fs2::FileExt::lock_exclusive(&lock)?;
+    Ok(lock)
+}
 
-    let running: Vec<Emulator> = server_registry::process_snapshot().iter()
-        .filter(|process| process.is_live())
-        .filter_map(|process| Emulator::parse(&process.command))
-        .collect();
+/// Register an emulator on `port`, or on the first free one.
+fn launch(root: &Path, sdk: &Sdk, request: &Request, port: Option<u16>, _lock: &std::fs::File) -> Result<RegisteredServer> {
+    let running = || -> Vec<Emulator> {
+        server_registry::process_snapshot().iter()
+            .filter(|process| process.is_live())
+            .filter_map(|process| Emulator::parse(&process.command))
+            .collect()
+    };
+    if let Some(port) = port {
+        // The emulator just stopped here takes a moment to unmap its guest and close its
+        // sockets. Only a listener blocks the port: its old connections may linger.
+        let listening = |port: u16| TcpStream::connect(("127.0.0.1", port)).is_ok();
+        let deadline = Deadline::after(Duration::from_secs(20));
+        while running().iter().any(|other| other.port == port) || listening(port) || listening(port + 1) {
+            ensure!(!deadline.remaining().is_zero(), "port {port} is still in use by another emulator");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let running = running();
     if let Some(other) = running.iter().find(|other| other.avd == request.avd && (request.writable || other.writable)) {
         bail!("AVD {} is already running {} on port {}; a writable emulator must be alone on its AVD",
             request.avd, if other.writable { "writable" } else { "read-only" }, other.port);
     }
     let bindable = |port: u16| TcpListener::bind(("127.0.0.1", port)).is_ok();
-    let port = match request.port {
+    let port = match port {
         Some(port) => port,
         None => (5554..=5584).step_by(2)
             .find(|port| !running.iter().any(|other| other.port == *port) && bindable(*port) && bindable(port + 1))
             .context("all 16 emulator ports are in use; release a lease first")?,
     };
 
-    let tmp = android_tmp_dir(root, port);
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp)?;
+    let tmp_root = android_tmp_root(root);
+    std::fs::create_dir_all(&tmp_root)?;
+    // Deleted again if the emulator does not start.
+    let tmp_dir = tempfile::Builder::new().prefix(&format!("{port}-")).tempdir_in(&tmp_root)?;
+    let tmp = tmp_dir.path().to_path_buf();
     let _ = std::fs::remove_file(screen_state(root, &port.to_string()));
     let path = |path: &Path| shell_words::quote(&path.to_string_lossy()).into_owned();
     // Emulators share one netsimd through XDG_RUNTIME_DIR and crash when it goes,
     // so releasing the lease that started it would take the others down.
+    // The registered process is a shell that outlives the emulator and then kills
+    // their process group, so a helper such as netsimd cannot survive a crash or `emu kill`.
     let mut command = format!(
-        "ANDROID_HOME={} ANDROID_TMP={} XDG_RUNTIME_DIR={} exec {} -avd {} -port {port} -no-window -no-audio -no-boot-anim -no-snapshot-save -gpu swiftshader_indirect",
+        "( ANDROID_HOME={} ANDROID_TMP={} XDG_RUNTIME_DIR={} {} -avd {} -port {port} -no-window -no-audio -no-boot-anim -no-snapshot-save -gpu swiftshader_indirect",
         path(&sdk.root), path(&tmp), path(&tmp), path(&sdk.emulator), request.avd);
     if !request.writable {
         command.push_str(" -read-only");
@@ -246,17 +304,20 @@ fn launch(root: &Path, sdk: &Sdk, request: &Request) -> Result<RegisteredServer>
         Some(name) => command.push_str(&format!(" -snapshot {name}")),
         None => command.push_str(" -no-snapshot-load"),
     }
-    server_registry::start(root, &ServerSpec {
+    command.push_str(" ; kill -KILL 0 )");
+    let record = server_registry::start(root, &ServerSpec {
         name: format!("{ANDROID_EMULATOR_PREFIX}{port}"),
         command,
         cwd: tmp,
         expected_port: Some(port),
-        owner_task: request.task.clone(),
-        owner_worker: env("CAS_AGENT_NAME"),
-        factory_session: env("CAS_FACTORY_SESSION"),
-        owner_agent_id: env("CAS_SESSION_ID"),
+        owner_task: request.owner.task.clone(),
+        owner_worker: request.owner.worker.clone(),
+        factory_session: request.owner.session.clone(),
+        owner_agent_id: request.owner.agent.clone(),
         shared: false,
-    }).context("start the emulator")
+    }).context("start the emulator")?;
+    let _ = tmp_dir.keep();
+    Ok(record)
 }
 
 fn wait_for_boot(sdk: &Sdk, record: &RegisteredServer, request: &Request) -> Result<()> {
@@ -321,14 +382,21 @@ pub fn snapshot_load(root: &Path, sdk: &Sdk, serial: &str, name: &str) -> Result
     if lease.writable {
         return sdk.console(&lease.serial, &["avd", "snapshot", "load", name]);
     }
-    stop_android_emulator(root, &record)?;
-    acquire(root, sdk, &Request {
+    reap_on_cancel();
+    // One lock spans stop and restart, so nobody else can take the port between them.
+    let lock = lock_host()?;
+    // Another restore may have replaced the emulator while this one waited.
+    let record = held(root, serial)?;
+    let request = Request {
         avd: lease.avd,
         snapshot: Some(name.to_owned()),
         writable: false,
-        task: lease.task,
-        port: Some(lease.port),
+        owner: Owner::of(&record),
         timeout: Duration::from_secs(180),
-    }).with_context(|| format!("{serial} was released"))?;
-    Ok(())
+    };
+    stop_android_emulator(root, &record)?;
+    let restarted = launch(root, sdk, &request, Some(lease.port), &lock);
+    drop(lock);
+    restarted.and_then(|record| finish_boot(root, sdk, &record, &request))
+        .map(drop).with_context(|| format!("{serial} was released"))
 }

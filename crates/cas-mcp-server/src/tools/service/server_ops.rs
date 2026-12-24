@@ -77,9 +77,10 @@ impl Application {
 /// Registry name prefix of an emulator leased by `cas qa android`; the console port follows.
 pub const ANDROID_EMULATOR_PREFIX: &str = "android-emulator-";
 
-/// Where the leased emulator on `port` keeps its gigabyte-sized disk overlays.
-pub fn android_tmp_dir(root: &Path, port: u16) -> std::path::PathBuf {
-    root.join("android").join("tmp").join(port.to_string())
+/// Holds one directory per lease, the lease's cwd, for gigabyte-sized disk
+/// overlays. Never keyed by port: a port is reused while an old lease is cleaned up.
+pub fn android_tmp_root(root: &Path) -> std::path::PathBuf {
+    root.join("android").join("tmp")
 }
 
 /// Reap a leased emulator's process group, then its overlays, which a killed
@@ -91,8 +92,8 @@ pub fn stop_android_emulator(root: &Path, record: &RegisteredServer) -> io::Resu
             record.pid
         )));
     }
-    if let Some(port) = record.expected_port {
-        let _ = std::fs::remove_dir_all(android_tmp_dir(root, port));
+    if record.cwd.parent() == Some(android_tmp_root(root).as_path()) {
+        let _ = std::fs::remove_dir_all(&record.cwd);
     }
     Ok(())
 }
@@ -259,7 +260,8 @@ impl CasService {
         let (root, task_id) = (self.inner.cas_root.clone(), task_id.to_string());
         let _ = tokio::task::spawn_blocking(move || {
             for record in server_registry::list(&root).unwrap_or_default() {
-                if record.state == ServerState::Running
+                // A crashed emulator's record is Dead, but its overlays remain.
+                if record.state != ServerState::Stopped
                     && record.name.starts_with(ANDROID_EMULATOR_PREFIX)
                     && record.owner_task.as_deref() == Some(task_id.as_str())
                     && let Err(error) = stop_android_emulator(&root, &record)

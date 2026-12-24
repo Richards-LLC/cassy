@@ -94,7 +94,7 @@ pub struct Outcome {
     pub failure: Option<String>,
 }
 
-pub fn run(device: &Device, recipe_path: &Path, out: &Path) -> Result<Outcome> {
+pub fn run(device: &Device, recipe_path: &Path, out: &Path, task: Option<&str>) -> Result<Outcome> {
     let source = std::fs::read_to_string(recipe_path).with_context(|| format!("read {}", recipe_path.display()))?;
     let recipe: Recipe = serde_yaml::from_str(&source).with_context(|| format!("parse {}", recipe_path.display()))?;
     let moves = recipe.steps.into_iter().map(Step::parse).collect::<Result<Vec<_>>>()?;
@@ -140,7 +140,7 @@ pub fn run(device: &Device, recipe_path: &Path, out: &Path) -> Result<Outcome> {
     let failure = (!failures.is_empty()).then(|| failures.join("\n"));
     let ledger = out.join("LEDGER.md");
     let lines = step_lines(&source);
-    std::fs::write(&ledger, render_ledger(&recipe.name, &recipe.build, &device.serial, &moves, &lines, &timeline, crashed, out))?;
+    std::fs::write(&ledger, render_ledger(task, &recipe.name, &recipe.build, &device.serial, &moves, &lines, &timeline, crashed, out))?;
     Ok(Outcome { ledger, steps: timeline.len(), failure })
 }
 
@@ -200,7 +200,7 @@ fn step_lines(source: &str) -> Vec<usize> {
 
 #[allow(clippy::too_many_arguments)]
 fn render_ledger(
-    name: &str, build: &str, serial: &str, moves: &[Move], lines: &[usize], timeline: &[Entry], crashed: bool, out: &Path,
+    task: Option<&str>, name: &str, build: &str, serial: &str, moves: &[Move], lines: &[usize], timeline: &[Entry], crashed: bool, out: &Path,
 ) -> String {
     let clean = |text: &str| text.lines().next().unwrap_or_default().replace('|', "\\|");
     let (mut rows, mut pass, mut fail, mut unrun) = (String::new(), 0, 0, 0);
@@ -242,7 +242,10 @@ fn render_ledger(
             clean(name)));
     }
     let cells = pass + fail + unrun;
+    // The ledger gate reads a `# QA evidence:` title as the owning task, so only a task goes there.
+    let title = task.map_or_else(|| format!("# {}", clean(name)), |task| format!("# QA evidence: {task}"));
+    let covers = task.map(|task| format!("covers: {task}\n")).unwrap_or_default();
     format!(
-        "# QA evidence: {}\n\nschema: 2\nbuild: {}\nscope: {}\nsurface: Android {serial}\ncells={cells}; PASS={pass}; FAIL={fail}; NOT EXERCISED={unrun}\nlabels: real-build={cells}\nsweep: not configured\n\n{HEADER}\n| --- | --- | --- | --- | --- | --- | --- | --- |\n{rows}",
-        clean(name), clean(build), clean(name))
+        "{title}\n\nschema: 2\n{covers}build: {}\nscope: {}\nsurface: Android {serial}\ncells={cells}; PASS={pass}; FAIL={fail}; NOT EXERCISED={unrun}\nlabels: real-build={cells}\nsweep: not configured\n\n{HEADER}\n| --- | --- | --- | --- | --- | --- | --- | --- |\n{rows}",
+        clean(build), clean(name))
 }

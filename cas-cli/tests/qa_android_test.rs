@@ -36,7 +36,8 @@ case "$*" in
   *sys.boot_completed) [ -e "$S/$port.pids" ] && [ ! -e "$S/no-boot" ] && echo 1;;
   "emu avd snapshot save "*) refuse_read_only save; touch "$S/snap-$5"; echo OK;;
   "emu avd snapshot load "*) refuse_read_only load; echo OK;;
-  "emu kill") kill $(cat "$S/$port.pids"); echo OK;;
+  # The emulator exits; its radio daemon does not.
+  "emu kill") read emulator radio < "$S/$port.pids"; kill "$emulator"; echo OK;;
   "exec-out screencap")
     # 10x10 RGBA. A streaming screen repaints every pixel in every frame.
     n=$(cat "$S/frames" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$S/frames"
@@ -44,7 +45,10 @@ case "$*" in
     printf '\012\000\000\000\012\000\000\000\001\000\000\000\000\000\000\000'
     head -c 400 /dev/zero | tr '\000' "\\$(printf %03o $shade)";;
   push*) touch "$S/$port.helper";;
-  *CasUiDump*) [ -e "$S/$port.helper" ] && cat "$S/$screen.xml";;
+  *CasUiDump*)
+    [ -e "$S/$port.helper" ] && { cat "$S/$screen.xml"; exit; }
+    case "$*" in *"[ -f "*) ;; *) echo "F DEBUG: app_process aborted" >> "$S/crash";; esac
+    exit 1;;
   *"uiautomator dump"*) echo "ERROR: could not get idle state." >&2; exit 1;;
   "shell input tap"*) next=$(cat "$S/$screen.tap" 2>/dev/null) && echo "$next" > "$S/$port.screen"; true;;
   *"date +"*) echo 1798145751.446272297;;
@@ -91,10 +95,12 @@ impl Kit {
     }
 
     fn path(&self, name: &str) -> PathBuf { self.dir.path().join(name) }
-    fn state(&self, name: &str) -> PathBuf { self.path("sdk/state").join(name) }
+    /// The space is deliberate: records and process tables both carry this path.
+    fn sdk(&self) -> PathBuf { self.path("my sdk") }
+    fn state(&self, name: &str) -> PathBuf { self.sdk().join("state").join(name) }
 
     fn script(&self, name: &str, body: &str) {
-        let path = self.path("sdk").join(name);
+        let path = self.sdk().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, body).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -108,7 +114,7 @@ impl Kit {
             command.env_remove(key);
         }
         command.args(args).current_dir(self.path("project"))
-            .env("HOME", self.dir.path()).env("ANDROID_HOME", self.path("sdk"))
+            .env("HOME", self.dir.path()).env("ANDROID_HOME", self.sdk())
             .env("XDG_RUNTIME_DIR", self.dir.path())
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         command
@@ -133,6 +139,9 @@ impl Kit {
     }
 
     fn args(&self, serial: &str) -> String { std::fs::read_to_string(self.state(&format!("{}.args", port(serial)))).unwrap() }
+
+    /// Directories holding the disk overlays of a lease.
+    fn overlays(&self) -> usize { std::fs::read_dir(self.path("project/.cas/android/tmp")).unwrap().count() }
 
     /// The emulator and the child it started.
     fn pids(&self, port: &str) -> Vec<u32> {
@@ -193,6 +202,14 @@ fn leases_never_share_a_port_and_leave_no_process_behind() {
     assert!(all_live(&second), "releasing one lease must not touch another");
     let listed = kit.ok(&["list"]);
     assert!(!listed.contains(&pair[0]) && listed.contains(&pair[1]), "{listed}");
+
+    // An emulator that dies on its own takes its helpers and overlays with it.
+    // SAFETY: signals only a shim this test leased and saw alive.
+    unsafe { libc::kill(second[0] as libc::pid_t, libc::SIGKILL) };
+    assert_reaped(&second);
+    let start = Instant::now();
+    while kit.ok(&["list"]).contains(&pair[1]) { assert!(start.elapsed() < Duration::from_secs(20)); }
+    assert_eq!(kit.overlays(), 0);
 }
 
 #[test]
@@ -204,13 +221,26 @@ fn warm_snapshots_save_from_a_writable_lease_and_restore_into_read_only_ones() {
     kit.ok(&["release", &writable]);
     assert_reaped(&saved_by);
 
-    let warm = kit.lease(&["--snapshot", "warm"]);
+    let owner = |command: &mut Command| { command.env("CAS_AGENT_ROLE", "worker").env("CAS_SESSION_ID", "owner"); };
+    let mut lease = kit.command(&["lease", "--avd", &kit.avd, "--snapshot", "warm"]);
+    owner(&mut lease);
+    let warm = serial(&String::from_utf8(lease.output().unwrap().stdout).unwrap());
     assert!(kit.args(&warm).contains("-snapshot warm"));
     kit.refused(&["snapshot-save", &warm, "again"]);
     let before = kit.pids(port(&warm));
     kit.ok(&["snapshot-load", &warm, "warm"]);
     assert_reaped(&before);
     assert!(all_live(&kit.pids(port(&warm))), "the lease keeps its port after a restore");
+    let mut index = kit.command(&["index", &warm]);
+    owner(&mut index);
+    assert!(index.output().unwrap().status.success(), "a restore by someone else keeps the owner");
+
+    // Restores that race for one serial must leave one live emulator, never two or a wiped one.
+    let race: Vec<_> = (0..2).map(|_| kit.command(&["snapshot-load", &warm, "warm"]).spawn().unwrap()).collect();
+    let won = race.into_iter().map(|load| load.wait_with_output().unwrap().status.success()).filter(|ok| *ok).count();
+    assert!(won >= 1);
+    assert!(all_live(&kit.pids(port(&warm))));
+    assert_eq!(kit.overlays(), 1);
 
     // The real emulator only logs a missing snapshot and cold boots.
     kit.refused(&["snapshot-load", &warm, "absent"]);
@@ -252,14 +282,16 @@ fn a_streaming_screen_is_indexed_and_diffed_without_waiting_for_idle() {
     assert!(!log.contains("uiautomator dump"), "stock uiautomator waits for idle: {log}");
 }
 
-fn ledger_check(kit: &Kit, ledger: &Path) -> Output {
-    kit.cas(&["qa", "ledger", "check", ledger.to_str().unwrap()]).output().unwrap()
+fn ledger_check(kit: &Kit, ledger: &Path, task: &str) -> Output {
+    kit.cas(&["qa", "ledger", "check", ledger.to_str().unwrap(), "--task", task]).output().unwrap()
 }
 
 #[test]
 fn a_walk_writes_a_valid_ledger_bundle_and_a_crash_fails_it() {
     let kit = Kit::new("walk");
-    let lease = kit.lease(&[]);
+    let store = cas::store::open_task_store(&kit.path("project/.cas")).unwrap();
+    store.add(&cas::types::Task::new("cas-walk1".into(), "walk the app".into())).unwrap();
+    let lease = kit.lease(&["--task", "cas-walk1"]);
     let recipe = kit.path("recipe.yaml");
     std::fs::write(&recipe, "name: Ask a question\npackage: com.example.app\nbuild: 1.0-debug\nsteps:\n  - open: com.example.app\n  - expect: Ready\n  - type: {into: Email, text: s3cret-token}\n  - expect: Answering\n").unwrap();
     let recipe = recipe.to_str().unwrap();
@@ -268,7 +300,7 @@ fn a_walk_writes_a_valid_ledger_bundle_and_a_crash_fails_it() {
     std::fs::write(kit.state("offline"), "").unwrap();
     kit.ok(&["walk", &lease, recipe, "--out", bundle.to_str().unwrap()]);
 
-    let checked = ledger_check(&kit, &bundle.join("LEDGER.md"));
+    let checked = ledger_check(&kit, &bundle.join("LEDGER.md"), "cas-walk1");
     assert!(checked.status.success(), "{checked:?}\n{}", std::fs::read_to_string(bundle.join("LEDGER.md")).unwrap());
     let timeline: serde_json::Value = serde_json::from_slice(&std::fs::read(bundle.join("timeline.json")).unwrap()).unwrap();
     assert_eq!(timeline.as_array().unwrap().len(), 4);
@@ -278,7 +310,7 @@ fn a_walk_writes_a_valid_ledger_bundle_and_a_crash_fails_it() {
         assert_eq!((info.info().width, info.info().height), (10, 10));
         assert!(std::fs::read_to_string(bundle.join(step["ui"].as_str().unwrap())).unwrap().contains("#status"));
     }
-    assert!(bundle.join("logcat-crash.txt").is_file());
+    assert_eq!(std::fs::read_to_string(bundle.join("logcat-crash.txt")).unwrap(), "", "the harness must not log a crash");
     assert!(std::fs::read_to_string(bundle.join("logcat-main.txt")).unwrap().contains("main slice"));
     let log = std::fs::read_to_string(kit.state("adb.log")).unwrap();
     assert!(log.contains("logcat -d -b crash -v threadtime -T 1798145751.446"), "logs start at the walk: {log}");

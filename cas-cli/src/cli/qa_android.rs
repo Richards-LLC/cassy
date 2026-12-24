@@ -32,7 +32,7 @@ enum AndroidCommand {
         #[arg(long)]
         writable: bool,
         /// Release the lease when this task parks, closes or is cancelled
-        #[arg(long)]
+        #[arg(long, value_parser = crate::qa_ledger::covered_task_id)]
         task: Option<String>,
         #[arg(long, default_value_t = 180)]
         timeout_secs: u64,
@@ -62,6 +62,9 @@ enum AndroidCommand {
         /// New or empty directory for the bundle
         #[arg(long)]
         out: PathBuf,
+        /// Task the ledger is evidence for (defaults to the lease's task)
+        #[arg(long, value_parser = crate::qa_ledger::covered_task_id)]
+        task: Option<String>,
     },
     /// Refuse test-only flags in what a project or APK would release
     CheckRelease {
@@ -104,8 +107,7 @@ pub fn execute(args: &AndroidArgs, cli: &Cli, cas_root: Option<&Path>) -> Result
                 avd: avd.clone(),
                 snapshot: snapshot.clone(),
                 writable: *writable,
-                task: task.clone(),
-                port: None,
+                owner: lease::Owner::caller(task.clone()),
                 timeout: std::time::Duration::from_secs(*timeout_secs),
             })?;
             report(cli, serde_json::to_value(&lease)?, &format!(
@@ -153,8 +155,9 @@ pub fn execute(args: &AndroidArgs, cli: &Cli, cas_root: Option<&Path>) -> Result
             let note = frame.note(settled);
             report(cli, serde_json::json!({"path": out, "settled": settled, "black": frame.is_black()}), &format!("{} ({note})", out.display()))
         }
-        AndroidCommand::Walk { serial, recipe, out } => {
-            let outcome = walk::run(&device(serial)?, recipe, out)?;
+        AndroidCommand::Walk { serial, recipe, out, task } => {
+            let task = task.clone().or(lease::held(root, serial)?.owner_task);
+            let outcome = walk::run(&device(serial)?, recipe, out, task.as_deref())?;
             let text = match &outcome.failure {
                 None => format!("PASS: {} steps\n{}", outcome.steps, outcome.ledger.display()),
                 Some(failure) => format!("FAIL: {failure}\n{}", outcome.ledger.display()),

@@ -257,11 +257,12 @@ impl Device {
     }
 
     /// The helper never waits for idle, so a streaming screen reads as fast as
-    /// a still one. Stock uiautomator, which can wait forever, is only for a
+    /// a still one. It is not started before it is installed: app_process would
+    /// abort and leave its own trace in the crash log. Stock uiautomator, which can wait forever, is only for a
     /// device that cannot run the helper, and is bounded.
     fn dump(&self, frame: &Frame) -> Result<String> {
         let helper = format!(
-            "rm -f {DUMP_PATH}; CLASSPATH=/system/framework/uiautomator.jar:{DUMP_HELPER_PATH} app_process /system/bin CasUiDump {DUMP_PATH} {} {} >/dev/null 2>&1; cat {DUMP_PATH}",
+            "rm -f {DUMP_PATH}; [ -f {DUMP_HELPER_PATH} ] && CLASSPATH=/system/framework/uiautomator.jar:{DUMP_HELPER_PATH} app_process /system/bin CasUiDump {DUMP_PATH} {} {} >/dev/null 2>&1; cat {DUMP_PATH}",
             frame.width, frame.height);
         let is_dump = |xml: &String| xml.contains("<hierarchy");
         if let Some(xml) = self.shell(&helper).ok().filter(is_dump) {

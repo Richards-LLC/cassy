@@ -76,7 +76,8 @@ fails the walk and keeps the bundle.
 
 - Each `expect` becomes one ledger row, so expect the outcome the user cares about, not the tap.
 - Look at the screenshots before you cite a PASS. A label on screen does not prove the layout.
-- Run `cas qa ledger check <out>/LEDGER.md`. It refuses a FAIL row until you file the defect and
+- The ledger belongs to the lease's `--task`; pass `--task` to `walk` to name another.
+- Run `cas qa ledger check <out>/LEDGER.md --task <task-id>`. It refuses a FAIL row until you file the defect and
   put its task id in the last column.
 - Text typed by a recipe is left out of the bundle, but a field that shows it is still captured.
   Use QA identities only.

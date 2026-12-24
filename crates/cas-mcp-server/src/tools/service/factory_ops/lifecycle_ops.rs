@@ -198,7 +198,7 @@ impl CasService {
         // A launched PTY has a durable lifecycle row before it has an Agent
         // row. Keep that control-plane identity available to shutdown instead
         // of making a wedged pre-registration process untargetable.
-        let launched_workers = factory_session
+        let recent_spawns = factory_session
             .as_deref()
             .map(|session| queue.recent_spawn_lifecycle(session, 200))
             .transpose()
@@ -208,11 +208,13 @@ impl CasService {
                     format!("Failed to list launched workers: {e}"),
                 )
             })?
-            .unwrap_or_default()
-            .into_iter()
+            .unwrap_or_default();
+        let launched_workers = recent_spawns
+            .iter()
             .filter(|spawn| {
                 spawn.state == SpawnLifecycleState::Launched && spawn.worker_name.is_some()
             })
+            .cloned()
             .collect::<Vec<_>>();
         let all_agents = agent_store.list(None).map_err(|e| {
             Self::error(
@@ -497,6 +499,51 @@ impl CasService {
             }
         }
 
+        // cas-f692: a retired worker with no checkout and no held work has
+        // nothing left to stop. Only its unread mail is retired; a live worker
+        // or a pending spawn under the same name still takes the queued path.
+        let mut already_retired: Vec<String> = Vec::new();
+        for (worker, snapshot) in selected.iter().zip(&snapshots) {
+            if worker.status != AgentStatus::Shutdown
+                || adopted_workers.contains(&worker.id)
+                || snapshot.clone_path.is_some()
+                || snapshot.requires_force()
+                || recent_spawns.iter().any(|spawn| {
+                    !spawn.state.is_terminal()
+                        && spawn.worker_name.as_deref() == Some(worker.name.as_str())
+                })
+            {
+                continue;
+            }
+            let (root, name, session) = (
+                self.inner.cas_root.clone(), worker.name.clone(), factory_session.clone(),
+            );
+            let retired = tokio::task::spawn_blocking(move || {
+                cas_recovery::dead_workers::retire_dead_worker_for_shutdown(&root, &name, session.as_deref())
+            })
+            .await
+            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
+            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+            if retired.is_some() {
+                already_retired.push(worker.name.clone());
+            }
+        }
+        let selected: Vec<cas_types::Agent> = selected
+            .into_iter()
+            .filter(|worker| !already_retired.contains(&worker.name))
+            .collect();
+        let retired_report = if already_retired.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\nAlready retired (no-op): {}. No worktree on disk; no shutdown was queued for them.",
+                already_retired.join(", ")
+            )
+        };
+        if selected.is_empty() && selected_launched_names.is_empty() {
+            return Ok(Self::success(retired_report.trim_start()));
+        }
+
         // Orphan PTYs cannot be attached to this daemon. Stop only durable,
         // fingerprinted groups from the proven-dead original session; retain
         // the normal queued pane path for every worker already owned here.
@@ -628,7 +675,7 @@ impl CasService {
 
         if worker_names.is_empty() {
             return Ok(Self::success(format!(
-                "Shut down adopted workers: {}. Worktrees preserved.{rescue_report}",
+                "Shut down adopted workers: {}. Worktrees preserved.{rescue_report}{retired_report}",
                 selected
                     .iter()
                     .map(|worker| worker.name.as_str())
@@ -693,9 +740,10 @@ impl CasService {
             format!("worker(s): {}", worker_names.join(", "))
         };
         let msg = format!(
-            "Queued shutdown request for {request_scope} (request ID: {request_id})\nExact affected workers and request-time state:\n{}{rescue_report}",
+            "Queued shutdown request for {request_scope} (request ID: {request_id})\nExact affected workers and request-time state:\n{}{rescue_report}{retired_report}",
             snapshots
                 .iter()
+                .filter(|snapshot| !already_retired.contains(&snapshot.worker_name))
                 .map(|snapshot| format!("- {}", snapshot.render()))
                 .collect::<Vec<_>>()
                 .join("\n")

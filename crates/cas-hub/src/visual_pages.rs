@@ -17,6 +17,9 @@
 //!   only committed refs attached to that session's thread, within the size
 //!   cap, with Range, never forwarding a bearer. The page must be `text/html`;
 //!   siblings only the passive types in [`SUB_ASSET_MIME_ALLOWLIST`].
+//! - A reply's local HTML file (`file-…`, GH #2987) is served the same way
+//!   under [`local_page_csp`], which drops the hub's own origin, and its
+//!   ticket opens no sibling.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -43,6 +46,16 @@ const PAGE_CSP_TEMPLATE: &str = include_str!("visual_page_csp.txt");
 pub(crate) fn page_csp(frame_ancestor: &str) -> String {
     PAGE_CSP_TEMPLATE
         .trim()
+        .replace("{frame_ancestor}", frame_ancestor)
+}
+
+/// The CSP for a reply's local HTML file (GH #2987): the page policy without
+/// the hub's own origin as a source. The file is one self-contained document,
+/// so it shows only what it embeds and reaches nothing on the hub.
+pub(crate) fn local_page_csp(frame_ancestor: &str) -> String {
+    PAGE_CSP_TEMPLATE
+        .trim()
+        .replace(" 'self'", "")
         .replace("{frame_ancestor}", frame_ancestor)
 }
 
@@ -440,6 +453,15 @@ mod tests {
         );
     }
 
+    /// GH #2987: a reply's local file may load only what it embeds.
+    #[test]
+    fn a_local_page_policy_names_no_hub_source() {
+        assert_eq!(
+            local_page_csp("https://controller.example"),
+            "sandbox; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"
+        );
+    }
+
     #[test]
     fn a_ticket_opens_only_until_it_expires() {
         let tickets = PageTickets::default();
@@ -466,6 +488,7 @@ mod tests {
         let page = |first: &str, second: &str, third: &str| {
             format!(
                 "\n<meta name=\"color-scheme\" content=\"light dark\"><STYLE>\
+                 /* Paste this <style> block to reuse the tokens. */\
                  :root{{--ink:#111}}@media{first}{{:root{{--ink:#eee}}}}\
                  @media{second}{{.card{{color:#eee}}}}@media{third}{{.wide{{color:#eee}}}}\
                  @media print{{.card{{color:#000}}}}\

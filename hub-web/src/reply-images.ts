@@ -140,7 +140,7 @@ export function filePlaceholder(document: Document, path: string, fallback: Node
 }
 
 /** Upgrade only after the owning machine admits the path; refusals keep the original DOM. */
-export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (reference: string) => Promise<ArtifactViewResult | undefined>): void {
+export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (reference: string, page?: boolean) => Promise<ArtifactViewResult | undefined>): void {
   const holders = nodes.flatMap(node => [...(node.matches(".reply-file-pending") ? [node] : []), ...node.querySelectorAll<HTMLElement>(".reply-file-pending")]);
   for (const holder of holders) {
     const reference = holder.dataset.fileRef!;
@@ -152,12 +152,15 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
       const { inlineAttachment } = await import("./rich-attachment");
       const document = holder.ownerDocument;
       const name = document.createElement("span"); name.className = "reply-file-name"; name.textContent = file.name;
+      // GH #2987: an HTML file is framed from the machine's page route, never read as media.
+      const page = file.mime === "text/html";
+      const view = () => resolve(reference, page);
       // An offscreen preview may start after the admission ticket expired.
-      let initial: ArtifactViewResult | undefined = result;
+      let initial: ArtifactViewResult | undefined = page ? undefined : result;
       const fetchView = () => {
         const current = initial; initial = undefined;
         return current?.ok && (!current.view.expires_at || Date.parse(current.view.expires_at) > Date.now())
-          ? Promise.resolve(current) : resolve(reference);
+          ? Promise.resolve(current) : view();
       };
       const preview = inlineAttachment(name, file, fetchView);
       preview.classList.add("reply-file-card");
@@ -174,7 +177,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
       const actions = document.createElement("span"); actions.className = "reply-file-actions";
       const open = document.createElement("button"); open.type = "button"; open.className = "btn"; open.textContent = "Open"; open.setAttribute("aria-label", `Open ${file.name}`);
       const copy = document.createElement("button"); copy.type = "button"; copy.className = "btn"; copy.textContent = "Copy path"; copy.setAttribute("aria-label", `Copy path for ${file.name}`);
-      open.onclick = () => { void import("./reply-file-viewer").then(({ openReplyFile }) => openReplyFile(open, file, () => resolve(reference))).catch(() => { open.textContent = "Try Open again"; }); };
+      open.onclick = () => { void import("./reply-file-viewer").then(({ openReplyFile }) => openReplyFile(open, file, view)).catch(() => { open.textContent = "Try Open again"; }); };
       copy.onclick = () => {
         const clipboard = document.defaultView?.navigator.clipboard;
         void (clipboard ? clipboard.writeText(holder.dataset.filePath!) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });

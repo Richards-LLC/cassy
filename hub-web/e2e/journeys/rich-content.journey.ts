@@ -13,6 +13,17 @@ const variants = [
   { name: "phone dark", width: 390, height: 844, scheme: "dark" },
 ] as const;
 
+// The hub's own response policy for Commander (crates/cas-hub/src/server.rs `security_headers`).
+const HUB_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; font-src 'self'; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:* https://petra-stella-cloud.vercel.app/api/operator/; frame-src 'self' https: http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'";
+/** The static harness gets the candidate's policy. A real hub run always uses its actual response header, untouched. */
+const underHubPolicy = async (page: Page, origin: string) => {
+  if (process.env.HUB_RICH_HUB_URL) return;
+  await page.route(`${origin}/commander/`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": HUB_CSP } });
+  });
+};
+
 // A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 // The header's connection chip; attribute checks read it even while it carries no words.
@@ -181,14 +192,7 @@ for (const [index, variant] of variants.entries()) {
         (window as unknown as { richCspViolations: typeof violations }).richCspViolations = violations;
         addEventListener("securitypolicyviolation", (event) => violations.push({ directive: event.effectiveDirective, source: event.sourceFile, blocked: event.blockedURI }));
       });
-      if (!process.env.HUB_RICH_HUB_URL) {
-        // The static harness gets the same restrictive policy as the candidate.
-        // A real hub run always uses its actual response header, untouched.
-        await page.route(`${origin}/commander/`, async (route) => {
-          const response = await route.fetch();
-          await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'" } });
-        });
-      }
+      await underHubPolicy(page, origin);
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
       const richRequests: string[] = [];
       page.on("request", (request) => { if (/chunk-(rich-|pdf-)/.test(request.url())) richRequests.push(request.url()); });
@@ -722,23 +726,79 @@ for (const variant of variants) {
   });
 }
 
+// GH #2987: a self-contained report, as a supervisor writes one. Its styling,
+// drawing, picture and clips are all embedded; everything it names by URL is hostile.
+const evidence = (name: string) => readFileSync(new URL(`../media/${name}`, import.meta.url)).toString("base64");
+const REPORT = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Report</title>
+<style>
+/* Design tokens. Paste this <style> block into a page to reuse them. */
+:root { color-scheme: light dark; --paper: rgb(247, 244, 238); --ink: rgb(27, 29, 35); }
+@media (prefers-color-scheme: dark) { :root { --paper: rgb(21, 23, 29); --ink: rgb(242, 240, 234); } }
+body { margin: 0; padding: 16px; background: var(--paper) url(/file-card-style-ran.png); color: var(--ink); font-family: sans-serif; }
+.steps { display: flex; flex-wrap: wrap; gap: 2rem; }
+img, svg, video { max-width: 100%; height: auto; }
+</style></head>
+<body><h1 style="letter-spacing: 2px">HTML report ready</h1>
+<div class="steps"><span>Shop</span><span>Orders</span><span>Refunds</span></div>
+<svg role="img" aria-label="Lane diagram" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="navy"/></svg>
+<img alt="Inline chart" width="1328" height="664" src="data:image/png;base64,${evidence("evidence.png")}">
+<video aria-label="Before clip" controls muted playsinline src="data:video/webm;base64,${evidence("evidence.webm")}"></video>
+<video aria-label="After clip" controls muted playsinline src="data:video/webm;base64,${evidence("evidence.webm")}"></video>
+<script>window.fileScriptRan = true; parent.document.body.dataset.fileScriptRan = "yes"; fetch("/file-card-script-ran")</script>
+<img src="/file-card-image-ran" alt=""><a href="/file-card-link-ran">Hostile link</a><video src="/file-card-clip-ran.webm"></video>
+</body></html>`;
+const REPORT_PAPER = { light: "rgb(247, 244, 238)", dark: "rgb(21, 23, 29)" } as const;
+const REPORT_INK = { light: "rgb(27, 29, 35)", dark: "rgb(242, 240, 234)" } as const;
+
 for (const variant of variants) {
   test.describe(`reply file cards ${variant.name}`, () => {
     test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme });
     test(`HUB-J22 reply paths show file previews with Open and Copy path · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
       const origin = new URL(baseURL!).origin;
-      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
+      await underHubPolicy(page, origin);
       const files = [
         { path: "/repo/.cas/worktrees/worker/QA screenshot.png", name: "QA screenshot.png", mime: "image/png", body: readFileSync(new URL("../media/evidence.png", import.meta.url)) },
         { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
-        { path: "/repo/docs/report.html", name: "report.html", mime: "text/html", body: Buffer.from('<h1>HTML report ready</h1><script>window.fileScriptRan = true; parent.document.body.dataset.fileScriptRan = "yes"; fetch("/file-card-script-ran")</script><img src="/file-card-image-ran"><a href="/file-card-link-ran">Hostile link</a>') },
+        { path: "/repo/docs/report.html", name: "report.html", mime: "text/html", body: Buffer.from(REPORT) },
         { path: "/repo/docs/notes.md", name: "notes.md", mime: "text/markdown", body: Buffer.from("# Markdown report ready\n\n**Reviewed** on the owning machine.") },
       ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
+      const report = files[2]!;
+      // The machine serves the HTML file from its page route, under the file's own response policy.
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin }, visualPages: { [report.id]: { mime: "text/html; charset=utf-8", body: REPORT } } });
       const later = { ...files[0]!, path: "/repo/later.png", name: "Later screenshot.png", id: `file-${Buffer.from("/repo/later.png").toString("base64url")}` };
       const previews = [...files, later];
       const tickets: string[] = [];
       const forbiddenRequests: string[] = [];
-      page.on("request", request => { if (/file-card-(script|image|link)-ran/.test(request.url())) forbiddenRequests.push(request.url()); });
+      // The file names these itself, so only what the page policy lets leave the browser is recorded, never answered.
+      await page.route(/\/file-card-(script|image|link|style|clip)-ran/, route => { forbiddenRequests.push(route.request().url()); return route.abort(); });
+      // Both views frame the same page: its own styling, drawing, picture and clips, and nothing it names by URL.
+      const readReport = async (frame: Locator, scheme: "light" | "dark" = variant.scheme) => {
+        await expect(frame).toHaveAttribute("sandbox", "");
+        await expect(frame).toHaveAttribute("allow", "");
+        await expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
+        await expect(frame).toHaveAttribute("src", new RegExp(`/v1/pages/ticket-\\d+-x+/${report.id}\\?theme=${scheme}$`));
+        const inside = frame.contentFrame();
+        const body = inside.locator("body");
+        await expect(inside.getByRole("heading", { name: "HTML report ready" })).toBeVisible();
+        await expect(body).toHaveCSS("background-color", REPORT_PAPER[scheme]);
+        await expect(body).toHaveCSS("color", REPORT_INK[scheme]);
+        await expect(inside.locator(".steps")).toHaveCSS("display", "flex");
+        await expect(inside.getByRole("heading", { name: "HTML report ready" })).toHaveCSS("letter-spacing", "2px");
+        const drawing = await inside.getByRole("img", { name: "Lane diagram" }).boundingBox();
+        expect(Math.min(drawing!.width, drawing!.height)).toBeGreaterThan(0);
+        await expect.poll(() => inside.getByRole("img", { name: "Inline chart" }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+        for (const clip of ["Before clip", "After clip"]) {
+          const video = inside.getByLabel(clip, { exact: true });
+          await video.evaluate((node: HTMLVideoElement) => node.play());
+          await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.error === null && node.played.length > 0), { message: `${clip} plays` }).toBe(true);
+        }
+        expect(await inside.locator("html").evaluate(root => root.scrollWidth <= root.clientWidth), "the report fits its frame").toBe(true);
+        expect(await body.evaluate(() => (window as unknown as { fileScriptRan?: boolean }).fileScriptRan)).toBeUndefined();
+        expect(await body.evaluate(() => { try { return parent.document.body.textContent; } catch { return "blocked"; } })).toBe("blocked");
+        expect(await page.locator("body").getAttribute("data-file-script-ran")).toBeNull();
+        expect(forbiddenRequests).toEqual([]);
+      };
       await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
         const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
         tickets.push(id);
@@ -767,15 +827,9 @@ for (const variant of variants) {
           await card.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-card-${variant.name}-${file.name}.png`) });
           if (process.env.REPLY_FILE_QA) await card.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}.png` });
         }
-        const html = log.locator('iframe[title="report.html preview"]');
-        await expect(html).toHaveAttribute("sandbox", "");
-        await expect(html.contentFrame().getByRole("heading", { name: "HTML report ready" })).toBeVisible();
-        await expect(html.contentFrame().locator("script, a[href]")).toHaveCount(0);
-        const frame = page.frames().find(frame => frame.url() === "about:srcdoc")!;
-        expect(await frame.evaluate(() => (window as unknown as { fileScriptRan?: boolean }).fileScriptRan)).toBeUndefined();
-        expect(await frame.evaluate(() => { try { return parent.document.body.textContent; } catch { return "blocked"; } })).toBe("blocked");
-        expect(await page.locator("body").getAttribute("data-file-script-ran")).toBeNull();
-        expect(forbiddenRequests).toEqual([]);
+        await readReport(log.locator('iframe[title="report.html preview"]'));
+        // No file markup ever enters Commander's own document.
+        await expect(page.locator("iframe[srcdoc]")).toHaveCount(0);
         await expect(log).toContainText("/outside/refused.png");
         await expect(log).toContainText("/repo/.env");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -812,7 +866,25 @@ for (const variant of variants) {
           await expect(viewer).toBeVisible();
           if (file.mime.startsWith("image/")) await expect(viewer.getByRole("img", { name: file.name })).toBeVisible();
           else if (file.mime === "application/pdf") await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
-          else if (file.mime === "text/html") await expect(viewer.locator("iframe").contentFrame().getByRole("heading", { name: "HTML report ready" })).toBeVisible();
+          else if (file.mime === "text/html") {
+            const opened = viewer.locator("iframe");
+            await readReport(opened);
+            if (variant.width > 850) {
+              // The reported width: an unstyled report was 1328 px wide in an 850 px frame.
+              const width = await opened.evaluate(node => node.clientWidth);
+              await page.setViewportSize({ width: variant.width - (width - 850), height: variant.height });
+              expect(await opened.evaluate(node => node.clientWidth)).toBe(850);
+              await readReport(opened);
+              await page.setViewportSize({ width: variant.width, height: variant.height });
+            }
+            // Both open frames follow a change of Commander's scheme.
+            const other = variant.scheme === "light" ? "dark" : "light";
+            await page.emulateMedia({ colorScheme: other });
+            await readReport(opened, other);
+            await readReport(log.locator('iframe[title="report.html preview"]'), other);
+            await page.emulateMedia({ colorScheme: variant.scheme });
+            await readReport(opened);
+          }
           else await expect(viewer.getByRole("heading", { name: "Markdown report ready" })).toBeVisible();
           await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-card-${variant.name}-${file.name}-open.png`) });
           if (process.env.REPLY_FILE_QA) await page.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}-open.png` });

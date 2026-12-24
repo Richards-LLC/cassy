@@ -15,6 +15,8 @@ export function installMediaPreviews(document: Document): void {
     declare machineId?: string;
     declare available?: () => boolean;
     declare loadEagerly?: boolean;
+    /** When a framed page's ticket runs out; the frame loads again each time its cached card returns. */
+    declare framedUntil?: number;
     private observer?: IntersectionObserver;
     private loading = false;
     private retryAfterLoad = false;
@@ -27,6 +29,7 @@ export function installMediaPreviews(document: Document): void {
     }
     connectedCallback(): void {
       this.observer?.disconnect(); this.observer = undefined;
+      if (this.framedUntil !== undefined && this.framedUntil <= Date.now()) { this.framedUntil = undefined; this.dataset.previewState = "pending"; }
       if (this.complete || this.loading) return;
       if (this.dataset.previewState === "waiting") {
         if (this.available?.() === false) return;
@@ -112,7 +115,8 @@ export async function loadMedia(viewport: HTMLElement, file: ArtifactRef, fetchV
       if (mime === "text/html" || mime === "text/markdown") {
         try {
           const { documentPreview } = await import("./reply-documents");
-          await documentPreview(viewport, file, url.href);
+          await documentPreview(viewport, file, url.href, fetchView);
+          if (mime === "text/html") (viewport as HTMLElement & { framedUntil?: number }).framedUntil = Date.parse(result.view.expires_at ?? "");
           if (viewport.isConnected) viewport.dataset.previewState = "ready";
         } catch { await failed(0); }
         return;

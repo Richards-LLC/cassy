@@ -116,8 +116,8 @@ const turnRenderers = new Map<RenderableKind, TurnRenderer>();
  * blocker fall back to a plain `.bub[data-kind]` and attachments to a link.
  * Returns a function that removes the registration.
  */
-/** Resolves a reply's inline image (cas-85bfb) through the publishing machine's media ticket. */
-export type ReplyImageResolver = (reference: string, context: TurnRenderContext) => Promise<ArtifactViewResult | undefined>;
+/** Resolves a reply's inline image (cas-85bfb) through the publishing machine's media ticket, or with `page` an HTML file card through its page ticket (GH #2987). */
+export type ReplyImageResolver = (reference: string, context: TurnRenderContext, page?: boolean) => Promise<ArtifactViewResult | undefined>;
 let replyImageResolver: ReplyImageResolver | undefined;
 export function registerReplyImageResolver(resolve: ReplyImageResolver): () => void {
   replyImageResolver = resolve;
@@ -2277,7 +2277,7 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
 /** Without a machine to ask, an inline image stays the reply's own text. */
 function withReplyImages(nodes: HTMLElement[], context: TurnRenderContext | undefined): HTMLElement[] {
   const resolve = replyImageResolver;
-  const resolveMedia = (reference: string) => context && resolve ? resolve(reference, context) : Promise.resolve(undefined);
+  const resolveMedia = (reference: string, page?: boolean) => context && resolve ? resolve(reference, context, page) : Promise.resolve(undefined);
   hydrateReplyImages(nodes, resolveMedia);
   hydrateReplyFiles(nodes, resolveMedia);
   return nodes;

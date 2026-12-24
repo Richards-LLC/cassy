@@ -552,14 +552,15 @@ fn opencode_model_selector_infers_opencode_when_cli_is_omitted() {
 }
 
 #[test]
-fn opencode_spawn_requires_a_model() {
+fn opencode_spawn_without_a_model_uses_deepseek_flash() {
     let _env = TestEnvGuard::temp_home();
-    let error = build_spawn_spec_json(Some("opencode"), None, None).unwrap_err();
-    assert!(error.contains("provider/model"), "{error}");
-    let error = resolve_spawn_specs_with_project_config(
-        1, None, None, None, None, Some(r#"[{"cli":"opencode"}]"#), None,
-    ).unwrap_err();
-    assert!(error.contains("provider/model"), "{error}");
+    for (cli, workers) in [(Some("opencode"), None), (None, Some(r#"[{"cli":"opencode"}]"#))] {
+        let (specs, sources, _) =
+            resolve_spawn_specs_with_project_config(1, cli, None, None, None, workers, None).unwrap();
+        assert_eq!(specs[0].cli, cas_mux::SupervisorCli::OpenCode);
+        assert_eq!(specs[0].model.as_deref(), Some("deepseek/deepseek-flash"), "{sources}");
+        assert_eq!(specs[0].effort, Some(cas_mux::Effort::High), "{sources}");
+    }
 }
 
 #[test]

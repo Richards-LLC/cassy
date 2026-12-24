@@ -17,7 +17,7 @@ use crate::opencode_preflight::{
     preflight_opencode_model, validate_hosted_effort_for_lane,
 };
 use cas_factory::routing::{
-    default_worker_effort_for_cli, default_worker_model_for_cli, validate_lane_request,
+    default_worker_model_for_cli, validate_lane_request,
 };
 
 pub mod account_preflight;

@@ -73,22 +73,10 @@ fn cli_and_commander_initial_workers_use_the_stock_model_under_every_supervisor(
             cli_flag: Some(cli),
             ..Default::default()
         };
-        let expected = if cli == OpenCode {
-            let model = "local-qwen4/qwen4-35b";
-            let effort = cas_mux::Effort::Low;
-            assert!(resolve_supervisor_launch(&sources).is_err());
-            std::fs::write(
-                root.join("config.toml"),
-                format!("[llm.supervisor]\nmodel = \"{model}\"\nreasoning_effort = \"{effort}\"\n"),
-            ).unwrap();
-            (Some(model.to_string()), Some(effort))
-        } else {
-            let stock = default_spec_for_harness(cli, true).unwrap();
-            (stock.model, stock.effort)
-        };
+        let stock = default_spec_for_harness(cli, true).unwrap();
         let supervisor = resolve_supervisor_launch(&sources).unwrap();
         assert_eq!(supervisor.cli, cli);
-        assert_eq!((supervisor.model, supervisor.effort), expected);
+        assert_eq!((supervisor.model, supervisor.effort), (stock.model, stock.effort));
 
         sources.cli_flag = worker_cli.as_deref().map(parse_supervisor_cli).transpose().unwrap();
         let workers = resolve_initial_worker_specs(2, &sources).unwrap();

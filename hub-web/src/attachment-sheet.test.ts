@@ -102,7 +102,7 @@ describe("sheets in the thread", () => {
 });
 
 describe("a page attachment shows inline in a sandboxed frame (cas-3aff)", () => {
-  it("frames only the machine's page URL, with every sandbox permission withheld, and keeps the frame across updates", async () => {
+  it("frames only the machine's page URL in an opaque sandbox, takes its height from that frame alone, and keeps the frame across updates", async () => {
     const asked: string[] = [];
     const uninstall = installAttachmentSheet(undefined, async (id) => { asked.push(id); return id === card.artifact_id ? "https://atlas.test/v1/pages/T/card" : undefined; });
     try {
@@ -118,7 +118,17 @@ describe("a page attachment shows inline in a sandboxed frame (cas-3aff)", () =>
       // The card stays the file's link (its tap opens the page in a tab).
       expect(page!.querySelector("a.sheet")?.getAttribute("href")).toBe(artifactHref(card));
       const frame = page!.querySelector("iframe")!;
-      expect(frame.getAttribute("sandbox")).toBe("");
+      const permissions = frame.getAttribute("sandbox")!.split(" ");
+      expect(permissions).toContain("allow-scripts");
+      // Either one would hand a page Commander's device key or its tab.
+      for (const withheld of ["allow-same-origin", "allow-top-navigation", "allow-top-navigation-by-user-activation"]) expect(permissions).not.toContain(withheld);
+      const report = (data: unknown, source: Window | null) => window.dispatchEvent(new MessageEvent("message", { data, source }));
+      const height = () => frame.style.getPropertyValue("--page-height");
+      report({ stage: 1, type: "size", height: 900 }, window);
+      for (const bad of [null, "size", { stage: 1, type: "size" }, { stage: 1, type: "size", height: -5 }, { stage: 1, type: "size", height: Infinity }, { stage: 2, type: "size", height: 900 }]) report(bad, frame.contentWindow);
+      expect(height()).toBe("");
+      report({ stage: 1, type: "size", height: 611.4 }, frame.contentWindow);
+      expect(height()).toBe("612px");
       expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
       expect(frame.getAttribute("allow")).toBe("");
       expect(frame.getAttribute("src")).toBe("https://atlas.test/v1/pages/T/card");

@@ -1,5 +1,6 @@
 import "./rich-content.css";
 import { artifactOpenFailure, type ArtifactViewResult } from "./artifact-open";
+import { showNaturalAspect } from "./reply-images";
 import type { ArtifactRef } from "./types";
 
 /** Connection callbacks let cached conversation nodes leave and re-enter safely. */
@@ -128,6 +129,7 @@ export async function loadMedia(viewport: HTMLElement, file: ArtifactRef, fetchV
       }
       if (mime.startsWith("image/")) {
         const image = document.createElement("img"); image.alt = file.name; image.width = 640; image.height = 360; image.loading = file.artifact_id.startsWith("file-") ? "eager" : "lazy"; image.decoding = "async"; image.referrerPolicy = "no-referrer"; media = image;
+        image.addEventListener("load", () => showNaturalAspect(viewport, image, mime === "image/svg+xml"));
       } else {
         const player = document.createElement(mime.startsWith("video/") ? "video" : "audio"); player.controls = true; player.preload = "none"; player.setAttribute("aria-label", file.name);
         player.addEventListener("play", () => { wantedPlayback = true; });

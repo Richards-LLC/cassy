@@ -22,7 +22,7 @@ const CHUNK_FAILED = "The preview didn't load. It tries again when the connectio
 /** A failed image keeps its reserved box and says why inside it (GH #1729). */
 const BROKEN_IMAGE = '<svg class="rich-broken-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M3 16l5-5 3 3"/><path d="M21 4l-6 6 3 3-5 5"/><circle cx="8.5" cy="8.5" r="1.3"/></svg>';
 const INLINE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif|svg\+xml)$/;
-const INLINE_MIME = /^(image\/(png|jpeg|gif|webp|avif|svg\+xml)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf)$/;
+const INLINE_MIME = /^(image\/(png|jpeg|gif|webp|avif|svg\+xml)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf)$/;
 const mimeOf = (file: ArtifactRef) => file.mime.split(";")[0]!.trim().toLowerCase();
 /** A machine file read as a document; a published page has its own frame (attachment-sheet.ts). */
 const localDocument = (file: ArtifactRef) => file.artifact_id.startsWith("file-") && /^text\/(html|markdown)$/.test(mimeOf(file));
@@ -41,6 +41,7 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
   const mime = mimeOf(file);
   const image = INLINE_IMAGE_MIME.test(mime);
   const page = mime === "text/html" && !localDocument(file);
+  const textDocument = localDocument(file);
   if (!previewed(file) && !page) return sheet;
   const document = sheet.ownerDocument;
   // A published page arrives as a figure around its card; the card is what is pressed and named.
@@ -98,7 +99,9 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
   if (image) viewport.classList.add("rich-inline-image");
   else {
     viewport.style.width = "100%"; viewport.style.display = "grid"; viewport.style.overflow = "hidden";
-    if (mime.startsWith("audio/")) viewport.style.height = "64px"; else viewport.style.aspectRatio = mime === "application/pdf" ? "4 / 5" : "16 / 9";
+    // A page or document is as tall as its content, up to the limit in styles.css.
+    if (textDocument) viewport.classList.add("rich-document");
+    else if (mime.startsWith("audio/")) viewport.style.height = "64px"; else viewport.style.aspectRatio = mime === "application/pdf" ? "4 / 5" : "16 / 9";
   }
   viewport.setAttribute("aria-label", `${file.name} preview`);
   const label = document.createElement("p"); label.textContent = "Loading preview…"; viewport.append(label);

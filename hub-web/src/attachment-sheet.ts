@@ -208,12 +208,21 @@ function framedPageUrl(document: Document, url: string): string {
 }
 
 const framedPages = new WeakMap<HTMLIFrameElement, () => Promise<string | undefined>>();
-const followingScheme = new WeakSet<Document>();
+const watchedDocuments = new WeakSet<Document>();
 
-function followScheme(document: Document): void {
+/** One watcher per document: frames follow Commander's scheme and take the height their page reports. */
+function watchPageFrames(document: Document): void {
   const view = document.defaultView;
-  if (!view || followingScheme.has(document)) return;
-  followingScheme.add(document);
+  if (!view || watchedDocuments.has(document)) return;
+  watchedDocuments.add(document);
+  view.addEventListener("message", (event) => {
+    const size = event.data as { stage?: unknown; type?: unknown; height?: unknown } | null;
+    if (size?.stage !== 1 || size.type !== "size" || typeof size.height !== "number" || !Number.isFinite(size.height) || size.height <= 0) return;
+    // An opaque frame has no origin to check: the message counts only when it comes from that frame's own window.
+    const iframe = event.source && [...document.querySelectorAll("iframe")].find((frame) => framedPages.has(frame) && frame.contentWindow === event.source);
+    // styles.css clamps it to the card's limit; the full-screen view ignores it.
+    if (iframe) iframe.style.setProperty("--page-height", `${Math.ceil(size.height)}px`);
+  });
   new view.MutationObserver(() => {
     for (const iframe of document.querySelectorAll("iframe")) {
       void framedPages.get(iframe)?.().then((url) => {
@@ -224,23 +233,27 @@ function followScheme(document: Document): void {
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-scheme"] });
 }
 
+/** What a page may do. Never `allow-same-origin` (Commander's device key) or `allow-top-navigation`. */
+export const PAGE_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-presentation";
+
 /**
- * A machine page in a frame the browser locks down twice: `sandbox=""` here
- * (no script, no same-origin, no popups, no top navigation) and the machine's
- * CSP sandbox on the response. The page's markup never enters this document:
- * the frame only ever gets a URL on the paired machine's origin, which
- * `pageUrl` mints again when Commander's scheme changes. Threat model:
+ * The one renderer for a machine page, published or local. The page runs in
+ * an opaque origin, set twice: {@link PAGE_SANDBOX} here and the machine's CSP
+ * sandbox on the response. Its markup never enters this document: the frame
+ * only ever gets a URL on the paired machine's origin, which `pageUrl` mints
+ * again when Commander's scheme changes. Threat model:
  * docs/design/hub-web/visual-replies-threat-model.md.
  */
 export function sandboxedPageFrame(document: Document, title: string, url: string, pageUrl: () => Promise<string | undefined>): HTMLIFrameElement {
   const iframe = document.createElement("iframe");
-  iframe.setAttribute("sandbox", "");
+  iframe.className = "page-frame";
+  iframe.setAttribute("sandbox", PAGE_SANDBOX);
   iframe.setAttribute("referrerpolicy", "no-referrer");
   iframe.setAttribute("allow", "");
   iframe.title = title;
   iframe.src = framedPageUrl(document, url);
   framedPages.set(iframe, pageUrl);
-  followScheme(document);
+  watchPageFrames(document);
   return iframe;
 }
 

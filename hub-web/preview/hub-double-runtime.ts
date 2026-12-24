@@ -1,4 +1,5 @@
 import visualPageCsp from "../../crates/cas-hub/src/visual_page_csp.txt?raw";
+import stageBridge from "../../crates/cas-hub/src/stage_bridge.js?raw";
 import sceneWrapperScript from "../../crates/cas-hub/src/scene_wrapper.js?raw";
 import sceneWrapperTemplate from "../../crates/cas-hub/src/scene_wrapper.html?raw";
 import { createHash } from "./crypto-shim";
@@ -7,6 +8,7 @@ import { createHash } from "./crypto-shim";
 export const runtime: typeof import("../e2e/journeys/hub-double-runtime").runtime = {
   now: () => Date.now(),
   visualPageCsp: visualPageCsp.trim(),
+  stageBridge,
   sceneWrapperScript,
   sceneWrapperTemplate,
   hash: (value) => createHash("sha256").update(value).digest("base64url"),

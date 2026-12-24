@@ -1011,20 +1011,24 @@ fn hold_main(root: &Path, session: &str) {
 /// from the delivered lines carries even in the delivered file. Only a move
 /// that changes the delivered patch (an edit inside its three-line context,
 /// or main taking part of it and changing one more line) or conflicts with it
-/// retires the review, with one notice. A merged tree identical to the reviewed
-/// one keeps it, also when main took part of the delivery (cas-cbd8c25d). A move whose re-check cannot be measured (main's generator
-/// fails) holds the merge and keeps the approval.
+/// retires the review, and the one notice says which happened (cas-e4d3, cas-80a2).
+/// A merged tree identical to the reviewed one keeps it, also when main took
+/// part of the delivery (cas-cbd8c25d). A move whose re-check cannot be
+/// measured (main's generator fails) holds the merge and keeps the approval.
 #[test]
 fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
     #[derive(Debug, PartialEq)]
     enum Lands { BeforeVerdict, Queued, AtTargetLock }
     use Lands::*;
-    enum Expect { Carries, Retired, Held }
+    enum Expect { Carries, Retired(&'static str), Held }
     use Expect::*;
+    const PATCH: &str = "and changed the delivered patch";
+    const CONFLICT: &str = "and now conflicts with the delivery";
     for (edit, lands, expect) in [
         ("sibling", AtTargetLock, Carries), ("sibling", BeforeVerdict, Carries), ("far", Queued, Carries),
-        ("near", Queued, Retired), ("near", AtTargetLock, Retired), ("taken", Queued, Carries), ("taken edited", Queued, Retired),
-        ("conflict", AtTargetLock, Retired), ("broken", Queued, Held), ("broken", AtTargetLock, Held),
+        ("near", Queued, Retired(PATCH)), ("near", AtTargetLock, Retired(PATCH)),
+        ("taken", Queued, Carries), ("taken edited", Queued, Retired(PATCH)),
+        ("conflict", AtTargetLock, Retired(CONFLICT)), ("broken", Queued, Held), ("broken", AtTargetLock, Held),
     ] {
         let case = format!("{edit} lands {lands:?}");
         let delivery = train_delivery("main", None, edit.starts_with("taken").then_some("CHANGES.md"));
@@ -1104,19 +1108,26 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
             assert!(outcome.contains("could not re-check it on main"), "{case}: {outcome}");
             assert!(outcome.contains("The approval stands"), "{case}: {outcome}");
             }
-            Retired => {
+            Retired(cause) => {
             assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
                 cas_types::VerificationDispatchState::Invalidated, "{case}: {outcome}");
             assert_eq!(run(repo, &["rev-parse", "main"]), moved, "{case}: nothing lands");
             assert!(!audit.exists());
-            let retired = "approved the delivery but was retired because its delivery, target or review context changed, so its queued merge was dropped";
-            assert!(outcome.contains(retired), "{case}: {outcome}");
+            let retired = format!(
+                "approved the delivery but was retired because main moved to {} {cause}, so its queued merge was dropped",
+                &moved[..12],
+            );
+            assert!(outcome.contains(&retired), "{case}: {outcome}");
             let told: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
                 "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, ?2) > 0",
-                [dispatch.id.as_str(), retired], |row| row.get(0)).unwrap();
-            assert_eq!(told, 1, "{case}: the owner is told once");
+                [dispatch.id.as_str(), retired.as_str()], |row| row.get(0)).unwrap();
+            assert_eq!(told, 1, "{case}: the owner is told once, with the cause");
             if edit == "conflict" {
                 assert_eq!(latest.id, dispatch.id, "a conflict returns the delivery; no review can run yet");
+                assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status,
+                    cas_types::TaskStatus::Open, "{case}: conflict must return task to repair");
+                assert!(outcome.contains("The delivery needs main merged into factory/worker with the conflict resolved"),
+                    "{case}: {outcome}");
                 continue;
             }
             assert_ne!(latest.id, dispatch.id);
@@ -1143,6 +1154,219 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
                 format!("{tree} {moved} {source}"));
             }
         }
+    }
+}
+
+/// cas-80a2: one delivery-mode-aware target-tip resolver drives the conflict
+/// probe, preparation recovery, and retirement notice on disposable Git fixtures:
+/// 1. A conflict cached on `origin/main` that is already resolved on published
+///    `origin/main` preserves the unchanged approval (and a failed fetch does
+///    not retire it on the stale cache either);
+/// 2. An origin-only target (no local branch) is probed and a real conflict
+///    returns the delivery to repair with the origin target SHA;
+/// 3. For `LocalMerge` with an `origin` remote at another commit, the conflict
+///    probe, worker repair notice, and supervisor retirement notice all agree
+///    on the local commit;
+/// 4. A conflict first observed during preparation does not invalidate the
+///    prior dispatch before recovery runs.
+#[test]
+fn queued_review_conflict_recovery_uses_one_target_resolver_cas_80a2() {
+    use cas_types::{Agent, AgentRole, DeliveryMode, TaskStatus, VerificationDispatchState};
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let allow_trunk_for = |root: &Path, task_id: &str| {
+        let dir = root.join("verification-held-allow-trunk");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(task_id), b"").unwrap();
+    };
+    let attach_worker = |core: &CasCore, task_id: &str| {
+        let worker = Agent::new_with_role("worker-agent".into(), "worker".into(), AgentRole::Worker);
+        core.open_agent_store().unwrap().register(&worker).unwrap();
+        let store = core.open_task_store().unwrap();
+        let mut task = store.get(task_id).unwrap();
+        task.assignee = Some("worker".into());
+        store.update(&task).unwrap();
+    };
+    let push_from_detached = |repo: &Path, worktree: &Path, start: &str, branch: &str, body: &str, msg: &str| -> String {
+        run(repo, &["worktree", "add", "-q", "--detach", worktree.to_str().unwrap(), start]);
+        let sha = commit_file(worktree, "README.md", body, msg);
+        run(worktree, &["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")]);
+        run(repo, &["worktree", "remove", "--force", worktree.to_str().unwrap()]);
+        sha
+    };
+
+    // Case 1: published conflict resolution on origin/main preserves unchanged approval,
+    // and an unreachable origin with stale conflicting cache never retires it.
+    {
+        let delivery = train_delivery_with_origin("main", None, None, TrainOrigin::Lane);
+        record_approval(&delivery.root, &delivery.dispatch, &delivery.dispatch.owner_agent_id);
+        let ApprovedTrainDelivery { _env, dir, root, core, task, source, candidate, dispatch } = delivery;
+        let repo = dir.path();
+        let bare = repo.join(".git/origin.git");
+        run(repo, &["remote", "set-url", "origin", bare.to_str().unwrap()]);
+        attach_worker(&core, &task.id);
+        allow_trunk_for(&root, &task.id);
+        let base = run(repo, &["rev-parse", "main"]);
+        let writer = root.join("origin-writer");
+        let conflict = push_from_detached(
+            repo, &writer, &base, "main", &train_readme("heading", "conflicting main"), "conflicting main",
+        );
+        // Cache the conflicting origin tip locally, then resolve it on published origin/main.
+        run(repo, &["fetch", "-q", "origin", "main"]);
+        assert_eq!(run(repo, &["rev-parse", "refs/remotes/origin/main"]), conflict);
+        let resolved = push_from_detached(
+            repo, &writer, &conflict, "main", &train_readme("heading", "base"), "resolve conflict on published main",
+        );
+        // Rewind local remote-tracking ref back to the stale conflicting tip.
+        run(repo, &["update-ref", "refs/remotes/origin/main", &conflict]);
+        assert_eq!(run(bare.as_path(), &["rev-parse", "refs/heads/main"]), resolved);
+
+        // Fetch-failure safeguard: unreachable origin must not retire approval on stale cached conflict.
+        let missing = root.join("missing-origin.git");
+        run(repo, &["remote", "set-url", "origin", missing.to_str().unwrap()]);
+        let offline = runtime.block_on(core.worktree_merge(
+            "factory/worker", false, Some(&task.id), true, Some(false), false, None,
+        ));
+        assert!(offline.is_err(), "unreachable origin with stale cache must not merge: {offline:?}");
+        assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
+            VerificationDispatchState::Resolved, "fetch failure must preserve unchanged approval");
+        assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status,
+            TaskStatus::AwaitingMerge, "fetch failure must not return task to repair");
+
+        // Restore published origin: probe refreshes to `resolved`, approval stands, merge lands on `resolved`.
+        run(repo, &["remote", "set-url", "origin", bare.to_str().unwrap()]);
+        assert!(record_queued_merge(&root, &dispatch.id));
+        let outcome = runtime.block_on(
+            core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved),
+        ).unwrap();
+        assert!(outcome.contains("the merge continued automatically"), "{outcome}");
+        assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
+            VerificationDispatchState::Resolved, "{outcome}");
+        assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id,
+            dispatch.id, "no second review");
+        let audit = candidate.directory().unwrap().join(format!("advance-{resolved}.json"));
+        let receipt: TargetAdvance = serde_json::from_slice(&std::fs::read(audit).unwrap()).unwrap();
+        assert_eq!(receipt.dispatch_id, dispatch.id);
+        let landed = run(bare.as_path(), &["rev-parse", "refs/heads/main"]);
+        assert_eq!(run(repo, &["rev-parse", "main"]), landed);
+        assert_eq!(run(repo, &["rev-parse", &format!("{landed}^1")]), resolved);
+        assert_eq!(run(repo, &["rev-parse", &format!("{landed}^2")]), source);
+    }
+
+    // Case 2: origin-only target (no local branch) is probed and returns real conflict to repair.
+    {
+        let delivery = train_delivery_with_origin("epic/train", None, None, TrainOrigin::Lane);
+        record_approval(&delivery.root, &delivery.dispatch, &delivery.dispatch.owner_agent_id);
+        let ApprovedTrainDelivery { _env, dir, root, core, task, dispatch, .. } = delivery;
+        let repo = dir.path();
+        let bare = repo.join(".git/origin.git");
+        run(repo, &["remote", "set-url", "origin", bare.to_str().unwrap()]);
+        attach_worker(&core, &task.id);
+        let base = run(repo, &["rev-parse", "epic/train"]);
+        // Delete the local target branch so `epic/train` exists only on origin.
+        run(repo, &["checkout", "-q", "main"]);
+        run(repo, &["branch", "-D", "epic/train"]);
+        assert!(!Command::new("git").current_dir(repo)
+            .args(["show-ref", "--verify", "--quiet", "refs/heads/epic/train"]).status().unwrap().success());
+        let writer = root.join("origin-only-writer");
+        let origin_conflict = push_from_detached(
+            repo, &writer, &base, "epic/train", &train_readme("heading", "origin train conflict"), "origin train conflict",
+        );
+        // Keep cached remote-tracking ref stale at base so the probe must fetch origin/epic/train.
+        run(repo, &["update-ref", "refs/remotes/origin/epic/train", &base]);
+
+        assert!(record_queued_merge(&root, &dispatch.id));
+        let outcome = runtime.block_on(
+            core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved),
+        ).unwrap();
+        assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
+            VerificationDispatchState::Invalidated, "{outcome}");
+        assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id,
+            dispatch.id, "conflict returns delivery without a replacement review");
+        let returned = core.open_task_store().unwrap().get(&task.id).unwrap();
+        assert_eq!(returned.status, TaskStatus::Open, "real conflict must return to repair");
+        assert_eq!(returned.deliverables.factory_branch_anchor, None);
+        assert!(returned.notes.contains(&origin_conflict), "repair note must name origin target SHA: {}", returned.notes);
+        assert!(!Command::new("git").current_dir(repo)
+            .args(["show-ref", "--verify", "--quiet", "refs/heads/epic/train"]).status().unwrap().success(),
+            "conflict probe must not create a local branch");
+        assert_eq!(run(bare.as_path(), &["rev-parse", "refs/heads/epic/train"]), origin_conflict);
+        let expected_notice = format!(
+            "approved the delivery but was retired because epic/train moved to {} and now conflicts with the delivery, so its queued merge was dropped",
+            &origin_conflict[..12],
+        );
+        assert!(outcome.contains(&expected_notice), "{outcome}");
+        assert!(outcome.contains("The delivery needs epic/train merged into factory/worker with the conflict resolved"), "{outcome}");
+        let worker_notices = crate::store::open_prompt_queue_store(&root).unwrap()
+            .peek_unseen_for_recipient("worker", None, 10).unwrap();
+        assert_eq!(worker_notices.len(), 1, "one worker conflict notice: {worker_notices:?}");
+        assert!(worker_notices[0].prompt.contains(&origin_conflict) && worker_notices[0].prompt.contains("README.md"),
+            "{}", worker_notices[0].prompt);
+    }
+
+    // Case 3: LocalMerge with an origin remote at a different commit: probe, worker notice,
+    // and supervisor retirement notice all agree on the local commit (never origin).
+    {
+        let delivery = train_delivery_with_origin("main", None, None, TrainOrigin::Lane);
+        record_approval(&delivery.root, &delivery.dispatch, &delivery.dispatch.owner_agent_id);
+        let ApprovedTrainDelivery { _env, dir, root, core, task, dispatch, .. } = delivery;
+        let repo = dir.path();
+        let bare = repo.join(".git/origin.git");
+        run(repo, &["remote", "set-url", "origin", bare.to_str().unwrap()]);
+        attach_worker(&core, &task.id);
+        allow_trunk_for(&root, &task.id);
+        let store = core.open_task_store().unwrap();
+        let mut local_task = store.get(&task.id).unwrap();
+        local_task.delivery_mode = DeliveryMode::LocalMerge;
+        store.update(&local_task).unwrap();
+        let base = run(repo, &["rev-parse", "main"]);
+        // Advance origin/main (and its tracking ref) to a different conflicting commit than local main.
+        let writer = root.join("localmerge-origin-writer");
+        let origin_tip = push_from_detached(
+            repo, &writer, &base, "main", &train_readme("heading", "origin-only conflict"), "origin conflict",
+        );
+        run(repo, &["fetch", "-q", "origin", "main"]);
+        assert_eq!(run(repo, &["rev-parse", "refs/remotes/origin/main"]), origin_tip);
+        let local_tip = commit_file(repo, "README.md", &train_readme("heading", "local main conflict"), "local conflict");
+        assert_ne!(local_tip, origin_tip);
+
+        // Case 4 (inline on the same disposable fixture before recovery runs):
+        // a conflict first observed during preparation must not invalidate the prior
+        // dispatch before the caller runs conflict recovery.
+        let prep_err = core.prepare_premerge_verification(&local_task, repo, "factory/worker", "main").unwrap_err();
+        assert!(crate::gates::codes_in(&prep_err.message).contains(&"G-104"), "{prep_err:?}");
+        assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
+            VerificationDispatchState::Resolved,
+            "failed conflicting build during preparation must not prematurely invalidate the dispatch");
+        assert_eq!(store.get(&task.id).unwrap().status, TaskStatus::AwaitingMerge);
+
+        // Now run the queued approved merge: probe, worker notice, and retirement notice all use local_tip.
+        assert!(record_queued_merge(&root, &dispatch.id));
+        let outcome = runtime.block_on(
+            core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved),
+        ).unwrap();
+        assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
+            VerificationDispatchState::Invalidated, "{outcome}");
+        assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id,
+            dispatch.id);
+        let returned = store.get(&task.id).unwrap();
+        assert_eq!(returned.status, TaskStatus::Open, "real conflict must return to repair");
+        assert_eq!(returned.deliverables.factory_branch_anchor, None);
+        assert!(returned.notes.contains(&local_tip) && !returned.notes.contains(&origin_tip),
+            "LocalMerge repair note must cite local commit {local_tip}, not origin {origin_tip}: {}", returned.notes);
+        let expected_notice = format!(
+            "approved the delivery but was retired because main moved to {} and now conflicts with the delivery, so its queued merge was dropped",
+            &local_tip[..12],
+        );
+        assert!(outcome.contains(&expected_notice), "retirement notice must agree on local commit: {outcome}");
+        assert!(!outcome.contains(&origin_tip[..12]), "retirement notice must not cite origin commit: {outcome}");
+        assert!(outcome.contains("The delivery needs main merged into factory/worker with the conflict resolved"), "{outcome}");
+        let worker_notices = crate::store::open_prompt_queue_store(&root).unwrap()
+            .peek_unseen_for_recipient("worker", None, 10).unwrap();
+        assert_eq!(worker_notices.len(), 1, "one worker conflict notice: {worker_notices:?}");
+        assert!(worker_notices[0].prompt.contains(&local_tip) && !worker_notices[0].prompt.contains(&origin_tip),
+            "worker notice must agree on local commit {local_tip}: {}", worker_notices[0].prompt);
+        assert_eq!(run(repo, &["rev-parse", "main"]), local_tip);
+        assert_eq!(run(bare.as_path(), &["rev-parse", "refs/heads/main"]), origin_tip);
     }
 }
 

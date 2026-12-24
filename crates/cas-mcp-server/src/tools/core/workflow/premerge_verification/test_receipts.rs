@@ -132,7 +132,7 @@ fn judge(core: &CasCore, task: &Task, repo: &Path, branch: &str, source: &str, t
 pub(super) fn require(core: &CasCore, task: &Task, repo: &Path, source: &str, target: &str) -> Result<Option<serde_json::Value>, McpError> {
     let started = std::time::Instant::now();
     let head = git(repo, &["rev-parse", source]).map_err(fail)?;
-    let base = review_target(repo, target).map_err(fail)?;
+    let base = review_target_for_mode(repo, target, task.delivery_mode).map_err(fail)?;
     if review_paths(repo, &head, &base).is_some_and(|paths| !paths.iter().any(|path| path.ends_with(".rs"))) {
         return Ok(None);
     }

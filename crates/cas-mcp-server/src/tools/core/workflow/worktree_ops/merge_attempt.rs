@@ -517,40 +517,29 @@ impl CasCore {
             return Err(missing_merge_worktree(id, &worktree.path, scoped_task.as_deref(), refresh_task));
         }
 
-        if scoped_task.is_some() {
-            let probe = (|| -> Result<Option<(String, Vec<String>)>, McpError> {
-                let remote = if scoped_task.as_deref().is_some_and(|task| task.delivery_mode == cas_types::DeliveryMode::LocalMerge) {
-                    None
-                } else {
-                    manager.git().resolve_commit(&format!("refs/remotes/origin/{}", worktree.parent_branch))
-                };
-                let Some(local) = manager.git().resolve_commit(&worktree.parent_branch) else {
-                    return Ok(None);
-                };
-                let target_tip = match remote {
-                    Some(remote) if manager.git().is_ancestor(&local, &remote) => remote,
-                    Some(remote) if !manager.git().is_ancestor(&remote, &local) => {
-                        return Ok(None);
-                    }
-                    _ => local,
-                };
-                match manager.git().preflight_merge_conflicts(&target_tip, &worktree.branch) {
-                    Ok(paths) => Ok(Some((target_tip, paths))),
-                    Err(_) => Ok(None),
-                }
-            })()?;
-            if let Some((target_tip, paths)) = probe && !paths.is_empty() {
-                let error = crate::worktree::WorktreeError::Git(crate::worktree::GitError::MergeConflictPaths(paths));
-                let recovery = self.return_conflicted_parked_delivery(
-                    scoped_task.as_deref(), &error, &worktree, Some(&target_tip),
-                )?;
-                let mut error = worktree_merge_mcp_error(
-                    error, &worktree.branch, &worktree.parent_branch,
-                );
-                // gate[G-103 merge-admission integrity]: Queued delivery conflict preflight
-                error.message = Cow::Owned(crate::gates::tag("G-103", format!("{}{recovery}", error.message)));
-                return Err(error);
-            }
+        let delivery_mode = scoped_task
+            .as_deref()
+            .map_or(cas_types::DeliveryMode::PushBranch, |task| task.delivery_mode);
+        let local_merge = delivery_mode == cas_types::DeliveryMode::LocalMerge;
+        let verification_enabled = self.load_config().verification_enabled();
+        let refreshed_target = if scoped_task.is_some() && verification_enabled {
+            super::super::premerge_verification::refresh_review_target_for_mode(
+                &cwd,
+                &worktree.parent_branch,
+                delivery_mode,
+            )?
+        } else {
+            None
+        };
+        if let Some(target_tip) = refreshed_target.as_deref()
+            && let Some(paths) = delivery_conflicts(manager.git(), target_tip, &worktree.branch)
+        {
+            return Err(self.queued_delivery_conflict(
+                scoped_task.as_deref(),
+                &worktree,
+                target_tip,
+                paths,
+            )?);
         }
 
         // The existing task verifier runs on a disposable merge candidate,
@@ -576,12 +565,18 @@ impl CasCore {
                 },
                 None => false,
             };
-            let remote = format!("origin/{}", worktree.parent_branch);
-            let target = if task.delivery_mode != cas_types::DeliveryMode::LocalMerge
-                && manager.git().has_origin_remote() && manager.git().resolve_commit(&remote).is_some() {
-                remote.as_str()
-            } else { worktree.parent_branch.as_str() };
-            !bound && manager.git().is_ancestor(&worktree.branch, target)
+            let target = refreshed_target.clone().or_else(|| {
+                super::super::premerge_verification::review_target_for_mode(
+                    &cwd,
+                    &worktree.parent_branch,
+                    task.delivery_mode,
+                )
+                .ok()
+            });
+            !bound
+                && target
+                    .as_deref()
+                    .is_some_and(|target| manager.git().is_ancestor(&worktree.branch, target))
         } else { false };
         let canonical_repo = manager.git().canonical_repo_key().map_err(|error| McpError {
             code: ErrorCode::INTERNAL_ERROR,
@@ -617,7 +612,48 @@ impl CasCore {
         // Prepare the local review before any candidate push. Approval resumes
         // this same path, outside the target lock and through every merge gate.
         let premerge_approval = if let Some(task) = scoped_task.as_deref().filter(|_| !deferred_contained_review) {
-            self.prepare_premerge_verification(task, &cwd, &worktree.branch, &worktree.parent_branch)?
+            match self.prepare_premerge_verification_with_target(
+                task,
+                &cwd,
+                &worktree.branch,
+                &worktree.parent_branch,
+                verification_enabled.then_some(refreshed_target.as_deref()),
+            ) {
+                Ok(approval) => approval,
+                Err(refusal) => {
+                    // cas-80a2: a conflict first observed during preparation
+                    // returns the delivery to its worker using the same
+                    // delivery-mode target resolver (never stale origin after
+                    // a failed fetch).
+                    let conflict = (refreshed_target.is_some()
+                        && refusal.data.is_none()
+                        && crate::gates::codes_in(&refusal.message).contains(&"G-104"))
+                    .then(|| {
+                        super::super::premerge_verification::review_target_for_mode(
+                            &cwd,
+                            &worktree.parent_branch,
+                            task.delivery_mode,
+                        )
+                        .ok()
+                    })
+                    .flatten()
+                    .and_then(|tip| {
+                        delivery_conflicts(manager.git(), &tip, &worktree.branch)
+                            .map(|paths| (tip, paths))
+                    });
+                    match conflict {
+                        Some((tip, paths)) => {
+                            return Err(self.queued_delivery_conflict(
+                                Some(task),
+                                &worktree,
+                                &tip,
+                                paths,
+                            )?);
+                        }
+                        None => return Err(refusal),
+                    }
+                }
+            }
         } else {
             None
         };
@@ -1133,8 +1169,13 @@ impl CasCore {
             // operator is then left holding a merge commit they did not ask
             // for on a branch they must now unpick. Refusing here costs
             // nothing; refusing after the merge costs a recovery.
-            let reconcile = if target_fetched { manager.git().reconcile_target_with_fetched_origin(&worktree.parent_branch) }
-                else { manager.git().reconcile_target_with_origin(&worktree.parent_branch) };
+            let reconcile = if local_merge {
+                crate::worktree::git::TargetReconcile::NoRemote
+            } else if target_fetched {
+                manager.git().reconcile_target_with_fetched_origin(&worktree.parent_branch)
+            } else {
+                manager.git().reconcile_target_with_origin(&worktree.parent_branch)
+            };
             if let crate::worktree::git::TargetReconcile::PreparationFailed { reason } = &reconcile
             {
                 return Err(target_preparation_error(&worktree.parent_branch, reason));
@@ -2039,4 +2080,49 @@ impl CasCore {
         }
         Ok(result)
     }
+
+    /// The queued delivery conflicts with `target_tip`: return it to its
+    /// worker and refuse the merge with the conflicting paths.
+    fn queued_delivery_conflict(
+        &self,
+        task: Option<&cas_types::Task>,
+        worktree: &cas_types::Worktree,
+        target_tip: &str,
+        paths: Vec<String>,
+    ) -> Result<McpError, McpError> {
+        let error = crate::worktree::WorktreeError::Git(
+            crate::worktree::GitError::MergeConflictPaths(paths),
+        );
+        let recovery = self.return_conflicted_parked_delivery(
+            task,
+            &error,
+            worktree,
+            Some(target_tip),
+        )?;
+        if let Some(task) = task
+            && let Ok(Some(dispatch)) =
+                cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id)
+        {
+            super::super::premerge_verification::notify_if_retired(self, &dispatch.id);
+        }
+        let mut error = worktree_merge_mcp_error(error, &worktree.branch, &worktree.parent_branch);
+        // gate[G-103 merge-admission integrity]: Queued delivery conflict preflight
+        error.message = Cow::Owned(crate::gates::tag(
+            "G-103",
+            format!("{}{recovery}", error.message),
+        ));
+        Ok(error)
+    }
+}
+
+/// The paths `source` conflicts on when merged into `target_tip`; `None` when
+/// it merges cleanly or the preflight could not tell.
+fn delivery_conflicts(
+    git: &crate::worktree::GitOperations,
+    target_tip: &str,
+    source: &str,
+) -> Option<Vec<String>> {
+    git.preflight_merge_conflicts(target_tip, source)
+        .ok()
+        .filter(|paths| !paths.is_empty())
 }

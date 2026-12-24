@@ -332,15 +332,15 @@ enum Standing {
 }
 
 impl Standing {
-    /// The text a refusal names; for a standing review, why it is not a merge
-    /// onto a moved target.
+    /// The text a retirement notice or refusal names; for a standing review,
+    /// why it is not a merge onto a moved target.
     fn cause(self, target_branch: &str) -> String {
         match self {
             Standing::Stands { target, .. } => format!("the review stands on {target_branch} at {}", short_sha(&target)),
             Standing::Landed => format!("{target_branch} already contains the delivery"),
             Standing::Changed(cause) => cause,
             Standing::Conflicts { target } => format!(
-                "{target_branch} moved to {} and now conflicts with the delivery", short_sha(&target)),
+                "{target_branch} moved to {} and {RETIRED_BY_CONFLICT}", short_sha(&target)),
         }
     }
 
@@ -641,22 +641,60 @@ fn path_patch_id(repo: &Path, target: &str, tree: &str, paths: &[&str]) -> Resul
 /// approval when the published target later advances normally (cas-015e).
 /// Local-only repositories retain their existing target fallback.
 pub fn review_target(repo: &Path, target: &str) -> Result<String, String> {
-    if let Ok(remote) = git(
-        repo,
-        &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{target}^{{commit}}")],
-    ) {
+    review_target_for_mode(repo, target, cas_types::DeliveryMode::PushBranch)
+}
+
+/// Resolve the merge/review target tip for `mode` without fetching (cas-80a2).
+/// `LocalMerge` reads only the local target ref; `PushBranch` prefers the
+/// published `refs/remotes/origin/{target}` ref and falls back locally when absent.
+pub fn review_target_for_mode(
+    repo: &Path,
+    target: &str,
+    mode: cas_types::DeliveryMode,
+) -> Result<String, String> {
+    if mode != cas_types::DeliveryMode::LocalMerge
+        && let Ok(remote) = git(
+            repo,
+            &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{target}^{{commit}}")],
+        )
+    {
         return Ok(remote);
     }
-    git(repo, &["rev-parse", target])
+    git(
+        repo,
+        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{target}^{{commit}}")],
+    )
+    .or_else(|_| git(repo, &["rev-parse", target]))
 }
 
 /// Capture the published base before deciding whether review is required.
 /// A local-only target has local authority. A failed fetch grants no exemption.
 pub fn refresh_review_target(repo: &Path, target: &str) -> Result<Option<String>, McpError> {
+    refresh_review_target_for_mode(repo, target, cas_types::DeliveryMode::PushBranch)
+}
+
+/// Refresh and resolve the merge/review target tip once per attempt according
+/// to `mode` (cas-80a2). `LocalMerge` never touches `origin`; `PushBranch`
+/// fetches `origin/{target}`, preserves divergence refusal (G-110) and
+/// origin-only targets (cas-bfa8), and returns `Ok(None)` on fetch failure so
+/// stale cached remote refs are neither trusted nor granted an exemption.
+pub fn refresh_review_target_for_mode(
+    repo: &Path,
+    target: &str,
+    mode: cas_types::DeliveryMode,
+) -> Result<Option<String>, McpError> {
     let operations = crate::worktree::GitOperations::new(repo.to_path_buf());
+    let local_commit = || {
+        operations
+            .resolve_commit(&format!("refs/heads/{target}"))
+            .or_else(|| operations.resolve_commit(target))
+    };
+    if mode == cas_types::DeliveryMode::LocalMerge {
+        return Ok(local_commit());
+    }
     let remote = match operations.fetch_merge_target(target) {
         Ok(Some(remote)) => remote,
-        Ok(None) => return Ok(operations.resolve_commit(target)),
+        Ok(None) => return Ok(local_commit()),
         Err(_) => return Ok(None),
     };
     // cas-bfa8: a train created on another machine has no local branch until
@@ -815,6 +853,9 @@ pub fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> Me
     let claim = QueuedMergeClaim { marker, claimed, queued, published: false };
     if queued || approving { MergeClaim::Won(claim) } else { MergeClaim::Idle }
 }
+
+/// The retirement cause whose recovery is a target merge into the delivery.
+const RETIRED_BY_CONFLICT: &str = "now conflicts with the delivery";
 
 fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
     let retired_retry = original_candidate_for_dispatch(&core.cas_root, dispatch)
@@ -1276,7 +1317,11 @@ impl Candidate {
     /// cas-e4d3: does the review still cover this delivery on the current
     /// target? `Err` only when that could not be measured.
     fn validate_on_target(&self, root: &Path, task: &Task) -> Result<Standing, String> {
-        self.validate_at(root, task, &review_target(&self.repository, &self.target_branch)?)
+        self.validate_at(
+            root,
+            task,
+            &review_target_for_mode(&self.repository, &self.target_branch, task.delivery_mode)?,
+        )
     }
 
     fn validate_at(&self, root: &Path, task: &Task, target: &str) -> Result<Standing, String> {
@@ -1300,6 +1345,8 @@ impl Candidate {
         } else {
             self.standing_on(target)
         };
+        // A change on the target is named first: returning a conflicted
+        // delivery to its worker can also rewrite its review context.
         if matches!(standing, Ok(Standing::Changed(_) | Standing::Conflicts { .. })) {
             return standing;
         }
@@ -1351,13 +1398,42 @@ impl Candidate {
     /// A late child may finish only the exact still-current reviewed candidate.
     pub(crate) fn validate_late_verdict(&self, root: &Path, task: &Task) -> Result<(), String> {
         self.validate(root, task)?;
-        let target = review_target(&self.repository, &self.target_branch)?;
+        let target = review_target_for_mode(&self.repository, &self.target_branch, task.delivery_mode)?;
         if self.tree_on(&target)? != self.tree {
             return Err(
                 "late verifier candidate tree changed; review the current candidate".into(),
             );
         }
         Ok(())
+    }
+
+    /// cas-80a2: why this candidate's review stopped covering the delivery,
+    /// measured through the same delivery-mode target resolver the conflict
+    /// probe and merge gate use.
+    pub fn retirement_cause(&self) -> String {
+        let task = crate::store::open_task_store(&self.cas_root)
+            .ok()
+            .and_then(|tasks| tasks.get(&self.task_id).ok());
+        let Some(task) = task else {
+            return "its delivery, target or review context changed".into();
+        };
+        match self.validate_on_target(&self.cas_root, &task) {
+            Ok(standing @ (Standing::Changed(_) | Standing::Conflicts { .. })) => {
+                standing.cause(&self.target_branch)
+            }
+            Err(error) => format!("its review could not be re-checked ({error})"),
+            Ok(Standing::Stands { .. } | Standing::Landed)
+                if matches!(
+                    task.status,
+                    cas_types::TaskStatus::Open | cas_types::TaskStatus::InProgress
+                ) =>
+            {
+                "the delivery was returned to its worker".into()
+            }
+            Ok(Standing::Stands { .. } | Standing::Landed) => {
+                "its proof or delivery cycle changed (the delivery, its patch and its review context did not)".into()
+            }
+        }
     }
 
     /// Independently reviewed siblings cannot widen this delivery's approval.
@@ -1661,19 +1737,27 @@ impl Approval {
         Ok(Some(record))
     }
 
-    fn reconcile_promotion(&self) -> Result<bool, String> {
+    fn reconcile_promotion(&self, mode: cas_types::DeliveryMode) -> Result<bool, String> {
         if self.promotion()?.is_some() {
             return Ok(true);
         }
         let candidate = &self.candidate;
         // A local merge whose push failed is not a landed mapping. With an
         // origin, only its tracking ref (refreshed by push and merge) can repair.
-        let operations = crate::worktree::GitOperations::new(candidate.repository.clone());
-        let tracked = format!("refs/remotes/origin/{}", candidate.target_branch);
-        let target = if operations.resolve_commit(&tracked).is_some() { tracked } else { operations
-            .fetch_merge_target(&candidate.target_branch)
-            .map_err(|error| format!("publication could not be confirmed: {error}"))?
-            .unwrap_or_else(|| candidate.target_branch.clone()) };
+        let target = if mode == cas_types::DeliveryMode::LocalMerge {
+            candidate.target_branch.clone()
+        } else {
+            let operations = crate::worktree::GitOperations::new(candidate.repository.clone());
+            let tracked = format!("refs/remotes/origin/{}", candidate.target_branch);
+            if operations.resolve_commit(&tracked).is_some() {
+                tracked
+            } else {
+                operations
+                    .fetch_merge_target(&candidate.target_branch)
+                    .map_err(|error| format!("publication could not be confirmed: {error}"))?
+                    .unwrap_or_else(|| candidate.target_branch.clone())
+            }
+        };
         let commits = git(
             &candidate.repository,
             &[
@@ -1920,7 +2004,7 @@ impl CasCore {
             target_catch_up,
             target_advance: TargetAdvancePolicy::ExistingProof,
         };
-        if !approval.reconcile_promotion().map_err(fail)? {
+        if !approval.reconcile_promotion(task.delivery_mode).map_err(fail)? {
             return Err(fail(
                 "candidate has no matching landed mapping; close cannot dispatch another verifier",
             ));
@@ -2137,7 +2221,7 @@ impl CasCore {
             source_branch: source.into(),
             source_sha: git(repo, &["rev-parse", source]).map_err(fail)?,
             target_branch: target.into(),
-            target_sha: review_target(repo, target).map_err(fail)?,
+            target_sha: review_target_for_mode(repo, target, task.delivery_mode).map_err(fail)?,
             tree: String::new(),
             context_digest: digest.into(),
             proof: prior_candidate.proof.clone(),
@@ -2206,6 +2290,17 @@ impl CasCore {
         source: &str,
         target: &str,
     ) -> Result<Option<Approval>, McpError> {
+        self.prepare_premerge_verification_with_target(task, repo, source, target, None)
+    }
+
+    pub(crate) fn prepare_premerge_verification_with_target(
+        &self,
+        task: &Task,
+        repo: &Path,
+        source: &str,
+        target: &str,
+        prefetched_target: Option<Option<&str>>,
+    ) -> Result<Option<Approval>, McpError> {
         // A target/context change must not buy another review of an unchanged
         // rejected delivery. The replicated receipt survives dispatch invalidation.
         let current = self.open_task_store()?.get(&task.id).map_err(fail)?;
@@ -2241,13 +2336,14 @@ impl CasCore {
         let latest = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).map_err(fail)?;
         // A prior dispatch already rules out both delivery-specific exemptions.
         // Otherwise refresh once, before a skip can return from this function.
-        let mut refreshed_target = latest.is_none() && task.delivery_mode != cas_types::DeliveryMode::LocalMerge;
-        let base = if refreshed_target {
-            refresh_review_target(repo, target)?
-        } else if latest.is_none() {
-            crate::worktree::GitOperations::new(repo.to_path_buf()).resolve_commit(target)
-        } else {
-            None
+        let mut refreshed_target = prefetched_target.is_some();
+        let base = match prefetched_target {
+            Some(tip) => tip.map(str::to_string),
+            None if latest.is_none() => {
+                refreshed_target = true;
+                refresh_review_target_for_mode(repo, target, task.delivery_mode)?
+            }
+            None => None,
         };
         if !review_required(&self.cas_root, &current, repo, source, target, base.as_deref(), &report, latest.is_some())? {
             return Ok(None);
@@ -2267,7 +2363,16 @@ impl CasCore {
             fail(format!("could not resolve candidate repository {}: {error}", repo.display()))
         })?;
         if !report.covered()
-            && let Some(approval) = carryover::reuse(self, task, repo, source, target, &digest, latest.as_ref())?
+            && let Some(approval) = carryover::reuse(
+                self,
+                task,
+                repo,
+                source,
+                target,
+                &digest,
+                latest.as_ref(),
+                &mut refreshed_target,
+            )?
         {
             return Ok(Some(approval));
         }
@@ -2305,7 +2410,7 @@ impl CasCore {
                     target_catch_up,
                     target_advance,
                 };
-                if approval.reconcile_promotion().map_err(fail)? {
+                if approval.reconcile_promotion(task.delivery_mode).map_err(fail)? {
                     return Ok(Some(approval));
                 }
             }
@@ -2313,10 +2418,11 @@ impl CasCore {
                 && candidate.repository == repository
                 && candidate.source_branch == source
                 && candidate.target_branch == target;
-            if same_boundary && target_advance == TargetAdvancePolicy::RequireDisjoint
-                && task.delivery_mode != cas_types::DeliveryMode::LocalMerge
+            if same_boundary
+                && target_advance == TargetAdvancePolicy::RequireDisjoint
+                && !refreshed_target
             {
-                refresh_review_target(repo, target)?;
+                refresh_review_target_for_mode(repo, target, task.delivery_mode)?;
                 refreshed_target = true;
             }
             let standing = (same_boundary
@@ -2459,9 +2565,12 @@ impl CasCore {
         )
         .map_err(fail)?;
         if !refreshed_target {
-            refresh_review_target(repo, target)?;
+            refresh_review_target_for_mode(repo, target, task.delivery_mode)?;
         }
         let tests = test_receipts::require(self, task, repo, source, target)?;
+        // cas-c896 / cas-80a2: bounded preparation or a failed build (including
+        // a conflict first observed during preparation) must not retire the
+        // prior dispatch before the caller handles recovery.
         let candidate = self.build_verification_candidate(
             task,
             repo,
@@ -2469,14 +2578,7 @@ impl CasCore {
             target,
             digest,
             inherited_supervisor_call,
-        );
-        // cas-c896: bounded preparation is not drift. Keep the approval until
-        // preparation settles; a real error or changed delivery still retires it.
-        if let Err(error) = &candidate
-            && error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending")
-        {
-            return Err(error.clone());
-        }
+        )?;
         let _retired = RetiredQueuedMerge {
             core: self,
             replaced: drifted_dispatch
@@ -2484,7 +2586,6 @@ impl CasCore {
                 .transpose()
                 .map_err(fail)?,
         };
-        let candidate = candidate?;
         candidate.validate(&self.cas_root, task).map_err(fail)?;
         if let Some(tests) = &tests {
             test_receipts::record(&candidate, tests).map_err(fail)?;
@@ -2620,7 +2721,7 @@ impl CasCore {
         // cas-2c75: key on the resolved SHAs, so a retry after the target
         // moves never joins a build for the old target.
         let source_sha = git(repo, &["rev-parse", source]).map_err(fail)?;
-        let target_sha = review_target(repo, target).map_err(fail)?;
+        let target_sha = review_target_for_mode(repo, target, task.delivery_mode).map_err(fail)?;
         let identity = serde_json::to_vec(&(&self.cas_root, &task.id,
             &task.deliverables.factory_branch_anchor, repo, source, &source_sha, target,
             &target_sha, &digest, &inherited_supervisor_call)).map_err(fail)?;
@@ -2668,7 +2769,7 @@ impl CasCore {
     ) -> Result<Candidate, McpError> {
         let started = std::time::Instant::now();
         let source_sha = git(repo, &["rev-parse", source]).map_err(fail)?;
-        let target_sha = review_target(repo, target).map_err(fail)?;
+        let target_sha = review_target_for_mode(repo, target, task.delivery_mode).map_err(fail)?;
         let repository = repo.canonicalize().map_err(|error| {
             fail(format!("could not resolve candidate repository {}: {error}", repo.display()))
         })?;

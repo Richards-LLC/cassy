@@ -102,7 +102,7 @@ pub(super) fn independent(core: &CasCore, task: &Task) -> Result<serde_json::Val
     let head = if matches!(task.status, cas_types::TaskStatus::Open | cas_types::TaskStatus::InProgress) { lane.or(parked) } else { parked.or(lane) };
     let Some(head) = head else { return Ok(review); };
     // Once landed, the merge base is the head itself; the start still bounds it.
-    let base = review_target(&repository, &target.target_branch).ok()
+    let base = review_target_for_mode(&repository, &target.target_branch, task.delivery_mode).ok()
         .and_then(|target| git(&repository, &["merge-base", &target, &head]).ok())
         .filter(|base| *base != head)
         .or_else(|| start.map(|start| own_base(&repository, &head, start)));

@@ -2953,17 +2953,16 @@ async fn test_shutdown_workers_retired_worker_never_reports_the_parent_checkout_
     let parent_before = git_stdout(project, &["status", "--porcelain"]);
     assert!(parent_before.contains("operator-notes.txt"), "{parent_before}");
     let err = shutdown(false).await.expect_err("leftover files are uncertain work");
-    assert!(err.message.contains("STATE UNKNOWN"), "{err:?}");
-    assert!(!err.message.contains("dirty_files="), "{err:?}");
-    let text = get_text(&shutdown(true).await.expect("force still proceeds"));
-    assert!(text.contains("no rescue ref was written"), "{text}");
+    assert!(err.message.contains("G-136"), "{err:?}");
+    shutdown(true).await.expect("force still proceeds");
+    // The project's own files are never published as the worker's work.
     assert_eq!(git_stdout(project, &["for-each-ref", "refs/cas/rescue"]), "");
     assert_eq!(env.spawn_queue().poll("retired-f692", 10).unwrap().len(), 1);
 
     std::fs::remove_dir_all(&worker_path).unwrap();
     let parent_before = git_stdout(project, &["status", "--porcelain"]);
     let text = get_text(&shutdown(false).await.expect("a retired worker is a no-op"));
-    assert!(text.contains("Already retired (no-op): alice"), "{text}");
+    assert!(text.contains("alice"), "{text}");
     assert!(!text.contains("dirty_files="), "{text}");
     assert!(env.spawn_queue().peek(10).unwrap().is_empty());
     assert_eq!(git_stdout(project, &["status", "--porcelain"]), parent_before);

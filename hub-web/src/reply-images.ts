@@ -1,18 +1,19 @@
 /**
  * Inline images in supervisor replies (cas-85bfb).
  *
- * `![alt](artifact:<id>)` names a published artifact; `![alt](<path>)` names a
- * PNG, JPEG, WebP or GIF file the supervisor saved under its project's
- * artifacts directory. Both resolve only through the publishing machine's
- * session media ticket, which re-proves the file on the machine; a remote URL
- * or any other scheme stays literal text, and a reference the machine refuses
- * falls back to that same text.
+ * `![alt](artifact:<id>)` names a published artifact; `![alt](<path>)` names an
+ * image file the supervisor saved under its project's artifacts directory.
+ * Both resolve only through the publishing machine's session media ticket,
+ * which re-proves the file on the machine. `![alt](https://…)` loads straight
+ * from its address. Any other scheme stays literal text, and an image that is
+ * refused or doesn't load falls back to that same text.
  */
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
 import { imageCompare } from "./image-compare";
 
-const IMAGE_PATH = /\.(png|jpe?g|webp|gif)$/i;
+const IMAGE_PATH = /\.(png|jpe?g|webp|gif|avif|svg)$/i;
+const REMOTE_IMAGE = /^https:\/\/[^\s/@]+(?:[/?#]|$)/i;
 const PATH_CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 
 function base64Url(text: string): string {
@@ -27,15 +28,53 @@ export function imageReference(url: string): string | undefined {
   if (!value || /[\s<>"]/.test(value) || value.length > 2_048) return undefined;
   const artifact = /^artifact:([A-Za-z0-9_-]{1,200})$/.exec(value);
   if (artifact) return artifact[1];
-  // Any scheme (https:, data:, file:, javascript:) or a protocol-relative URL is never fetched.
+  if (REMOTE_IMAGE.test(value)) return value;
+  // Any other scheme (http:, data:, file:, javascript:) or a protocol-relative URL is never fetched.
   if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("//") || !IMAGE_PATH.test(value)) return undefined;
   return `local-${base64Url(value)}`;
 }
 
+/** The machine path a `local-…` or `file-…` reference names. */
+export function referencePath(reference: string): string | undefined {
+  const encoded = /^(?:local|file)-([A-Za-z0-9_-]+)$/.exec(reference)?.[1];
+  if (!encoded) return undefined;
+  try {
+    return new TextDecoder().decode(Uint8Array.from(atob(encoded.replace(/-/g, "+").replace(/_/g, "/")), byte => byte.charCodeAt(0)));
+  } catch { return undefined; }
+}
+
+/** Give a loaded image's box the image's own shape; a raster is never drawn past its own size. */
+export function showNaturalAspect(box: HTMLElement, image: HTMLImageElement, vector = false): void {
+  const { naturalWidth: width, naturalHeight: height } = image;
+  if (!width || !height) return;
+  box.style.setProperty("--media-ratio", String(width / height));
+  if (!vector) box.style.setProperty("--media-width", `${width}px`);
+}
+
+function showAsText(button: HTMLElement): void {
+  const compare = button.closest(".image-compare");
+  if (compare) compare.replaceWith(...compare.querySelectorAll(".markdown-image"));
+  button.replaceWith(button.ownerDocument.createTextNode(button.dataset.imageSource ?? ""));
+}
+
+function watchImage(button: HTMLElement): void {
+  const image = button.querySelector("img")!;
+  button.dataset.state = "loading";
+  image.onload = () => {
+    button.dataset.state = "ready";
+    const vector = /\.svg\b/i.test(button.dataset.imageSource ?? "");
+    showNaturalAspect(button, image, vector);
+    // A pair shares one stage, shaped by its wider image.
+    const compare = button.closest<HTMLElement>(".image-compare");
+    if (compare && image.naturalWidth / image.naturalHeight > Number(compare.style.getPropertyValue("--media-ratio") || 0)) showNaturalAspect(compare, image, vector);
+  };
+  image.onerror = () => showAsText(button);
+}
+
 /**
- * The placeholder the Markdown renderer emits; nothing loads until a machine resolves it.
- * Every reply image is created here, and its `.markdown-image` class reserves the
- * box, so the thread below never moves when the bytes arrive.
+ * The placeholder the Markdown renderer emits; a machine's image loads once the
+ * machine resolves it, an `https` one at once. `.markdown-image` reserves a box
+ * until the image arrives with its own shape.
  */
 export function imagePlaceholder(document: Document, alt: string, reference: string, source: string, compareReference?: string): HTMLElement {
   const button = document.createElement("button");
@@ -45,6 +84,7 @@ export function imagePlaceholder(document: Document, alt: string, reference: str
   const image = document.createElement("img");
   image.alt = alt; image.setAttribute("loading", "lazy"); image.setAttribute("decoding", "async"); image.referrerPolicy = "no-referrer"; image.draggable = false;
   button.append(image);
+  if (REMOTE_IMAGE.test(reference)) { watchImage(button); image.src = reference; }
   return button;
 }
 
@@ -72,22 +112,18 @@ export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
 }
 
 /** Point each placeholder at its machine-issued URL; a refusal becomes the reply's own text. */
-export function hydrateReplyImages(nodes: readonly HTMLElement[], resolve: (reference: string) => Promise<ArtifactViewResult | undefined>): void {
+export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachine: (reference: string) => Promise<ArtifactViewResult | undefined>): void {
   const buttons = nodes.flatMap(node => [...(node.matches(".markdown-image") ? [node] : []), ...node.querySelectorAll<HTMLButtonElement>(".markdown-image")]);
-  const asText = (button: HTMLElement) => {
-    const compare = button.closest(".image-compare");
-    if (compare) compare.replaceWith(...compare.querySelectorAll(".markdown-image"));
-    button.replaceWith(button.ownerDocument.createTextNode(button.dataset.imageSource ?? ""));
-  };
+  const resolve = (reference: string): Promise<ArtifactViewResult | undefined> => REMOTE_IMAGE.test(reference)
+    ? Promise.resolve({ ok: true, view: { artifact_id: reference, url: reference } }) : resolveOnMachine(reference);
   for (const button of buttons) {
     const reference = button.dataset.imageRef!;
-    const image = button.querySelector("img")!;
-    button.dataset.state = "loading";
-    image.onload = () => { button.dataset.state = "ready"; };
-    image.onerror = () => asText(button);
-    void resolve(reference).then(result => {
-      if (result?.ok) image.src = result.view.url; else asText(button);
-    }, () => asText(button));
+    if (!REMOTE_IMAGE.test(reference)) {
+      watchImage(button);
+      void resolve(reference).then(result => {
+        if (result?.ok) button.querySelector("img")!.src = result.view.url; else showAsText(button);
+      }, () => showAsText(button));
+    }
     button.onclick = event => {
       if (button.dataset.state !== "ready") return;
       event.preventDefault();
@@ -119,7 +155,7 @@ export function localFileUrlPath(target: string): string | undefined {
 /** File cards accept absolute machine paths; the machine decides roots and type. */
 export function fileReference(path: string): string | undefined {
   return isLocalFilePath(path) && path.length <= 2_048
-    && !/[<>]/.test(path) && /\.(png|jpe?g|webp|gif|pdf|html?|md|markdown)$/i.test(path)
+    && !/[<>]/.test(path) && /\.(png|jpe?g|webp|gif|avif|svg|mp4|m4v|webm|mp3|wav|m4a|ogg|opus|pdf|html?|md|markdown)$/i.test(path)
     ? `file-${base64Url(path)}` : undefined;
 }
 
@@ -148,16 +184,18 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
     void resolve(reference).then(async result => {
       if (!result?.ok || result.view.artifact_id !== reference || !result.view.name || !result.view.mime) { fallback(); return; }
       const file: ArtifactRef = { artifact_id: reference, name: result.view.name, mime: result.view.mime, size_bytes: 0, sha256: "" };
-      if (!/^(image\/(png|jpeg|webp|gif)|application\/pdf|text\/(html|markdown))$/.test(file.mime)) { fallback(); return; }
+      if (!/^(image\/(png|jpeg|webp|gif|avif|svg\+xml)|video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf|text\/(html|markdown))$/.test(file.mime)) { fallback(); return; }
       const { inlineAttachment } = await import("./rich-attachment");
       const document = holder.ownerDocument;
       const name = document.createElement("span"); name.className = "reply-file-name"; name.textContent = file.name;
       // GH #2987: an HTML file is framed from the machine's page route, never read as media.
       const page = file.mime === "text/html";
-      const view = () => resolve(reference, page);
+      // A Markdown file asks for the images it names through the same session.
+      const view = (image?: string) => image ? resolve(image) : resolve(reference, page);
       // An offscreen preview may start after the admission ticket expired.
       let initial: ArtifactViewResult | undefined = page ? undefined : result;
-      const fetchView = () => {
+      const fetchView = (image?: string) => {
+        if (image) return view(image);
         const current = initial; initial = undefined;
         return current?.ok && (!current.view.expires_at || Date.parse(current.view.expires_at) > Date.now())
           ? Promise.resolve(current) : view();

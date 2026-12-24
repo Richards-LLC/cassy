@@ -141,7 +141,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 1. Open a report the supervisor sent — opening the file shows the hosted copy in a new tab through a short-lived signed link from the machine; every failure is said on the file card itself, never in a toast far from it, and leaves no tab open; a file that was never uploaded to Cloud says so, and opening it again opens no tab at all; Cloud failing ("wait a minute, then open it again") says what to do; a connected machine that sends nothing says it is connected but didn't send the file, never that it is off; when the connection then drops, that card says it in the banner's words ("Lost connection to <machine>. Reconnecting… Open the file again when it's back") without another click and without a second announcement, never "is connected" beside Reconnecting
 2. The machine reconnects as the reader tabs back to Load earlier — a separate part on a multiplex machine: the reader has loaded one earlier page and moved on to the composer; the machine drops and comes back, and the reader tabs back to "Load earlier" the moment the header reads Live; focus stays on the button through the shell rebuild, and Enter loads the start of the conversation, landing on "No earlier history" (cas-d362)
 3. The reader tabs to Load earlier as the machine comes back, and sees it — four separate parts on a multiplex machine with a tall history, at desktop 1280 and phone 390, with the reader resting in the composer (the thread follows its tail) or outside the thread (the thread stays on their earlier page): the focused "Load earlier" stays inside the thread through the reconnect, never pinned or put back above it, and Enter still loads the start of the conversation (cas-c2cb)
-4. See a page the supervisor sent, inline — at desktop 1280 and phone 390, an HTML attachment shows its page beneath the file card in a frame with every sandbox permission withheld, on the machine's own origin through a short-lived ticket; its diagram, images and video load; a hostile page runs no script, leaves Commander's storage untouched, can't move the top window, open a window, submit a form or reach another host, and another site can't frame it; in dark mode the frame follows the theme and a page that supports dark renders dark (cas-2326); the card opens the same page in its own tab, still sandboxed, never the raw stored file (cas-3aff)
+4. See a page the supervisor sent, inline — at desktop 1280 and phone 390, an HTML attachment shows its page beneath the file card in an opaque-origin sandbox, on the machine's own origin through a ticket; its diagram, images and video load and its script draws; the frame is as tall as the page, up to 80% of the screen; a hostile page can't reach storage, cookies or Commander's document, or move the top window, and another site can't frame it; in dark mode the frame follows the theme and a page that supports dark renders dark (cas-2326); the card opens the same page in its own tab, still sandboxed, never the raw stored file (cas-3aff)
 
 #### Expected experience
 
@@ -759,7 +759,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 - **Entry:** `/commander/`, a paired machine and its supervisor conversation, at 1280×800 and 390×844 in light and dark
 - **Goal:** inspect a Mermaid diagram, a collapsible unified diff, an image, a PDF first page and playable video/audio without leaving the conversation, with source and original files reachable
-- **Touches:** `hub-web/src/markdown-renderer.ts`, `hub-web/src/rich-code.ts`, `hub-web/src/rich-syntax.ts`, `hub-web/src/code-frame.ts`, `hub-web/src/code-frame.css`, `hub-web/src/rich-diagram.ts`, `hub-web/src/rich-diff.ts`, `hub-web/src/rich-attachment.ts`, `hub-web/src/rich-media.ts`, `hub-web/src/rich-pdf.ts`, `hub-web/src/rich-content.css`, `hub-web/src/attachment-sheet.ts`, `hub-web/src/main.ts`, `hub-web/vite.config.ts`
+- **Touches:** `hub-web/src/markdown-renderer.ts`, `hub-web/src/rich-code.ts`, `hub-web/src/rich-syntax.ts`, `hub-web/src/code-frame.ts`, `hub-web/src/code-frame.css`, `hub-web/src/rich-diagram.ts`, `hub-web/src/rich-diff.ts`, `hub-web/src/rich-attachment.ts`, `hub-web/src/rich-media.ts`, `hub-web/src/rich-pdf.ts`, `hub-web/src/rich-content.css`, `hub-web/src/reply-images.ts`, `hub-web/src/reply-documents.ts`, `hub-web/src/attachment-sheet.ts`, `hub-web/src/main.ts`, `hub-web/vite.config.ts`
 - **Suite:** `hub-web/e2e/journeys/rich-content.journey.ts`
 - **Gaps:** hub tickets and proxy responses are doubled; actual PNG, PDF, WebM and WAV bytes are decoded by the production browser build under a self-only media CSP. Ticket binding, revocation and proxy authorization are proven by the hub handler tests. Hosted Commander cross-origin media remains outside this hub-served proof.
 
@@ -771,6 +771,12 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 4. Expand a unified diff
 5. Decode an inline image without moving its file caption
 6. Play video and audio on demand; unavailable files keep Open
+7. A supervisor reply shows its screenshot inline and keeps refused images as text — machine and `https` images, each in its own shape
+8. Read quotes, rules, struck text, tasks and a four-level list
+9. Drag the divider with mouse or touch, then use the keyboard
+10. Choose side by side, tap an image, and close the existing viewer
+11. Read four admitted path previews; refused paths remain text — the report runs with the script and data beside it, sized to its content, and the notes show the picture they name
+12. Copy the machine path and open every type full-screen
 
 Code, diagram and diff use the same Copy/Wrap/Expand header. Rich previews retain a Source/Preview toggle; the diagram step exercises both views with the keyboard, and expansion in the source view, because a rendered diagram shows whole with no Expand or Wrap.
 
@@ -783,7 +789,7 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 - Rich renderer bytes are requested only when the conversation contains the relevant content; Pele loads each diagram type on demand.
 - Diagrams follow the selected theme; Diagram source is keyboard reachable. Parse or chunk-load errors leave the original code visible.
 - Diffs retain literal code and line markers, and a hand-written `+`/`-` change without an `@@` line colors the same way with no line numbers. More than 24 lines start collapsed and allocate line DOM only when opened.
-- Media reserve their viewport before tickets or bytes arrive. Video and audio have controls, never autoplay, and preload no media bytes. An expired video ticket is renewed once, preserving the requested playback and native Range seeking.
+- Media reserve a viewport before tickets or bytes arrive; an image then takes its own shape, never drawn past its own size or taller than 80% of the screen. Video and audio have controls, never autoplay, and preload no media bytes. An expired video ticket is renewed once, preserving the requested playback and native Range seeking.
 - PDF previews render only the first page as pixels. Each file's chip and supported preview share one card; an image shows inline, scaled to the thread, and opens full size; other types keep the file card. A failed image keeps a placeholder that says why; another failed preview leaves a compact chip with an inline note.
 
 #### Edge paths

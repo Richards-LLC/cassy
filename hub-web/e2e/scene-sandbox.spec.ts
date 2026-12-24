@@ -10,7 +10,7 @@ import { sceneCsp, sceneWrapperCsp } from "./journeys/scene-csp";
 // network, which shows the attempts are real.
 
 test("the scene policy is the pinned string", () => {
-  expect(sceneCsp(runtime.visualPageCsp, "https://controller.example")).toBe(
+  expect(sceneCsp("https://controller.example")).toBe(
     "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example",
   );
 });
@@ -82,7 +82,7 @@ async function frame(policy: boolean) {
   const hubServer = createServer((_, response) => {
     response.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
-      ...(policy ? { "content-security-policy": sceneCsp(runtime.visualPageCsp, controllerOrigin) } : {}),
+      ...(policy ? { "content-security-policy": sceneCsp(controllerOrigin) } : {}),
     }).end(HOSTILE_SCENE(evilOrigin));
   });
   hub.url = await listen(hubServer);
@@ -171,7 +171,7 @@ async function wrappedScene(containment: "path" | "origin" | "none", attack: str
     }
     if (request.url === "/v1/scenes/other/id/scene" || request.url?.startsWith("/seen/")) return void receive(request, response);
     if (request.url === "/v1/scenes/t/id/scene") return void response.writeHead(200, {
-      "content-type": "text/html", "content-security-policy": sceneCsp(runtime.visualPageCsp, `${controllerOrigin} 'self'`),
+      "content-type": "text/html", "content-security-policy": sceneCsp(`${controllerOrigin} 'self'`),
     }).end(attack.replaceAll("FOREIGN", foreignOrigin).replaceAll("HUB", hubOrigin));
     response.writeHead(404, { "content-type": "application/json" }).end('{"error":"not_found"}');
   });

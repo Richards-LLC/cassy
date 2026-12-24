@@ -1182,7 +1182,13 @@ impl CasCore {
                     data: None,
                 });
             }
-            if super::lifecycle::epic_lane::adopted_epic_lane(target_branch).is_some() {
+            let resulting_target_branch = target_branch.or_else(|| {
+                task.deliverables
+                    .work_target
+                    .as_ref()
+                    .map(|target| target.target_branch.as_str())
+            });
+            if super::lifecycle::epic_lane::adopted_epic_lane(resulting_target_branch).is_some() {
                 return Err(McpError {
                     code: ErrorCode::INVALID_PARAMS,
                     message: Cow::from(

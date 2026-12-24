@@ -110,19 +110,21 @@ pub(super) fn epic_close_tip(task: &Task, commit_receipt: Option<&str>, repo: &s
     let branch = task
         .branch
         .as_deref()
+        .map(str::to_string)
         .or_else(|| {
             task.is_tracking_only_epic().then(|| {
                 task.deliverables
                     .work_target
                     .as_ref()
-                    .map(|target| target.target_branch.as_str())
+                    .map(|target| target.target_branch.clone())
+                    .or_else(|| resolve_close_gate_default_branch(repo).ok())
             })?
         })
         .filter(|branch| is_safe_git_refname(branch))?;
     if task.delivery_mode != cas_types::DeliveryMode::LocalMerge {
-        fetch_parent_branch_best_effort(repo, branch);
+        fetch_parent_branch_best_effort(repo, &branch);
     }
-    let reference = preferred_live_target_ref_for_delivery(repo, branch, task.delivery_mode).0;
+    let reference = preferred_live_target_ref_for_delivery(repo, &branch, task.delivery_mode).0;
     resolve_branch_sha(repo, &format!("{reference}^{{commit}}"))
 }
 
@@ -441,6 +443,8 @@ pub(super) fn has_delivery_to_measure(task: &Task) -> bool {
 }
 
 /// Select one tip for the path, proof-base and snapshot consumers of close.
+// gate-audit[epic_has_recorded_delivery]: selector Selects planning-only absence of a Git delivery window; any recorded delivery still resolves a tip.
+// gate-audit[ops_only_epic]: selector Approved operations-only epic has no code delivery window; code epics still resolve a tip.
 pub(super) fn close_task_delivery_tip(
     task: &Task,
     repo: &std::path::Path,
@@ -466,11 +470,24 @@ pub(super) fn close_task_delivery_tip(
         return epic_close_tip(task, receipt, repo)
             .map(Some)
             .ok_or_else(|| {
+                let (kind, branch_name) = if let Some(branch) = task.branch.as_deref() {
+                    ("epic branch", branch)
+                } else if task.is_tracking_only_epic() {
+                    (
+                        "tracking-only epic target branch",
+                        task.deliverables
+                            .work_target
+                            .as_ref()
+                            .map(|target| target.target_branch.as_str())
+                            .unwrap_or("<none>"),
+                    )
+                } else {
+                    ("epic branch", "<none>")
+                };
                 format!(
-                    "EPIC DELIVERY TIP REQUIRED: cannot resolve the delivery of {} from commit_receipt={} or epic branch {} (local or origin). Restore the epic branch or supply a resolvable commit_receipt. Checkout HEAD is not epic delivery evidence.",
+                    "EPIC DELIVERY TIP REQUIRED: cannot resolve the delivery of {} from commit_receipt={} or {kind} {branch_name} (local or origin). Restore the {kind} or supply a resolvable commit_receipt. Checkout HEAD is not epic delivery evidence.",
                     task.id,
                     receipt.unwrap_or("<none>"),
-                    task.branch.as_deref().unwrap_or("<none>"),
                 )
             });
     }

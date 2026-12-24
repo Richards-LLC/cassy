@@ -1756,7 +1756,11 @@ impl Task {
 
     /// Resolve the current factory lane while preserving an explicit integration base.
     /// A target replaces a recorded lane only when both retain this epic's id.
+    /// Tracking-only epics intentionally carry no epic branch (cas-0d51).
     pub fn effective_epic_branch(&self) -> Option<&str> {
+        if self.is_tracking_only_epic() {
+            return None;
+        }
         let names_lane =
             |branch: &str| branch.starts_with("epic/") && branch.ends_with(&format!("-{}", self.id));
         let branch = self

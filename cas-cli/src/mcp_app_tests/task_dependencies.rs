@@ -491,6 +491,50 @@ async fn in_flight_dep_add_preserves_target_explicit_retarget_and_tracking_epic_
         "starting a tracking-only epic must not create an epic branch"
     );
 
+    // proof_scope_fix cannot set an epic/ target on a tracking-only epic, and
+    // adding tracking-only onto a branchless epic with an existing epic/ target
+    // is rejected as well.
+    let bad_scope_fix = service
+        .task(Parameters(
+            serde_json::from_value(serde_json::json!({
+                "action": "update",
+                "id": tracking_epic.id,
+                "proof_scope_fix": true,
+                "target_branch": "epic/new-lane-cas-0d51-epic",
+                "reason": "attempt invalid epic lane on tracking-only epic",
+            }))
+            .unwrap(),
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(bad_scope_fix.code, ErrorCode::INVALID_PARAMS);
+    let after_bad_scope_fix = store.get(&tracking_epic.id).unwrap();
+    assert_eq!(after_bad_scope_fix.deliverables.work_target, Some(target("main")));
+    assert_eq!(after_bad_scope_fix.effective_epic_branch(), None);
+
+    let mut branchless_epic_with_lane_target = Task::new(
+        "cas-0d51-lane-target-only".into(),
+        "Branchless epic with epic target".into(),
+    );
+    branchless_epic_with_lane_target.task_type = TaskType::Epic;
+    branchless_epic_with_lane_target.branch = None;
+    branchless_epic_with_lane_target.deliverables.work_target =
+        Some(target("epic/new-lane-cas-0d51-epic"));
+    store.add(&branchless_epic_with_lane_target).unwrap();
+    let bad_label_add = service
+        .task(Parameters(
+            serde_json::from_value(serde_json::json!({
+                "action": "update",
+                "id": branchless_epic_with_lane_target.id,
+                "labels": "tracking-only",
+            }))
+            .unwrap(),
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(bad_label_add.code, ErrorCode::INVALID_PARAMS);
+    assert!(!store.get(&branchless_epic_with_lane_target.id).unwrap().is_tracking_only_epic());
+
     // Child created under tracking-only epic lands on main across show/spawn/merge.
     service
         .task(Parameters(

@@ -300,6 +300,21 @@ impl CasCore {
                 message: Cow::from(message), data: None,
             })?)
         };
+        if task.is_tracking_only_epic()
+            && corrected_target.as_ref().is_some_and(|target| {
+                lifecycle::epic_lane::adopted_epic_lane(Some(target.target_branch.as_str()))
+                    .is_some()
+            })
+        {
+            return Err(McpError {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from(crate::gates::tag(
+                    "G-151",
+                    "TRACKING-ONLY EPIC REJECTED: a tracking-only epic creates no epic branch and cannot target an `epic/` branch. Keep a trunk target or remove the `tracking-only` label.",
+                )),
+                data: None,
+            });
+        }
         if !proof_targets_fix && !risk_fix && !methodology_fix
             && task.deliverables.work_target.as_ref() == corrected_target.as_ref()
             // A legacy unpinned base can resolve to its epic's lane.

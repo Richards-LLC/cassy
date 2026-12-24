@@ -778,6 +778,7 @@ impl CasCore {
         // an unresolved repository is a hard rejection.
         let has_recorded_merge_evidence = if task.task_type == TaskType::Epic {
             task.branch.is_some()
+                || (task.is_tracking_only_epic() && task.deliverables.work_target.is_some())
         } else {
             task.worktree_id.is_some()
                 || task.deliverables.factory_branch_anchor.is_some()
@@ -1385,12 +1386,6 @@ impl CasCore {
                         resolve_branch_sha(&close_project_root, &format!("{reference}^{{commit}}"))
                     })
                 });
-                if req.commit_receipt.is_none() {
-                    epic_ci_deliveries = subtasks
-                        .iter()
-                        .filter_map(|child| child.deliverables.factory_branch_anchor.clone())
-                        .collect();
-                }
                 close_notes.record(
                     &mut task,
                     &format!(
@@ -1398,6 +1393,36 @@ impl CasCore {
                          its children against the default branch `{target_branch}`."
                     ),
                 );
+            }
+            // cas-c46f / cas-0d51: when the epic has no own lane (retired branch
+            // or branchless tracking-only epic) and closes without commit_receipt,
+            // bind CI to the subtasks' landed deliveries rather than moving main.
+            if (gone_epic_branch.is_some() || task.is_tracking_only_epic())
+                && req.commit_receipt.is_none()
+            {
+                let is_full_sha = |sha: &str| {
+                    matches!(sha.len(), 40 | 64)
+                        && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+                };
+                epic_ci_deliveries = subtasks
+                    .iter()
+                    .filter_map(|child| {
+                        if task.is_tracking_only_epic() {
+                            [
+                                child.deliverables.delivery_pr_merge_commit.as_deref(),
+                                child.deliverables.merge_commit.as_deref(),
+                                child.deliverables.factory_branch_anchor.as_deref(),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .map(str::trim)
+                            .find(|sha| is_full_sha(sha))
+                            .map(str::to_string)
+                        } else {
+                            child.deliverables.factory_branch_anchor.clone()
+                        }
+                    })
+                    .collect();
             }
             // cas-dd56: name the issues the children reference that are
             // still open, so a shipped epic does not leave them behind.

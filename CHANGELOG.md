@@ -7,6 +7,117 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.29.0] - 2026-12-24
+
+### Fixed — Factory
+
+- **Linking an in-flight task to an epic preserves its delivery target** — Was:
+  `task action=dep_add dep_type=parent` silently retargeted an active branched
+  task onto the parent epic's unpublished branch, while worker sync ignored
+  pinned targets and epic branch publication failed from dirty or unrelated
+  checkouts. Now: `dep_add parent` preserves and pins an in-flight task's
+  declared target and reports how to retarget explicitly (via `target_branch`
+  on `dep_add` or `task action=update`), epics labeled `tracking-only` stay
+  branchless so children deliver directly to `main`, worker sync uses the
+  shared effective-target resolution, and pushing a brand-new `epic/*` branch
+  at verified `origin/main` succeeds from a dirty or unrelated checkout while
+  still refusing unproven commits.
+- **A spawn that is still starting holds its worker slot** — Was: the worker cap counted only running workers, so a second spawn sent before the first worker registered was admitted too and `worker_status` then read "project 9/8". Now: queued and booting spawns count in both the cap check and the `worker_status` capacity line, which says how many are still starting. A request that never starts frees its slot after 30 minutes.
+- **Mid-repair worker shutdown keeps pending deliveries out of an Open deadlock** — Was: shutting down or losing a worker on a task with an unmerged pending delivery (anchored or start-only open PR, `InProgress` or `Blocked`) could leave it in `open` or anchorless `awaiting_merge` (deadlocking `spawn_workers`, `request_changes`, and `reconcile_contained`) and misreport preserved deliveries as released to `open`. Now: orphan recovery and task-binding release keep both anchored and start-only open-PR deliveries in `awaiting_merge` with their verified branch and tip recorded via `record_park` (preserving existing anchors, worktrees, and ordinary verification gates), and shutdown receipts, `<worker-died>` relays, folded death summaries, auth-failure notices, and `agent_management` derive released vs preserved lists from actual final task state.
+- **Re-registered peer supervisors resolve to one target** — Was: a supervisor re-registering under a new agent ID in the same factory session could leave its prior Cassy Cloud presence row live, so peer discovery showed two live rows and `name@machine` messages were refused as ambiguous while replies behaved inconsistently. Now: same-session supervisor re-registration retires prior local active and stale rows, queues and drains Cloud shutdown for the superseded ID, and publishes proven same-session predecessor IDs in presence metadata so discovery, `name@machine` routing, and replies resolve to the single live successor while preserving true live-twin ambiguity and account, machine, project, and session boundaries.
+- **Worker-check Selection truth and package+harness class audit matching** — Was: worker-check re-parsed flags across check/test paths, wrote widened runs under the requested filter's key and audit label, prescribed a synthesized `test(<package>)` recovery filter, and matched repair `class_audit` receipts by filter text alone without checking package or harness. Now: one parsed `Selection` drives Cargo argv, receipt keying (`hash(ran)`), and audit output; widened runs record their executed whole-crate selection, remove both `hash(ran)` and `hash(requested)` on failure, and never satisfy a filter class; uncertain-crate recovery uses `--all-targets` and preserves widened proof across subsequent class runs; and `class_audit` matches exact package and Cargo target (`--lib` vs `--test <harness>`).
+- **Artifact-only repairs reopen same-commit re-review and `request_changes` stays idempotent after auto-reopen** — Was: G-104 refused same-commit re-review when a rejected delivery was repaired with a task artifact (such as `backfill.sql`) rather than a new commit while G-29 blocked amending acceptance criteria, and `task action=request_changes` errored when a rejected task had already auto-reopened (`open` or `in_progress`). Now: a fresh, non-revoked, same-task artifact whose bytes verify cleanly unlocks same-commit re-review when a live supervisor `decision` note names it after rejection (delivering verified repair-artifact access to the independent reviewer, while absent, stale, revoked, tampered, or unnamed artifacts still refuse), and `request_changes` on an already auto-reopened task records the change request idempotently per cycle and reports the current state while preserving status, assignment, lease, delivery cycle, and review history.
+- **Queued-review conflict recovery and `LocalMerge` target authority use one delivery-mode resolver** — Was: the pre-merge conflict probe checked cached `origin/<target>` before refreshing and skipped origin-only targets without a local branch, failed `PushBranch` refreshes could still trust stale cached `refs/remotes/origin/<target>` when re-checking or preparing candidates, preparation-time conflicts could invalidate the dispatch before recovery ran, and `LocalMerge` checked `origin/<target>` in post-merge history/push gates, retirement notices, and reverse close-gate returns. Now: one delivery-mode target resolver refreshes once per attempt (preserving divergence refusals and holding unchanged reviews on fetch failure without trusting stale remote tracking refs), published conflict resolutions keep unchanged approvals, origin-only targets are probed, preparation-time conflicts return to repair without premature dispatch invalidation, and `LocalMerge` stays strictly bound to local `refs/heads/<target>` across probe, retirement notice, post-merge landing, and reverse close-gate returns.
+- **Worker status lists workers spawned after launch** — Was: the default and full `worker_status` views listed only the workers named when the supervisor launched, so later workers were counted in scope but missing from the list. Now: both views list every live worker in the factory session, matching `summary_mode`.
+- **Automatic daemon reexec on worker build skew** — Was: after an update left
+  a running daemon on an older build than its provisioner, queued spawns failed
+  repeatedly, multi-worker cancels could leave `[null]` slots in
+  `spawn_completed_workers`, older provisioners without `build_mismatch.json`
+  surfaced as ordinary errors, provisioner changes mid-probe dropped the
+  incident before its notice, and pre-exec reexec failures left conflicting
+  notices. Now: one bounded asynchronous build-skew owner detects both typed
+  and older-provisioner build skew, accounts whole multi-worker requests
+  without `[null]` slots, survives provisioner changes during probing with at
+  most one bounded re-probe, and emits a single blocker notice across
+  automatic reexec, pre-exec failure, and adoption rollback.
+- **A second passing test run no longer cancels the first** — Was: after a
+  worker's full suite passed, a passing run of fewer tests that shared a
+  changed test deleted the full suite's receipt, so pre-merge review asked for
+  the same suite again. Now: a run that proves those tests passed puts back the
+  receipts it set aside, also when an exact name matches no test and its crate
+  runs instead, and when a supervisor records the run. A failing or unproven run
+  still withdraws every receipt covering those tests.
+- **Shutting down a retired worker is a no-op** — Was: `shutdown_workers` on a finished worker whose worktree was being removed could report the main checkout's branch and files as that worker's unsaved work and ask for `force=true`. Now: a retired worker with no worktree is reported as already retired and nothing is queued. A leftover directory that is not its own checkout, or a path that cannot be read, is refused as unknown state, and `force=true` never saves another checkout's files as the worker's.
+
+### Fixed — Commander
+
+- **Commands acts only on what you can see** — Was: typing a number could pick
+  Dismiss all info, which also cleared notices that arrived while Commands was
+  open, and Enter could run a conversation jump scrolled out of view. Now:
+  Dismiss all info is found by name, says how many notices on how many machines
+  it clears and clears only those; Enter brings a hidden command back into view
+  before it runs, screen readers hear which command Enter runs, and row labels
+  line up with the Enter hint.
+- **Raw output reads a quiet terminal** — Was: the drawer started reading from the end row announced when the hub first attached the session, which could be hours old; on a pane that had since been cleared, restarted or switched screen it found no rows, showed an empty black panel with no message, and read again only when new terminal output arrived. A page that was refused or lost on the way left it the same way. Now: the drawer finds where the terminal ends now and shows its newest rows without waiting for output, asks again by itself for a page that was refused or did not come back, and follows a restarted daemon as soon as it is announced. While it has no text to show it says why: reading the terminal, the terminal has not answered, or the terminal shows no text right now.
+- **A small desktop window keeps the conversation readable** — Was: at 849 × 500
+  the list and Tasks & progress stayed open beside a 227px thread whose header
+  and reply box took the whole height, so no message showed and Send was cut off
+  at the bottom. Now: the list narrows, Tasks & progress folds to its edge track
+  with a button that opens it over the thread, and a short window keeps the reply
+  box on one row, so the latest reply, older history, the draft and Send stay in
+  view.
+- **Mirrored QA screenshots render inline** — Was: mirrored supervisor answers
+  and progress notes showed literal `![alt](artifact:<id>)` Markdown because
+  published artifacts were not bound to the mirrored `prompt_queue` row. Now:
+  supervisor publications record verified session and supervisor authority, and
+  mirrored replies bind only matching, active, servable inline images without
+  duplicating attachment cards.
+- **Desktop conversation header keeps its line as the pane changes size** — Was: the machine and session sat 14px above the model, usage and version beside them; one more pixel of width (1418 to 1419, or one step of the rail's resize grip) added a row and dropped the session name; a plain model label could return and take the session name's place; and a window 480px tall kept Model and Usage as tab stops nobody could see, with an already open card left in the corner of the window. Now: the line shares one centre; widening the window or the pane never costs a row or any of the machine and session name; the action buttons keep their words only while the whole line fits beside them and drop under the identity while that shows more or takes fewer rows; the model, as pills or a plain label, takes its own row before the session name is cut; and a short window opens Model and Usage from Supervisor commands, with an open card moving under that button.
+
+### Fixed — Core Runtime, Factory & CI
+
+- **Single owners for task readiness, claimability, worktrees, release trains, and leases** — Was: readiness, claimability, `[worktrees] base_path`, git-worktree checks, release-train matching, lease durations/heartbeat renewals, and live MCP tool schemas diverged across callers and ignored nondefault settings. Now: one authoritative owner governs each decision (`ready_tasks::list_ready_tasks`, `cas_types::task_is_claimable_by`, `worktree_root_for_cas_root`, `repository_proof::is_git_worktree`, `release_train::is_release_train`, `LeaseConfig`, live `compact_tool_for_config`, and shared `is_newer_version`), unused `agent.max_concurrent_tasks` / `DEFAULT_MAX_CONCURRENT_TASKS` are removed, and CI pins plus cross-language constants (nextest `0.9.152`, lane Rust test job names, nondefault `artifacts_root`, workflow triggers, `project_key`, and tool/skill limits) are verified on both sides.
+
+### Fixed — Worktree Sweep & Factory Safety
+
+- **Keep worktree cleanup inside the selected repository and honor Git locks** — Was: single-repository `cas worktree sweep` followed an inherited session `CAS_ROOT` from an unrelated working directory into the session repository, dry-run classified `git worktree lock` checkouts as removable, and the shared sweep removal path fell back to `fs::remove_dir_all` whenever Git refused removal on a repository-owned checkout. Now: single-repository `cas worktree sweep` resolves the primary Git repository from `cwd` (preserving linked-worker invocations and `--all-repos`) and refuses on `CAS_ROOT` mismatch in both dry and wet runs; manual and opportunistic sweeps classify locked Git worktrees as skipped/preserved; and `remove_worktree_dir` honors Git refusals for all existing registrations, restricting recursive fallback strictly to positively verified missing administrative metadata.
+
+### Fixed — Factory & Commander
+
+- **Open operator asks carry across supervisor restarts with ordinary answer resolution** — Was: open operator asks dropped out of multi-hop supervisor handoffs, appeared twice in successor digests when still pending, could be overwritten by older retargeted Commander rows, and stayed open until a reply carried an explicit `reply_to`. Now: claimed successor supervisors inherit verified open terminal and Commander asks under their original ID and timestamp, render each open ask once in the successor digest while preserving no-replay guards, close inherited asks on an ordinary successor reply without explicit `reply_to` (or an authorized cross-session explicit MCP answer) while leaving them open on unrelated replies, receipts, questions, or non-final progress readbacks, and retain the newest `(timestamp, id)` whenever an older unread row is retargeted.
+
+### Fixed — Deliverables
+
+- **A timed-out capture returns when its budget ends** — Was: `cas deliverable capture` stopped its work at `timeout_secs`, then waited for the disk to flush `pairs.json`, so on a busy disk a 2 s budget took 8.6 s. Now: it stops the slow process, removes its private checkout, writes the manifest without waiting for the flush and returns.
+
+### Fixed — Tasks
+
+- **A supervisor's priority stays as set** — Was: a supervisor's P0 task that
+  mentioned a verifier finding was filed as a finding and dropped to P4, and
+  label corrections reported success without being saved. Now: a supervisor's
+  task is a finding only when it says so, and a label update is either saved or
+  refused with the reason. An update also records `repro`, so a finding can be
+  reclassified in one step.
+
+### Added — CLI
+
+- **`cas ci audit` judges every red job on every branch** — Was: only red
+  pushes to the default branch got a verdict, and a failed `Initialize
+  containers` step was not counted as infrastructure. Now: every failed,
+  cancelled or timed-out job in the window is infra, cancelled or code by its
+  failing step, in `.findings.job_reds` and the text report, with counts for
+  the default branch and the others, infra outages that hit several runs
+  within an hour with their run IDs, and compile or lint failures off the
+  default branch. The cas-ci-audit red-triage reference reads this field.
+
+### Fixed — Scorecard
+
+- **Park-to-merge counts every landed delivery** — Was: only merges made on
+  this machine counted, so work landed by another machine or a pull request
+  read as unmatched. Now: a parked delivery found on its fetched origin target
+  counts as merged. The report says how many landings have no recorded time and
+  leaves them out of the median and p90.
+
 ## [5.28.0] - 2026-12-23
 
 ### Fixed — Cloud sync

@@ -562,3 +562,130 @@ fn sweep_one_repo_refuses_foreign_checkout_and_allows_own_stale_fallback() {
         "owning repo may still clean its own pruned linked worktree"
     );
 }
+
+#[test]
+fn sweep_honors_git_locks_and_existing_registrations_while_reclaiming_eligible_sibling() {
+    let temp = TempDir::new().unwrap();
+    let repo = bootstrap_repo(&temp);
+    fs::write(repo.join(".gitignore"), "*.local\n").unwrap();
+    git_ok(&repo, &["add", ".gitignore"]);
+    git_ok(&repo, &["commit", "-q", "-m", "ignore local sentinels"]);
+
+    let locked_with_note = add_worktree(&repo, "locked-note");
+    let locked_plain = add_worktree(&repo, "locked-plain");
+    let eligible = add_worktree(&repo, "eligible-sibling");
+
+    let note_sentinel = locked_with_note.join("sentinel.local");
+    let plain_sentinel = locked_plain.join("sentinel.local");
+    let note_bytes = b"sentinel:note:1\n";
+    let plain_bytes = b"sentinel:plain:2\n";
+    fs::write(&note_sentinel, note_bytes).unwrap();
+    fs::write(&plain_sentinel, plain_bytes).unwrap();
+
+    let lock_note = "hold:1";
+    git_ok(
+        &repo,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            lock_note,
+            locked_with_note.to_str().unwrap(),
+        ],
+    );
+    git_ok(&repo, &["worktree", "lock", locked_plain.to_str().unwrap()]);
+
+    let disposition_of = |report: &RepoSweepReport, path: &Path| {
+        report
+            .worktrees
+            .iter()
+            .find(|w| w.worktree_path == path)
+            .unwrap_or_else(|| panic!("missing record for {}", path.display()))
+            .disposition
+            .clone()
+    };
+
+    // Dry-run must agree with Git: locked worktrees are SkippedLocked (never
+    // WouldRemove), while the unlocked clean merged sibling is WouldRemove.
+    let preview = sweep_one_repo(&repo, SweepOptions { dry_run: true });
+    assert!(
+        matches!(
+            disposition_of(&preview, &locked_with_note),
+            Disposition::SkippedLocked {
+                reason: Some(ref r)
+            } if r == lock_note
+        ),
+        "locked-note dry-run: {:?}",
+        disposition_of(&preview, &locked_with_note)
+    );
+    assert!(
+        matches!(
+            disposition_of(&preview, &locked_plain),
+            Disposition::SkippedLocked { reason: None }
+        ),
+        "locked-plain dry-run: {:?}",
+        disposition_of(&preview, &locked_plain)
+    );
+    assert!(matches!(
+        disposition_of(&preview, &eligible),
+        Disposition::WouldRemove
+    ));
+    assert!(locked_with_note.exists() && locked_plain.exists() && eligible.exists());
+
+    // Wet-run preserves both locked worktrees and their ignored sentinels while
+    // reclaiming the unlocked eligible sibling.
+    let wet = sweep_one_repo(&repo, SweepOptions::default());
+    assert_eq!(wet.removed_count(), 1);
+    assert_eq!(wet.skipped_count(), 2);
+    assert!(matches!(
+        disposition_of(&wet, &locked_with_note),
+        Disposition::SkippedLocked {
+            reason: Some(ref r)
+        } if r == lock_note
+    ));
+    assert!(matches!(
+        disposition_of(&wet, &locked_plain),
+        Disposition::SkippedLocked { reason: None }
+    ));
+    assert!(matches!(
+        disposition_of(&wet, &eligible),
+        Disposition::Removed
+    ));
+    assert!(!eligible.exists(), "unlocked eligible sibling must be reclaimed");
+    assert!(locked_with_note.exists(), "locked-note checkout must survive");
+    assert!(locked_plain.exists(), "locked-plain checkout must survive");
+    assert_eq!(fs::read(&note_sentinel).unwrap(), note_bytes);
+    assert_eq!(fs::read(&plain_sentinel).unwrap(), plain_bytes);
+
+    // Direct removal negative controls (simulating a lock race right before
+    // removal): Git refuses single --force on locked worktrees, and the shared
+    // removal helper must NOT fall back to fs::remove_dir_all.
+    assert!(
+        crate::worktree::sweep::remove_worktree_dir(&repo, &locked_with_note).is_err(),
+        "direct removal must honor Git lock refusal"
+    );
+    assert!(
+        crate::worktree::sweep::remove_worktree_dir(&repo, &locked_plain).is_err(),
+        "direct removal must honor Git lock refusal without reason"
+    );
+    assert!(locked_with_note.exists() && locked_plain.exists());
+    assert_eq!(fs::read(&note_sentinel).unwrap(), note_bytes);
+    assert_eq!(fs::read(&plain_sentinel).unwrap(), plain_bytes);
+
+    // Non-stale existing admin directory whose Git metadata is damaged must
+    // also refuse recursive fallback (only positively missing NotFound admin
+    // metadata may fall back).
+    let damaged = add_worktree(&repo, "damaged-admin");
+    let damaged_sentinel = damaged.join("sentinel.local");
+    let damaged_bytes = b"sentinel:damaged:3\n";
+    fs::write(&damaged_sentinel, damaged_bytes).unwrap();
+    let damaged_admin = repo.join(".git/worktrees/damaged-admin");
+    fs::remove_file(damaged_admin.join("commondir")).unwrap();
+    fs::remove_file(damaged_admin.join("HEAD")).unwrap();
+    assert!(
+        crate::worktree::sweep::remove_worktree_dir(&repo, &damaged).is_err(),
+        "existing damaged admin directory must refuse recursive fallback"
+    );
+    assert!(damaged.exists());
+    assert_eq!(fs::read(&damaged_sentinel).unwrap(), damaged_bytes);
+}

@@ -485,3 +485,71 @@ fn cross_repo_custom_worktree_roots_preserve_live_and_honor_foreign_configs() {
         assert!(foreign_a.exists(), "foreign checkout must survive sweep");
     });
 }
+
+#[test]
+fn preserves_old_locked_worktree_and_sentinel_while_reclaiming_eligible_sibling() {
+    TestEnvGuard::run_with_temp_home(|home| {
+        ensure_host_schema().unwrap();
+        let repo = bootstrap_repo(home, "repo");
+        fs::write(repo.join(".gitignore"), "*.local\n").unwrap();
+        git_ok(&repo, &["add", ".gitignore"]);
+        git_ok(&repo, &["commit", "-q", "-m", "ignore local sentinels"]);
+
+        let age = Duration::from_secs(48 * 3600);
+        let locked_with_note = add_worktree_aged(&repo, "locked-note", age);
+        let locked_plain = add_worktree_aged(&repo, "locked-plain", age);
+        let eligible = add_worktree_aged(&repo, "eligible-aged", age);
+
+        let note_sentinel = locked_with_note.join("sentinel.local");
+        let plain_sentinel = locked_plain.join("sentinel.local");
+        let note_bytes = b"sentinel:opp-note:1\n";
+        let plain_bytes = b"sentinel:opp-plain:2\n";
+        fs::write(&note_sentinel, note_bytes).unwrap();
+        fs::write(&plain_sentinel, plain_bytes).unwrap();
+
+        let lock_note = "hold:opp";
+        git_ok(
+            &repo,
+            &[
+                "worktree",
+                "lock",
+                "--reason",
+                lock_note,
+                locked_with_note.to_str().unwrap(),
+            ],
+        );
+        git_ok(&repo, &["worktree", "lock", locked_plain.to_str().unwrap()]);
+        // Reset directory mtimes after writing sentinel files so both locked
+        // worktrees are definitely past the abandon TTL.
+        set_mtime_back(&locked_with_note, age);
+        set_mtime_back(&locked_plain, age);
+        set_mtime_back(&eligible, age);
+        register(&repo);
+
+        let summary = run_forced(&ttl_zero()).unwrap();
+        assert_eq!(summary.preserved, 2);
+        assert_eq!(summary.reclaimed, 1);
+        assert_eq!(summary.errors, 0);
+
+        let entries = &summary.per_repo[0].entries;
+        assert!(entries.iter().any(|(p, o)| {
+            p == &locked_with_note
+                && matches!(
+                    o,
+                    OpportunisticOutcome::Locked { reason: Some(r) } if r == lock_note
+                )
+        }));
+        assert!(entries.iter().any(|(p, o)| {
+            p == &locked_plain && matches!(o, OpportunisticOutcome::Locked { reason: None })
+        }));
+        assert!(entries.iter().any(|(p, o)| {
+            p == &eligible && matches!(o, OpportunisticOutcome::Reclaimed { .. })
+        }));
+
+        assert!(locked_with_note.exists(), "locked-note checkout must survive");
+        assert!(locked_plain.exists(), "locked-plain checkout must survive");
+        assert!(!eligible.exists(), "aged eligible sibling must be reclaimed");
+        assert_eq!(fs::read(&note_sentinel).unwrap(), note_bytes);
+        assert_eq!(fs::read(&plain_sentinel).unwrap(), plain_bytes);
+    });
+}

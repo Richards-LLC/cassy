@@ -66,7 +66,7 @@ factory action=spawn_workers count=1 isolate=true cli=<cli> model=<model> effort
 
 ### OpenCode lane (route-specific conformance)
 
-OpenCode has no default model until the operator picks one: name it on every spawn, or the spawn is refused. Cassy starts only the two models its receipts cover. The local one (`opencode-2.6.7-local-qwen4-2026-12-22`) is the provider `local-qwen4` in OpenCode's own settings, model `qwen4-35b`, served on this machine at `http://127.0.0.1:5003/v1`. A `local-` provider with any address off this machine is refused.
+`cli=opencode` without a model runs `deepseek/deepseek-flash` at `high`, the operator's recorded default. No lane routes to OpenCode, so it runs only when named. Cassy starts only the two models its receipts cover. The local one (`opencode-2.6.7-local-qwen4-2026-12-22`) is the provider `local-qwen4` in OpenCode's own settings, model `qwen4-35b`, served on this machine at `http://127.0.0.1:5003/v1`. A `local-` provider with any address off this machine is refused.
 
 Cassy does not start that server. The operator runs `oc-qwen4` and keeps it open; it stops the image services that need the same graphics memory. The server answers one request at a time, so a second worker waits for the first. Omit `effort`, which leaves Qwen4 at its own default; naming one first needs `[factory.opencode] accepted_efforts` in `.cas/config.toml` (`low` and `xhigh` are proven).
 
@@ -77,5 +77,5 @@ factory action=spawn_workers count=1 isolate=true cli=opencode model=local-qwen4
 The hosted one is `deepseek/deepseek-flash` (`opencode-2.6.7-deepseek-flash-2026-12-23`). The project's code goes to DeepSeek in China, so use it only where the operator allows that. It needs a `deepseek` key in OpenCode's `~/.local/share/opencode/auth.json`; `opencode auth login` alone doesn't reach new workers.
 
 ```text
-factory action=spawn_workers count=1 isolate=true cli=opencode model=deepseek/deepseek-flash effort=high worker_names="oc-bea"
+factory action=spawn_workers count=1 isolate=true cli=opencode worker_names="oc-bea"
 ```

@@ -25,7 +25,7 @@ use thiserror::Error;
 use cas_mux::{Effort, SupervisorCli, WorkerSpec};
 
 use crate::routing::{
-    CapabilitySnapshot, default_effort_for_model, model_harness, resolve_lane, validate_explicit,
+    CapabilitySnapshot, model_harness, resolve_lane, stock_effort, validate_explicit,
     validate_model_matches_cli, worker_defaults_for_cli,
 };
 
@@ -626,9 +626,7 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
     let pinned = effort == Source::Explicit
         || effort == Source::Factory && home.is_none_or(|home| home == spec.cli);
     if !pinned && validate_explicit(&spec, &CapabilitySnapshot::default()).is_err() {
-        spec.effort = spec.model.as_deref()
-            .and_then(|model| default_effort_for_model(spec.cli, model))
-            .or_else(|| worker_defaults_for_cli(spec.cli).map(|defaults| defaults.effort));
+        spec.effort = stock_effort(spec.cli, spec.model.as_deref());
     }
     Ok(spec)
 }

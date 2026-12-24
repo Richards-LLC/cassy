@@ -40,16 +40,11 @@ fn live_worker_spec(
     };
     let worker = cas_factory::resolve_workers(1, &sources)?.remove(0);
     let mut spec = worker.spec;
-    let defaults = cas_factory::worker_defaults_for_cli(spec.cli);
     if spec.model.is_none() {
-        spec.model = defaults.map(|defaults| defaults.model.clone());
+        spec.model = cas_factory::worker_defaults_for_cli(spec.cli).map(|defaults| defaults.model.clone());
     }
     if worker.effort == cas_factory::Source::Stock {
-        spec.effort = defaults.and_then(|defaults| {
-            spec.model.as_deref()
-                .and_then(|model| cas_factory::default_effort_for_model(spec.cli, model))
-                .or(Some(defaults.effort))
-        });
+        spec.effort = cas_factory::stock_effort(spec.cli, spec.model.as_deref());
     }
     spec.name = None;
     Ok(spec)

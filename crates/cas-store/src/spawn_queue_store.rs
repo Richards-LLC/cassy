@@ -458,6 +458,10 @@ pub trait SpawnQueueStore: Send + Sync {
     /// including provisioning requests already removed from the pending queue.
     fn has_pending_spawn(&self, name: &str, factory_session: Option<&str>) -> Result<bool>;
 
+    /// Session and name of each worker that a spawn queued since `since` has
+    /// yet to register. A worker with no name yet gets one unique to its request.
+    fn starting_workers(&self, since: DateTime<Utc>) -> Result<Vec<(Option<String>, String)>>;
+
     /// Get count of pending requests
     fn pending_count(&self) -> Result<usize>;
 
@@ -591,6 +595,11 @@ impl SqliteSpawnQueueStore {
             } else {
                 Some(worker_names.join(","))
             };
+            let count = if action == SpawnAction::Spawn && !worker_names.is_empty() {
+                Some(worker_names.len() as i32)
+            } else {
+                count
+            };
 
             if !task_ids.is_empty() {
                 conn.execute_batch(crate::worker_task_queue_store::WORKER_TASK_QUEUE_SCHEMA)?;
@@ -624,13 +633,10 @@ impl SqliteSpawnQueueStore {
         }) // with_write_retry
     }
 
+    /// An unnamed batch gains names as its workers are provisioned, so fewer
+    /// names than `count` does not shrink the request.
     fn spawn_worker_count(count: Option<i32>, names: Option<String>) -> usize {
-        let named = Self::parse_worker_names(names).len();
-        if named == 0 {
-            count.unwrap_or(1).max(0) as usize
-        } else {
-            named
-        }
+        Self::parse_worker_names(names).len().max(count.unwrap_or(1).max(0) as usize)
     }
 
     fn record_lifecycle(
@@ -703,6 +709,19 @@ impl SqliteSpawnQueueStore {
         worker_name: Option<&str>,
         detail: Option<&str>,
     ) -> Result<()> {
+        // Keep the name of every worker an unnamed spawn produced, not only the
+        // first, so each one can be matched to its pane and agent row.
+        if let Some(name) = worker_name {
+            conn.execute(
+                "UPDATE spawn_queue
+                 SET worker_names = CASE WHEN COALESCE(worker_names, '') = '' THEN ?1 ELSE worker_names || ',' || ?1 END
+                 WHERE id = ?2 AND action = 'spawn'
+                   AND instr(',' || COALESCE(worker_names, '') || ',', ',' || ?1 || ',') = 0
+                   AND CASE WHEN COALESCE(worker_names, '') = '' THEN 0
+                            ELSE length(worker_names) - length(replace(worker_names, ',', '')) + 1 END < COALESCE(count, 1)",
+                params![name, request_id],
+            )?;
+        }
         conn.execute(
             "UPDATE spawn_queue
              SET spawn_state = ?,
@@ -1018,13 +1037,13 @@ impl SpawnQueueStore for SqliteSpawnQueueStore {
             let ids: Vec<i64> = requests.iter().map(|r| r.id).collect();
             let placeholders: Vec<String> = ids.iter().map(|_| "?".to_string()).collect();
             let sql = format!(
-                "UPDATE spawn_queue SET processed_at = ?,
+                "UPDATE spawn_queue SET processed_at = ?, factory_session = COALESCE(factory_session, ?),
                     spawn_state = CASE WHEN action = 'spawn' AND spawn_state = 'failed' THEN 'provisioning' ELSE spawn_state END
                  WHERE id IN ({})",
                 placeholders.join(", ")
             );
 
-            let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(now)];
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(now), Box::new(factory_session.to_string())];
             for id in ids {
                 params.push(Box::new(id));
             }
@@ -1198,6 +1217,35 @@ impl SpawnQueueStore for SqliteSpawnQueueStore {
             }
         }
         Ok(false)
+    }
+
+    fn starting_workers(&self, since: DateTime<Utc>) -> Result<Vec<(Option<String>, String)>> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, count, worker_names, spawn_completed_workers, factory_session
+             FROM spawn_queue
+             WHERE action = 'spawn' AND created_at >= ?
+               AND (COALESCE(spawn_state, 'queued') IN ('queued', 'provisioning', 'launched')
+                    OR spawn_completed_workers IS NOT NULL)",
+        )?;
+        let mut rows = stmt.query(params![since.to_rfc3339()])?;
+        let mut starting = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (id, requested): (i64, Option<String>) = (row.get(0)?, row.get(2)?);
+            let count = Self::spawn_worker_count(row.get(1)?, requested.clone());
+            let completed: Vec<Option<String>> = row.get::<_, Option<String>>(3)?
+                .map(|json| serde_json::from_str(&json))
+                .transpose()
+                .map_err(|error| crate::StoreError::Other(error.to_string()))?
+                .unwrap_or_default();
+            let session: Option<String> = row.get(4)?;
+            let mut names = Self::parse_worker_names(requested);
+            names.retain(|name| !completed.iter().flatten().any(|done| done == name));
+            names.extend((0..count).map(|slot| format!("spawn {id}.{slot}")));
+            names.truncate(count.saturating_sub(completed.len()));
+            starting.extend(names.into_iter().map(|name| (session.clone(), name)));
+        }
+        Ok(starting)
     }
 
     fn pending_count(&self) -> Result<usize> {

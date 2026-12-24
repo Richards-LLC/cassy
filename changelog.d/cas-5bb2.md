@@ -1,7 +1,3 @@
----
-task: cas-5bb2
-type: bug
----
+### Fixed — Factory
 
-- Preserve unmerged pending deliveries (both anchored and start-only open-PR deliveries, from `InProgress` or `Blocked`) across graceful worker shutdown and unexpected worker death by parking them in `AwaitingMerge` with their single verified branch and tip recorded via `record_park`, keeping existing anchors, worktrees, and ordinary verification gates intact so supervisors can merge/reconcile or run `task action=request_changes` before reassignment without hitting an `Open` deadlock.
-- Derive released-to-Open vs preserved-pending-delivery lists from actual final task state across shutdown receipts, `<worker-died>` relays, folded death summaries, undelivered relay triage, and auth-failure notices so preserved deliveries are never misreported as released to `Open` or ready to reassign.
+- **Mid-repair worker shutdown keeps pending deliveries out of an Open deadlock** — Was: shutting down or losing a worker on a task with an unmerged pending delivery (anchored or start-only open PR, `InProgress` or `Blocked`) could leave it in `open` or anchorless `awaiting_merge` (deadlocking `spawn_workers`, `request_changes`, and `reconcile_contained`) and misreport preserved deliveries as released to `open`. Now: orphan recovery and task-binding release keep both anchored and start-only open-PR deliveries in `awaiting_merge` with their verified branch and tip recorded via `record_park` (preserving existing anchors, worktrees, and ordinary verification gates), and shutdown receipts, `<worker-died>` relays, folded death summaries, auth-failure notices, and `agent_management` derive released vs preserved lists from actual final task state.

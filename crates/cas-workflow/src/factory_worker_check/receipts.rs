@@ -37,10 +37,23 @@ pub fn passing_receipt(cas_root: &Path, repo: &Path, head: &str) -> Option<Strin
             return None;
         }
         let receipt: CheckReceipt = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+        let selection_ok = match &receipt.ran {
+            Some(ran) => matches!(
+                ran,
+                Selection::Check { package, target, no_default_features, workspace }
+                if receipt.packages.as_slice() == [package.as_str()]
+                    && receipt.target.as_deref() == Some(target.as_arg())
+                    && receipt.no_default_features == *no_default_features
+                    && &receipt.workspace == workspace
+            ) && entry.path() == selection_receipt_path(cas_root, &repo, head, ran),
+            None => entry.path() == check_receipt_path(
+                cas_root, &repo, head, receipt.no_default_features, receipt.workspace.as_deref(),
+                receipt.target.as_deref().map(|target| (receipt.packages.as_slice(), target)),
+            ),
+        };
         (receipt.test.is_none() && receipt.repo == repo && receipt.head == head
             && receipt.workspace.as_deref().is_none_or(relative_cargo_path)
-            && entry.path() == check_receipt_path(cas_root, &repo, head, receipt.no_default_features, receipt.workspace.as_deref(),
-                receipt.target.as_deref().map(|target| (receipt.packages.as_slice(), target)))
+            && selection_ok
             && !receipt.packages.is_empty() && receipt.packages.iter().all(|package| valid_package(package)))
             .then(|| receipt.check_note())
     }).collect();
@@ -63,6 +76,49 @@ pub fn scoped_test_receipt_path(cas_root: &Path, repo: &Path, head: &str, test: 
             .expect("serialize workspace test identity"),
     ));
     receipt_path(cas_root, repo, head).with_file_name(format!("{head}-test-{key}.json"))
+}
+
+/// Canonical receipt path keyed strictly by `hash(selection)`.
+pub fn selection_receipt_path(cas_root: &Path, repo: &Path, head: &str, selection: &Selection) -> PathBuf {
+    match selection {
+        Selection::Check { package, target, no_default_features, workspace } => check_receipt_path(
+            cas_root,
+            repo,
+            head,
+            *no_default_features,
+            workspace.as_deref(),
+            Some((std::slice::from_ref(package), target.as_arg())),
+        ),
+        Selection::Test { package, target, filter, workspace } => match (target, filter.as_deref()) {
+            (TestTarget::Lib, Some(filter)) => scoped_test_receipt_path(
+                cas_root,
+                repo,
+                head,
+                &TargetedTest { package: package.clone(), harness: None, filter: filter.to_owned() },
+                workspace.as_deref(),
+            ),
+            (TestTarget::Test(harness), Some(filter)) => scoped_test_receipt_path(
+                cas_root,
+                repo,
+                head,
+                &TargetedTest { package: package.clone(), harness: Some(harness.clone()), filter: filter.to_owned() },
+                workspace.as_deref(),
+            ),
+            (TestTarget::AllTargets, None) => {
+                let key = hex::encode(Sha256::digest(
+                    serde_json::to_vec(&("all-targets", package, workspace))
+                        .expect("serialize widened test identity"),
+                ));
+                receipt_path(cas_root, repo, head).with_file_name(format!("{head}-test-{key}.json"))
+            }
+            _ => {
+                let key = hex::encode(Sha256::digest(
+                    serde_json::to_vec(selection).expect("serialize selection identity"),
+                ));
+                receipt_path(cas_root, repo, head).with_file_name(format!("{head}-test-{key}.json"))
+            }
+        },
+    }
 }
 
 // The checkout lane serializes writers. One atomic replacement hides the
@@ -164,8 +220,19 @@ impl<'a> PassingTests<'a> {
             let passing_run = test.selected_log.as_ref().and_then(|path| std::fs::read_to_string(path).ok())
                 .map(|log| passing_run_lines(&log)).unwrap_or_default();
             let valid = match package {
-                Some(package) => passing_run_proves((self.repo, tested_head), &passing_run, package, test.harness.as_deref(),
-                    &test.filter, test.count, test.stability.as_ref()).is_ok(),
+                Some(package) => test.widened.is_none()
+                    && test.executed_filter().is_some_and(|filter| {
+                        passing_run_proves(
+                            (self.repo, tested_head),
+                            &passing_run,
+                            package,
+                            test.harness.as_deref(),
+                            filter,
+                            test.count,
+                            test.stability.as_ref(),
+                        )
+                        .is_ok()
+                    }),
                 None => test.stability.as_ref().is_some_and(stability::valid) || test.widened.as_ref().is_some_and(widened::valid),
             };
             valid.then(|| cas_types::PortableTestReceipt {
@@ -230,18 +297,27 @@ impl<'a> PassingTests<'a> {
                         passing_run_proves((self.repo, &synced.tested_head), &synced.passing_run, &synced.package,
                             synced.harness.as_deref(), &synced.filter, synced.count, stability.as_ref()).is_ok()
                     };
+                let synced_target = synced.harness.clone().map_or(TestTarget::Lib, TestTarget::Test);
                 let local = records.iter().any(|(_, package, test)| {
                     package.as_deref() == (!adapter).then_some(synced.package.as_str())
                         && test.workspace == synced.workspace
-                        && test.harness == synced.harness
+                        && test.executed_target().as_ref() == Some(&synced_target)
                         && test.filter == synced.filter
                 });
                 if admissible && !local {
+                    let ran = (!adapter).then(|| Selection::Test {
+                        package: synced.package.clone(),
+                        target: synced_target,
+                        filter: Some(synced.filter.clone()),
+                        workspace: synced.workspace.clone(),
+                    });
                     records.push((synced.tested_head.clone(), (!adapter).then(|| synced.package.clone()), TestReceipt {
                         filter: synced.filter.clone(),
                         harness: synced.harness.clone(),
                         count: synced.count,
                         workspace: synced.workspace.clone(),
+                        ran,
+                        requested: None,
                         stability,
                         widened,
                         selected_log: None,
@@ -254,24 +330,42 @@ impl<'a> PassingTests<'a> {
         })
     }
 
-    /// cas-bc25: the filters of this tip's passing receipts.
-    pub fn filters(&self) -> Vec<String> {
-        self.records().iter().map(|(_, _, test)| test.filter.clone()).collect()
+    /// cas-bc25, cas-6803: `(package, target, filter)` for non-widened passing
+    /// Rust receipts at this tip. Widened whole-crate receipts are excluded so
+    /// they never stand in for a filter class.
+    pub fn filters(&self) -> Vec<(String, TestTarget, String)> {
+        self.records().iter().filter_map(|(_, package, test)| {
+            if test.widened.is_some() {
+                return None;
+            }
+            let package = package.as_deref()?;
+            let (name, version) = package_selector(package)?;
+            if version.is_some()
+                && package_manifest(&self.repo.join(test.workspace.as_deref().unwrap_or(Path::new(""))), package).is_err()
+            {
+                return None;
+            }
+            let target = test.executed_target()?;
+            if matches!(target, TestTarget::AllTargets) {
+                return None;
+            }
+            let filter = test.executed_filter()?;
+            Some((name.to_string(), target, filter.to_string()))
+        }).collect()
     }
 
     pub fn receipts(&self) -> Vec<String> {
         let mut receipts = self.records().iter()
             .map(|(receipt_head, package, test)| {
                 let head = self.head;
-                // A package-scoped run names its Cargo target beside its filter.
-                let target = package.as_ref().map(|_| format!("{} ", test.target_arg())).unwrap_or_default();
+                let summary = test.selection_summary(package.as_deref());
                 let package = package.as_deref().unwrap_or("stability");
                 let rebind = (receipt_head != head)
                     .then(|| format!(" rebound from {receipt_head} to {head}"))
                     .unwrap_or_default();
                 format!(
-                    "test: PASS {receipt_head} {package} {target}{} {}{}{rebind}",
-                    test.filter, test.count, test.path_note()
+                    "test: PASS {receipt_head} {package} {summary} {}{}{rebind}",
+                    test.count, test.path_note()
                 )
             }).collect::<Vec<_>>();
         receipts.sort();
@@ -359,7 +453,7 @@ pub fn passing_test_records(
         if !visible(&hidden, &entry.path()) { continue; }
         if receipt_head == head {
             // The local checkout is visited first.
-            exact.entry((package, test.harness.clone(), test.filter.clone(), test.workspace.clone()))
+            exact.entry((package, test.executed_target(), test.filter.clone(), test.workspace.clone()))
                 .or_insert((receipt_head, test));
         } else {
             ancestors.push((receipt_head, package, test));
@@ -368,7 +462,7 @@ pub fn passing_test_records(
 
     let mut ranges = BTreeMap::new();
     for (receipt_head, package, test) in &ancestors {
-        let key = (package.clone(), test.harness.clone(), test.filter.clone(), test.workspace.clone());
+        let key = (package.clone(), test.executed_target(), test.filter.clone(), test.workspace.clone());
         if exact.contains_key(&key) {
             continue;
         }
@@ -388,7 +482,7 @@ pub fn passing_test_records(
 
     let mut voided = Vec::new();
     for (receipt_head, package, test) in ancestors {
-        let key = (package.clone(), test.harness.clone(), test.filter.clone(), test.workspace.clone());
+        let key = (package.clone(), test.executed_target(), test.filter.clone(), test.workspace.clone());
         if exact.contains_key(&key) {
             continue;
         }
@@ -471,13 +565,51 @@ pub(super) fn read_passing_test_record(
         || record.no_default_features
         || record.workspace.is_some()
         || !test.workspace.as_deref().is_none_or(relative_cargo_path)
-        || !named_filter(&test.filter)
         || test.count == 0
         || test
             .harness
             .as_ref()
             .is_some_and(|harness| !valid_package(harness))
     {
+        return None;
+    }
+    if let Some(ran) = &test.ran {
+        let Selection::Test { package: ran_package, target, filter, workspace } = ran else {
+            return None;
+        };
+        if record.packages.as_slice() != [ran_package.as_str()]
+            || package_selector(ran_package).is_none()
+            || &test.workspace != workspace
+            || test.requested.as_ref().is_some_and(|req| !matches!(req, Selection::Test { .. }))
+        {
+            return None;
+        }
+        let shape_ok = match (target, filter.as_deref()) {
+            (TestTarget::AllTargets, None) => {
+                test.filter.is_empty()
+                    && test.harness.is_none()
+                    && test.widened.as_ref().is_some_and(widened::valid)
+            }
+            (TestTarget::Lib, Some(filter)) => {
+                test.harness.is_none()
+                    && test.filter == filter
+                    && named_filter(filter)
+                    && test.widened.is_none()
+            }
+            (TestTarget::Test(harness), Some(filter)) => {
+                test.harness.as_deref() == Some(harness.as_str())
+                    && valid_package(harness)
+                    && test.filter == filter
+                    && named_filter(filter)
+                    && test.widened.is_none()
+            }
+            _ => false,
+        };
+        let package = ran_package.clone();
+        return (shape_ok && entry.path() == selection_receipt_path(cas_root, repo, &record.head, ran))
+            .then_some((record.head, Some(package), test));
+    }
+    if !named_filter(&test.filter) {
         return None;
     }
     // Adapter-only stability receipts share ancestry/input validation, but
@@ -965,6 +1097,18 @@ pub fn record_passing_test_for_tests(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+pub fn record_passing_harness_test_for_tests(
+    cas_root: &Path,
+    repo: &Path,
+    head: &str,
+    package: &str,
+    harness: Option<&str>,
+    filter: &str,
+) {
+    record_rust_target_pass_for_tests(cas_root, repo, head, package, harness, filter, None);
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn record_rust_pass_for_tests(
     cas_root: &Path,
     repo: &Path,
@@ -973,26 +1117,44 @@ pub fn record_rust_pass_for_tests(
     filter: &str,
     stability: Option<stability::Proof>,
 ) {
+    record_rust_target_pass_for_tests(cas_root, repo, head, package, None, filter, stability);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn record_rust_target_pass_for_tests(
+    cas_root: &Path,
+    repo: &Path,
+    head: &str,
+    package: &str,
+    harness: Option<&str>,
+    filter: &str,
+    stability: Option<stability::Proof>,
+) {
     let repo = repo.canonicalize().expect("canonical repo");
-    let test = TargetedTest {
+    let ran = Selection::Test {
         package: package.to_string(),
-        harness: None,
-        filter: filter.to_string(),
+        target: harness.map_or(TestTarget::Lib, |name| TestTarget::Test(name.to_string())),
+        filter: Some(filter.to_string()),
+        workspace: None,
     };
-    let path = test_receipt_path(cas_root, &repo, head, &test);
+    let path = selection_receipt_path(cas_root, &repo, head, &ran);
     std::fs::create_dir_all(path.parent().expect("receipt directory"))
         .expect("create receipt directory");
     let record = CheckReceipt {
-        no_default_features: false, target: None,
+        no_default_features: false,
+        target: None,
+        ran: None,
         head: head.to_string(),
         repo,
         packages: vec![package.to_string()],
         workspace: None,
         test: Some(TestReceipt {
             filter: filter.to_string(),
-            harness: None,
+            harness: harness.map(str::to_owned),
             count: 1,
             workspace: None,
+            ran: Some(ran),
+            requested: None,
             stability,
             widened: None,
             selected_log: None,

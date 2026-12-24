@@ -286,26 +286,44 @@ fn listed_park_refusals(
             )));
         }
     }
-    // cas-bc25: a repair verdict that named failing tests also named their
-    // class; park needs a passing capped run of all of it at this tip.
-    if let Some(class) = recorded_class_audit(cas_root, &task.id)
-        && !crate::tools::core::task::repair_class::receipts_cover_class(&passing.filters(), &class)
-    {
-        // cas-8a5c: name the Cargo targets that register the class; an
-        // integration module is not in --lib.
-        let targets = crate::factory_worker_check::stability::rust::class_targets(proof_repo, head, changed_paths, &class)
-            .unwrap_or_default();
-        let commands = if targets.is_empty() {
-            format!("`cas factory worker-check --cas-root {} -- nextest run -p <crate> <--lib | --test <harness>> -E '{class}'`, choosing the Cargo target that registers it", cas_root.display())
-        } else {
-            targets.iter().map(|(package, harness)| format!("`cas factory worker-check --cas-root {} -- nextest run -p {package} {} -E '{class}'`", cas_root.display(),
-                harness.as_ref().map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"))))
-                .collect::<Vec<_>>().join("; ")
-        };
-        refusals.push(crate::gates::tag("G-61", format!(
-            "CLASS_AUDIT_REQUIRED: task {} was sent back with class audit `{class}`, and no passing capped receipt at {short} runs all of it. Run it through the capped runner ({commands}), fix what fails, then retry park.",
-            task.id,
-        )));
+    // cas-bc25, cas-6803: a repair verdict that named failing tests also named
+    // their class; park needs non-widened passing receipts in each owning
+    // package and Cargo target at this tip.
+    if let Some(class) = recorded_class_audit(cas_root, &task.id) {
+        let targets = crate::factory_worker_check::stability::rust::class_target_operands(
+            proof_repo, head, changed_paths, &class,
+        )
+        .unwrap_or_default();
+        let filters = passing.filters();
+        if !crate::tools::core::task::repair_class::receipts_cover_class(&filters, &targets, &class) {
+            let (missing_targets, unresolved) =
+                crate::tools::core::task::repair_class::uncovered_class_targets(&filters, &targets, &class);
+            let mut commands: Vec<String> = missing_targets
+                .iter()
+                .map(|((package, harness), operands)| {
+                    let filter = operands.join(" | ");
+                    let target_arg = harness
+                        .as_ref()
+                        .map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"));
+                    format!(
+                        "`cas factory worker-check --cas-root {} -- nextest run -p {package} {target_arg} -E '{filter}'`",
+                        cas_root.display(),
+                    )
+                })
+                .collect();
+            if !unresolved.is_empty() {
+                let filter = unresolved.join(" | ");
+                commands.push(format!(
+                    "`cas factory worker-check --cas-root {} -- nextest run -p <crate> <--lib | --test <harness>> -E '{filter}'`, choosing the Cargo target that registers it",
+                    cas_root.display(),
+                ));
+            }
+            refusals.push(crate::gates::tag("G-61", format!(
+                "CLASS_AUDIT_REQUIRED: task {} was sent back with class audit `{class}`, and no passing capped receipt at {short} runs all of it. Run it through the capped runner ({}), fix what fails, then retry park.",
+                task.id,
+                commands.join("; "),
+            )));
+        }
     }
     let tested = passing.packages();
     let untested = untested_changed_crates(proof_repo, changed_paths, &tested);
@@ -1198,6 +1216,212 @@ mod tests {
         let class = refusals.iter().find(|refusal| refusal.contains("CLASS_AUDIT_REQUIRED")).expect("class refusal");
         assert!(class.contains("-p cas --test integration_factory -E"), "{class}");
         assert!(!class.contains("--lib"), "{class}");
+
+        // cas-6803: a --lib receipt matching the exact filter text (even with a
+        // same-named lib test), a wrong-package receipt, or a widened whole-crate
+        // receipt cannot satisfy a class registered in --test integration_factory.
+        let class_filter = "test(factory_mcp_ops_test::test_assignment_) | test(factory_mcp_ops_test::)";
+        crate::factory_worker_check::record_passing_test_for_tests(&root, git_repo.path(), &head, "cas", class_filter);
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, git_repo.path(), &head, "other-crate", Some("integration_factory"), class_filter,
+        );
+        let widened_sel = crate::factory_worker_check::Selection::Test {
+            package: "cas".into(),
+            target: crate::factory_worker_check::TestTarget::AllTargets,
+            filter: None,
+            workspace: None,
+        };
+        let canonical = git_repo.path().canonicalize().unwrap();
+        let widened_path = crate::factory_worker_check::selection_receipt_path(&root, &canonical, &head, &widened_sel);
+        std::fs::create_dir_all(widened_path.parent().unwrap()).unwrap();
+        std::fs::write(&widened_path, serde_json::to_vec(&crate::factory_worker_check::CheckReceipt {
+            head: head.clone(),
+            repo: canonical,
+            packages: vec!["cas".into()],
+            workspace: None,
+            no_default_features: false,
+            target: None,
+            ran: None,
+            test: Some(crate::factory_worker_check::TestReceipt {
+                filter: String::new(),
+                harness: None,
+                count: 1,
+                workspace: None,
+                ran: Some(widened_sel),
+                requested: None,
+                stability: None,
+                widened: Some(crate::factory_worker_check::widened::Proof {
+                    runner: "nextest".into(),
+                    scope: crate::factory_worker_check::widened::Scope::Crate("cas".into()),
+                    reason: "widened:unclassified-rust-input".into(),
+                    configs: Default::default(),
+                }),
+                selected_log: None,
+                host_path_opt_out: None,
+                supervisor_recorded: None,
+            }),
+        }).unwrap()).unwrap();
+        let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &head, "main", None);
+        assert!(
+            refusals.iter().any(|refusal| refusal.contains("CLASS_AUDIT_REQUIRED")),
+            "lib, wrong-package, and widened receipts must not cover integration_factory: {refusals:?}"
+        );
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, git_repo.path(), &head, "cas", Some("integration_factory"), class_filter,
+        );
+        let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &head, "main", None);
+        assert!(
+            !refusals.iter().any(|refusal| refusal.contains("CLASS_AUDIT_REQUIRED")),
+            "matching package+harness receipt clears the class gate: {refusals:?}"
+        );
+
+        // Same-named test in both --lib and --test integration_factory: --lib alone
+        // leaves the integration harness uncovered and prescribes only that harness.
+        std::fs::write(
+            git_repo.path().join("cas-cli/src/lib.rs"),
+            "pub fn f() { let _ = 2; }\nmod factory_mcp_ops_test { #[test] fn test_assignment_allows() {} }\n",
+        ).unwrap();
+        git(&["commit", "-qam", "same-named lib test"]);
+        let shared_head = git(&["rev-parse", "HEAD"]);
+        crate::store::open_task_store(&root).unwrap().patch_execution_state(
+            &task.id, &serde_json::json!({"class_audit": "test(factory_mcp_ops_test::)"}),
+        ).unwrap();
+        crate::factory_worker_check::record_passing_test_for_tests(
+            &root, git_repo.path(), &shared_head, "cas", "test(factory_mcp_ops_test::)",
+        );
+        let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &shared_head, "main", None);
+        let class = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("harness still uncovered");
+        assert!(class.contains("-p cas --test integration_factory -E 'test(factory_mcp_ops_test::)'"), "{class}");
+        assert!(!class.contains("--lib"), "already-covered --lib should not be re-prescribed: {class}");
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, git_repo.path(), &shared_head, "cas", Some("integration_factory"), "test(factory_mcp_ops_test::)",
+        );
+        let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &shared_head, "main", None);
+        assert!(
+            !refusals.iter().any(|r| r.contains("CLASS_AUDIT_REQUIRED")),
+            "running prescribed integration harness clears the gate: {refusals:?}"
+        );
+    }
+
+    /// cas-6803: an uncertain crate with a recorded class_audit prescribes
+    /// `--all-targets` for the crate scope and `--test h` for the class, never
+    /// letting the widened receipt or a wrong-target receipt clear the class.
+    #[test]
+    fn uncertain_crate_class_audit_prescribes_both_and_requires_target_match_cas_6803() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        let repo = root.join("worktrees/uncertain-class");
+        std::fs::create_dir_all(repo.join("src/fixtures")).unwrap();
+        std::fs::create_dir_all(repo.join("tests")).unwrap();
+        let git = |args: &[&str]| {
+            let output = crate::bounded_process::Command::new("git").current_dir(&repo)
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nautotests = false\n[[test]]\nname = \"h\"\npath = \"tests/h.rs\"\n",
+        ).unwrap();
+        std::fs::write(repo.join("src/lib.rs"), "mod uncertain;\n").unwrap();
+        std::fs::write(repo.join("src/uncertain.rs"), "#[path = \"fixtures/a.rs\"] mod nested;\n").unwrap();
+        std::fs::write(repo.join("src/fixtures/a.rs"), "#[test] fn opaque() {}\n").unwrap();
+        std::fs::write(repo.join("tests/h.rs"), "#[test] fn class_case() {}\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["update-ref", "refs/remotes/origin/main", &base]);
+        std::fs::write(repo.join("src/uncertain.rs"), "#[path = \"fixtures/\\u{0061}.rs\"] mod nested;\n").unwrap();
+        git(&["commit", "-qam", "uncertain change"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let changed = vec!["src/uncertain.rs".to_string()];
+
+        let mut task = Task::new("cas-6803-rec".into(), "uncertain class recovery".into());
+        task.notes = "[2026-12-24 10:00] ✅ DECISION no changelog: fixture".into();
+        let store = crate::store::open_task_store(&root).unwrap();
+        store.add(&task).unwrap();
+        store.patch_execution_state(&task.id, &serde_json::json!({"class_audit": "test(class_)"})).unwrap();
+
+        let widened_sel = crate::factory_worker_check::Selection::Test {
+            package: "fixture".into(),
+            target: crate::factory_worker_check::TestTarget::AllTargets,
+            filter: None,
+            workspace: None,
+        };
+        let parse_prescribed = |text: &str| {
+            let (_, after) = text.split_once("cas factory worker-check ").expect("prescribed command");
+            let (_, rest) = after.split_once(" -- ").expect("runner separator");
+            let end = ["`", ". ", "; "].iter().filter_map(|sep| rest.find(sep)).min().unwrap_or(rest.len());
+            let args: Vec<String> = rest[..end]
+                .split_whitespace()
+                .map(|part| part.trim_matches('\'').to_owned())
+                .collect();
+            crate::factory_worker_check::Selection::parse(&args).expect("prescribed command must parse")
+        };
+
+        let refusals = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+        let widen_refusal = refusals.iter().find(|r| r.contains("FOCUSED PROOF REQUIRED")).expect("widened refusal");
+        assert_eq!(parse_prescribed(widen_refusal), widened_sel);
+        let class_refusal = refusals.iter().find(|r| r.contains("CLASS_AUDIT_REQUIRED")).expect("class refusal");
+        assert_eq!(
+            parse_prescribed(class_refusal),
+            crate::factory_worker_check::Selection::Test {
+                package: "fixture".into(),
+                target: crate::factory_worker_check::TestTarget::Test("h".into()),
+                filter: Some("test(class_)".into()),
+                workspace: None,
+            }
+        );
+
+        // A widened whole-crate receipt clears the crate scope but never satisfies class_audit.
+        let canonical = repo.canonicalize().unwrap();
+        let path = crate::factory_worker_check::selection_receipt_path(&root, &canonical, &head, &widened_sel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let record = crate::factory_worker_check::CheckReceipt {
+            head: head.clone(),
+            repo: canonical,
+            packages: vec!["fixture".into()],
+            workspace: None,
+            no_default_features: false,
+            target: None,
+            ran: None,
+            test: Some(crate::factory_worker_check::TestReceipt {
+                filter: String::new(),
+                harness: None,
+                count: 2,
+                workspace: None,
+                ran: Some(widened_sel),
+                requested: None,
+                stability: None,
+                widened: Some(crate::factory_worker_check::widened::Proof {
+                    runner: "nextest".into(),
+                    scope: crate::factory_worker_check::widened::Scope::Crate("fixture".into()),
+                    reason: "widened:unclassified-rust-input".into(),
+                    configs: Default::default(),
+                }),
+                selected_log: None,
+                host_path_opt_out: None,
+                supervisor_recorded: None,
+            }),
+        };
+        std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let after_widen = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+        assert!(!after_widen.iter().any(|r| r.contains("FOCUSED PROOF REQUIRED")), "{after_widen:?}");
+        assert!(after_widen.iter().any(|r| r.contains("CLASS_AUDIT_REQUIRED")), "{after_widen:?}");
+
+        // A --lib receipt matching the filter text still cannot satisfy --test h.
+        crate::factory_worker_check::record_passing_test_for_tests(&root, &repo, &head, "fixture", "test(class_)");
+        let after_lib = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+        assert!(after_lib.iter().any(|r| r.contains("CLASS_AUDIT_REQUIRED")), "{after_lib:?}");
+
+        // The prescribed --test h receipt clears the gate while the widened receipt stays valid.
+        crate::factory_worker_check::record_passing_harness_test_for_tests(
+            &root, &repo, &head, "fixture", Some("h"), "test(class_)",
+        );
+        let after_class = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
+        assert!(after_class.is_empty(), "{after_class:?}");
     }
 
     #[test]

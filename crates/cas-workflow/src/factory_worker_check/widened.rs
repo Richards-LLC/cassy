@@ -233,7 +233,7 @@ pub fn commands(cas_root: &Path, repo: &Path, paths: &[String], scopes: &[Scope]
                 .collect();
         }
         if let Scope::Crate(package) = scope {
-            return vec![format!("cas factory worker-check --cas-root {} -- nextest run -p {package} --lib -E 'test({package})'", cas_root.display())];
+            return vec![format!("cas factory worker-check --cas-root {} -- nextest run -p {package} --all-targets", cas_root.display())];
         }
         if let Scope::Related(path) = scope {
             let runner = if let Some((runner, _)) = javascript::related_tests(repo, path) {
@@ -284,9 +284,9 @@ pub fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof, count: u64
     let selection = TargetedTest { package: proof.runner.clone(), harness: None, filter: format!("test(widened_{key})") };
     let path = test_receipt_path(cas_root, &repo.canonicalize()?, head, &selection);
     let receipt = CheckReceipt { head: head.into(), repo: repo.canonicalize()?, packages: Vec::new(),
-        no_default_features: false, target: None, workspace: None,
+        no_default_features: false, target: None, workspace: None, ran: None,
         test: Some(TestReceipt { filter: selection.filter, harness: None, count, stability: None,
-            workspace: None,
+            workspace: None, ran: None, requested: None,
             widened: Some(proof), selected_log: None, host_path_opt_out: None, supervisor_recorded: None }) };
     std::fs::create_dir_all(path.parent().context("widened receipt directory")?)?;
     std::fs::write(path, serde_json::to_vec(&receipt)?)?;

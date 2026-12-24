@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::bounded_process::{Deadline, run_command};
-use crate::factory_worker_check::{PassingTests, TestReceipt};
+use crate::factory_worker_check::{PassingTests, TestReceipt, TestTarget};
 
 const LANE_SCRIPT: &str = "scripts/ci-test-impact.py";
 const LANE_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
@@ -49,10 +49,17 @@ impl Suite {
     /// Every printed name ran, in one receipt or several.
     fn ran(&self, records: &[(String, Option<String>, TestReceipt)]) -> bool {
         fn names(filter: &str) -> impl Iterator<Item = &str> { filter.split('|').map(str::trim) }
+        let expected_target = self
+            .harness()
+            .map_or(TestTarget::Lib, |harness| TestTarget::Test(harness.to_owned()));
         let ran: std::collections::BTreeSet<_> = records.iter()
-            .filter(|(_, package, test)| package.as_deref() == Some(self.package())
-                && test.harness.as_deref() == self.harness() && !test.filter.contains('&'))
-            .flat_map(|(_, _, test)| names(&test.filter)).collect();
+            .filter(|(_, package, test)| test.widened.is_none()
+                && package.as_deref() == Some(self.package())
+                && test.executed_target().as_ref() == Some(&expected_target))
+            .filter_map(|(_, _, test)| test.executed_filter())
+            .filter(|filter| !filter.contains('&'))
+            .flat_map(names)
+            .collect();
         self.args.last().is_some_and(|filter| names(filter).all(|name| ran.contains(name)))
     }
 }

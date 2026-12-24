@@ -47,7 +47,7 @@ fi
 test "$PWD" = '{app}' && test -f widget/Cargo.toml || exit 1
 case "$*" in
     'check -p widget --tests') ;;
-    'nextest run -p widget --test smoke -E test(=smoke)'|'nextest run -p widget --status-level pass --test smoke -E test(=smoke) --retries 0')
+    'nextest run -p widget --test smoke -E test(=smoke)'|'nextest run -p widget --test smoke -E test(=smoke) --status-level pass --retries 0')
         printf '%s\n' 'PASS [ 0.01s] (1/1) widget::smoke smoke' 'Summary [ 0.01s] 1 test run: 1 passed, 0 skipped' ;;
     *) exit 1 ;;
 esac"#, app = app.display()));
@@ -219,8 +219,21 @@ PY"#, seeded_failure = if seeded_failure { "True" } else { "False" }));
         } else {
             result.unwrap();
             assert_eq!(std::fs::read_to_string(repo.join("target/attempts")).unwrap(), "1");
-            let path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &fixture_head(&repo), &targeted_test(&args).unwrap());
+            let requested = Selection::parse(&args).unwrap();
+            let expected_ran = if mixed { requested.widen() } else { requested.clone() };
+            let canonical = repo.canonicalize().unwrap();
+            let head = fixture_head(&repo);
+            let path = selection_receipt_path(&root, &canonical, &head, &expected_ran);
+            if mixed {
+                assert!(!selection_receipt_path(&root, &canonical, &head, &requested).exists(),
+                    "widened run must key its receipt by hash(ran), never hash(requested)");
+            }
             let receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(receipt["test"]["ran"], serde_json::to_value(&expected_ran).unwrap());
+            assert_eq!(
+                receipt["test"]["requested"],
+                if mixed { serde_json::to_value(&requested).unwrap() } else { serde_json::Value::Null }
+            );
             assert_eq!(receipt["test"]["stability"]["consecutive_passes"], 1);
             assert_eq!(receipt["test"]["stability"]["tests"][0]["name"], "owned_new");
             assert_eq!(receipt["test"]["count"], if mixed { 3 } else { 2 });
@@ -284,6 +297,8 @@ fn rust_scope_receipt_table_cas_31eb() {
 import sys
 from pathlib import Path
 args = sys.argv[1:]
+with Path('target/captured-argv').open('a') as out:
+    out.write(' '.join(args) + '\n')
 assert args[args.index('-p') + 1] == {selector:?}
 assert args[args.index('--retries') + 1] == '0'
 wide = '-E' not in args
@@ -305,9 +320,34 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
         args.extend(["-E".into(), "test(known)".into()]);
         execute_at(&root, &args, &repo, &cargo).unwrap();
         let head = fixture_head(&repo);
-        let path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(&args).unwrap());
+        let canonical = repo.canonicalize().unwrap();
+        let requested = Selection::parse(&args).unwrap();
+        let expected_ran = if unknown.is_some() { requested.widen() } else { requested.clone() };
+        let path = selection_receipt_path(&root, &canonical, &head, &expected_ran);
         let record: CheckReceipt = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let receipt = record.test.unwrap();
+        assert_eq!(receipt.ran.as_ref(), Some(&expected_ran), "{row}");
+        assert_eq!(
+            receipt.requested.as_ref(),
+            unknown.map(|_| &requested),
+            "{row}"
+        );
+        let captured = std::fs::read_to_string(repo.join("target/captured-argv")).unwrap();
+        let executed_prefix = expected_ran.cargo_args().join(" ");
+        assert!(
+            captured.trim().starts_with(&executed_prefix),
+            "{row}: captured argv `{captured}` must start with ran Selection `{executed_prefix}`"
+        );
+        if unknown.is_some() {
+            assert!(!selection_receipt_path(&root, &canonical, &head, &requested).exists(), "{row}");
+            assert!(!captured.contains("-E"), "{row}: widened argv must not pass -E: {captured}");
+            let audit = passing_test_receipts(&root, &repo, &head);
+            assert_eq!(audit.len(), 1, "{row}: {audit:?}");
+            assert!(audit[0].contains("all-targets (crate)") && audit[0].contains("[widened from:"), "{row}: {audit:?}");
+            assert!(PassingTests::new(&root, &repo, &head).filters().is_empty(), "{row}: widened receipt must not enter filters()");
+        } else {
+            assert_eq!(PassingTests::new(&root, &repo, &head).filters().len(), 1, "{row}");
+        }
         assert_eq!(receipt.stability.is_some(), known.is_some(), "{row}");
         if let Some(proof) = receipt.stability { assert_eq!(proof.consecutive_passes, 1, "{row}"); }
         assert_eq!(receipt.widened.is_some(), unknown.is_some(), "{row}");
@@ -316,6 +356,165 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
         assert_eq!(executed.lines().filter(|name| *name == "known").count(), if known.is_some() { 1 } else { 0 }, "{row}");
         assert_eq!(executed.lines().filter(|name| name.ends_with("opaque")).count(), usize::from(unknown.is_some()), "{row}");
     }
+}
+
+/// cas-6803: failed widened runs remove both `hash(ran)` and `hash(requested)`,
+/// explicit `--all-targets` is refused when classification is not uncertain, and
+/// a zero-selection fallback records only the executed whole-crate `Selection`.
+#[cfg(unix)]
+#[test]
+fn widened_failure_removes_both_keys_and_guards_all_targets_cas_6803() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
+    let root = env.home().join("project/.cas");
+    let repo = root.join("worktrees/selection-6803");
+    fixture_commit(&repo);
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("Cargo.toml"), "[package]\nname='fixture'\nversion='0.1.0'\n").unwrap();
+    std::fs::write(repo.join("src/lib.rs"), "#[test] fn real() {}\n").unwrap();
+    fixture_commit_as(&repo, "base");
+    let base = fixture_head(&repo);
+    git(&repo, &["update-ref", "refs/remotes/origin/main", &base]).unwrap();
+    std::fs::write(repo.join("src/lib.rs"), "#[test] fn real() { let _ = 1; }\n").unwrap();
+    fixture_commit_as(&repo, "ordinary change");
+    env.set_current_dir(&repo);
+    let head = fixture_head(&repo);
+    let canonical = repo.canonicalize().unwrap();
+
+    let cargo = repo.join("target/fake-cargo");
+    std::fs::create_dir_all(cargo.parent().unwrap()).unwrap();
+    fake_cargo(&cargo, r#"python3 - "$@" <<'PY'
+import sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path('target/captured-argv').open('a') as out:
+    out.write(' '.join(args) + '\n')
+if '-E' in args:
+    print('error: no tests to run')
+    raise SystemExit(4)
+if Path('target/fail-wide').exists():
+    print('        FAIL [ 0.01s] (1/1) fixture real')
+    print('     Summary [ 0.01s] 1 test run: 0 passed, 1 failed')
+    raise SystemExit(1)
+print('        PASS [ 0.01s] (1/1) fixture real')
+print('     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped')
+PY"#);
+
+    // Negative control: --all-targets is refused when the crate is not uncertain.
+    let all_targets = ["nextest", "run", "-p", "fixture", "--all-targets"].map(str::to_owned);
+    assert!(execute_at(&root, &all_targets, &repo, &cargo).is_err());
+    assert!(!repo.join("target/captured-argv").exists(), "refused --all-targets must not spawn Cargo");
+
+    // Zero-selection fallback widens to AllTargets, keys by hash(ran), and removes
+    // any stale receipt at hash(requested).
+    let args = ["nextest", "run", "-p", "fixture", "--lib", "-E", "test(missing)"].map(str::to_owned);
+    let requested = Selection::parse(&args).unwrap();
+    let widened_sel = requested.widen();
+    let requested_path = selection_receipt_path(&root, &canonical, &head, &requested);
+    let ran_path = selection_receipt_path(&root, &canonical, &head, &widened_sel);
+    record_passing_test_for_tests(&root, &repo, &head, "fixture", "test(missing)");
+    assert!(requested_path.exists());
+
+    execute_at(&root, &args, &repo, &cargo).unwrap();
+    assert!(!requested_path.exists(), "hash(requested) must be removed when run widens");
+    assert!(ran_path.exists(), "hash(ran) must hold the widened receipt");
+    let record: CheckReceipt = serde_json::from_slice(&std::fs::read(&ran_path).unwrap()).unwrap();
+    let receipt = record.test.unwrap();
+    assert_eq!(receipt.ran.as_ref(), Some(&widened_sel));
+    assert_eq!(receipt.requested.as_ref(), Some(&requested));
+    assert!(receipt.filter.is_empty() && receipt.harness.is_none());
+    assert!(PassingTests::new(&root, &repo, &head).filters().is_empty());
+    let captured = std::fs::read_to_string(repo.join("target/captured-argv")).unwrap();
+    let lines: Vec<&str> = captured.lines().collect();
+    assert_eq!(lines.len(), 2, "{captured}");
+    assert_eq!(lines[0], requested.cargo_args().join(" "));
+    assert!(lines[1].starts_with(&widened_sel.cargo_args().join(" ")) && !lines[1].contains("-E"));
+
+    // Failed widened retry removes BOTH hash(ran) and hash(requested).
+    record_passing_test_for_tests(&root, &repo, &head, "fixture", "test(missing)");
+    assert!(requested_path.exists() && ran_path.exists());
+    std::fs::write(repo.join("target/fail-wide"), "").unwrap();
+    assert!(execute_at(&root, &args, &repo, &cargo).is_err());
+    assert!(!requested_path.exists(), "failed widened run must remove hash(requested)");
+    assert!(!ran_path.exists(), "failed widened run must remove hash(ran)");
+    assert!(passing_test_receipts(&root, &repo, &head).is_empty());
+
+    // End-to-end uncertain-class recovery through the real runner:
+    // prescribed --all-targets clears widened scope, then prescribed --test h
+    // runs filtered without re-widening and preserves the widened receipt;
+    // a subsequent failure withdraws the widened receipt.
+    let urepo = root.join("worktrees/uncertain-6803");
+    fixture_commit(&urepo);
+    std::fs::create_dir_all(urepo.join("src/fixtures")).unwrap();
+    std::fs::create_dir_all(urepo.join("tests")).unwrap();
+    std::fs::write(
+        urepo.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\nautotests=false\n[[test]]\nname='h'\npath='tests/h.rs'\n",
+    ).unwrap();
+    std::fs::write(urepo.join("src/lib.rs"), "mod uncertain;\n").unwrap();
+    std::fs::write(urepo.join("src/uncertain.rs"), "#[path = \"fixtures/a.rs\"] mod nested;\n").unwrap();
+    std::fs::write(urepo.join("src/fixtures/a.rs"), "#[test] fn opaque() {}\n").unwrap();
+    std::fs::write(urepo.join("tests/h.rs"), "#[test] fn class_case() {}\n").unwrap();
+    fixture_commit_as(&urepo, "base");
+    let ubase = fixture_head(&urepo);
+    git(&urepo, &["update-ref", "refs/remotes/origin/main", &ubase]).unwrap();
+    std::fs::write(urepo.join("src/uncertain.rs"), "#[path = \"fixtures/\\u{0061}.rs\"] mod nested;\n").unwrap();
+    fixture_commit_as(&urepo, "uncertain");
+    let uhead = fixture_head(&urepo);
+    env.set_current_dir(&urepo);
+
+    let scope = widened::Scope::Crate("fixture".into());
+    let prescribed = widened::commands(&root, &urepo, &["src/uncertain.rs".into()], std::slice::from_ref(&scope), &Default::default());
+    assert_eq!(prescribed.len(), 1);
+    assert!(prescribed[0].ends_with("-- nextest run -p fixture --all-targets"), "{prescribed:?}");
+
+    let ucargo = urepo.join("target/fake-cargo");
+    std::fs::create_dir_all(ucargo.parent().unwrap()).unwrap();
+    fake_cargo(&ucargo, r#"python3 - "$@" <<'PY'
+import sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path('target/captured-argv').open('a') as out:
+    out.write(' '.join(args) + '\n')
+if Path('target/fail-class').exists():
+    print('        FAIL [ 0.01s] (1/1) fixture::h class_case')
+    print('     Summary [ 0.01s] 1 test run: 0 passed, 1 failed')
+    raise SystemExit(1)
+if '-E' not in args:
+    print('        PASS [ 0.01s] (1/2) fixture uncertain::nested::opaque')
+    print('        PASS [ 0.01s] (2/2) fixture::h class_case')
+    print('     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped')
+else:
+    print('        PASS [ 0.01s] (1/1) fixture::h class_case')
+    print('     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped')
+PY"#);
+
+    execute_at(&root, &all_targets, &urepo, &ucargo).unwrap();
+    let after_widen = PassingTests::new(&root, &urepo, &uhead);
+    assert!(widened::missing(&after_widen, std::slice::from_ref(&scope), &Default::default()).is_empty());
+    assert!(after_widen.filters().is_empty(), "widened receipt must not satisfy class filters");
+
+    let class_args = ["nextest", "run", "-p", "fixture", "--test", "h", "-E", "test(class_)"].map(str::to_owned);
+    execute_at(&root, &class_args, &urepo, &ucargo).unwrap();
+    let after_class = PassingTests::new(&root, &urepo, &uhead);
+    assert!(widened::missing(&after_class, std::slice::from_ref(&scope), &Default::default()).is_empty(),
+        "passing class run must preserve the widened crate receipt");
+    assert_eq!(
+        after_class.filters(),
+        vec![("fixture".to_owned(), TestTarget::Test("h".into()), "test(class_)".to_owned())]
+    );
+    let captured = std::fs::read_to_string(urepo.join("target/captured-argv")).unwrap();
+    let lines: Vec<&str> = captured.lines().collect();
+    assert_eq!(lines.len(), 2, "{captured}");
+    assert_eq!(lines[0], "nextest run -p fixture --retries 0");
+    assert_eq!(lines[1], "nextest run -p fixture --test h -E test(class_) --retries 0");
+
+    // A failing class run withdraws the earlier widened crate receipt too.
+    std::fs::write(urepo.join("target/fail-class"), "").unwrap();
+    assert!(execute_at(&root, &class_args, &urepo, &ucargo).is_err());
+    let after_fail = PassingTests::new(&root, &urepo, &uhead);
+    assert_eq!(widened::missing(&after_fail, std::slice::from_ref(&scope), &Default::default()), vec![scope]);
+    assert!(after_fail.filters().is_empty());
 }
 
 #[cfg(unix)]

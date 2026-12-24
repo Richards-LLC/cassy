@@ -318,33 +318,42 @@ thread_local! {
 }
 
 fn inventory(repo: &Path, head: &str, paths: &[String]) -> Result<(Vec<Test>, Vec<(String, String)>)> {
+    let tree = delivered_tree(repo, head).context("STABILITY_DELIVERY_TREE")?;
+    let manifests = paths.iter().filter(|path| path.ends_with(".rs"))
+        .filter_map(|path| tree.manifest_dir_for_source(path)).collect::<BTreeSet<_>>();
+    inventory_for_manifests(repo, head, &tree, &manifests)
+}
+
+fn inventory_for_manifests(
+    repo: &Path,
+    head: &str,
+    tree: &DeliveredTree,
+    manifests: &BTreeSet<String>,
+) -> Result<(Vec<Test>, Vec<(String, String)>)> {
     #[cfg(test)]
     INVENTORY_BUILDS.set(INVENTORY_BUILDS.get() + 1);
-    let tree = delivered_tree(repo, head).context("STABILITY_DELIVERY_TREE")?;
     let sources = tree.rust_sources(repo).context("STABILITY_SOURCE_READ")?;
     let mut parser = Parser::new();
     parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
     let mut inventory = Inventory { parser, sources: sources.iter().map(|(path, body)| (path.as_str(), body.as_str())).collect(),
         tests: Vec::new(), errors: Vec::new(), visited: BTreeSet::new(), platforms: None };
-    let manifests = paths.iter().filter(|path| path.ends_with(".rs"))
-        .filter_map(|path| tree.manifest_dir_for_source(path)).collect::<BTreeSet<_>>();
     for directory in manifests {
         let manifest_path = if directory.is_empty() { "Cargo.toml".into() } else { format!("{directory}/Cargo.toml") };
         let manifest: toml::Value = toml::from_str(&git(repo, &["show", &format!("{head}:{manifest_path}")])?)?;
         let Some(package) = manifest.get("package").and_then(|package| package.get("name")).and_then(toml::Value::as_str) else { continue; };
         let library = manifest.get("lib").and_then(|lib| lib.get("path")).and_then(toml::Value::as_str).unwrap_or("src/lib.rs");
-        let library = join(&directory, library)?;
+        let library = join(directory, library)?;
         let parent = library.rsplit_once('/').map_or("", |(parent, _)| parent);
         inventory.file(&library, "", parent, package, None)?;
         let mut harnesses = BTreeMap::new();
         for test in manifest.get("test").and_then(toml::Value::as_array).into_iter().flatten() {
             if let Some(name) = test.get("name").and_then(toml::Value::as_str) {
                 let default = format!("tests/{name}.rs");
-                harnesses.insert(name.to_owned(), join(&directory, test.get("path").and_then(toml::Value::as_str).unwrap_or(&default))?);
+                harnesses.insert(name.to_owned(), join(directory, test.get("path").and_then(toml::Value::as_str).unwrap_or(&default))?);
             }
         }
         if manifest.get("package").and_then(|package| package.get("autotests")).and_then(toml::Value::as_bool) != Some(false) {
-            let test_directory = join(&directory, "tests")?;
+            let test_directory = join(directory, "tests")?;
             for path in inventory.sources.keys() {
                 if let Some(relative) = path.strip_prefix(&format!("{test_directory}/")) {
                     if let Some(stem) = relative.strip_suffix(".rs").filter(|stem| !stem.contains('/')) {
@@ -477,11 +486,86 @@ pub fn net_changed(repo: &Path, base: &str, head: &str) -> Result<Vec<Test>> {
     changed(repo, base, head, &paths)
 }
 
-/// The Cargo targets (package, harness; `None` is the library) whose tests a
-/// class filter selects in the crates `paths` touch at `head` (cas-8a5c).
-pub fn class_targets(repo: &Path, head: &str, paths: &[String], class: &str) -> Result<BTreeSet<(String, Option<String>)>> {
-    Ok(inventory(repo, head, paths)?.0.into_iter().filter(|test| filter_matches(class, &test.identity.name))
-        .map(|test| (test.package, test.harness)).collect())
+/// The Cargo targets `(package, harness)` (`None` is `--lib`) and the class
+/// operands each target owns at `head` (cas-8a5c, cas-6803). Scans crates
+/// touched by `paths` first, falling back to other workspace crates only for
+/// operands that matched nothing in touched crates.
+pub fn class_target_operands(
+    repo: &Path,
+    head: &str,
+    paths: &[String],
+    class: &str,
+) -> Result<BTreeMap<(String, Option<String>), Vec<String>>> {
+    let operands: Vec<String> = class
+        .split('|')
+        .map(str::trim)
+        .filter(|operand| !operand.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if operands.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let tree = delivered_tree(repo, head).context("STABILITY_DELIVERY_TREE")?;
+    let touched_manifests: BTreeSet<String> = paths
+        .iter()
+        .filter(|path| path.ends_with(".rs"))
+        .filter_map(|path| tree.manifest_dir_for_source(path))
+        .collect();
+    let (tests, _) = inventory_for_manifests(repo, head, &tree, &touched_manifests)?;
+    let mut map: BTreeMap<(String, Option<String>), Vec<String>> = BTreeMap::new();
+    let mut unmatched = Vec::new();
+    for operand in &operands {
+        let mut matched = false;
+        for test in &tests {
+            if filter_matches(operand, &test.identity.name) {
+                let list = map.entry((test.package.clone(), test.harness.clone())).or_default();
+                if !list.contains(operand) {
+                    list.push(operand.clone());
+                }
+                matched = true;
+            }
+        }
+        if !matched {
+            unmatched.push(operand.as_str());
+        }
+    }
+    if !unmatched.is_empty() {
+        let sources = tree.rust_sources(repo).context("STABILITY_SOURCE_READ")?;
+        let candidate_manifests: BTreeSet<String> = sources
+            .iter()
+            .filter_map(|(path, body)| {
+                let dir = tree.manifest_dir_for_source(path)?;
+                if touched_manifests.contains(&dir) {
+                    return None;
+                }
+                let relevant = unmatched.iter().any(|operand| {
+                    let value = operand
+                        .trim_start_matches("test(")
+                        .trim_end_matches(')')
+                        .trim_start_matches('=');
+                    value
+                        .split("::")
+                        .filter(|segment| !segment.is_empty())
+                        .any(|segment| path.contains(segment) || body.contains(segment))
+                });
+                relevant.then_some(dir)
+            })
+            .collect();
+        if !candidate_manifests.is_empty() {
+            let (extra_tests, _) = inventory_for_manifests(repo, head, &tree, &candidate_manifests)?;
+            for operand in unmatched {
+                for test in &extra_tests {
+                    if filter_matches(operand, &test.identity.name) {
+                        let list = map.entry((test.package.clone(), test.harness.clone())).or_default();
+                        if !list.iter().any(|existing| existing == operand) {
+                            list.push(operand.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(map)
 }
 
 pub fn filter_matches(filter: &str, name: &str) -> bool {
@@ -523,10 +607,10 @@ pub(in crate::factory_worker_check) fn proves_declarations(
     Ok(())
 }
 
-pub fn selected_inputs(repo: &Path, base: &str, head: &str, test: &TargetedTest, package_dir: Option<&Path>) -> Result<(Vec<Test>, bool)> {
+pub fn selected_inputs(repo: &Path, base: &str, head: &str, selection: &Selection, package_dir: Option<&Path>) -> Result<(Vec<Test>, bool)> {
     #[cfg(any(test, feature = "test-support"))]
     CLASSIFICATIONS.set(CLASSIFICATIONS.get() + 1);
-    let (package, _) = package_selector(&test.package).context("test package")?;
+    let (package, _) = package_selector(selection.package()).context("test package")?;
     let paths = git_paths(repo, &["diff", "--name-only", "--no-renames", "-z", base, head, "--"])
         .context("STABILITY_DIFF_READ")?;
     let mut discovery = Discovery::default();
@@ -537,9 +621,16 @@ pub fn selected_inputs(repo: &Path, base: &str, head: &str, test: &TargetedTest,
             && owner != package { continue; }
         match discovery.changed(repo, base, head, std::slice::from_ref(&path)) {
             Ok(tests) => {
-                let (ignored, runnable) = tests.into_iter().filter(|own| own.package == package
-                    && own.harness == test.harness && filter_matches(&test.filter, &own.identity.name))
-                    .partition::<Vec<_>, _>(|own| own.ignored);
+                let (ignored, runnable) = tests.into_iter().filter(|own| {
+                    own.package == package && match selection.test_target() {
+                        Some(TestTarget::AllTargets) => true,
+                        Some(TestTarget::Lib) => own.harness.is_none()
+                            && selection.filter().is_some_and(|filter| filter_matches(filter, &own.identity.name)),
+                        Some(TestTarget::Test(harness)) => own.harness.as_deref() == Some(harness.as_str())
+                            && selection.filter().is_some_and(|filter| filter_matches(filter, &own.identity.name)),
+                        None => false,
+                    }
+                }).partition::<Vec<_>, _>(|own| own.ignored);
                 for own in ignored {
                     eprintln!("Changed test {} is #[ignore]; this run skips it and records no proof for it", own.identity.name);
                 }
@@ -657,7 +748,12 @@ mod close_latency_tests {
         assert!(widened.is_empty());
         assert!(INVENTORY_BUILDS.get() <= 2, "inventory builds: {}", INVENTORY_BUILDS.get());
 
-        let selection = TargetedTest { package: "fixture".into(), harness: None, filter: "test()".into() };
+        let selection = Selection::Test {
+            package: "fixture".into(),
+            target: TestTarget::Lib,
+            filter: Some("test()".into()),
+            workspace: None,
+        };
         INVENTORY_BUILDS.set(0);
         let (selected, uncertain) = selected_inputs(repo, &base, &head, &selection, None).unwrap();
         assert_eq!(INVENTORY_BUILDS.get(), 2);

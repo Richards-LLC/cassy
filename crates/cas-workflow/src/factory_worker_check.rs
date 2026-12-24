@@ -19,6 +19,7 @@ pub mod javascript;
 mod admission;
 mod lane_lock;
 mod receipts;
+mod selection;
 
 pub use crate::host::Application;
 
@@ -30,6 +31,7 @@ pub trait WorkerCheckHooks {
 pub use admission::*;
 pub use lane_lock::*;
 pub use receipts::*;
+pub use selection::*;
 
 #[cfg(unix)]
 static WORKER_WAIT_SIGNAL: AtomicI32 = AtomicI32::new(0);
@@ -141,12 +143,23 @@ pub struct CheckReceipt {
     /// on check receipts written before cas-23114.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The exact `Selection` executed for a compile check; absent on test and legacy receipts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran: Option<Selection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<TestReceipt>,
 }
 
 impl CheckReceipt {
     fn check_note(&self) -> String {
+        if let Some(Selection::Check { package, target, no_default_features, workspace }) = &self.ran {
+            return format!(
+                "check: PASS {} packages={package} target={} no_default_features={no_default_features}{}",
+                self.head,
+                target.as_arg(),
+                workspace_note(workspace.as_deref()),
+            );
+        }
         let target = self.target.as_deref().map(|target| format!(" target={target}")).unwrap_or_default();
         format!("check: PASS {} packages={}{target} no_default_features={}{}",
             self.head, self.packages.join(","), self.no_default_features, workspace_note(self.workspace.as_deref()))
@@ -160,6 +173,12 @@ pub struct TestReceipt {
     pub count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<PathBuf>,
+    /// The exact `Selection` executed to produce this receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran: Option<Selection>,
+    /// When widened, the caller's original `Selection` before widening.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested: Option<Selection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stability: Option<stability::Proof>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,9 +221,37 @@ struct SupervisorTestEvidence {
 }
 
 impl TestReceipt {
-    /// The Cargo target the filter ran in: an omitted harness runs `--lib`.
-    fn target_arg(&self) -> String {
-        self.harness.as_ref().map_or_else(|| "--lib".to_owned(), |harness| format!("--test {harness}"))
+    pub fn executed_target(&self) -> Option<TestTarget> {
+        match &self.ran {
+            Some(Selection::Test { target, .. }) => Some(target.clone()),
+            Some(Selection::Check { .. }) => None,
+            None => Some(self.harness.clone().map_or(TestTarget::Lib, TestTarget::Test)),
+        }
+    }
+
+    pub fn executed_filter(&self) -> Option<&str> {
+        match &self.ran {
+            Some(Selection::Test { filter, .. }) => filter.as_deref(),
+            Some(Selection::Check { .. }) => None,
+            None => (!self.filter.is_empty()).then_some(self.filter.as_str()),
+        }
+    }
+
+    /// Selection column for audit output, derived strictly from `ran`.
+    fn selection_summary(&self, package: Option<&str>) -> String {
+        if package.is_none() {
+            return self.filter.clone();
+        }
+        if let Some(ran) = &self.ran {
+            return ran.display_selection();
+        }
+        let target = self
+            .executed_target()
+            .map_or_else(|| "--lib".to_owned(), |target| target.display_arg());
+        match self.executed_filter() {
+            Some(filter) => format!("{target} {filter}"),
+            None => target,
+        }
     }
 
     fn path_note(&self) -> String {
@@ -232,6 +279,9 @@ impl TestReceipt {
             }
         }
         if let Some(proof) = &self.widened {
+            if let Some(requested) = &self.requested {
+                note.push_str(&format!(" [widened from: {}: {}]", requested.display_selection(), proof.reason));
+            }
             note.push_str(&format!(" [widened: {:?}; runner={}; passes=1]", proof.scope, proof.runner));
         }
         note
@@ -296,39 +346,10 @@ pub const MAX_CHECK_PACKAGES: usize = 1;
 /// Deliberately excludes glob/package-ID expressions, aliases, flags that
 /// broaden the scope, and arbitrary Cargo configuration or toolchains.
 pub fn check_packages(args: &[String]) -> Option<Vec<String>> {
-    check_selection(args).map(|(packages, _)| packages)
-}
-
-/// The packages and compile target (`--lib` or `--tests`) of a check.
-fn check_selection(args: &[String]) -> Option<(Vec<String>, &'static str)> {
-    let (args, _) = cargo_selection(args)?;
-    let mut packages = Vec::new();
-    let mut target_selected = None;
-    let mut no_default_features = false;
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "-p" if packages.len() < MAX_CHECK_PACKAGES && args.get(index + 1).is_some_and(|arg| valid_package(arg)) => {
-                packages.push(args[index + 1].clone());
-                index += 2;
-            }
-            "--lib" if target_selected.is_none() => {
-                target_selected = Some("--lib");
-                index += 1;
-            }
-            "--tests" if target_selected.is_none() => {
-                target_selected = Some("--tests");
-                index += 1;
-            }
-            "--no-default-features" if !no_default_features => {
-                no_default_features = true;
-                index += 1;
-            }
-            _ => return None,
-        }
+    match Selection::parse(args)? {
+        Selection::Check { package, .. } => Some(vec![package]),
+        Selection::Test { .. } => None,
     }
-    let target = target_selected?;
-    (!packages.is_empty() && (!no_default_features || target == "--lib")).then_some((packages, target))
 }
 
 /// Only positive named-test selectors may be joined by union/intersection.
@@ -414,13 +435,48 @@ fn pass_rows(run: &str) -> Vec<(&str, &str)> {
 }
 
 /// Whether a whole-crate run's log shows each of these changed tests passing.
-fn crate_run_proves(tree: (&Path, &str), log: &str, test: &TargetedTest, owned: &[stability::Identity]) -> bool {
-    let Some((name, _)) = package_selector(&test.package) else { return false };
-    let binary = test.harness.as_ref().map_or_else(|| name.to_string(), |harness| format!("{name}::{harness}"));
+fn crate_run_proves(
+    tree: (&Path, &str),
+    log: &str,
+    package: &str,
+    fallback_harness: Option<&str>,
+    owned: &[stability::Identity],
+) -> bool {
+    if owned.is_empty() {
+        return true;
+    }
+    let Some((name, _)) = package_selector(package) else { return false };
     let run = passing_run_lines(log);
-    let names = pass_rows(&run).into_iter().filter(|pass| pass.0 == binary).map(|pass| pass.1).collect::<Vec<_>>();
-    owned.is_empty() || stability::rust::proves_declarations(tree.0, tree.1, name, test.harness.as_deref(),
-        &changed_proof(owned.to_vec(), 0), &names).is_ok()
+    let rows = pass_rows(&run);
+    let owners = stability::rust::owners(tree.0, tree.1, owned).unwrap_or_default();
+    let mut by_harness: BTreeMap<Option<String>, Vec<stability::Identity>> = BTreeMap::new();
+    for identity in owned {
+        let harness = owners
+            .get(identity)
+            .filter(|(owner_pkg, _)| owner_pkg == name)
+            .map(|(_, harness)| harness.clone())
+            .unwrap_or_else(|| fallback_harness.map(str::to_owned));
+        by_harness.entry(harness).or_default().push(identity.clone());
+    }
+    by_harness.into_iter().all(|(harness, tests)| {
+        let binary = harness
+            .as_deref()
+            .map_or_else(|| name.to_string(), |harness| format!("{name}::{harness}"));
+        let names = rows
+            .iter()
+            .filter(|pass| pass.0 == binary)
+            .map(|pass| pass.1)
+            .collect::<Vec<_>>();
+        stability::rust::proves_declarations(
+            tree.0,
+            tree.1,
+            name,
+            harness.as_deref(),
+            &changed_proof(tests, 0),
+            &names,
+        )
+        .is_ok()
+    })
 }
 
 /// One passing nextest run of these changed tests.
@@ -448,53 +504,17 @@ pub fn named_filter(filter: &str) -> bool {
 }
 
 pub fn targeted_test(args: &[String]) -> Option<TargetedTest> {
-    let (args, _) = cargo_selection(args)?;
-    if args.get(..3)? != ["nextest", "run", "-p"] {
-        return None;
-    }
-    let package = args.get(3)?.clone();
-    if package_selector(&package).is_none() {
-        return None;
-    }
-    let mut index = 4;
-    let harness = match args.get(index)?.as_str() {
-        "--lib" => {
-            index += 1;
-            None
-        }
-        "--test" => {
-            let name = args.get(index + 1)?;
-            if !valid_package(name) {
-                return None;
-            }
-            index += 2;
-            Some(name.clone())
+    match Selection::parse(args)? {
+        Selection::Test { package, target, filter: Some(filter), .. } => {
+            let harness = match target {
+                TestTarget::Lib => None,
+                TestTarget::Test(harness) => Some(harness),
+                TestTarget::AllTargets => return None,
+            };
+            Some(TargetedTest { package, harness, filter })
         }
         _ => None,
-    };
-    if args.get(index)? != "-E" || args.len() != index + 2 {
-        return None;
     }
-    let filter = args[index + 1].clone();
-    named_filter(&filter).then_some(TargetedTest {
-        package,
-        harness,
-        filter,
-    })
-}
-
-/// Each side of --and must independently satisfy the named-test grammar.
-/// Manifest selection applies to the invocation, never to a single member.
-fn targeted_tests(args: &[String]) -> Option<Vec<TargetedTest>> {
-    let (args, _) = cargo_selection(args)?;
-    let mut packages = BTreeSet::new();
-    args.split(|arg| arg == "--and").map(|selection| {
-        if selection.iter().any(|arg| arg == "--manifest-path") {
-            return None;
-        }
-        let test = targeted_test(selection)?;
-        packages.insert(package_selector(&test.package)?.0.to_owned()).then_some(test)
-    }).collect()
 }
 
 /// The refusal for a Cargo command outside the package-scoped grammar.
@@ -512,7 +532,7 @@ fn admission_refusal(args: &[String]) -> &'static str {
 }
 
 pub fn allowed_args(args: &[String]) -> bool {
-    check_packages(args).is_some() || targeted_tests(args).is_some() || javascript::allowed_args(args)
+    Selection::parse_invocation(args).is_some() || javascript::allowed_args(args)
 }
 
 fn cargo_workspace(repo: &Path, cwd: &Path, manifest: Option<&Path>, cargo: &Path) -> Result<PathBuf> {
@@ -567,17 +587,17 @@ fn nested_package(repo: &Path, workspace: &Path, package: &str) -> Result<Option
 
 /// Use the same explicit [[test]] name/path inventory as cas-test-targets.py;
 /// auto-discovered suites and source-module aliases are not harness names.
-fn validate_harness(repo: &Path, test: &TargetedTest) -> Result<()> {
-    let Some(harness) = &test.harness else {
+fn validate_harness(repo: &Path, selection: &Selection) -> Result<()> {
+    let Some(harness) = selection.harness() else {
         return Ok(());
     };
-    let (path, value) = package_manifest(repo, &test.package)?;
+    let (path, value) = package_manifest(repo, selection.package())?;
     let found = value
         .get("test")
         .and_then(toml::Value::as_array)
         .is_some_and(|targets| {
             targets.iter().any(|target| {
-                target.get("name").and_then(toml::Value::as_str) == Some(harness.as_str())
+                target.get("name").and_then(toml::Value::as_str) == Some(harness)
                     && target
                         .get("path")
                         .and_then(toml::Value::as_str)
@@ -602,7 +622,7 @@ fn validate_harness(repo: &Path, test: &TargetedTest) -> Result<()> {
     if !found && !discovered {
         bail!(
             "Worker test refused: {harness} is not an explicit test harness in {} (cas-test-targets.py inventory)",
-            test.package
+            selection.package()
         );
     }
     Ok(())
@@ -650,12 +670,6 @@ fn package_manifest(repo: &Path, package: &str) -> Result<(PathBuf, toml::Value)
         }
     }
     bail!("Worker test refused: package {package} not found in workspace")
-}
-
-fn same_workspace_package(repo: &Path, left: &str, right: &str) -> bool {
-    left == right || (package_selector(left).map(|(name, _)| name) == package_selector(right).map(|(name, _)| name)
-        && package_manifest(repo, left).ok().zip(package_manifest(repo, right).ok())
-            .is_some_and(|((left, _), (right, _))| left == right))
 }
 
 /// Receipt keys follow the registered worker's actual checkout, including
@@ -758,11 +772,17 @@ pub fn record_supervisor_test(
     if workspace_id != nested_workspace(&tested_repo, &tested_workspace) {
         bail!("task checkout and tested checkout selected different Cargo workspaces");
     }
-    package_manifest(&workspace, &test.package)?;
-    validate_harness(&workspace, &test)?;
-    let package_dir = nested_package(&repo, &workspace, &test.package)?;
+    let ran = Selection::Test {
+        package: test.package.clone(),
+        target: test.harness.clone().map_or(TestTarget::Lib, TestTarget::Test),
+        filter: Some(test.filter.clone()),
+        workspace: workspace_id.map(Path::to_path_buf),
+    };
+    package_manifest(&workspace, ran.package())?;
+    validate_harness(&workspace, &ran)?;
+    let package_dir = nested_package(&repo, &workspace, ran.package())?;
     let _lane = lock_supervisor_receipt_lane(&root, &repo)?;
-    let path = scoped_test_receipt_path(&root, &repo, &evidence.head, &test, workspace_id);
+    let path = selection_receipt_path(&root, &repo, &evidence.head, &ran);
     // Just like an executed retry, failed evidence invalidates only this
     // exact command's earlier receipt, never another selection's proof.
     match std::fs::remove_file(&path) {
@@ -775,7 +795,7 @@ pub fn record_supervisor_test(
     let config = crate::config::Config::load(&root)?.factory();
     let target = task.deliverables.work_target.as_ref()
         .map(|work| work.target_branch.clone()).or(config.epic_base_branch);
-    let (owned, _) = stability::rust::selected_inputs(&repo, &diff_base(&repo, target.as_deref())?, &evidence.head, &test, package_dir.as_deref())?;
+    let (owned, _) = stability::rust::selected_inputs(&repo, &diff_base(&repo, target.as_deref())?, &evidence.head, &ran, package_dir.as_deref())?;
     let identities = owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
     let withdrawn = stability::invalidate(&root, &repo, &evidence.head, &identities)?;
     if evidence.exit_code != 0 {
@@ -849,6 +869,7 @@ pub fn record_supervisor_test(
     let record = CheckReceipt {
         no_default_features: false, target: None,
         workspace: None,
+        ran: None,
         head: evidence.head,
         repo,
         packages: vec![test.package],
@@ -857,6 +878,8 @@ pub fn record_supervisor_test(
             harness: test.harness,
             count,
             workspace: workspace_id.map(Path::to_path_buf),
+            ran: Some(ran),
+            requested: None,
             stability,
             widened: None,
             selected_log: Some(provenance.log_path.clone()),
@@ -866,11 +889,10 @@ pub fn record_supervisor_test(
     };
     let proof = record.test.as_ref().expect("test receipt");
     let receipt = format!(
-        "test: PASS {} {} {} {} {}{}",
+        "test: PASS {} {} {} {}{}",
         record.head,
         record.packages[0],
-        proof.target_arg(),
-        proof.filter,
+        proof.selection_summary(Some(&record.packages[0])),
         proof.count,
         proof.path_note()
     );
@@ -963,12 +985,12 @@ pub const HOST_PATH_OPT_OUT: &str = "CAS_WORKER_TEST_ALLOW_HOST_PATH";
 const HEADFUL_FILTER: &str = "test(=e2e::factory_tui_headful::factory_tui_headful_reuse_window)";
 
 /// Compose the existing explicit opt-ins rather than weakening default test isolation.
-fn live_headful_mode(test: Option<&TargetedTest>, isolated_test_env: Option<&Path>, host_reason: Option<&str>) -> Result<bool> {
+fn live_headful_mode(test: Option<&Selection>, isolated_test_env: Option<&Path>, host_reason: Option<&str>) -> Result<bool> {
     if std::env::var_os("CAS_HEADFUL_E2E").as_deref() != Some(std::ffi::OsStr::new("1")) {
         return Ok(false);
     }
-    if !test.is_some_and(|test| test.package == "cas"
-        && test.harness.as_deref() == Some("e2e_test") && test.filter == HEADFUL_FILTER)
+    if !test.is_some_and(|test| test.package() == "cas"
+        && test.harness() == Some("e2e_test") && test.filter() == Some(HEADFUL_FILTER))
     {
         bail!("Live headful requires the exact e2e_test selection {HEADFUL_FILTER} in package cas");
     }
@@ -1229,7 +1251,8 @@ pub fn validate_test_environment(args: &[String], test_env: &[String]) -> Result
         return Ok(());
     }
     if !test_env.is_empty()
-        && (targeted_tests(args).is_none() || test_env.iter().any(|spec| test_environment_spec(spec).is_none()))
+        && (!matches!(Selection::parse_invocation(args), Some((ParsedInvocation::Tests(_), _)))
+            || test_env.iter().any(|spec| test_environment_spec(spec).is_none()))
     {
         bail!("Test environment overrides require named targeted tests and allowlisted HOME, Rust home, Git identity/config or CI inputs");
     }
@@ -1557,11 +1580,13 @@ struct LogicalCheck {
 }
 
 struct TestRun {
-    test: TargetedTest,
+    ran: Selection,
+    requested: Option<Selection>,
     owned: Vec<stability::rust::Test>,
     prior: Vec<stability::Proof>,
     widened: Option<widened::Proof>,
-    receipt: PathBuf,
+    withdraw_crate_scope: bool,
+    ran_receipt: PathBuf,
     log: tempfile::NamedTempFile,
     count: tempfile::TempPath,
 }
@@ -1578,18 +1603,15 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     validate_test_environment(args, test_env)?;
     let original_args = args;
-    let (args, manifest) = cargo_selection(args).with_context(|| admission_refusal(args))?;
-    let tests = targeted_tests(original_args).unwrap_or_default();
-    let testing = !tests.is_empty();
-    let grouped = tests.len() > 1;
+    let (invocation, manifest) = Selection::parse_invocation(original_args)
+        .with_context(|| admission_refusal(original_args))?;
+    let testing = matches!(&invocation, ParsedInvocation::Tests(_));
+    let grouped = matches!(&invocation, ParsedInvocation::Tests(tests) if tests.len() > 1);
     if let Some(directory) = isolated_test_env {
         if !testing || !directory.is_absolute() || !directory.is_dir() {
             bail!("Isolated worker test environment needs a named targeted test and an existing absolute private XDG_CONFIG_HOME directory");
         }
     }
-    let check = if testing { None } else {
-        Some(check_selection(original_args).with_context(|| admission_refusal(original_args))?)
-    };
     let repo = PathBuf::from(git(cwd, &["rev-parse", "--show-toplevel"])?).canonicalize()?;
     let cas_root = cas_root.canonicalize()?;
     // Check only isolated, seeded worker caches; never use a shared target.
@@ -1634,48 +1656,110 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         logical.lane = Some(lane);
     }
     crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
-    let no_default_features = args.iter().any(|arg| arg == "--no-default-features");
-    let check_path = check.as_ref().map(|(packages, target)|
-        check_receipt_path(&cas_root, &repo, &head, no_default_features, workspace_id, Some((packages, target))));
-    let receipts = tests.iter().map(|test| scoped_test_receipt_path(&cas_root, &repo, &head, test, workspace_id)).collect::<Vec<_>>();
+    let (check, tests) = match invocation {
+        ParsedInvocation::Check(sel) => (Some(sel.with_workspace(workspace_id.map(Path::to_path_buf))), Vec::new()),
+        ParsedInvocation::Tests(tests) => (
+            None,
+            tests.into_iter().map(|sel| sel.with_workspace(workspace_id.map(Path::to_path_buf))).collect(),
+        ),
+    };
+    let check_path = check.as_ref().map(|sel| selection_receipt_path(&cas_root, &repo, &head, sel));
+    let initial_receipts = tests
+        .iter()
+        .map(|sel| selection_receipt_path(&cas_root, &repo, &head, sel))
+        .collect::<Vec<_>>();
     if grouped {
-        update_withdrawals(&cas_root, &repo, &head, &receipts, true)?;
+        update_withdrawals(&cas_root, &repo, &head, &initial_receipts, true)?;
     }
     let mut runs = Vec::new();
-    for (test, receipt) in tests.into_iter().zip(&receipts) {
-        validate_harness(&workspace, &test)?;
-        let package_dir = nested_package(&repo, &workspace, &test.package)?;
+    for requested in tests {
+        validate_harness(&workspace, &requested)?;
+        let package_dir = nested_package(&repo, &workspace, requested.package())?;
         let classified = with_classification_progress(
             std::time::Duration::from_secs(30),
-            &test.package,
+            requested.package(),
             |line| eprintln!("{line}"),
-            || stability::rust::selected_inputs(&repo, base.as_deref().expect("test base"), &head, &test, package_dir.as_deref()));
-        let (mut owned, reason) = match classified {
+            || stability::rust::selected_inputs(&repo, base.as_deref().expect("test base"), &head, &requested, package_dir.as_deref()));
+        let (mut owned, uncertain_reason) = match classified {
             Ok((tests, uncertain)) => (tests, uncertain.then(|| "widened:unclassified-rust-input".to_owned())),
             Err(error) if error.downcast_ref::<stability::rust::MissingTest>().is_some() => {
                 bail!(crate::gates::tag("G-61", format!("CHANGED_TEST_DISCOVERY_FAILED: {error:#}")));
             }
             Err(error) => {
-                eprintln!("Changed-test classification uncertain ({error:#}); widening to crate {} for one capped pass", test.package);
+                eprintln!("Changed-test classification uncertain ({error:#}); widening to crate {} for one capped pass", requested.package());
                 (Vec::new(), Some(format!("widened:{error:#}")))
             }
         };
-        let reason = if crate_run {
+        let scope = widened::Scope::Crate(
+            package_selector(requested.package()).expect("validated package selector").0.into(),
+        );
+        let explicit_all_targets = matches!(requested.test_target(), Some(TestTarget::AllTargets));
+        let (ran, requested_for_receipt, widened, withdraw_crate_scope) = if explicit_all_targets {
+            let Some(reason) = uncertain_reason else {
+                bail!(crate::gates::tag("G-61", format!(
+                    "Whole-crate --all-targets runs require uncertain changed-test classification for {}; run a named test with --lib or --test <harness> and -E 'test(...)' instead",
+                    requested.package(),
+                )));
+            };
+            (
+                requested.clone(),
+                None,
+                Some(widened::Proof { runner: "nextest".into(), scope: scope.clone(), reason, configs: Default::default() }),
+                true,
+            )
+        } else if crate_run {
             owned.clear();
-            Some(widened::ZERO_SELECTION_REASON.to_owned())
-        } else { reason };
-        let widened = if let Some(reason) = reason {
-            let scope = widened::Scope::Crate(package_selector(&test.package).expect("validated package selector").0.into());
-            logical.withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
-            Some(widened::Proof { runner: "nextest".into(), scope, reason, configs: Default::default() })
-        } else { None };
+            (
+                requested.widen(),
+                Some(requested.clone()),
+                Some(widened::Proof {
+                    runner: "nextest".into(),
+                    scope: scope.clone(),
+                    reason: widened::ZERO_SELECTION_REASON.to_owned(),
+                    configs: Default::default(),
+                }),
+                true,
+            )
+        } else if let Some(reason) = uncertain_reason {
+            let already_widened = !grouped
+                && widened::missing(
+                    &PassingTests::new(&cas_root, &repo, &head),
+                    std::slice::from_ref(&scope),
+                    &Default::default(),
+                )
+                .is_empty();
+            if already_widened {
+                (requested.clone(), None, None, true)
+            } else {
+                (
+                    requested.widen(),
+                    Some(requested.clone()),
+                    Some(widened::Proof { runner: "nextest".into(), scope: scope.clone(), reason, configs: Default::default() }),
+                    true,
+                )
+            }
+        } else {
+            (requested.clone(), None, None, false)
+        };
+        let ran_receipt = selection_receipt_path(&cas_root, &repo, &head, &ran);
+        let requested_receipt = selection_receipt_path(&cas_root, &repo, &head, &requested);
         let identities = owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
         let prior = if grouped { Vec::new() } else {
             stability::prior(&PassingTests::new(&cas_root, &repo, &head), &identities)
         };
+        for stale in [&ran_receipt, &requested_receipt] {
+            match std::fs::remove_file(stale) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if withdraw_crate_scope {
+            logical.withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
+        }
         logical.withdrawn.extend(stability::invalidate(&cas_root, &repo, &head, &identities)?);
         logical.owned.extend(identities);
-        let directory = receipt.parent().context("receipt directory")?.join("logs");
+        let directory = ran_receipt.parent().context("receipt directory")?.join("logs");
         #[cfg(unix)]
         let directory = stdout_log_path()
             .and_then(|log| log.canonicalize().ok())
@@ -1686,20 +1770,30 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         let log = tempfile::Builder::new().prefix("selected-tests-").suffix(".log").tempfile_in(directory)?;
         println!("Selected test log: {}", log.path().display());
         let count = tempfile::NamedTempFile::new_in(&slots)?.into_temp_path();
-        runs.push(TestRun { test, owned, prior, widened, receipt: receipt.clone(), log, count });
+        runs.push(TestRun {
+            ran,
+            requested: requested_for_receipt,
+            owned,
+            prior,
+            widened,
+            withdraw_crate_scope,
+            ran_receipt,
+            log,
+            count,
+        });
     }
     // Close carries ancestor receipts across docs-only commits, even for
     // selections with no changed tests for stability::invalidate to withdraw.
     if grouped {
         for (path, record) in stability::records(&cas_root, &repo, &head)? {
             if record.head != head && runs.iter().any(|run|
-                path == test_receipt_path(&cas_root, &repo, &record.head, &run.test))
+                path == selection_receipt_path(&cas_root, &repo, &record.head, &run.ran))
             {
                 std::fs::remove_file(path)?;
             }
         }
     }
-    for receipt in receipts.iter().chain(&check_path) {
+    if let Some(receipt) = &check_path {
         match std::fs::remove_file(receipt) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1710,13 +1804,13 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         bail!("Cannot group an uncertain selection. Run its owning crate separately");
     }
     let host_path_opt_out = if testing { host_path_opt_out()? } else { None };
-    let single = runs.first().filter(|_| !grouped).map(|run| &run.test);
+    let single = runs.first().filter(|_| !grouped).map(|run| &run.ran);
     let live_headful = live_headful_mode(single, isolated_test_env, host_path_opt_out.as_deref())?;
     if live_headful {
         println!("Live headful: enabled; host PATH and Claude credentials inherited");
         println!("Factory launch remains operator-only; normal build caps apply");
-    } else if runs.iter().any(|run| run.test.harness.as_deref() == Some("e2e_test")
-        && run.test.filter.contains("factory_tui_headful")) {
+    } else if runs.iter().any(|run| run.ran.harness() == Some("e2e_test")
+        && run.ran.filter().is_some_and(|filter| filter.contains("factory_tui_headful"))) {
         println!("Live headful: NOT EXERCISED (CAS_HEADFUL_E2E=1 not set)");
     }
     let (admission, slot, snapshot) = admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
@@ -1831,7 +1925,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         command
     } else {
         let mut command = Command::new(cargo);
-        command.arg("check").args(args);
+        command.args(check.as_ref().expect("compile selection").cargo_args());
         // cas-edeb: a nested check must not reuse an outer test's lease runner.
         if let Some(variable) = crate::factory_target_cache::owner::host_runner_env() {
             command.env_remove(variable);
@@ -1854,22 +1948,14 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         if index > 0 {
             command.arg("--and").arg(&run.count).arg(run.log.path());
         }
-        command.args(["nextest", "run", "-p", &run.test.package]);
+        command.args(run.ran.cargo_args());
         if grouped || !logical.owned.is_empty() {
             command.args(["--status-level", "pass"]);
-        }
-        if run.widened.is_none() {
-            if let Some(harness) = &run.test.harness {
-                command.args(["--test", harness]);
-            } else {
-                command.arg("--lib");
-            }
-            command.args(["-E", &run.test.filter]);
         }
         if live_headful {
             command.args(["--success-output", "immediate"]);
         }
-        if !run.owned.is_empty() || run.widened.is_some() {
+        if !run.owned.is_empty() || run.widened.is_some() || run.withdraw_crate_scope {
             command.args(["--retries", "0"]);
         }
     }
@@ -1990,15 +2076,24 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     // Validate all counts and captures before publishing any grouped result.
     let mut records = Vec::new();
+    let mut published_receipts = Vec::new();
     let mut proven = true;
-    if let Some((packages, target)) = check {
+    if let Some(ran) = check {
+        let Selection::Check { package, target, no_default_features, workspace } = &ran else {
+            unreachable!("compile selection");
+        };
         records.push((check_path.expect("compile receipt"), CheckReceipt {
-            no_default_features, target: Some(target.to_owned()), head: head.clone(),
-            repo: repo.clone(), packages, workspace: workspace_id.map(Path::to_path_buf), test: None,
+            no_default_features: *no_default_features,
+            target: Some(target.as_arg().to_owned()),
+            head: head.clone(),
+            repo: repo.clone(),
+            packages: vec![package.clone()],
+            workspace: workspace.clone(),
+            ran: Some(ran),
+            test: None,
         }));
     }
     for run in runs {
-        let test = run.test;
         let count: u64 = std::fs::read_to_string(&run.count)
             .context("missing verified-test count")?.trim().parse()?;
         if count == 0 && !grouped && !crate_run {
@@ -2010,31 +2105,57 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         let selected_log = run.log.keep()?.1;
         let log = std::fs::read_to_string(&selected_log)?;
         // A focused run proves its changed tests below or fails the check.
-        if run.widened.is_some() { proven &= crate_run_proves((&repo, &head), &log, &test, &logical.owned); }
+        if run.widened.is_some() {
+            let fallback_harness = run.requested.as_ref().and_then(Selection::harness);
+            proven &= crate_run_proves((&repo, &head), &log, run.ran.package(), fallback_harness, &logical.owned);
+        }
         let proof = (!run.owned.is_empty()).then(|| changed_proof(
             run.owned.into_iter().map(|test| test.identity).collect(), started.elapsed().as_millis()));
-        if (grouped || proof.is_some()) && run.widened.is_none()
-            && let Err(cause) = passing_run_proves((&repo, &head), &passing_run_lines(&log), &test.package,
-            test.harness.as_deref(), &test.filter, count, proof.as_ref()) {
-            bail!("Selected test evidence does not match {}: {cause:#} ({})", test.package, selected_log.display());
-        }
-        if run.widened.is_none() {
-            let empty = unmatched_filter_terms(&test.filter, &log);
+        if let Some(filter) = run.ran.filter() {
+            if (grouped || proof.is_some())
+                && let Err(cause) = passing_run_proves(
+                    (&repo, &head),
+                    &passing_run_lines(&log),
+                    run.ran.package(),
+                    run.ran.harness(),
+                    filter,
+                    count,
+                    proof.as_ref(),
+                )
+            {
+                bail!("Selected test evidence does not match {}: {cause:#} ({})", run.ran.package(), selected_log.display());
+            }
+            let empty = unmatched_filter_terms(filter, &log);
             if !empty.is_empty() {
                 bail!(crate::gates::tag("G-61", format!(
                     "EMPTY_FILTER_TERM: test: FAIL {head}: {} matched no executed test; no PASS receipt recorded ({})",
                     empty.join(", "), selected_log.display())));
             }
         }
-        records.push((run.receipt, CheckReceipt {
-            no_default_features, target: None, head: head.clone(), repo: repo.clone(),
-            packages: vec![test.package], workspace: None,
+        let package = run.ran.package().to_owned();
+        let filter = run.ran.filter().unwrap_or_default().to_owned();
+        let harness = run.ran.harness().map(str::to_owned);
+        published_receipts.push(run.ran_receipt.clone());
+        records.push((run.ran_receipt, CheckReceipt {
+            no_default_features: false,
+            target: None,
+            head: head.clone(),
+            repo: repo.clone(),
+            packages: vec![package],
+            workspace: None,
+            ran: None,
             test: Some(TestReceipt {
-                filter: test.filter, harness: test.harness, count,
+                filter,
+                harness,
+                count,
                 workspace: workspace_id.map(Path::to_path_buf),
-                stability: proof,
-                widened: run.widened, selected_log: Some(selected_log),
-                host_path_opt_out: host_path_opt_out.clone(), supervisor_recorded: None,
+                ran: Some(run.ran),
+                requested: run.requested,
+                stability: proof.filter(|_| proven),
+                widened: run.widened,
+                selected_log: Some(selected_log),
+                host_path_opt_out: host_path_opt_out.clone(),
+                supervisor_recorded: None,
             }),
         }));
     }
@@ -2046,13 +2167,16 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         std::fs::write(receipt, serde_json::to_vec(record)?)?;
     }
     if testing {
-        update_withdrawals(&cas_root, &repo, &head, &receipts, false)?;
+        update_withdrawals(&cas_root, &repo, &head, &published_receipts, false)?;
     }
     for (_, record) in records {
         if let Some(test) = record.test.as_ref() {
             println!(
-                "test: PASS {head} {} {} {} {}{}",
-                record.packages[0], test.target_arg(), test.filter, test.count, test.path_note()
+                "test: PASS {head} {} {} {}{}",
+                record.packages[0],
+                test.selection_summary(Some(&record.packages[0])),
+                test.count,
+                test.path_note()
             );
         } else {
             println!("{}", record.check_note());

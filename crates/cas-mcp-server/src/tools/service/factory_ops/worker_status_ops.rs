@@ -708,10 +708,9 @@ impl CasService {
 
         let workers: Vec<_> = agents
             .iter()
-            .filter(|a| {
-                a.role == AgentRole::Worker
-                    && owned.as_ref().is_none_or(|set| set.contains(&a.name))
-            })
+            // The session scopes this roster. CAS_FACTORY_WORKER_NAMES is fixed
+            // at supervisor launch and omits workers spawned later.
+            .filter(|a| a.role == AgentRole::Worker)
             .collect();
         let outbound_targets: std::collections::BTreeSet<String> = agents
             .iter()

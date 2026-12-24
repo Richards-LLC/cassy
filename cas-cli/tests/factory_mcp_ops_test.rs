@@ -3925,18 +3925,13 @@ async fn test_worker_status_shows_agents() {
 /// of the roster used the whole budget: eight live workers vanished while six
 /// dead ones listed. Live rows with their task come first and are never cut;
 /// dead rows collapse to one line below them.
-/// cas-8610: `CAS_FACTORY_WORKER_NAMES` is fixed at supervisor launch, so workers
-/// spawned later must still be listed; the session scopes the roster.
+/// cas-8610: workers spawned after launch are absent from `CAS_FACTORY_WORKER_NAMES`.
 #[tokio::test]
 async fn test_worker_status_default_view_lists_every_live_worker_before_dead_rows() {
     let _guard = EnvGuard::set(&[
         ("CAS_AGENT_ROLE", "supervisor"),
-        ("CAS_AGENT_NAME", "sup-1"),
         ("CAS_FACTORY_SESSION", "session-a"),
-        (
-            "CAS_FACTORY_WORKER_NAMES",
-            "live-worker-0,live-worker-1,live-worker-2,live-worker-3,live-worker-4,live-worker-5",
-        ),
+        ("CAS_FACTORY_WORKER_NAMES", "live-worker-0,live-worker-1,live-worker-2,live-worker-3,live-worker-4,live-worker-5"),
     ]);
     let env = FactoryTestEnv::new();
     env.register_supervisor("sup-1");
@@ -3957,19 +3952,13 @@ async fn test_worker_status_default_view_lists_every_live_worker_before_dead_row
     for n in 0..10 {
         env.register_worker_with_status(&format!("dead-worker-{n}"), AgentStatus::Stale);
     }
-    let agents = env.agent_store();
-    for mut agent in agents.list(None).expect("list agents") {
+    for mut agent in env.agent_store().list(None).expect("list agents") {
         agent.factory_session = Some("session-a".to_string());
-        agents.update(&agent).expect("scope agent");
+        env.agent_store().update(&agent).expect("scope agent");
     }
     env.register_worker_in_session("foreign-worker", "session-b");
 
-    let text = get_text(
-        &env.service
-            .factory_request(Parameters(factory_req("worker_status")))
-            .await
-            .expect("worker_status"),
-    );
+    let text = get_text(&env.service.factory_request(Parameters(factory_req("worker_status"))).await.expect("default"));
 
     for (n, id) in task_ids.iter().enumerate() {
         let row = worker_status_block(&text, &format!("live-worker-{n}"))
@@ -3983,19 +3972,16 @@ async fn test_worker_status_default_view_lists_every_live_worker_before_dead_row
 
     let mut request = factory_req("worker_status");
     request.summary = Some(true);
-    let summary = get_text(&env.service.factory_request(Parameters(request)).await.expect("summary"));
-    let mut request = factory_req("worker_status");
+    let summary = get_text(&env.service.factory_request(Parameters(request.clone())).await.expect("summary"));
+    request.summary = None;
     request.full = Some(true);
     let full = get_text(&env.service.factory_request(Parameters(request)).await.expect("full"));
     assert!(full.contains("Workers (8):"), "{full}");
-    for n in 0..8 {
-        let name = format!("live-worker-{n}");
-        assert!(summary.contains(&name), "{name} missing from the summary: {summary}");
-        assert!(worker_status_block(&full, &name).is_some(), "{name} missing from the full view: {full}");
+    for name in (0..8).map(|n| format!("live-worker-{n}")) {
+        assert!(summary.contains(&name), "{name}: {summary}");
+        assert!(worker_status_block(&full, &name).is_some(), "{name}: {full}");
     }
-    for view in [&text, &summary, &full] {
-        assert!(!view.contains("foreign-worker"), "{view}");
-    }
+    assert!(![&text, &summary, &full].iter().any(|view| view.contains("foreign-worker")));
 }
 
 /// cas-fa38: a headless knowledge-build child used to inherit the parent

@@ -771,9 +771,12 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 4. Expand a unified diff
 5. Decode an inline image without moving its file caption
 6. Play video and audio on demand; unavailable files keep Open
-7. See a machine image and an `https` image inline, each in its own shape; a refused one stays text; read quotes, rules, struck text, tasks and a four-level list
-8. Compare Before and After screenshots by drag, keyboard and side by side
-9. Read image, PDF, HTML and Markdown files named by path: the report runs with the script and data beside it, sized to its content, and the notes show the picture they name; copy the path and open each full-screen
+7. A supervisor reply shows its screenshot inline and keeps refused images as text — machine and `https` images, each in its own shape
+8. Read quotes, rules, struck text, tasks and a four-level list
+9. Drag the divider with mouse or touch, then use the keyboard
+10. Choose side by side, tap an image, and close the existing viewer
+11. Read four admitted path previews; refused paths remain text — the report runs with the script and data beside it, sized to its content, and the notes show the picture they name
+12. Copy the machine path and open every type full-screen
 
 Code, diagram and diff use the same Copy/Wrap/Expand header. Rich previews retain a Source/Preview toggle; the diagram step exercises both views with the keyboard, and expansion in the source view, because a rendered diagram shows whole with no Expand or Wrap.
 

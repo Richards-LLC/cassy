@@ -253,8 +253,12 @@ pub fn return_merged_delivery_for_source_fix(
         return Ok(String::new());
     }
     let target = target.strip_prefix("origin/").unwrap_or(target);
-    let target_tip = super::close_ops::resolve_branch_sha(repo, &format!("origin/{target}"))
-        .or_else(|| super::close_ops::resolve_branch_sha(repo, target));
+    let target_tip = crate::tools::core::workflow::premerge_verification::review_target_for_mode(
+        repo,
+        target,
+        task.delivery_mode,
+    )
+    .ok();
     let Some(target_tip) = target_tip.filter(|tip| {
         super::close_ops::git_commit_is_ancestor(repo, anchor, tip)
             && super::close_ops::git_commit_is_ancestor(repo, merge, tip)

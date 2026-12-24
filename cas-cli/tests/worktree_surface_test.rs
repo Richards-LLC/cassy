@@ -3359,28 +3359,22 @@ async fn approval_redispatches_only_when_target_hunks_touch_the_delivered_lines(
 #[tokio::test]
 async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
     let mut env = test_env();
-    for change in ["source", "target", "epic plan", "evidence", "manifest", "unpublished promotion", "unpublished cleanup"] {
+    for change in ["source", "target", "stale target", "epic plan", "evidence", "manifest", "unpublished promotion", "unpublished cleanup"] {
         if change.starts_with("unpublished") && !cfg!(unix) { continue; }
         let fixture = rebound_merge_fixture(&mut env).await;
         std::fs::write(fixture.cas_root.join("config.toml"),
             "[verification]\nenabled=true\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n").unwrap();
         let tasks = open_task_store(&fixture.cas_root).unwrap();
         let mut task = tasks.get("cas-e429").unwrap();
-        task.depth = TaskDepth::Deep;
-        task.status = TaskStatus::AwaitingMerge;
-        task.labels = vec!["force-verifier".into()];
-        task.deliverables.factory_branch_anchor = Some(fixture.tip.clone());
-        task.deliverables.parked_branch = Some(fixture.branch.clone());
+        (task.depth, task.status, task.labels) = (TaskDepth::Deep, TaskStatus::AwaitingMerge, vec!["force-verifier".into()]);
+        (task.deliverables.factory_branch_anchor, task.deliverables.parked_branch) = (Some(fixture.tip.clone()), Some(fixture.branch.clone()));
         tasks.update(&task).unwrap();
         let mut merge = coord_req("worktree_merge");
-        merge.id = Some(fixture.branch.clone());
-        merge.task_id = Some(task.id.clone());
-        merge.cleanup = Some(false);
+        (merge.id, merge.task_id, merge.cleanup) = (Some(fixture.branch.clone()), Some(task.id.clone()), Some(false));
         let _ = fixture.service.factory(Parameters(merge.clone())).await;
         let dispatch = cas_store::get_latest_verification_dispatch(&fixture.cas_root, &task.id).unwrap().unwrap();
         let approved = fixture.service.verification(Parameters(verification_req(serde_json::json!({
-            "action": "add", "task_id": task.id, "dispatch_id": dispatch.id,
-            "status": "approved", "summary": "Approve the unchanged candidate only",
+            "action": "add", "task_id": task.id, "dispatch_id": dispatch.id, "status": "approved", "summary": "Approve the unchanged candidate only",
         })))).await.unwrap();
         assert!(!approved.is_error.unwrap_or(false), "{}", get_text(&approved));
         match change {
@@ -3392,15 +3386,19 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
                 task.deliverables.factory_branch_anchor = Some(git_stdout(&fixture.worker, &["rev-parse", "HEAD"]));
                 tasks.update(&task).unwrap();
             }
-            "target" => {
-                // cas-d4b7 carries only an unchanged full-context patch. This
-                // conflicting add/add changes the reviewed input and must invalidate.
-                let target = fixture.cas_root.join("target-writer");
-                run_git(&["worktree", "add", target.to_str().unwrap(), "epic/rebound"], &fixture.repo.root);
-                std::fs::write(target.join("delivery.txt"), "Sibling changed the reviewed file\n").unwrap();
-                run_git(&["add", "delivery.txt"], &target);
-                run_git(&["commit", "-m", "Independent target progress"], &target);
-                run_git(&["push", "origin", "epic/rebound"], &target);
+            "target" | "stale target" => {
+                // cas-d4b7/cas-80a2: conflicting add/add (local or only on origin before fetch) invalidates and returns to repair.
+                let writer = fixture.cas_root.join("target-writer");
+                let add: &[&str] = if change == "stale target" {
+                    &["worktree", "add", "--detach", writer.to_str().unwrap(), "epic/rebound"]
+                } else { &["worktree", "add", writer.to_str().unwrap(), "epic/rebound"] };
+                run_git(add, &fixture.repo.root);
+                std::fs::write(writer.join("delivery.txt"), "Sibling changed the reviewed file\n").unwrap();
+                run_git(&["add", "delivery.txt"], &writer);
+                run_git(&["commit", "-m", "Independent target progress"], &writer);
+                let cached = git_stdout(&fixture.repo.root, &["rev-parse", "refs/remotes/origin/epic/rebound"]);
+                run_git(&["push", "origin", if change == "stale target" { "HEAD:refs/heads/epic/rebound" } else { "epic/rebound" }], &writer);
+                if change == "stale target" { run_git(&["update-ref", "refs/remotes/origin/epic/rebound", &cached], &fixture.repo.root); }
             }
             "epic plan" => {
                 let mut epic = tasks.get("epic-rebound").unwrap();
@@ -3408,8 +3406,7 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
                 tasks.update(&epic).unwrap();
             }
             "evidence" => {
-                let [directory, _] = cas::config::factory_task_artifact_dirs(&fixture.cas_root,
-                    &env.home().join(".cas/artifacts"), &task.id);
+                let [directory, _] = cas::config::factory_task_artifact_dirs(&fixture.cas_root, &env.home().join(".cas/artifacts"), &task.id);
                 std::fs::create_dir_all(&directory).unwrap();
                 std::fs::write(directory.join("LEDGER.md"), format!(
                     "# Changed evidence\n\nbuild: {}\nscope: fixture\nsurface: fixture\nbudget: 1 minute\ncells=1; PASS=0; FAIL=0; NOT EXERCISED=1; NOT A ROUTE=0\nlabels: fixture=1\n\n| id | cell | expected | observed | verdict | label | evidence path | defect task |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| M01 | Evidence changed | Re-review | Changed after approval | NOT EXERCISED: fixture | fixture | - | - |\n",
@@ -3448,8 +3445,7 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
                 }
             }
             "manifest" => {
-                let path = std::fs::read_dir(fixture.cas_root.join("verification-candidates"))
-                    .unwrap().next().unwrap().unwrap().path().join("candidate.json");
+                let path = std::fs::read_dir(fixture.cas_root.join("verification-candidates")).unwrap().next().unwrap().unwrap().path().join("candidate.json");
                 let mut body: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
                 body["context_digest"] = serde_json::Value::String("forged approval context".into());
                 std::fs::write(path, serde_json::to_vec(&body).unwrap()).unwrap();
@@ -3459,13 +3455,15 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
         let before = git_stdout(&fixture.repo.root, &["rev-parse", "epic/rebound"]);
         let remote = git_stdout(fixture.origin.path(), &["rev-parse", "refs/heads/epic/rebound"]);
         let result = fixture.service.factory(Parameters(merge)).await;
-        assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", "epic/rebound"]), before,
-            "{change} drift must hold this delivery: {result:?}");
-        assert_eq!(git_stdout(fixture.origin.path(), &["rev-parse", "refs/heads/epic/rebound"]), remote,
-            "{change} drift cannot publish an old approval");
+        assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", "epic/rebound"]), before, "{change} drift must hold this delivery: {result:?}");
+        assert_eq!(git_stdout(fixture.origin.path(), &["rev-parse", "refs/heads/epic/rebound"]), remote, "{change} drift cannot publish an old approval");
         if change != "manifest" {
-            assert_eq!(cas_store::get_verification_dispatch(&fixture.cas_root, &dispatch.id).unwrap().state,
-                cas::types::VerificationDispatchState::Invalidated, "{change}");
+            assert_eq!(cas_store::get_verification_dispatch(&fixture.cas_root, &dispatch.id).unwrap().state, cas::types::VerificationDispatchState::Invalidated, "{change}");
+        }
+        if change.ends_with("target") {
+            let text = match &result { Ok(result) => get_text(result), Err(error) => error.message.to_string() };
+            assert!(text.contains("G-103"), "{change}: {text}");
+            assert_ne!(tasks.get(&task.id).unwrap().status, TaskStatus::AwaitingMerge, "{change}: the conflicted delivery returns to its worker: {text}");
         }
     }
 }
@@ -4507,6 +4505,8 @@ fn concurrent_worktree_merges_publish_and_retry_against_origin_cas_f438() {
     run_git(&["push", "origin", "epic/race"], &repo.root);
     let (epic, _) = create_epic_and_worker_task(&root, "epic/race", Some("alice"));
     let tasks = open_task_store(&root).unwrap();
+    let mut alice = tasks.get("worker-task-1").unwrap();
+    alice.delivery_mode = cas::types::DeliveryMode::PushBranch; tasks.update(&alice).unwrap();
     let mut tips = Vec::new();
     for name in ["alice", "bob", "charlie"] {
         if name != "alice" {

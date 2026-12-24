@@ -1090,9 +1090,11 @@ pub fn launch_with_runner(
     Ok(Some(handle))
 }
 
-/// One notice per retired review (cas-e4d3). A rejection reads as a
-/// rejection; any other retirement says its delivery, target or review
-/// context changed. `None` while the review is not retired.
+/// One notice per retired review, naming what retired it (cas-e4d3, cas-80a2).
+/// A rejection reads as a rejection, and any other retirement names the
+/// measured change through the same delivery-mode target resolver as the merge
+/// probe: the delivery, a target move that conflicts or changes the delivered
+/// patch, or the review context. `None` while the review is not retired.
 pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option<String> {
     let retired = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
         .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated);
@@ -1102,11 +1104,21 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
     let id = &dispatch.id;
     let recorded = cas_store::get_verification_for_dispatch(&core.cas_root, id).ok().flatten();
     let verdict = recorded.as_ref().map(|verdict| verdict.status);
+    let task = core
+        .open_task_store()
+        .ok()
+        .and_then(|tasks| tasks.get(&dispatch.task_id).ok());
+    let delivery_mode = task
+        .as_ref()
+        .map_or(cas_types::DeliveryMode::PushBranch, |task| task.delivery_mode);
     let detail = if let Some(rejection) = recorded.filter(|verdict| verdict.status == VerificationStatus::Rejected) {
         let candidate = original_candidate_for_dispatch(&core.cas_root, dispatch).ok().flatten();
         let outcome = rejection::outcome(core, dispatch, candidate.as_ref());
         // cas-9402: a rejection can coincide with a real move; say both, then what it found.
-        let moved = candidate.as_ref().map(moved_since_review).unwrap_or_default();
+        let moved = candidate
+            .as_ref()
+            .map(|candidate| moved_since_review(candidate, delivery_mode))
+            .unwrap_or_default();
         let moved = if moved.is_empty() { String::new() } else { format!(" Since the review, {}.", moved.join(" and ")) };
         let blocking: Vec<String> = rejection.issues.iter()
             .filter(|issue| issue.severity == cas_types::IssueSeverity::Blocking)
@@ -1116,13 +1128,10 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
             rejection.summary)
     } else {
         if verdict == Some(VerificationStatus::Approved)
-            && let Some(task) = core
-                .open_task_store()
-                .ok()
-                .and_then(|tasks| tasks.get(&dispatch.task_id).ok())
+            && let Some(task) = task.as_ref()
             && let Some(current_anchor) = task.deliverables.factory_branch_anchor.as_deref()
             && let Some(superseded_tip) =
-                crate::factory_ci_retry::superseded_approved_tip(&core.cas_root, &task, dispatch)
+                crate::factory_ci_retry::superseded_approved_tip(&core.cas_root, task, dispatch)
         {
             let replacement = cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
                 .ok()
@@ -1137,14 +1146,25 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
                 replacement.as_deref(),
             ));
         }
+        let candidate = original_candidate_for_dispatch(&core.cas_root, dispatch).ok().flatten();
+        let cause = candidate.as_ref().map_or_else(
+            || "its delivery, target or review context changed".to_string(),
+            Candidate::retirement_cause,
+        );
         let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
             .ok().flatten().filter(|latest| latest.id != *id)
         {
             Some(latest) => format!("Review {} replaced it and now holds this delivery.", latest.id),
-            None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
+            None => match candidate.filter(|_| cause.ends_with(RETIRED_BY_CONFLICT)) {
+                Some(candidate) => format!(
+                    "The delivery needs {} merged into {} with the conflict resolved; its next park gets a new review.",
+                    candidate.target_branch, candidate.source_branch,
+                ),
+                None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
+            },
         };
         let approved = if verdict == Some(VerificationStatus::Approved) { " approved the delivery but" } else { "" };
-        format!("Review {id}{approved} was retired because its delivery, target or review context changed, so its queued merge was dropped; nothing landed. {next}")
+        format!("Review {id}{approved} was retired because {cause}, so its queued merge was dropped; nothing landed. {next}")
     };
     let detail = format!("Task {} dispatch {id}: {detail}", dispatch.task_id);
     if let Err(error) = crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&dispatch.owner_agent_id), &detail,
@@ -1156,12 +1176,12 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
 }
 
 /// The delivery branch and target moves since `candidate` was reviewed.
-fn moved_since_review(candidate: &Candidate) -> Vec<String> {
+fn moved_since_review(candidate: &Candidate, mode: cas_types::DeliveryMode) -> Vec<String> {
     let short = |sha: &str| sha.get(..12).unwrap_or(sha).to_string();
     let repo = &candidate.repository;
     let tips = [
         (&candidate.source_branch, &candidate.source_sha, git(repo, &["rev-parse", &candidate.source_branch])),
-        (&candidate.target_branch, &candidate.target_sha, review_target(repo, &candidate.target_branch)),
+        (&candidate.target_branch, &candidate.target_sha, review_target_for_mode(repo, &candidate.target_branch, mode)),
     ];
     tips.into_iter().filter_map(|(branch, reviewed, now)| now.ok().filter(|now| now != reviewed)
         .map(|now| format!("{branch} moved from {} to {}", short(reviewed), short(&now)))).collect()

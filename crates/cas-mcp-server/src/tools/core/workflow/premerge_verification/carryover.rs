@@ -253,7 +253,16 @@ pub(super) fn mapped(root: &Path, dispatch: &VerificationDispatch, original: &Ca
     Ok(Some((candidate, target_catch_up)))
 }
 
-pub(super) fn reuse(core: &CasCore, task: &Task, repo: &Path, source: &str, target: &str, digest: &str, dispatch: Option<&VerificationDispatch>) -> Result<Option<Approval>,McpError> {
+pub(super) fn reuse(
+    core: &CasCore,
+    task: &Task,
+    repo: &Path,
+    source: &str,
+    target: &str,
+    digest: &str,
+    dispatch: Option<&VerificationDispatch>,
+    target_refresh: &mut Option<TargetRefresh>,
+) -> Result<Option<Approval>, McpError> {
     let Some(dispatch) = dispatch else { return Ok(None) };
     if !matches!(dispatch.state, cas_types::VerificationDispatchState::Resolved | cas_types::VerificationDispatchState::Invalidated) { return Ok(None); }
     let Some(verdict) = verdict(&core.cas_root,dispatch).map_err(fail)? else { return Ok(None) };
@@ -278,10 +287,13 @@ pub(super) fn reuse(core: &CasCore, task: &Task, repo: &Path, source: &str, targ
         || auth.scope != semantic_scope || auth.cycle != task.deliverables.delivery_cycle { return Ok(None); }
     let source_sha = git(repo,&["rev-parse",source]).map_err(fail)?;
     if same_target && source_sha == original.source_sha { return Ok(None); }
-    if same_target && task.delivery_mode != cas_types::DeliveryMode::LocalMerge {
-        refresh_review_target(repo, target)?;
+    if same_target {
+        ensure_target_refreshed(target_refresh, repo, target, task.delivery_mode)?;
     }
-    let target_sha = review_target(repo,target).map_err(fail)?;
+    if target_refresh.as_ref().and_then(TargetRefresh::fetch_error).is_some() {
+        return Ok(None);
+    }
+    let target_sha = review_target_for_mode(repo, target, task.delivery_mode).map_err(fail)?;
     let mut preview = original.clone();
     preview.source_branch = source.into();
     preview.source_sha = source_sha;

@@ -4,7 +4,7 @@ use super::*;
 
 #[tokio::test]
 async fn test_shutdown_workers_dirty_or_unpushed_worktree_requires_force() {
-    let _guard = EnvGuard::set(&[]);
+    let _guard = EnvGuard::set_optional(&[]);
     let env = FactoryTestEnv::new();
     let worker_path = init_sync_repo(&env, "alice");
     let remote_path = worker_path.parent().unwrap().join("origin.git");
@@ -49,9 +49,9 @@ async fn test_shutdown_workers_dirty_or_unpushed_worktree_requires_force() {
 /// request has nothing to do.
 #[tokio::test]
 async fn test_shutdown_workers_retired_worker_never_reports_the_parent_checkout_cas_f692() {
-    let _guard = EnvGuard::set(&[
-        ("CAS_AGENT_ROLE", "supervisor"),
-        ("CAS_FACTORY_SESSION", "retired-f692"),
+    let _guard = EnvGuard::set_optional(&[
+        ("CAS_AGENT_ROLE", Some("supervisor")),
+        ("CAS_FACTORY_SESSION", Some("retired-f692")),
     ]);
     let env = FactoryTestEnv::new();
     let worker_path = init_sync_repo(&env, "alice");

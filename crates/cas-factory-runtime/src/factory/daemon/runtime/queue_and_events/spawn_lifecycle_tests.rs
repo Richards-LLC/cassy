@@ -516,7 +516,9 @@ pub fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
         "register", true, "Worker is active in the Cassy agent registry for this factory session.").unwrap();
     super::record_shutdown_outcome(&cas_dir, "factory-session", "keen-crane", Some(2),
         &crate::factory::app::render_and_ops::epic_workers::ShutdownReport {
-            stopped: vec![("idle-claude".into(), Vec::new())], failed: Vec::new(),
+            stopped: vec![("idle-claude".into(), Vec::new())],
+            preserved_deliveries: Vec::new(),
+            failed: Vec::new(),
         });
     super::report_spawn_warnings(&cas_dir, "keen-crane", "factory-session", Some(3), "ready-jay-11", &[
         "SPAWN BASE: 'main' — task cas-d8e0's WorkTarget; declared delivery branch wins over ambient trunk and pinned focus.".into(),
@@ -530,7 +532,15 @@ pub fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
         "provision", false, "worktree add failed").unwrap();
     super::record_shutdown_outcome(&cas_dir, "factory-session", "keen-crane", Some(5),
         &crate::factory::app::render_and_ops::epic_workers::ShutdownReport {
-            stopped: vec![("idle-codex".into(), vec!["cas-held1".into()])], failed: vec![("stuck".into(), "pid alive".into())],
+            stopped: vec![("idle-codex".into(), vec!["cas-held1".into()])],
+            preserved_deliveries: vec![("idle-codex".into(), vec!["cas-repair".into()])],
+            failed: vec![("stuck".into(), "pid alive".into())],
+        });
+    super::record_shutdown_outcome(&cas_dir, "factory-session", "keen-crane", Some(7),
+        &crate::factory::app::render_and_ops::epic_workers::ShutdownReport {
+            stopped: vec![("repair-codex".into(), Vec::new())],
+            preserved_deliveries: vec![("repair-codex".into(), vec!["cas-repair-only".into()])],
+            failed: vec![("stuck-2".into(), "pid alive".into())],
         });
     super::report_spawn_warnings(&cas_dir, "keen-crane", "factory-session", Some(6), "ready-jay-12", &[
         "EPIC BRANCH UNPUBLISHED: 'epic/x' (ccc) could not be published to origin.".into(),
@@ -538,10 +548,21 @@ pub fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
         "WORKER BASE MISMATCH: resolved base 'epic/x' (ddd) does not contain the task's start commit.".into(),
     ]);
     let sent = rows();
-    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert_eq!(sent.len(), 5, "{sent:?}");
     assert!(sent.iter().any(|s| s.starts_with("Worker spawn failed at provision")), "{sent:?}");
     assert!(sent.iter().any(|s| s.starts_with("Worker shutdown: 1 stopped, 1 failed")), "{sent:?}");
     assert!(sent.iter().any(|s| s.starts_with("Worker spawn base warning")), "{sent:?}");
+    let queued = queue.peek_all(20).unwrap();
+    let mixed = queued.iter().find(|r| r.prompt.contains("shutdown request 5")).unwrap();
+    assert!(mixed.prompt.contains("released cas-held1"), "{}", mixed.prompt);
+    assert!(mixed.prompt.contains("preserved pending deliveries cas-repair"), "{}", mixed.prompt);
+    assert!(mixed.prompt.contains("Next action: reassign cas-held1."), "{}", mixed.prompt);
+    assert!(!mixed.prompt.contains("reassign cas-repair"), "{}", mixed.prompt);
+    assert!(mixed.prompt.contains("task action=request_changes"), "{}", mixed.prompt);
+    let preserved_only = queued.iter().find(|r| r.prompt.contains("shutdown request 7")).unwrap();
+    assert!(preserved_only.prompt.contains("preserved pending deliveries cas-repair-only"), "{}", preserved_only.prompt);
+    assert!(!preserved_only.prompt.contains("Next action: reassign"), "{}", preserved_only.prompt);
+    assert!(preserved_only.prompt.contains("task action=request_changes"), "{}", preserved_only.prompt);
 }
 
 // -----------------------------------------------------------------------

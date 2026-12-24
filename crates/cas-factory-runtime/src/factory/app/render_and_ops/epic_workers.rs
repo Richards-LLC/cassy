@@ -19,12 +19,14 @@ pub use spawn_base::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use task_assignments::{assign_task_to_new_worker, settle_retired_worker_bindings};
+pub(crate) use task_assignments::classify_shutdown_tasks;
 pub use task_assignments::{
-    INTERRUPTED_HOLD_WHO, Interruption, StartupHandoff, WorkerRetirement,
+    INTERRUPTED_HOLD_WHO, Interruption, RetiredWorkerSettlement, StartupHandoff, WorkerRetirement,
     assign_task_to_new_worker_with_review, enqueue_context_resume_brief,
-    enqueue_recycle_resume_brief, held_by_worker, recycle_resume_brief, registered_worker_ids, release_preassign_if_bound,
-    release_worker_task_bindings, settle_interrupted_worker_tasks,
-    settle_retired_worker_bindings_reporting, startup_handoff,
+    enqueue_recycle_resume_brief, held_by_worker, recycle_resume_brief, registered_worker_ids,
+    release_preassign_if_bound, release_worker_task_bindings, settle_interrupted_worker_tasks,
+    settle_retired_worker_bindings_reporting, settle_worker_task_bindings_detailed,
+    startup_handoff,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -82,6 +84,8 @@ pub enum WorkTargetOwner {
 pub struct SettledBindings {
     pub held: usize,
     pub released: usize,
+    pub released_ids: Vec<String>,
+    pub preserved_deliveries: Vec<String>,
 }
 
 fn bool_prop(value: bool) -> &'static str {

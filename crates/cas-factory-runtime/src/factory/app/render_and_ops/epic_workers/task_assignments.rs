@@ -245,6 +245,46 @@ pub enum WorkerRetirement {
     Recycle,
 }
 
+/// Outcome of settling a retired worker's tasks on shutdown (cas-b06f, cas-5bb2).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RetiredWorkerSettlement {
+    /// Count of remaining bindings released to Open by binding cleanup.
+    pub released_count: usize,
+    /// Task ids parked or released back to Open (claimable for reassignment).
+    pub released_task_ids: Vec<String>,
+    /// Task ids preserved in AwaitingMerge with an unmerged pending delivery
+    /// (not released to Open).
+    pub preserved_delivery_task_ids: Vec<String>,
+}
+
+/// Classify candidate task ids from their actual final status in the store:
+/// `(released_to_open, preserved_awaiting_merge)`.
+pub(crate) fn classify_shutdown_tasks(
+    cas_dir: &std::path::Path,
+    task_ids: impl IntoIterator<Item = String>,
+) -> (Vec<String>, Vec<String>) {
+    let candidates: std::collections::BTreeSet<String> = task_ids.into_iter().collect();
+    if candidates.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let Ok(store) = open_task_store_cached(cas_dir) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut released = Vec::new();
+    let mut preserved = Vec::new();
+    for id in candidates {
+        let Ok(task) = store.get(&id) else {
+            continue;
+        };
+        if task.status == cas_types::TaskStatus::Open && task.assignee.is_none() {
+            released.push(id);
+        } else if task.status == cas_types::TaskStatus::AwaitingMerge {
+            preserved.push(id);
+        }
+    }
+    (released, preserved)
+}
+
 /// Settle the task bindings of a worker whose process has just been retired.
 /// Returns how many bindings were released.
 #[cfg(any(test, feature = "test-support"))]
@@ -256,18 +296,19 @@ pub fn settle_retired_worker_bindings(
     retirement: WorkerRetirement,
 ) -> usize {
     settle_retired_worker_bindings_reporting(cas_dir, agent_store, agent, held_task_ids, retirement)
-        .0
+        .released_count
 }
 
-/// [`settle_retired_worker_bindings`], also returning the task ids the
-/// shutdown parked so the shutdown receipt can name them (cas-b06f).
+/// [`settle_retired_worker_bindings`], also returning the task ids released to
+/// Open vs preserved with pending deliveries so shutdown receipts stay truthful
+/// (cas-b06f, cas-5bb2).
 pub fn settle_retired_worker_bindings_reporting(
     cas_dir: &std::path::Path,
     agent_store: &dyn cas_store::AgentStore,
     agent: &cas_types::Agent,
     held_task_ids: &[String],
     retirement: WorkerRetirement,
-) -> (usize, Vec<String>) {
+) -> RetiredWorkerSettlement {
     if retirement == WorkerRetirement::Recycle {
         // cas-a622: parking or releasing here is what cost proud-newt-45 its
         // assignment. The replacement is the same name in the same worktree,
@@ -279,7 +320,7 @@ pub fn settle_retired_worker_bindings_reporting(
             held = held_task_ids.len(),
             "cas-a622: recycle keeps the worker's task bindings"
         );
-        return (0, Vec::new());
+        return RetiredWorkerSettlement::default();
     }
     // Park any task held at termination through the same recovery used for
     // unexpected PTY exits (GH #197). The process is already gone, and this
@@ -287,8 +328,8 @@ pub fn settle_retired_worker_bindings_reporting(
     // stop, so it gets one shutdown receipt naming these tasks instead of a
     // Critical death alarm per worker (cas-b06f, spec-6194 P2.6).
     // cas-94a0: a standby worker's tasks stay as they are, for Resume.
-    let recovered = if crate::factory_standby::holds(cas_dir, &agent.name) {
-        Vec::new()
+    let recovery = if crate::factory_standby::holds(cas_dir, &agent.name) {
+        cas_observe::orphan_recovery::OrphanRecoverySummary::default()
     } else {
         cas_recovery::worker_deaths::recover_worker_retired_on_request(
             cas_dir,
@@ -297,20 +338,33 @@ pub fn settle_retired_worker_bindings_reporting(
             held_task_ids,
             "worker terminated by shutdown request",
         )
-        .recovered_task_ids
     };
 
     // cas-7a94: clear pure Open pre-assigns and any binding the recovery
     // path could not inspect.
-    let released = release_worker_task_bindings(cas_dir, &agent.name, std::slice::from_ref(&agent.id));
-    if released > 0 {
+    let bindings =
+        settle_worker_task_bindings(cas_dir, &agent.name, std::slice::from_ref(&agent.id), None);
+    if bindings.released > 0 {
         tracing::info!(
             worker = %agent.name,
-            released,
+            released = bindings.released,
             "cas-7a94: released remaining task bindings on shutdown_worker"
         );
     }
-    (released, recovered)
+    let (released_task_ids, preserved_delivery_task_ids) = classify_shutdown_tasks(
+        cas_dir,
+        recovery
+            .recovered_task_ids
+            .into_iter()
+            .chain(recovery.preserved_delivery_task_ids)
+            .chain(bindings.released_ids)
+            .chain(bindings.preserved_deliveries),
+    );
+    RetiredWorkerSettlement {
+        released_count: bindings.released,
+        released_task_ids,
+        preserved_delivery_task_ids,
+    }
 }
 
 /// The brief a recycled worker receives so its fresh conversation resumes its
@@ -600,6 +654,14 @@ pub fn release_worker_task_bindings(
     settle_worker_task_bindings(cas_dir, worker_name, agent_ids, None).released
 }
 
+pub fn settle_worker_task_bindings_detailed(
+    cas_dir: &std::path::Path,
+    worker_name: &str,
+    agent_ids: &[String],
+) -> SettledBindings {
+    settle_worker_task_bindings(cas_dir, worker_name, agent_ids, None)
+}
+
 /// Registered ids of this session's worker called `worker_name`, newest last.
 /// Read them before a stop, which may delete the registration.
 pub fn registered_worker_ids(
@@ -728,6 +790,13 @@ fn release_worker_task_bindings_tasks_only(
         }
         let now = chrono::Utc::now();
         let interrupted = interruption.filter(|_| t.status != cas_types::TaskStatus::Open);
+        let pending_delivery = if interrupted.is_none() {
+            cas_delivery::pending_delivery::pending_delivery(cas_dir, task_store, &t)
+                .map(|delivery| (delivery.branch.to_string(), delivery.tip))
+        } else {
+            None
+        };
+        let prior_status = t.status;
         if let Some(interruption) = interrupted {
             let note = format!(
                 "[{}] ⏸ Interrupted: factory session {} ended ({}) while {worker_name} held this \
@@ -739,13 +808,32 @@ fn release_worker_task_bindings_tasks_only(
             );
             t.notes = if t.notes.is_empty() { note } else { format!("{}\n\n{note}", t.notes) };
             t.status = cas_types::TaskStatus::Blocked;
+        } else if let Some((branch, tip)) = pending_delivery.as_ref() {
+            // cas-5bb2: preserve unmerged pending deliveries (anchored or
+            // start-only open PR) at AwaitingMerge with the single verified
+            // branch+tip recorded via record_park, instead of dropping to Open.
+            let delivery = cas_delivery::pending_delivery::PendingDelivery {
+                branch,
+                tip: tip.clone(),
+            };
+            delivery.record_on(&mut t);
+            let note = format!(
+                "[{}] ⚠ Worker {worker_name} stopped while unmerged delivery `{branch}` remained \
+                 pending — parked {prior_status:?}→AwaitingMerge (assignee preserved: {}). \
+                 Review or merge the pending delivery, or decline it with `task action=request_changes` \
+                 before spawning or reassigning a worker.",
+                now.format("%Y-%m-%d %H:%M"),
+                t.assignee.as_deref().unwrap_or("<none>"),
+            );
+            t.notes = if t.notes.is_empty() { note } else { format!("{}\n\n{note}", t.notes) };
+            t.status = cas_types::TaskStatus::AwaitingMerge;
         } else {
             t.status = cas_types::TaskStatus::Open;
             t.assignee = None;
         }
         t.updated_at = now;
-        match (task_store.update(&t), interrupted) {
-            (Ok(_), Some(interruption)) => {
+        match (task_store.update(&t), interrupted, pending_delivery) {
+            (Ok(_), Some(interruption), _) => {
                 let hold = cas_types::TaskBlockedHold {
                     reason: format!(
                         "Interrupted mid-task: factory session {} ended ({}); evidence in task notes.",
@@ -761,16 +849,27 @@ fn release_worker_task_bindings_tasks_only(
                 }
                 settled.held += 1;
             }
-            (Ok(_), None) => {
+            (Ok(_), None, Some((branch, _))) => {
+                clear_departed_block(task_store, &t.id);
+                settled.preserved_deliveries.push(t.id.clone());
+                tracing::info!(
+                    task_id = %t.id,
+                    worker_name,
+                    %branch,
+                    "cas-5bb2: preserved pending delivery at AwaitingMerge on worker shutdown"
+                );
+            }
+            (Ok(_), None, None) => {
                 clear_departed_block(task_store, &t.id);
                 settled.released += 1;
+                settled.released_ids.push(t.id.clone());
                 tracing::info!(
                     task_id = %t.id,
                     worker_name,
                     "cas-7a94: released task binding on worker shutdown/cancel"
                 );
             }
-            (Err(e), _) => {
+            (Err(e), _, _) => {
                 tracing::error!(
                     task_id = %t.id, worker_name, error = %e,
                     "cas-7a94: failed to clear assignee on worker shutdown"
@@ -810,7 +909,8 @@ pub fn release_preassign_if_bound(
     if matches!(
         task.status,
         cas_types::TaskStatus::Closed | cas_types::TaskStatus::AwaitingMerge
-    ) {
+    ) || cas_delivery::pending_delivery::pending_branch(cas_dir, &*store, &task).is_some()
+    {
         return;
     }
     if let Err(e) = cas_store::release_qa_claim_for_reviewer(cas_dir, task_id, worker_name) {

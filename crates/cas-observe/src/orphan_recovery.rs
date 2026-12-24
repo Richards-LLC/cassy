@@ -24,8 +24,19 @@ pub const LIFECYCLE_WAKE_SOURCE_PREFIX: &str = "lifecycle-wake:";
 /// Summary of a single recovery pass.
 #[derive(Debug, Default, Clone)]
 pub struct OrphanRecoverySummary {
+    /// Tasks parked back to Open (unassigned and claimable again).
     pub recovered_task_ids: Vec<String>,
+    /// Tasks preserved in AwaitingMerge with an unmerged pending delivery
+    /// (for review/merge or `task action=request_changes`, never released to Open).
+    pub preserved_delivery_task_ids: Vec<String>,
     pub held_task_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParkOutcome {
+    Unchanged,
+    ParkedOpen,
+    PreservedPendingDelivery,
 }
 
 /// Statuses that must NOT be auto-parked while work is already parked or done.
@@ -154,7 +165,18 @@ fn recover_worker_inner(
     }
 
     for task_id in &candidate_ids {
-        if park_orphaned_task(cas_root, &task_store, task_id, agent, reason) {
+        let outcome = park_orphaned_task(cas_root, &task_store, task_id, agent, reason);
+        // Derive recovered (Open) vs preserved (AwaitingMerge) from the actual
+        // persisted task state so worker-death relays never contradict the store.
+        let Ok(final_task) = task_store.get(task_id) else {
+            continue;
+        };
+        if final_task.status == TaskStatus::AwaitingMerge {
+            summary.preserved_delivery_task_ids.push(task_id.clone());
+        } else if outcome == ParkOutcome::ParkedOpen
+            && final_task.status == TaskStatus::Open
+            && final_task.assignee.is_none()
+        {
             summary.recovered_task_ids.push(task_id.clone());
         }
     }
@@ -287,52 +309,108 @@ pub fn keep_live_worker_leases(
     }
 }
 
-/// Returns true if the task was parked to Open.
+/// Parks an orphaned working task: tasks with a verified unmerged pending
+/// delivery (anchored or start-only open PR, from InProgress or Blocked) move
+/// to AwaitingMerge with the single verified branch+tip recorded via
+/// `record_park`; ordinary Blocked tasks stay Blocked; ordinary InProgress
+/// tasks park back to Open.
 fn park_orphaned_task(
     cas_root: &Path,
     task_store: &Arc<dyn TaskStore>,
     task_id: &str,
     agent: &Agent,
     reason: &str,
-) -> bool {
+) -> ParkOutcome {
     let mut task = match task_store.get(task_id) {
         Ok(t) => t,
-        Err(_) => return false,
+        Err(_) => return ParkOutcome::Unchanged,
     };
-    if is_protected_status(task.status) {
-        return false;
+    if is_protected_status(task.status) && task.status != TaskStatus::Blocked {
+        return ParkOutcome::Unchanged;
     }
     // A held-task snapshot can outlive its old binding. Never clear another
     // worker's assignment or QA claim while recovering this death incident.
-    if task.assignee.is_some() && !cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name) {
-        return false;
+    if task.assignee.is_some()
+        && !cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
+    {
+        return ParkOutcome::Unchanged;
+    }
+    let pending_delivery = cas_delivery::pending_delivery::pending_delivery(
+        cas_root,
+        task_store.as_ref(),
+        &task,
+    )
+    .map(|delivery| (delivery.branch.to_string(), delivery.tip));
+    if task.status == TaskStatus::Blocked && pending_delivery.is_none() {
+        return ParkOutcome::Unchanged;
     }
     if let Err(error) = cas_store::release_qa_claim_for_reviewer(cas_root, task_id, &agent.name) {
         tracing::error!(task_id, worker = %agent.name, %error,
             "cas-3172: QA claim release failed; retaining orphaned task binding for retry");
-        return false;
+        return ParkOutcome::Unchanged;
     }
 
     let prior_status = task.status;
     let prior_assignee = task.assignee.clone();
-    task.status = TaskStatus::Open;
-    task.assignee = None;
-    let ts = Utc::now().format("%Y-%m-%d %H:%M");
-    let audit = format!(
-        "[{ts}] ⚠ orphan recovery: worker vanished mid-task — parked {prior_status:?}→Open \
-         (prior assignee: {}, worker: {} / {}, reason: {reason}). \
-         Use `task action=reset` only if still stuck; task is now claimable.",
-        prior_assignee.as_deref().unwrap_or("<none>"),
-        agent.name,
-        &agent.id[..8.min(agent.id.len())],
-    );
+    let now = Utc::now();
+    let ts = now.format("%Y-%m-%d %H:%M");
+    let (outcome, clear_blocked_hold, audit) = match pending_delivery {
+        Some((branch, tip)) => {
+            // cas-5bb2: a worker stopping mid-repair while an unmerged delivery
+            // is still pending must not drop the task to Open, where
+            // spawn_workers refuses and request_changes rejects Open. Park it
+            // at AwaitingMerge with its verified branch+tip recorded via
+            // record_park (preserving existing anchors and ordinary verification
+            // gates).
+            task.status = TaskStatus::AwaitingMerge;
+            let delivery = cas_delivery::pending_delivery::PendingDelivery {
+                branch: &branch,
+                tip,
+            };
+            delivery.record_on(&mut task);
+            let audit = format!(
+                "[{ts}] ⚠ orphan recovery: worker stopped mid-task while unmerged delivery `{branch}` \
+                 remained pending — parked {prior_status:?}→AwaitingMerge \
+                 (assignee preserved: {}, worker: {} / {}, reason: {reason}). \
+                 Review or merge the pending delivery, or decline it with `task action=request_changes` \
+                 before spawning or reassigning a worker.",
+                prior_assignee.as_deref().unwrap_or("<none>"),
+                agent.name,
+                &agent.id[..8.min(agent.id.len())],
+            );
+            (
+                ParkOutcome::PreservedPendingDelivery,
+                prior_status == TaskStatus::Blocked,
+                audit,
+            )
+        }
+        None => {
+            task.status = TaskStatus::Open;
+            task.assignee = None;
+            let audit = format!(
+                "[{ts}] ⚠ orphan recovery: worker vanished mid-task — parked {prior_status:?}→Open \
+                 (prior assignee: {}, worker: {} / {}, reason: {reason}). \
+                 Use `task action=reset` only if still stuck; task is now claimable.",
+                prior_assignee.as_deref().unwrap_or("<none>"),
+                agent.name,
+                &agent.id[..8.min(agent.id.len())],
+            );
+            (ParkOutcome::ParkedOpen, false, audit)
+        }
+    };
     task.notes = if task.notes.is_empty() {
         audit
     } else {
         format!("{}\n\n{}", task.notes, audit)
     };
-    task.updated_at = Utc::now();
-    task_store.update(&task).is_ok()
+    task.updated_at = now;
+    if task_store.update(&task).is_err() {
+        return ParkOutcome::Unchanged;
+    }
+    if clear_blocked_hold {
+        let _ = task_store.patch_execution_state(&task.id, &serde_json::json!({"blocked_hold": null}));
+    }
+    outcome
 }
 
 // gate[W-19 watchdog]: Heartbeat-stale worker reap (worker_died)
@@ -354,15 +432,21 @@ fn emit_worker_died_signals_with_exit(
 
     let held = summary.held_task_ids.join(",");
     let recovered = summary.recovered_task_ids.join(",");
+    let preserved = summary.preserved_delivery_task_ids.join(",");
     let payload = worker_died_payload(agent, summary, reason, exit);
 
     // Activity feed event.
     if let Ok(event_store) = open_event_store(cas_root) {
         let summary_text = if summary.held_task_ids.is_empty() {
             format!("Worker {} died ({reason}); no held tasks", agent.name)
-        } else {
+        } else if summary.preserved_delivery_task_ids.is_empty() {
             format!(
                 "Worker {} died mid-task ({reason}); held=[{held}]; recovered=[{recovered}]",
+                agent.name
+            )
+        } else {
+            format!(
+                "Worker {} died mid-task ({reason}); held=[{held}]; recovered=[{recovered}]; preserved_deliveries=[{preserved}]",
                 agent.name
             )
         };
@@ -558,6 +642,7 @@ pub fn worker_died_payload(
         "worker_name": agent.name,
         "held_tasks": summary.held_task_ids,
         "recovered_tasks": summary.recovered_task_ids,
+        "preserved_delivery_tasks": summary.preserved_delivery_task_ids,
         "reason": reason,
         "last_heartbeat": agent.last_heartbeat.to_rfc3339(),
         "factory_session": agent.factory_session,
@@ -658,13 +743,14 @@ pub fn inject_worker_died_prompt(
         return;
     };
 
-    let body = crate::prompt_revalidation::format_worker_died_relay_with_exit(
+    let body = crate::prompt_revalidation::format_worker_died_relay_with_deliveries(
         &agent.id,
         &agent.name,
         incident,
         reason,
         &summary.held_task_ids,
         &summary.recovered_task_ids,
+        &summary.preserved_delivery_task_ids,
         notification_id,
         exit,
     );

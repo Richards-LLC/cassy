@@ -109,6 +109,7 @@ impl Fixture {
             OrphanRecoverySummary {
                 held_task_ids: vec!["cas-held1".to_string()],
                 recovered_task_ids: vec!["cas-held1".to_string()],
+                ..Default::default()
             },
         );
     }

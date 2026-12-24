@@ -242,8 +242,11 @@ pub(super) fn worker_has_open_tasks(
 /// per worker (spec-6194 P2.6).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ShutdownReport {
-    /// Workers stopped, each with the task ids its shutdown parked.
+    /// Workers stopped, each with the task ids its shutdown released to Open.
     pub stopped: Vec<(String, Vec<String>)>,
+    /// Workers stopped whose tasks were preserved in AwaitingMerge with unmerged
+    /// pending deliveries (not released to Open).
+    pub preserved_deliveries: Vec<(String, Vec<String>)>,
     /// Workers that could not be stopped, each with the reason.
     pub failed: Vec<(String, String)>,
 }
@@ -274,7 +277,9 @@ impl FactoryApp {
     ///             `false` → SIGTERM with group-wide SIGKILL escalation
     /// Returns the task ids the shutdown parked (cas-b06f receipt).
     pub async fn shutdown_worker(&mut self, name: &str, force: bool) -> anyhow::Result<Vec<String>> {
-        self.shutdown_worker_inner(name, force, false).await
+        self.shutdown_worker_inner(name, force, false)
+            .await
+            .map(|(released, _)| released)
     }
 
     /// Stop a worker while retaining its existing isolated worktree for an
@@ -295,7 +300,7 @@ impl FactoryApp {
         name: &str,
         force: bool,
         preserve_worktree: bool,
-    ) -> anyhow::Result<Vec<String>> {
+    ) -> anyhow::Result<(Vec<String>, Vec<String>)> {
         // cas-00d5 (GH #1190, #1195): the daemon runs this inside a loop pass
         // whose store-wait budget earlier work has often spent. Every store
         // call below then failed fast, retirement bailed, and the worker kept
@@ -345,7 +350,7 @@ impl FactoryApp {
                     }
                     self.queue_workers_cleanup(&agent_store, group, tasks, false, false);
                     self.last_db_fingerprint = None;
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), Vec::new()));
                 }
                 // The process is already dead. Inline notification/identity
                 // cleanup can spend this worker's entire budget and falsely
@@ -370,7 +375,7 @@ impl FactoryApp {
                     anyhow::bail!("Dead worker '{name}' cleanup could not be queued");
                 }
                 self.last_db_fingerprint = None;
-                return Ok(Vec::new());
+                return Ok((Vec::new(), Vec::new()));
             }
             anyhow::bail!("Worker '{name}' not found");
         }
@@ -505,7 +510,7 @@ impl FactoryApp {
 
         // Only after the process is actually gone: a shutdown parks and
         // releases what the worker held; a recycle keeps it (cas-a622).
-        let (_, released_task_ids) = settle_retired_worker_bindings_reporting(
+        let settlement = settle_retired_worker_bindings_reporting(
             &cas_dir,
             agent_store.as_ref(),
             agent,
@@ -547,7 +552,7 @@ impl FactoryApp {
         let _ = self.sync_pane_sizes();
 
         crate::cloud::peer_claims::release_retired_worker_claims_off_runtime(&cas_dir, retired_claims).await;
-        Ok(released_task_ids)
+        Ok((settlement.released_task_ids, settlement.preserved_delivery_task_ids))
     }
 
     /// Queue target retirement and optional worktree removal after shutdown.
@@ -1035,8 +1040,13 @@ impl FactoryApp {
 
         let mut report = ShutdownReport::default();
         for name in targets {
-            match self.shutdown_worker(&name, force).await {
-                Ok(released) => report.stopped.push((name, released)),
+            match self.shutdown_worker_inner(&name, force, false).await {
+                Ok((released, preserved)) => {
+                    report.stopped.push((name.clone(), released));
+                    if !preserved.is_empty() {
+                        report.preserved_deliveries.push((name, preserved));
+                    }
+                }
                 Err(error) => report.failed.push((name, error.to_string())),
             }
         }

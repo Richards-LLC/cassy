@@ -184,6 +184,7 @@ fn distinct_task_holding_deaths_are_never_coalesced() {
         OrphanRecoverySummary {
             held_task_ids: vec!["cas-task-a".to_string()],
             recovered_task_ids: vec!["cas-task-a".to_string()],
+            ..Default::default()
         },
     );
     fixture.emit_summary(
@@ -191,6 +192,7 @@ fn distinct_task_holding_deaths_are_never_coalesced() {
         OrphanRecoverySummary {
             held_task_ids: vec!["cas-task-b".to_string()],
             recovered_task_ids: vec!["cas-task-b".to_string()],
+            ..Default::default()
         },
     );
 

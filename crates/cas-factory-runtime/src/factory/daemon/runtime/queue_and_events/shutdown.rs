@@ -140,6 +140,18 @@ pub(super) fn record_shutdown_outcome(
     if !released.is_empty() {
         body.push_str(&format!("\nNext action: reassign {}.", released.join(", ")));
     }
+    let preserved: Vec<&str> = report
+        .preserved_deliveries
+        .iter()
+        .flat_map(|(_, tasks)| tasks)
+        .map(String::as_str)
+        .collect();
+    if !preserved.is_empty() {
+        body.push_str(&format!(
+            "\nPending deliveries preserved (not released to Open): {} — review/merge or decline with `task action=request_changes` before spawning or reassigning.",
+            preserved.join(", "),
+        ));
+    }
     let summary = format!("Worker shutdown: {stopped} stopped, {} failed", report.failed.len());
     notify_supervisor_or_defer(cas_dir, supervisor_name, factory_session, summary, body, false);
 }
@@ -168,7 +180,7 @@ pub(super) fn releasable_task_ids(cas_dir: &std::path::Path, worker: &str, agent
         .collect()
 }
 
-/// One line per worker for the shutdown receipt (cas-b06f).
+/// One line per worker for the shutdown receipt (cas-b06f, cas-5bb2).
 fn shutdown_receipt_lines(
     report: &crate::factory::app::render_and_ops::epic_workers::ShutdownReport,
 ) -> Vec<String> {
@@ -176,10 +188,24 @@ fn shutdown_receipt_lines(
         .stopped
         .iter()
         .map(|(name, released)| {
-            if released.is_empty() {
-                format!("{name}: stopped; held no open task")
-            } else {
-                format!("{name}: stopped; released {}", released.join(", "))
+            let preserved = report
+                .preserved_deliveries
+                .iter()
+                .find(|(worker, _)| worker == name)
+                .map(|(_, tasks)| tasks.as_slice())
+                .unwrap_or(&[]);
+            match (released.is_empty(), preserved.is_empty()) {
+                (true, true) => format!("{name}: stopped; held no open task"),
+                (false, true) => format!("{name}: stopped; released {}", released.join(", ")),
+                (true, false) => format!(
+                    "{name}: stopped; preserved pending deliveries {} (not released to Open; review/merge or `task action=request_changes`)",
+                    preserved.join(", "),
+                ),
+                (false, false) => format!(
+                    "{name}: stopped; released {}; preserved pending deliveries {} (not released to Open; review/merge or `task action=request_changes`)",
+                    released.join(", "),
+                    preserved.join(", "),
+                ),
             }
         })
         .chain(

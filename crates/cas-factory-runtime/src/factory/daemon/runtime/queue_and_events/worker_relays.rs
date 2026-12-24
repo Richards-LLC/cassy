@@ -746,16 +746,22 @@ impl FactoryDaemon {
                 // The task comes back first: a held task is the part of this
                 // failure that blocks the epic, and it must not depend on a
                 // relay write succeeding.
-                let released = crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
+                let settled = crate::factory::app::render_and_ops::epic_workers::settle_worker_task_bindings_detailed(
                     &cas_dir,
                     &agent.name,
                     std::slice::from_ref(&agent.id),
                 );
-                let detail = match released {
+                let mut detail = match settled.released {
                     0 => detail,
                     1 => format!("{detail} Its assigned task was released back to open."),
                     count => format!("{detail} Its {count} assigned tasks were released back to open."),
                 };
+                if !settled.preserved_deliveries.is_empty() {
+                    detail.push_str(&format!(
+                        " Pending deliveries preserved (not released to open): {} — review/merge or run `task action=request_changes`.",
+                        settled.preserved_deliveries.join(", "),
+                    ));
+                }
 
                 crate::telemetry::track(
                     "factory_worker_spawn_result",

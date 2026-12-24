@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { test, expect, journeyPart } from "./journey";
 import type { DoubleOptions } from "./hub-double";
 import { journeyDay } from "./clock";
-import { PAGE_SANDBOX } from "../../src/attachment-sheet";
+import { PAGE_SANDBOX } from "./hub-double";
 import { ATLAS, PELICAN } from "./world";
 import { openConversation, showConversationList } from "./responsive-goals";
 

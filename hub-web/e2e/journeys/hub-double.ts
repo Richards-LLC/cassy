@@ -17,6 +17,8 @@ export const LATEST_RELEASE_URL = "https://api.github.com/repos/Richards-LLC/cas
 export const RELAY = "https://petra-stella-cloud.vercel.app";
 /** The hub's visual page policy, the very file it embeds (cas-3aff). */
 const VISUAL_PAGE_CSP = runtime.visualPageCsp;
+/** What the hub lets a page do; Commander's frame must grant exactly the same. */
+export const PAGE_SANDBOX = /^sandbox ([^;]+);/.exec(VISUAL_PAGE_CSP)?.[1] ?? "";
 export const SCOPES = ["machine-read", "session-read", "pane-read", "pane-input", "message-send", "pane-interrupt"];
 
 export type Session = {

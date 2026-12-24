@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
-import { PAGE_SANDBOX } from "../../src/attachment-sheet";
+import { PAGE_SANDBOX } from "./hub-double";
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
 import { journeyNow } from "./clock";

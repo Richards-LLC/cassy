@@ -20,7 +20,6 @@ use std::fs;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use crate::bounded_process::Command;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
@@ -32,8 +31,9 @@ use crate::store::known_repos::{host_cas_dir, privacy_protected};
 use crate::worktree::discovery::list_tracked_repos;
 use crate::worktree::integration;
 use crate::worktree::sweep::{
-    ensure_worktree_owned_by_repo, live_owner, registered_agents, remove_worktree_dir,
-    resolve_parent_branch, unmerged_count,
+    RegisteredWorktree, WorktreeLockState, check_worktree_lock, git_in,
+    inspect_worktree_ownership, list_registered_worktrees, live_owner, registered_agents,
+    remove_worktree_dir, resolve_parent_branch, unmerged_count,
 };
 use crate::worktree::{ExternalSymlink, scan_project_node_modules_symlinks_into};
 
@@ -48,6 +48,8 @@ pub enum OpportunisticOutcome {
     Reclaimed { bytes_freed: u64 },
     /// A live agent owns the worktree — preserved however old its directory is.
     LiveOwner { worker: String },
+    /// Locked in Git (`git worktree lock`) — preserved.
+    Locked { reason: Option<String> },
     /// Uncommitted changes — preserved.
     Dirty,
     /// Commits not yet merged to the parent branch — preserved.
@@ -88,6 +90,7 @@ impl SweepSummary {
             match outcome {
                 OpportunisticOutcome::Young { .. } => self.young_preserved += 1,
                 OpportunisticOutcome::LiveOwner { .. }
+                | OpportunisticOutcome::Locked { .. }
                 | OpportunisticOutcome::Dirty
                 | OpportunisticOutcome::Unmerged { .. } => self.preserved += 1,
                 OpportunisticOutcome::Reclaimed { bytes_freed } => {
@@ -264,9 +267,23 @@ fn sweep_repo(repo_root: &Path, config: &WorktreesConfig) -> RepoOutcome {
         }
     };
 
+    let registered = if candidates.is_empty() {
+        Vec::new()
+    } else {
+        match list_registered_worktrees(repo_root) {
+            Ok(entries) => entries,
+            Err(error) => {
+                out.repo_error = Some(format!(
+                    "git worktree list failed; no worktrees reclaimed: {error}"
+                ));
+                return out;
+            }
+        }
+    };
+
     let mut touched_any = false;
     for path in candidates {
-        let outcome = match classify_and_act(repo_root, &path, ttl, &agents) {
+        let outcome = match classify_and_act(repo_root, &path, ttl, &agents, &registered) {
             Ok(o) => o,
             Err(e) => OpportunisticOutcome::Error {
                 reason: e.to_string(),
@@ -320,12 +337,13 @@ fn classify_and_act(
     worktree_path: &Path,
     ttl: Duration,
     agents: &[Agent],
+    registered: &[RegisteredWorktree],
 ) -> std::io::Result<OpportunisticOutcome> {
     let md = fs::symlink_metadata(worktree_path)?;
     if md.file_type().is_symlink() || privacy_protected(worktree_path) {
         return Ok(OpportunisticOutcome::RefusedSymlink);
     }
-    ensure_worktree_owned_by_repo(repo_root, worktree_path)?;
+    let ownership = inspect_worktree_ownership(repo_root, worktree_path, registered)?;
     let age = SystemTime::now()
         .duration_since(md.modified()?)
         .unwrap_or(Duration::ZERO);
@@ -337,6 +355,11 @@ fn classify_and_act(
 
     if let Some(worker) = live_owner(agents, worktree_path) {
         return Ok(OpportunisticOutcome::LiveOwner { worker });
+    }
+    if let WorktreeLockState::Locked { reason } =
+        check_worktree_lock(worktree_path, &ownership, registered)?
+    {
+        return Ok(OpportunisticOutcome::Locked { reason });
     }
     integration::ensure_worktree_unused_by_shared_servers(&repo_root.join(".cas"), worktree_path)?;
     let links = scan_project_node_modules_symlinks_into(worktree_path, repo_root);
@@ -363,9 +386,8 @@ fn classify_and_act(
 }
 
 fn has_uncommitted_changes(worktree_path: &Path) -> std::io::Result<bool> {
-    let out = Command::new("git")
+    let out = git_in(worktree_path)
         .args(["status", "--porcelain=v1"])
-        .current_dir(worktree_path)
         .output()?;
     if !out.status.success() {
         return Ok(true);
@@ -380,10 +402,7 @@ fn remove_worktree(repo_root: &Path, worktree_path: &Path) -> std::io::Result<()
 }
 
 fn prune_repo(repo_root: &Path) -> std::io::Result<()> {
-    let out = Command::new("git")
-        .args(["worktree", "prune"])
-        .current_dir(repo_root)
-        .output()?;
+    let out = git_in(repo_root).args(["worktree", "prune"]).output()?;
     if !out.status.success() {
         return Err(std::io::Error::other(
             String::from_utf8_lossy(&out.stderr).to_string(),

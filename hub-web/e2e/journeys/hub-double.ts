@@ -1153,7 +1153,8 @@ export class HubDouble {
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
         "cache-control": "no-store",
-        "access-control-allow-origin": "*",
+        // The page is navigated to; only the files beside it are read by its opaque origin.
+        ...(name === held.page ? {} : { "access-control-allow-origin": "*" }),
       },
       body: html ? String(found.body).replace(/^\s*(?:<!doctype[^>]*>)?/i, (start) => `${start}<script>${runtime.stageBridge}</script>`) : found.body,
     });

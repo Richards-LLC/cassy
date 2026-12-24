@@ -1455,20 +1455,61 @@ impl FactoryDaemon {
                     self.retire_boot_watch(name, "shutdown");
                     // A refused teardown must retain bindings and live mail.
                     // Settle only workers that actually stopped.
-                    crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
+                    let settled = crate::factory::app::render_and_ops::epic_workers::settle_worker_task_bindings_detailed(
                         self.app.cas_dir(),
                         name,
                         &agent_ids[name],
                     );
-                }
-                for (name, released) in &mut report.stopped {
-                    let still_held = releasable_task_ids(self.app.cas_dir(), name, &agent_ids[name]);
-                    for id in held_before.get(name).into_iter().flatten() {
-                        if !still_held.contains(id) && !released.contains(id) {
-                            released.push(id.clone());
+                    if !settled.preserved_deliveries.is_empty() {
+                        if let Some((_, existing)) = report
+                            .preserved_deliveries
+                            .iter_mut()
+                            .find(|(worker, _)| worker == name)
+                        {
+                            for id in settled.preserved_deliveries {
+                                if !existing.contains(&id) {
+                                    existing.push(id);
+                                }
+                            }
+                        } else {
+                            report
+                                .preserved_deliveries
+                                .push((name.clone(), settled.preserved_deliveries));
                         }
                     }
-                    released.sort();
+                }
+                for (name, released) in &mut report.stopped {
+                    let prior_preserved = report
+                        .preserved_deliveries
+                        .iter()
+                        .find(|(worker, _)| worker == name)
+                        .map(|(_, ids)| ids.clone())
+                        .unwrap_or_default();
+                    let (final_released, final_preserved) =
+                        crate::factory::app::render_and_ops::epic_workers::classify_shutdown_tasks(
+                            self.app.cas_dir(),
+                            held_before
+                                .get(name)
+                                .into_iter()
+                                .flatten()
+                                .cloned()
+                                .chain(released.iter().cloned())
+                                .chain(prior_preserved),
+                        );
+                    *released = final_released;
+                    if final_preserved.is_empty() {
+                        report.preserved_deliveries.retain(|(worker, _)| worker != name);
+                    } else if let Some((_, existing)) = report
+                        .preserved_deliveries
+                        .iter_mut()
+                        .find(|(worker, _)| worker == name)
+                    {
+                        *existing = final_preserved;
+                    } else {
+                        report
+                            .preserved_deliveries
+                            .push((name.clone(), final_preserved));
+                    }
                 }
                 // cas-00d5: the queue row was marked processed at dequeue; it
                 // must end in a terminal state.

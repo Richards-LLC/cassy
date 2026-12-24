@@ -256,9 +256,11 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     assert!(queue.peek(10).unwrap().is_empty());
     assert!(agents.list(None).unwrap().is_empty());
 
-    agents.register(&Agent::new_with_role(
+    let mut supervisor = Agent::new_with_role(
         "fixture-supervisor".into(), "fixture-supervisor".into(), AgentRole::Supervisor,
-    )).unwrap();
+    );
+    supervisor.factory_session = Some("fixture-session".into());
+    agents.register(&supervisor).unwrap();
     let decline = || Parameters(serde_json::from_value(json!({
         "action": "request_changes", "id": delivery.id,
         "reason": "Revise the delivery and preserve the prior commits."
@@ -286,16 +288,24 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].task_id.as_deref(), Some(delivery.id.as_str()));
 
-    // cas-5bb2: shutting down a worker mid-repair with an unmerged parked
-    // delivery must preserve branch, tip, worktree and spawn protections
-    // (transitioning to AwaitingMerge rather than Open), allow request_changes
-    // and replacement spawn, and still return an ordinary task to Open/ready.
+    // cas-5bb2: shutting down or losing a worker mid-repair with an unmerged
+    // pending delivery (anchored or start-only open PR, InProgress or Blocked)
+    // must park it to AwaitingMerge using the single verified branch+tip via
+    // record_park (preserving existing anchors, worktrees, and ordinary
+    // verification gates), keep it out of released/recovered Open lists in
+    // shutdown receipts and death relays, support both request_changes ->
+    // reassignment and merge/reconciliation, and still return ordinary tasks
+    // to Open/ready while rejecting start-base-only parks.
     use crate::ui::factory::app::render_and_ops::epic_workers::{
         CrashCleanup, WorkerRetirement, assign_task_to_new_worker, crash_cleanup_io,
-        settle_retired_worker_bindings,
+        settle_retired_worker_bindings_reporting,
     };
     use crate::worktree::{WorktreeConfig, WorktreeManager};
     use cas_types::{AgentStatus, FactoryBranchStart, WorkTarget};
+
+    let mut supervisor_agent = agents.get("fixture-supervisor").unwrap();
+    supervisor_agent.factory_session = Some("fixture-session".into());
+    agents.register(&supervisor_agent).unwrap();
 
     let git = |args: &[&str]| {
         let output = crate::bounded_process::Command::new("git")
@@ -315,6 +325,7 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     let bare = project.path().join("origin.git");
     let repair_branch = "factory/proud-hound-30-cas-repair";
     let blocked_branch = "factory/proud-hound-30-cas-blocked";
+    let start_blocked_branch = "factory/crashed-hound-cas-start-blocked";
     git(&[
         "push",
         bare.to_str().unwrap(),
@@ -325,6 +336,55 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
         repo_selector: "project:pending-fixture".into(),
         target_branch: "main".into(),
     };
+
+    // Negative control: a park at its own start base holds no pending delivery.
+    let reused = tasks.get("cas-reused").unwrap();
+    assert!(
+        crate::pending_delivery::pending_delivery(&cas, tasks.as_ref(), &reused).is_none(),
+        "start base must never count as a pending delivery"
+    );
+
+    // Prepare a Blocked start-only open-PR sibling for unexpected worker death
+    // + merge/reconciliation coverage, and reuse existing `cas-start-queued`
+    // for graceful shutdown + request_changes -> reassignment.
+    git(&["switch", "-c", "tmp/cas-start-blocked", &base]);
+    git(&["commit", "--allow-empty", "-m", "cas-start-blocked"]);
+    let start_blocked_tip = git(&["rev-parse", "HEAD"]);
+    git(&["switch", "main"]);
+    git(&[
+        "push",
+        bare.to_str().unwrap(),
+        &format!("{start_blocked_tip}:refs/heads/{start_blocked_branch}"),
+    ]);
+    git(&[
+        "update-ref",
+        &format!("refs/remotes/origin/{start_blocked_branch}"),
+        &start_blocked_tip,
+    ]);
+    let mut open_prs = crate::cloud::peers_detail::local_open_prs(&cas);
+    let queued_tip = open_prs
+        .iter()
+        .find(|pr| pr.branch == "factory/worker-cas-start-queued")
+        .expect("fixture open PR for cas-start-queued")
+        .head_sha
+        .clone();
+    open_prs.push(crate::cloud::peers_detail::PeerPr {
+        url: None,
+        head_sha: start_blocked_tip.clone(),
+        branch: start_blocked_branch.into(),
+        number: 12,
+        state: "OPEN".into(),
+        in_merge_queue: false,
+    });
+    crate::cloud::peers_detail::save_pr_snapshot(&cas, open_prs, Utc::now());
+
+    // Push cas-start-queued's branch to bare origin so remote ref & parked merge
+    // resolution match a real pushed start-only PR branch.
+    git(&[
+        "push",
+        bare.to_str().unwrap(),
+        &format!("{queued_tip}:refs/heads/factory/worker-cas-start-queued"),
+    ]);
 
     let mut repair = Task::new("cas-repair".into(), "Mid-repair parked delivery".into());
     repair.status = TaskStatus::InProgress;
@@ -352,10 +412,10 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     blocked_repair.assignee = Some("proud-hound-30".into());
     blocked_repair.deliverables.work_target = Some(target.clone());
     blocked_repair.deliverables.factory_branch_start = Some(FactoryBranchStart {
-        work_target: target,
+        work_target: target.clone(),
         assignee: "proud-hound-30".into(),
         branch: blocked_branch.into(),
-        base_sha: base,
+        base_sha: base.clone(),
     });
     blocked_repair
         .deliverables
@@ -405,26 +465,33 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
         "proud-hound-30".into(),
         AgentRole::Worker,
     );
+    worker.factory_session = Some("fixture-session".into());
     worker.pid = Some(u32::MAX - 1);
     cas_runtime::process_liveness::stamp_pid_fingerprint(&mut worker, u32::MAX - 1);
     worker
         .metadata
         .insert("clone_path".into(), worker_wt.path.display().to_string());
     agents.register(&worker).unwrap();
-    assert!(agents.try_claim(&repair.id, &worker.id, 600, Some("repair")).unwrap().is_success());
-    assert!(agents.try_claim(&ordinary.id, &worker.id, 600, Some("work")).unwrap().is_success());
+    for id in [&repair.id, &ordinary.id] {
+        assert!(agents.try_claim(id, &worker.id, 600, Some("work")).unwrap().is_success());
+    }
 
     let held = agents.graceful_shutdown(&worker.id).unwrap();
     assert_eq!(agents.get(&worker.id).unwrap().status, AgentStatus::Shutdown);
     assert!(agents.get_lease(&repair.id).unwrap().is_none());
     assert!(agents.get_lease(&ordinary.id).unwrap().is_none());
     let retired = agents.get(&worker.id).unwrap();
-    settle_retired_worker_bindings(
+    let settlement = settle_retired_worker_bindings_reporting(
         &cas,
         agents.as_ref(),
         &retired,
         &held,
         WorkerRetirement::Shutdown,
+    );
+    assert_eq!(settlement.released_task_ids, vec![ordinary.id.clone()]);
+    assert_eq!(
+        settlement.preserved_delivery_task_ids,
+        vec!["cas-blocked-repair".to_string(), "cas-repair".to_string()]
     );
 
     let after_repair = tasks.get(&repair.id).unwrap();
@@ -432,10 +499,6 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     assert_eq!(after_repair.assignee.as_deref(), Some("proud-hound-30"));
     assert_eq!(after_repair.deliverables.parked_branch.as_deref(), Some(repair_branch));
     assert_eq!(after_repair.deliverables.factory_branch_anchor.as_deref(), Some(anchor.as_str()));
-    assert_eq!(
-        crate::pending_delivery::pending_branch(&cas, tasks.as_ref(), &after_repair),
-        Some(repair_branch)
-    );
     let remote_tip = git(&["ls-remote", "--heads", "origin", &format!("refs/heads/{repair_branch}")]);
     assert_eq!(remote_tip.split_whitespace().next(), Some(anchor.as_str()));
 
@@ -456,20 +519,71 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     let blocked_state = tasks.get_execution_state(&blocked_repair.id).unwrap().unwrap_or_default();
     assert!(blocked_state.get("blocked_hold").is_none());
 
-    // Spawn protection stays intact until the supervisor declines the delivery.
-    let blocked_spawn = serde_json::from_value(json!({
-        "action": "spawn_workers", "task_id": repair.id,
-        "cli": "grok", "isolate": true, "worker_names": "repair-replacement"
-    }))
-    .unwrap();
-    let error = service.factory_spawn_workers_in(&context, blocked_spawn).await.unwrap_err();
-    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_REQUEST);
-    assert_eq!(
-        error.data,
-        Some(json!({"code": "delivery_awaiting_merge", "task_id": repair.id, "branch": repair_branch}))
+    // Reuse the existing start-only open-PR fixture (`cas-start-queued`) under
+    // its owning worker `worker`: graceful shutdown parks it to AwaitingMerge
+    // with the exact verified branch+tip via record_park (no anchor replacement,
+    // no start base, no verification bypass), keeps parked_delivery_for_worker
+    // working, and lets request_changes -> spawn_workers reassign cleanly.
+    let mut start_queued = tasks.get("cas-start-queued").unwrap();
+    start_queued.status = TaskStatus::InProgress;
+    start_queued.assignee = Some("worker".into());
+    tasks.update(&start_queued).unwrap();
+    let mut start_worker = Agent::new_with_role(
+        "worker-session".into(),
+        "worker".into(),
+        AgentRole::Worker,
     );
+    start_worker.factory_session = Some("fixture-session".into());
+    start_worker.pid = Some(u32::MAX - 3);
+    cas_runtime::process_liveness::stamp_pid_fingerprint(&mut start_worker, u32::MAX - 3);
+    agents.register(&start_worker).unwrap();
+    assert!(agents.try_claim("cas-start-queued", &start_worker.id, 600, Some("work")).unwrap().is_success());
+    let start_held = agents.graceful_shutdown(&start_worker.id).unwrap();
+    let retired_start_worker = agents.get(&start_worker.id).unwrap();
+    let start_settlement = settle_retired_worker_bindings_reporting(
+        &cas,
+        agents.as_ref(),
+        &retired_start_worker,
+        &start_held,
+        WorkerRetirement::Shutdown,
+    );
+    assert!(start_settlement.released_task_ids.is_empty(), "{start_settlement:?}");
+    assert_eq!(start_settlement.preserved_delivery_task_ids, vec!["cas-start-queued".to_string()]);
 
-    // Ready queue excludes pending repair deliveries and includes the ordinary task.
+    let parked_start = tasks.get("cas-start-queued").unwrap();
+    assert_eq!(parked_start.status, TaskStatus::AwaitingMerge);
+    assert_eq!(parked_start.assignee.as_deref(), Some("worker"));
+    assert_eq!(parked_start.deliverables.factory_branch_anchor.as_deref(), Some(queued_tip.as_str()));
+    assert_ne!(parked_start.deliverables.factory_branch_anchor.as_deref(), Some(base.as_str()));
+    assert_eq!(
+        parked_start.deliverables.parked_branch.as_deref(),
+        Some("factory/worker-cas-start-queued")
+    );
+    assert!(parked_start.deliverables.green_merge_commit.is_none());
+    let (resolved_parked, resolved_worker) =
+        CasCore::with_daemon(cas.clone(), None, None).parked_delivery_for_worker("worker").unwrap();
+    assert_eq!(resolved_parked.id, "cas-start-queued");
+    assert_eq!(resolved_worker, "worker");
+
+    // Spawn protection stays intact until the supervisor declines each delivery.
+    for (id, branch) in [
+        (repair.id.as_str(), repair_branch),
+        ("cas-start-queued", "factory/worker-cas-start-queued"),
+    ] {
+        let blocked_spawn = serde_json::from_value(json!({
+            "action": "spawn_workers", "task_id": id,
+            "cli": "grok", "isolate": true, "worker_names": "repair-replacement"
+        }))
+        .unwrap();
+        let error = service.factory_spawn_workers_in(&context, blocked_spawn).await.unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+        assert_eq!(
+            error.data,
+            Some(json!({"code": "delivery_awaiting_merge", "task_id": id, "branch": branch}))
+        );
+    }
+
+    // Ready queue excludes preserved deliveries and includes the ordinary task.
     let ready_res = service
         .task(Parameters(serde_json::from_value(json!({
             "action": "ready", "epic": "cas-active"
@@ -482,8 +596,9 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
         .filter_map(|item| item.as_text().map(|t| t.text.as_str()))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(!ready_text.contains(repair.id.as_str()));
-    assert!(!ready_text.contains(blocked_repair.id.as_str()));
+    for id in [repair.id.as_str(), blocked_repair.id.as_str(), "cas-start-queued"] {
+        assert!(!ready_text.contains(id), "{id} must stay out of ready queue: {ready_text}");
+    }
     assert!(ready_text.contains(ordinary.id.as_str()));
 
     // Negative control: ordinary task with no parked delivery returned to Open + unassigned.
@@ -491,7 +606,7 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     assert_eq!(after_ordinary.status, TaskStatus::Open);
     assert!(after_ordinary.assignee.is_none());
 
-    // Store-level request_changes succeeds directly on the formerly-blocked delivery too.
+    // Store-level request_changes succeeds directly on the formerly-blocked anchored delivery.
     cas_store::request_changes_for_parked_delivery(
         &cas,
         &blocked_repair.id,
@@ -501,7 +616,34 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     .unwrap();
     assert_eq!(tasks.get(&blocked_repair.id).unwrap().status, TaskStatus::Open);
 
-    // Supervisor can decline and resume repair without deadlocking, preserving the original branch/tip.
+    // Start-only open-PR delivery (`cas-start-queued`) declines via request_changes
+    // without deadlocking: tip moves to historical/declined anchors, pending_branch
+    // clears, remote branch/tip survive, and replacement spawn + reassignment succeed.
+    let decline_start = Parameters(serde_json::from_value(json!({
+        "action": "request_changes", "id": "cas-start-queued",
+        "reason": "Decline start-only open PR after shutdown and resume on replacement."
+    })).unwrap());
+    let response = service.task(decline_start).await.unwrap();
+    assert_ne!(response.is_error, Some(true), "{response:?}");
+    let declined_start = tasks.get("cas-start-queued").unwrap();
+    assert_eq!(declined_start.status, TaskStatus::Open);
+    assert!(declined_start.deliverables.factory_branch_anchor.is_none());
+    assert!(declined_start.deliverables.parked_branch.is_none());
+    assert!(declined_start.deliverables.historical_factory_branch_anchors.contains(&queued_tip));
+    assert!(declined_start.deliverables.declined_factory_anchors().iter().any(|h| h == &queued_tip));
+    assert!(crate::pending_delivery::pending_branch(&cas, tasks.as_ref(), &declined_start).is_none());
+    let remote_start = git(&["ls-remote", "--heads", "origin", "refs/heads/factory/worker-cas-start-queued"]);
+    assert_eq!(remote_start.split_whitespace().next(), Some(queued_tip.as_str()));
+    let spawn_start = serde_json::from_value(json!({
+        "action": "spawn_workers", "task_id": "cas-start-queued",
+        "cli": "grok", "isolate": true, "worker_names": "rep-start-queued"
+    }))
+    .unwrap();
+    assert_ne!(service.factory_spawn_workers_in(&context, spawn_start).await.unwrap().is_error, Some(true));
+    assert!(assign_task_to_new_worker(&cas, "cas-start-queued", "rep-start-queued"));
+    assert_eq!(tasks.get("cas-start-queued").unwrap().assignee.as_deref(), Some("rep-start-queued"));
+
+    // Supervisor can decline and resume anchored repair without deadlocking, preserving the original branch/tip.
     let decline_repair = Parameters(serde_json::from_value(json!({
         "action": "request_changes", "id": repair.id,
         "reason": "Resume repair on a replacement worker while preserving prior commits."
@@ -530,4 +672,130 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     assert_eq!(reassigned.assignee.as_deref(), Some("repair-replacement"));
     assert_eq!(reassigned.status, TaskStatus::Open);
     assert!(reassigned.deliverables.historical_factory_branch_anchors.contains(&anchor));
+
+    // Unexpected worker death (`recover_worker_vanished`) covering a Blocked
+    // start-only open-PR task AND an ordinary Blocked task without a delivery:
+    // - Blocked start-only open-PR moves to AwaitingMerge via record_park with
+    //   blocked_hold cleared, listed in preserved_delivery_task_ids (NOT
+    //   recovered_task_ids), and the <worker-died> relay reports request_changes.
+    // - Ordinary Blocked stays Blocked untouched.
+    // - Once the PR merges into main, reconcile_contained recognizes it as
+    //   contained on main and preserves ordinary verification gates (does not
+    //   silently close unverified).
+    let mut start_blocked = Task::new("cas-start-blocked".into(), "Blocked start-only open PR".into());
+    start_blocked.status = TaskStatus::Blocked;
+    start_blocked.assignee = Some("crashed-hound".into());
+    start_blocked.deliverables.work_target = Some(target.clone());
+    start_blocked.deliverables.factory_branch_start = Some(FactoryBranchStart {
+        work_target: target.clone(),
+        assignee: "crashed-hound".into(),
+        branch: start_blocked_branch.into(),
+        base_sha: base.clone(),
+    });
+    tasks.add(&start_blocked).unwrap();
+    tasks
+        .add_dependency(&Dependency::new(
+            start_blocked.id.clone(),
+            "cas-active".into(),
+            DependencyType::ParentChild,
+        ))
+        .unwrap();
+    tasks
+        .patch_execution_state(
+            &start_blocked.id,
+            &json!({"blocked_hold": {"reason": "blocked mid-repair", "who": "crashed-hound-session", "when": "2026-12-23T00:00:00Z"}}),
+        )
+        .unwrap();
+
+    let mut plain_blocked = Task::new("cas-plain-blocked".into(), "Ordinary blocked task".into());
+    plain_blocked.status = TaskStatus::Blocked;
+    plain_blocked.assignee = Some("crashed-hound".into());
+    tasks.add(&plain_blocked).unwrap();
+
+    let mut crashed = Agent::new_with_role(
+        "crashed-hound-session".into(),
+        "crashed-hound".into(),
+        AgentRole::Worker,
+    );
+    crashed.factory_session = Some("fixture-session".into());
+    crashed.pid = Some(u32::MAX - 2);
+    cas_runtime::process_liveness::stamp_pid_fingerprint(&mut crashed, u32::MAX - 2);
+    agents.register(&crashed).unwrap();
+
+    let crash_summary = crate::mcp::tools::service::orphan_recovery::recover_worker_vanished(
+        &cas,
+        agents.as_ref(),
+        &crashed,
+        &[start_blocked.id.clone(), plain_blocked.id.clone()],
+        "unexpected PTY exit",
+    );
+    assert!(crash_summary.recovered_task_ids.is_empty(), "{crash_summary:?}");
+    assert_eq!(crash_summary.preserved_delivery_task_ids, vec![start_blocked.id.clone()]);
+    let crashed_after = tasks.get(&start_blocked.id).unwrap();
+    assert_eq!(crashed_after.status, TaskStatus::AwaitingMerge);
+    assert_eq!(
+        crashed_after.deliverables.factory_branch_anchor.as_deref(),
+        Some(start_blocked_tip.as_str())
+    );
+    assert_eq!(
+        crashed_after.deliverables.parked_branch.as_deref(),
+        Some(start_blocked_branch)
+    );
+    let crashed_state = tasks.get_execution_state(&start_blocked.id).unwrap().unwrap_or_default();
+    assert!(crashed_state.get("blocked_hold").is_none());
+    assert_eq!(tasks.get(&plain_blocked.id).unwrap().status, TaskStatus::Blocked);
+
+    let prompts = crate::store::open_prompt_queue_store(&cas).unwrap().peek_all(50).unwrap();
+    let died_prompt = prompts
+        .iter()
+        .find(|row| row.prompt.contains("crashed-hound"))
+        .expect("worker_died prompt enqueued");
+    let envelope = crate::prompt_revalidation::parse_worker_died_envelope(&died_prompt.prompt)
+        .expect("worker_died envelope parses");
+    assert!(envelope.recovered_tasks.is_empty(), "{}", died_prompt.prompt);
+    assert_eq!(envelope.preserved_delivery_tasks, vec![start_blocked.id.clone()]);
+    assert!(!died_prompt.prompt.contains("Re-assign them or respawn a worker"), "{}", died_prompt.prompt);
+    assert!(died_prompt.prompt.contains("task action=request_changes"), "{}", died_prompt.prompt);
+
+    // Merge / reconciliation path on the crashed start-only open-PR delivery:
+    // after its tip lands on main, ready_delivery_contained detects containment
+    // and reconcile_contained runs through ordinary verification gates rather
+    // than skipping an anchorless row or silently closing unverified.
+    git(&["update-ref", "refs/heads/main", &start_blocked_tip]);
+    git(&["update-ref", "refs/remotes/origin/main", &start_blocked_tip]);
+    assert!(
+        crate::factory_delivery_wake::ready_delivery_contained(&cas, tasks.as_ref(), &crashed_after),
+        "merged start-only AwaitingMerge delivery must be recognized as contained on main"
+    );
+    crate::factory_delivery_wake::reconcile_contained(&cas, "fixture-session").await.unwrap();
+    let reconciled = tasks.get(&start_blocked.id).unwrap();
+    assert_eq!(
+        reconciled.status,
+        TaskStatus::AwaitingMerge,
+        "reconcile_contained must preserve ordinary verification gates (no unverified auto-close)"
+    );
+    assert_eq!(
+        reconciled.deliverables.factory_branch_anchor.as_deref(),
+        Some(start_blocked_tip.as_str())
+    );
+    assert_eq!(
+        reconciled.deliverables.parked_branch.as_deref(),
+        Some(start_blocked_branch)
+    );
+    let post_reconcile_dispatch =
+        cas_store::get_latest_verification_dispatch(&cas, &start_blocked.id).unwrap();
+    let post_reconcile_notice = crate::store::open_prompt_queue_store(&cas)
+        .unwrap()
+        .peek_all(50)
+        .unwrap()
+        .into_iter()
+        .any(|row| {
+            row.prompt.contains(&start_blocked.id)
+                && (row.prompt.contains("Cassy's close is held")
+                    || row.source.contains("post_merge_close_recovery"))
+        });
+    assert!(
+        post_reconcile_dispatch.is_some() || post_reconcile_notice,
+        "reconcile_contained must actively drive ordinary verification/close gates for the parked start-only delivery"
+    );
 }

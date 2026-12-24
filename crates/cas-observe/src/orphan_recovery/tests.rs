@@ -12,6 +12,7 @@ fn intentional_shutdown_emits_supervisor_lifecycle_relay() {
     let summary = OrphanRecoverySummary {
         held_task_ids: vec!["cas-active".to_string()],
         recovered_task_ids: vec!["cas-active".to_string()],
+        ..Default::default()
     };
     emit_worker_died_signals(
         &fixture.cas_root,

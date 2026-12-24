@@ -246,6 +246,7 @@ impl CasCore {
 
         let mut marked_stale = 0;
         let mut tasks_recovered = 0usize;
+        let mut tasks_preserved = 0usize;
         // cas-2e81: before mark_stale revokes leases, capture held task IDs and
         // park orphaned InProgress work + emit worker_died to supervisors.
         for agent in &stale_agents {
@@ -265,6 +266,7 @@ impl CasCore {
                     "agent_cleanup stale mark",
                 );
                 tasks_recovered += summary.recovered_task_ids.len();
+                tasks_preserved += summary.preserved_delivery_task_ids.len();
             }
         }
 
@@ -294,14 +296,20 @@ impl CasCore {
                 );
             for s in summaries {
                 tasks_recovered += s.recovered_task_ids.len();
+                tasks_preserved += s.preserved_delivery_task_ids.len();
             }
         }
 
+        let preserved_line = if tasks_preserved == 0 {
+            String::new()
+        } else {
+            format!("\n- Pending deliveries preserved (not released Open): {tasks_preserved}")
+        };
         Ok(Self::success(format!(
             "Cleanup complete:\n\
              - Stale agents marked: {marked_stale}\n\
              - Expired leases reclaimed: {reclaimed}\n\
-             - Orphaned tasks parked Open: {tasks_recovered}"
+             - Orphaned tasks parked Open: {tasks_recovered}{preserved_line}"
         )))
     }
 

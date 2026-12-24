@@ -196,7 +196,11 @@ pub(super) fn format_undelivered_relay_detail_at(
         .iter()
         .filter(|row| {
             crate::prompt_revalidation::parse_worker_died_envelope(&row.prompt).is_none_or(
-                |envelope| !envelope.held_tasks.is_empty() || !envelope.recovered_tasks.is_empty(),
+                |envelope| {
+                    !envelope.held_tasks.is_empty()
+                        || !envelope.recovered_tasks.is_empty()
+                        || !envelope.preserved_delivery_tasks.is_empty()
+                },
             )
         })
         .collect::<Vec<_>>();

@@ -32,11 +32,36 @@ fn delivery_target(root: &Path, task: &Task, epic: Option<Task>) -> Option<(Path
     Some((repo, target))
 }
 
-pub fn pending_branch<'task>(
+/// Verified unmerged delivery identity for a task: the branch and exact commit
+/// SHA confirmed by [`pending_delivery`] (either an existing anchor or a
+/// start-only branch tip matched by an open PR).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingDelivery<'task> {
+    pub branch: &'task str,
+    pub tip: String,
+}
+
+impl<'task> PendingDelivery<'task> {
+    /// Record this verified delivery on `task` via [`cas_types::TaskDeliverables::record_park`]
+    /// without replacing an existing anchor or weakening ordinary verification gates.
+    pub fn record_on(&self, task: &mut Task) {
+        if task.deliverables.factory_branch_anchor.is_none()
+            || task.deliverables.parked_branch.is_none()
+        {
+            task.deliverables.record_park(
+                Some(self.branch),
+                Some(&self.tip),
+                task.assignee.as_deref(),
+            );
+        }
+    }
+}
+
+pub fn pending_delivery<'task>(
     cas_root: &Path,
     tasks: &dyn TaskStore,
     task: &'task Task,
-) -> Option<&'task str> {
+) -> Option<PendingDelivery<'task>> {
     if task.is_terminal() {
         return None;
     }
@@ -47,9 +72,18 @@ pub fn pending_branch<'task>(
         return crate::cloud::peers_detail::local_open_prs(cas_root)
             .iter()
             .any(|pr| pr.state == "OPEN" && pr.branch == branch && pr.head_sha == tip)
-            .then_some(branch);
+            .then_some(PendingDelivery { branch, tip });
     };
     if anchor.len() != 40 || !anchor.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    // A park at the branch's own start base holds no delivery for this task.
+    if task
+        .deliverables
+        .factory_branch_start
+        .as_ref()
+        .is_some_and(|start| start.base_sha == anchor)
+    {
         return None;
     }
     let branch = task
@@ -102,7 +136,10 @@ pub fn pending_branch<'task>(
     let target_base = origin_tip(&target_ref).and_then(|tip| git_merge_base(&repo, anchor, tip));
     let unmerged = target_base.as_deref().is_some_and(|base| base != anchor);
     if unmerged && origin_tip(&source_ref).is_some_and(on_delivery) {
-        return Some(branch);
+        return Some(PendingDelivery {
+            branch,
+            tip: anchor.to_string(),
+        });
     }
 
     crate::host::try_host()
@@ -111,5 +148,16 @@ pub fn pending_branch<'task>(
                 head_branch == branch && (head == anchor || (unmerged && on_delivery(head)))
             })
         })
-        .then_some(branch)
+        .then_some(PendingDelivery {
+            branch,
+            tip: anchor.to_string(),
+        })
+}
+
+pub fn pending_branch<'task>(
+    cas_root: &Path,
+    tasks: &dyn TaskStore,
+    task: &'task Task,
+) -> Option<&'task str> {
+    pending_delivery(cas_root, tasks, task).map(|delivery| delivery.branch)
 }

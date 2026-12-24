@@ -654,6 +654,9 @@ pub struct WorkerDiedEnvelope {
     pub held_tasks: Vec<String>,
     /// Tasks parked back to Open by orphan recovery.
     pub recovered_tasks: Vec<String>,
+    /// Tasks whose unmerged pending deliveries were preserved (AwaitingMerge or
+    /// Blocked; not released back to Open).
+    pub preserved_delivery_tasks: Vec<String>,
     /// cas-2ffe (GH #915): the harness process's exit code, when observed.
     pub exit_code: Option<i32>,
     /// cas-2ffe: the signal that ended the harness process, when observed.
@@ -765,6 +768,34 @@ pub fn format_worker_died_relay_with_exit(
     notification_id: i64,
     exit: Option<&WorkerExitCause>,
 ) -> String {
+    format_worker_died_relay_with_deliveries(
+        worker_id,
+        worker_name,
+        incident,
+        reason,
+        held_tasks,
+        recovered_tasks,
+        &[],
+        notification_id,
+        exit,
+    )
+}
+
+/// [`format_worker_died_relay_with_exit`] plus tasks preserved with unmerged
+/// pending deliveries (not released to Open). When `preserved_delivery_tasks`
+/// is empty, output is byte-identical to `format_worker_died_relay_with_exit`.
+#[allow(clippy::too_many_arguments)]
+pub fn format_worker_died_relay_with_deliveries(
+    worker_id: &str,
+    worker_name: &str,
+    incident: &str,
+    reason: &str,
+    held_tasks: &[String],
+    recovered_tasks: &[String],
+    preserved_delivery_tasks: &[String],
+    notification_id: i64,
+    exit: Option<&WorkerExitCause>,
+) -> String {
     let held = if held_tasks.is_empty() {
         "none".to_string()
     } else {
@@ -774,6 +805,19 @@ pub fn format_worker_died_relay_with_exit(
         "none".to_string()
     } else {
         recovered_tasks.join(", ")
+    };
+    let preserved_line = if preserved_delivery_tasks.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Preserved pending deliveries (not released to Open): {}\n",
+            preserved_delivery_tasks.join(", ")
+        )
+    };
+    let action_line = match (recovered_tasks.is_empty(), preserved_delivery_tasks.is_empty()) {
+        (_, true) => "These tasks are unattended. Re-assign them or respawn a worker; `factory action=worker_status` shows the current fleet.",
+        (true, false) => "Pending deliveries were preserved and NOT released to Open. Review/merge them or decline with `task action=request_changes` before spawning or reassigning a worker; `factory action=worker_status` shows the current fleet.",
+        (false, false) => "Re-assign or respawn a worker for the Open tasks. Review/merge the preserved pending deliveries or decline with `task action=request_changes` before spawning or reassigning; `factory action=worker_status` shows the current fleet.",
     };
     let exit_attributes = exit
         .map(WorkerExitCause::envelope_attributes)
@@ -785,8 +829,7 @@ pub fn format_worker_died_relay_with_exit(
          Worker {worker_name} died — {reason}.\n\
          Held at death: {held}\n\
          Parked back to Open: {recovered}\n\
-         {exit_block}These tasks are unattended. Re-assign them or respawn a worker; \
-         `factory action=worker_status` shows the current fleet.\n\
+         {preserved_line}{exit_block}{action_line}\n\
          Acknowledge this relay with `coordination action=message_ack \
          notification_id={notification_id}`. (`queue_ack` accepts the same durable ID.)\n\
          </worker-died>"
@@ -882,6 +925,10 @@ pub fn parse_worker_died_envelope(prompt: &str) -> Option<WorkerDiedEnvelope> {
         coalesced_notification_ids,
         held_tasks: worker_died_task_line(prompt, "Held at death:"),
         recovered_tasks: worker_died_task_line(prompt, "Parked back to Open:"),
+        preserved_delivery_tasks: worker_died_task_line(
+            prompt,
+            "Preserved pending deliveries (not released to Open):",
+        ),
         exit_code: xml_attribute(tag, "exit_code").and_then(|code| code.parse().ok()),
         exit_signal: xml_attribute(tag, "exit_signal").map(str::to_string),
     })

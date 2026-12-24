@@ -90,6 +90,7 @@ pub fn inject_unstamped_worker_death(cas_root: &Path, death: &UnstampedWorkerDea
     let summary = OrphanRecoverySummary {
         held_task_ids: list("held_tasks"),
         recovered_task_ids: list("recovered_tasks"),
+        preserved_delivery_task_ids: list("preserved_delivery_tasks"),
     };
     let exit = crate::prompt_revalidation::WorkerExitCause {
         exit_code: payload
@@ -136,7 +137,10 @@ fn worker_death_families(rows: &[cas_store::QueuedPrompt]) -> WorkerDeathFamilie
         else {
             continue;
         };
-        if !envelope.held_tasks.is_empty() || !envelope.recovered_tasks.is_empty() {
+        if !envelope.held_tasks.is_empty()
+            || !envelope.recovered_tasks.is_empty()
+            || !envelope.preserved_delivery_tasks.is_empty()
+        {
             continue;
         }
         families

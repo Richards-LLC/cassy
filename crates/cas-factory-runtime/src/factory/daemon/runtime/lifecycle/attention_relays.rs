@@ -323,12 +323,21 @@ pub(in super::super) fn enqueue_folded_worker_deaths_relay(
                     format!("\n  last output:\n{}", quoted.join("\n"))
                 })
                 .unwrap_or_default();
+            let preserved = if death.summary.preserved_delivery_task_ids.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; preserved pending deliveries {} (not released to Open; review/merge or `task action=request_changes`)",
+                    list(&death.summary.preserved_delivery_task_ids),
+                )
+            };
             format!(
-                "- {} ({}): held tasks {}; parked {}{tail}",
+                "- {} ({}): held tasks {}; parked {}{}{tail}",
                 exit.worker,
                 exit.status,
                 list(&death.summary.held_task_ids),
                 list(&death.summary.recovered_task_ids),
+                preserved,
             )
         })
         .collect::<Vec<_>>()

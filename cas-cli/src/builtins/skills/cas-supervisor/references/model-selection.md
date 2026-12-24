@@ -77,5 +77,5 @@ factory action=spawn_workers count=1 isolate=true cli=opencode model=local-qwen4
 The hosted one is `deepseek/deepseek-flash` (`opencode-2.6.7-deepseek-flash-2026-12-23`). The project's code goes to DeepSeek in China, so use it only where the operator allows that. It needs a `deepseek` key in OpenCode's `~/.local/share/opencode/auth.json`; `opencode auth login` alone doesn't reach new workers.
 
 ```text
-factory action=spawn_workers count=1 isolate=true cli=opencode worker_names="oc-bea"
+factory action=spawn_workers count=1 isolate=true cli=opencode model=deepseek/deepseek-flash effort=high worker_names="oc-bea"
 ```

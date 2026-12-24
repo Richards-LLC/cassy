@@ -13,6 +13,10 @@ use std::str::FromStr;
 use crate::error::TypeError;
 use crate::scope::Scope;
 
+/// Label marking an epic as tracking-only: no epic branch is created and
+/// child tasks deliver directly to the epic's target branch (typically `main`).
+pub const TRACKING_ONLY_EPIC_LABEL: &str = "tracking-only";
+
 /// Parse JSON-array or comma-separated proof declarations, including the
 /// JSON prefix plus CSV tail produced by legacy proof-scope repairs.
 pub fn parse_proof_targets(value: Option<&str>) -> Vec<String> {
@@ -1734,6 +1738,16 @@ pub struct Task {
 }
 
 impl Task {
+    /// Whether this epic is a tracking-only container whose children deliver
+    /// directly to its target branch (typically `main`) without an epic branch.
+    pub fn is_tracking_only_epic(&self) -> bool {
+        self.task_type == TaskType::Epic
+            && self
+                .labels
+                .iter()
+                .any(|label| label.eq_ignore_ascii_case(TRACKING_ONLY_EPIC_LABEL))
+    }
+
     /// Effective discretionary QA cadence when this task is an epic.
     pub fn epic_qa_walk_cadence(&self) -> Option<QaWalkCadence> {
         (self.task_type == TaskType::Epic)

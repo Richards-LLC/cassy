@@ -107,7 +107,18 @@ pub(super) fn epic_close_tip(task: &Task, commit_receipt: Option<&str>, repo: &s
     if let Some(receipt) = commit_receipt.filter(|receipt| is_safe_git_refname(receipt)) {
         return resolve_branch_sha(repo, &format!("{receipt}^{{commit}}"));
     }
-    let branch = task.branch.as_deref().filter(|branch| is_safe_git_refname(branch))?;
+    let branch = task
+        .branch
+        .as_deref()
+        .or_else(|| {
+            task.is_tracking_only_epic().then(|| {
+                task.deliverables
+                    .work_target
+                    .as_ref()
+                    .map(|target| target.target_branch.as_str())
+            })?
+        })
+        .filter(|branch| is_safe_git_refname(branch))?;
     if task.delivery_mode != cas_types::DeliveryMode::LocalMerge {
         fetch_parent_branch_best_effort(repo, branch);
     }

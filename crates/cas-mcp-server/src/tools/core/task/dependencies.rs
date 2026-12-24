@@ -23,6 +23,53 @@ fn parse_dep_type(raw: &str) -> Result<DependencyType, McpError> {
     Ok(dep_type)
 }
 
+/// Return the active branch when `task` is in progress with a recorded branch
+/// (the same branch fields rendered by `task show`). Linking such an in-flight
+/// task under an epic must not silently retarget its delivery (cas-0d51).
+fn in_flight_branch(task: &Task) -> Option<&str> {
+    if task.status != TaskStatus::InProgress {
+        return None;
+    }
+    task.deliverables
+        .parked_branch
+        .as_deref()
+        .or_else(|| {
+            task.deliverables
+                .factory_branch_start
+                .as_ref()
+                .map(|start| start.branch.as_str())
+        })
+        .or(task.branch.as_deref())
+        .map(str::trim)
+        .filter(|branch| !branch.is_empty())
+}
+
+enum ParentLinkTargetAction {
+    /// No epic parent link target update applies.
+    None,
+    /// Caller supplied `target_repo` and/or `target_branch` on `dep_add`.
+    Explicit {
+        target: cas_types::WorkTarget,
+        pin: bool,
+        source_rebind: Option<super::update::RetargetedSourceRebind>,
+    },
+    /// In-progress branched child kept its current landing target instead of
+    /// silently adopting the parent epic's lane (cas-0d51).
+    PreserveInFlight {
+        branch: String,
+        target: Option<cas_types::WorkTarget>,
+        pin: bool,
+        needs_persist: bool,
+    },
+    /// Unbranched / non-in-flight child inherited the parent epic's target.
+    Inherit {
+        target: cas_types::WorkTarget,
+        source_rebind: Option<super::update::RetargetedSourceRebind>,
+    },
+    /// Parent epic link kept the task's existing effective target unchanged.
+    KeepExisting,
+}
+
 impl CasCore {
     pub async fn cas_task_dep_add(
         &self,
@@ -36,6 +83,19 @@ impl CasCore {
         &self,
         req: DependencyRequest,
         reason: Option<String>,
+    ) -> Result<CallToolResult, McpError> {
+        self.dep_add_with_target(req, reason, None, None).await
+    }
+
+    /// Add a dependency, optionally carrying an explicit `target_repo` /
+    /// `target_branch` retarget when linking a task under a parent epic
+    /// (cas-0d51).
+    pub async fn dep_add_with_target(
+        &self,
+        req: DependencyRequest,
+        reason: Option<String>,
+        target_repo: Option<&str>,
+        target_branch: Option<&str>,
     ) -> Result<CallToolResult, McpError> {
         let task_store = self.open_task_store()?;
 
@@ -52,6 +112,20 @@ impl CasCore {
         })?;
 
         let dep_type = parse_dep_type(&req.dep_type)?;
+        let target_repo = target_repo.map(str::trim).filter(|value| !value.is_empty());
+        let target_branch = target_branch
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let explicit_target_requested = target_repo.is_some() || target_branch.is_some();
+        let is_parent_epic_link =
+            dep_type == DependencyType::ParentChild && to_task.task_type == TaskType::Epic;
+
+        if explicit_target_requested && !is_parent_epic_link {
+            return Err(Self::error(
+                ErrorCode::INVALID_PARAMS,
+                "target_repo/target_branch on dep_add is only supported when adding a parent link to an epic",
+            ));
+        }
 
         let dep = Dependency {
             from_id: req.from_id.clone(),
@@ -61,17 +135,110 @@ impl CasCore {
             created_by: self.get_agent_id().ok(),
         };
 
-        // Parent-linking an existing task must establish the same durable
-        // target that worktree_merge will use.  Otherwise merge lands on the
-        // epic branch while close still checks the child's stale trunk target.
+        // Parent-linking an existing task resolves its landing target before
+        // writing the edge so every refusal leaves the task graph untouched.
         //
-        // cas-6fb6: use the same rule as `task update epic=`, so a task on the
-        // trunk fallback or on another epic's lane follows an epic whose own
-        // target is its lane (cas-940f), and a parked delivery is refused
-        // rather than silently retargeted.
-        let inherited_target = if dep_type == DependencyType::ParentChild
-            && to_task.task_type == TaskType::Epic
-        {
+        // - Explicit `target_repo`/`target_branch`: validate and apply through
+        //   the same parked-delivery (G-151), divergent-base (G-151), empty-source
+        //   rebind (cas-f45f), and proof-scope (G-29) guards as `task update`.
+        // - In-progress task with a branch (cas-0d51): keep its current target,
+        //   pin it when off the epic's lane so show/sync/spawn/merge/close all
+        //   agree, and report the effective landing target + explicit retarget path.
+        // - Other tasks (cas-6fb6): inherit the epic's target while keeping
+        //   parked-delivery (G-151) and proof-scope (G-29) refusals.
+        let target_action = if !is_parent_epic_link {
+            ParentLinkTargetAction::None
+        } else if explicit_target_requested {
+            let explicit_target = if let Some(repo) = target_repo {
+                super::repo_context::declare_work_target(
+                    &self.cas_root,
+                    Some(repo),
+                    target_branch,
+                )
+                .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?
+                .ok_or_else(|| {
+                    Self::error(
+                        ErrorCode::INVALID_PARAMS,
+                        "WORK TARGET REJECTED: target_repo resolved to no work target",
+                    )
+                })?
+            } else {
+                super::update::branch_update_work_target(
+                    &self.cas_root,
+                    from_task.deliverables.work_target.as_ref(),
+                    target_branch.expect("checked explicit_target_requested"),
+                )
+                .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?
+            };
+            super::update::refuse_retarget_of_parked_delivery(
+                &from_task,
+                &to_task.id,
+                &explicit_target,
+            )?;
+            let target_changed =
+                from_task.deliverables.work_target.as_ref() != Some(&explicit_target);
+            let pin = super::update::work_target_is_off_epic_lane(&explicit_target, &to_task);
+            if target_changed {
+                self.refuse_divergent_unparked_target(&from_task, &explicit_target)?;
+            }
+            let source_rebind = if target_changed {
+                super::update::validate_empty_source_retarget(
+                    &self.cas_root,
+                    &from_task,
+                    &explicit_target,
+                    self.get_agent_id().map_err(|error| error.to_string()),
+                )
+                .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?
+            } else {
+                None
+            };
+            if target_changed || pin != from_task.deliverables.work_target_pinned {
+                super::lifecycle::proof_scope::guard_task_proof_scope(
+                    &self.cas_root,
+                    &from_task,
+                    super::lifecycle::proof_scope::ProofScopeOperation::ParentLink,
+                )
+                .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
+            }
+            ParentLinkTargetAction::Explicit {
+                target: explicit_target,
+                pin,
+                source_rebind,
+            }
+        } else if let Some(branch) = in_flight_branch(&from_task).map(str::to_string) {
+            let previous_target = from_task.deliverables.work_target.clone();
+            let previous_pinned = from_task.deliverables.work_target_pinned;
+            let preserved_target = previous_target
+                .clone()
+                .or_else(|| {
+                    from_task
+                        .deliverables
+                        .factory_branch_start
+                        .as_ref()
+                        .map(|start| start.work_target.clone())
+                })
+                .or_else(|| {
+                    super::repo_context::standalone_work_target(&self.cas_root)
+                        .ok()
+                        .and_then(|(target, _)| target)
+                });
+            let pin = match preserved_target.as_ref() {
+                Some(target) => {
+                    previous_pinned || super::update::work_target_is_off_epic_lane(target, &to_task)
+                }
+                None => {
+                    previous_pinned
+                        || super::repo_context::inherited_work_target_from_epic(&to_task).is_some()
+                }
+            };
+            let needs_persist = preserved_target != previous_target || pin != previous_pinned;
+            ParentLinkTargetAction::PreserveInFlight {
+                branch,
+                target: preserved_target,
+                pin,
+                needs_persist,
+            }
+        } else {
             let previous_parents: Vec<Task> = task_store
                 .get_dependencies(&from_task.id)
                 .unwrap_or_default()
@@ -79,44 +246,41 @@ impl CasCore {
                 .filter(|dep| dep.dep_type == DependencyType::ParentChild && dep.to_id != to_task.id)
                 .filter_map(|dep| task_store.get(&dep.to_id).ok())
                 .collect();
-            super::repo_context::work_target_for_task_moved_into_epic(
+            let inherited_target = super::repo_context::work_target_for_task_moved_into_epic(
                 &self.cas_root,
                 &from_task,
                 &to_task,
                 &previous_parents,
                 || super::update::known_epics(task_store.as_ref()),
             )
-            .filter(|target| from_task.deliverables.work_target.as_ref() != Some(target))
-        } else {
-            None
+            .filter(|target| from_task.deliverables.work_target.as_ref() != Some(target));
+            if let Some(target) = inherited_target {
+                super::update::refuse_retarget_of_parked_delivery(
+                    &from_task,
+                    &to_task.id,
+                    &target,
+                )?;
+                let source_rebind = super::update::validate_empty_source_retarget(
+                    &self.cas_root,
+                    &from_task,
+                    &target,
+                    self.get_agent_id().map_err(|error| error.to_string()),
+                )
+                .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
+                super::lifecycle::proof_scope::guard_task_proof_scope(
+                    &self.cas_root,
+                    &from_task,
+                    super::lifecycle::proof_scope::ProofScopeOperation::ParentLink,
+                )
+                .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
+                ParentLinkTargetAction::Inherit {
+                    target,
+                    source_rebind,
+                }
+            } else {
+                ParentLinkTargetAction::KeepExisting
+            }
         };
-        if let Some(target) = inherited_target.as_ref() {
-            super::update::refuse_retarget_of_parked_delivery(&from_task, &to_task.id, target)?;
-        }
-        // cas-f45f (GH #1939): a parent link retargets exactly like `epic=`,
-        // so an unchanged empty source follows the task to its new target.
-        let source_rebind = match inherited_target.as_ref() {
-            Some(target) => super::update::validate_empty_source_retarget(
-                &self.cas_root,
-                &from_task,
-                target,
-                self.get_agent_id().map_err(|error| error.to_string()),
-            )
-            .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?,
-            None => None,
-        };
-        if inherited_target.is_some() {
-            super::lifecycle::proof_scope::guard_task_proof_scope(
-                &self.cas_root,
-                &from_task,
-                super::lifecycle::proof_scope::ProofScopeOperation::ParentLink,
-            )
-            .map_err(|error| McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(error.to_string()),
-                data: None,
-            })?;
-        }
 
         task_store.add_dependency(&dep).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
@@ -130,23 +294,110 @@ impl CasCore {
                     format!("Parent dependency added, but epic design review trigger could not be evaluated: {error}")))?;
         }
 
-        if let Some(target) = inherited_target {
-            if let Some(audit) = source_rebind.as_ref() {
-                super::update::rebind_empty_source(&mut from_task, &target, audit);
+        let target_report = match target_action {
+            ParentLinkTargetAction::None => String::new(),
+            ParentLinkTargetAction::Explicit {
+                target,
+                pin,
+                source_rebind,
+            } => {
+                if let Some(audit) = source_rebind.as_ref() {
+                    super::update::rebind_empty_source(&mut from_task, &target, audit);
+                }
+                from_task.deliverables.work_target = Some(target.clone());
+                from_task.deliverables.work_target_pinned = pin;
+                from_task.updated_at = chrono::Utc::now();
+                task_store.update(&from_task).map_err(|e| McpError {
+                    code: ErrorCode::INTERNAL_ERROR,
+                    message: Cow::from(format!(
+                        "Parent dependency was added, but failed to apply the requested work target: {e}"
+                    )),
+                    data: None,
+                })?;
+                if let Some(audit) = source_rebind.as_ref() {
+                    super::update::record_source_rebind(&self.cas_root, &from_task.id, audit);
+                }
+                format!(
+                    "\nTarget set: {} @ {}.",
+                    target.repo_selector, target.target_branch
+                )
             }
-            from_task.deliverables.work_target = Some(target);
-            from_task.updated_at = chrono::Utc::now();
-            task_store.update(&from_task).map_err(|e| McpError {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: Cow::from(format!(
-                    "Parent dependency was added, but failed to inherit the epic work target: {e}"
-                )),
-                data: None,
-            })?;
-            if let Some(audit) = source_rebind.as_ref() {
-                super::update::record_source_rebind(&self.cas_root, &from_task.id, audit);
+            ParentLinkTargetAction::PreserveInFlight {
+                branch,
+                target,
+                pin,
+                needs_persist,
+            } => {
+                if needs_persist {
+                    from_task.deliverables.work_target = target.clone();
+                    from_task.deliverables.work_target_pinned = pin;
+                    from_task.updated_at = chrono::Utc::now();
+                    task_store.update(&from_task).map_err(|e| McpError {
+                        code: ErrorCode::INTERNAL_ERROR,
+                        message: Cow::from(format!(
+                            "Parent dependency was added, but failed to preserve the in-flight work target: {e}"
+                        )),
+                        data: None,
+                    })?;
+                }
+                let current_desc = target
+                    .as_ref()
+                    .map(|t| format!("{} @ {}", t.repo_selector, t.target_branch))
+                    .unwrap_or_else(|| "(none recorded)".to_string());
+                let epic_lane = super::repo_context::effective_epic_branch(&to_task)
+                    .filter(|lane| {
+                        target
+                            .as_ref()
+                            .is_none_or(|t| t.target_branch != *lane)
+                    });
+                match epic_lane {
+                    Some(lane) => format!(
+                        "\nTarget preserved: {current_desc} (in-flight branch `{branch}` kept; epic {} lane `{lane}` was not applied). To retarget explicitly, run `{}task action=update id={} target_branch={lane}` (or pass `target_branch={lane}` on `dep_add`).",
+                        to_task.id,
+                        self.guidance_prefix(),
+                        from_task.id,
+                    ),
+                    None => format!(
+                        "\nTarget preserved: {current_desc} (in-flight branch `{branch}` kept)."
+                    ),
+                }
             }
-        }
+            ParentLinkTargetAction::Inherit {
+                target,
+                source_rebind,
+            } => {
+                if let Some(audit) = source_rebind.as_ref() {
+                    super::update::rebind_empty_source(&mut from_task, &target, audit);
+                }
+                from_task.deliverables.work_target = Some(target.clone());
+                from_task.deliverables.work_target_pinned = false;
+                from_task.updated_at = chrono::Utc::now();
+                task_store.update(&from_task).map_err(|e| McpError {
+                    code: ErrorCode::INTERNAL_ERROR,
+                    message: Cow::from(format!(
+                        "Parent dependency was added, but failed to inherit the epic work target: {e}"
+                    )),
+                    data: None,
+                })?;
+                if let Some(audit) = source_rebind.as_ref() {
+                    super::update::record_source_rebind(&self.cas_root, &from_task.id, audit);
+                }
+                format!(
+                    "\nTarget updated: {} @ {} (inherited from epic {}).",
+                    target.repo_selector, target.target_branch, to_task.id
+                )
+            }
+            ParentLinkTargetAction::KeepExisting => {
+                super::repo_context::effective_task_work_target(&from_task, Some(&to_task))
+                    .map(|target| {
+                        format!(
+                            "\nTarget: {} @ {}.",
+                            target.repo_selector, target.target_branch
+                        )
+                    })
+                    .unwrap_or_default()
+            }
+        };
 
         // A late blocking edge must re-arm an open (including reopened) task.
         // Non-blocking dependency types never project lifecycle status.
@@ -184,6 +435,7 @@ impl CasCore {
             None
         };
         let mut response = format!("Added dependency: {}", describe_dependency(&dep));
+        response.push_str(&target_report);
         if dep_type == DependencyType::RequiresStart {
             response.push_str(&start_link_answer(
                 &self.cas_root,

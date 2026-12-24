@@ -1351,6 +1351,52 @@ esac
         self.assertEqual(command(self.repo, "git", "rev-parse", "HEAD").stdout.strip(), head)
         self.assertFalse(list(receipts.glob("*.logs.*")), "missing proof must not build a different checkout")
 
+    def test_new_epic_at_verified_origin_main_publishes_dirty_and_refuses_unproven_cas_0d51(self):
+        source, head, env, receipts = self.non_head_push_fixture()
+        command(self.repo, "git", "update-ref", "refs/remotes/origin/main", self.base, check=True)
+        # Leave tracked and untracked edits in the unrelated HEAD checkout.
+        tracked = self.repo / "later.txt"
+        untracked = self.repo / "dirty-notes.txt"
+        tracked.write_text("dirty tracked edit\n")
+        untracked.write_text("untracked wip\n")
+        tracked_before = tracked.read_bytes()
+        untracked_before = untracked.read_bytes()
+
+        # Positive case: brand-new epic ref exactly at verified origin/main succeeds.
+        ref = "refs/heads/epic/fresh-origin-main"
+        pushed = command(self.repo, "git", "push", "origin", f"{self.base}:{ref}", env=env)
+        self.assertEqual(pushed.returncode, 0, pushed.stdout + pushed.stderr)
+        self.assertEqual(command(self.repo, "git", "ls-remote", "origin", ref).stdout.split(), [self.base, ref])
+        self.assertEqual(tracked.read_bytes(), tracked_before)
+        self.assertEqual(untracked.read_bytes(), untracked_before)
+        self.assertFalse((self.repo / "cargo-called").exists())
+
+        # Negative controls: unproven content, unpushed local main, existing epic update,
+        # and factory/* refs all stay gated [H-38].
+        command(self.repo, "git", "branch", "-f", "main", source, check=True)
+        local_main_env = dict(env, ZERO_BASE_REF="main")
+        for name, push_spec, target_ref, push_env in (
+            ("unproven-commit", f"{source}:refs/heads/epic/unproven", "refs/heads/epic/unproven", env),
+            ("unpushed-local-main", f"{source}:refs/heads/epic/local-main", "refs/heads/epic/local-main", local_main_env),
+            ("factory-at-origin-main", f"{self.base}:refs/heads/factory/lane-at-main", "refs/heads/factory/lane-at-main", env),
+        ):
+            with self.subTest(case=name):
+                refused = command(self.repo, "git", "push", "origin", push_spec, env=push_env)
+                self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+                self.assertIn("[H-38]", refused.stderr)
+                self.assertEqual(command(self.repo, "git", "ls-remote", "origin", target_ref).stdout, "")
+
+        # Updating an existing remote epic ref (remote_sha != zero) to origin/main is not exempted.
+        existing_ref = "refs/heads/epic/existing"
+        command(self.repo, "git", "push", "--no-verify", "origin", f"{source}:{existing_ref}", check=True)
+        refused_update = command(self.repo, "git", "push", "--force", "origin", f"{self.base}:{existing_ref}", env=env)
+        self.assertNotEqual(refused_update.returncode, 0, refused_update.stdout + refused_update.stderr)
+        self.assertIn("[H-38]", refused_update.stderr)
+        self.assertEqual(command(self.repo, "git", "ls-remote", "origin", existing_ref).stdout.split(), [source, existing_ref])
+        self.assertEqual(tracked.read_bytes(), tracked_before)
+        self.assertEqual(untracked.read_bytes(), untracked_before)
+        self.assertFalse((self.repo / "cargo-called").exists())
+
     def test_pre_push_refuses_a_failing_factory_tip_and_logs_an_override_cas_043b(self):
         remote = Path(self.scratch.name) / "remote.git"
         command(self.repo, "git", "init", "-q", "--bare", str(remote))

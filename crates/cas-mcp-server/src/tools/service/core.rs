@@ -785,7 +785,14 @@ impl CasService {
             })?,
             dep_type: req.dep_type.unwrap_or_else(|| "blocks".to_string()),
         };
-        self.inner.dep_add(inner_req, req.reason).await
+        self.inner
+            .dep_add_with_target(
+                inner_req,
+                req.reason,
+                req.target_repo.as_deref(),
+                req.target_branch.as_deref(),
+            )
+            .await
     }
 
     pub(super) async fn task_dep_remove(

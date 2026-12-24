@@ -375,6 +375,17 @@ fn epic_branch_readiness_note(
 ) -> Option<String> {
     use crate::mcp::tools::core::task::repo_context;
     use crate::worktree::GitOperations;
+    if epic.is_tracking_only_epic() {
+        let target = epic
+            .deliverables
+            .work_target
+            .as_ref()
+            .map(|target| target.target_branch.as_str())
+            .unwrap_or("main");
+        return report_ready.then(|| {
+            format!("\nTRACKING-ONLY EPIC: no epic branch; children deliver directly to '{target}'.")
+        });
+    }
     if repo_context::effective_epic_branch(epic).is_none() {
         return Some("\nEpic branch not checked: no recorded lane.".into());
     }

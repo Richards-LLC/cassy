@@ -434,7 +434,7 @@ pub fn task_epic_base(
         .to_string();
     let branch_is_title_slug_fallback = false;
     let branch_exists = !branch.is_empty() && ref_exists(repo_root, &branch);
-    if !branch_exists {
+    if !branch.is_empty() && !branch_exists {
         tracing::warn!(
             task_id,
             epic_id = %epic.id,

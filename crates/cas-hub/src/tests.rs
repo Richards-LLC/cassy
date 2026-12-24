@@ -16,6 +16,7 @@ use super::factory_wire::{
     SessionState, WORK_EVENT_SCHEMA_VERSION, WorkEvent,
 };
 
+mod broadcast;
 mod content;
 mod device_auth;
 mod http_surface;

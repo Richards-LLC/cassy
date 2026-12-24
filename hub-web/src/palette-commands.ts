@@ -94,6 +94,10 @@ export function commandPaletteMarkup(input: {
           <button type="button" class="palette-command" data-palette-action="default-theme"><span>Appearance · Default theme</span><small data-testid="palette-command-hint">${applePlatform() ? "⌘⌥0" : "Ctrl+Alt+0"}</small></button>
           <div class="palette-colourways" role="group" aria-label="Colour">${COLOURWAYS.map(({ key, name, hint }) => `<button type="button" class="palette-command" role="menuitemradio" aria-checked="${input.colourway === key}" data-palette-colourway="${key}"><span>Colour · ${name}</span><small data-testid="palette-command-hint">${hint}</small></button>`).join("")}</div>
         </section>
+        <section class="palette-group" data-palette-group="supervisors" role="group" aria-labelledby="palette-group-supervisors">
+          <h3 id="palette-group-supervisors" class="palette-group-heading" data-testid="palette-group-heading">Supervisors</h3>
+          <button type="button" class="palette-command" data-palette-action="broadcast"><span>Message all your supervisors</span><small>Broadcast to every live one you own</small></button>
+        </section>
         <details class="palette-group palette-advanced" data-palette-group="advanced">
           <summary class="palette-group-heading" data-testid="palette-group-heading">Advanced</summary>
           <button type="button" class="palette-command" data-palette-action="dormant"><span>${escapeHtml(input.dormant.title)}</span><small>${escapeHtml(input.dormant.hint)}</small></button>

@@ -329,7 +329,8 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
   const REPORT_CARD = "Release report card.pdf", LOCAL = "Draft notes.pdf", CLOUD_DOWN = "Gate log.pdf", OFFLINE = "Bench results.pdf";
   const requests = (id: string) => hub.artifactRequests.filter((request) => request === id).length;
   /** A PDF card's inline preview has settled as unavailable, so its own request is counted (cas-0997 fixture). */
-  const previewFailed = (name: string) => expect(page.getByRole("log").getByTestId("rich-attachment").filter({ has: page.getByRole("link", { name: fileCardName(name) }) }).getByTestId("rich-media")).toHaveAttribute("data-preview-state", "failed");
+  const preview = (name: string) => page.getByRole("log").getByTestId("rich-attachment").filter({ has: page.getByRole("link", { name: fileCardName(name) }) }).getByTestId("rich-media");
+  const previewFailed = (name: string) => expect(preview(name)).toHaveAttribute("data-preview-state", "failed");
   await journey.open();
   await conversationRow(page, "cas-src").click();
   await expect(log.getByText("Closing it after the notes go out.")).toBeVisible();
@@ -429,9 +430,14 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
 
     // cas-e503: Cloud failing says what to do, and a connected machine that
     // sends nothing is not called unreachable while the header says Live.
+    // A card whose preview hasn't settled opens the Stage; these two are pressed once theirs has failed.
+    // A preview loads when its own box, under the card, comes into view.
+    await preview(CLOUD_DOWN).scrollIntoViewIfNeeded();
+    await previewFailed(CLOUD_DOWN);
     await fileCard(page, CLOUD_DOWN).click();
     await expect(fileNote(page, CLOUD_DOWN)).toBeVisible();
     await expect(header).toHaveAttribute("data-phase", "live"); await expect(header).toHaveAttribute("data-degraded", "false");
+    await previewFailed(OFFLINE);
     await fileCard(page, OFFLINE).click();
     await expect(fileNote(page, OFFLINE)).toBeVisible();
     await expect(toast.filter({ hasText: /\S/ }), "no failure is said in a toast").toHaveCount(0);

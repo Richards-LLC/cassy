@@ -711,17 +711,12 @@ for (const variant of variants) {
         expect(beforeSideBox.x + beforeSideBox.width).toBeLessThan(left.x + left.width);
         expect(afterSideBox.x).toBeGreaterThanOrEqual(right.x);
         expect(afterSideBox.x + afterSideBox.width).toBeLessThan(right.x + right.width);
-        if (isPhone) {
-          // A phone stacks 2-up: Before over After, each at the full width, so neither is a sliver.
-          expect(Math.abs(left.x - right.x)).toBeLessThanOrEqual(1);
-          expect(Math.abs(left.y + left.height - right.y)).toBeLessThanOrEqual(1);
-          expect(beforeSideBox.y + beforeSideBox.height).toBeLessThan(afterSideBox.y);
-          expect(left.height).toBeGreaterThan(left.width / 2);
-        } else {
-          expect((await compare.boundingBox())!.height).toBe(height);
-          expect(Math.abs(left.x + left.width - right.x)).toBeLessThanOrEqual(1);
-          expect(beforeSideBox.x + beforeSideBox.width).toBeLessThan(afterSideBox.x);
-        }
+        // The thread's comparison is narrower than 30rem at both sizes, so 2-up stacks:
+        // Before over After, each at the full width, so neither is a sliver.
+        expect(Math.abs(left.x - right.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(left.y + left.height - right.y)).toBeLessThanOrEqual(1);
+        expect(beforeSideBox.y + beforeSideBox.height).toBeLessThan(afterSideBox.y);
+        expect(left.height).toBeGreaterThan(left.width / 2);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await capture("side");
 
@@ -741,6 +736,8 @@ for (const variant of variants) {
         const onion = compare.getByRole("button", { name: "Onion skin", exact: true });
         await onion.click(); await expect(onion).toHaveAttribute("aria-pressed", "true"); await expect(toggle).toHaveAttribute("aria-pressed", "false");
         await expect(slider).toBeEnabled(); await expect(slider).toHaveValue("50");
+        // Only stacked 2-up grows the reply; every other mode keeps the box.
+        expect((await compare.boundingBox())!.height).toBe(height);
         await expect(slider).toHaveAttribute("aria-valuetext", "After at 50% over Before");
         await expect(afterPicture).toHaveCSS("opacity", "0.5");
         await slider.focus(); await page.keyboard.press("Home");

@@ -83,6 +83,8 @@ struct Pair {
     task_id: String,
     parked_at: DateTime<Utc>,
     merged_at: Option<DateTime<Utc>>,
+    /// The origin ref that contains a delivery this host never saw merge.
+    landed_on: Option<String>,
     minutes: Option<f64>,
     source: String,
 }
@@ -91,6 +93,8 @@ pub(super) struct ParkLatency {
     pub(super) first_parks: usize,
     pub(super) merged: usize,
     unmatched: usize,
+    /// Merged by a peer or a PR: counted, but this host has no landing time.
+    untimed: usize,
     median_minutes: Option<f64>,
     p90_minutes: Option<f64>,
     captured_at: DateTime<Utc>,
@@ -208,9 +212,36 @@ pub(super) fn merges(db: &rusqlite::Connection) -> Result<Vec<(String, DateTime<
         .collect()
 }
 
+/// The fetched origin target that gained this task's current delivery after its
+/// park, whoever merged it. Reads local refs only.
+fn origin_landing(db: &rusqlite::Connection, repo: &Path, park: &Park) -> Result<Option<String>> {
+    use crate::mcp::tools::core::task::repo_context::repo_answers_to;
+    let deliverables: String = db.query_row("SELECT deliverables FROM tasks WHERE id=?1", [&park.task_id], |r| r.get(0))?;
+    let delivery: cas_types::TaskDeliverables = serde_json::from_str(&deliverables).unwrap_or_default();
+    let (Some(anchor), Some(target)) = (delivery.factory_branch_anchor, delivery.work_target) else {
+        return Ok(None);
+    };
+    if !repo_answers_to(repo, &target.repo_selector) {
+        return Ok(None);
+    }
+    let landed_on = format!("origin/{}", target.target_branch);
+    let tip = format!("refs/remotes/{landed_on}");
+    let contains = |commit: &str| crate::git_evidence::git_commit_is_ancestor(repo, &anchor, commit);
+    if !contains(&tip) {
+        return Ok(None);
+    }
+    // Work already on the target when it parked did not land from this park.
+    let before = format!("--before={}", park.parked_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    let Some(at_park) = super::git_output(repo, &["rev-list", "--first-parent", "-1", &before, &tip]) else {
+        return Ok(None);
+    };
+    Ok((at_park.is_empty() || !contains(&at_park)).then_some(landed_on))
+}
+
 fn latency(
     parks: &[Park],
     merges: &[(String, DateTime<Utc>)],
+    mut origin_landing: impl FnMut(&Park) -> Option<String>,
     captured_at: DateTime<Utc>,
 ) -> ParkLatency {
     let pairs: Vec<_> = parks
@@ -221,10 +252,12 @@ fn latency(
                 .filter(|(task, at)| task == &p.task_id && *at >= p.parked_at && *at <= captured_at)
                 .map(|(_, at)| *at)
                 .min();
+            let landed_on = if merged_at.is_none() { origin_landing(p) } else { None };
             Pair {
                 task_id: p.task_id.clone(),
                 parked_at: p.parked_at,
                 merged_at,
+                landed_on,
                 minutes: merged_at
                     .map(|at| (at - p.parked_at).num_milliseconds() as f64 / 60_000.0),
                 source: p.source.clone(),
@@ -234,10 +267,12 @@ fn latency(
     let mut minutes: Vec<_> = pairs.iter().filter_map(|p| p.minutes).collect();
     minutes.sort_by(f64::total_cmp);
     let n = minutes.len();
+    let untimed = pairs.iter().filter(|p| p.landed_on.is_some()).count();
     ParkLatency {
         first_parks: pairs.len(),
-        merged: n,
-        unmatched: pairs.len() - n,
+        merged: n + untimed,
+        unmatched: pairs.len() - n - untimed,
+        untimed,
         median_minutes: (n > 0).then(|| (minutes[(n - 1) / 2] + minutes[n / 2]) / 2.0),
         p90_minutes: (n > 0).then(|| minutes[(9 * n).div_ceil(10) - 1]),
         captured_at,
@@ -261,7 +296,8 @@ pub(super) fn local(root: &Path, from: Option<DateTime<Utc>>, to: Option<DateTim
             !parks.is_empty(),
             "no retained first parks in this release window"
         );
-        Ok(latency(&parks, &merges(&db)?, captured))
+        let repo = root.parent().context("project checkout unavailable")?;
+        Ok(latency(&parks, &merges(&db)?, |park| origin_landing(&db, repo, park).ok().flatten(), captured))
     })();
     Sensors {
         park_to_train_merge: result.map_or_else(|e| unknown(format!("park/merge history: {e}")), Measure::Known),
@@ -586,7 +622,7 @@ pub(super) fn render(out: &mut String, sensors: &Sensors) {
     use std::fmt::Write;
     let _ = writeln!(out, "\nFriction sensors");
     let _ = writeln!(out, "  First park to merge: {}", sensors.park_to_train_merge.render(|p|
-        format!("{}/{} merged, {} unmatched; median {}, p90 {} min (completed only; first-park cohort; capture {})", p.merged, p.first_parks, p.unmatched,
+        format!("{}/{} merged ({} without a recorded landing time), {} unmatched; median {}, p90 {} min (timed merges only; first-park cohort; capture {})", p.merged, p.first_parks, p.untimed, p.unmatched,
             p.median_minutes.map_or_else(|| "unknown: no matched merges".into(), |n| format!("{n:.1}")),
             p.p90_minutes.map_or_else(|| "unknown: no matched merges".into(), |n| format!("{n:.1}")), p.captured_at)));
 }
@@ -642,7 +678,7 @@ mod tests {
                 .filter(|p| in_window(p.parked_at, time(start).unwrap(), time(end).unwrap()))
                 .cloned()
                 .collect();
-            let measured = latency(&cohort, &merges, captured);
+            let measured = latency(&cohort, &merges, |_| None, captured);
             assert_eq!(
                 (measured.first_parks, measured.merged, measured.unmatched),
                 (count, merged, count - merged)
@@ -668,6 +704,7 @@ mod tests {
                 ("cas-x".into(), time("2026-11-18T10:05:25Z").unwrap()),
                 ("cas-x".into(), captured),
             ],
+            |_| None,
             captured,
         );
         assert_eq!(matched.median_minutes, Some(5.0));
@@ -684,6 +721,70 @@ mod tests {
         let measured = local(&root, time("2020-01-01T00:00:00Z"), None);
         let Measure::Known(parked) = measured.park_to_train_merge else { panic!("park history unread") };
         assert_eq!((parked.first_parks, parked.merged), (1, 1));
+    }
+
+    /// Parks recorded here, merges made by another clone: only origin knows.
+    #[test]
+    fn deliveries_landed_by_a_peer_or_a_pr_count_once_and_unlanded_ones_stay_unmatched() {
+        let temp = tempfile::tempdir().unwrap();
+        let (origin, here, peer) = (temp.path().join("origin.git"), temp.path().join("here"), temp.path().join("peer"));
+        let git = |dir: &Path, date: &str, args: &[&str]| {
+            let out = Command::new("git").current_dir(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args)
+                .env("GIT_COMMITTER_DATE", date).env("GIT_AUTHOR_DATE", date).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        let (before, after) = ("2020-01-01T09:00:00Z", "2020-01-01T11:00:00Z");
+        git(temp.path(), before, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        git(temp.path(), before, &["clone", "-q", origin.to_str().unwrap(), "here"]);
+        git(&here, before, &["checkout", "-q", "-B", "main"]);
+        git(&here, before, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        git(&here, before, &["push", "-q", "origin", "main", "main:epic/x"]);
+        let root = crate::store::init_cas_dir(&here).unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = \"fixture\"\n").unwrap();
+        crate::store::open_prompt_queue_store(&root).unwrap();
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        for (id, target) in [("peer", "main"), ("pr", "main"), ("both", "main"), ("unmerged", "main"), ("other-target", "epic/x"), ("already", "main")] {
+            git(&here, before, &["checkout", "-q", "-b", &format!("factory/{id}"), "main"]);
+            git(&here, before, &["commit", "-q", "--allow-empty", "-m", id]);
+            git(&here, before, &["push", "-q", "origin", &format!("factory/{id}")]);
+            let mut task = cas_types::Task::new(id.into(), id.into());
+            task.notes = "[2020-01-01 10:00] Close rejected: test. Task parked as awaiting_merge;".into();
+            task.deliverables.factory_branch_anchor = Some(git(&here, before, &["rev-parse", "HEAD"]));
+            task.deliverables.work_target = Some(cas_types::WorkTarget {
+                repo_selector: "project:fixture".into(), target_branch: target.into(),
+            });
+            tasks.add(&task).unwrap();
+        }
+        cas_store::record_observed_delivery_merge(&root, "both", "factory/both", "main", "s", "m", "sup").unwrap();
+        let measure = || {
+            let Measure::Known(parks) = local(&root, time(before), None).park_to_train_merge else { panic!("park history unread") };
+            parks
+        };
+        assert_eq!((measure().merged, measure().unmatched), (1, 5), "nothing has landed on origin");
+
+        git(temp.path(), before, &["clone", "-q", origin.to_str().unwrap(), "peer"]);
+        git(&peer, before, &["merge", "-q", "--no-ff", "-m", "landed before the park", "origin/factory/already"]);
+        for id in ["peer", "both", "other-target"] {
+            git(&peer, after, &["merge", "-q", "--no-ff", "-m", id, &format!("origin/factory/{id}")]);
+        }
+        // A PR whose head carries the delivery plus later work, as #2939 did.
+        git(&peer, after, &["checkout", "-q", "-b", "hotfix", "origin/factory/pr"]);
+        git(&peer, after, &["commit", "-q", "--allow-empty", "-m", "more"]);
+        git(&peer, after, &["checkout", "-q", "main"]);
+        git(&peer, after, &["merge", "-q", "--no-ff", "-m", "Merge pull request #1", "hotfix"]);
+        git(&peer, after, &["push", "-q", "origin", "main"]);
+        assert_eq!(measure().merged, 1, "an offline read never fetches");
+        git(&here, after, &["fetch", "-q", "origin"]);
+
+        let parks = measure();
+        assert_eq!((parks.first_parks, parks.merged, parks.untimed, parks.unmatched), (6, 3, 2, 3));
+        let landed: BTreeMap<_, _> = parks.pairs.iter().map(|p| (p.task_id.as_str(), p.landed_on.as_deref())).collect();
+        assert_eq!(landed, BTreeMap::from([
+            ("already", None), ("both", None), ("other-target", None), ("peer", Some("origin/main")), ("pr", Some("origin/main")), ("unmerged", None),
+        ]));
+        assert!(parks.pairs.iter().all(|p| p.landed_on.is_none() || p.minutes.is_none()), "no invented landing time");
     }
 
     #[cfg(unix)]

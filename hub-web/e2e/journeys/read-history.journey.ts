@@ -888,14 +888,23 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await expect(popup.getByRole("heading", { name: "Gate report" })).toBeVisible();
       expect(hub.artifactRequests, "the raw stored file is never opened").toEqual([]);
       await popup.close();
-      // The hostile page is as inert full-bleed as it is inline.
+      // Full-bleed, the hostile page's script draws behind the same walls as inline.
       await tab.keyboard.press("ArrowRight");
       const hostileStage = tab.getByRole("dialog", { name: "Flagged page.html", exact: true });
       await expect(hostileStage.locator(".stage-position")).toHaveText("2 / 2");
       const staged = hostileStage.frameLocator("iframe");
       await expect(staged.getByRole("heading", { name: "Hostile page" })).toBeVisible();
-      await expect(staged.locator("body")).not.toHaveAttribute("data-ran", "1");
-      expect(await tab.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual([]);
+      await expect(hostileStage.locator("iframe")).toHaveAttribute("sandbox", PAGE_SANDBOX);
+      await expect(staged.locator("body")).toHaveAttribute("data-walls", /blocked/);
+      expect(await staged.locator("canvas").evaluate((canvas: HTMLCanvasElement) => [...canvas.getContext("2d")!.getImageData(20, 20, 1, 1).data])).toEqual([47, 111, 222, 255]);
+      expect(await walls(staged.locator("body"))).toEqual({ localStorage: "blocked", indexedDB: "blocked", cookie: "blocked", parentDocument: "blocked", parentStorage: "blocked", topLocation: "blocked" });
+      const address = tab.url();
+      await staged.getByRole("link", { name: "Re-pair this machine", exact: true }).click();
+      await expect(staged.getByRole("heading", { name: "Hostile page" }), "the click left the staged page where it was").toBeVisible();
+      expect(tab.url()).toBe(address);
+      await expect(hostileStage, "the Stage is still open on the page").toBeVisible();
+      expect(await storage()).toEqual(before);
+      expect(leaked, "the tab never left for another host").toEqual([]);
       // In a tab there is no iframe attribute: the machine's CSP sandbox alone
       // keeps the page out of the machine origin's storage. (A link the
       // operator clicks there navigates that tab only, by design.)

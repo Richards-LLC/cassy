@@ -14,9 +14,9 @@ State: loading → ready, or a named failure with Try again; an item with no vie
 
 Image Studio: fit, zoom to 8× by button, wheel, pinch or + and −, pan by drag or Shift + arrows, 1:1 (one image pixel per CSS pixel, which may pass 8×), Fit width (a tall screenshot starts at its top) and a loupe that follows the pointer at twice the size. The loupe is a hover tool and is not offered where there is no hover. At fit, a sideways touch walks the turn.
 
-Compare: swipe is the comparison with nothing pressed; 2-up, Onion skin and Difference are three toggles, one at a time. Onion skin keeps the slider as After's opacity; Difference blends After into Before so equal pixels go black. A comparison narrower than 30rem stacks 2-up, Before over After, and grows to hold them; every other change of mode keeps the box. The handle is 44px.
+Compare: swipe is the comparison with nothing pressed; 2-up, Onion skin and Difference are three toggles, one at a time. Onion skin keeps the slider as After's opacity; Difference blends After into Before so equal pixels go black. A comparison narrower than 30rem stacks 2-up, Before over After, each in the wider picture's shape and the two no taller than 80% of the screen; a wider one sets them side by side. Only 2-up changes the box's height. The handle is 44px.
 
-Contact sheet: three or more pictures with nothing but blank lines between them share one grid, each still its own button and its own Stage item. A Before and After pair is never a cell.
+Contact sheet: three or more pictures with nothing but blank lines between them share one grid, each still its own button and its own Stage item, in cells of one 4:3 shape so the grid is even and holds still while pictures load. A Before and After pair is never a cell.
 
 Inputs: ← → items (they stop at the ends), Escape close, the filmstrip, touch swipe; a slider, a field and a playing clip keep their own arrow keys. Focus begins at Close, and a control that leaves with its viewer hands focus to the current tile. Every phone target is at least 44px.
 

@@ -56,6 +56,7 @@
 
 /* A comparison fills the well; its buttons step back to the panel tone on the raised ground. */
 dialog.stage span.image-compare { display: flex; flex-direction: column; width: 100%; height: 100%; margin: 0; padding: var(--space-2); box-sizing: border-box; --btn-tone: var(--bg-panel); }
+dialog.stage span.image-compare :is(.image-compare-stage, .image-compare-slider) { width: 100%; }
 dialog.stage span.image-compare .image-compare-stage { flex: 1; min-height: 0; aspect-ratio: auto; }
 .stage-picture { position: absolute; inset: 0; display: block; }
 .stage-picture > img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }

@@ -90,7 +90,8 @@ it("draws area, stacked, scatter, donut and sparkline at eight series and 128 po
   expect(area!.querySelectorAll("polyline")).toHaveLength(8);
   expect(stacked!.querySelectorAll(".chart-bar")).toHaveLength(8 * 128);
   expect(sparkline!.querySelectorAll("polyline")).toHaveLength(8);
-  expect(scatter!.querySelectorAll(".chart-mark")).toHaveLength(8 * 128);
+  expect(scatter!.querySelectorAll(".chart-series > :is(circle, rect, polygon)")).toHaveLength(8 * 128);
+  expect(scatter!.querySelectorAll(".chart-hollow")).toHaveLength(4 * 128);
   expect(donut!.querySelectorAll(".chart-slice")).toHaveLength(8);
   for (const figure of [area, stacked, sparkline, scatter, donut]) expect(figure!.querySelector("svg")!.outerHTML).not.toMatch(/NaN|Infinity/);
   // Each stack ends at its total on a round axis: run 6 sums 6 × (1 + … + 8) = 216, the tallest, on a 0–250 axis

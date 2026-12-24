@@ -88,11 +88,11 @@ function axis(values: number[], zero: boolean): number[] {
 
 /** One of four shapes, filled for the first four series and hollow for the rest. */
 function mark(add: Add, parent: Element, series: number, x: number, y: number): void {
-  const r = 2.5, name = series < 4 ? "chart-mark" : "chart-mark chart-hollow";
-  if (series % 4 === 0) add(parent, "circle", { cx: x, cy: y, r, class: name });
-  else if (series % 4 === 1) add(parent, "rect", { x: x - r, y: y - r, width: r * 2, height: r * 2, class: name });
-  else if (series % 4 === 2) add(parent, "polygon", { points: `${round(x)},${round(y - r - 1)} ${round(x + r + 1)},${round(y + r)} ${round(x - r - 1)},${round(y + r)}`, class: name });
-  else add(parent, "polygon", { points: `${round(x)},${round(y - r - 1)} ${round(x + r + 1)},${round(y)} ${round(x)},${round(y + r + 1)} ${round(x - r - 1)},${round(y)}`, class: name });
+  const r = 2.5, hollow: Record<string, string> = series < 4 ? {} : { class: "chart-hollow" };
+  if (series % 4 === 0) add(parent, "circle", { cx: x, cy: y, r, ...hollow });
+  else if (series % 4 === 1) add(parent, "rect", { x: x - r, y: y - r, width: r * 2, height: r * 2, ...hollow });
+  else if (series % 4 === 2) add(parent, "polygon", { points: `${round(x)},${round(y - r - 1)} ${round(x + r + 1)},${round(y + r)} ${round(x - r - 1)},${round(y + r)}`, ...hollow });
+  else add(parent, "polygon", { points: `${round(x)},${round(y - r - 1)} ${round(x + r + 1)},${round(y)} ${round(x)},${round(y + r + 1)} ${round(x - r - 1)},${round(y)}`, ...hollow });
 }
 
 /** Line, area, grouped bar, stacked bar and scatter share one frame: a zero-based value axis and a category or number axis. */

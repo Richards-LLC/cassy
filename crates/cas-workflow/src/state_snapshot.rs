@@ -253,17 +253,17 @@ fn changes_requested(
     if !has_dispatches {
         return Ok(true);
     }
-    let latest: Option<(String, String, Option<String>)> = db
+    let latest: Option<(String, String)> = db
         .query_row(
-            "SELECT id, state, resolved_at FROM verification_dispatches
+            "SELECT id, state FROM verification_dispatches
              WHERE task_id=?1
              ORDER BY julianday(requested_at) DESC, requested_at DESC, rowid DESC
              LIMIT 1",
             [&task.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((latest_id, latest_state, latest_resolved_at)) = latest else {
+    let Some((latest_id, latest_state)) = latest else {
         return Ok(true);
     };
     if latest_id != repair.dispatch_id {
@@ -292,31 +292,8 @@ fn changes_requested(
                 .optional()?;
             return Ok(verdict.as_deref() == Some("rejected"));
         }
-    } else if let (Some(rejected_acceptance), Some(resolved_at)) = (
-        repair.acceptance.as_deref(),
-        latest_resolved_at.as_deref().and_then(parse_utc),
-    ) && has_events
-    {
-        let current_acceptance = cas_types::acceptance_digest(&task.acceptance_criteria);
-        if current_acceptance != rejected_acceptance {
-            let mut stmt = db.prepare(
-                "SELECT created_at FROM events
-                 WHERE entity_type='task' AND entity_id=?1 AND event_type='task_note_added'
-                   AND json_valid(metadata)
-                   AND json_type(metadata, '$.supervisor_decision')='text'
-                   AND json_extract(metadata, '$.acceptance')=?2",
-            )?;
-            let amended = stmt
-                .query_map(params![&task.id, &current_acceptance], |row| {
-                    row.get::<_, String>(0)
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-                .into_iter()
-                .any(|created_at| parse_utc(&created_at).is_some_and(|at| at > resolved_at));
-            if amended {
-                return Ok(false);
-            }
-        }
+    } else if has_events && cas_store::premerge_repair_amended_with_conn(db, &task.id, repair)? {
+        return Ok(false);
     }
     Ok(true)
 }

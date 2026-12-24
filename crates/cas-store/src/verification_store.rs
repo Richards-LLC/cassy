@@ -32,9 +32,15 @@ use cas_types::{
 };
 
 mod current;
+mod premerge_repair;
 use current::latest_for_task_with_conn;
 pub use current::{
     current_verification, get_latest_verification_dispatch, get_latest_verification_dispatch_with_conn,
+};
+pub use premerge_repair::{
+    ReopenedChangesOutcome, is_already_reopened_delivery, premerge_repair_amended_with_conn,
+    premerge_repair_criteria_amended, premerge_repair_named_artifacts,
+    record_changes_for_reopened_task,
 };
 
 #[derive(Debug, Clone)]
@@ -1058,57 +1064,6 @@ fn parse_dispatch(row: &rusqlite::Row) -> rusqlite::Result<VerificationDispatch>
         resolved_at: parse_optional_time(12)?,
         recovery_action,
     })
-}
-
-/// cas-e54c: whether the task's criteria stand amended since the rejected review
-/// and a live registered supervisor ruled on exactly those criteria after it
-/// closed: the current [`cas_types::acceptance_digest`] differs from the one the
-/// rejection judged and equals the one stamped on a DECISION note recorded
-/// later. The notes tool stamps both fields, and only for that authority, so a
-/// worker cannot author one, a decision on unchanged criteria does not count, and
-/// restoring the rejected criteria withdraws the amendment. The unchanged
-/// rejected tip then earns a review of the amended requirements; otherwise the
-/// same tip stays refused.
-fn premerge_repair_amended_with_conn(
-    conn: &Connection,
-    task_id: &str,
-    repair: &cas_types::PremergeRepair,
-) -> Result<bool> {
-    let Some(rejected) = repair.acceptance.as_deref() else { return Ok(false) };
-    let tables: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('events', 'tasks')",
-        [], |row| row.get(0),
-    )?;
-    if tables < 2 { return Ok(false); }
-    let Some(criteria) = conn.query_row(
-        "SELECT acceptance_criteria FROM tasks WHERE id = ?1", params![task_id], |row| row.get::<_, String>(0),
-    ).optional()? else { return Ok(false) };
-    let current = cas_types::acceptance_digest(&criteria);
-    if current == rejected { return Ok(false); }
-    Ok(conn.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM verification_dispatches d
-            JOIN (SELECT entity_id, created_at,
-                         CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END AS meta
-                  FROM events WHERE entity_type = 'task' AND event_type = 'task_note_added') m
-              ON m.entity_id = d.task_id
-            WHERE d.id = ?1 AND d.task_id = ?2 AND d.resolved_at IS NOT NULL
-              AND json_type(m.meta, '$.supervisor_decision') = 'text'
-              AND json_extract(m.meta, '$.acceptance') = ?3
-              AND julianday(m.created_at) > julianday(d.resolved_at))",
-        params![repair.dispatch_id, task_id, current], |row| row.get(0),
-    )?)
-}
-
-/// See [`premerge_repair_amended_with_conn`].
-pub fn premerge_repair_amended(
-    cas_dir: &Path,
-    task_id: &str,
-    repair: &cas_types::PremergeRepair,
-) -> Result<bool> {
-    let store = SqliteVerificationStore::open(cas_dir)?;
-    let conn = crate::shared_db::lock_connection(&store.conn)?;
-    premerge_repair_amended_with_conn(&conn, task_id, repair)
 }
 
 /// Whether any proof cycle still owns live verification work for this task.
@@ -4792,7 +4747,14 @@ mod tests {
         assert_eq!(receipt.repair_cycle, returned.deliverables.delivery_cycle);
         assert_eq!(get_verification_dispatch(dir.path(), &dispatch.id).unwrap().state, VerificationDispatchState::Invalidated);
         assert!(grant("owner", &dispatch.id, &"a".repeat(40)).is_none());
+        // cas-6ef5: already-reopened task accepts idempotent request_changes without
+        // mutating delivery_cycle or premerge_repair, and revoking a newer named
+        // artifact does not resurrect an older superseded copy.
+        premerge_repair::assert_cas_6ef5_reopened_and_named_artifacts(dir.path(), &task.id, &receipt);
         // A new corrected dispatch still has the same consumed budget.
+        returned = tasks.get(&task.id).unwrap();
+        assert_eq!(returned.deliverables.premerge_repair, Some(receipt.clone()));
+        assert_eq!(returned.deliverables.delivery_cycle, receipt.repair_cycle);
         returned.status = TaskStatus::AwaitingMerge;
         returned.deliverables.factory_branch_anchor = Some("b".repeat(40));
         tasks.update(&returned).unwrap();

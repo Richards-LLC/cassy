@@ -640,20 +640,34 @@ impl CasCore {
                 Ok(source.to_ascii_lowercase())
             }).collect::<Result<Vec<_>, _>>()?;
 
-        let grant_only = !source_commits.is_empty() && (task.status == TaskStatus::InProgress
-            || (task.status == TaskStatus::Blocked
-                && task.deliverables.parked_branch.is_none()
-                && task.deliverables.factory_branch_anchor.is_none()
-                && cas_store::get_latest_worker_delivery(&self.cas_root, &task.id)
-                    .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS,
-                        format!("merge_source could not inspect delivery boundary: {error}")))?
-                    .is_none()));
         let observed_open = task.status == TaskStatus::Open
             && task.deliverables.factory_branch_anchor.is_some()
             && crate::pending_delivery::pending_branch(&self.cas_root, task_store.as_ref(), &task)
                 .is_some();
+        let already_reopened = !observed_open
+            && matches!(task.status, TaskStatus::Open | TaskStatus::InProgress)
+            && cas_store::is_already_reopened_delivery(&self.cas_root, &task.id)
+                .map_err(|error| {
+                    Self::error(
+                        ErrorCode::INTERNAL_ERROR,
+                        format!(
+                            "task request_changes could not inspect delivery reopen state: {error}"
+                        ),
+                    )
+                })?;
+        let grant_only = !already_reopened
+            && !source_commits.is_empty()
+            && (task.status == TaskStatus::InProgress
+                || (task.status == TaskStatus::Blocked
+                    && task.deliverables.parked_branch.is_none()
+                    && task.deliverables.factory_branch_anchor.is_none()
+                    && cas_store::get_latest_worker_delivery(&self.cas_root, &task.id)
+                        .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS,
+                            format!("merge_source could not inspect delivery boundary: {error}")))?
+                        .is_none()));
         if !grant_only
             && !observed_open
+            && !already_reopened
             && !matches!(task.status, TaskStatus::AwaitingMerge | TaskStatus::Blocked)
         {
             // cas-7305: an in-progress task has no park to decline. Its proof
@@ -739,6 +753,91 @@ impl CasCore {
             return Ok(Self::success(format!(
                 "Authorized merge source for task {} at {}. The task remains {}.",
                 task.id, source_commits.join(", "), task.status
+            )));
+        }
+        // cas-6ef5: an already-reopened delivery (auto-returned after rejection
+        // or returned by an earlier request_changes) accepts idempotent
+        // request_changes without advancing the cycle, clearing leases, or
+        // fabricating a second rejection.
+        if already_reopened {
+            let outcome = cas_store::record_changes_for_reopened_task(
+                &self.cas_root,
+                &task.id,
+                &supervisor_id,
+                &req.reason,
+                &source_commits,
+            )
+            .map_err(|error| {
+                Self::error(
+                    ErrorCode::INVALID_PARAMS,
+                    format!("request_changes rejected: {error}"),
+                )
+            })?;
+            if let Some(class) = class_audit {
+                task_store
+                    .patch_execution_state(&task.id, &serde_json::json!({"class_audit": class}))
+                    .map_err(|error| {
+                        Self::error(
+                            ErrorCode::INTERNAL_ERROR,
+                            format!(
+                                "task request_changes could not record the class audit: {error}"
+                            ),
+                        )
+                    })?;
+            }
+            let sync = if !outcome.already_recorded || outcome.merge_sources_added > 0 {
+                crate::store::publish_direct_task_write(&self.cas_root, &task.id)
+                    .err()
+                    .map(|error| {
+                        format!(
+                            " Cloud sync of this verdict failed ({error}); peer machines will not see it until the task's next write."
+                        )
+                    })
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let current = task_store.get(&task.id).unwrap_or_else(|_| task.clone());
+            let assignee = current.assignee.as_deref().unwrap_or("unassigned");
+            let lease_summary = self
+                .open_agent_store()
+                .ok()
+                .and_then(|store| store.get_lease(&task.id).ok().flatten())
+                .map(|lease| format!("active lease held by {} (epoch {})", lease.agent_id, lease.epoch))
+                .unwrap_or_else(|| "no active lease".to_string());
+            let record_status = if outcome.already_recorded {
+                "Change request was already recorded for this cycle (idempotent replay; recorded once)."
+            } else {
+                "Change request recorded for this cycle."
+            };
+            let notice = if outcome.already_recorded {
+                "No duplicate worker notification sent.".to_string()
+            } else {
+                match super::super::supervisor_push::queue_reopened_request_changes_notice(
+                    &self.cas_root,
+                    &current,
+                    req.reason.trim(),
+                    outcome.delivery_cycle,
+                ) {
+                    Ok(super::super::supervisor_push::ReopenedNoticeOutcome::Queued(prompt_id)) => {
+                        format!("Assignee {assignee} notified (prompt {prompt_id}).")
+                    }
+                    Ok(super::super::supervisor_push::ReopenedNoticeOutcome::Skipped(reason))
+                    | Err(reason) => format!(
+                        "Assignee {assignee} NOT notified: {reason}. Message the worker yourself."
+                    ),
+                }
+            };
+            return Ok(Self::success(format!(
+                "Changes requested for already-reopened task: {} - {}\n\n{record_status} Current state: status={}, assignee={}, lease={}. Status, assignment, lease, delivery cycle ({}), premerge_repair, and review history were preserved. {notice}{sync}{}\n\nDecision: {}",
+                current.id,
+                current.title,
+                current.status,
+                assignee,
+                lease_summary,
+                outcome.delivery_cycle,
+                crate::task_assignment::test_policy_note(&req.reason),
+                req.reason.trim(),
             )));
         }
 

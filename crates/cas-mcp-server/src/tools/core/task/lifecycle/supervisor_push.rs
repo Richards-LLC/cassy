@@ -632,6 +632,71 @@ pub fn queue_request_changes_notice(
     })
 }
 
+/// Outcome of notifying an assignee about `request_changes` on an already-reopened task.
+pub(crate) enum ReopenedNoticeOutcome {
+    Queued(i64),
+    Skipped(String),
+}
+
+/// cas-6ef5: notify the assignee once per (task, delivery_cycle, reason) when
+/// the supervisor records requested changes on an already-reopened task, using
+/// wording that matches whether the task is `Open` or already `InProgress`.
+pub(crate) fn queue_reopened_request_changes_notice(
+    cas_root: &Path,
+    task: &cas_types::Task,
+    decision: &str,
+    delivery_cycle: u32,
+) -> Result<ReopenedNoticeOutcome, String> {
+    use sha2::{Digest, Sha256};
+
+    if task.assignee.is_none() {
+        return Ok(ReopenedNoticeOutcome::Skipped(
+            "the task has no assignee".to_string(),
+        ));
+    }
+    let worker_name = match auto_unblock_worker_target(cas_root, task)? {
+        AutoUnblockWorkerTarget::Worker(worker_name) => worker_name,
+        AutoUnblockWorkerTarget::Skipped(reason) => {
+            return Ok(ReopenedNoticeOutcome::Skipped(reason));
+        }
+    };
+    let guidance = repair_class_guidance(cas_root, &task.id);
+    let digest = format!("{:x}", Sha256::digest(decision.as_bytes()));
+    let reason_tag = &digest[..16];
+    let (state_line, next_step) = if task.status == TaskStatus::InProgress {
+        (
+            format!(
+                "Task {} is already in progress after an earlier return; the supervisor recorded additional requested changes.",
+                task.id
+            ),
+            "Continue your active repair with these changes, then push and close as usual."
+                .to_string(),
+        )
+    } else {
+        (
+            format!(
+                "Task {} is already Open after an earlier return; the supervisor recorded additional requested changes.",
+                task.id
+            ),
+            format!(
+                "Start task {} again, apply these changes, then push and close as usual.",
+                task.id
+            ),
+        )
+    };
+    let prompt_id = enqueue_worker_notice(cas_root, task, &worker_name, |worker_name| {
+        (
+            format!(
+                "supervisor-request-changes-reopened:{}:cycle-{delivery_cycle}:{reason_tag}:worker:{worker_name}",
+                task.id,
+            ),
+            format!("{state_line}\nDecision: {decision}\n{guidance}\n{next_step}"),
+            format!("Changes requested: {}", task.id),
+        )
+    })?;
+    Ok(ReopenedNoticeOutcome::Queued(prompt_id))
+}
+
 /// cas-1182: tell the assignee once per rejection that its push to a parked
 /// delivery stays unparked until the supervisor rules on the approach.
 pub(crate) fn queue_approach_wait_notice(

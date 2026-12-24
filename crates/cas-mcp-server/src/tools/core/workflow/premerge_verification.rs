@@ -977,33 +977,166 @@ fn has_local_proof_receipt(task: &Task, id: &str) -> bool {
     task.notes.lines().any(|line| line.ends_with(&suffix))
 }
 
-fn verified_local_parent_path(
-    root: &Path, owner: &Task, record: &cas_store::PublishedArtifact,
+fn verified_local_artifact_path(
+    root: &Path, task_id: &str, record: &cas_store::PublishedArtifact,
 ) -> anyhow::Result<PathBuf> {
-    crate::artifacts::proof::validate_reference(record, &owner.id)?;
+    crate::artifacts::proof::validate_reference(record, task_id)?;
     let config = crate::config::Config::load(root)?;
     let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
-    let roots = crate::artifacts::paths::PublishRoots::new(root, &base, &owner.id);
-    let dir = roots.scoped_task_artifacts_dir()
-        .ok_or_else(|| anyhow::anyhow!("missing local proof directory {}", roots.task_artifacts_dir.display()))?;
+    let roots = crate::artifacts::paths::PublishRoots::new(root, &base, task_id);
+    let mut dirs = Vec::new();
+    if let Some(dir) = roots.scoped_task_artifacts_dir() {
+        dirs.push(dir);
+    }
+    if let Some(legacy) = crate::config::canonical_factory_task_artifact_dir(&base, &roots.legacy_task_artifacts_dir)
+        && !dirs.contains(&legacy)
+    {
+        dirs.push(legacy);
+    }
+    anyhow::ensure!(
+        !dirs.is_empty(),
+        "missing local proof directory {}",
+        roots.task_artifacts_dir.display()
+    );
 
     // Existing non-image publications retain the basename and digest, but
     // no source path. Look for those bytes only in the owner's namespace.
-    for entry in walkdir::WalkDir::new(&dir).min_depth(1).sort_by_file_name() {
-        let entry = entry?;
-        if !entry.file_type().is_file() || entry.file_name() != record.name.as_str() {
-            continue;
-        }
-        let path = entry.path().canonicalize()?;
-        let metadata = path.metadata()?;
-        if path.starts_with(&dir) && metadata.is_file() && metadata.len() == record.size_bytes {
-            let (sha256, size) = crate::artifacts::digest_file(&path)?;
-            if sha256 == record.sha256 && size == record.size_bytes {
-                return Ok(path);
+    let fetched_name = format!("{}-{}", record.id, record.name);
+    for dir in &dirs {
+        for entry in walkdir::WalkDir::new(dir).min_depth(1).sort_by_file_name() {
+            let entry = entry?;
+            let file_name = entry.file_name();
+            if !entry.file_type().is_file()
+                || (file_name != record.name.as_str() && file_name != fetched_name.as_str())
+            {
+                continue;
+            }
+            let path = entry.path().canonicalize()?;
+            let metadata = path.metadata()?;
+            if path.starts_with(dir) && metadata.is_file() && metadata.len() == record.size_bytes {
+                let (sha256, size) = crate::artifacts::digest_file(&path)?;
+                if sha256 == record.sha256 && size == record.size_bytes {
+                    return Ok(path);
+                }
             }
         }
     }
-    anyhow::bail!("no file matches the published name, size and SHA-256 in {}", dir.display());
+    anyhow::bail!("no file matches the published name, size and SHA-256 in {}", dirs[0].display());
+}
+
+fn verified_local_parent_path(
+    root: &Path, owner: &Task, record: &cas_store::PublishedArtifact,
+) -> anyhow::Result<PathBuf> {
+    verified_local_artifact_path(root, &owner.id, record)
+}
+
+struct VerifiedRepairArtifact {
+    record: cas_store::PublishedArtifact,
+    local_path: Option<PathBuf>,
+}
+
+fn active_premerge_repair(root: &Path, task: &Task) -> Option<cas_types::PremergeRepair> {
+    let fresh = crate::store::open_task_store(root)
+        .ok()
+        .and_then(|tasks| tasks.get(&task.id).ok());
+    let source = fresh.as_ref().unwrap_or(task);
+    let repair = source.deliverables.premerge_repair.as_ref()?;
+    let active = repair.repair_cycle == source.deliverables.delivery_cycle
+        || (source.deliverables.delivery_cycle == 0 && repair.repair_cycle == 1);
+    active.then(|| repair.clone())
+}
+
+fn referenced_repair_artifacts(
+    root: &Path,
+    task: &Task,
+    repair: &cas_types::PremergeRepair,
+) -> Result<Vec<VerifiedRepairArtifact>, String> {
+    let named = cas_store::premerge_repair_named_artifacts(root, &task.id, repair)
+        .map_err(|error| error.to_string())?;
+    named
+        .into_iter()
+        .map(|record| {
+            let unavailable = |error: anyhow::Error| {
+                format!("Repair artifact {} ({}) unavailable: {error:#}", record.id, record.name)
+            };
+            let local_path = if record.status == "committed" {
+                crate::artifacts::proof::validate(&record, &task.id).map_err(unavailable)?;
+                None
+            } else {
+                Some(verified_local_artifact_path(root, &task.id, &record).map_err(unavailable)?)
+            };
+            Ok(VerifiedRepairArtifact { record, local_path })
+        })
+        .collect()
+}
+
+/// cas-6ef5: verify and materialize repair artifacts named by a post-rejection
+/// live supervisor decision note. Returns `(all_named_ids, newly_materialized)`
+/// so callers that already fetched committed task artifacts avoid duplicate
+/// downloads while still tagging them as repair evidence.
+pub(crate) fn materialize_repair_artifacts_excluding(
+    root: &Path,
+    task: &Task,
+    already_fetched: &std::collections::BTreeSet<String>,
+) -> Result<(Vec<String>, Vec<serde_json::Value>), String> {
+    let Some(repair) = active_premerge_repair(root, task) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let verified = referenced_repair_artifacts(root, task, &repair)?;
+    let mut ids = Vec::with_capacity(verified.len());
+    let mut entries = Vec::new();
+    for artifact in verified {
+        ids.push(artifact.record.id.clone());
+        if already_fetched.contains(&artifact.record.id) {
+            continue;
+        }
+        let (record, path) = match artifact.local_path {
+            Some(path) => (artifact.record, path),
+            None => crate::artifacts::proof::fetch_task(root, &task.id, &artifact.record.id)
+                .map_err(|error| {
+                    format!(
+                        "Repair artifact {} ({}) unavailable: {error:#}",
+                        artifact.record.id, artifact.record.name
+                    )
+                })?,
+        };
+        let frame_review_evidence = (record.name == "LEDGER.md")
+            .then(|| crate::qa_batch::frame_review::for_ledger(&path));
+        entries.push(serde_json::json!({
+            "task_id": record.task_id,
+            "name": record.name,
+            "artifact_id": record.id,
+            "path": path,
+            "sha256": record.sha256,
+            "repair_artifact": true,
+            "frame_review_evidence": frame_review_evidence,
+        }));
+    }
+    Ok((ids, entries))
+}
+
+fn materialize_repair_artifacts(
+    root: &Path,
+    task: &Task,
+) -> Result<Vec<serde_json::Value>, String> {
+    let (_, entries) =
+        materialize_repair_artifacts_excluding(root, task, &std::collections::BTreeSet::new())?;
+    Ok(entries)
+}
+
+fn repair_artifact_digest(root: &Path, task: &Task) -> Result<Option<Vec<u8>>, String> {
+    let Some(repair) = active_premerge_repair(root, task) else {
+        return Ok(None);
+    };
+    let verified = referenced_repair_artifacts(root, task, &repair)?;
+    if verified.is_empty() {
+        return Ok(None);
+    }
+    let records: Vec<&cas_store::PublishedArtifact> =
+        verified.iter().map(|artifact| &artifact.record).collect();
+    serde_json::to_vec(&records)
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArtifact>, String> {
@@ -1116,6 +1249,10 @@ pub fn context_digest(root: &Path, task: &Task) -> Result<String, String> {
     hash.update(b"cas-premerge-candidate-v2-regenerated\0");
     hash_plan_context(root, task, &mut hash)?;
     hash.update(parent_artifact_digest(root, task)?);
+    if let Some(repair_bytes) = repair_artifact_digest(root, task)? {
+        hash.update(b"repair_artifacts\0");
+        hash.update(repair_bytes);
+    }
     if let Some(train) = crate::cloud::peer_mailbox::train_parks::owner_train(root,task)? {
         hash.update(crate::factory_session_scope::train_owner_generation(&train)?.as_bytes());
     }
@@ -2115,6 +2252,45 @@ impl CasCore {
         ))
     }
 
+    fn premerge_repair_allows_same_tip(
+        &self,
+        current: &Task,
+        receipt: &cas_types::PremergeRepair,
+    ) -> Result<bool, McpError> {
+        if cas_store::premerge_repair_criteria_amended(&self.cas_root, &current.id, receipt)
+            .map_err(fail)?
+        {
+            return Ok(true);
+        }
+        let named = cas_store::premerge_repair_named_artifacts(&self.cas_root, &current.id, receipt)
+            .map_err(fail)?;
+        if named.is_empty() {
+            return Ok(false);
+        }
+        // Verify every named repair artifact's bytes/proof before unlocking
+        // same-commit re-review so tampered, missing, or revoked evidence refuses.
+        for record in &named {
+            let verified = if record.status == "committed" {
+                crate::artifacts::proof::fetch_task(&self.cas_root, &current.id, &record.id)
+                    .map(|_| ())
+            } else {
+                verified_local_artifact_path(&self.cas_root, &current.id, record).map(|_| ())
+            };
+            if let Err(error) = verified {
+                let mut refusal = fail(format!(
+                    "the automatic repair's named artifact {} ({}) failed verification: {error:#}",
+                    record.id, record.name
+                ));
+                refusal.data = Some(serde_json::json!({
+                    "reason": "premerge_repair_requires_new_commit",
+                    "dispatch_id": receipt.dispatch_id,
+                }));
+                return Err(refusal);
+            }
+        }
+        Ok(true)
+    }
+
     /// Return a reusable approval, or dispatch this delivery's existing task
     /// verifier and return a hold. This runs before acquiring the target lock.
     // gate[G-104 merge-admission as-of]: Pre-merge verification hold on the candidate
@@ -2140,9 +2316,9 @@ impl CasCore {
         if let Some(receipt) = &current.deliverables.premerge_repair
             && receipt.repair_cycle == current.deliverables.delivery_cycle
             && git(repo, &["rev-parse", source]).map_err(fail)? == receipt.rejected_anchor
-            && !cas_store::premerge_repair_amended(&self.cas_root, &task.id, receipt).map_err(fail)?
+            && !self.premerge_repair_allows_same_tip(&current, receipt)?
         {
-            let mut error = fail("the automatic repair needs a new source commit, or amended acceptance criteria followed by a supervisor decision note, before another review");
+            let mut error = fail("the automatic repair needs a new source commit, amended acceptance criteria followed by a supervisor decision note, or a fresh non-revoked task repair artifact named by a supervisor decision note, before another review");
             error.data = Some(serde_json::json!({"reason": "premerge_repair_requires_new_commit", "dispatch_id": receipt.dispatch_id}));
             return Err(error);
         }
@@ -2170,6 +2346,7 @@ impl CasCore {
         // before the digest so a restored LEDGER.md is part of this candidate.
         crate::artifacts::proof::materialize_peer_evidence(&self.cas_root, task).map_err(fail)?;
         materialize_parent_plan_artifacts(&self.cas_root, task).map_err(fail)?;
+        materialize_repair_artifacts(&self.cas_root, &current).map_err(fail)?;
         let digest = context_digest(&self.cas_root, task).map_err(fail)?;
         let repository = repo.canonicalize().map_err(|error| {
             fail(format!("could not resolve candidate repository {}: {error}", repo.display()))

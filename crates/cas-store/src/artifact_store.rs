@@ -518,6 +518,9 @@ pub fn list_task_artifacts_with_conn(conn: &rusqlite::Connection, task_id: &str)
 }
 
 fn revocation_with_conn(conn: &rusqlite::Connection, id: &str) -> Result<Option<ArtifactRevocation>> {
+    if !conn.table_exists(None, "artifact_revocations")? {
+        return Ok(None);
+    }
     Ok(conn.query_row(
         "SELECT artifact_id, actor_id, reason, revoked_at, cloud_revoked_at
          FROM artifact_revocations WHERE artifact_id = ?1", [id], |row| {

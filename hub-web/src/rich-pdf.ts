@@ -98,12 +98,14 @@ async function mountCard(viewport: HTMLElement, name: string, total: number, pag
   const width = Math.min(viewport.clientWidth || 640, (viewport.clientHeight || 800) * size.width / size.height);
   const canvas = await raster(page, width, document, signal);
   if (signal.aborted) { release(canvas); return; }
-  canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", `${name} · PDF preview, page 1 of ${total}. Open the file below for a larger view.`);
+  // A still image: a conversation full of cards holds no live canvases.
+  const image = element(document, "img");
+  image.width = canvas.width; image.height = canvas.height; image.src = canvas.toDataURL("image/png"); release(canvas);
+  image.alt = `${name} · PDF preview, page 1 of ${total}. Open the file below for a larger view.`;
   const card = element(document, "div", "pdf-card");
-  card.append(canvas, element(document, "span", "pdf-count", `page 1 / ${total}`));
+  card.append(image, element(document, "span", "pdf-count", `page 1 / ${total}`));
   viewport.replaceChildren(card);
-  signal.addEventListener("abort", () => { release(canvas); card.remove(); }, { once: true });
+  signal.addEventListener("abort", () => card.remove(), { once: true });
 }
 
 function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, first: PDFPageProxy, signal: AbortSignal): void {

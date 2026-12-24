@@ -58,6 +58,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(10_000_000);
   vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return (Number(this.dataset.page) - 1) * parseFloat(this.style.height); });
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AA");
   viewport = document.createElement("div"); document.body.append(viewport);
 });
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -76,13 +77,13 @@ const near = async (number: number) => {
 
 it("draws a card's first page at device pixels, counts every page, and keeps no document open", async () => {
   const viewer = await open("card");
-  const canvas = viewport.querySelector("canvas")!;
-  expect([canvas.width, canvas.height]).toEqual([1200, 1600]);
+  const image = viewport.querySelector("img")!;
+  expect([image.width, image.height]).toEqual([1200, 1600]);
+  expect(viewport.querySelector("canvas")).toBeNull();
   expect(viewport.textContent).toBe("page 1 / 1000");
   expect(pdf.read).toEqual([1]);
   expect(pdf.destroy).toHaveBeenCalledOnce();
   viewer.unmount();
-  expect(canvas.width).toBe(0);
   expect(viewport.childElementCount).toBe(0);
 });
 

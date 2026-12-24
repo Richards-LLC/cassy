@@ -826,10 +826,7 @@ for (const variant of variants) {
         }
         expect(await inside.locator("html").evaluate(root => root.scrollWidth <= root.clientWidth), "the report fits its frame").toBe(true);
         const count = inside.getByRole("status");
-        await expect(count).toHaveText("41");
-        await inside.getByRole("button", { name: "Count" }).click();
-        await expect(count).toHaveText("42");
-        await inside.getByRole("button", { name: "Count" }).evaluate(() => { document.querySelector("output")!.value = "41"; });
+        await expect(count).toHaveText(/^4[12]$/);
         expect(await inside.locator("canvas").evaluate((canvas: HTMLCanvasElement) => [...canvas.getContext("2d")!.getImageData(20, 20, 1, 1).data])).toEqual([47, 111, 222, 255]);
         expect(await body.evaluate(() => { try { return parent.document.body.textContent; } catch { return "blocked"; } })).toBe("blocked");
       };
@@ -863,6 +860,8 @@ for (const variant of variants) {
         }
         const reportCard = log.locator('iframe[title="report.html preview"]');
         await readReport(reportCard);
+        await reportCard.contentFrame().getByRole("button", { name: "Count" }).click();
+        await expect(reportCard.contentFrame().getByRole("status")).toHaveText("42");
         const content = await reportCard.contentFrame().locator("html").evaluate(root => Math.ceil(root.getBoundingClientRect().height));
         await expect.poll(() => reportCard.evaluate(frame => frame.getBoundingClientRect().height), { message: "the card is as tall as the report, up to 80% of the screen" }).toBeCloseTo(Math.min(content, variant.height * 0.8), 0);
         await expect.poll(() => log.getByRole("img", { name: "Evidence beside the notes" }).evaluate((image: HTMLImageElement) => image.naturalWidth), { message: "the notes show the picture they name" }).toBeGreaterThan(0);
@@ -880,6 +879,8 @@ for (const variant of variants) {
         await expect(firstCopy).toBeInViewport();
         hub.supervisorSays(PELICAN, `Later screenshot to inspect.\n\n\`${later.path}\``);
         await expect(log.getByText("Later screenshot to inspect.", { exact: true })).toBeAttached();
+        // The first reply folds as the new one arrives, which can bring the new card's edge into view.
+        await firstCopy.evaluate(node => node.scrollIntoView({ block: "end" }));
         const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${later.name}`, exact: true }) });
         await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
         await expect(card).not.toBeInViewport();

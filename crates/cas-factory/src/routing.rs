@@ -1197,7 +1197,7 @@ fn stock_defaults(cli: SupervisorCli) -> &'static WorkerDefaults {
     worker_defaults_for_cli(cli).expect("this harness must have stock worker defaults")
 }
 
-/// OpenCode requires a configured or explicitly named model.
+/// The registry's stock model and effort for a harness, if it has them.
 pub fn worker_defaults_for_cli(cli: SupervisorCli) -> Option<&'static WorkerDefaults> {
     registry()
         .expect("embedded lane registry must be valid")
@@ -1284,6 +1284,15 @@ pub fn default_effort_for_model(cli: SupervisorCli, model: &str) -> Option<Effor
                         .eq_ignore_ascii_case(model))
         })
         .map(|recipe| recipe.default_effort)
+}
+
+/// The effort a worker gets when none is named: its recipe's, else the
+/// harness's. An OpenCode model without a recipe keeps its own default, since
+/// its server decides which efforts exist.
+pub fn stock_effort(cli: SupervisorCli, model: Option<&str>) -> Option<Effort> {
+    model
+        .and_then(|model| default_effort_for_model(cli, model))
+        .or_else(|| (cli != SupervisorCli::OpenCode).then(|| default_worker_effort_for_cli(cli)))
 }
 
 const GENERATED_ROUTE_TABLE_START: &str =

@@ -607,16 +607,11 @@ fn resolve_initial_worker_specs(
                 spec.model.clone_from(&route.model);
             }
         }
-        let defaults = cas_factory::worker_defaults_for_cli(spec.cli);
         if spec.model.is_none() {
-            spec.model = defaults.map(|defaults| defaults.model.clone());
+            spec.model = cas_factory::worker_defaults_for_cli(spec.cli).map(|defaults| defaults.model.clone());
         }
         if worker.effort == Source::Stock {
-            spec.effort = defaults.and_then(|defaults| {
-                spec.model.as_deref()
-                    .and_then(|model| cas_factory::default_effort_for_model(spec.cli, model))
-                    .or(Some(defaults.effort))
-            });
+            spec.effort = cas_factory::stock_effort(spec.cli, spec.model.as_deref());
         }
         cas_factory::validate_for_role(&spec, WORKER_MODEL_SETTING)
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;

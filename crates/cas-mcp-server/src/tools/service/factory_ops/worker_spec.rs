@@ -275,12 +275,7 @@ pub(super) fn resolve_worker_recipe(
     effort_omitted: bool,
 ) -> Result<(), cas_factory::RoutingError> {
     if effort_omitted {
-        spec.effort = (spec.cli != cas_mux::SupervisorCli::OpenCode).then(|| {
-            spec.model
-                .as_deref()
-                .and_then(|model| cas_factory::default_effort_for_model(spec.cli, model))
-                .unwrap_or_else(|| default_worker_effort_for_cli(spec.cli))
-        });
+        spec.effort = cas_factory::stock_effort(spec.cli, spec.model.as_deref());
     }
     cas_factory::validate_for_role(spec, cas_mux::gateway::WORKER_MODEL_SETTING)
 }

@@ -40,11 +40,14 @@ function sanitized(source: string): DocumentFragment {
     const html = node.namespaceURI === "http://www.w3.org/1999/xhtml";
     // An animation may move or restyle a shape; it may never write a link target or a handler.
     if (html && !labelHtml.has(node.localName) || /^(?:on|(?:xlink:)?href$)/i.test(node.getAttribute("attributeName") ?? "")) { node.remove(); continue; }
+    let leaves = false;
     for (const attr of [...node.attributes]) {
-      const web = node.localName === "a" && /^(?:https?:\/\/|mailto:)/i.test(attr.value);
+      const web = node.localName === "a" && /^(?:xlink:)?href$/i.test(attr.name) && /^(?:https?:\/\/|mailto:)/i.test(attr.value);
       if (/href$/i.test(attr.name) && !attr.value.startsWith("#") && !web || (/url\(/i.test(attr.value) && !/^url\(\s*(['"]?)#[\w:.-]+\1\s*\)$/i.test(attr.value)) || /@import/i.test(attr.value)) node.removeAttribute(attr.name);
+      else leaves ||= web;
     }
-    if (node.localName === "a" && node.hasAttribute("href")) { node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer"); }
+    // A link that leaves Commander opens beside it; one to a place in the diagram stays here.
+    if (leaves) { node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer"); }
   }
   return fragment;
 }
@@ -90,25 +93,42 @@ function zoomable(figure: HTMLElement, svg: SVGSVGElement): void {
   // One pointer drags, two pinch. A drag claims the pointer only once it moves, so a tap still follows a link.
   const pointers = new Map<number, { x: number; y: number }>();
   let dragged = false;
+  const page = svg.ownerDocument;
+  /** Forget a pointer however it left: lifted or cancelled anywhere on the page, moving with no button, or its capture lost. */
+  const release = (id: number) => {
+    if (!pointers.delete(id) || pointers.size > 0) return;
+    for (const type of ["pointerup", "pointercancel"]) page.removeEventListener(type, lifted, true);
+    // Only the click this lift itself makes ends the drag; one that comes later is the reader's own.
+    setTimeout(() => { if (pointers.size === 0) dragged = false; });
+  };
+  const lifted = (event: Event) => release((event as PointerEvent).pointerId);
   svg.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     if (pointers.size === 0) dragged = false;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    // Until it drags, the press is not captured and may lift anywhere, so the page listens while a pointer is held.
+    for (const type of ["pointerup", "pointercancel"]) page.addEventListener(type, lifted, true);
   });
   svg.addEventListener("pointermove", (event) => {
     const last = pointers.get(event.pointerId);
     if (!last) return;
+    // A mouse or pen moving with its button up was lifted where no event reached this page.
+    if (event.pointerType !== "touch" && (event.buttons & 1) === 0) { release(event.pointerId); return; }
     const [other] = [...pointers].filter(([id]) => id !== event.pointerId).map(([, point]) => point);
     if (other) {
+      // Zoom about where the fingers were; the pan below then carries that point to where they are now, so a still finger keeps its place.
       const before = Math.hypot(last.x - other.x, last.y - other.y), after = Math.hypot(event.clientX - other.x, event.clientY - other.y);
-      if (before > 0 && after > 0) zoom(after / before, (event.clientX + other.x) / 2, (event.clientY + other.y) / 2);
+      if (before > 0 && after > 0) zoom(after / before, (last.x + other.x) / 2, (last.y + other.y) / 2);
     } else if (!dragged && Math.hypot(event.clientX - last.x, event.clientY - last.y) < 4) return;
     if (!dragged) { dragged = true; svg.setPointerCapture?.(event.pointerId); }
     pan((event.clientX - last.x) / pointers.size, (event.clientY - last.y) / pointers.size);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   });
-  for (const type of ["pointerup", "pointercancel"]) svg.addEventListener(type, (event) => { pointers.delete((event as PointerEvent).pointerId); });
-  svg.addEventListener("click", (event) => { if (dragged) { dragged = false; event.preventDefault(); event.stopPropagation(); } }, true);
+  // Capture taken from the drawing mid-drag (the window lost focus, a menu opened) ends the drag with no lift.
+  // A touch that starts on a shape is first held by that shape; the drag taking it over is not a loss.
+  svg.addEventListener("lostpointercapture", (event) => { if (event.target === svg) release(event.pointerId); });
+  // Enter on a link is a click no pointer made (detail 0); it is never the end of a drag.
+  svg.addEventListener("click", (event) => { if (dragged && event.detail > 0) { dragged = false; event.preventDefault(); event.stopPropagation(); } }, true);
   // The wheel scrolls the thread until the diagram is in use: focus is inside it, or Ctrl/⌘ is held (a trackpad pinch).
   // A turn that cannot zoom any further is left to scroll the thread too.
   figure.addEventListener("wheel", (event) => {

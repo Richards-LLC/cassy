@@ -329,7 +329,7 @@ it("renders Mermaid through sanitized SVG and keeps invalid diagrams as source",
 it("keeps a diagram's links, HTML labels and motion, and never its scripts, handlers or embeds", async () => {
   const pele = await import("pele/lazy");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" style="font-size:12px;fill:var(--_fg)" onload="window.compromised=1"><script>window.compromised=1</script>
-    <a href="https://example.com/runbook" onclick="window.compromised=1"><text>Runbook</text></a><a href="javascript:window.compromised=1"><text>Trap</text></a>
+    <a href="https://example.com/runbook" onclick="window.compromised=1"><text>Runbook</text></a><a href="javascript:window.compromised=1"><text>Trap</text></a><a href="#step-2"><text>Step 2</text></a><a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://example.com/older"><text>Older</text></a>
     <rect width="10" height="10"><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="2s"/><animate attributeName="opacity" values="0;1" dur="1s"/><animate attributeName="href" values="javascript:window.compromised=1"/><set attributeName="onclick" to="window.compromised=1"/></rect>
     <foreignObject width="100" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><b>Bold</b> label<img src="x" onerror="window.compromised=1" /><form action="https://example.com"><input name="q" /></form><iframe src="https://example.com"></iframe></div></foreignObject>
     <text onclick="window.compromised=1">Safe label</text></svg>`;
@@ -341,9 +341,12 @@ it("keeps a diagram's links, HTML labels and motion, and never its scripts, hand
     const drawn = root.querySelector("svg")!;
     expect(drawn.querySelector('script, style, img, form, input, iframe, set, [attributeName="href"], [onload], [onclick], [onerror], [style]')).toBeNull();
     expect(drawn.getAttribute("font-size")).toBe("12px");
-    const [runbook, trap] = drawn.querySelectorAll("a");
+    const [runbook, trap, local, older] = drawn.querySelectorAll("a");
     expect([runbook!.getAttribute("href"), runbook!.getAttribute("target"), runbook!.getAttribute("rel")]).toEqual(["https://example.com/runbook", "_blank", "noopener noreferrer"]);
-    expect(trap!.hasAttribute("href")).toBe(false);
+    expect([trap!.hasAttribute("href"), trap!.hasAttribute("target")]).toEqual([false, false]);
+    // Only a link that leaves Commander opens beside it, however its address is spelt.
+    expect([local!.getAttribute("href"), local!.hasAttribute("target")]).toEqual(["#step-2", false]);
+    expect([older!.getAttribute("xlink:href"), older!.getAttribute("target"), older!.getAttribute("rel")]).toEqual(["https://example.com/older", "_blank", "noopener noreferrer"]);
     expect(drawn.querySelector("animateTransform")).not.toBeNull();
     expect(drawn.querySelector('animate[attributeName="opacity"]')).not.toBeNull();
     expect(drawn.querySelector("foreignObject b")?.textContent).toBe("Bold");

@@ -21,8 +21,11 @@ async function mounted(source: string, width?: number) {
   return { figure, svg, wide: wide!, tall: tall!, view: () => svg.getAttribute("viewBox")!.split(" ").map(Number) };
 }
 /** jsdom has no PointerEvent: a MouseEvent carrying the pointer field the gesture reads. */
-const pointer = (target: Element, type: string, pointerId: number, clientX: number, clientY: number) =>
-  target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY }), { pointerId }));
+const pointer = (target: Element, type: string, pointerId: number, clientX: number, clientY: number, buttons = 1) =>
+  target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientX, clientY }), { pointerId }));
+/** A click a pointer made (`detail` 1) or the keyboard did (`detail` 0); true when it was let through. */
+const click = (target: Element, detail = 1) => target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+const tick = () => new Promise(resolve => setTimeout(resolve));
 const wheel = (target: Element, init: WheelEventInit) => {
   const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: 0, clientY: 0, ...init });
   target.dispatchEvent(event);
@@ -47,8 +50,8 @@ it("zooms from the buttons, the wheel and a pinch, pans by dragging, and fits ag
   expect(view()[0]).toBeCloseTo(before + 15 / 1.5, 1);
   pointer(label, "pointermove", 1, 100_000, 20); pointer(label, "pointerup", 1, 100_000, 20);
   expect(view()[0]).toBe(0);
-  label.dispatchEvent(new MouseEvent("click", { bubbles: true })); expect(clicks).not.toHaveBeenCalled();
-  label.dispatchEvent(new MouseEvent("click", { bubbles: true })); expect(clicks).toHaveBeenCalledTimes(1);
+  click(label); expect(clicks).not.toHaveBeenCalled();
+  click(label); expect(clicks).toHaveBeenCalledTimes(1);
 
   // The wheel belongs to the thread until the diagram is in use; then it zooms about the pointer.
   expect(wheel(svg, { deltaY: -100 })).toBe(false);
@@ -60,11 +63,12 @@ it("zooms from the buttons, the wheel and a pinch, pans by dragging, and fits ag
   expect(wheel(svg, { deltaY: 100 })).toBe(true);
   expect(view()[2]).toBeGreaterThan(wide / 1.5 / Math.E);
 
-  // Two fingers moving apart to twice their distance double the scale.
-  const pinched = view()[2]!;
+  // Two fingers moving apart to twice their distance double the scale, and what is under the still finger stays under it.
+  const pinched = view()[2]!, under = () => view()[0]! + 40 * view()[2]! / wide, held = under();
   pointer(svg, "pointerdown", 1, 40, 20); pointer(svg, "pointerdown", 2, 60, 20);
   pointer(svg, "pointermove", 2, 80, 20);
   expect(view()[2]).toBeCloseTo(pinched / 2, 1);
+  expect(under()).toBeCloseTo(held, 1);
   pointer(svg, "pointerup", 1, 40, 20); pointer(svg, "pointerup", 2, 80, 20);
 
   // Zooming stops at eight times the fit, and the view keeps the diagram's proportions throughout.
@@ -77,6 +81,47 @@ it("zooms from the buttons, the wheel and a pinch, pans by dragging, and fits ag
   expect(figure.hasAttribute("data-zoomed")).toBe(false);
   // At fit a turn of the wheel that cannot zoom out is the thread's again.
   expect(wheel(svg, { deltaY: 100 })).toBe(false);
+});
+
+it("forgets a pointer however it leaves, so no later hover pans and no later click is lost", async () => {
+  const { figure, svg, view } = await mounted("flowchart LR\nA[Build] --> B[Inspect]\nB --> C[Ship]");
+  figure.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click();
+  const label = svg.querySelector("text")!, start = svg.getAttribute("viewBox");
+  const listened = vi.spyOn(document, "addEventListener"), unlistened = vi.spyOn(document, "removeEventListener");
+  /** A mouse crossing the diagram, a button held or not; true when the view stayed where it was. */
+  const crossingLeavesView = (buttons: number) => { const at = svg.getAttribute("viewBox"); pointer(label, "pointermove", 1, 60, 20, buttons); pointer(label, "pointermove", 1, 20, 20, buttons); return svg.getAttribute("viewBox") === at; };
+
+  // Pressed on the diagram and let go off it before any drag: the lift never reaches the svg.
+  // A later drag that began somewhere else on the page is not this diagram's.
+  pointer(label, "pointerdown", 1, 100, 20); pointer(document.body, "pointerup", 1, 300, 300, 0);
+  expect(crossingLeavesView(1)).toBe(true);
+  expect(click(label)).toBe(true);
+
+  // Let go where no event reaches the page at all: the next move, with no button down, ends it.
+  pointer(label, "pointerdown", 1, 100, 20);
+  expect(crossingLeavesView(0)).toBe(true);
+  // The next press is a drag of its own, and the click it ends in is still not a click.
+  pointer(label, "pointerdown", 1, 100, 20); pointer(label, "pointermove", 1, 90, 20); pointer(label, "pointerup", 1, 90, 20, 0);
+  expect(svg.getAttribute("viewBox")).not.toBe(start);
+  expect(click(label)).toBe(false);
+
+  // A touch that starts on a shape is held by that shape until the drag takes it over, which ends nothing.
+  pointer(label, "pointerdown", 1, 100, 20); pointer(label, "pointermove", 1, 90, 20);
+  label.dispatchEvent(Object.assign(new Event("lostpointercapture", { bubbles: true }), { pointerId: 1 }));
+  const dragging = view()[0]!; pointer(label, "pointermove", 1, 80, 20);
+  expect(view()[0]).toBeGreaterThan(dragging);
+  // The drawing losing its own hold mid-drag (the window lost focus, a menu opened) ends the drag with no lift.
+  svg.dispatchEvent(Object.assign(new Event("lostpointercapture", { bubbles: true }), { pointerId: 1 }));
+  expect(crossingLeavesView(1)).toBe(true);
+
+  // A pinch ends in no click, so the next one is the reader's: the keyboard's at once, a pointer's once the lift has passed.
+  pointer(svg, "pointerdown", 1, 40, 20); pointer(svg, "pointerdown", 2, 60, 20); pointer(svg, "pointermove", 2, 80, 20);
+  pointer(svg, "pointerup", 1, 40, 20, 0); pointer(svg, "pointerup", 2, 80, 20, 0);
+  expect(click(label, 0)).toBe(true);
+  await tick();
+  expect(click(label)).toBe(true);
+  // With no pointer held, the diagram has nothing left listening on the page.
+  expect(unlistened.mock.invocationCallOrder.at(-1)).toBeGreaterThan(listened.mock.invocationCallOrder.at(-1)!);
 });
 
 it("draws a flowchart past the old 200-edge cap and zooms it to a readable size", async () => {

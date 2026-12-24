@@ -1,25 +1,25 @@
-//! Visual replies (cas-3aff): a supervisor's HTML page, served by the hub in
-//! a locked-down sandbox so Commander can show it inline.
+//! Visual replies (cas-3aff): an agent's HTML page, served by the hub in an
+//! opaque sandbox so Commander can show it on its stage.
 //!
-//! The page is untrusted agent output. Threat model:
+//! The page is agent output and may run script. Threat model:
 //! `docs/design/hub-web/visual-replies-threat-model.md`. The controls that
 //! live here:
 //!
-//! - A page is reached only through a short-lived ticket that a
-//!   DPoP-authenticated `SessionRead` request minted for one session, one page
-//!   artifact and one exact Commander origin. An iframe or a new tab can't
-//!   carry DPoP headers, so the ticket in the path is the capability.
-//! - Every response carries [`page_csp`]: CSP `sandbox` without
-//!   `allow-scripts` or `allow-same-origin` (no script, opaque origin, no
-//!   popups or top navigation), no network beyond the hub's own assets and
-//!   `data:`, and `frame-ancestors` naming only the minting origin.
-//! - Bytes come through the shared session artifact path (`artifact_proxy`):
-//!   only committed refs attached to that session's thread, within the size
-//!   cap, with Range, never forwarding a bearer. The page must be `text/html`;
-//!   siblings only the passive types in [`SUB_ASSET_MIME_ALLOWLIST`].
-//! - A reply's local HTML file (`file-…`, GH #2987) is served the same way
-//!   under [`local_page_csp`], which drops the hub's own origin, and its
-//!   ticket opens no sibling.
+//! - A page is reached only through a ticket that a DPoP-authenticated
+//!   `SessionRead` request minted for one session, one page and one exact
+//!   Commander origin. An iframe or a new tab can't carry DPoP headers, so the
+//!   ticket in the path is the capability.
+//! - Every response carries [`page_csp`]: CSP `sandbox` with script but
+//!   without `allow-same-origin` or any `allow-top-navigation` token (opaque
+//!   origin, so no Commander storage or device key, and the top window stays
+//!   put), and `frame-ancestors` naming only the minting origin.
+//! - Bytes come through the shared session artifact path (`artifact_proxy`),
+//!   with Range, never forwarding a bearer. A published page (`art-…`) opens
+//!   the artifacts attached to its session's thread. A reply's local HTML
+//!   file (`file-…`) opens the files in its own directory that a file card
+//!   would open.
+//! - The hub adds [`STAGE_BRIDGE`] to each HTML document it serves here, so
+//!   Commander can size the frame to the page.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -34,8 +34,10 @@ use futures_util::{StreamExt, stream};
 
 use super::AuthContext;
 
-/// How long a minted page ticket opens the page and its assets.
-pub(crate) const PAGE_TICKET_TTL: Duration = Duration::from_secs(10 * 60);
+/// How long a minted page ticket opens the page and its assets: a working
+/// session, so a page left open keeps loading. Permission is rechecked on
+/// every fetch.
+pub(crate) const PAGE_TICKET_TTL: Duration = Duration::from_secs(8 * 60 * 60);
 
 /// The page policy, shared byte for byte with the browser journey's machine
 /// double so the two can't drift apart.
@@ -49,30 +51,22 @@ pub(crate) fn page_csp(frame_ancestor: &str) -> String {
         .replace("{frame_ancestor}", frame_ancestor)
 }
 
-/// The CSP for a reply's local HTML file (GH #2987): the page policy without
-/// the hub's own origin as a source. The file is one self-contained document,
-/// so it shows only what it embeds and reaches nothing on the hub.
-pub(crate) fn local_page_csp(frame_ancestor: &str) -> String {
-    PAGE_CSP_TEMPLATE
-        .trim()
-        .replace(" 'self'", "")
-        .replace("{frame_ancestor}", frame_ancestor)
-}
+/// The one script the hub adds to a served page. It posts
+/// `{stage: 1, type: "size", height}` to the framing Commander as the page
+/// resizes, and takes `{stage: 1, type: "scheme", scheme}` from it.
+const STAGE_BRIDGE: &str = include_str!("stage_bridge.js");
 
-/// The CSP for a theme's scene (cas-0625): the page policy plus inline script
-/// in a sandbox that still has no `allow-same-origin`, popups or top
-/// navigation, and without the hub's own origin as a source. With
-/// `default-src 'none'` the scene has no `connect-src`, so no fetch, socket or
-/// beacon, and no worker or child frame; only `data:` assets load.
+/// A theme's scene policy (cas-0625), its own literal so the page policy can
+/// change without moving it: inline script in a sandbox with no
+/// `allow-same-origin`, popups or top navigation, and no hub origin as a
+/// source. With `default-src 'none'` the scene has no `connect-src`, so no
+/// fetch, socket or beacon, and no worker or child frame; only `data:` assets
+/// load.
+const SCENE_CSP_TEMPLATE: &str = "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestor}";
+
+/// The CSP for a theme's scene framed by `frame_ancestor`.
 pub fn scene_csp(frame_ancestor: &str) -> String {
-    PAGE_CSP_TEMPLATE
-        .trim()
-        .replace(
-            "sandbox;",
-            "sandbox allow-scripts; script-src 'unsafe-inline';",
-        )
-        .replace(" 'self'", "")
-        .replace("{frame_ancestor}", frame_ancestor)
+    SCENE_CSP_TEMPLATE.replace("{frame_ancestor}", frame_ancestor)
 }
 
 const SCENE_WRAPPER_SCRIPT: &str = include_str!("scene_wrapper.js");
@@ -100,11 +94,6 @@ pub(crate) struct PageContentSecurityPolicy(pub axum::http::HeaderValue);
 /// (`artifact_proxy`), which keeps the thread, size, Range and no-bearer rules.
 pub(crate) const PAGE_MIME_ALLOWLIST: &[&str] = &["text/html"];
 
-/// Sibling artifacts a page may load: passive media, fonts and stylesheets.
-/// A second HTML document, script, JSON or anything unknown is refused.
-pub(crate) const SUB_ASSET_MIME_ALLOWLIST: &[&str] =
-    &["image/*", "video/*", "audio/*", "font/*", "text/css"];
-
 const SCHEME_SNIFF_BYTES: usize = 16 * 1024;
 
 const SCHEME_PAGE_LIMIT: usize = 4 * 1024 * 1024;
@@ -126,18 +115,10 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// `page` with `scheme` as its colour scheme on screen: a screen-only
-/// `color-scheme` rule after the doctype, and each `prefers-color-scheme`
-/// media query in its own `<style>` elements answering for `scheme` on screen
-/// and as written in print. `None` for a page that does not declare both
-/// schemes, which is served as stored.
-pub(crate) fn with_scheme(page: &[u8], scheme: &str) -> Option<Vec<u8>> {
-    let lower = page.to_ascii_lowercase();
-    let sniff = &lower[..lower.len().min(SCHEME_SNIFF_BYTES)];
-    let has = |needle: &[u8]| find(sniff, needle).is_some();
-    if !has(b"color-scheme") || !(has(b"light dark") || has(b"dark light")) {
-        return None;
-    }
+/// Where the hub's own elements go in `lower`, a page's lowercased bytes:
+/// after a byte-order mark, leading comments and the doctype, so the page
+/// keeps its rendering mode. `None` inside an unclosed comment or doctype.
+fn after_doctype(lower: &[u8]) -> Option<usize> {
     let mut at = if lower.starts_with(b"\xEF\xBB\xBF") {
         3
     } else {
@@ -155,6 +136,40 @@ pub(crate) fn with_scheme(page: &[u8], scheme: &str) -> Option<Vec<u8>> {
     if lower[at..].starts_with(b"<!doctype") {
         at += lower[at..].iter().position(|&byte| byte == b'>')? + 1;
     }
+    Some(at)
+}
+
+/// `page`, or its leading bytes, with [`STAGE_BRIDGE`] as its first script.
+/// `None` when its first 16 KiB end inside a comment or the doctype.
+fn with_bridge(page: &[u8]) -> Option<Vec<u8>> {
+    let head = page[..page.len().min(SCHEME_SNIFF_BYTES)].to_ascii_lowercase();
+    let at = after_doctype(&head)?;
+    Some(
+        [
+            &page[..at],
+            b"<script>",
+            STAGE_BRIDGE.as_bytes(),
+            b"</script>",
+            &page[at..],
+        ]
+        .concat(),
+    )
+}
+
+/// `page` with `scheme` as its colour scheme on screen: a screen-only
+/// `color-scheme` rule after the doctype, and each `prefers-color-scheme`
+/// media query in its own `<style>` elements answering for `scheme` on screen
+/// and as written in print. `None` for a page that does not declare both
+/// schemes, which is served as stored.
+pub(crate) fn with_scheme(page: &[u8], scheme: &str) -> Option<Vec<u8>> {
+    let lower = page.to_ascii_lowercase();
+    let sniff = &lower[..lower.len().min(SCHEME_SNIFF_BYTES)];
+    let has = |needle: &[u8]| find(sniff, needle).is_some();
+    if !has(b"color-scheme") || !(has(b"light dark") || has(b"dark light")) {
+        return None;
+    }
+    let at = after_doctype(&lower)?;
+    // The bridge recognises this rule by its exact text (`stage_bridge.js`).
     let rule =
         format!("<style>@media screen{{html:root{{color-scheme:{scheme}!important}}}}</style>");
     let mut out = Vec::with_capacity(page.len() + rule.len());
@@ -334,9 +349,11 @@ fn queries_for_scheme(prelude: &str, scheme: &str) -> Option<String> {
     })
 }
 
-/// `response`, a page's full body, with [`with_scheme`] applied to it. A page is
-/// held up to [`SCHEME_PAGE_LIMIT`]; a larger one streams through as stored.
-pub(crate) async fn declare_scheme(response: Response, scheme: &str) -> Response {
+/// `response`, an HTML document's full body, as the stage shows it: with the
+/// bridge and, under `scheme`, with [`with_scheme`] applied. A document is held
+/// up to [`SCHEME_PAGE_LIMIT`]; a larger one gets the bridge and streams on as
+/// stored.
+pub(crate) async fn stage_document(response: Response, scheme: Option<&str>) -> Response {
     let (mut parts, body) = response.into_parts();
     let mut rest = body.into_data_stream();
     let mut held = Vec::new();
@@ -355,11 +372,10 @@ pub(crate) async fn declare_scheme(response: Response, scheme: &str) -> Response
             }
         }
     }
-    let rewritten = if ended {
-        with_scheme(&held, scheme)
-    } else {
-        None
-    };
+    let schemed = scheme
+        .filter(|_| ended)
+        .and_then(|scheme| with_scheme(&held, scheme));
+    let rewritten = with_bridge(schemed.as_deref().unwrap_or(&held)).or(schemed);
     if let Some(rewritten) = &rewritten {
         let length = parts
             .headers
@@ -450,15 +466,6 @@ mod tests {
         assert_eq!(
             scene_csp("https://controller.example"),
             "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"
-        );
-    }
-
-    /// GH #2987: a reply's local file may load only what it embeds.
-    #[test]
-    fn a_local_page_policy_names_no_hub_source() {
-        assert_eq!(
-            local_page_csp("https://controller.example"),
-            "sandbox; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"
         );
     }
 
@@ -558,12 +565,8 @@ mod tests {
         response
     }
 
-    #[tokio::test]
-    async fn a_served_page_keeps_its_length_and_its_failures() {
-        let head = "<!doctype html><meta name=color-scheme content='light dark'>";
-        let tail = "<style>@media screen and (prefers-color-scheme: dark){}</style>";
-        let response = page_response(vec![Ok(head), Ok(tail)], head.len() + tail.len());
-        let response = declare_scheme(response, "dark").await;
+    /// The length a staged response declares, checked against its body.
+    async fn staged(response: Response) -> String {
         let length: usize = response.headers()["content-length"]
             .to_str()
             .unwrap()
@@ -574,32 +577,51 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(bytes.len(), length);
-        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_served_page_gets_the_bridge_and_keeps_its_length_and_its_failures() {
+        let bridge = format!("<script>{STAGE_BRIDGE}</script>");
+        assert!(!STAGE_BRIDGE.contains("</"), "the bridge must not end its own element");
+        let doctype = "<!doctype html>";
+        let meta = "<meta name=color-scheme content='light dark'>";
+        let head: &'static str = Box::leak(format!("{doctype}{meta}").into_boxed_str());
+        let tail = "<style>@media screen and (prefers-color-scheme: dark){}</style>";
+        let response = page_response(vec![Ok(head), Ok(tail)], head.len() + tail.len());
+        let text = staged(stage_document(response, Some("dark")).await).await;
+        // The bridge finds the hub's scheme rule right after itself, by its text.
+        let rule = "@media screen{html:root{color-scheme:dark!important}}";
+        assert!(text.starts_with(&format!("{doctype}{bridge}<style>{rule}</style>")), "{text}");
+        let pattern = rule.replace('{', r"\{").replace('}', r"\}").replace("dark", "(light|dark)");
+        assert!(STAGE_BRIDGE.contains(&format!("/^{pattern}$/")), "the bridge must match the rule the hub writes");
         assert!(text.ends_with("<style>@media screen{}</style>"), "{text}");
 
+        // A page with no doctype and no scheme still gets the bridge.
         let plain = page_response(vec![Ok("<h1>plain</h1>")], 14);
-        let plain = declare_scheme(plain, "dark").await;
-        assert_eq!(plain.headers()["content-length"], "14");
-        assert!(plain.headers().contains_key("accept-ranges"));
-        assert_eq!(
-            &axum::body::to_bytes(plain.into_body(), usize::MAX)
-                .await
-                .unwrap()[..],
-            b"<h1>plain</h1>"
-        );
+        let text = staged(stage_document(plain, None).await).await;
+        assert_eq!(text, format!("{bridge}<h1>plain</h1>"));
 
+        // A page too large to hold gets the bridge and streams on as stored.
         let big: &'static str = Box::leak("x".repeat(SCHEME_PAGE_LIMIT + 1).into_boxed_str());
         let huge = page_response(vec![Ok(head), Ok(big)], head.len() + big.len());
-        let huge = declare_scheme(huge, "dark").await;
-        assert!(huge.headers().contains_key("accept-ranges"));
-        let bytes = axum::body::to_bytes(huge.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        assert_eq!(bytes.len(), head.len() + big.len());
-        assert!(bytes.starts_with(head.as_bytes()));
+        let text = staged(stage_document(huge, Some("dark")).await).await;
+        assert!(text.starts_with(&format!("{doctype}{bridge}{meta}xxx")));
+        assert_eq!(text.len(), head.len() + big.len() + bridge.len());
+
+        // Inside an unclosed comment there is no place for it: served as stored.
+        let comment = page_response(vec![Ok("<!-- note")], 9);
+        let comment = stage_document(comment, None).await;
+        assert!(comment.headers().contains_key("accept-ranges"));
+        assert_eq!(
+            &axum::body::to_bytes(comment.into_body(), usize::MAX)
+                .await
+                .unwrap()[..],
+            b"<!-- note"
+        );
 
         let broken = page_response(vec![Ok(head), Err("upstream ended")], 99);
-        let broken = declare_scheme(broken, "dark").await;
+        let broken = stage_document(broken, Some("dark")).await;
         assert!(
             axum::body::to_bytes(broken.into_body(), usize::MAX)
                 .await

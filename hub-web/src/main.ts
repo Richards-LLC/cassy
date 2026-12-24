@@ -7125,8 +7125,10 @@ app.addEventListener("click", (event) => { if (closeAppSwitcherAfterFollow(event
 // Count an explicit inspection, rather than every async diagram paint.
 bindRichInspectionUsage(app);
 
-// A tap on any artifact (the thread's sheet, the context rail, the operator
-// thread) opens the hosted copy through a signed view URL (cassy issue 910).
+// The Stage takes a card it can show first (rich-attachment.ts). Every other
+// artifact tap (a file with no viewer, a card whose preview failed, the context
+// rail, the operator thread) opens the hosted copy through a signed view URL
+// (cassy issue 910).
 app.addEventListener("click", (event) => {
   const link = artifactLinkFor(event.target);
   const artifactId = artifactIdFromHref(link?.getAttribute("href"));

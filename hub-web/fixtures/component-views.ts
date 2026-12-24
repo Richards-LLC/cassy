@@ -59,7 +59,7 @@ async function renderEmojiPicker(app: HTMLElement): Promise<void> {
 async function renderImageViewer(app: HTMLElement): Promise<void> {
   renderConversationFixture(app, "conversation-thread");
   const { openStage } = await import("../src/stage");
-  // The viewer shows an image only from an https or loopback URL, so the app's own icon stands in for the artifact.
+  // The app's own icon stands in for the artifact.
   const image = (name: string) => ({
     file: { artifact_id: name, name, mime: "image/png", size_bytes: 1, sha256: name },
     fetchView: async () => ({ ok: true as const, view: { artifact_id: name, url: new URL("apple-touch-icon.png", window.location.href).href } }),

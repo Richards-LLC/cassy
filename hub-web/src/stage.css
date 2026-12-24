@@ -64,12 +64,12 @@ dialog.stage span.image-compare .image-compare-stage { flex: 1; min-height: 0; a
 .stage-page { min-width: 0; min-height: 0; overflow: auto; }
 .stage-page > iframe { display: block; width: 100%; height: 100%; border: 0; }
 .stage-page > .reply-markdown-document { max-width: 46rem; margin-inline: auto; }
-.stage-viewport > :is(video, audio) { place-self: center; max-width: 100%; max-height: 100%; }
-.stage-viewport > audio { width: min(100%, 40rem); }
+.stage-viewport > video { width: 100%; height: 100%; object-fit: contain; }
+.stage-viewport > audio { place-self: center; width: min(100%, 40rem); max-width: 100%; }
 .stage[data-kind="pdf"] .stage-well { border-radius: 0; background: none; }
 
 @media (forced-colors: none) { .stage, .stage-loupe { box-shadow: var(--shadow-overlay); } }
-@media (prefers-contrast: more), (forced-colors: active) { .stage { border: var(--line-width) var(--line-style) var(--line-strong); } }
+@media (prefers-contrast: more), (forced-colors: active) { :root dialog.stage { border: var(--line-width) var(--line-style) var(--line-strong); } }
 @media (max-width: 53rem), (pointer: coarse) { .stage-help { display: none; } }
 /* A phone gets a square, full-screen sheet clear of the notch and the home bar. */
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {

@@ -1,43 +1,35 @@
-# Inspect an image without leaving the conversation
+# See everything a turn sent, full size, without leaving the conversation
 
-Audience: the operator comparing screenshots sent together in one turn.
-Decision: zoom into evidence, compare the next image, then return to the same place in the conversation.
-Hero form: one expanded image on an opaque canvas, with its filename and position above it and a compact control row below.
-Distinctive move: the existing thumbnail opens an in-app inspection surface; left/right stays within that turn’s images and closing restores the pressed card without scrolling the thread.
-Omitted: editing, downloads, cross-turn galleries, HEIC/TIFF decoding and new visual tokens. Modified link clicks keep the existing open-in-tab behavior.
+Audience: the operator reading the evidence a supervisor sent in one turn: screenshots, a before and after pair, a report page, a PDF, a clip.
+Decision: look closely at one item, compare it with its neighbour, walk to the next, then return to the same place in the conversation.
+Hero form: one item in a full-bleed viewing well, its name and position above it, the viewer's own tools under it and a filmstrip of the turn along the bottom.
+Distinctive move: one overlay for every kind of file. An image, a comparison, a page, a PDF and a clip share the same chrome, the same keys and the same filmstrip, so ← and → walk a delivery in the order the reply drew it.
+Omitted: editing, downloads, cross-turn galleries, annotation, and any motion. A file with no viewer stays a card and opens its hosted copy; so does a card whose preview failed. Modified link clicks keep open-in-tab.
 
-Design: hub-web/DESIGN.md, inherited Petrastella tokens and Glass dialog shell; existing provider/brand assets stay unchanged. Native dialog traps focus and makes the background inert. The image canvas has no motion beyond direct manipulation. Controls and text use existing semantic tokens; the viewport declares clipping because panning intentionally crops the zoomed image.
+Design: hub-web/DESIGN.md, Strata. The Stage is an overlay: `--bg-panel` under `--shadow-overlay`, `--radius-container`, inset `--space-6` on desktop; on a phone it is a square full-screen sheet with no shadow, clear of the notch and the home bar. The well is `--bg-raised`; depth is tone. The one accent is the current filmstrip tile: `--bg-active` with a 2px inset `--color-action` edge. Position and zoom are mono, tabular. Before and After are tags. Cuts are instant. The dialog keeps the `image-viewer` class only as the theme surface it answers to (`surface-tokens.json`).
 
-Boundary: image-viewer.ts owns only ephemeral image loading and inspection interaction. rich-attachment.ts owns the link entry point. The existing turn renderer supplies the gallery files and session-bound preview ticket source, so the viewer cannot roam other turns or mint arbitrary paths.
+Boundary: `stage.ts` owns the dialog, the chrome, the filmstrip, the keys and one viewer's lifetime; `registerStageViewer(kind, factory)` names the viewer for a kind and a later registration replaces an earlier one. A viewer draws only inside the well and the tool bar it is handed, and asks the Stage for every address, so it never holds a ticket past its item. `stage-image.ts` is the image and comparison viewer; `image-compare.ts` is the comparison itself, the same node in the reply and in the Stage. `reply-images.ts` and `rich-attachment.ts` are the entry points and supply the turn; the Stage cannot roam other turns or mint a path.
 
-State: loading → ready or named failure with Try again; changing images resets zoom and ignores stale loads; close invalidates pending work, releases pointer state and restores focus and ancestor scroll positions. Local state is index, zoom and pan; names and gallery position derive from the selected artifact.
+State: loading → ready, or a named failure with Try again; an item with no viewer says so and points at Open original. Walking to another item unmounts the viewer, aborts its signal and refuses its late address, so a slow item never draws over its successor. Closing invalidates pending work and restores focus and every ancestor's scroll position. Local state is the index and the viewer's own zoom, pan and compare mode; names and position derive from the item.
 
-Failure recovery: a card has one unavailable note across repeated attempts, and opening the viewer clears its obsolete failure. At 390×844 the named image failure and Try again must remain visible without scrolling in both schemes; measure the viewport directly because a fixed-size recording can crop a taller phone page.
+Image Studio: fit, zoom to 8× by button, wheel, pinch or + and −, pan by drag or Shift + arrows, 1:1 (one image pixel per CSS pixel, which may pass 8×), Fit width (a tall screenshot starts at its top) and a loupe that follows the pointer at twice the size. The loupe is a hover tool and is not offered where there is no hover. At fit, a sideways touch walks the turn.
 
-Inputs: touch pinch and drag, mouse wheel/drag, +/− zoom, 0 fit, left/right gallery, Shift+arrows pan, Escape close. All actions also have labeled controls. Focus begins at Close, Tab cycles within the dialog, and the canvas has a keyboard help description.
+Compare: swipe is the comparison with nothing pressed; 2-up, Onion skin and Difference are three toggles, one at a time. Onion skin keeps the slider as After's opacity; Difference blends After into Before so equal pixels go black. A comparison narrower than 30rem stacks 2-up, Before over After, and grows to hold them; every other change of mode keeps the box. The handle is 44px.
 
-Performance: lazy-load the viewer on an unmodified image tap; reuse the existing short-lived preview ticket API. No new dependency or eager media bytes. Measure production chunks at delivery.
+Contact sheet: three or more pictures with nothing but blank lines between them share one grid, each still its own button and its own Stage item. A Before and After pair is never a cell.
+
+Inputs: ← → items (they stop at the ends), Escape close, the filmstrip, touch swipe; a slider, a field and a playing clip keep their own arrow keys. Focus begins at Close, and a control that leaves with its viewer hands focus to the current tile. Every phone target is at least 44px.
+
+Performance: the Stage, PDF Studio and the document reader each load on first use. Nothing new is fetched to open it: a tile reuses the picture the thread already drew.
 
 ## Critique
 
 | Dimension | Score | Evidence |
 | --- | --- | --- |
-| Distinctiveness | 4 | Glass dialog, violet focus and the existing evidence card form a continuous inspection path within the conversation. |
-| Fit to argument | 5 | One image owns the canvas; its filename and turn position explain exactly what is being compared. |
-| Hierarchy | 5 | Image first, filename next, compact gallery and zoom controls below; the 390px layout keeps every control visible. |
-| Craft | 4 | Strict visual-qa PASS at desktop/phone in both schemes; 390/1440 production captures show no clipping or horizontal scroll. |
-| Accessibility | 4 | Native modal plus explicit Tab boundaries; close restores focus and scroll; named loading/failure, keyboard controls and all three accessibility media modes exercised. JavaScript is required by Commander. |
+| Distinctiveness | 4 | One Strata overlay replaces three shells; the filmstrip's single accented tile is the only colour on the chrome. |
+| Fit to argument | 5 | The item owns the well; name, n / N and the filmstrip say what it is and where it sits in the delivery. |
+| Hierarchy | 4 | Item, then name and position, then tools, then the turn. On a 390px phone the image tools wrap to two rows above the filmstrip. |
+| Craft | 4 | Measured in headless Chromium at 1280×800 and 390×844, light and dark: 24px inset on desktop, a square sheet with no shadow on the phone, no horizontal scroll, no control under 44px on the phone. |
+| Accessibility | 4 | Native modal named by its item; position is a polite live region; every tool is a named button and every toggle says whether it is pressed; forced colors and more contrast draw an edge. The loupe has no keyboard or touch equivalent beyond zoom. JavaScript is required by Commander. |
 
-Scored by ready-cardinal-28 on 2026-10-30. Four production renders and a separate strict production-component polish fixture were inspected. Protocol traffic is doubled; touch pinch uses synthetic PointerEvents rather than a physical phone. Evidence lives in the task's durable qa directory.
-
-### Failure recovery follow-up
-
-| Dimension | Score | Evidence |
-| --- | --- | --- |
-| Distinctiveness | 4 | Retains the existing card and Glass inspection dialog without introducing another error surface. |
-| Fit to argument | 5 | Three failed opens retain one named note; a successful open clears the obsolete failure. |
-| Hierarchy | 5 | The failure is readable above the controls, and Try again remains fully visible at 390×844 in both schemes. |
-| Craft | 4 | Strict component-state inspection passed eight desktop/phone states with zero findings; native Commander captures confirm the card in context. |
-| Accessibility | 4 | One retained status node avoids stacked announcements; native journey checks preserve keyboard, focus return and three accessibility media modes. |
-
-Inspected on 2026-10-30 against da5310e1128e9a31aabbb4a191e6c8f3f0ab8f99. The strict fixture renders the actual components in isolation; its attachment card has no conversation container. Native source-bound Commander journeys supply the contextual evidence. The cropped original recording did not establish a phone layout defect: full viewport assertions passed before and after, so this follow-up changes no CSS. HUB-J22's four-worker desktop-dark thumbnail failure remains recorded separately with its passing one-worker control; batch QA round 7 owns that investigation.
+Scored by subtle-marten-10 on 2026-12-24 from the Vite fixture site with real renderers and from the production journeys. Protocol traffic is doubled; pinch and swipe use synthetic pointer events, not a physical phone. Evidence lives in the task's artifact directory.

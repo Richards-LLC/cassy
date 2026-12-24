@@ -56,7 +56,7 @@ function parse(lines: readonly string[], hunked: boolean): Row[] {
 /** Old beside new. A run of removals meets the additions after it, line by line. */
 function pairRows(rows: readonly Row[]): [Row | undefined, Row | undefined][] {
   const pairs: [Row | undefined, Row | undefined][] = [];
-  let before: Row[] = [], after: Row[] = [], side: "before" | "after" | undefined;
+  let before: Row[] = [], after: Row[] = [], side: "before" | "after" | undefined, heading = false;
   const flush = () => {
     for (let index = 0; index < Math.max(before.length, after.length); index++) pairs.push([before[index], after[index]]);
     before = []; after = [];
@@ -64,6 +64,9 @@ function pairRows(rows: readonly Row[]): [Row | undefined, Row | undefined][] {
   for (const row of rows) {
     // "\ No newline at end of file" belongs to the line above it.
     if (!row.line.startsWith("\\") || row.change !== "header") {
+      // A file heading pairs only with its own other half, never with code.
+      if (heading !== (row.change === "header")) flush();
+      heading = row.change === "header";
       side = row.change === "remove" || (row.change === "header" && row.line.startsWith("--- ")) ? "before"
         : row.change === "add" || (row.change === "header" && row.line.startsWith("+++ ")) ? "after" : undefined;
     }
@@ -128,7 +131,8 @@ function codeSections(rows: readonly Row[]): { language: string; rows: Row[] }[]
   let language: string | undefined, open = false;
   for (const row of rows) {
     if (row.change === "hunk" || row.change === "header") {
-      const path = /^(?:---|\+\+\+) (.+?)(?:\t.*)?$/.exec(row.line)?.[1];
+      // Git quotes a path it had to escape: +++ "b/caf\303\251.ts"
+      const path = /^(?:---|\+\+\+) (.+?)(?:\t.*)?$/.exec(row.line)?.[1]?.replace(/^"(.*)"$/, "$1");
       if (row.change === "header" && path && path !== "/dev/null") {
         const extension = LANGUAGES.exec(path);
         language = extension?.[1] ?? extension?.[2];
@@ -199,7 +203,7 @@ function paintCode(code: HTMLElement, row: Row): void {
  */
 export function mountDiff(host: HTMLElement, source: string): boolean {
   const document = host.ownerDocument, view = document.defaultView;
-  const lines = source.split("\n");
+  const lines = source.replace(/\r(?=\n|$)/g, "").split("\n");
   const hunked = lines.some((line) => HUNK.test(line));
   // Without a hunk or a changed line there is nothing to color: stay plain code.
   if (!hunked && !lines.some((_, index) => ["add", "remove"].includes(hunklessChange(lines, index)))) return false;

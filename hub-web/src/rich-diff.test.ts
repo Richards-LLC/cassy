@@ -34,6 +34,18 @@ test("a wide viewport pairs old with new, and the chosen layout outlives a repai
   expect(panes(repainted)).toHaveLength(2);
 });
 
+test("a file heading pairs with its own other half, not with the previous file's last change", () => {
+  const next = ["--- a/next.ts", "+++ b/next.ts"];
+  expect(panes(mount(["--- a/old.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-gone", ...next, "@@ -0,0 +1 @@", "+x"].join("\n"), true))).toEqual([
+    ["header| --- a/old.ts", "hunk| @@ -1 +0,0 @@", "remove|1-gone", "header| --- a/next.ts", "hunk| @@ -0,0 +1 @@", "empty|"],
+    ["header| +++ /dev/null", "header|", "empty|", "header| +++ b/next.ts", "header|", "add|1+x"],
+  ]);
+  expect(panes(mount(["-gone", ...next, "+x"].join("\n"), true))).toEqual([
+    ["remove|-gone", "header|--- a/next.ts", "empty|"],
+    ["empty|", "header|+++ b/next.ts", "add|+x"],
+  ]);
+});
+
 test("a phone reads one unified column with both line numbers", () => {
   const [lines, ...rest] = panes(mount(patch, false));
   expect(rest).toEqual([]);
@@ -54,6 +66,15 @@ test("the header's language colors code across lines without disturbing numbers 
   expect(added.querySelector(".syntax-comment")?.textContent).toBe("   two lines */");
   expect(added.querySelector("ins .syntax-literal")?.textContent).toBe("250");
   expect(added.textContent).toBe("   10+   two lines */ const wait = 250;\n");
+});
+
+test.each([
+  ["CRLF lines", "--- a/app.ts\r\n+++ b/app.ts\r\n@@ -1 +1 @@\r\n-const a = 1;\r\n+const a = 2;\r"],
+  ["a git-quoted path", '--- "a/caf\\303\\251.ts"\n+++ "b/caf\\303\\251.ts"\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;'],
+])("%s: code keeps its syntax colors", async (_, source) => {
+  const host = mount(source, false);
+  await vi.waitFor(() => expect(host.querySelectorAll(".syntax-keyword")).toHaveLength(2));
+  expect(host.textContent).not.toContain("\r");
 });
 
 test("a long diff costs nothing until it is opened", async () => {

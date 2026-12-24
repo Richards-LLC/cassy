@@ -1,22 +1,50 @@
-.rich-chart { margin: 0; padding: var(--space-2); max-width: 100%; min-width: 0; color: var(--ink); background: var(--sheet-bg); }
+/* As wide as it is offered: the viewport width is only a preference, so a bubble that sizes to its content opens to
+   its own limit, and a narrower one or a stage sets the width through the 100% cap. */
+.rich-chart { box-sizing: border-box; inline-size: 100vw; max-inline-size: 100%; min-width: 0; margin: 0; padding: var(--space-2); color: var(--ink); background: var(--sheet-bg); }
 .rich-chart figcaption { font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
-.rich-chart > svg { display: block; width: 100%; max-width: calc(480 * var(--space-unit)); height: auto; margin: auto; overflow: visible; font: calc(12 * var(--type-unit)) var(--font-ui); fill: var(--ink-mid); }
+/* Drawn in CSS pixels at the figure's own width (rich-chart.ts), so the chart fills the bubble and type keeps its size.
+   A finger moving across reads values; moving down still scrolls the thread. */
+.rich-chart > svg { display: block; width: 100%; height: auto; overflow: visible; font: calc(12 * var(--type-unit)) var(--font-ui); fill: var(--ink-mid); touch-action: pan-y; }
+.rich-chart > svg:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-width); }
 .rich-chart .chart-grid { stroke: var(--line-subtle); stroke-width: 1; }
 .rich-chart .chart-axis { stroke: var(--ink-mid); stroke-width: 1; }
+/* Eight series from the four roles a theme writes for evidence and emphasis; shape, dash and order repeat each one. */
 .rich-chart .chart-series-0 { color: var(--ink-mid); }
 .rich-chart .chart-series-1 { color: var(--color-verdict); }
+.rich-chart .chart-series-2 { color: var(--color-action); }
+.rich-chart .chart-series-3 { color: var(--ink); }
+.rich-chart .chart-series-4 { color: color-mix(in srgb, var(--color-verdict) 50%, var(--ink)); }
+.rich-chart .chart-series-5 { color: color-mix(in srgb, var(--color-action) 50%, var(--ink-mid)); }
+.rich-chart .chart-series-6 { color: color-mix(in srgb, var(--color-verdict) 60%, var(--sheet-bg)); }
+.rich-chart .chart-series-7 { color: color-mix(in srgb, var(--ink-mid) 60%, var(--sheet-bg)); }
 .rich-chart .chart-series { fill: currentcolor; }
 .rich-chart .chart-line { fill: none; stroke: currentcolor; stroke-width: 1.5; }
+.rich-chart .chart-area { fill-opacity: .16; }
+.rich-chart .chart-hollow { fill: var(--sheet-bg); stroke: currentcolor; stroke-width: 1.5; }
 .rich-chart .chart-bar { stroke: var(--sheet-bg); stroke-width: 0.5; }
-.rich-chart .chart-legend { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; font-size: var(--fs-meta); overflow-wrap: anywhere; }
-.rich-chart summary { cursor: pointer; padding-block: var(--space-3); font-size: var(--fs-meta); }
+.rich-chart .chart-slice { fill: none; stroke: currentcolor; }
+.rich-chart .chart-cursor { fill: none; stroke: var(--ink); stroke-width: 1; pointer-events: none; }
+.rich-chart .chart-name, .rich-chart .chart-total { fill: var(--ink); }
+.rich-chart .chart-number { fill: var(--ink); stroke: var(--sheet-bg); stroke-width: 3; paint-order: stroke; pointer-events: none; }
+.rich-chart .chart-total { font-size: var(--fs-md); font-weight: var(--weight-medium); }
+/* Figures are mono and tabular, so a value keeps its column as the reading moves. The line is held open while empty. */
+.rich-chart .chart-figure { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.rich-chart .chart-readout { display: block; min-height: 1lh; padding-block: var(--space-1); font: var(--weight-medium) var(--fs-xs)/1.5 var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rich-chart .chart-legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.rich-chart summary { box-sizing: border-box; cursor: pointer; padding-block: var(--space-3); font-size: var(--fs-meta); }
+.rich-chart .chart-table { max-height: 20rem; overflow: auto; }
 .rich-chart table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+/* Many series: columns keep their own width and the table scrolls inside the figure, never the bubble. */
+.rich-chart table[data-wide] { width: max-content; min-width: 100%; table-layout: auto; }
 .rich-chart :is(th, td) { padding: var(--space-1); border-bottom: var(--line-width) var(--line-style) var(--line-subtle); text-align: end; overflow-wrap: anywhere; }
 .rich-chart th:first-child { text-align: start; }
 .rich-chart caption { text-align: start; overflow-wrap: anywhere; }
 .code-frame-content:has(> .rich-chart:not([hidden])) { max-height: none; }
 .code-frame:has(> .code-frame-content > .rich-chart:not([hidden])) :is([data-action="wrap"], [data-action="expand"]) { display: none; }
+@media (max-width: 53rem), (pointer: coarse) {
+  .rich-chart summary { min-height: var(--rail-item-min); }
+}
 @media (forced-colors: active) {
-  .rich-chart .chart-series { color: CanvasText; }
+  .rich-chart :is(.chart-series, .chart-key) { color: CanvasText; }
   .rich-chart .chart-grid { stroke: GrayText; }
 }

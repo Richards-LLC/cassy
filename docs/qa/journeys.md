@@ -976,3 +976,28 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 #### Edge paths
 
 - The hub refusing (a pairing without `pane:input`, an address it rejects) is shown in words in the dialog, which stays open to try again.
+
+### HUB-J30 · Message all your live supervisors at once
+
+- **Entry:** `/commander/` at 1280 light and 390 dark, Commands, on a browser paired with message access to at least one machine
+- **Goal:** send one message to every live supervisor you own: see exactly who it reaches, confirm once, and read what happened to each
+- **Touches:** `hub-web/src/broadcast-panel.ts`, `hub-web/src/broadcast-panel.css`, `hub-web/src/connection.ts`, `hub-web/src/palette-commands.ts`, `hub-web/src/main.ts`, `crates/cas-hub/src/server/broadcast.rs`
+- **Suite:** `hub-web/e2e/journeys/broadcast.journey.ts`
+- **Gaps:** the journey routes `/v1/broadcast` with a fixed answer. Whose supervisors are listed, the audit rows, the refusals and the `client_ref` replay are proven by the Rust hub tests in `crates/cas-hub/src/tests/broadcast.rs`. No live broadcast is sent.
+
+#### Steps
+
+1. Open Message all your supervisors from Commands — the sheet opens with the message field focused
+2. The sheet lists who it reaches — "Goes to 4 live supervisors on 1 machine", each project and supervisor under its machine; a machine paired without message access says it is not included
+3. Escape sends nothing — the sheet closes and no request was made
+4. Confirm sends one message to the listed supervisors — the button names the count, stays disabled while the message is empty, and one request carries the text and exactly the listed targets
+5. Each supervisor shows its own status — Delivered, Queued, "Offline, not sent" or "Failed, not sent" with its reason; Done closes the sheet
+
+#### Expected experience
+
+- Nothing is sent until the confirm button, which names how many supervisors it reaches.
+- The sheet fits its viewport at both widths, with long project names inside it.
+
+#### Edge paths
+
+- A machine that never answered shows "No answer" and offers Check again, which resends with the same `client_ref` so nobody gets the message twice.

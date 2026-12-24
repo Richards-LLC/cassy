@@ -21,7 +21,7 @@ use cas_delivery::{
     claude_lsp, decision_wait, epic_design_review, factory_auth_health, factory_autostaff,
     factory_candidate_queue, factory_context_reset, factory_hook_canary,
     factory_permission_relay, factory_standby, factory_tools_ready, model_eval, phase_outcome,
-    pinned_lane,
+    pinned_lane, ready_tasks,
 };
 use cas_factory_ops::{
     agent_model, coordination, factory_build_memory, factory_scratch, fs_space, gates,

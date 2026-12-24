@@ -617,14 +617,6 @@ impl Config {
                 self.agent.clone().unwrap_or_default().name,
             ),
             (
-                "agent.max_concurrent_tasks".to_string(),
-                self.agent
-                    .clone()
-                    .unwrap_or_default()
-                    .max_concurrent_tasks
-                    .to_string(),
-            ),
-            (
                 "agent.capabilities".to_string(),
                 self.agent
                     .clone()

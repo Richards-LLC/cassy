@@ -1200,7 +1200,7 @@ pub fn worker_worktree(cas_root: &Path, worker: &str) -> Result<PathBuf, String>
             .or_else(|| store.list(None).ok()?.into_iter().find(|agent| agent.name == worker))
     });
     let name = agent.as_ref().map_or(worker.to_string(), |agent| agent.name.clone());
-    let default = cas_root.join("worktrees").join(&name);
+    let default = crate::config::worktree_root_for_cas_root(cas_root).join(&name);
     [
         agent
             .as_ref()

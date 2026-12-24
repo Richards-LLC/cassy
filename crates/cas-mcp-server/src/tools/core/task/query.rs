@@ -209,7 +209,8 @@ pub(super) fn excerpt(text: &str, budget: usize) -> String {
 
 const DEFAULT_DETAIL_BUDGET: usize = 2_000;
 const FULL_SHOW_BUDGET: usize = 16_000;
-pub(super) const TASK_PAGE_LIMIT: usize = 1_600;
+pub(crate) const TASK_PAGE_MIN_LIMIT: usize = 4;
+pub(crate) const TASK_PAGE_LIMIT: usize = 1_600;
 const CLIPPED_WARNING: &str = "\nRead clipped instructions before acting.";
 
 fn read_hint(id: &str, action: &str) -> String {
@@ -231,7 +232,7 @@ pub(super) fn render_task_page(
         let budget = read
             .limit
             .unwrap_or(TASK_PAGE_LIMIT)
-            .clamp(4, TASK_PAGE_LIMIT);
+            .clamp(TASK_PAGE_MIN_LIMIT, TASK_PAGE_LIMIT);
         let start = if read.tail {
             // The newest bytes; advancing to a boundary keeps the page within budget.
             let mut start = full.len().saturating_sub(budget);

@@ -1249,7 +1249,7 @@ impl CasCore {
         let agent_id = self.get_agent_id()?;
         let agent_store = self.open_agent_store()?;
         let config = self.load_config();
-        let lease_duration = (config.lease().default_duration_mins as i64) * 60;
+        let lease_duration = config.lease().default_duration_secs();
 
         // Try to claim - ignore if already claimed by us or others
         match agent_store.try_claim(

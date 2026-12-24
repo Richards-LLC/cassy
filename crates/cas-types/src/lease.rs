@@ -125,9 +125,14 @@ impl TaskLease {
         lease
     }
 
+    /// Check if the lease is active and unexpired at `now`.
+    pub fn is_valid_at(&self, now: DateTime<Utc>) -> bool {
+        self.status == LeaseStatus::Active && now < self.expires_at
+    }
+
     /// Check if the lease is currently valid
     pub fn is_valid(&self) -> bool {
-        self.status == LeaseStatus::Active && Utc::now() < self.expires_at
+        self.is_valid_at(Utc::now())
     }
 
     /// Check if the lease has expired
@@ -173,6 +178,37 @@ impl Default for TaskLease {
             super::agent::DEFAULT_LEASE_DURATION_SECS,
         )
     }
+}
+
+/// Authoritative task-claimability predicate (S8).
+///
+/// A task is claimable when no other agent holds a live (active, unexpired)
+/// lease on it and it is either unassigned or assigned to the claiming agent.
+/// Pass `(None, None)` for agent identity when asking whether *any* unassigned
+/// worker can claim the task (e.g. `available`, autostaff, idle-factory wake).
+pub fn task_is_claimable_by(
+    task: &crate::Task,
+    active_lease: Option<&TaskLease>,
+    agent_id: Option<&str>,
+    agent_name: Option<&str>,
+    now: DateTime<Utc>,
+) -> bool {
+    if active_lease.is_some_and(|lease| {
+        lease.is_valid_at(now) && agent_id.is_none_or(|id| lease.agent_id != id)
+    }) {
+        return false;
+    }
+    if task.assignee.is_some() {
+        return match (agent_id, agent_name) {
+            (None, None) => false,
+            (id, name) => crate::task_assignee_matches(
+                task.assignee.as_deref(),
+                id.unwrap_or(""),
+                name.unwrap_or(""),
+            ),
+        };
+    }
+    true
 }
 
 /// Result of attempting to claim a task
@@ -256,9 +292,14 @@ impl WorktreeLease {
         }
     }
 
+    /// Check if the lease is active and unexpired at `now`.
+    pub fn is_valid_at(&self, now: DateTime<Utc>) -> bool {
+        self.status == LeaseStatus::Active && now < self.expires_at
+    }
+
     /// Check if the lease is currently valid
     pub fn is_valid(&self) -> bool {
-        self.status == LeaseStatus::Active && Utc::now() < self.expires_at
+        self.is_valid_at(Utc::now())
     }
 
     /// Check if the lease has expired

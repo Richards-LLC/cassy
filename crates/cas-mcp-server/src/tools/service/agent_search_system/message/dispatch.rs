@@ -120,7 +120,7 @@ impl CasService {
             let last: i64 = previous.parse().map_err(|error| {
                 Self::error(ErrorCode::INTERNAL_ERROR, format!("Invalid worker respawn stamp: {error}"))
             })?;
-            if now.saturating_sub(last) < 600 {
+            if now.saturating_sub(last) < super::WORKER_RESPAWN_COOLDOWN_SECS {
                 return Ok(false);
             }
         }
@@ -778,7 +778,12 @@ impl CasService {
                                 session,
                             ).await?;
                             respawn_queued = Some(queued);
-                            let outcome = if queued { "queued" } else { "held by the ten-minute cooldown or an in-flight request" };
+                            let cooldown_mins = super::WORKER_RESPAWN_COOLDOWN_SECS / 60;
+                            let outcome = if queued {
+                                "queued".to_string()
+                            } else {
+                                format!("held by the {cooldown_mins}-minute cooldown or an in-flight request")
+                            };
                             message = format!("Context respawn for {display_name}: {outcome}. The daemon uses the recorded recipe and preserves task bindings.\n\n{message}");
                             None
                         },
@@ -2293,13 +2298,16 @@ impl CasService {
 
         let mut result = Self::success(receipt);
         if let Some(queued) = respawn_queued {
+            let cooldown_mins = super::WORKER_RESPAWN_COOLDOWN_SECS / 60;
             result.structured_content = Some(serde_json::json!({
-                "respawn_queued": queued, "cooldown_seconds": 600, "notification_id": message_id,
+                "respawn_queued": queued,
+                "cooldown_seconds": super::WORKER_RESPAWN_COOLDOWN_SECS,
+                "notification_id": message_id,
             }));
             result.content.push(rmcp::model::ContentBlock::text(if queued {
-                "Context respawn queued with the recorded recipe and task bindings."
+                "Context respawn queued with the recorded recipe and task bindings.".to_string()
             } else {
-                "No additional recycle queued: the ten-minute cooldown or another request is active."
+                format!("No additional recycle queued: the {cooldown_mins}-minute cooldown or another request is active.")
             }));
         }
         Ok(result)

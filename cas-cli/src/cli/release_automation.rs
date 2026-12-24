@@ -5,7 +5,7 @@ use crate::store::open_task_store;
 use crate::store::open_agent_store;
 use anyhow::{Context, Result, ensure};
 use clap::Args;
-use cas_types::{TaskStatus, TaskType};
+use cas_types::TaskStatus;
 use serde::{Deserialize, Serialize};
 use crate::bounded_process::Command;
 use std::{
@@ -348,12 +348,6 @@ fn unmerged_factory_commit_count(repo: &Path, child: &cas_types::Task, tag_sha: 
         .unwrap_or(0)
 }
 
-fn is_release_train_task(task: &cas_types::Task) -> bool {
-    task.task_type == TaskType::Epic
-        && (crate::mcp::tools::core::task::retired_trains::is_release_train(task)
-            || task.effective_epic_branch().is_some_and(|lane| lane.starts_with("epic/release-train-")))
-}
-
 fn delivery_is_shipped(root: &Path, repo: &Path, child: &cas_types::Task, tag_sha: &str) -> bool {
     let Some(anchor) = crate::qa_batch::delivery_anchor(repo, child) else {
         return false;
@@ -400,7 +394,10 @@ fn preview_shipped_train(root: &Path, train_id: &str, tag: &str) -> Result<Strin
     let tag_sha = published_tag_sha(&repo, tag)?;
     let store = open_task_store(root)?;
     let train = store.get(train_id)?;
-    ensure!(is_release_train_task(&train), "{train_id} is not a release train");
+    ensure!(
+        crate::mcp::tools::core::task::retired_trains::is_release_train(&train),
+        "{train_id} is not a release train"
+    );
     let lane = train.effective_epic_branch().context("release train has no lane")?;
     let lane_ref = if git(&repo, &["rev-parse", "--verify", &format!("origin/{lane}^{{commit}}")]).is_ok() {
         format!("origin/{lane}")

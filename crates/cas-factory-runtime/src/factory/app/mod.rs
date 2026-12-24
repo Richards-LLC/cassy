@@ -79,8 +79,6 @@ use startup_prompts::stamp_trusted_factory_supervisor;
 use target_seed::target_seed_staleness_warning;
 
 #[cfg(any(test, feature = "test-support"))]
-use refresh::non_closed_task_ids;
-#[cfg(any(test, feature = "test-support"))]
 use session_metadata::{atomic_write_session_metadata, atomic_write_session_metadata_via_temp_path};
 #[cfg(any(test, feature = "test-support"))]
 use target_seed::{
@@ -1244,7 +1242,7 @@ pub mod tests {
     use cas_types::{Entry, Priority, Task, TaskStatus, TaskType};
 
     use super::{
-        DirectorData, DirectorEvent, merge_director_data_preserving_git, non_closed_task_ids,
+        DirectorData, DirectorEvent, merge_director_data_preserving_git,
         queue_codex_worker_intro_prompt, queue_supervisor_intro_prompt,
         queue_supervisor_restart_prompt, stamp_trusted_factory_supervisor,
     };

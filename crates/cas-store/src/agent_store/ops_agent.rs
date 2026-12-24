@@ -4,18 +4,10 @@ use crate::error::StoreError;
 use crate::event_store::record_event_with_conn;
 use crate::shared_db::ImmediateTx;
 use cas_types::{
-    Agent, AgentRole, AgentStatus, DEFAULT_LEASE_DURATION_SECS, Event, EventEntityType, EventType,
+    Agent, AgentRole, AgentStatus, Event, EventEntityType, EventType,
 };
 use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
-
-/// cas-85d9: renewal window applied to a live agent's active task leases on
-/// every heartbeat (see the long comment in `agent_heartbeat` for why this
-/// doesn't weaken dead-holder recovery). Reuses `DEFAULT_LEASE_DURATION_SECS`
-/// (600s) — an agent heartbeating every 5-30s (observed daemon tick cadence)
-/// keeps its leases continuously fresh well inside this window, while a
-/// worker that stops heartbeating still lets the lease expire naturally.
-const TASK_LEASE_HEARTBEAT_RENEWAL_SECS: i64 = DEFAULT_LEASE_DURATION_SECS;
 
 const FACTORY_SESSION_REHOMED_FROM_KEY: &str = "factory_session_rehomed_from";
 const FACTORY_SESSION_REHOMED_AT_KEY: &str = "factory_session_rehomed_at";
@@ -968,28 +960,36 @@ impl SqliteAgentStore {
             // lease here does not make a wedged worker any harder to
             // detect or recover than it already is/was.
             //
-            // Renewal window: extends `expires_at` to `now +
-            // TASK_LEASE_HEARTBEAT_RENEWAL_SECS` on every heartbeat.
-            // Heartbeats observed every 5-30s in practice (daemon tick),
-            // so this keeps an actively-heartbeating worker's lease
-            // continuously fresh; a worker that stops heartbeating for
-            // longer than the window still lets the lease expire
-            // naturally (defense in depth alongside `mark_stale`).
-            let renewed_until = (now_dt
-                + chrono::Duration::seconds(TASK_LEASE_HEARTBEAT_RENEWAL_SECS))
-            .to_rfc3339();
+            // Renewal window: extends `expires_at` to at least
+            // `now + self.lease_renewal_secs` on every heartbeat without ever
+            // shortening an already-longer lease. Configured from
+            // `LeaseConfig::renewal_duration_secs()` by `open_sqlite_agent_store`.
+            let target_until = now_dt + chrono::Duration::seconds(self.lease_renewal_secs);
             for lease in Self::renewable_task_leases(&tx, id)? {
+                let renewed_until = lease.expires_at.max(target_until).to_rfc3339();
                 tx.execute(
                     "UPDATE task_leases SET expires_at = ?, renewed_at = ?, renewal_count = renewal_count + 1
                      WHERE task_id = ? AND agent_id = ? AND status = 'active' AND epoch = ?",
                     params![renewed_until, now, lease.task_id, id, lease.epoch as i64],
                 )?;
             }
-            tx.execute(
-                "UPDATE worktree_leases SET expires_at = ?, renewed_at = ?, renewal_count = renewal_count + 1
-                 WHERE agent_id = ? AND status = 'active'",
-                params![renewed_until, now, id],
-            )?;
+            let wt_leases: Vec<(String, String)> = {
+                let mut stmt = tx.prepare_cached(
+                    "SELECT worktree_id, expires_at FROM worktree_leases WHERE agent_id = ? AND status = 'active'",
+                )?;
+                stmt.query_map(params![id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?
+            };
+            for (worktree_id, existing_expires) in wt_leases {
+                let renewed_until = Self::parse_datetime(&existing_expires)
+                    .map_or(target_until, |existing| existing.max(target_until))
+                    .to_rfc3339();
+                tx.execute(
+                    "UPDATE worktree_leases SET expires_at = ?, renewed_at = ?, renewal_count = renewal_count + 1
+                     WHERE worktree_id = ? AND agent_id = ? AND status = 'active'",
+                    params![renewed_until, now, worktree_id, id],
+                )?;
+            }
             tx.commit()?;
 
             Ok(true)

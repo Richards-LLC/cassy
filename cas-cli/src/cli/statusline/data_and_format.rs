@@ -326,7 +326,7 @@ fn get_update_info(cas_root: &std::path::Path, current_version: &str) -> Option<
     cache.and_then(|c| {
         if c.update_available {
             c.latest_version
-                .filter(|v| is_newer_version(v, current_version))
+                .filter(|v| cas_runtime::is_newer_version(v, current_version))
                 .map(|latest_version| UpdateInfo { latest_version })
         } else {
             None
@@ -347,7 +347,7 @@ fn fetch_and_store_update_cache(
 ) -> UpdateCheckCache {
     let fetched = fetch_latest_version(current_version).map(|latest| UpdateCheckCache {
         checked_at_unix,
-        update_available: is_newer_version(&latest, current_version),
+        update_available: cas_runtime::is_newer_version(&latest, current_version),
         latest_version: Some(latest),
         failed: false,
     });
@@ -392,26 +392,6 @@ fn now_unix() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-
-fn is_newer_version(new: &str, current: &str) -> bool {
-    let parse = |v: &str| -> Option<(u32, u32, u32)> {
-        let parts: Vec<&str> = v.trim_start_matches('v').split('.').collect();
-        if parts.len() >= 3 {
-            Some((
-                parts[0].parse().ok()?,
-                parts[1].parse().ok()?,
-                parts[2].split('-').next()?.parse().ok()?,
-            ))
-        } else {
-            None
-        }
-    };
-
-    match (parse(new), parse(current)) {
-        (Some((n1, n2, n3)), Some((c1, c2, c3))) => (n1, n2, n3) > (c1, c2, c3),
-        _ => false,
-    }
 }
 
 pub(crate) fn format_status_line(data: &StatusLineData, no_color: bool, minimal: bool) -> String {
@@ -992,10 +972,10 @@ mod tests {
 
     #[test]
     fn newer_version_detection_handles_semver() {
-        assert!(is_newer_version("0.5.5", "0.5.4"));
-        assert!(is_newer_version("v1.0.0", "0.9.9"));
-        assert!(!is_newer_version("0.5.4", "0.5.4"));
-        assert!(!is_newer_version("0.5.3", "0.5.4"));
+        assert!(cas_runtime::is_newer_version("0.5.5", "0.5.4"));
+        assert!(cas_runtime::is_newer_version("v1.0.0", "0.9.9"));
+        assert!(!cas_runtime::is_newer_version("0.5.4", "0.5.4"));
+        assert!(!cas_runtime::is_newer_version("0.5.3", "0.5.4"));
     }
 
     #[test]

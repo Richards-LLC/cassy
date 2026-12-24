@@ -63,5 +63,5 @@ pub(crate) fn default_agent_type() -> String {
 }
 
 pub(crate) fn default_lease_duration() -> i64 {
-    600
+    cas_types::DEFAULT_LEASE_DURATION_SECS
 }

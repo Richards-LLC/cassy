@@ -1480,12 +1480,6 @@ impl Config {
                 let agent = self.agent.get_or_insert_with(AgentConfig::default);
                 agent.name = value.to_string();
             }
-            "agent.max_concurrent_tasks" => {
-                let agent = self.agent.get_or_insert_with(AgentConfig::default);
-                agent.max_concurrent_tasks = value
-                    .parse()
-                    .map_err(|_| MemError::Parse(format!("Invalid integer value: {value}")))?;
-            }
             "agent.capabilities" => {
                 let agent = self.agent.get_or_insert_with(AgentConfig::default);
                 agent.capabilities = value.split(',').map(|s| s.trim().to_string()).collect();

@@ -720,6 +720,8 @@ pub fn publish_park_evidence_with_policy(
             cited_names.insert(name.to_owned());
         }
     }
+    let config = crate::config::Config::load(cas_root).unwrap_or_default();
+    let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
     // A close can also cite a capped runner log in the worker checkout.
     // Publish only evidence locations, never arbitrary source mentions.
     for (index, segment) in task.deliverables.parked_close_reason.as_deref().unwrap_or_default().split('`').enumerate() {
@@ -731,6 +733,7 @@ pub fn publish_park_evidence_with_policy(
             };
             let in_evidence = |text: &str, path: &Path| path.starts_with(proof_repo.join("target"))
                 || path.starts_with(&dir)
+                || path.starts_with(&base)
                 || text.contains("/.cas/artifacts/") || text.starts_with(".cas/artifacts/");
             let token = cited_token(token, index % 2 == 1, |text| {
                 let path = resolve(text);
@@ -767,8 +770,6 @@ pub fn publish_park_evidence_with_policy(
         return Ok(None);
     }
     let store = SqliteArtifactStore::open(cas_root).map_err(|error| fail(error.to_string()))?;
-    let config = crate::config::Config::load(cas_root).unwrap_or_default();
-    let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
     // A park publishes declared evidence only: top-level files, close-reason
     // citations, ledger citations and the trees Cassy's verifier reads
     // (cas-e571). Any other nested file nothing cites (a copied

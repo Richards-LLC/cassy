@@ -86,13 +86,14 @@ impl CasCore {
         })?;
 
         // Also renew any active worktree leases for this agent
+        let renewal_secs = self.load_config().lease().renewal_duration_secs();
         let worktree_leases = store
             .list_agent_worktree_leases(&req.id)
             .unwrap_or_default();
         let mut renewed_count = 0;
         for lease in worktree_leases {
             if store
-                .renew_worktree_lease(&lease.worktree_id, &req.id, 600)
+                .renew_worktree_lease(&lease.worktree_id, &req.id, renewal_secs)
                 .is_ok()
             {
                 renewed_count += 1;

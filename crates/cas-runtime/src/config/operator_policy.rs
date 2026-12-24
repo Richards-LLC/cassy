@@ -780,7 +780,7 @@ pub fn worker_cgroup_refusal(cgroup: &str) -> Option<String> {
 /// - operators export Claude Code preferences such as
 ///   `CLAUDE_CODE_NATIVE_CURSOR` and `CLAUDE_CODE_NO_FLICKER` from their
 ///   shell rc;
-/// - `CAS_AGENT_MAX_TASKS` is a runtime setting (`config::runtime`).
+/// - `CAS_AGENT_MAX_TASKS` is a legacy non-identity env var an operator shell may still export.
 const AGENT_ENV_MARKERS: &[&str] = &[
     "CAS_AGENT_NAME",
     "CAS_AGENT_ROLE",

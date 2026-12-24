@@ -365,7 +365,7 @@ pub fn recover(core: &dyn Any, task_id: &str, payload: &str) -> Result<Receipt> 
         Some(1) => {}
         _ => bail!("cannot inspect successor branch"),
     }
-    let base = core.root().join("worktrees");
+    let base = crate::config::worktree_root_for_cas_root(core.root());
     std::fs::create_dir_all(&base)?;
     let worktree = tempfile::Builder::new()
         .prefix("recover-")

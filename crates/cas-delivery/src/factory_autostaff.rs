@@ -215,12 +215,33 @@ pub async fn staff_pass(cas_root: &Path, session: &str) -> Vec<Decision> {
         return decisions;
     }
     let default_repo = crate::github_issue_attach::default_repo_for(cas_root);
-    let mut candidates: Vec<_> = tasks
-        .list_ready()
+    let project_scope = cas_repo_facts::project_scope::ProjectScope::current(cas_root);
+    let active_leases = agents.list_active_leases().unwrap_or_default();
+    let leases_by_task: std::collections::HashMap<&str, &cas_types::TaskLease> = active_leases
+        .iter()
+        .map(|lease| (lease.task_id.as_str(), lease))
+        .collect();
+    let mut candidates: Vec<_> = crate::ready_tasks::list_ready_tasks(cas_root, tasks.as_ref())
+        .map(|(staffable, _)| staffable)
         .unwrap_or_default()
         .into_iter()
         .filter(|task| {
-            let reason = if state.staffed.contains_key(&task.id) {
+            let reason = if !project_scope.shows(task) {
+                Some("foreign project")
+            } else if !cas_types::task_is_claimable_by(
+                task,
+                leases_by_task.get(task.id.as_str()).copied(),
+                None,
+                None,
+                now,
+            ) {
+                Some("assigned or leased")
+            } else if crate::decision_wait::awaits_decision(
+                task,
+                tasks.get_parent_epic(&task.id).ok().flatten().as_ref(),
+            ) {
+                Some("awaiting decision")
+            } else if state.staffed.contains_key(&task.id) {
                 Some("already auto-staffed this session")
             } else if booting.iter().any(|row| row.task_id.as_deref() == Some(task.id.as_str())) {
                 Some("spawn already booting")

@@ -598,9 +598,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                     }
                     Ok(_)
                         if agents.get_lease(&id).map_err(error)?.is_some_and(|lease| {
-                            lease.status == cas_types::LeaseStatus::Active
-                                && lease.expires_at > chrono::Utc::now()
-                                && lease.agent_id != worker.id
+                            lease.is_valid_at(chrono::Utc::now()) && lease.agent_id != worker.id
                         }) =>
                     {
                         Some("leased elsewhere".into())
@@ -735,7 +733,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                 .try_claim(
                     &id,
                     &worker.id,
-                    i64::from(self.0.config().lease().default_duration_mins) * 60,
+                    self.0.config().lease().default_duration_secs(),
                     Some("Queued task start reservation"),
                 )
                 .map_err(lease_claim_error)?

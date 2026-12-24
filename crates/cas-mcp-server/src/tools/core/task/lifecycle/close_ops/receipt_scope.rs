@@ -215,7 +215,7 @@ fn listed_park_refusals(
     // travels on the task row (cas-289b), so park reads it too.
     let passing = PassingTests::new(cas_root, proof_repo, head).with_target(target)
         .with_synced(&task.deliverables.test_receipts);
-    if proof_repo.join(".git").exists() {
+    if crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(proof_repo) {
         let started = std::time::Instant::now();
         let journeys = widen::batch_journey_specs(cas_root, proof_repo, head);
         let batch_journey = |path: &str| journeys.contains(path) || widen::hub_web_playwright(proof_repo, path);
@@ -1385,7 +1385,7 @@ test('renders an example', async ({ page }) => {
                     .into_iter().filter(|code| refusal.contains(code)))
                 .collect::<Vec<_>>();
 
-            let rust_job = "Scoped Validation — impact tests 1/2";
+            let rust_job = "Scoped Validation (factory/PR)";
             lane(rust_job, "in_progress", None);
             assert_eq!(codes(park_refusals(root.path(), repo.path(), &task, &paths, &head, "main", None)),
                 ["PLATFORM_TEST_PROOF_REQUIRED"], "no local run is owed, and pending lane CI proves nothing");

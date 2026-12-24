@@ -487,3 +487,47 @@ fn slow_and_leaky_tests_count_as_passes() {
         assert!(error.contains(refused), "{error}");
     }
 }
+
+/// B6: worker-check admission honors nondefault `[worktrees] base_path` and
+/// still refuses a checkout outside that configured root.
+#[test]
+fn worker_check_honors_nondefault_worktrees_base_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let main_repo = temp.path().join("main-repo");
+    let cas_root = main_repo.join(".cas");
+    let alt_root = temp.path().join("alt-worktrees");
+    let wt = alt_root.join("worker-a");
+    let outside = temp.path().join("outside-repo");
+    for dir in [&cas_root, &wt, &outside] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for repo in [&wt, &outside] {
+        assert!(Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(repo).status().unwrap().success());
+    }
+    std::fs::write(
+        cas_root.join("config.toml"),
+        format!("[worktrees]\nbase_path = {:?}\n", alt_root.to_str().unwrap()),
+    )
+    .unwrap();
+
+    let args = ["-p", "cas", "--lib"].map(str::to_string);
+    // Negative control: checkout outside configured alt_root is refused with the configured root.
+    let refused = execute_selection_at(&cas_root, &args, &outside, Path::new("cargo"), None, None, &[], false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("Worker check requires an isolated worktree under")
+            && refused.contains(alt_root.to_str().unwrap()),
+        "{refused}"
+    );
+
+    // Positive control: checkout inside configured alt_root passes the worktree-root gate
+    // (stops only later at clean-head/commit check because the empty fixture has no commits).
+    let accepted = execute_selection_at(&cas_root, &args, &wt, Path::new("cargo"), None, None, &[], false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        !accepted.contains("Worker check requires an isolated worktree under"),
+        "checkout under nondefault worktrees.base_path was wrongly refused: {accepted}"
+    );
+}

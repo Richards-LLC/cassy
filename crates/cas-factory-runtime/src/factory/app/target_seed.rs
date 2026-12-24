@@ -306,8 +306,9 @@ pub fn seed_review_target_from_worker(
         return Ok(None);
     }
     let worker = worker.canonicalize()?;
+    let worktree_root = crate::config::worktree_root_for_cas_root(cas_dir).canonicalize()?;
     anyhow::ensure!(
-        worker.parent() == Some(cas_dir.join("worktrees").canonicalize()?.as_path()),
+        worker.parent() == Some(worktree_root.as_path()),
         "review seed must belong to a managed worker"
     );
     let target = review.join("target");

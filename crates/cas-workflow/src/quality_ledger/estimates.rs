@@ -10,13 +10,11 @@ use std::time::Duration;
 
 pub const MIN_REFERENCES: usize = 5;
 pub const PIPELINES: &[&str] = &["lane_ci", "train_tip_suite", "merge_queue", "release_publish"];
-const PIPELINE_WORKFLOWS: &[(&str, &str, &str)] = &[
+pub const PIPELINE_WORKFLOWS: &[(&str, &str, &str)] = &[
     ("lane.yml", "push", "lane_ci"),
     ("full-validation.yml", "workflow_dispatch", "train_tip_suite"),
-    ("full-validation.yml", "push", "train_tip_suite"),
     ("full-validation.yml", "merge_group", "merge_queue"),
     ("ci.yml", "push", "train_tip_suite"),
-    ("ci.yml", "merge_group", "merge_queue"),
     ("release.yml", "push", "release_publish"),
 ];
 
@@ -518,10 +516,11 @@ pub fn github_history(root: &Path, limit: usize, since: DateTime<Utc>) -> Result
             if start < since || run["conclusion"] != "success" {
                 continue;
             }
+            // GitHub workflow_runs carry head_branch, not Cassy task labels (B9).
             if stage == "train_tip_suite"
                 && !run["head_branch"]
                     .as_str()
-                    .is_some_and(|b| b.starts_with("epic/release-train-"))
+                    .is_some_and(cas_repo_facts::release_train::is_release_train_branch)
             {
                 continue;
             }
@@ -658,7 +657,9 @@ fn active_pipeline_run(
                 })
                 && (stage != "train_tip_suite"
                     || (run["event"] == "workflow_dispatch"
-                        && run["head_branch"].as_str().is_some_and(|branch| branch.starts_with("epic/release-train-"))))
+                        && run["head_branch"]
+                            .as_str()
+                            .is_some_and(cas_repo_facts::release_train::is_release_train_branch)))
         });
     let run = matching.next().ok_or("active_github_run")?;
     if matching.next().is_some() {

@@ -437,7 +437,7 @@ pub(crate) fn resolve_system_b_worktree_path(
         return None;
     }
     let path = system_b_worktree_base(cas_root).join(assignee);
-    if path.join(".git").exists() {
+    if crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(&path) {
         Some(path)
     } else {
         None
@@ -453,7 +453,7 @@ pub(super) fn resolve_system_b_worktree_path_for_repo(
         return None;
     }
     let path = system_b_worktree_base_for_repo(cas_root, repo_root).join(assignee);
-    path.join(".git").exists().then_some(path)
+    crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(&path).then_some(path)
 }
 
 /// The branch a System-B worker worktree must be on for a close to run its
@@ -573,7 +573,9 @@ pub(super) fn is_safe_path_component(name: &str) -> bool {
 /// the simple, unchanged `<cas_root>/worktrees` convention rather than
 /// re-deriving an equivalent (but not test-fixture-friendly) path through
 /// the full `{project}` + repo-root-parent formula.
-pub(super) const DEFAULT_WORKTREE_BASE_PATH_TEMPLATE: &str = "{project}/.cas/worktrees";
+#[cfg(test)]
+pub(super) const DEFAULT_WORKTREE_BASE_PATH_TEMPLATE: &str =
+    crate::config::DEFAULT_WORKTREE_BASE_PATH;
 
 /// cas-cf64 (P3, configurable worktree layout): resolve the System-B
 /// worktree base directory, honoring a configured `[worktrees] base_path`
@@ -598,49 +600,14 @@ pub(super) const DEFAULT_WORKTREE_BASE_PATH_TEMPLATE: &str = "{project}/.cas/wor
 /// `<repo>/.cas` directory (existing tests construct `cas_root` as an
 /// arbitrary tempdir with no real repo structure above it).
 pub(super) fn system_b_worktree_base(cas_root: &std::path::Path) -> std::path::PathBuf {
-    let configured_base_path = crate::config::Config::load(cas_root)
-        .ok()
-        .map(|c| c.worktrees().base_path);
-    match configured_base_path {
-        Some(base_path_template) if base_path_template != DEFAULT_WORKTREE_BASE_PATH_TEMPLATE => {
-            let repo_root = cas_root.parent().unwrap_or(cas_root);
-            let project_name = repo_root
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("project");
-            let base = base_path_template.replace("{project}", project_name);
-            if base.starts_with('/') {
-                std::path::PathBuf::from(base)
-            } else {
-                repo_root.parent().unwrap_or(repo_root).join(base)
-            }
-        }
-        _ => cas_root.join("worktrees"),
-    }
+    crate::config::worktree_root_for_cas_root(cas_root)
 }
 
 pub(super) fn system_b_worktree_base_for_repo(
     cas_root: &std::path::Path,
     repo_root: &std::path::Path,
 ) -> std::path::PathBuf {
-    let configured_base_path = crate::config::Config::load(cas_root)
-        .ok()
-        .map(|c| c.worktrees().base_path);
-    match configured_base_path {
-        Some(base_path_template) if base_path_template != DEFAULT_WORKTREE_BASE_PATH_TEMPLATE => {
-            let project_name = repo_root
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("project");
-            let base = base_path_template.replace("{project}", project_name);
-            if base.starts_with('/') {
-                std::path::PathBuf::from(base)
-            } else {
-                repo_root.parent().unwrap_or(repo_root).join(base)
-            }
-        }
-        _ => repo_root.join(".cas").join("worktrees"),
-    }
+    crate::config::worktree_root_for_repo(cas_root, repo_root)
 }
 
 // ---------------------------------------------------------------------------

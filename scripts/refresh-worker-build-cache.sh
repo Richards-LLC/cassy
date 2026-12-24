@@ -16,15 +16,23 @@ configured_scratch_root() {
 }
 
 project_key() {
-    local store parent label hash
+    local store parent label hash i ch out=""
     store="$(cd "$1" 2>/dev/null && pwd -P || printf '%s' "$1")"
     parent="$(dirname -- "${store}")"
     label="project"
-    if [[ "${parent}" != "/" && "${parent}" != "." ]]; then
+    if [[ "${parent}" != "/" && "${parent}" != "." && "${parent}" != "${store}" ]]; then
         label="$(basename -- "${parent}")"
+        [[ -z "${label}" ]] && label="project"
     fi
     label="${label:0:48}"
-    label="${label//[^A-Za-z0-9_-]/-}"
+    for ((i = 0; i < ${#label}; i++)); do
+        ch="${label:i:1}"
+        case "${ch}" in
+            [abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]) out+="${ch}" ;;
+            *) out+="-" ;;
+        esac
+    done
+    label="${out}"
     if command -v sha256sum >/dev/null 2>&1; then
         hash="$(printf '%s' "${store}" | sha256sum | cut -d' ' -f1)"
     else

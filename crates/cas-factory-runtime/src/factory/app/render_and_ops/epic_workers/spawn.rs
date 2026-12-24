@@ -243,7 +243,8 @@ impl WorkerSpawnContext {
                 let cross_repo = repo_root != session_repo_root;
                 let spawn_git = crate::worktree::GitOperations::new(repo_root.clone());
                 let worktree_path = if cross_repo {
-                    repo_root.join(".cas/worktrees").join(&worker_name)
+                    crate::config::worktree_root_for_repo(&repo_root.join(".cas"), &repo_root)
+                        .join(&worker_name)
                 } else {
                     self.worktree_root
                         .as_ref()

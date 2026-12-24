@@ -396,11 +396,8 @@ pub const DEFAULT_HEARTBEAT_TIMEOUT_SECS: i64 = 300;
 /// Default heartbeat interval in seconds (30 seconds)
 pub const DEFAULT_HEARTBEAT_INTERVAL_SECS: u64 = 30;
 
-/// Default lease duration in seconds (10 minutes)
-pub const DEFAULT_LEASE_DURATION_SECS: i64 = 600;
-
-/// Maximum concurrent tasks per agent (default)
-pub const DEFAULT_MAX_CONCURRENT_TASKS: u32 = 5;
+/// Default lease duration in seconds (30 minutes, matching `LeaseConfig::default`).
+pub const DEFAULT_LEASE_DURATION_SECS: i64 = 30 * 60;
 
 /// Capabilities that an agent can have
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

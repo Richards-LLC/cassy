@@ -27,8 +27,8 @@ const DEFAULT_PAGE_TYPE: &str = "guide";
 /// Fallback result cap for `search`/`list`.
 const DEFAULT_LIMIT: usize = 20;
 
-/// Longest body echoed back in a `read` response before truncation.
-const MAX_BODY_CHARS: usize = 20_000;
+/// Longest body echoed back in a `read` response before truncation (C-rest #11).
+use cas_project::knowledge::prompt::MAX_BODY_CHARS;
 
 /// Derive an index-injectable snippet from a markdown body.
 ///

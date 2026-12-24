@@ -152,7 +152,7 @@ impl Drop for BuilderSlot {
 pub fn acquire_slot(root: &Path, cap: usize) -> Result<BuilderSlot> {
     std::fs::create_dir_all(root)?;
     for index in 0..cap {
-        let slot = lock_file(&root.join(format!("slot-{index}.lock")))?;
+        let slot = lock_file(&root.join(cas_types::factory_scratch::slot_lock_name(index)))?;
         match slot.try_lock_exclusive() {
             Ok(()) => {
                 let slot = BuilderSlot { file: Some(slot), index, root: root.to_path_buf() };
@@ -189,9 +189,9 @@ pub(super) fn admit_checkout_build(cas_root: &Path, repo: &Path) -> std::result:
 fn admit_build(cas_root: &Path, repo: Option<&Path>) -> std::result::Result<File, String> {
     let admit = || -> Result<std::result::Result<File, String>> {
         let config = crate::config::Config::load(cas_root)?.factory();
-        let slots = cas_root.join("worker-check-slots");
+        let slots = cas_root.join(cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR);
         std::fs::create_dir_all(&slots)?;
-        let admission = lock_file(&slots.join("admission.lock"))?;
+        let admission = lock_file(&slots.join(cas_types::factory_scratch::ADMISSION_LOCK_FILE))?;
         admission.lock_exclusive()?;
         let snapshot = match repo {
             Some(repo) => inspect_build(cas_root, &config, repo),
@@ -202,7 +202,7 @@ fn admit_build(cas_root: &Path, repo: Option<&Path>) -> std::result::Result<File
             return Ok(Err(violations.join("; ")));
         }
         for index in 0..config.max_concurrent_builders {
-            let slot = lock_file(&slots.join(format!("slot-{index}.lock")))?;
+            let slot = lock_file(&slots.join(cas_types::factory_scratch::slot_lock_name(index)))?;
             if slot.try_lock_exclusive().is_ok() {
                 report_disabled_admission(cas_root, &snapshot);
                 return Ok(Ok(slot));
@@ -256,7 +256,7 @@ pub(super) fn available_slot_count(root: &Path, cap: usize) -> Result<usize> {
     std::fs::create_dir_all(root)?;
     let mut available = 0;
     for index in 0..cap {
-        let slot = lock_file(&root.join(format!("slot-{index}.lock")))?;
+        let slot = lock_file(&root.join(cas_types::factory_scratch::slot_lock_name(index)))?;
         match slot.try_lock_exclusive() {
             Ok(()) => available += 1,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}

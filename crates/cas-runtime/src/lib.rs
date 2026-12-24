@@ -47,3 +47,25 @@ pub mod worker_process;
 
 pub use cas_types::{in_unit_test_process, mark_unit_test_process};
 cas_types::mark_unit_test_process!();
+
+/// Compare two `v?major.minor.patch[-pre]` version strings by their numeric
+/// `(major, minor, patch)` triple, returning `true` when `new > current`.
+pub fn is_newer_version(new: &str, current: &str) -> bool {
+    let parse = |v: &str| -> Option<(u32, u32, u32)> {
+        let parts: Vec<&str> = v.trim_start_matches('v').split('.').collect();
+        if parts.len() >= 3 {
+            Some((
+                parts[0].parse().ok()?,
+                parts[1].parse().ok()?,
+                parts[2].split('-').next()?.parse().ok()?,
+            ))
+        } else {
+            None
+        }
+    };
+
+    match (parse(new), parse(current)) {
+        (Some((n1, n2, n3)), Some((c1, c2, c3))) => (n1, n2, n3) > (c1, c2, c3),
+        _ => false,
+    }
+}

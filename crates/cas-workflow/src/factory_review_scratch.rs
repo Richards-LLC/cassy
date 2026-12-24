@@ -682,7 +682,7 @@ impl Drop for CollectorLock {
 }
 
 fn collector_lock(cas: &Path, wait: bool) -> Result<Option<CollectorLock>> {
-    let slots = cas.join("worker-check-slots");
+    let slots = cas.join(cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR);
     private_dir(&slots)?;
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);

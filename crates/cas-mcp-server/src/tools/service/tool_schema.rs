@@ -80,18 +80,25 @@ pub(crate) const COORDINATION_FIELDS: &[&str] = &[
     "peer",
 ];
 
-/// Caller guidance for coordination's own actions. Limits and kind lists
-/// are formatted from the values `message_send` and `peer_transcript`
-/// enforce (cas-e06d), so a strict-schema agent is never refused for a value
-/// the schema offered.
-pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
+/// Caller guidance for coordination's own actions, rendered against live
+/// project configuration. Limits and kind lists are formatted from the values
+/// `message_send`, `factory_remind`, and `peer_transcript` enforce (cas-e06d),
+/// so a strict-schema agent is never refused for a value the schema offered.
+pub(crate) fn coordination_descriptions_for_config(
+    config: &crate::config::Config,
+) -> Vec<(&'static str, String)> {
     use crate::cloud::peer_mailbox::transcript::{CONTEXT_MAX_LINES, PATTERN_MAX_BYTES};
-    use crate::config::{
-        DEFAULT_MESSAGE_MAX_CHARS, DEFAULT_MESSAGE_MAX_CHARS_ESCALATION,
-    };
     use crate::tools::service::agent_search_system::message::{
-        OPERATOR_MESSAGE_KINDS, WORKER_MESSAGE_KINDS,
+        OPERATOR_MESSAGE_KINDS, WORKER_MESSAGE_KINDS, WORKER_RESPAWN_COOLDOWN_SECS,
     };
+    use crate::tools::service::factory_remind::{
+        EXTERNAL_REMINDER_DEFAULT_TTL_SECS, REMINDER_DEFAULT_TTL_SECS,
+        TASK_REMINDER_DEFAULT_TTL_SECS,
+    };
+    use crate::tools::traffic_limits::message_body_limit;
+    let msg_cap = message_body_limit(config, false, false);
+    let esc_cap = message_body_limit(config, true, false);
+    let respawn_mins = WORKER_RESPAWN_COOLDOWN_SECS / 60;
     let fixed = [
         ("action", "inbox=inbox_poll. interrupt=urgent"),
         ("agent_type", "primary|sub_agent|worker|ci"),
@@ -103,7 +110,6 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
             "remind_event",
             "remind_filter JSON: task_*(task_id),worker_idle,epic_completed,epic_split_decided(split_id). cross_session=true: branch_contained_in(commit,target_branch),tag_exists(tag),ci_completed(40-hex sha)",
         ),
-        ("remind_ttl_secs", "3600, task 0, external 604800. 0=never"),
     ];
     let mut descriptions: Vec<(&'static str, String)> = fixed
         .into_iter()
@@ -111,15 +117,21 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         .collect();
     descriptions.extend([
         (
+            "remind_ttl_secs",
+            format!(
+                "{REMINDER_DEFAULT_TTL_SECS}, task {TASK_REMINDER_DEFAULT_TTL_SECS}, external {EXTERNAL_REMINDER_DEFAULT_TTL_SECS}. 0=never"
+            ),
+        ),
+        (
             "message",
             format!(
-                "Need summary. Max {DEFAULT_MESSAGE_MAX_CHARS}/{DEFAULT_MESSAGE_MAX_CHARS_ESCALATION} blocker/merge. wake=false inbox. urgent drops work. peer_transcript: required regex <={PATTERN_MAX_BYTES}B + peer"
+                "Need summary. Max {msg_cap}/{esc_cap} blocker/merge. wake=false inbox. urgent drops work. peer_transcript: required regex <={PATTERN_MAX_BYTES}B + peer"
             ),
         ),
         (
             "kind",
             format!(
-                "Worker: {}. Omit kind with blocker=true. Operator: {}. respawn: 10m limit.",
+                "Worker: {}. Omit kind with blocker=true. Operator: {}. respawn: {respawn_mins}m limit.",
                 WORKER_MESSAGE_KINDS.join("|"),
                 OPERATOR_MESSAGE_KINDS.join("|"),
             ),
@@ -132,6 +144,11 @@ pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
         ),
     ]);
     descriptions
+}
+
+#[allow(dead_code)]
+pub(crate) fn coordination_descriptions() -> Vec<(&'static str, String)> {
+    coordination_descriptions_for_config(&crate::config::Config::default())
 }
 
 /// Messaging and reminder parameters the supervisor `factory` tool does not
@@ -162,7 +179,7 @@ pub(crate) const FACTORY_HIDDEN_FIELDS: &[&str] = &[
 
 /// Narrow the shared `CoordinationRequest` schema to the tool publishing it:
 /// its own action enum and its own parameters.
-fn narrow_split_tool(tool_name: &str, schema: &mut JsonObject) {
+fn narrow_split_tool(tool_name: &str, schema: &mut JsonObject, config: &crate::config::Config) {
     fn coordination_keeps(field: &str) -> bool {
         COORDINATION_FIELDS.contains(&field)
     }
@@ -190,7 +207,7 @@ fn narrow_split_tool(tool_name: &str, schema: &mut JsonObject) {
         for property in properties.values_mut().filter_map(Value::as_object_mut) {
             property.remove("description");
         }
-        for (name, description) in coordination_descriptions() {
+        for (name, description) in coordination_descriptions_for_config(config) {
             if let Some(Value::Object(property)) = properties.get_mut(name) {
                 property.insert("description".to_string(), Value::String(description));
             }
@@ -246,21 +263,48 @@ fn append_description(properties: &mut JsonObject, name: &str, limit: &str) {
     }
 }
 
-/// Return `tool` with a compact input schema.
-pub(crate) fn compact_tool(mut tool: Tool) -> Tool {
+/// Return `tool` with a compact input schema rendered against default config.
+pub(crate) fn compact_tool(tool: Tool) -> Tool {
+    compact_tool_for_config(tool, &crate::config::Config::default())
+}
+
+/// Return `tool` with a compact input schema rendered against `config`, so
+/// advertised caps and lease windows match what runtime handlers enforce.
+pub(crate) fn compact_tool_for_config(mut tool: Tool, config: &crate::config::Config) -> Tool {
     let mut schema = fold_null_types(tool.input_schema.as_ref().clone());
-    narrow_split_tool(tool.name.as_ref(), &mut schema);
-    if tool.name == "task"
-        && let Some(Value::Object(properties)) = schema.get_mut("properties")
-    {
-        append_description(
-            properties,
-            "notes",
-            &format!(
-                "Max {} characters per note.",
-                crate::config::DEFAULT_NOTE_MAX_CHARS
-            ),
-        );
+    narrow_split_tool(tool.name.as_ref(), &mut schema, config);
+    if tool.name == "task" {
+        let note_cap = crate::tools::traffic_limits::note_body_limit(config);
+        let lease = config.lease();
+        tool.description = Some(std::borrow::Cow::Owned(format!(
+            "Tasks and dependencies. Default note cap: {note_cap} characters."
+        )));
+        if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+            append_description(
+                properties,
+                "notes",
+                &format!("Max {note_cap} characters per note."),
+            );
+            if let Some(Value::Object(action)) = properties.get_mut("action") {
+                action.insert(
+                    "description".to_string(),
+                    Value::String(format!(
+                        "get=show. start work, claim manual lease ({}s, max {}s), reset reopens and clears dead lease/assignee.",
+                        lease.default_duration_secs(),
+                        lease.max_duration_secs(),
+                    )),
+                );
+            }
+            if let Some(Value::Object(limit)) = properties.get_mut("limit") {
+                use crate::tools::core::task::{TASK_PAGE_LIMIT, TASK_PAGE_MIN_LIMIT};
+                limit.insert(
+                    "description".to_string(),
+                    Value::String(format!(
+                        "List count; show/notes: {TASK_PAGE_MIN_LIMIT}..{TASK_PAGE_LIMIT} UTF-8 bytes (default {TASK_PAGE_LIMIT}), offset=next, tail=last page, full=all."
+                    )),
+                );
+            }
+        }
     }
     for keyword in ["$schema", "title", "description"] {
         schema.remove(keyword);
@@ -525,6 +569,137 @@ mod tests {
         assert!(description("system", "title").starts_with("report_cas_bug (required)"));
         assert!(description("system", "actual").starts_with("report_cas_bug (required)"));
         assert!(description("system", "description").starts_with("report_cas_bug (optional)"));
+
+        // P5: every published number and value list agrees with its runtime enforcer.
+        use crate::cloud::peer_mailbox::transcript::{CONTEXT_MAX_LINES, PATTERN_MAX_BYTES};
+        use crate::tools::core::task::{TASK_PAGE_LIMIT, TASK_PAGE_MIN_LIMIT};
+        use crate::tools::service::agent_search_system::message::WORKER_RESPAWN_COOLDOWN_SECS;
+        use crate::tools::service::factory_remind::{
+            EXTERNAL_REMINDER_DEFAULT_TTL_SECS, REMINDER_DEFAULT_TTL_SECS,
+            TASK_REMINDER_DEFAULT_TTL_SECS,
+        };
+        let respawn_mins = WORKER_RESPAWN_COOLDOWN_SECS / 60;
+        assert!(kind.contains(&format!("respawn: {respawn_mins}m limit")), "{kind}");
+        let remind_ttl = description("coordination", "remind_ttl_secs");
+        assert!(
+            remind_ttl.contains(&format!(
+                "{REMINDER_DEFAULT_TTL_SECS}, task {TASK_REMINDER_DEFAULT_TTL_SECS}, external {EXTERNAL_REMINDER_DEFAULT_TTL_SECS}"
+            )),
+            "{remind_ttl}"
+        );
+        for raw_schema in [
+            serde_json::to_value(schemars::schema_for!(cas_mcp::types::CoordinationRequest))
+                .expect("CoordinationRequest schema"),
+            serde_json::to_value(schemars::schema_for!(cas_mcp::types::FactoryRequest))
+                .expect("FactoryRequest schema"),
+        ] {
+            let raw_ttl = raw_schema["properties"]["remind_ttl_secs"]["description"]
+                .as_str()
+                .expect("raw remind_ttl_secs description");
+            assert!(
+                raw_ttl.contains(&format!(
+                    "default: {TASK_REMINDER_DEFAULT_TTL_SECS} for task_completed/task_blocked with a task_id filter, {EXTERNAL_REMINDER_DEFAULT_TTL_SECS} for branch_contained_in/tag_exists/ci_completed, otherwise {REMINDER_DEFAULT_TTL_SECS}"
+                )),
+                "raw cas-mcp schema remind_ttl_secs drifted from factory_remind defaults: {raw_ttl}"
+            );
+        }
+        assert!(
+            description("coordination", "message").contains(&format!("<={PATTERN_MAX_BYTES}B")),
+            "{}",
+            description("coordination", "message")
+        );
+        assert!(
+            description("coordination", "peer").contains(&format!("0..{CONTEXT_MAX_LINES}")),
+            "{}",
+            description("coordination", "peer")
+        );
+        assert!(
+            description("task", "limit")
+                .contains(&format!("{TASK_PAGE_MIN_LIMIT}..{TASK_PAGE_LIMIT} UTF-8 bytes (default {TASK_PAGE_LIMIT})")),
+            "{}",
+            description("task", "limit")
+        );
+        let default_lease = crate::config::Config::default().lease();
+        assert!(
+            description("task", "action").contains(&format!(
+                "({}s, max {}s)",
+                default_lease.default_duration_secs(),
+                default_lease.max_duration_secs()
+            )),
+            "{}",
+            description("task", "action")
+        );
+        let task_types: Vec<String> = [
+            cas_types::TaskType::Task,
+            cas_types::TaskType::Bug,
+            cas_types::TaskType::Feature,
+            cas_types::TaskType::Epic,
+            cas_types::TaskType::Chore,
+            cas_types::TaskType::Spike,
+            cas_types::TaskType::Gate,
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        assert_eq!(description("task", "task_type"), task_types.join("|"));
+        let agent_types: Vec<String> = [
+            cas_types::AgentType::Primary,
+            cas_types::AgentType::SubAgent,
+            cas_types::AgentType::Worker,
+            cas_types::AgentType::CI,
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        assert_eq!(description("coordination", "agent_type"), agent_types.join("|"));
+    }
+
+    /// P1 + P3: nondefault lease and traffic limits flow into compacted schemas.
+    #[test]
+    fn compact_tool_for_config_renders_nondefault_caps_and_lease_windows() {
+        let mut config = crate::config::Config::default();
+        let factory = config.factory.get_or_insert_with(Default::default);
+        factory.note_max_chars = 1800;
+        factory.message_max_chars = 900;
+        factory.message_max_chars_escalation = 2200;
+        let lease = config.lease.get_or_insert_with(Default::default);
+        lease.default_duration_mins = 45;
+        lease.max_duration_mins = 60;
+
+        let raw_tools = crate::tools::CasService::tool_router().list_all();
+        let tools: Vec<Tool> = raw_tools
+            .into_iter()
+            .map(|tool| compact_tool_for_config(tool, &config))
+            .collect();
+        let task = tools.iter().find(|t| t.name == "task").expect("task tool");
+        let coordination = tools
+            .iter()
+            .find(|t| t.name == "coordination")
+            .expect("coordination tool");
+
+        assert!(
+            task.description.as_deref().unwrap_or_default().contains("1800 characters"),
+            "{:?}",
+            task.description
+        );
+        assert!(
+            task.input_schema["properties"]["notes"]["description"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Max 1800 characters per note"),
+        );
+        assert!(
+            task.input_schema["properties"]["action"]["description"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("(2700s, max 3600s)"),
+        );
+        assert!(
+            coordination.input_schema["properties"]["message"]["description"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Max 900/2200 blocker/merge"),
+        );
     }
 
     /// cas-2c0f: a worker's four core tools publish `anthropic/alwaysLoad` so

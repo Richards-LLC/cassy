@@ -347,17 +347,23 @@ pub fn delivery_ci_pending(root: Option<&Path>, branch: &str, target: &str, cwd:
     )
 }
 
+/// Workflow job names in `.github/workflows/ci.yml` that execute Rust tests
+/// (C-rest #3). Kept in parity with `ci.yml` by cross-language tests.
+pub const DELIVERY_TIP_RUST_TEST_JOBS: &[&str] = &[
+    "Scoped Validation (factory/PR)",
+    "Fast Validation — suite shard",
+];
+
 /// GH #2320: the exact tip's lane CI verdict, and whether a lane job that
-/// runs this delivery's Rust tests passed there (a slim lane's impact test
-/// shard, its older own-tests job, or a full-suite shard). A lint, typecheck,
-/// docs check or the impact build never counts.
+/// runs this delivery's Rust tests passed there (`Scoped Validation (factory/PR)`
+/// or a `Fast Validation — suite shard`). A lint, typecheck, docs check or the
+/// archive build never counts.
 pub(crate) fn delivery_tip_rust_tests(sha: &str, cwd: &Path) -> (&'static str, bool) {
     match delivery_tip_ci_runs(sha, cwd) {
         Ok((conclusion, runs)) => (conclusion, conclusion == "success" && runs.iter().any(|run|
             run.get("conclusion").and_then(serde_json::Value::as_str) == Some("success")
                 && run.get("name").and_then(serde_json::Value::as_str).is_some_and(|name|
-                    ["Scoped Validation — impact tests", "Scoped Validation — impact own tests", "Fast Validation — suite shard"]
-                        .iter().any(|job| name.contains(job))))),
+                    DELIVERY_TIP_RUST_TEST_JOBS.iter().any(|job| name.contains(job))))),
         Err(_) => ("unknown", false),
     }
 }

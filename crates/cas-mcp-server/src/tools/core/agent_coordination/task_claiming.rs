@@ -222,10 +222,11 @@ impl CasCore {
         // cas-0078: a claim another agent of this database holds is left with
         // it until the local lease below decides, and every round trip runs
         // off the async runtime within one budget.
+        let lease_duration = self.load_config().lease().clamp_duration_secs(req.duration_secs);
         let peer_claims = crate::cloud::peer_claims::PeerClaims::for_project(&self.cas_root);
         let peer_budget = crate::cloud::peer_claims::PeerBudget::default();
         let peer_claims = peer_claims.map(|claims| claims.with_budget(peer_budget));
-        let cloud_duration = req.duration_secs.clamp(1, 3600) as u32;
+        let cloud_duration = lease_duration.clamp(1, 3600) as u32;
         let claim_kind = if task.task_type == crate::types::TaskType::Epic {
             crate::cloud::peer_claims::ClaimKind::Epic
         } else {
@@ -306,7 +307,7 @@ impl CasCore {
         let result = agent_store.try_claim(
             &req.task_id,
             &agent_id,
-            req.duration_secs,
+            lease_duration,
             req.reason.as_deref(),
         );
 
@@ -399,7 +400,7 @@ impl CasCore {
                                                         .try_claim_worktree(
                                                             worktree_id,
                                                             &agent_id,
-                                                            req.duration_secs,
+                                                            lease_duration,
                                                         );
 
                                                     let wt_lock_info = match wt_claim_result {
@@ -954,12 +955,17 @@ impl CasCore {
             data: None,
         })?;
 
-        // Get active leases to filter out claimed tasks
+        // Get active leases to filter out live-leased tasks (S8: expired leases
+        // do not block availability, and assigned tasks are not claimable by
+        // arbitrary workers — matching `cas_task_claim` and `worker_task_queue`).
+        let now = chrono::Utc::now();
         let active_leases = agent_store.list_active_leases().unwrap_or_default();
-        let claimed_ids: std::collections::HashSet<_> =
-            active_leases.iter().map(|l| l.task_id.as_str()).collect();
+        let leases_by_task: std::collections::HashMap<&str, &cas_types::TaskLease> = active_leases
+            .iter()
+            .map(|l| (l.task_id.as_str(), l))
+            .collect();
 
-        // Filter to unclaimed tasks. Legacy rows with no origin remain visible;
+        // Filter to claimable tasks. Legacy rows with no origin remain visible;
         // explicitly foreign rows require the opt-in flag.
         let project_scope = super::super::task::ProjectScope::current(&self.cas_root);
         let hidden_foreign = if req.include_foreign {
@@ -978,7 +984,15 @@ impl CasCore {
                 req.include_foreign
                     || project_scope.shows(t)
             })
-            .filter(|t| !claimed_ids.contains(t.id.as_str()))
+            .filter(|t| {
+                cas_types::task_is_claimable_by(
+                    t,
+                    leases_by_task.get(t.id.as_str()).copied(),
+                    None,
+                    None,
+                    now,
+                )
+            })
             .collect();
 
         // cas-61d3 (GH #111): `sort`/`sort_order` are accepted by this action's
@@ -1358,10 +1372,11 @@ impl CasCore {
         crate::cloud::file_leases::release_for_task(&self.cas_root, &req.task_id);
 
         // Try to claim for target agent (best effort - they may need to claim themselves)
+        let transfer_lease_secs = self.load_config().lease().default_duration_secs();
         let claim_result = agent_store.try_claim(
             &req.task_id,
             &target_agent.id,
-            DEFAULT_LEASE_DURATION_SECS,
+            transfer_lease_secs,
             Some(&format!("Transferred from {previous_holder}")),
         );
 

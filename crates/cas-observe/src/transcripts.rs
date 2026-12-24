@@ -1130,7 +1130,7 @@ pub fn resolve_worker_clone_path(
         .metadata
         .get("clone_path")
         .map(|s| std::path::PathBuf::from(s));
-    let convention_path = cas_root.join("worktrees").join(&agent.name);
+    let convention_path = cas_runtime::config::worktree_root_for_cas_root(cas_root).join(&agent.name);
 
     if let Some(ref meta) = metadata_path {
         if meta.exists() {

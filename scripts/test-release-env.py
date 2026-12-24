@@ -361,5 +361,51 @@ class QueueHealth(Fixture):
         self.assertNotIn("fixture-secret", result.stderr)
 
 
+class ProjectKeyParity(unittest.TestCase):
+    """C-rest #6/#7: release_env.py, journey-receipt.py and refresh-worker-build-cache.sh
+    must produce identical project_key outputs matching cas_types::factory_scratch::project_key."""
+
+    def test_project_key_parity_across_python_and_bash(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("journey_receipt", SCRIPTS / "journey-receipt.py")
+        journey_receipt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(journey_receipt)
+
+        # Canonical vectors (also asserted in Rust hunt_constants_parity_test.rs).
+        vectors = [
+            "/tmp/my-project/.cas",
+            "/tmp/caf\u00e9-repo/.cas",
+            "/tmp/" + ("a" * 60) + "/.cas",
+            "/tmp/!!!/.cas",
+            "/.cas",
+        ]
+        bash_script = (
+            "set -euo pipefail\n"
+            f"source <(sed -n '/^project_key()/,/^}}/p' {shlex.quote(str(SCRIPTS / 'refresh-worker-build-cache.sh'))})\n"
+            "project_key \"$1\"\n"
+        )
+        for cas_dir in vectors:
+            py_env = release_env.project_key(cas_dir)
+            py_journey = journey_receipt.project_key(Path(cas_dir))
+            bash_out = subprocess.run(
+                ["bash", "-c", bash_script, "_", cas_dir],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            self.assertEqual(py_env, py_journey, f"release_env vs journey-receipt for {cas_dir!r}")
+            self.assertEqual(py_env, bash_out, f"release_env vs refresh-worker-build-cache.sh for {cas_dir!r}")
+
+        # Nondefault [factory] artifacts_root flows through journey-receipt.py::default_artifacts.
+        with tempfile.TemporaryDirectory() as tmp:
+            cas_dir = Path(tmp) / "custom-repo" / ".cas"
+            cas_dir.mkdir(parents=True)
+            custom_root = Path(tmp) / "custom-artifacts"
+            (cas_dir / "config.toml").write_text(f'[factory]\nartifacts_root = "{custom_root}"\n')
+            expected = custom_root / release_env.project_key(cas_dir) / "cas-1234"
+            self.assertEqual(journey_receipt.default_artifacts(cas_dir, "cas-1234"), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,7 @@ import tomllib
 from pathlib import Path
 
 from journey_dist import CAPTURE_INSTRUMENTATION, GUARDED_INPUTS, comparison, git, verify_build
+from release_env import project_key
 
 
 
@@ -83,9 +84,7 @@ def default_artifacts(root: Path, task_id: str) -> Path:
     config_path = root / 'config.toml'
     config = tomllib.loads(config_path.read_text()) if config_path.exists() else {}
     base = Path(config.get('factory', {}).get('artifacts_root', '~/.cas/artifacts')).expanduser()
-    store = root.resolve()
-    label = re.sub(r'[^A-Za-z0-9_-]', '-', store.parent.name[:48])
-    return base / f'{label}-{hashlib.sha256(os.fsencode(store)).hexdigest()}' / task_id
+    return base / project_key(root) / task_id
 
 
 def selection(repo: Path, base: str, head: str, full: bool) -> list[dict]:

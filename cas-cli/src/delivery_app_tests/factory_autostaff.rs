@@ -29,6 +29,15 @@ async fn autostaff_fills_free_slots_with_eligible_tasks_only() {
     fx.task("cas-no-target", 0, |task| task.deliverables.work_target = None);
     fx.task("cas-blocked", 0, |task| task.status = TaskStatus::Blocked);
     fx.task("cas-feature", 0, |task| task.task_type = TaskType::Feature);
+    // S2: open unassigned task awaiting a supervisor decision must be skipped by autostaff.
+    fx.task("cas-decision-wait", 0, |task| {
+        task.notes = "[2026-06-01 12:00] 🚫 BLOCKER Needs supervisor ruling before starting".into();
+    });
+    // S8: open task with a live lease held by busy-worker must not be staffed;
+    // an open unassigned task whose lease expired without reclaim remains claimable.
+    fx.task("cas-live-leased", 0, |_| {});
+    let agents = crate::store::open_agent_store(&fx.root).unwrap();
+    assert!(agents.try_claim("cas-live-leased", "busy-worker-id", 1800, None).unwrap().is_success());
 
     fx.policy(false, 3);
     assert!(staff_pass(&fx.root, SESSION).await.is_empty());

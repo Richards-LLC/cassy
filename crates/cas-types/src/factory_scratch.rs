@@ -31,6 +31,39 @@ pub const BUILD_CACHE_DIR: &str = "build-cache";
 /// It shares the build-cache's filesystem, so clone seeding can hard-link the
 /// baseline.
 pub const RELEASE_GATE_DIR: &str = "release-gate";
+/// Directory under `CAS_ROOT` holding builder slot, admission, and lane locks (C-rest #8).
+pub const WORKER_CHECK_SLOTS_DIR: &str = "worker-check-slots";
+/// Admission lock filename inside [`WORKER_CHECK_SLOTS_DIR`].
+pub const ADMISSION_LOCK_FILE: &str = "admission.lock";
+
+/// Lock filename for builder slot `index` inside [`WORKER_CHECK_SLOTS_DIR`].
+pub fn slot_lock_name(index: usize) -> String {
+    format!("slot-{index}.lock")
+}
+
+/// Parse the builder slot index from a lock filename created by [`slot_lock_name`].
+pub fn parse_slot_lock_index(name: &str) -> Option<usize> {
+    name.strip_prefix("slot-")?
+        .strip_suffix(".lock")?
+        .parse::<usize>()
+        .ok()
+}
+
+/// Whether `segment` matches the `<label>-<64-lowercase-hex>` format produced by [`project_key`].
+pub fn is_project_key(segment: &str) -> bool {
+    let Some((label, hash)) = segment.rsplit_once('-') else {
+        return false;
+    };
+    !label.is_empty()
+        && label.len() <= 48
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 
 /// `<label>-<sha256>` namespace for one Cassy store. The label is the store's
 /// project directory name (at most 48 characters, restricted to

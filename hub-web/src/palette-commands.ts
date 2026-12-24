@@ -77,7 +77,6 @@ export function commandPaletteMarkup(input: {
         <section class="palette-group" data-palette-group="conversations" role="group" aria-labelledby="palette-group-conversations">
           <h3 id="palette-group-conversations" class="palette-group-heading" data-testid="palette-group-heading">Conversations</h3>
           ${input.sessionCommands || '<p class="palette-empty">No live conversations yet.</p>'}
-          <button type="button" class="palette-command" data-palette-action="broadcast"><span>Message all your supervisors</span><small>Broadcast to every live one you own</small></button>
         </section>
         <section class="palette-group" data-palette-group="machines" role="group" aria-labelledby="palette-group-machines">
           <h3 id="palette-group-machines" class="palette-group-heading" data-testid="palette-group-heading">Machines</h3>
@@ -94,6 +93,10 @@ export function commandPaletteMarkup(input: {
           <button type="button" class="palette-command" data-palette-action="appearance"><span>Appearance · Themes and history</span><small>Browse team themes and past looks</small></button>
           <button type="button" class="palette-command" data-palette-action="default-theme"><span>Appearance · Default theme</span><small data-testid="palette-command-hint">${applePlatform() ? "⌘⌥0" : "Ctrl+Alt+0"}</small></button>
           <div class="palette-colourways" role="group" aria-label="Colour">${COLOURWAYS.map(({ key, name, hint }) => `<button type="button" class="palette-command" role="menuitemradio" aria-checked="${input.colourway === key}" data-palette-colourway="${key}"><span>Colour · ${name}</span><small data-testid="palette-command-hint">${hint}</small></button>`).join("")}</div>
+        </section>
+        <section class="palette-group" data-palette-group="supervisors" role="group" aria-labelledby="palette-group-supervisors">
+          <h3 id="palette-group-supervisors" class="palette-group-heading" data-testid="palette-group-heading">Supervisors</h3>
+          <button type="button" class="palette-command" data-palette-action="broadcast"><span>Message all your supervisors</span><small>Broadcast to every live one you own</small></button>
         </section>
         <details class="palette-group palette-advanced" data-palette-group="advanced">
           <summary class="palette-group-heading" data-testid="palette-group-heading">Advanced</summary>

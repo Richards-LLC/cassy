@@ -6817,7 +6817,7 @@ function bindCommandPalette(palette: HTMLDialogElement): void {
   });
   const paletteAdvanced = palette.querySelector<HTMLDetailsElement>(".palette-advanced");
   // Commands in order, grouped Conversations / This conversation / Machines /
-  // Appearance / Advanced (3.30.0 journey F4: lease and machine commands are
+  // Appearance / Supervisors / Advanced (3.30.0 journey F4: lease and machine commands are
   // not conversations, and an empty "Dismiss all info" is not offered). A row
   // inside the collapsed Advanced group is not on screen, so Enter and
   // ArrowDown never pick it.

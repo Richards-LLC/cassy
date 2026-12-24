@@ -5357,7 +5357,7 @@ journeys:
   - An empty thread's card also leads with the project, with machine and codename beneath it
   - A 40-character machine name ellipsises in its row and never runs under the time stamp, on desktop and at 390px
   - Jump to a supervisor by name — the command palette ("Command or conversation"; grouped Conversations
-    / Machines / Appearance / Advanced, the same groups with a conversation open, Advanced collapsed and holding
+    / Machines / Appearance / Supervisors / Advanced, the same groups with a conversation open, Advanced collapsed and holding
     only the dormant-session switch; "Dismiss all info" only when something is outstanding, found by its name and not its count, its description saying how many notices on how many machines it clears; it clears those only, never a warning or one that arrives while the palette is open) filters by supervisor
     or project and opens the conversation; each "Jump to" row leads with the project, the codename first in its
     description (right of the title on a desktop, on the line beneath on a phone); a filter that matches nothing

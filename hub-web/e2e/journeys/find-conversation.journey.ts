@@ -464,7 +464,7 @@ test("HUB-J3 find the conversation that needs me", async ({ page, journey }) => 
     // Commands sit with what they act on: Paired machines with the
     // machines, and "Dismiss all info" only when there is something to
     // dismiss (3.30.0 journey F4).
-    await expect(paletteHeadings(page).filter({ visible: true })).toHaveText(["Conversations", "Machines", "Appearance", "Advanced"]);
+    await expect(paletteHeadings(page).filter({ visible: true })).toHaveText(["Conversations", "Machines", "Appearance", "Supervisors", "Advanced"]);
     // Only session commands sit under Conversations; groups carry no test id, so their data-palette-group names them.
     await expect(palette.getByTestId("palette-commands").locator('[data-palette-group="conversations"] button:not([data-palette-session])')).toHaveCount(0);
     await expect(palette.getByTestId("palette-commands").locator('[data-palette-group="machines"]')).toContainText(/\S/);
@@ -523,7 +523,7 @@ test("HUB-J3 find the conversation that needs me", async ({ page, journey }) => 
     // palette speaks of conversations, not sessions (cas-0546).
     await expect(page.getByRole("textbox", { name: "Your message" })).toBeFocused();
     await openPaletteFromKeyboard();
-    await expect(paletteHeadings(page)).toHaveText(["Conversations", "Machines", "Appearance", "Advanced"]);
+    await expect(paletteHeadings(page)).toHaveText(["Conversations", "Machines", "Appearance", "Supervisors", "Advanced"]);
     await expect(filter).toHaveAttribute("placeholder", /\S/);
     await page.keyboard.press("Escape");
   });

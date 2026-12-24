@@ -1270,7 +1270,7 @@ dialog:not([open]), dialog:not([open])::backdrop { pointer-events: none; }
   .palette-command { grid-template-columns: minmax(0, 1fr); row-gap: calc(2 * var(--space-unit)); }
   .palette-command small { justify-self: start; }
 }
-/* Journey F8: commands grouped Conversations / Appearance / Advanced; the
+/* Journey F8: commands grouped Conversations / Machines / Appearance / Supervisors / Advanced; the
    debugging switches sit in Advanced, collapsed until asked for. */
 .palette-group { display: grid; gap: var(--space-1); }
 .palette-group[hidden] { display: none; }

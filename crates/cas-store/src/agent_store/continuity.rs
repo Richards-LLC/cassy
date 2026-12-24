@@ -1315,6 +1315,17 @@ fn resolve_unbound_replies(
     Ok(())
 }
 
+struct SessionDirections {
+    /// Current-session directions eligible for this registration (after
+    /// `same_session_cutoff`, if any).
+    eligible: Vec<Value>,
+    /// Verified pending Commander rows at or before `same_session_cutoff` that
+    /// remain retargetable in `prompt_queue`. Used solely to retain existing
+    /// ID/key answered tombstones across same-session hops; never emitted as
+    /// new ask candidates, `directions`, or `pending`.
+    cutoff_pending_commander: Vec<Value>,
+}
+
 fn query_session_directions(
     conn: &Connection,
     name: &str,
@@ -1323,7 +1334,7 @@ fn query_session_directions(
     registered_floor: Option<&str>,
     same_session_cutoff: Option<&str>,
     as_of: Option<chrono::DateTime<Utc>>,
-) -> Result<Vec<Value>> {
+) -> Result<SessionDirections> {
     use crate::prompt_queue_store::SURFACED_RECEIPT_SOURCES_SQL;
 
     let commander_ceiling = as_of.unwrap_or_else(Utc::now).to_rfc3339();
@@ -1350,6 +1361,14 @@ fn query_session_directions(
          SELECT q.id,source,target,prompt,kind,created_at,operator_device_id,answered_at,answered_reply_id,
             COALESCE(NULLIF(trim(origin_agent_id),''), NULLIF(trim(operator_device_id),'')) AS device_id,
             CASE WHEN json_valid(attribution_json) THEN json_extract(attribution_json,'$.reply_text') END AS reply_text,
+            (source LIKE 'commander:%'
+             AND processed_at IS NULL AND acked_at IS NULL AND transport_delivered_at IS NULL
+             AND COALESCE(highest_stage,'') NOT IN ('dropped','suppressed','abandoned','confirmed')
+             AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_ack a
+                             WHERE a.prompt_id=q.id AND a.recipient IN (?1,?2,'supervisor'))
+             AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_seen s
+                             WHERE s.prompt_id=q.id AND s.recipient IN (?1,?2,'supervisor')
+                               AND s.source IN {SURFACED_RECEIPT_SOURCES_SQL})) AS pending_commander,
             CASE WHEN answered_at IS NOT NULL THEN 'answered'
                  WHEN source='terminal' THEN NULL
                  WHEN highest_stage IN ('dropped','suppressed','abandoned')
@@ -1387,14 +1406,25 @@ fn query_session_directions(
                 .is_some_and(|at| timestamp_le(at, &cutoff_str))
         });
     }
+    let mut cutoff_pending_commander = Vec::new();
     if let Some(cutoff) = same_session_cutoff {
-        directions.retain(|row| {
-            row["created_at"]
+        let mut eligible = Vec::with_capacity(directions.len());
+        for row in directions {
+            if row["created_at"]
                 .as_str()
                 .is_some_and(|at| timestamp_gt(at, cutoff))
-        });
+            {
+                eligible.push(row);
+            } else if row["pending_commander"].as_i64() == Some(1) {
+                cutoff_pending_commander.push(row);
+            }
+        }
+        directions = eligible;
     }
-    Ok(directions)
+    Ok(SessionDirections {
+        eligible: directions,
+        cutoff_pending_commander,
+    })
 }
 
 /// Unified ask resolution shared by live mirroring and session-end capture
@@ -1410,7 +1440,7 @@ fn resolve_supervisor_asks(
     as_of: Option<chrono::DateTime<Utc>>,
     inherited: &InheritedAskContext,
 ) -> Result<(Vec<Value>, Vec<MergedAskEntry>)> {
-    let directions = query_session_directions(
+    let session_dirs = query_session_directions(
         conn,
         name,
         id,
@@ -1420,14 +1450,20 @@ fn resolve_supervisor_asks(
         as_of,
     )?;
     let refreshed_inherited = refresh_inherited_asks_live(conn, name, id, session, inherited)?;
-    let mut merged = merge_operator_asks(refreshed_inherited, &directions, session, inherited);
+    let mut merged = merge_operator_asks(
+        refreshed_inherited,
+        &session_dirs.eligible,
+        &session_dirs.cutoff_pending_commander,
+        session,
+        inherited,
+    );
     resolve_unbound_replies(
         conn,
         session,
         inherited.same_session_cutoff.as_deref(),
         &mut merged,
     )?;
-    Ok((directions, merged))
+    Ok((session_dirs.eligible, merged))
 }
 
 /// Transport can finish while the pane is busy. Recover that input as evidence
@@ -1527,6 +1563,7 @@ fn capture_prompts(
             fields.remove("reply_text");
             fields.remove("answered_reply_id");
             fields.remove("device_id");
+            fields.remove("pending_commander");
             fields.retain(|_, v| !v.is_null());
         }
         if matches!(row["delivery"].as_str(), Some("uncertain" | "pending")) {
@@ -1546,9 +1583,30 @@ fn capture_prompts(
 /// propagates answers covering newer same-key repeats, retains answered
 /// tombstones while matching unread rows remain in `directions`, and orders
 /// output oldest-first by original time.
+fn retain_newer_tombstone(
+    tombstones: &mut std::collections::HashMap<String, Value>,
+    key: String,
+    tomb: &Value,
+) {
+    let tomb_at = tomb["at"].as_str().unwrap_or_default();
+    let tomb_id = tomb["id"].as_i64().unwrap_or_default();
+    let replace = tombstones.get(&key).is_none_or(|cur| {
+        ask_chrono_cmp(
+            tomb_at,
+            tomb_id,
+            cur["at"].as_str().unwrap_or_default(),
+            cur["id"].as_i64().unwrap_or_default(),
+        ) == std::cmp::Ordering::Greater
+    });
+    if replace {
+        tombstones.insert(key, tomb.clone());
+    }
+}
+
 fn merge_operator_asks(
     inherited_asks: Vec<RefreshedInheritedAsk>,
     directions: &[Value],
+    cutoff_pending_commander: &[Value],
     current_session: &Option<String>,
     inherited: &InheritedAskContext,
 ) -> Vec<MergedAskEntry> {
@@ -1589,39 +1647,47 @@ fn merge_operator_asks(
             inherited_terminal_ids,
         });
     }
-    for direction in directions.iter().rev() {
-        if direction["delivery"] == "settled" {
-            continue;
+    let mut check_suppressed = |row: &Value| -> Option<(i64, String, String)> {
+        if row["delivery"] == "settled" {
+            return None;
         }
-        let Some(id) = direction["id"].as_i64() else {
-            continue;
-        };
-        let text = collapse_ws(direction["reply_text"].as_str().unwrap_or_else(|| {
-            strip_cas_reply_prefix(direction["prompt"].as_str().unwrap_or_default())
+        let id = row["id"].as_i64()?;
+        let text = collapse_ws(row["reply_text"].as_str().unwrap_or_else(|| {
+            strip_cas_reply_prefix(row["prompt"].as_str().unwrap_or_default())
         }));
         let key = text.to_lowercase();
         if key.is_empty() || OPERATOR_ACKS.contains(&key.trim_end_matches(['.', '!', '?'])) {
-            continue;
+            return None;
         }
-        let at = direction["created_at"].as_str().unwrap_or_default();
+        let at = row["created_at"].as_str().unwrap_or_default();
+        let needs_tombstone =
+            row["answered_at"].is_null() || row["pending_commander"].as_i64() == Some(1);
         if let Some(tomb) = inherited.previously_answered_ids.get(&id) {
-            if direction["answered_at"].is_null() {
-                suppressed_unread_tombstones
-                    .entry(key)
-                    .or_insert_with(|| tomb.clone());
+            if needs_tombstone {
+                retain_newer_tombstone(&mut suppressed_unread_tombstones, key, tomb);
             }
-            continue;
+            return None;
         }
         if let Some((prev_at, prev_id, tomb)) = inherited.previously_answered_by_key.get(&key)
             && ask_chrono_cmp(at, id, prev_at, *prev_id) != std::cmp::Ordering::Greater
         {
-            if direction["answered_at"].is_null() {
-                suppressed_unread_tombstones
-                    .entry(key)
-                    .or_insert_with(|| tomb.clone());
+            if needs_tombstone {
+                retain_newer_tombstone(&mut suppressed_unread_tombstones, key, tomb);
             }
-            continue;
+            return None;
         }
+        Some((id, text, key))
+    };
+    // Verified pending Commander rows at or before same_session_cutoff can still
+    // be retargeted into a later cross-session successor, so let them retain
+    // existing answered tombstones without ever creating new candidates.
+    for row in cutoff_pending_commander {
+        let _ = check_suppressed(row);
+    }
+    for direction in directions.iter().rev() {
+        let Some((id, text, key)) = check_suppressed(direction) else {
+            continue;
+        };
         let (status, next_step) = status_and_next_step(
             !direction["answered_at"].is_null(),
             direction["delivery"].as_str(),

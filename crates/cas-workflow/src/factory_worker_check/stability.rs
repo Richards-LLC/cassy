@@ -328,18 +328,21 @@ pub fn rerun_commands(cas_root: &Path, repo: &Path, head: &str, tests: &[Identit
 /// A failed rerun may not leave an earlier overlapping five-pass proof usable.
 /// Only the rerun tests lose credit: a receipt that also covered other tests
 /// keeps them under a receipt of their own (cas-69a0).
-pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) -> Result<()> {
-    if tests.is_empty() { return Ok(()); }
+pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) -> Result<Withdrawn> {
+    let mut withdrawn = Vec::new();
+    if tests.is_empty() { return Ok(withdrawn); }
     for (path, record) in records(cas_root, repo, head)? {
         let Some(proof) = record.test.and_then(|test| test.stability) else { continue };
         if !proof.tests.iter().chain(&proof.inactive).any(|test| tests.contains(test)) { continue; }
-        std::fs::remove_file(path)?;
+        let bytes = std::fs::read(&path)?;
+        std::fs::remove_file(&path)?;
+        withdrawn.push((path, Some(bytes)));
         let mut kept = proof;
         kept.tests.retain(|test| !tests.contains(test));
         kept.inactive.retain(|test| !tests.contains(test));
-        if valid(&kept) { persist(cas_root, &record.repo, &record.head, kept)?; }
+        if valid(&kept) { withdrawn.push(persist(cas_root, &record.repo, &record.head, kept)?); }
     }
-    Ok(())
+    Ok(withdrawn)
 }
 
 /// Non-Rust adapters use the same envelope without claiming Rust crate proof.
@@ -348,10 +351,12 @@ pub fn record(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Res
     if clean_head(repo)? != head || !valid(&proof) {
         bail!("STABILITY_PROOF_INVALID: clean exact tip and nonempty passing test identities required");
     }
-    persist(cas_root, &repo.canonicalize()?, head, proof)
+    persist(cas_root, &repo.canonicalize()?, head, proof)?;
+    Ok(())
 }
 
-fn persist(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result<()> {
+/// Writes the receipt; returns its path and the bytes it replaced.
+fn persist(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result<(PathBuf, Option<Vec<u8>>)> {
     proof.tests.sort();
     proof.tests.dedup();
     let key = hex::encode(Sha256::digest(serde_json::to_vec(&proof.tests)?));
@@ -371,6 +376,7 @@ fn persist(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result
     let mut file = tempfile::NamedTempFile::new_in(path.parent().context("receipt directory")?)?;
     use std::io::Write;
     file.write_all(&serde_json::to_vec(&receipt)?)?;
-    file.persist(path)?;
-    Ok(())
+    let earlier = std::fs::read(&path).ok();
+    file.persist(&path)?;
+    Ok((path, earlier))
 }

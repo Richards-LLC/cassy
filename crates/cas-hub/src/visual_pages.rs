@@ -59,20 +59,17 @@ pub(crate) fn local_page_csp(frame_ancestor: &str) -> String {
         .replace("{frame_ancestor}", frame_ancestor)
 }
 
-/// The CSP for a theme's scene (cas-0625): the page policy plus inline script
-/// in a sandbox that still has no `allow-same-origin`, popups or top
-/// navigation, and without the hub's own origin as a source. With
-/// `default-src 'none'` the scene has no `connect-src`, so no fetch, socket or
-/// beacon, and no worker or child frame; only `data:` assets load.
+/// A theme's scene policy (cas-0625), its own literal so the page policy can
+/// change without moving it: inline script in a sandbox with no
+/// `allow-same-origin`, popups or top navigation, and no hub origin as a
+/// source. With `default-src 'none'` the scene has no `connect-src`, so no
+/// fetch, socket or beacon, and no worker or child frame; only `data:` assets
+/// load.
+const SCENE_CSP_TEMPLATE: &str = "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestor}";
+
+/// The CSP for a theme's scene framed by `frame_ancestor`.
 pub fn scene_csp(frame_ancestor: &str) -> String {
-    PAGE_CSP_TEMPLATE
-        .trim()
-        .replace(
-            "sandbox;",
-            "sandbox allow-scripts; script-src 'unsafe-inline';",
-        )
-        .replace(" 'self'", "")
-        .replace("{frame_ancestor}", frame_ancestor)
+    SCENE_CSP_TEMPLATE.replace("{frame_ancestor}", frame_ancestor)
 }
 
 const SCENE_WRAPPER_SCRIPT: &str = include_str!("scene_wrapper.js");

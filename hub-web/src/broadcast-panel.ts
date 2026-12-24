@@ -14,6 +14,8 @@ export interface BroadcastHost {
   machines(): { id: string; label: string; scopes: readonly Scope[] }[];
   preview(machineId: string, signal: AbortSignal): Promise<BroadcastPreview>;
   send(machineId: string, request: BroadcastSend): Promise<{ recipients: BroadcastRecipient[] }>;
+  /** Once per confirmed broadcast, however many machines or retries it takes. */
+  confirmed(): void;
 }
 
 interface Machine {
@@ -126,6 +128,7 @@ export class BroadcastSheet {
   private async confirm(): Promise<void> {
     if (!this.ready) return;
     this.message = { client_ref: crypto.randomUUID(), text: this.input.value.trim() };
+    this.host.confirmed();
     await this.deliver();
   }
 

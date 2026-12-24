@@ -29,6 +29,7 @@ async function open(previews: Record<string, () => Promise<BroadcastPreview>>, s
     machines: () => Object.keys(previews).map(id => ({ id, label: id.toUpperCase(), scopes: scopes[id] ?? CONTROL })),
     preview: vi.fn((id: string) => previews[id]!()),
     send: vi.fn(send),
+    confirmed: vi.fn(),
   };
   const sheet = new BroadcastSheet(host);
   sheet.open();
@@ -93,6 +94,7 @@ it("shows each recipient's own result and retries a lost answer under the same r
   const [first, again] = host.send.mock.calls.filter(([id]) => id === "mac").map(([, request]) => request);
   expect(again).toEqual(first);
   expect(host.send).toHaveBeenCalledTimes(4);
+  expect(host.confirmed).toHaveBeenCalledOnce();
   expect($('[data-act="retry"]')).toBeNull();
 });
 

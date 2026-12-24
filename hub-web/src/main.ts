@@ -1683,6 +1683,7 @@ function openBroadcast(): void {
     machines: () => [...machines.values()].map(({ id, label, scopes }) => ({ id, label, scopes })),
     preview: (machineId, signal) => launchConnection(machineId).previewBroadcast(signal),
     send: (machineId, request) => launchConnection(machineId).sendBroadcast(request),
+    confirmed: () => countUsage("broadcast.send"),
   }));
   void broadcastSheet.then(sheet => sheet.open()).catch(() => {
     broadcastSheet = undefined;

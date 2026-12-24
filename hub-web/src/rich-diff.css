@@ -1,0 +1,46 @@
+/* Base row and tint rules live in rich-content.css; .rich-diff scoping wins whichever loads first. */
+.rich-diff pre { display: grid; min-width: 0; grid-template-columns: minmax(max-content, 1fr); align-content: start; }
+.rich-diff .diff-numbers { width: auto; padding-inline-end: 2ch; font-variant-numeric: tabular-nums; user-select: none; }
+.rich-diff .diff-line[data-change="empty"] { background: var(--bg-hover); user-select: none; }
+.rich-diff .diff-word { border-radius: calc(2 * var(--space-unit)); color: inherit; text-decoration: none; }
+.rich-diff ins.diff-word { background: color-mix(in srgb, var(--state-ok) 24%, transparent); }
+.rich-diff del.diff-word { background: color-mix(in srgb, var(--crit-bg) 24%, transparent); }
+
+/* Same roles as code-frame.css, for a diff mounted outside a code frame. */
+.rich-diff .syntax-keyword { color: var(--color-verdict); }
+.rich-diff .syntax-string { color: color-mix(in oklab, var(--color-action) 60%, var(--ink)); }
+.rich-diff .syntax-comment { color: var(--ink-mid); }
+.rich-diff .syntax-literal { color: var(--ink); font-weight: var(--weight-semibold); }
+/* The word tint sits on the line tint; only full ink stays readable on both. */
+.rich-diff .diff-word > span { color: var(--ink); }
+
+.diff-layout { display: none; }
+.diff-layout button { min-height: var(--button-height); padding-inline: var(--space-2); background: var(--sheet-bg); color: var(--ink); font: var(--weight-medium) var(--fs-xs)/var(--line-ui) var(--font-ui); }
+.diff-layout button[aria-pressed="true"] { background: var(--bg-active); color: var(--color-action); }
+.rich-diff :is(button, summary, pre):focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: calc(-1 * var(--focus-ring-width)); }
+
+/* Each side scrolls alone. Unwrapped rows are one line tall on both, so they stay level. */
+.diff-body[data-layout="split"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.diff-body[data-layout="split"] > pre + pre { border-inline-start: var(--line-width) var(--line-style) var(--line-subtle); }
+
+/* Wrapped rows differ in height, so both sides share one set of row tracks. */
+.code-frame[data-wrap="true"] .rich-diff pre { grid-template-columns: minmax(0, 1fr); }
+.code-frame[data-wrap="true"] .diff-body[data-layout="split"] > pre { grid-row: 1 / span var(--diff-rows); grid-template-rows: subgrid; }
+
+@media (min-width: 60rem) {
+  .diff-layout { display: flex; gap: var(--space-1); padding: var(--space-1) var(--space-2); }
+  /* Two columns need the whole thread measure; either layout keeps it, so the switch never moves. */
+  .thread .turn:has(.rich-diff) { max-width: 100%; }
+}
+@media (max-width: 53rem), (pointer: coarse) {
+  .diff-layout button { min-height: var(--rail-item-min); }
+  .rich-diff details > summary { padding-block: calc((var(--rail-item-min) - 1lh) / 2); }
+}
+@media (forced-colors: active) {
+  .rich-diff ins.diff-word { text-decoration: underline; }
+  .rich-diff del.diff-word { text-decoration: line-through; }
+  .rich-diff :is(.syntax-keyword, .syntax-string, .syntax-comment, .syntax-literal) { color: CanvasText; }
+}
+@media print {
+  .diff-layout { display: none; }
+}

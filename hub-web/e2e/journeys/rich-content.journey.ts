@@ -1206,7 +1206,6 @@ for (const variant of variants) {
         await shot(page, testInfo, "chart");
         await tiles.nth(2).click();
         await expect(page.getByRole("dialog", { name: "launch.diff", exact: true })).toBeVisible();
-        await stage.getByText(/^Show diff/).click();
         await expect(stage.getByTestId("rich-diff").getByText("launchWithEvidence()")).toBeVisible();
         expect(await fits(page)).toBe(true);
         await shot(page, testInfo, "diff");

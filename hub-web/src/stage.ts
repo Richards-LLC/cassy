@@ -118,6 +118,9 @@ for (const kind of ["diagram", "chart", "diff"] as const) registerStageViewer(ki
   if (host.signal.aborted) return;
   const sheet = viewport.ownerDocument.createElement("div"); sheet.className = "stage-figure";
   sheet.append(figure); viewport.replaceChildren(sheet);
+  // A long diff is folded in a reply to spare the thread; the Stage was opened to read it.
+  const fold = figure.querySelector<HTMLDetailsElement>(":scope > details");
+  if (fold) fold.open = true;
 });
 registerStageViewer("live", async (viewport, item, host) => {
   const url = await host.url();

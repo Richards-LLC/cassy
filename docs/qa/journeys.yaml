@@ -3979,6 +3979,42 @@ bug_families:
     tasks: [cas-0f78d589]
     invariants: [HUB-J3-GOAL]
     journeys: [HUB-J3]
+  collapsed-diff-print:
+    title: A collapsed diff lost its lines in print
+    statement: Print a reply holding a mermaid fence and a diff longer than 24 lines without opening the diff. Every diff line is on the page at 390x844 and 844x390, in light and dark, and the strict print-loss check passes.
+    tasks: [cas-643389c1]
+    invariants: [HUB-J22-GOAL]
+    journeys: [HUB-J22]
+  pdf-stage-search-focus:
+    title: PDF search focus ring clipped in the Stage
+    statement: Open a PDF from its reply card and focus search. The complete outline fits inside the Stage well at 1280×800 and 390×844.
+    tasks: [cas-e524940e]
+    invariants: [HUB-J22-REPLY-FILES]
+    journeys: [HUB-J22]
+  printed-conversation-clipped:
+    title: A printed conversation was cut to one page
+    statement: Print a conversation taller than the window to a real PDF, with its long diff folded and opened, at 390x844 and 844x390, in light and dark, on Letter portrait and landscape. The PDF text holds the heading and every diff line from the file headers to the last, over as many pages as it takes. Read the PDF, because page text in print media includes clipped lines.
+    tasks: [cas-2aae6a5b]
+    invariants: [HUB-J22-GOAL]
+    journeys: [HUB-J22]
+  reply-contact-sheet-refusals:
+    title: Refused contact-sheet sources merged into one line
+    statement: When a machine refuses reply images in a contact sheet, each source gets its own wrapping row. A mixed sheet counts its remaining images and opens them in the Stage. An all-refused sheet has no image-group label.
+    tasks: [cas-bd380ab1]
+    invariants: [HUB-J22-REPLY-IMAGES]
+    journeys: [HUB-J22]
+  reply-file-html-embedded-content:
+    title: An HTML file card lost the file's embedded styles, inline SVG and clips under Commander's own page policy
+    statement: The preview was a sanitized srcdoc frame, which inherits Commander's style-src and media-src, so every embedded style and data clip was blocked and SVG was stripped. The machine now serves the file as a sandboxed page under the file's own response policy, with no hub source and no sibling, in both the card and Open.
+    tasks: [cas-28f052f6]
+    invariants: [HUB-J22-REPLY-FILES]
+    journeys: [HUB-J22]
+  video-studio-frame-step-after-seek:
+    title: Video Studio frame steps jump seconds after a seek before first playback
+    statement: Open a clip with a chapter file, jump to a later chapter or scrub the timeline, and wait for the new frame. Forward and Back one frame should each move at most one frame. Timing samples must come from uninterrupted playback.
+    tasks: [cas-d994f611]
+    invariants: [HUB-J22-GOAL]
+    journeys: [HUB-J22]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

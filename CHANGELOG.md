@@ -7,6 +7,155 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.30.0] - 2026-12-25
+
+### Fixed — CI
+
+- **Full CI panic coverage and archive budget** — Both release panic targets select the relocated MCP dispatch tests and the UTF-8 regression. Hosted archive jobs allow 45 minutes for a cold build, with 13 more minutes when the job can adopt a heavy-slot archive first.
+
+### Added — Commander
+
+- **One Stage for everything a reply sends** — Was: an image opened in one
+  dialog, a file card in another and a report page in a new browser tab, and
+  each showed a single file. Now: every image, page, PDF and clip of a reply
+  opens in the same full-screen Stage, with a filmstrip of that reply along the
+  bottom; ← and → walk it and Escape returns to where you were reading.
+- **A closer look at screenshots** — Was: an enlarged image could be zoomed
+  and panned. Now: it also jumps to actual size or to the full width of the
+  screen, and a loupe magnifies whatever is under the pointer.
+- **Four ways to compare Before and After** — Was: a swipe divider or the two
+  pictures side by side. Now: swipe, 2-up, onion skin (fade After over Before
+  with the slider) and difference (only what changed stays lit), in the reply
+  and full-screen; in a narrow reply or on a phone 2-up stacks the pictures so
+  neither is a sliver.
+- **Contact sheets** — Was: several screenshots in a row stacked one under
+  another down the conversation. Now: three or more share one grid, and tapping
+  any of them opens the Stage on that picture.
+- **Video opens in a studio with chapters and frame stepping** — Was: a clip
+  opened full size with the browser's own controls. Now: it plays under its own
+  timeline, with a chapter for each named cue of the `.vtt` file beside it, one
+  frame back or forward on `,` and `.`, speed from 0.5× to 2×, and loop.
+- **Before and After clips play side by side** — Was: two clips opened one at a
+  time. Now: two clips sent one after the other and named alike but for
+  "before" and "after" open as one comparison, kept level from one set of
+  controls.
+- **Sound shows its waveform** — Was: a sound clip was the browser's audio bar.
+  Now: its card is Play, the waveform and the time, and it opens full size to
+  scrub over the waveform, with a mark and a stop for each chapter.
+- **A clip's card says how long it runs** — Was: a clip's card was blank until
+  played. Now: it shows the clip's first frame, its length and how many
+  chapters it names.
+- **PDFs open as a full document viewer** — Was: a PDF showed at most 20 soft
+  640-pixel page pictures. Now: every page draws sharp at the screen's own
+  resolution as you reach it, with selectable text, search, page thumbnails and
+  zoom on desktop and phone, and the inline preview states the page count.
+- **Message all your supervisors at once** — Was: a standing instruction for
+  several live supervisors had to be sent to each conversation. Now: Commands
+  has "Message all your supervisors". It lists every live supervisor you own by
+  machine and project, sends once you confirm, and shows whether each one was
+  delivered, queued, offline or failed. On a machine enrolled in an account,
+  only a browser enrolled in the same account can reach its supervisors.
+- **Fuller Markdown in replies** — Was: quotes, rules, struck text, task lists
+  and lists past two levels showed their raw markers, and images in a Markdown
+  file preview showed as source. Now: all of them render, and a file preview
+  loads the images it names, relative to the file.
+- **Decks play a delivery in order** — Was: a reply's pictures, pages and
+  fences were separate cards the operator opened one at a time. Now: a `deck`
+  fence shows a card listing its items, and Play deck opens the Stage with each
+  item's caption and a progress rail; → and ←, or a swipe on the caption bar on
+  a phone, walk images, pages, clips, PDFs, charts, diagrams and diffs from
+  first to last.
+- **Live HTML runs in the reply** — Was: HTML ran only from a published
+  artifact or a file on the machine. Now: an `html live` fence runs in the
+  reply in the same sandbox as a machine page, sized to its content up to 80%
+  of the screen, with Open in Stage and Source; nothing is uploaded or stored,
+  and a machine that has not updated shows the source.
+- **Diagrams, charts and diffs open in the Stage** — Was: they could only be
+  read in the reply bubble. Now: each has Open in Stage and walks with the
+  reply's pictures, PDFs, pages and clips in the one full-screen viewer.
+- **Diagrams zoom and pan** — Was: a Mermaid diagram in a reply was a fixed
+  picture, refused past 200 edges, with its links removed. Now: zoom with the
+  buttons under it, a pinch, or the wheel once the diagram is in use, drag to
+  pan, and Fit to return; diagrams draw up to 2,000 edges and keep their web
+  links.
+- **Five more chart kinds** — Was: a `chart` fence drew a line or bar chart of
+  at most two series and 24 points in a fixed 320×250 drawing. Now: it also
+  draws area, stacked, scatter, donut and sparkline charts, takes eight series
+  and 256 points, fills the reply's width, and shows the exact values under
+  the pointer or the arrow keys.
+- **Diffs read side by side** — Was: a code diff in a reply or a changed-file
+  card was one column of plain text tinted line by line. Now: wide screens show
+  old beside new with a Side by side / Unified switch, the words that changed
+  are marked inside each edited line, and code takes its file's syntax colors.
+  Phones keep one unified column that scrolls inside its own frame.
+
+### Fixed — Commander
+
+- **HTML file cards keep their styling, drawings and clips** — Was: an HTML file a reply named by path showed as unstyled text in its card and in Open, because Commander's own page policy applied to the preview and blocked the file's embedded CSS and `data:` video, and inline SVG was stripped. Now: the machine serves the file as a sandboxed page under the file's own policy, so its embedded styles, inline SVG, `data:` images, fonts and WebM clips show in both views and follow Commander's light or dark scheme. Scripts, forms, top-level navigation and every network request stay blocked.
+- **A printed conversation runs onto every page it needs** — Was: printing an
+  open conversation gave one page, cut to the part on screen, so headings and
+  diff lines were missing. Now: paper and PDF carry the loaded conversation from
+  its first line to its last.
+- **A folded diff prints in full** — Was: a long diff left folded in a reply
+  printed as one "Show diff · 29 lines" line. Now: paper and PDF show the
+  whole diff.
+- **Release checks pick the right journeys again** — Was: a source file with
+  `value! / total` in it made a one-journey change select all 30 Commander
+  journeys. Now: only the journeys that change touches are selected, and edits
+  to the live-page bridge or the operator reply guide run the Commander checks
+  that read them.
+- **Refused contact-sheet images stay readable** — Each refused image shows its
+  source on a separate row. The sheet counts the remaining images, which still
+  open in the Stage.
+- **Video Studio steps one frame after seeking** — After opening a clip and
+  jumping to a chapter or scrubbing the timeline, the frame controls move a
+  single step in either direction before playback starts.
+- **PDF search shows its full focus ring** — The Stage leaves room for all four edges on desktop and phone.
+
+### Added — QA
+
+- **Headless Android walks** — Was: each Android QA pass rebuilt its own boot
+  script and drove raw `adb`, and workers took turns on one emulator. Now:
+  `cas qa android` leases read-only headless emulators on separate ports,
+  restores warm snapshots, reads screens as a short numbered index, and turns a
+  YAML recipe into an evidence bundle that `cas qa ledger check` accepts.
+- **Android release check** — Was: nothing caught a test-only flag on its way to
+  release. Now: `cas qa android check-release` refuses debuggable builds,
+  cleartext rules and screenshot or biometric bypasses in a project or APK.
+
+### Changed — Commander
+
+- **Reports run in the conversation at their own height** — Was: an HTML page
+  in a reply was a still picture of itself in a fixed 440px box. Now: published
+  and local pages share one frame where their scripts, buttons and charts work,
+  and it is as tall as the page, up to 80% of the screen.
+- **Pictures keep their shape** — Was: every image and before/after pair sat in
+  a 16:9 box, so phone screenshots were letterboxed, and an `https` image
+  stayed text. Now: each shows at its own shape, `https` images load, and local
+  video, sound, SVG and AVIF files named by path become cards.
+- **Agent pages run script on the machine's page route** — Was: an HTML page
+  was served scriptless with no network, and a page named by path could load
+  nothing beside itself. Now: a page runs script, canvas, WebGL and CDN
+  libraries in a sandbox with no access to Commander or the top window, and a
+  local `report.html` loads the `./assets/app.js`, `./data.json` and other
+  pages in its own folder without an upload.
+- **Local clips, sound, SVG and AVIF open from a path** — Was: only PNG, JPEG,
+  GIF, WebP, PDF, HTML and Markdown files up to 10 MiB became a card. Now: MP4,
+  WebM, MP3, WAV, M4A, Ogg, Opus, SVG and AVIF do too, at any size, and seek by
+  byte range.
+- **Media stays loaded for a working session** — Was: media tickets lasted 5
+  minutes, page tickets 10, and every byte was refetched. Now: both last 8
+  hours, published files are cached privately on the device, and a reply may
+  show a remote `https` image.
+
+### Fixed — Android QA snapshots
+
+- **Preserve replacement emulators during snapshot loads** — Refuse a load if the AVD or writable mode changes while the command waits for the host lock.
+
+### Changed — Factory
+
+- **OpenCode has a default model** — Was: starting an OpenCode worker or supervisor without naming a model was refused. Now: it starts on `deepseek/deepseek-flash` at high effort. That model is hosted by DeepSeek in China, so project code leaves the machine. No lane picks OpenCode by itself.
+
 ## [5.29.0] - 2026-12-24
 
 ### Fixed — Factory

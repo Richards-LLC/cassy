@@ -10,7 +10,7 @@ const CARD_BARS = 96, STAGE_BARS = 240;
 const SVG = "http://www.w3.org/2000/svg";
 
 /** The loudest sample in each of `count` equal stretches, as a share of the loudest of all. */
-export function peaks(samples: Float32Array, count: number): number[] {
+function peaks(samples: Float32Array, count: number): number[] {
   const levels = new Array<number>(count).fill(0), size = samples.length / count;
   for (let at = 0; at < count; at++) {
     const end = Math.min(samples.length, Math.floor((at + 1) * size));
@@ -58,7 +58,7 @@ export function audioStrip(viewport: HTMLElement, player: HTMLAudioElement, url:
 }
 
 /** A sound clip at full size: its waveform to scrub, a mark and a stop for each chapter, speed and loop. */
-export async function audioViewer(viewport: HTMLElement, item: StageItem, host: StageHost): Promise<StageViewer> {
+async function audioViewer(viewport: HTMLElement, item: StageItem, host: StageHost): Promise<StageViewer> {
   const document = viewport.ownerDocument;
   const url = await host.url();
   const player = document.createElement("audio"); player.preload = "auto";

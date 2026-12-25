@@ -19,7 +19,7 @@ const seconds = (stamp: string) => stamp.replace(",", ".").split(":").reduce((to
 const lengthOf = (player: HTMLMediaElement) => Number.isFinite(player.duration) ? player.duration : 0;
 
 /** The named cues of a WebVTT file in time order; its header, notes, styles and unnamed cues are left out. */
-export function parseChapters(source: string): Chapter[] {
+function parseChapters(source: string): Chapter[] {
   const chapters: Chapter[] = [];
   for (const block of source.replace(/^\uFEFF/, "").split(/\r?\n(?:[ \t]*\r?\n)+/)) {
     const lines = block.split(/\r?\n/);
@@ -227,7 +227,7 @@ export async function opened(players: readonly HTMLMediaElement[], urls: readonl
  * it, a frame at a time, at half to twice the speed, looped. A Before and
  * After pair plays side by side from the one set of controls.
  */
-export async function videoViewer(viewport: HTMLElement, item: StageItem, host: StageHost): Promise<StageViewer> {
+async function videoViewer(viewport: HTMLElement, item: StageItem, host: StageHost): Promise<StageViewer> {
   const document = viewport.ownerDocument;
   const sides = item.before ? [item.before, item] : [item];
   const urls = await Promise.all(sides.map(side => host.url(side)));

@@ -453,14 +453,21 @@ for (const [index, variant] of variants.entries()) {
           await page.mouse.wheel(0, delta);
           await expect(preview).toHaveAttribute("data-preview-state", "ready");
           // The player is named for its file, as the card's preview box names "<file> preview".
+          // A sound clip's player is unseen: its own strip stands in for the browser's controls.
           const player = log.getByLabel(name, { exact: true });
-          await expect(player).toBeVisible();
-          await expect(player).toHaveAttribute("preload", "none");
-          // The video deliberately expires once; the replacement resumes the user's play.
-          await player.evaluate((node: HTMLMediaElement) => node.play().catch(() => undefined));
+          const play = name.endsWith(".wav") ? preview.getByRole("button", { name: "Play", exact: true }) : undefined;
+          await expect(play ?? player).toBeVisible();
+          // The card reads how long the clip runs before it plays, and a video says so.
+          // The video's first ticket has expired, so this is its replacement.
+          await expect.poll(() => player.evaluate((node: HTMLMediaElement) => node.duration)).toBeGreaterThan(0);
+          if (play) await play.click();
+          else {
+            await expect(preview.getByText(/^\d+:\d\d$/)).toBeVisible();
+            await player.evaluate((node: HTMLMediaElement) => node.play().catch(() => undefined));
+          }
           await expect.poll(() => player.evaluateAll((nodes) => nodes.some((node) => {
             const media = node as HTMLMediaElement;
-            return media.readyState > 0 && (!media.paused || media.currentTime > 0 || media.ended);
+            return media.readyState > 0 && (!media.paused || media.played.length > 0 || media.ended);
           }))).toBe(true);
           expect(await player.evaluate((node: HTMLMediaElement) => { node.pause(); return node.duration; })).toBeGreaterThan(0);
         }

@@ -4864,6 +4864,9 @@ invariants:
   HUB-J22-CHART-FENCES:
     statement: Bounded chart JSON fences lazily render labeled, accessible line and grouped bar SVG in theme colors, retain exact source and table values, and preserve invalid or oversized input as code on desktop and phone in light and dark.
     check: Run rich-chart.test.ts and the chart fences parts of rich-content.journey.ts; set REPLY_CHART_QA to the task artifacts directory for desktop/390px light/dark line and bar screenshots, then inspect labels, contrast and overflow.
+  HUB-J22-DECK-LIVE-STAGE:
+    statement: A deck fence plays its items in order in the Stage with each item's title, caption and a progress rail, by arrow key and by a swipe on its bar, and stops at its ends. A live HTML fence runs in the reply in the machine's opaque page frame with nothing uploaded or stored, sized by the bridge up to 80dvh and following Commander's scheme after the HTML runs; it cannot read Commander's storage or document. A diagram, chart, diff and live page open in the Stage from their frame and walk with the reply's other items. A malformed deck, and live HTML on a machine with no live page, stay source.
+    check: Run the HUB-J22 decks, live HTML and fences cases of rich-content.journey.ts at 1280x800 and 390x844, the deck case of stage.test.ts, the fence fallback and reply reference cases of markdown-renderer.test.ts, and visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_thread. Set REPLY_STAGE_QA to the task artifacts directory for card and Stage screenshots.
   HUB-J22-REPLY-COMPARE:
     statement: Consecutive Before/After Markdown images share a fixed comparison viewport before loading. Different sizes fit without stretching; mouse, touch and keyboard operate the divider; 2-up stacks Before over After, each in the wider picture's shape, where the comparison is narrower than 30rem, as in the thread at both sizes, and sets them side by side in the desktop Stage; only 2-up changes the reply's height, onion skin fades After with the slider, difference blends the two so equal pixels go black, and tapping either picture opens the one comparison in the Stage with focus return. Other alt text, intervening prose and refused images preserve the usual presentation.
     check: Run the HUB-J22 before and after screenshots cases at 1280x800 and 390x844 plus markdown-renderer pairing and refusal coverage. Set REPLY_COMPARE_QA to the task artifacts directory for swipe, 2-up, onion skin, difference and Stage captures. The desktop case covers project screenshot and artifact references; the touch case covers admitted absolute file paths.
@@ -6978,9 +6981,13 @@ journeys:
   - Compare consecutive Before/After screenshots by dragging, keyboard, 2-up, onion skin or difference, then open the comparison in the Stage
   - Play video and audio on demand; unavailable files keep Open
   - Scroll a failed thumbnail out of the DOM, reconnect while it is cached, and scroll back to the recovered image
+  - Play a five-item deck from its card to its last item by arrow key or a swipe on its bar
+  - Run a live HTML fence in the reply, read its source and open it in the Stage
+  - Open a diagram, a chart and a diff in the Stage and walk between them
   owner_groups: [commander_runtime, commander_dependencies]
   owners:
   - hub-web/src/markdown-renderer.ts
+  - hub-web/src/rich-deck.ts
   - hub-web/src/code-frame.ts
   - hub-web/src/scroll-region.ts
   - hub-web/src/code-frame.css
@@ -7007,7 +7014,7 @@ journeys:
   - hub-web/e2e/journeys/rich-content.journey.ts
   - hub-web/playwright.rich-content-hub.config.ts
   - hub-web/scripts/rich-content-visual-qa.mjs
-  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES, HUB-J22-CHART-FENCES, HUB-J22-REPLY-FILES, HUB-J22-REPLY-COMPARE]
+  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES, HUB-J22-CHART-FENCES, HUB-J22-REPLY-FILES, HUB-J22-REPLY-COMPARE, HUB-J22-DECK-LIVE-STAGE]
   traffic:
     share_pct: null
     basis: New evidence-reading journey; no per-journey usage instrumentation.

@@ -50,7 +50,6 @@ test("HUB-J4 a long older reply keeps its answer and expands on the phone withou
 
   await journey.stage("Reload keeps this message expanded on the same device", async () => {
     await page.reload();
-    await openConversation(page, "cas-src");
     await expect(reply.getByRole("button", { name: "Show less", exact: true })).toHaveAttribute("aria-expanded", "true");
     await expect(reply.getByRole("link", { name: "Read the complete report" })).toHaveCount(1);
   });

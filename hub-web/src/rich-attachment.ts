@@ -32,8 +32,21 @@ type FetchFile = (file: ArtifactRef) => Promise<ArtifactViewResult | undefined>;
 
 /** The files of a turn the Stage can show: everything previewed inline, and a published page. */
 export function stageItems(files: readonly ArtifactRef[], fetchView: FetchFile, fetchOriginal?: FetchFile): StageItem[] {
-  return files.filter(file => previewed(file) || mimeOf(file) === "text/html")
-    .map(file => ({ file, fetchView: () => fetchView(file), ...(fetchOriginal ? { fetchOriginal: () => fetchOriginal(file) } : {}) }));
+  return pairClips(files.filter(file => previewed(file) || mimeOf(file) === "text/html")
+    .map(file => ({ file, fetchView: () => fetchView(file), ...(fetchOriginal ? { fetchOriginal: () => fetchOriginal(file) } : {}) })));
+}
+
+/** Two clips drawn one after the other, named alike but for "before" and "after", open as one synced comparison. */
+export function pairClips(items: readonly StageItem[]): StageItem[] {
+  const rest = (item: StageItem | undefined, word: RegExp) => item && !item.before && mimeOf(item.file).startsWith("video/") && word.test(item.file.name) ? item.file.name.replace(word, "") : undefined;
+  const paired: StageItem[] = [];
+  for (const item of items) {
+    const before = paired.at(-1), name = rest(item, /after/i);
+    // `kind` keeps the pair out of the picture comparison, which is what a Before alone would name.
+    if (before && name !== undefined && name === rest(before, /before/i)) paired[paired.length - 1] = { ...item, kind: "video", before };
+    else paired.push(item);
+  }
+  return paired;
 }
 
 /** Reserve media's final viewport before any lazy code, URL or bytes arrive. `gallery` is the turn the Stage walks. */
@@ -78,7 +91,7 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
     if (previewReason) return;
     event.preventDefault();
     const turn = options.gallery?.() ?? [];
-    const at = turn.findIndex(item => item.file.artifact_id === file.artifact_id);
+    const at = turn.findIndex(item => [item, item.before].some(side => side?.file.artifact_id === file.artifact_id));
     const items = (at < 0 ? [{ file, fetchView }] : turn).map(item => ({ ...item, thumb: item.thumb ?? shown(item.file.artifact_id) }));
     void import("./stage").then(({ openStage }) => {
       if (!sheet.isConnected) return;
@@ -110,6 +123,9 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
     viewport.previewStateChanged?.("waiting");
   };
   void installPreview(document).catch(chunkFailed);
+  // A clip's studio names itself to the Stage as it loads, ahead of the first press; until then the Stage has a plain player.
+  if (mime.startsWith("video/")) void import("./stage-video").catch(() => {});
+  else if (mime.startsWith("audio/")) void import("./stage-audio").catch(() => {});
   viewport.previewStateChanged = (state) => {
     const failed = state === "waiting" || state === "failed";
     previewReason = failed ? viewport.dataset.previewReason ?? "" : "";

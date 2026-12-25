@@ -616,10 +616,12 @@ async fn local_files_frame_pages_with_their_siblings_and_stream_large_media_by_r
     // A sandboxed page's own requests carry an opaque origin.
     let get = |path: String| f.app.clone().oneshot(Request::get(path).header("origin", "null").body(Body::empty()).unwrap());
 
-    // Markdown is drawn by Commander from inert text. An HTML file's media
-    // ticket only names it: its bytes are a page, never text at the hub origin.
+    // Markdown and a clip's chapter file are read by Commander from inert
+    // text. An HTML file's media ticket only names it: its bytes are a page,
+    // never text at the hub origin.
+    let chapters = write("walk.vtt", b"WEBVTT\n\n00:00.000 --> 00:05.000\nIntro\n");
     let mut content = Vec::new();
-    for (path, name, mime, served) in [(&notes, "notes.md", "text/markdown", StatusCode::OK), (&report, "report.html", "text/html", StatusCode::NOT_FOUND)] {
+    for (path, name, mime, served) in [(&notes, "notes.md", "text/markdown", StatusCode::OK), (&chapters, "walk.vtt", "text/vtt", StatusCode::OK), (&report, "report.html", "text/html", StatusCode::NOT_FOUND)] {
         let (status, ticket) = f.call("POST", &artifact(&file_id(path), "ticket"), None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!((ticket["name"].as_str().unwrap(), ticket["mime"].as_str().unwrap()), (name, mime));
@@ -630,7 +632,7 @@ async fn local_files_frame_pages_with_their_siblings_and_stream_large_media_by_r
             assert_eq!(response.headers()["content-type"], "text/plain; charset=utf-8");
             assert!(response.headers().get_all("content-security-policy").iter().any(|policy| policy == "default-src 'none'; sandbox"));
             assert_eq!(response.headers()["cache-control"], "private, no-store", "a file on disk can change");
-            assert_eq!(axum::body::to_bytes(response.into_body(), 1024).await.unwrap().as_ref(), b"# Notes");
+            assert_eq!(axum::body::to_bytes(response.into_body(), 1024).await.unwrap().as_ref(), std::fs::read(path).unwrap());
         }
     }
 

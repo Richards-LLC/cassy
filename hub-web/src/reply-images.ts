@@ -11,6 +11,7 @@
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
 import { contactSheet, imageCompare } from "./image-compare";
+import { pairClips } from "./rich-attachment";
 import type { StageItem, StageSource } from "./stage";
 
 /** A reply's openers and what each shows, so its pictures and file cards share the Stage's filmstrip. */
@@ -54,14 +55,16 @@ function replyStage(pressed: HTMLElement): { items: StageItem[]; index: number }
     if (at < 0) at = items.push(item) - 1;
     if (node === pressed) index = at;
   }
-  return { items, index };
+  // Either clip of a Before and After pair opens the one comparison.
+  const chosen = items[index], paired = pairClips(items);
+  return { items: paired, index: Math.max(0, paired.findIndex(item => item === chosen || item.before === chosen || item.file === chosen?.file)) };
 }
 
 const IMAGE_PATH = /\.(png|jpe?g|webp|gif|avif|svg)$/i;
 const REMOTE_IMAGE = /^https:\/\/[^\s/@]+(?:[/?#]|$)/i;
 const PATH_CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 
-function base64Url(text: string): string {
+export function base64Url(text: string): string {
   let binary = "";
   for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

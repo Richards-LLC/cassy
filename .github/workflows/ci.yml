@@ -334,7 +334,8 @@ jobs:
       cancel-in-progress: true
     env:
       PR_INPUTS: >-
-        ["hub-web", "docs", "cas-cli/Cargo.toml", "crates/cas-hub/src", "crates/cas-operator-crypto", "scripts",
+        ["hub-web", "docs", "cas-cli/Cargo.toml",
+        "cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md", "crates/cas-hub/src", "crates/cas-operator-crypto", "scripts",
         "DESIGN.md", "package.json", "package-lock.json", ".npmrc", ".gitattributes", ".gitmodules",
         ".gitignore", ".node-version", ".nvmrc", "tsconfig.json"]
     steps:

@@ -194,6 +194,9 @@ class SourceTree:
 # These are source import statements, not strings passed to page.goto. The
 # catalog Touches fields provide the explicit bridge to browser-owned modules.
 IMPORT_RE = re.compile(r"\b(?:import|export)\s+(?:[^;]*?\s+from\s*)?[\"'](\.[^\"']+)[\"']", re.MULTILINE)
+EXPRESSION_WORDS = ("return", "throw", "case", "yield", "void", "typeof", "delete", "await")
+
+
 def mask_comments(text: str, strings: bool = False) -> str:
     """Mask lexical literals without mistaking regex quotes/braces for code.
 
@@ -242,7 +245,7 @@ def mask_comments(text: str, strings: bool = False) -> str:
             previous = "literal"
             continue
         if char == "/" and (previous in ("", "(", "[", "{", "=", ":", ",", ";", "!", "?", "&", "|", ">")
-                            or previous in ("return", "throw", "case", "yield", "void", "typeof", "delete", "await")):
+                            or previous in EXPRESSION_WORDS):
             index += 1
             in_class = False
             while index < len(text) and text[index] != "\n":
@@ -263,6 +266,11 @@ def mask_comments(text: str, strings: bool = False) -> str:
                 raise ValueError("Unterminated regex literal")
             mask(start, index)
             previous = "literal"
+            continue
+        if (char == "!" and index and not text[index - 1].isspace() and previous not in EXPRESSION_WORDS
+                and (previous in (")", "]", "literal") or word_token.fullmatch(previous))):
+            # TypeScript's postfix `value!` is still an operand: a slash after it divides.
+            index += 1
             continue
         word = word_token.match(text, index)
         if word:

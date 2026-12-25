@@ -78,6 +78,9 @@
 @media print {
   .code-frame-actions, .code-frame-status { display: none; }
   .code-frame-content { max-height: none; overflow: visible; }
+  /* Paper cannot open "Show diff": a collapsed diff prints its source instead. */
+  .code-frame-content:has(> .rich-diff > details:not([open])) > .rich-diff { display: none; }
+  .code-frame-content:has(> .rich-diff > details:not([open])) > pre.markdown-code { display: block; }
   .code-frame .code-frame-content pre.markdown-code { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
 }
 

@@ -39,6 +39,10 @@ WEB_INPUTS = (
     # The scene wrapper the journey hub double serves (e2e/journeys/hub-double-runtime.ts).
     'crates/cas-hub/src/scene_wrapper.html',
     'crates/cas-hub/src/scene_wrapper.js',
+    # The live-page bridge the journey and preview hub doubles serve.
+    'crates/cas-hub/src/stage_bridge.js',
+    # The fence contract hub-web/src/markdown-renderer.test.ts checks replies against.
+    'cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md',
     # Where hub-web/scripts/firework-strips.mjs draws the firework design strips.
     'docs/design/commander/2026-12-07-firework-shows/',
     # The user-journey catalog the Commander journeys implement.

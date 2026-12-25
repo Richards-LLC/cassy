@@ -874,12 +874,15 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await tab.getByTitle("foreign host", { exact: true }).evaluate((frame) => frame.remove());
     });
 
+    const stagedCard = fileCard(tab, "Gate report.html");
+    const hostileStage = tab.getByRole("dialog", { name: "Flagged page.html", exact: true });
     await journey.stage(`Open the page in the Stage and in its own tab, still sandboxed (${name})`, async () => {
       // The card opens the Stage: the page full-bleed, the turn's other page one step away.
-      await fileCard(tab, "Gate report.html").click();
+      await stagedCard.click();
       const stage = tab.getByRole("dialog", { name: "Gate report.html", exact: true });
       await expect(stage).toBeVisible();
       await expect(stage.locator(".stage-position")).toHaveText("1 / 2");
+      await expect(stage.locator("iframe")).toHaveAttribute("sandbox", PAGE_SANDBOX);
       await expect(stage.frameLocator("iframe").getByRole("heading", { name: "Gate report" })).toBeVisible();
       const opened = tab.waitForEvent("popup");
       await stage.getByRole("button", { name: "Open original", exact: true }).click();
@@ -888,23 +891,12 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await expect(popup.getByRole("heading", { name: "Gate report" })).toBeVisible();
       expect(hub.artifactRequests, "the raw stored file is never opened").toEqual([]);
       await popup.close();
-      // Full-bleed, the hostile page's script draws behind the same walls as inline.
+      await expect(stage.frameLocator("iframe").getByRole("heading", { name: "Gate report" })).toBeVisible();
+    });
+
+    await journey.stage(`A hostile page keeps the same walls in the Stage and in its own tab (${name})`, async () => {
       await tab.keyboard.press("ArrowRight");
-      const hostileStage = tab.getByRole("dialog", { name: "Flagged page.html", exact: true });
       await expect(hostileStage.locator(".stage-position")).toHaveText("2 / 2");
-      const staged = hostileStage.frameLocator("iframe");
-      await expect(staged.getByRole("heading", { name: "Hostile page" })).toBeVisible();
-      await expect(hostileStage.locator("iframe")).toHaveAttribute("sandbox", PAGE_SANDBOX);
-      await expect(staged.locator("body")).toHaveAttribute("data-walls", /blocked/);
-      expect(await staged.locator("canvas").evaluate((canvas: HTMLCanvasElement) => [...canvas.getContext("2d")!.getImageData(20, 20, 1, 1).data])).toEqual([47, 111, 222, 255]);
-      expect(await walls(staged.locator("body"))).toEqual({ localStorage: "blocked", indexedDB: "blocked", cookie: "blocked", parentDocument: "blocked", parentStorage: "blocked", topLocation: "blocked" });
-      const address = tab.url();
-      await staged.getByRole("link", { name: "Re-pair this machine", exact: true }).click();
-      await expect(staged.getByRole("heading", { name: "Hostile page" }), "the click left the staged page where it was").toBeVisible();
-      expect(tab.url()).toBe(address);
-      await expect(hostileStage, "the Stage is still open on the page").toBeVisible();
-      expect(await storage()).toEqual(before);
-      expect(leaked, "the tab never left for another host").toEqual([]);
       // In a tab there is no iframe attribute: the machine's CSP sandbox alone
       // keeps the page out of the machine origin's storage. (A link the
       // operator clicks there navigates that tab only, by design.)
@@ -917,8 +909,27 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       expect(hostileTab.url()).toMatch(/\/v1\/pages\/ticket-\d+-x+\/art-hostile$/);
       expect(leaked, "the page's own tab stayed put").toEqual([]);
       await hostileTab.close();
+      // Full-bleed, the hostile page's script draws behind the same walls as inline.
+      const staged = hostileStage.frameLocator("iframe");
+      await expect(staged.getByRole("heading", { name: "Hostile page" })).toBeVisible();
+      await expect(hostileStage.locator("iframe")).toHaveAttribute("sandbox", PAGE_SANDBOX);
+      await expect(staged.locator("body")).toHaveAttribute("data-walls", /blocked/);
+      expect(await staged.locator("canvas").evaluate((canvas: HTMLCanvasElement) => [...canvas.getContext("2d")!.getImageData(20, 20, 1, 1).data])).toEqual([47, 111, 222, 255]);
+      expect(await walls(staged.locator("body"))).toEqual({ localStorage: "blocked", indexedDB: "blocked", cookie: "blocked", parentDocument: "blocked", parentStorage: "blocked", topLocation: "blocked" });
+      const address = tab.url();
+      await staged.getByRole("link", { name: "Re-pair this machine", exact: true }).click();
+      await expect(staged.getByRole("heading", { name: "Hostile page" }), "the click left the staged page where it was").toBeVisible();
+      expect(tab.url()).toBe(address);
+      await expect(hostileStage, "the Stage is still open on the page").toBeVisible();
+      expect(tab.context().pages()).toHaveLength(tabs);
+      expect(await storage()).toEqual(before);
+      expect(leaked, "the tab never left for another host").toEqual([]);
+    });
+
+    await journey.stage(`Escape closes the Stage and returns to the page's card (${name})`, async () => {
       await tab.keyboard.press("Escape");
       await expect(hostileStage).toBeHidden();
+      await expect(stagedCard).toBeFocused();
     });
   };
   // cas-stability-identities: ["HUB-J4 cas-3aff phone: a supervisor's page shows inline, and a hostile page stays in its sandbox"]

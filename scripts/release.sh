@@ -3,6 +3,22 @@
 #
 set -Eeuo pipefail
 
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+lint_release_draft() {
+    local draft="$1"
+    python3 "$script_dir/release-train-announce.py" --lint "$draft" >&2 \
+        || die "release-notes draft failed lint: $draft"
+}
+
+# Draft lint is local and read-only, including when lint fails.
+if [[ "${1:-}" == --check-notes ]]; then
+    [[ $# == 2 && -n "$2" ]] || die "usage: release.sh --check-notes <draft>"
+    script_dir="$(dirname "${BASH_SOURCE[0]}")"
+    lint_release_draft "$2"
+    exit 0
+fi
+
 # Every failed script exit emits its registered check codes, including early
 # argument errors and failures propagated from child commands.
 gate_exit() {
@@ -33,6 +49,7 @@ Options:
                       the draft added by the release branch, or the path
                       from --next-version when run on the release branch.
   --next-version      print the version and draft path, change nothing
+  --check-notes <file> lint a draft without preparing a release (standalone)
   --no-watch          compatible alias; reminders are armed automatically
   --dry-run           prepare and commit locally; no push and no PR
   --merge-main        merge a newer main into a prepared release branch; from
@@ -61,7 +78,6 @@ while (($#)); do
     esac
 done
 
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # Progress goes to stderr: prepare's stdout is the version it prepared.
 say() { printf 'release: %s\n' "$*" >&2; }
 
@@ -296,10 +312,9 @@ place_draft() {
     git add -- "$target"
 }
 
-lint_release_draft() {
+verify_release_draft() {
     local draft="$1"
-    python3 "$script_dir/release-train-announce.py" --lint "$draft" >&2 \
-        || die "release-notes draft failed lint: $draft"
+    lint_release_draft "$draft"
     python3 "$script_dir/release_changelog.py" \
         verify-deliveries "$remote/$base" --notes "$draft" --report "$release_input_report" >&2
 }
@@ -332,9 +347,9 @@ prepare() {
         && git diff --quiet HEAD -- .claude/CODEMAP.md; then
         mapfile -t prepared_drafts < <(git ls-files "docs/release-notes/*-v$version-slack.md")
         if ((${#prepared_drafts[@]} == 1)); then
-            lint_release_draft "${prepared_drafts[0]}"
+            verify_release_draft "${prepared_drafts[0]}"
         else
-            lint_release_draft "$(draft_path "$version")"
+            verify_release_draft "$(draft_path "$version")"
         fi
         say "v$version is already prepared on $branch"
         printf '%s\n' "$version"
@@ -342,7 +357,7 @@ prepare() {
     fi
     local source
     source="$(draft_source "$version")"
-    lint_release_draft "$source"
+    verify_release_draft "$source"
     set_versions "$version"
     # Vite embeds cas-cli's version. Build after the bump, before committing,
     # so the merge queue sees exactly the bundle a fresh build will produce.

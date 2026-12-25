@@ -1071,7 +1071,7 @@ for (const variant of variants) {
         await card.screenshot({ animations: "disabled", path: testInfo.outputPath(`deck-card-${variant.width}-${variant.scheme}.png`) });
         if (process.env.REPLY_STAGE_QA) { mkdirSync(process.env.REPLY_STAGE_QA, { recursive: true }); await card.screenshot({ animations: "disabled", path: `${process.env.REPLY_STAGE_QA}/deck-card-${variant.width}-${variant.scheme}.png` }); }
       });
-      await journey.stage(isPhone ? "Play the deck by swiping its bar" : "Play the deck with the right arrow alone", async () => {
+      await journey.stage("Play the deck from its first item to its last", async () => {
         const play = log.getByRole("button", { name: "Play deck: Release walkthrough, 5 items", exact: true });
         await play.click();
         const stage = page.locator("dialog.stage");

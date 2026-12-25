@@ -778,7 +778,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 11. Read four admitted path previews; refused paths remain text — the report runs with the script and data beside it, sized to its content, and the notes show the picture they name
 12. Copy the machine path and open every type full-screen
 13. Read the deck's card in the reply
-14. Play the deck with the right arrow alone, or by swiping its bar on a phone — five items (image, chart, diagram, diff, PDF), each with its title, caption and rail step
+14. Play the deck from its first item to its last — by → alone on a desktop and by swiping its bar on a phone; five items (image, chart, diagram, diff, PDF), each with its title, caption and rail step
 15. Run the fence's HTML in the reply — canvas drawn, `localStorage` and `parent.document` refused, nothing uploaded, the frame follows the page's height and Commander's scheme
 16. Read its source, then open it in the Stage
 17. The other names for the fence run too; plain html stays code

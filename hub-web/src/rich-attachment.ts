@@ -1,6 +1,7 @@
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
 import { setHtml, trustedHtml } from "./html";
+import type { StageItem } from "./stage";
 
 type Preview = HTMLElement & {
   loadPreview?: () => Promise<void>;
@@ -21,46 +22,77 @@ const CHUNK_FAILED = "The preview didn't load. It tries again when the connectio
 /** A failed image keeps its reserved box and says why inside it (GH #1729). */
 const BROKEN_IMAGE = '<svg class="rich-broken-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M3 16l5-5 3 3"/><path d="M21 4l-6 6 3 3-5 5"/><circle cx="8.5" cy="8.5" r="1.3"/></svg>';
 const INLINE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif|svg\+xml)$/;
+const INLINE_MIME = /^(image\/(png|jpeg|gif|webp|avif|svg\+xml)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf)$/;
+const mimeOf = (file: ArtifactRef) => file.mime.split(";")[0]!.trim().toLowerCase();
+/** A machine file read as a document; a published page has its own frame (attachment-sheet.ts). */
+const localDocument = (file: ArtifactRef) => file.artifact_id.startsWith("file-") && /^text\/(html|markdown)$/.test(mimeOf(file));
+const previewed = (file: ArtifactRef) => INLINE_MIME.test(mimeOf(file)) || localDocument(file);
 
-/** Reserve media's final viewport before any lazy code, URL or bytes arrive. */
-export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchView: () => Promise<ArtifactViewResult | undefined>, options: { machineId?: string; available?: () => boolean; gallery?: readonly ArtifactRef[]; fetchImage?: (file: ArtifactRef) => Promise<ArtifactViewResult | undefined>; explain?: (refusal: Extract<ArtifactViewResult, { ok: false }>) => string } = {}): HTMLElement {
-  const mime = file.mime.split(";")[0]!.trim().toLowerCase();
+type FetchFile = (file: ArtifactRef) => Promise<ArtifactViewResult | undefined>;
+
+/** The files of a turn the Stage can show: everything previewed inline, and a published page. */
+export function stageItems(files: readonly ArtifactRef[], fetchView: FetchFile, fetchOriginal?: FetchFile): StageItem[] {
+  return files.filter(file => previewed(file) || mimeOf(file) === "text/html")
+    .map(file => ({ file, fetchView: () => fetchView(file), ...(fetchOriginal ? { fetchOriginal: () => fetchOriginal(file) } : {}) }));
+}
+
+/** Reserve media's final viewport before any lazy code, URL or bytes arrive. `gallery` is the turn the Stage walks. */
+export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchView: () => Promise<ArtifactViewResult | undefined>, options: { machineId?: string; available?: () => boolean; gallery?: () => readonly StageItem[]; explain?: (refusal: Extract<ArtifactViewResult, { ok: false }>) => string } = {}): HTMLElement {
+  const mime = mimeOf(file);
   const image = INLINE_IMAGE_MIME.test(mime);
-  const textDocument = file.artifact_id.startsWith("file-") && /^text\/(html|markdown)$/.test(mime);
-  if (!image && !textDocument && !/^(video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf)$/.test(mime)) return sheet;
+  const page = mime === "text/html" && !localDocument(file);
+  const textDocument = localDocument(file);
+  if (!previewed(file) && !page) return sheet;
   const document = sheet.ownerDocument;
+  // A published page arrives as a figure around its card; the card is what is pressed and named.
+  const card = sheet.querySelector<HTMLElement>("a.sheet") ?? sheet;
   const note = document.createElement("span"); note.className = "preview-note"; note.setAttribute("role", "status"); note.setAttribute("aria-label", "Preview status");
   let viewerUnavailable = false, previewReason = "";
   const updateNote = () => {
-    const label = sheet.dataset.label ?? file.name;
+    const label = card.dataset.label ?? file.name;
     const previousLabel = `${label}. ${note.textContent}`;
-    const message = viewerUnavailable ? "Image viewer unavailable. Try again." : previewReason;
+    const message = viewerUnavailable ? "The viewer didn't open. Try again." : previewReason;
     if (message) {
       if (note.textContent !== message) note.textContent = message;
       // A failed image says why inside its own box; every other note sits under the card.
-      const host = image && previewReason && !viewerUnavailable ? viewport : sheet.querySelector(".ftext");
+      const host = image && previewReason && !viewerUnavailable ? viewport : card.querySelector(".ftext");
       if (note.parentElement !== host) host?.append(note);
-      sheet.setAttribute("aria-label", `${label}. ${message}`);
+      card.setAttribute("aria-label", `${label}. ${message}`);
     } else {
       note.remove();
-      if (sheet.getAttribute("aria-label") === previousLabel) sheet.setAttribute("aria-label", label);
+      if (card.getAttribute("aria-label") === previousLabel) card.setAttribute("aria-label", label);
     }
   };
-  if (image) sheet.addEventListener("click", event => {
+  /** The picture a card of the turn already shows, for the Stage's filmstrip. */
+  const shown = (artifactId: string) => {
+    for (const preview of document.querySelectorAll<HTMLElement>("commander-media-preview")) {
+      const drawn = preview.dataset.artifactId === artifactId ? preview.querySelector("img") : null;
+      if (drawn?.complete && drawn.naturalWidth) return drawn.src;
+    }
+    return undefined;
+  };
+  card.addEventListener("click", event => {
     const click = event as MouseEvent;
     if (event.defaultPrevented || click.button !== 0 || click.metaKey || click.ctrlKey || click.shiftKey || click.altKey) return;
+    // A file this machine couldn't show keeps its Open: the hosted copy, or the reason on the card.
+    if (previewReason) return;
     event.preventDefault();
-    const files = options.fetchImage ? (options.gallery ?? [file]).filter(entry => INLINE_IMAGE_MIME.test(entry.mime.split(";")[0]!.trim().toLowerCase())) : [file];
-    void import("./image-viewer").then(({ openImageViewer }) => {
+    const turn = options.gallery?.() ?? [];
+    const at = turn.findIndex(item => item.file.artifact_id === file.artifact_id);
+    const items = (at < 0 ? [{ file, fetchView }] : turn).map(item => ({ ...item, thumb: item.thumb ?? shown(item.file.artifact_id) }));
+    void import("./stage").then(({ openStage }) => {
       if (!sheet.isConnected) return;
-      openImageViewer(sheet, files.map(entry => ({ file: entry, fetchView: () => entry.artifact_id === file.artifact_id ? fetchView() : options.fetchImage!(entry) })), Math.max(0, files.findIndex(entry => entry.artifact_id === file.artifact_id)));
+      openStage(card, items, Math.max(0, at));
       viewerUnavailable = false; updateNote();
     }).catch(() => {
       viewerUnavailable = true; updateNote();
     });
   });
+  // A published page keeps the frame attachment-sheet.ts drew under its card.
+  if (page) return sheet;
   const root = document.createElement("div"); root.className = "rich-attachment"; root.dataset.testid = "rich-attachment"; root.style.width = image ? "40rem" : "640px"; root.style.maxWidth = "100%"; root.style.minWidth = "0";
   const viewport = document.createElement("commander-media-preview") as Preview; viewport.className = "rich-media"; viewport.dataset.testid = "rich-media";
+  viewport.dataset.artifactId = file.artifact_id;
   viewport.machineId = options.machineId; viewport.available = options.available;
   viewport.loadEagerly = file.artifact_id.startsWith("file-");
   viewport.dataset.previewState = "pending";

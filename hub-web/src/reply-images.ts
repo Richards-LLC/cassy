@@ -10,7 +10,52 @@
  */
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
-import { imageCompare } from "./image-compare";
+import { contactSheet, imageCompare } from "./image-compare";
+import type { StageItem, StageSource } from "./stage";
+
+/** A reply's openers and what each shows, so its pictures and file cards share the Stage's filmstrip. */
+type Openers = Map<HTMLElement, () => StageItem | undefined>;
+const replyOpeners = new WeakMap<readonly HTMLElement[], Openers>();
+/** The rendering each opener was drawn by. A card outlives it when its bubble is redrawn around it. */
+const drawnBy = new WeakMap<HTMLElement, Openers>();
+const pairs = new WeakMap<Element, StageItem>();
+/** What holds one reply's pictures and cards: a turn's bubble, or a Markdown file drawn as a document. */
+const REPLY = ".reply-markdown-document, .conversation-turn";
+const OPENER = ".markdown-image, .reply-file-card";
+
+function openersOf(nodes: readonly HTMLElement[]): Openers {
+  let openers = replyOpeners.get(nodes);
+  if (!openers) replyOpeners.set(nodes, openers = new Map());
+  return openers;
+}
+
+function register(openers: Openers, node: HTMLElement, item: () => StageItem | undefined): void {
+  openers.set(node, item); drawnBy.set(node, openers);
+}
+
+/**
+ * The reply's items in the order drawn, and where the pressed one sits among
+ * them. The reply is read from the page as it stands, so a card kept through a
+ * redraw of its bubble still walks with the pictures drawn around it; nodes
+ * outside any bubble fall back to the rendering that drew the pressed one.
+ */
+function replyStage(pressed: HTMLElement): { items: StageItem[]; index: number } {
+  const reply = pressed.closest(REPLY);
+  const drawn = reply
+    ? [...reply.querySelectorAll<HTMLElement>(OPENER)].filter(node => drawnBy.has(node) && node.closest(REPLY) === reply)
+    : [...drawnBy.get(pressed)?.keys() ?? []].filter(node => node.isConnected)
+      .sort((a, b) => a.compareDocumentPosition(b) & 4 /* b follows a */ ? -1 : 1);
+  const items: StageItem[] = []; let index = 0;
+  for (const node of drawn) {
+    const item = drawnBy.get(node)!.get(node)!();
+    if (!item) continue;
+    // Both halves of a comparison open the one comparison.
+    let at = items.indexOf(item);
+    if (at < 0) at = items.push(item) - 1;
+    if (node === pressed) index = at;
+  }
+  return { items, index };
+}
 
 const IMAGE_PATH = /\.(png|jpe?g|webp|gif|avif|svg)$/i;
 const REMOTE_IMAGE = /^https:\/\/[^\s/@]+(?:[/?#]|$)/i;
@@ -88,34 +133,58 @@ export function imagePlaceholder(document: Document, alt: string, reference: str
   return button;
 }
 
-/** Only whitespace may separate a Before image from its After image. */
+/**
+ * Only whitespace may separate a Before image from its After image, or the
+ * three or more pictures of a contact sheet.
+ */
 export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
   const document = nodes[0]?.ownerDocument;
   if (!document) return nodes;
   const fragment = document.createDocumentFragment(); fragment.append(...nodes);
   const images = [...fragment.querySelectorAll<HTMLElement>(".markdown-image")];
-  for (let index = 0; index + 1 < images.length; index++) {
-    const before = images[index]!, after = images[index + 1]!;
-    if (!/^before/i.test(before.querySelector("img")!.alt) || !/^after/i.test(after.querySelector("img")!.alt)) continue;
-    const gap = document.createRange(); gap.setStartAfter(before); gap.setEndBefore(after);
+  const adjacent = (first: HTMLElement, second: HTMLElement) => {
+    const gap = document.createRange(); gap.setStartAfter(first); gap.setEndBefore(second);
     const between = gap.cloneContents();
     // A blank line may cross paragraphs, but never prose, code or list boundaries.
-    if (between.textContent?.trim() || [...between.querySelectorAll("*")].some(node => node.tagName !== "P")) continue;
-    const oldParent = after.parentElement!;
-    const marker = document.createTextNode(""); before.before(marker);
-    for (const image of [before, after]) if (image.dataset.compareRef) image.dataset.imageRef = image.dataset.compareRef;
-    marker.replaceWith(imageCompare(before, after));
-    if (oldParent.tagName === "P" && !oldParent.children.length && !oldParent.textContent?.trim()) oldParent.remove();
-    index++;
+    return !between.textContent?.trim() && [...between.querySelectorAll("*")].every(node => node.tagName === "P");
+  };
+  /** Draw `together` where its first image stood; paragraphs it emptied go. */
+  const gather = (together: readonly HTMLElement[], arrange: () => HTMLElement) => {
+    const parents = together.map(image => image.parentElement!);
+    // The line breaks that sat between them would each draw as an empty line.
+    for (let at = 1; at < together.length; at++) {
+      const gap = document.createRange(); gap.setStartAfter(together[at - 1]!); gap.setEndBefore(together[at]!);
+      gap.deleteContents();
+    }
+    const marker = document.createTextNode(""); together[0]!.before(marker);
+    marker.replaceWith(arrange());
+    for (const parent of parents) if (parent.tagName === "P" && !parent.children.length && !parent.textContent?.trim()) parent.remove();
+  };
+  const loose: HTMLElement[][] = [];
+  for (let index = 0; index < images.length; index++) {
+    const before = images[index]!, after = images[index + 1];
+    if (after && /^before/i.test(before.querySelector("img")!.alt) && /^after/i.test(after.querySelector("img")!.alt) && adjacent(before, after)) {
+      for (const image of [before, after]) if (image.dataset.compareRef) image.dataset.imageRef = image.dataset.compareRef;
+      gather([before, after], () => imageCompare(before, after));
+      loose.push([]); index++;
+    } else if (loose.at(-1)?.length && adjacent(loose.at(-1)!.at(-1)!, before)) loose.at(-1)!.push(before);
+    else loose.push([before]);
   }
+  for (const run of loose) if (run.length >= 3) gather(run, () => contactSheet(run));
   return [...fragment.children] as HTMLElement[];
 }
 
 /** Point each placeholder at its machine-issued URL; a refusal becomes the reply's own text. */
 export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachine: (reference: string) => Promise<ArtifactViewResult | undefined>): void {
   const buttons = nodes.flatMap(node => [...(node.matches(".markdown-image") ? [node] : []), ...node.querySelectorAll<HTMLButtonElement>(".markdown-image")]);
+  const openers = openersOf(nodes);
+  const ready = (button?: HTMLElement): button is HTMLElement => button?.dataset.state === "ready";
   const resolve = (reference: string): Promise<ArtifactViewResult | undefined> => REMOTE_IMAGE.test(reference)
     ? Promise.resolve({ ok: true, view: { artifact_id: reference, url: reference } }) : resolveOnMachine(reference);
+  const source = (button: HTMLElement): StageSource => {
+    const image = button.querySelector("img")!, reference = button.dataset.imageRef!;
+    return { file: { artifact_id: reference, name: image.alt || "Image", mime: "image/*", size_bytes: 0, sha256: "" }, fetchView: () => resolve(reference), thumb: image.src };
+  };
   for (const button of buttons) {
     const reference = button.dataset.imageRef!;
     if (!REMOTE_IMAGE.test(reference)) {
@@ -124,14 +193,20 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachi
         if (result?.ok) button.querySelector("img")!.src = result.view.url; else showAsText(button);
       }, () => showAsText(button));
     }
+    register(openers, button, () => {
+      if (!ready(button)) return undefined;
+      const compare = button.closest(".image-compare");
+      const [before, after] = compare ? [...compare.querySelectorAll<HTMLElement>(".markdown-image")] : [];
+      if (!compare || !ready(before) || !ready(after)) return source(button);
+      let pair = pairs.get(compare);
+      if (!pair) pairs.set(compare, pair = { ...source(after), before: source(before) });
+      return pair;
+    });
     button.onclick = event => {
-      if (button.dataset.state !== "ready") return;
+      if (!ready(button)) return;
       event.preventDefault();
-      const gallery = buttons.filter(item => item.isConnected && item.dataset.state === "ready");
-      void import("./image-viewer").then(({ openImageViewer }) => openImageViewer(button, gallery.map(item => ({
-        file: { artifact_id: item.dataset.imageRef!, name: item.querySelector("img")!.alt || "Image", mime: "image/*", size_bytes: 0, sha256: "" },
-        fetchView: () => resolve(item.dataset.imageRef!),
-      })), gallery.indexOf(button)));
+      const { items, index } = replyStage(button);
+      void import("./stage").then(({ openStage }) => openStage(button, items, index));
     };
   }
 }
@@ -178,6 +253,7 @@ export function filePlaceholder(document: Document, path: string, fallback: Node
 /** Upgrade only after the owning machine admits the path; refusals keep the original DOM. */
 export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (reference: string, page?: boolean) => Promise<ArtifactViewResult | undefined>): void {
   const holders = nodes.flatMap(node => [...(node.matches(".reply-file-pending") ? [node] : []), ...node.querySelectorAll<HTMLElement>(".reply-file-pending")]);
+  const openers = openersOf(nodes);
   for (const holder of holders) {
     const reference = holder.dataset.fileRef!;
     const fallback = () => holder.replaceWith(...holder.childNodes);
@@ -200,8 +276,10 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
         return current?.ok && (!current.view.expires_at || Date.parse(current.view.expires_at) > Date.now())
           ? Promise.resolve(current) : view();
       };
-      const preview = inlineAttachment(name, file, fetchView);
+      const preview = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(preview).items });
       preview.classList.add("reply-file-card");
+      // The card's own picture, or a PDF's first page, is its filmstrip tile.
+      register(openers, preview, () => ({ file, fetchView: view, thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src }));
       preview.dataset.filePath = holder.dataset.filePath!;
       const original = [...holder.childNodes];
       const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
@@ -215,7 +293,10 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
       const actions = document.createElement("span"); actions.className = "reply-file-actions";
       const open = document.createElement("button"); open.type = "button"; open.className = "btn"; open.textContent = "Open"; open.setAttribute("aria-label", `Open ${file.name}`);
       const copy = document.createElement("button"); copy.type = "button"; copy.className = "btn"; copy.textContent = "Copy path"; copy.setAttribute("aria-label", `Copy path for ${file.name}`);
-      open.onclick = () => { void import("./reply-file-viewer").then(({ openReplyFile }) => openReplyFile(open, file, view)).catch(() => { open.textContent = "Try Open again"; }); };
+      open.onclick = () => {
+        const { items, index } = replyStage(preview);
+        void import("./stage").then(({ openStage }) => openStage(open, items, index)).catch(() => { open.textContent = "Try Open again"; });
+      };
       copy.onclick = () => {
         const clipboard = document.defaultView?.navigator.clipboard;
         void (clipboard ? clipboard.writeText(holder.dataset.filePath!) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });

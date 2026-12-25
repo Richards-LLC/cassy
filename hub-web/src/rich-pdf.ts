@@ -391,9 +391,7 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
   }, { once: true });
 }
 
-/** The reply card and file dialog's entry; a dialog frees the document when it closes. */
-export async function pdfPreview(viewport: HTMLElement, url: string, name: string, fullDocument = false): Promise<void> {
-  const viewer = mountPdfViewer(viewport, { url, name }, { density: fullDocument ? "stage" : "card" });
-  if (fullDocument) viewport.closest("dialog")?.addEventListener("close", viewer.unmount, { once: true });
-  await viewer.ready;
+/** The reply card's entry; the Stage mounts the whole document itself (stage.ts). */
+export async function pdfPreview(viewport: HTMLElement, url: string, name: string): Promise<void> {
+  await mountPdfViewer(viewport, { url, name }, { density: "card" }).ready;
 }

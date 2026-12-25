@@ -1,4 +1,16 @@
+import "./image-compare.css";
 import { field } from "./field";
+
+/** Swipe is the layout with nothing pressed; each button is one other way to compare. */
+const LAYOUTS = [["side", "2-up"], ["onion", "Onion skin"], ["difference", "Difference"]] as const;
+
+/** Three or more pictures in a row share one grid; each stays its own button. */
+export function contactSheet(images: readonly HTMLElement[]): HTMLElement {
+  const root = images[0]!.ownerDocument.createElement("span"); root.className = "contact-sheet";
+  root.setAttribute("role", "group"); root.setAttribute("aria-label", `${images.length} images`);
+  root.append(...images);
+  return root;
+}
 
 /** Keep a fixed viewport while the two machine-backed images load or change layout. */
 export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLElement {
@@ -8,9 +20,21 @@ export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLEleme
   root.dataset.layout = "swipe";
   const toolbar = document.createElement("span"); toolbar.className = "image-compare-toolbar";
   const labels = document.createElement("span"); labels.textContent = "Before / After";
-  const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "btn btn-secondary";
-  toggle.textContent = "Side by side"; toggle.setAttribute("aria-pressed", "false");
-  toolbar.append(labels, toggle);
+  const modes = document.createElement("span"); modes.className = "image-compare-modes";
+  modes.setAttribute("role", "group"); modes.setAttribute("aria-label", "Compare mode");
+  const toggles = LAYOUTS.map(([layout, text]) => {
+    const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "btn btn-secondary";
+    toggle.textContent = text; toggle.setAttribute("aria-pressed", "false");
+    toggle.onclick = () => {
+      const next = root.dataset.layout === layout ? "swipe" : layout;
+      root.dataset.layout = next;
+      toggles.forEach((other, at) => other.setAttribute("aria-pressed", String(LAYOUTS[at]![0] === next)));
+      // Swipe moves the divider and onion skin fades After; the other two show both whole.
+      slider.disabled = next === "side" || next === "difference"; draw();
+    };
+    return toggle;
+  });
+  modes.append(...toggles); toolbar.append(labels, modes);
   const stage = document.createElement("span"); stage.className = "image-compare-stage";
   const pane = (side: "before" | "after", image: HTMLElement, label: string) => {
     const layer = document.createElement("span"); layer.className = "image-compare-pane"; layer.dataset.side = side;
@@ -30,14 +54,9 @@ export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLEleme
   const draw = () => {
     const afterPercent = Number(slider.value);
     stage.style.setProperty("--compare-position", `${afterPercent}%`);
-    slider.setAttribute("aria-valuetext", `${afterPercent}% After, ${100 - afterPercent}% Before`);
+    slider.setAttribute("aria-valuetext", root.dataset.layout === "onion" ? `After at ${afterPercent}% over Before` : `${afterPercent}% After, ${100 - afterPercent}% Before`);
   };
   slider.oninput = draw;
-  toggle.onclick = () => {
-    const side = root.dataset.layout !== "side";
-    root.dataset.layout = side ? "side" : "swipe";
-    toggle.setAttribute("aria-pressed", String(side)); slider.disabled = side;
-  };
   let pointer: number | undefined;
   const move = (event: PointerEvent) => {
     const bounds = stage.getBoundingClientRect();

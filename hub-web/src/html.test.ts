@@ -15,7 +15,7 @@ it("escapes every interpolation unless it is already html", () => {
 // html and setHtml; lower a count here when you migrate its file.
 const RAW_SINKS: Record<string, number> = {
   "account-usage-check.ts": 1, "accounts-panel.ts": 6, "attention-objects.ts": 1, "conversation-list.ts": 4, "conversation-shell.ts": 3,
-  "conversation-view.ts": 11, "emoji-picker.ts": 1, "image-viewer.ts": 1, "launch-session.ts": 5, "main.ts": 9,
+  "conversation-view.ts": 11, "emoji-picker.ts": 1, "launch-session.ts": 5, "main.ts": 9,
   "paired-machines.ts": 3, "project-navigation.ts": 5, "team-view.ts": 2, "work-rows-view.ts": 5,
 };
 

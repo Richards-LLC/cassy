@@ -4324,7 +4324,7 @@ invariants:
     bug:
       task: cas-eaef
   HUB-J4-VISUAL-SANDBOX:
-    statement: A supervisor's HTML page shows inline and in its own tab, and a hostile page can't run script, reach Commander's storage, leave its frame or call out to another host
+    statement: A supervisor's HTML page shows inline, in the Stage and in its own tab; its script draws, and a hostile page can't reach Commander's storage, cookies or document, or move the top window
     check: 'Run the cas-3aff parts of hub-web/e2e/journeys/read-history.journey.ts at desktop and phone, whose double serves the policy file the hub embeds, and the hub route test visual_reply_page_is_ticketed_sandboxed_and_serves_only_passive_assets. Threat model: docs/design/hub-web/visual-replies-threat-model.md.'
   HUB-J4-IMAGE-INSPECTION:
     statement: Image cards open a named gallery limited to the turn; touch, mouse and keyboard zoom and pan; failures name the file with one unavailable note after repeated attempts; Try again stays inside the 390x844 viewport; closing restores focus and reading position.
@@ -4750,7 +4750,7 @@ invariants:
     bug: {task: cas-e1ee}
   HUB-J22-REPLY-IMAGES:
     statement: A supervisor reply's `![alt](artifact:<id>)` or `![alt](<path>)` image renders inline only when its machine re-proves it through the session media ticket (a PNG, JPEG, WebP or GIF under the project's artifacts directory, at most 10 MiB, no symlinks or traversal); remote URLs and refused references stay the reply's text, and a tap enlarges it.
-    check: Run the HUB-J22 inline reply images cases at 1280x800 and 390x844 in light and dark; confirm the decoded inline image, the literal outside-root and remote references, the image viewer and focus return, and the local_image allow-list unit test.
+    check: Run the HUB-J22 inline reply images cases at 1280x800 and 390x844 in light and dark; confirm the decoded inline image, the literal outside-root and remote references, the Stage and focus return, and the local_image allow-list unit test.
     bug: {task: cas-85bfb}
   HUB-J22-SYNTAX-SOURCE:
     statement: Tagged code loads color after plain source, preserves selection across coloring and message repaint, and remains readable and copyable when the color chunk fails or source exceeds its budget. Rust lifetimes stay plain beside colored characters; JSX word apostrophes and script single-quoted strings never color subsequent lines as strings; shell single quotes retain entire multi-line programs and literal backslashes. Uncacheable source preserves existing cache entries.
@@ -4865,8 +4865,8 @@ invariants:
     statement: Bounded chart JSON fences lazily render labeled, accessible line and grouped bar SVG in theme colors, retain exact source and table values, and preserve invalid or oversized input as code on desktop and phone in light and dark.
     check: Run rich-chart.test.ts and the chart fences parts of rich-content.journey.ts; set REPLY_CHART_QA to the task artifacts directory for desktop/390px light/dark line and bar screenshots, then inspect labels, contrast and overflow.
   HUB-J22-REPLY-COMPARE:
-    statement: Consecutive Before/After Markdown images share a fixed comparison viewport before loading. Different sizes fit without stretching; mouse, touch and keyboard operate the divider, side-by-side preserves height, and tapping opens the existing viewer with focus return. Other alt text, intervening prose and refused images preserve the usual presentation.
-    check: Run the HUB-J22 before and after screenshots cases at 1280x800 and 390x844 plus markdown-renderer pairing and refusal coverage. Set REPLY_COMPARE_QA to the task artifacts directory for swipe and side-by-side captures. The desktop case covers project screenshot and artifact references; the touch case covers admitted absolute file paths.
+    statement: Consecutive Before/After Markdown images share a fixed comparison viewport before loading. Different sizes fit without stretching; mouse, touch and keyboard operate the divider; 2-up stacks Before over After, each in the wider picture's shape, where the comparison is narrower than 30rem, as in the thread at both sizes, and sets them side by side in the desktop Stage; only 2-up changes the reply's height, onion skin fades After with the slider, difference blends the two so equal pixels go black, and tapping either picture opens the one comparison in the Stage with focus return. Other alt text, intervening prose and refused images preserve the usual presentation.
+    check: Run the HUB-J22 before and after screenshots cases at 1280x800 and 390x844 plus markdown-renderer pairing and refusal coverage. Set REPLY_COMPARE_QA to the task artifacts directory for swipe, 2-up, onion skin, difference and Stage captures. The desktop case covers project screenshot and artifact references; the touch case covers admitted absolute file paths.
   HUB-J22-REPLY-FILES:
     statement: Bare, inline-code and Markdown-link file paths become cards only after machine admission inside write roots. Images, PDF, HTML and Markdown preview inline, Open stays in Commander on desktop and phone, Copy path preserves the absolute path, and refused files retain their original text. HTML cannot run scripts, navigate or access Commander's origin.
     check: Run the HUB-J22 reply paths cases at 1280x800 and 390x844, markdown-renderer path/fallback coverage, file_cards_gate_real_targets_by_write_root_type_and_registered_checkout and file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairing. Set REPLY_FILE_QA to the task artifacts directory for screenshots.
@@ -5486,10 +5486,10 @@ journeys:
     stays inside the thread through the reconnect, never pinned or put back above it, and Enter still loads the
     start of the conversation (cas-c2cb)'
   - "See a page the supervisor sent, inline — at desktop 1280 and phone 390, an HTML attachment shows its page beneath
-    the file card in a frame with every sandbox permission withheld, on the machine's own origin through a short-lived
-    ticket; its diagram, images and video load; a hostile page runs no script, leaves Commander's storage untouched,
-    can't move the top window, open a window, submit a form or reach another host, and another site can't frame it;
-    in dark mode the frame follows the theme and a page that supports dark renders dark (cas-2326); the card opens the same page in its own tab, still sandboxed, never the raw stored file (cas-3aff)"
+    the file card in an opaque-origin sandbox, on the machine's own origin through a ticket; its diagram, images and
+    video load and its script draws; the frame is as tall as the page, up to 80% of the screen; a hostile page can't
+    reach storage, cookies or Commander's document, or move the top window, and another site can't frame it;
+    in dark mode the frame follows the theme and a page that supports dark renders dark (cas-2326); the card opens the same page in the Stage behind the same walls, and Open original there opens its own tab, still sandboxed, never the raw stored file (cas-3aff)"
   owner_groups:
   - commander_runtime
   - commander_dependencies
@@ -5504,9 +5504,10 @@ journeys:
   - hub-web/src/time.ts
   - hub-web/src/attachment-sheet.ts
   - hub-web/src/artifact-open.ts
-  - hub-web/src/image-viewer.ts
-  - hub-web/src/image-viewer.css
-  - hub-web/src/image-viewer.brief.md
+  - hub-web/src/stage.ts
+  - hub-web/src/stage.css
+  - hub-web/src/stage-image.ts
+  - hub-web/src/stage.brief.md
   - hub-web/e2e/journeys/read-history.journey.ts
   - hub-web/src/app-switcher.ts
   - hub-web/src/connection-diagnostics.ts
@@ -6971,7 +6972,7 @@ journeys:
   - Expand a unified diff
   - Decode an inline image without moving its file caption
   - Read approved reply paths as image, PDF, inert HTML and Markdown cards; copy paths and open full-screen
-  - Compare consecutive Before/After screenshots by dragging, keyboard or side by side, then enlarge an image
+  - Compare consecutive Before/After screenshots by dragging, keyboard, 2-up, onion skin or difference, then open the comparison in the Stage
   - Play video and audio on demand; unavailable files keep Open
   - Scroll a failed thumbnail out of the DOM, reconnect while it is cached, and scroll back to the recovered image
   owner_groups: [commander_runtime, commander_dependencies]
@@ -6995,8 +6996,8 @@ journeys:
   - hub-web/src/rich-pdf.ts
   - hub-web/src/reply-images.ts
   - hub-web/src/image-compare.ts
+  - hub-web/src/image-compare.css
   - hub-web/src/reply-documents.ts
-  - hub-web/src/reply-file-viewer.ts
   - crates/cas-hub/src/local_image.rs
   - hub-web/src/rich-content.css
   - hub-web/src/attachment-sheet.ts

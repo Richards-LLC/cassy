@@ -330,7 +330,8 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
   const REPORT_CARD = "Release report card.pdf", LOCAL = "Draft notes.pdf", CLOUD_DOWN = "Gate log.pdf", OFFLINE = "Bench results.pdf";
   const requests = (id: string) => hub.artifactRequests.filter((request) => request === id).length;
   /** A PDF card's inline preview has settled as unavailable, so its own request is counted (cas-0997 fixture). */
-  const previewFailed = (name: string) => expect(page.getByRole("log").getByTestId("rich-attachment").filter({ has: page.getByRole("link", { name: fileCardName(name) }) }).getByTestId("rich-media")).toHaveAttribute("data-preview-state", "failed");
+  const preview = (name: string) => page.getByRole("log").getByTestId("rich-attachment").filter({ has: page.getByRole("link", { name: fileCardName(name) }) }).getByTestId("rich-media");
+  const previewFailed = (name: string) => expect(preview(name)).toHaveAttribute("data-preview-state", "failed");
   await journey.open();
   await conversationRow(page, "cas-src").click();
   await expect(log.getByText("Closing it after the notes go out.")).toBeVisible();
@@ -430,9 +431,14 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
 
     // cas-e503: Cloud failing says what to do, and a connected machine that
     // sends nothing is not called unreachable while the header says Live.
+    // A card whose preview hasn't settled opens the Stage; these two are pressed once theirs has failed.
+    // A preview loads when its own box, under the card, comes into view.
+    await preview(CLOUD_DOWN).scrollIntoViewIfNeeded();
+    await previewFailed(CLOUD_DOWN);
     await fileCard(page, CLOUD_DOWN).click();
     await expect(fileNote(page, CLOUD_DOWN)).toBeVisible();
     await expect(header).toHaveAttribute("data-phase", "live"); await expect(header).toHaveAttribute("data-degraded", "false");
+    await previewFailed(OFFLINE);
     await fileCard(page, OFFLINE).click();
     await expect(fileNote(page, OFFLINE)).toBeVisible();
     await expect(toast.filter({ hasText: /\S/ }), "no failure is said in a toast").toHaveCount(0);
@@ -868,19 +874,49 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await tab.getByTitle("foreign host", { exact: true }).evaluate((frame) => frame.remove());
     });
 
-    await journey.stage(`Open the page in its own tab, still sandboxed (${name})`, async () => {
+    const stagedCard = fileCard(tab, "Gate report.html");
+    const hostileStage = tab.getByRole("dialog", { name: "Flagged page.html", exact: true });
+    await journey.stage(`Open the page in the Stage and in its own tab, still sandboxed (${name})`, async () => {
+      // The card opens the Stage: the page full-bleed, the turn's other page one step away.
+      await stagedCard.click();
+      const stage = tab.getByRole("dialog", { name: "Gate report.html", exact: true });
+      await expect(stage).toBeVisible();
+      await expect(stage.locator(".stage-position")).toHaveText("1 / 2");
+      await expect(stage.locator("iframe")).toHaveAttribute("sandbox", PAGE_SANDBOX);
+      await expect(stage.frameLocator("iframe").getByRole("heading", { name: "Gate report" })).toBeVisible();
       const opened = tab.waitForEvent("popup");
-      await fileCard(tab, "Gate report.html").click();
+      await stage.getByRole("button", { name: "Open original", exact: true }).click();
       const popup = await opened;
       await popup.waitForURL(/^https:\/\/atlas\.test\/v1\/pages\/ticket-\d+-x+\/art-report$/);
       await expect(popup.getByRole("heading", { name: "Gate report" })).toBeVisible();
       expect(hub.artifactRequests, "the raw stored file is never opened").toEqual([]);
       await popup.close();
+      await expect(stage.frameLocator("iframe").getByRole("heading", { name: "Gate report" })).toBeVisible();
+    });
+
+    await journey.stage(`A hostile page keeps the same walls in the Stage and in its own tab (${name})`, async () => {
+      await tab.keyboard.press("ArrowRight");
+      await expect(hostileStage.locator(".stage-position")).toHaveText("2 / 2");
+      // Full-bleed, the hostile page's script draws behind the same walls as inline.
+      const staged = hostileStage.frameLocator("iframe");
+      await expect(staged.getByRole("heading", { name: "Hostile page" })).toBeVisible();
+      await expect(hostileStage.locator("iframe")).toHaveAttribute("sandbox", PAGE_SANDBOX);
+      await expect(staged.locator("body")).toHaveAttribute("data-walls", /blocked/);
+      expect(await staged.locator("canvas").evaluate((canvas: HTMLCanvasElement) => [...canvas.getContext("2d")!.getImageData(20, 20, 1, 1).data])).toEqual([47, 111, 222, 255]);
+      expect(await walls(staged.locator("body"))).toEqual({ localStorage: "blocked", indexedDB: "blocked", cookie: "blocked", parentDocument: "blocked", parentStorage: "blocked", topLocation: "blocked" });
+      const address = tab.url();
+      await staged.getByRole("link", { name: "Re-pair this machine", exact: true }).click();
+      await expect(staged.getByRole("heading", { name: "Hostile page" }), "the click left the staged page where it was").toBeVisible();
+      expect(tab.url()).toBe(address);
+      await expect(hostileStage, "the Stage is still open on the page").toBeVisible();
+      expect(tab.context().pages()).toHaveLength(tabs);
+      expect(await storage()).toEqual(before);
+      expect(leaked, "the tab never left for another host").toEqual([]);
       // In a tab there is no iframe attribute: the machine's CSP sandbox alone
       // keeps the page out of the machine origin's storage. (A link the
       // operator clicks there navigates that tab only, by design.)
       const hostileOpened = tab.waitForEvent("popup");
-      await fileCard(tab, "Flagged page.html").click();
+      await hostileStage.getByRole("button", { name: "Open original", exact: true }).click();
       const hostileTab = await hostileOpened;
       await expect(hostileTab.getByRole("heading", { name: "Hostile page" })).toBeVisible();
       await hostileTab.waitForLoadState("load");
@@ -888,6 +924,12 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       expect(hostileTab.url()).toMatch(/\/v1\/pages\/ticket-\d+-x+\/art-hostile$/);
       expect(leaked, "the page's own tab stayed put").toEqual([]);
       await hostileTab.close();
+    });
+
+    await journey.stage(`Escape closes the Stage and returns to the page's card (${name})`, async () => {
+      await tab.keyboard.press("Escape");
+      await expect(hostileStage).toBeHidden();
+      await expect(stagedCard).toBeFocused();
     });
   };
   // cas-stability-identities: ["HUB-J4 cas-3aff phone: a supervisor's page shows inline, and a hostile page stays in its sandbox"]

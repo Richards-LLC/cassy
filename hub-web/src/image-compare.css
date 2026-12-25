@@ -1,0 +1,26 @@
+/* The reply's own ways to set pictures side by side; styles.css keeps swipe and the pane geometry. */
+span.image-compare { container-type: inline-size; }
+span.image-compare .image-compare-toolbar { flex-wrap: wrap; }
+.image-compare-modes { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+span.image-compare .image-compare-stage { isolation: isolate; }
+
+/* Onion skin and difference lay the whole of After over Before. */
+span.image-compare:is([data-layout="onion"], [data-layout="difference"]) .image-compare-pane[data-side="after"] { clip-path: none; }
+span.image-compare:is([data-layout="onion"], [data-layout="difference"]) .image-compare-pane[data-side="after"] > :first-child { background: none; }
+span.image-compare:is([data-layout="onion"], [data-layout="difference"]) .image-compare-handle { display: none; }
+span.image-compare[data-layout="onion"] .image-compare-pane[data-side="after"] > :first-child { opacity: var(--compare-position); }
+/* Without its own layer the After picture blends with Before; its badge stays as drawn. */
+span.image-compare[data-layout="difference"] .image-compare-pane[data-side="after"] { z-index: auto; }
+span.image-compare[data-layout="difference"] .image-compare-pane[data-side="after"] > :first-child { mix-blend-mode: difference; }
+span.image-compare[data-layout="difference"] .image-compare-slider { visibility: hidden; }
+
+/* A narrow comparison stacks 2-up: Before over After, each in the wider picture's shape, both in one screen. */
+@container (max-width: 30rem) {
+  span.image-compare[data-layout="side"] .image-compare-stage { width: min(100%, var(--media-width, 40rem), min(40rem, 80dvh) * var(--media-ratio, 1.7778) / 2); aspect-ratio: calc(var(--media-ratio, 1.7778) / 2); }
+  span.image-compare[data-layout="side"] .image-compare-pane { width: 100%; height: 50%; }
+  span.image-compare[data-layout="side"] .image-compare-pane[data-side="after"] { top: 50%; left: 0; }
+}
+
+.contact-sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: var(--space-2); width: min(100%, 40rem); margin-block: var(--space-2); }
+/* Every cell is one shape, so the sheet is an even grid that holds still while pictures of any shape load into it. */
+span.contact-sheet > .markdown-image { width: 100%; aspect-ratio: 4 / 3; margin: 0; }

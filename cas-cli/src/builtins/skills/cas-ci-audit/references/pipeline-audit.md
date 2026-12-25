@@ -4,7 +4,7 @@ Measure volume, queueing, capacity and waste before proposing any CI change, bec
 
 ```bash
 R=<owner>/<repo>; MAIN=<default branch>; CI=<main CI workflow file>
-SINCE=<YYYY-MM-DD>           # one or two days: section 1 reads every job of every run
+DAYS=<1 or 2>                # the audit and section 1 read every job of every run
 SUITE='<regex matching the full suite job names, for example shard>'
 OUT=<task artifacts dir>; git fetch -q origin "$MAIN"
 ```
@@ -14,18 +14,29 @@ Contents: [1. Volume and queueing](#1-measure-volume-and-queueing) · [2. Self-h
 ## 1. Measure volume and queueing
 
 ```bash
-cas ci audit --repo "$R" --days 7 --json > "$OUT/ci-audit.json"
-jq '.findings.critical_path[] | {workflow, wall_job, wall_job_median_minutes, queue_median_minutes}' "$OUT/ci-audit.json"
-gh run list -R "$R" --created ">=$SINCE" --limit 1000 \
-  --json databaseId,workflowName,headBranch,event,headSha,conclusion,createdAt > "$OUT/runs.json"
-jq length "$OUT/runs.json"
+cas ci audit --repo "$R" --days "$DAYS" --json > "$OUT/ci-audit.json"
+Q='.findings.queue'
+jq "$Q | {queue_minutes, run_minutes, jobs_without_queue_time, jobs_never_started}" "$OUT/ci-audit.json"
+jq "$Q.jobs[:10]" "$OUT/ci-audit.json"          # median and p90 queue and run seconds, longest total wait first
+jq "$Q.peak_hosted" "$OUT/ci-audit.json"        # most hosted jobs at once, when, and the plan's limit
+jq "$Q.volume" "$OUT/ci-audit.json"             # branch runs, landed changes, runs per landed change, busiest hour
+jq "$Q.window" "$OUT/ci-audit.json"             # whether the run list is whole
+jq '.top_fixes, (.findings.critical_path[] | {workflow, wall_job, wall_job_median_minutes, queue_median_minutes})' "$OUT/ci-audit.json"
 ```
 
-`--created` already drops older runs, so a count equal to `--limit` is the only sign of truncation: then query one day at a time (`--created "<YYYY-MM-DD>"`) until each day returns fewer runs than the limit. A count below the limit is the complete window, whatever time its first run started.
+- Queue seconds run from the job's creation, which GitHub does once its `needs` finish, to its start. `null` means the snapshot has no queued times. Jobs that never got a runner are only counted, in `jobs_never_started`.
+- `plan_limit` covers the whole account and this peak covers one repository, so a peak below the limit does not rule out a full queue. `"unknown"` means the token cannot read the plan; never report it as no limit. macOS jobs count in the peak and also have a lower limit of their own.
+- `jobs_on_unknown_runners` counts jobs whose labels name neither a GitHub image nor `self-hosted`; the peak leaves them out.
+- `runs_per_landed_change` divides runs off the default branch by first-parent commits on it; `volume.workflows` splits it by workflow. `null` means nothing landed or the commits were unreadable.
+- A day in `window.cut_days` hit GitHub's 1,000-run list cap, so its volume, peak and waits are too low: use another day. `starts_late` alone is not proof of a cut, because a quiet start looks the same.
 
-Read every job of every run (one paginated API call per run), then compute each number:
+The full-suite count and sections 2 to 4 need runner names, failing steps and commits per job. Read the same window's runs, then every job (one paginated API call per run):
 
 ```bash
+SINCE=$(jq -r .since "$OUT/ci-audit.json")
+gh run list -R "$R" --created ">=$SINCE" --limit 1000 \
+  --json databaseId,workflowName,headBranch,event,headSha,conclusion,createdAt > "$OUT/runs.json"
+jq length "$OUT/runs.json"    # 1000 means cut: query one day at a time with --created "<YYYY-MM-DD>"
 for id in $(jq -r '.[].databaseId' "$OUT/runs.json"); do
   gh api "repos/$R/actions/runs/$id/jobs" --paginate --jq '.jobs[] | select(.started_at and .completed_at)
     | {run: .run_id, sha: .head_sha, branch: .head_branch, name, conclusion, runner: .runner_name,
@@ -36,28 +47,13 @@ for id in $(jq -r '.[].databaseId' "$OUT/runs.json"); do
 done > "$OUT/jobs.jsonl"
 J="$OUT/jobs.jsonl"; RUNS="$OUT/runs.json"
 
-# queue vs run seconds per job
-jq -s 'map(select(.conclusion != "skipped")) | group_by(.name) | map({name: .[0].name, n: length,
-  queue_med_s: (map(.q)|sort|.[length/2|floor]), run_med_s: (map(.r)|sort|.[length/2|floor])})' "$J"
-# peak concurrent hosted jobs; compare with the plan's concurrent-job limit
-jq -s '[.[] | select(.hosted and .conclusion != "skipped") | {t: .s, d: 1}, {t: .e, d: -1}] | sort_by(.t, .d)
-  | reduce .[] as $x ({c: 0, m: 0}; .c += $x.d | .m = ([.m, .c] | max)) | .m' "$J"
-gh api orgs/<org> --jq .plan.name     # then GitHub's published concurrent-job limit for that plan
-# pushes: distinct branch and SHA; and pushes in the busiest hour
-jq '[.[] | select(.event=="push") | .headBranch + " " + .headSha] | unique | length' "$RUNS"
-jq '[.[] | select(.event=="push")] | group_by(.headBranch + .headSha) | map(min_by(.createdAt).createdAt[:13])
-  | group_by(.) | map(length) | max' "$RUNS"
 # median jobs run per pushed SHA
 jq -s 'map(select(.conclusion != "skipped")) | group_by(.sha) | map(length) | sort | .[length/2|floor]' "$J"
 # full-suite runs: runs where a suite job actually ran
 jq -s --arg s "$SUITE" '[.[] | select(.conclusion != "skipped" and (.name | test($s))) | .run] | unique | length' "$J"
-# runner-minutes
-jq -s 'map(select(.conclusion != "skipped") | .r) | add / 60 | floor' "$J"
-# landed changes
-git rev-list --first-parent --count --since="${SINCE}T00:00:00Z" "origin/$MAIN"
 ```
 
-Divide full-suite runs and runner-minutes by landed changes. Done when every number is recorded and the report names `$OUT/runs.json` and `$OUT/jobs.jsonl`.
+Divide full-suite runs and `run_minutes` by `volume.landed_changes`. Done when every number is recorded and the report names `$OUT/runs.json` and `$OUT/jobs.jsonl`.
 
 ## 2. Self-hosted capacity
 
@@ -91,7 +87,7 @@ jq '.findings | {duplicate_builds, duplicate_tests, vacuous_gates, zero: .zero_c
 
 - A branch whose full suite ran on more than two SHAs paid for checkpoint pushes or repeated review rounds; run the full suite on the candidate that will land, not on every push.
 - A scheduled workflow, job or download that nothing consumes is a defect, even at zero critical-path cost.
-- Test-budget bloat: compare `duplicate_tests.tests_selected` with `tests_known`. Then run the section 1 job loop and per-job query over the last ten green default-branch runs (`gh run list -R "$R" --workflow "$CI" --branch "$MAIN" --status success --limit 10 --json databaseId`) and over ten from thirty days earlier (add `--created "<=<date>"`), and compare the suite jobs' median run seconds.
+- Test-budget bloat: compare `duplicate_tests.tests_selected` with `tests_known`. Then run the section 1 job loop over the last ten green default-branch runs (`gh run list -R "$R" --workflow "$CI" --branch "$MAIN" --status success --limit 10 --json databaseId`) and over ten from thirty days earlier (add `--created "<=<date>"`), and compare the suite jobs' median run seconds (`r`).
 
 Done when each waste class has a count, its minutes and one example run ID.
 

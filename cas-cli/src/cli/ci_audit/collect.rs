@@ -1,6 +1,6 @@
 //! Read-only collector: GitHub Actions history through `gh api` into a [`Snapshot`].
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::bounded_process::Command;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,6 +27,12 @@ pub struct Snapshot {
     pub cache: CacheUsage,
     #[serde(default)]
     pub fixes: Vec<Fix>,
+    /// The owner's GitHub plan, such as `free`; absent when not readable.
+    #[serde(default)]
+    pub plan: Option<String>,
+    /// First-parent commits that reached the default branch in the window.
+    #[serde(default)]
+    pub landed_changes: Option<usize>,
     /// What the default branch requires; `None` in snapshots saved before it was read.
     #[serde(default)]
     pub required: Option<Required>,
@@ -90,6 +96,9 @@ pub struct Job {
     pub id: u64,
     pub name: String,
     pub conclusion: Option<String>,
+    /// When the job was queued: GitHub creates it once its `needs` finish.
+    #[serde(default)]
+    pub created_at: Option<String>,
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
     #[serde(default)]
@@ -330,6 +339,7 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
                     id: j["id"].as_u64().unwrap_or(0),
                     name: s(j, "name").unwrap_or_default(),
                     conclusion: s(j, "conclusion"),
+                    created_at: s(j, "created_at"),
                     started_at: s(j, "started_at"),
                     completed_at: s(j, "completed_at"),
                     labels: j["labels"].as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
@@ -351,6 +361,10 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
                 .collect(),
         });
     }
+    let owner = if meta["owner"]["type"].as_str() == Some("Organization") { "orgs" } else { "users" };
+    let account = gh.json(&format!("{owner}/{}", repo.split('/').next().unwrap_or(repo)))?;
+    snap.plan = account.and_then(|a| s(&a["plan"], "name"));
+    snap.landed_changes = landed_changes(&gh, &snap.default_branch, since, until)?;
     fetch_required(&gh, &mut snap)?;
     fetch_needs(&gh, &mut snap)?;
     annotate(&gh, &mut snap)?;
@@ -364,6 +378,28 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
     snap.fixes = find_fixes(&gh, &snap)?;
     let calls = gh.calls();
     Ok((snap, calls))
+}
+
+/// Unknown when a page is unreadable or the window lies over 5,000 commits back.
+fn landed_changes(gh: &Gh, branch: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result<Option<usize>> {
+    let mut commits = Vec::new();
+    for page in 1..=50 {
+        let got = gh.json(&format!("repos/{}/commits?sha={branch}&since={since}T00:00:00Z&per_page=100&page={page}", gh.repo))?;
+        let Some(batch) = got.as_ref().and_then(Value::as_array) else { return Ok(None) };
+        commits.extend(batch.iter().cloned());
+        if batch.len() < 100 {
+            return Ok(Some(first_parents_until(&commits, until)));
+        }
+    }
+    Ok(None)
+}
+
+/// Commits on the branch's own line, from its head back, dated by `until`'s end (UTC).
+fn first_parents_until(commits: &[Value], until: NaiveDate) -> usize {
+    let by_sha: HashMap<&str, &Value> = commits.iter().filter_map(|c| Some((c["sha"].as_str()?, c))).collect();
+    std::iter::successors(commits.first(), |c| by_sha.get(c["parents"][0]["sha"].as_str()?).copied())
+        .filter(|c| c["commit"]["committer"]["date"].as_str().is_some_and(|date| date.get(..10).unwrap_or(date) <= until.to_string().as_str()))
+        .count()
 }
 
 fn remaining_calls(gh: &Gh) -> Option<(usize, String)> {
@@ -645,6 +681,17 @@ fn find_fixes(gh: &Gh, snap: &Snapshot) -> anyhow::Result<Vec<Fix>> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn landed_changes_follow_first_parents_and_stop_at_the_window_end() {
+        let commit = |sha: &str, day: u32, parents: &[&str]| {
+            let parents: Vec<_> = parents.iter().map(|p| serde_json::json!({"sha": p})).collect();
+            serde_json::json!({"sha": sha, "parents": parents, "commit": {"committer": {"date": format!("2026-12-{day}T10:00:00Z")}}})
+        };
+        let commits =
+            [commit("late", 17, &["merge"]), commit("merge", 16, &["direct", "lane2"]), commit("lane2", 16, &["lane1"]), commit("lane1", 16, &["direct"]), commit("direct", 16, &["older"])];
+        assert_eq!(first_parents_until(&commits, NaiveDate::from_ymd_opt(2026, 12, 16).unwrap()), 2, "the merge and the direct commit");
+    }
 
     /// Rules and classic protection are both read; a refusal that does not say
     /// "nothing is required" leaves the required checks unknown, never zero.

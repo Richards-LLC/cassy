@@ -8,6 +8,7 @@
 mod collect;
 mod detect;
 mod needs;
+mod queue;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -160,11 +161,12 @@ fn report(snap: &Snapshot, api_calls: usize) -> Report {
     }
 }
 
-/// Gates and greens that let breaks through rank first; then job-minutes.
+/// Gates and greens that let breaks through rank first, then a queue that
+/// outweighs all the work it delayed, then job-minutes.
 fn top_fixes(f: &Findings) -> Vec<TopFix> {
-    let mut trust = Vec::new();
+    let mut first = Vec::new();
     if let Some(g) = f.vacuous_gates.first() {
-        trust.push(TopFix {
+        first.push(TopFix {
             detector: "vacuous_gates",
             minutes: 0.0,
             fix: format!(
@@ -174,10 +176,30 @@ fn top_fixes(f: &Findings) -> Vec<TopFix> {
         });
     }
     if let Some(g) = f.false_greens.first() {
-        trust.push(TopFix {
+        first.push(TopFix {
             detector: "false_greens",
             minutes: 0.0,
             fix: format!("{} went green {} of {} times with an error; fail the job on it", g.job, g.with_errors, g.sampled),
+        });
+    }
+    let q = &f.queue;
+    if let Some(waited) = q.queue_minutes.filter(|waited| *waited > q.run_minutes) {
+        let peak = &q.peak_hosted;
+        let volume = match q.volume.runs_per_landed_change {
+            Some(runs) => format!("cut the {runs} branch runs per landed change"),
+            None => "cut branch runs".to_string(),
+        };
+        first.push(TopFix {
+            detector: "queue",
+            minutes: waited,
+            fix: format!(
+                "jobs queued {} min to run {} min ({} waited most), hosted peak {} of plan limit {}; {volume} or add runners",
+                n(waited),
+                n(q.run_minutes),
+                q.jobs.first().map_or("", |j| j.job.as_str()),
+                peak.jobs,
+                peak.plan_limit
+            ),
         });
     }
     let mut cost = Vec::new();
@@ -230,7 +252,7 @@ fn top_fixes(f: &Findings) -> Vec<TopFix> {
         });
     }
     cost.sort_by(|a, b| b.minutes.total_cmp(&a.minutes));
-    trust.into_iter().chain(cost).take(3).collect()
+    first.into_iter().chain(cost).take(3).collect()
 }
 
 fn percent(part: u64, whole: u64) -> u64 {
@@ -371,6 +393,7 @@ fn render(r: &Report) -> String {
     if f.critical_path.is_empty() {
         lines.push("h path      no green run".to_string());
     }
+    lines.extend(queue_lines(&f.queue));
     let c = &f.cache;
     let worst = c.jobs.first().map(|j| format!("; {} median {}% hits", j.job, j.median)).unwrap_or_default();
     lines.push(format!("i cache     {}% full{worst}", percent(c.used_bytes, c.limit_bytes)));
@@ -389,6 +412,39 @@ fn render(r: &Report) -> String {
     out
 }
 
+fn queue_lines(q: &queue::Queue) -> Vec<String> {
+    let at = |t| crate::fs_stamp::eastern(t).format("%b %-d, %-I:%M %p ET").to_string();
+    let or_unknown = |x: Option<String>| x.unwrap_or_else(|| "unknown".to_string());
+    let mut lines = vec![format!("  queue     {} min queued, {} min run", or_unknown(q.queue_minutes.map(n)), n(q.run_minutes))];
+    for j in q.jobs.iter().take(2) {
+        if let (Some(median), Some(p90)) = (j.queue_median_seconds, j.queue_p90_seconds) {
+            lines.push(format!(
+                "  wait      {}: median {} s queued, {} s run; p90 {} s queued, {} s run",
+                j.job, n(median), n(j.run_median_seconds), n(p90), n(j.run_p90_seconds)
+            ));
+        }
+    }
+    let p = &q.peak_hosted;
+    let when = p.at.map(|t| format!(" at {}, {} runs created that hour", at(t), p.runs_that_hour)).unwrap_or_default();
+    let unplaced = if p.jobs_on_unknown_runners > 0 { format!("; {} jobs on unknown runners", p.jobs_on_unknown_runners) } else { String::new() };
+    lines.push(format!("  hosted    peak {} jobs, plan limit {}{when}{unplaced}", p.jobs, p.plan_limit));
+    let v = &q.volume;
+    lines.push(format!(
+        "  volume    {} branch runs, {} landed changes, {} runs per change",
+        v.branch_runs,
+        or_unknown(v.landed_changes.map(|x| x.to_string())),
+        or_unknown(v.runs_per_landed_change.map(|x| x.to_string()))
+    ));
+    let w = &q.window;
+    if let (true, Some(oldest)) = (w.starts_late, w.oldest_run_at) {
+        lines.push(format!("  window    oldest run {}, after the window opened", at(oldest)));
+    }
+    if !w.cut_days.is_empty() {
+        lines.push(format!("  window    cut at GitHub's 1,000 listed runs on {}; older runs are missing", w.cut_days.join(", ")));
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +456,18 @@ mod tests {
         assert_eq!(order[..2], ["vacuous_gates", "false_greens"]);
         assert_eq!(order.len(), 3);
         assert!(render(&r).lines().all(|l| l.chars().count() <= 80));
+    }
+
+    #[test]
+    fn a_queue_that_outweighs_run_time_is_a_top_fix() {
+        let r = report(&detect::tests::queue_heavy(), 0);
+        assert_eq!((r.top_fixes[0].detector, r.top_fixes[0].minutes), ("queue", 138.0));
+        let text = render(&r);
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains("hosted peak 3 of plan limit unknown; cut the 2.5 branch runs per landed change"), "{text}");
+        assert!(flat.contains("peak 3 jobs, plan limit unknown at Dec 16, 10:10 AM ET, 2 runs created that hour"), "{text}");
+        assert!(flat.contains("oldest run Dec 16, 9:00 AM ET, after the window opened"), "{text}");
+        assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
     }
 
     #[test]

@@ -269,6 +269,28 @@ fn fit(line: String) -> String {
     out
 }
 
+fn required_lines(c: &detect::RequiredChecks) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !c.unreadable.is_empty() {
+        lines.push(format!("  required  unknown which checks are required: {}", c.unreadable.join(", ")));
+    } else if c.contexts.is_empty() {
+        lines.push("  required  the default branch requires no checks".to_string());
+    } else {
+        let runs: Vec<String> = c
+            .mislabelled
+            .iter()
+            .take(2)
+            .map(|m| format!("; run {} {} by {}", m.run_id, m.conclusion.as_deref().unwrap_or("red"), m.jobs.join(", ")))
+            .collect();
+        let unknown = if c.unknown_runs.is_empty() { String::new() } else { format!("; {} more unknown", c.unknown_runs.len()) };
+        lines.push(format!("  required  {} red runs passed every required check{}{unknown}", c.mislabelled.len(), runs.concat()));
+    }
+    if let Some(first) = c.skipped.first() {
+        lines.push(format!("  skipped   {} green runs skipped a required check; run {} {}", c.skipped.len(), first.run_id, first.job));
+    }
+    lines
+}
+
 fn render(r: &Report) -> String {
     let f = &r.findings;
     let mut lines = Vec::new();
@@ -302,6 +324,7 @@ fn render(r: &Report) -> String {
         )),
         None => lines.push("c gates     0 vacuous passes".to_string()),
     }
+    lines.extend(required_lines(&f.required_checks));
     for g in f.false_greens.iter().take(2) {
         lines.push(format!("d greens    {} green {} of {} with \"{}\"", g.job, g.with_errors, g.sampled, g.example));
     }
@@ -389,6 +412,17 @@ mod tests {
     }
 
     #[test]
+    fn the_report_names_the_optional_job_behind_a_red_label() {
+        let mut snap = detect::tests::mislabelled();
+        let flat = |snap: &Snapshot| render(&report(snap, 0)).split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = flat(&snap);
+        assert!(text.contains("1 red runs passed every required check; run 1 cancelled by Full lane / Fast Validation — suite archive build (heavy slot); 1 more unknown"), "{text}");
+        assert!(text.contains("1 green runs skipped a required check; run 4 Fast Validation"), "{text}");
+        snap.required = None;
+        assert!(flat(&snap).contains("unknown which checks are required"));
+    }
+
+    #[test]
     fn the_audit_counts_each_kind_of_test_smell_in_this_checkout() {
         let dir = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(dir.path()).output().unwrap().status.success());
@@ -445,16 +479,16 @@ esac
         std::fs::write(path("runs"), serde_json::json!({"workflow_runs": [run]}).to_string()).unwrap();
         std::fs::write(path("jobs"), serde_json::json!({"jobs": jobs}).to_string()).unwrap();
 
-        // About 301 calls fit in 1,200 left, but not with 1,000 kept for merges.
+        // About 303 calls fit in 1,200 left, but not with 1,000 kept for merges.
         std::fs::write(path("left"), "1200").unwrap();
         let refused = read_shared("o/r", day, day).err().expect("refused under the floor").to_string();
         assert!(refused.contains("1200 left until 4:08 PM ET, and Cassy keeps 1000"), "{refused}");
         assert_eq!(sent(), 3, "repository, one day's runs, the free quota read");
 
-        std::fs::write(path("left"), "1301").unwrap();
+        std::fs::write(path("left"), "1303").unwrap();
         let stopped = read_shared("o/r", day, day).err().expect("stopped at the floor").to_string();
         assert!(stopped.contains("Cassy keeps 1000 of the hourly quota"), "{stopped}");
-        assert!(sent() - 6 <= 1301 - 1000, "{} calls after admission", sent() - 6);
+        assert!(sent() - 6 <= 1303 - 1000, "{} calls after admission", sent() - 6);
 
         std::fs::write(path("runs"), r#"{"workflow_runs":[]}"#).unwrap();
         std::fs::write(path("left"), "4000").unwrap();

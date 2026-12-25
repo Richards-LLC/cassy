@@ -1,0 +1,26 @@
+{
+ "repo": "example/app",
+ "since": "2026-12-16",
+ "until": "2026-12-16",
+ "default_branch": "main",
+ "private": false,
+ "required": {"checks": [{"context": "Fast Validation", "app": 15368}], "unreadable": []},
+ "runs": [
+  {"id": 1, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/a", "sha": "sha1", "tree": null, "conclusion": "cancelled", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [{"id": 11, "name": "Full lane / Fast Validation — suite archive build (heavy slot)", "conclusion": "cancelled", "started_at": null, "completed_at": null}, {"id": 12, "name": "Full lane / Fast Validation", "conclusion": "success", "started_at": null, "completed_at": null}]},
+  {"id": 2, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/a", "sha": "sha2", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [{"id": 21, "name": "Advisory lint", "conclusion": "failure", "started_at": null, "completed_at": null}]},
+  {"id": 3, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/a", "sha": "sha3", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [{"id": 31, "name": "Advisory lint", "conclusion": "failure", "started_at": null, "completed_at": null}]},
+  {"id": 4, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "main", "sha": "sha4", "tree": null, "conclusion": "success", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [{"id": 41, "name": "Docs Lint", "conclusion": "success", "started_at": null, "completed_at": null}, {"id": 42, "name": "Fast Validation", "conclusion": "skipped", "started_at": null, "completed_at": null}]},
+  {"id": 5, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/a", "sha": "sha5", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [{"id": 51, "name": "Advisory lint", "conclusion": "failure", "started_at": null, "completed_at": null}, {"id": 52, "name": "Fast Validation", "conclusion": "success", "started_at": null, "completed_at": null}]},
+  {"id": 6, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/a", "sha": "sha6", "tree": null, "conclusion": "cancelled", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [{"id": 61, "name": "Archive", "conclusion": "cancelled", "started_at": null, "completed_at": null}]},
+  {"id": 7, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/a", "sha": "sha7", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [{"id": 71, "name": "Advisory lint", "conclusion": "failure", "started_at": null, "completed_at": null}]},
+  {"id": 8, "name": "CI", "path": ".github/workflows/ci.yml", "event": "push", "branch": "factory/a", "sha": "sha8", "tree": null, "conclusion": "failure", "created_at": "2026-12-16T20:00:00Z", "started_at": "2026-12-16T20:00:00Z", "jobs": [{"id": 81, "name": "Advisory lint", "conclusion": "failure", "started_at": null, "completed_at": null}, {"id": 82, "name": "Fast Validation", "conclusion": "skipped", "started_at": null, "completed_at": null}]}
+ ],
+ "head_checks": {
+  "sha1": [{"id": 9, "name": "Full lane / Fast Validation", "app": 15368, "conclusion": "cancelled"}, {"id": 12, "name": "Full lane / Fast Validation", "app": 15368, "conclusion": "success"}],
+  "sha2": [{"id": 21, "name": "Fast Validation", "app": 15368, "conclusion": "success"}, {"id": 22, "name": "Fast Validation", "app": 15368, "conclusion": "failure"}],
+  "sha3": [],
+  "sha6": [{"id": 61, "name": "Fast Validation", "app": 15368, "conclusion": "success"}, {"id": 62, "name": "Fast Validation", "app": 15368, "conclusion": null}],
+  "sha7": [{"id": 72, "name": "Fast Validation", "app": 77, "conclusion": "success"}],
+  "sha8": [{"id": 82, "name": "Fast Validation", "app": 15368, "conclusion": "skipped"}]
+ }
+}

@@ -7,8 +7,8 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use super::{
-    HubState, artifact_proxy, authorize, generic_not_found, internal_error, unauthorized,
-    unauthorized_for, with_cors,
+    AuthContext, HubState, artifact_proxy, authorize, generic_not_found, internal_error,
+    unauthorized, unauthorized_for, with_cors,
 };
 use crate::hub::factory_hooks::bridge_host;
 use crate::hub::{HubAction, Scope, SessionReadModel};
@@ -100,16 +100,20 @@ pub(super) async fn visual_page_ticket<R: SessionReadModel>(
         Ok(None) => return with_cors(unauthorized(), &headers),
         Err(error) => return with_cors(unauthorized_for(&error), &headers),
     };
-    // A live page has no file to admit: it opens empty.
-    if artifact != LIVE_PAGE
-        && let Err(refused) = super::artifact_proxy::issue_session_artifact_ticket(
-            &state,
-            &context,
-            &session,
-            &artifact,
-            PAGE_MIME_ALLOWLIST,
-        )
-        .await
+    if artifact == LIVE_PAGE {
+        // A live page has no file to admit: it opens empty, for a session
+        // this machine runs.
+        if !live_page_open(&state, &context, &session).await {
+            return with_cors(generic_not_found(), &headers);
+        }
+    } else if let Err(refused) = super::artifact_proxy::issue_session_artifact_ticket(
+        &state,
+        &context,
+        &session,
+        &artifact,
+        PAGE_MIME_ALLOWLIST,
+    )
+    .await
     {
         return with_cors(refused, &headers);
     }
@@ -134,6 +138,29 @@ pub(super) async fn visual_page_ticket<R: SessionReadModel>(
         .headers_mut()
         .insert("cache-control", HeaderValue::from_static("no-store"));
     response
+}
+
+/// Whether a live page may be minted or served now. It is what the shared
+/// artifact path rechecks before every read (`artifact_proxy::fetch_artifact`),
+/// less the file: the minting device is still paired with the credential,
+/// origin and session scope its ticket was minted under, and the session is
+/// one this machine runs. Revoking the device, rotating its credential or
+/// narrowing its scopes closes a live ticket as it closes any other page.
+async fn live_page_open<R: SessionReadModel>(
+    state: &HubState<R>,
+    context: &AuthContext,
+    session: &str,
+) -> bool {
+    let Some(auth) = &state.auth else {
+        return false;
+    };
+    context.has(Scope::SessionRead)
+        && auth.ensure_active_context(context, chrono::Utc::now()).is_ok()
+        && state
+            .catalog
+            .list()
+            .await
+            .is_ok_and(|sessions| sessions.iter().any(|found| found.name == session))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -168,8 +195,9 @@ pub(super) async fn visual_page<R: SessionReadModel>(
     // what its own name looks like.
     let mut response = if held.page == LIVE_PAGE {
         // The empty document and nothing beside it: a live page reads no file
-        // and no artifact of the session.
-        if !is_page {
+        // and no artifact of the session. No shared artifact fetch stands
+        // behind it, so its permission is rechecked here.
+        if !is_page || !live_page_open(&state, &held.context, &held.session).await {
             return generic_not_found();
         }
         (

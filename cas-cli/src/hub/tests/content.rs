@@ -197,6 +197,8 @@ async fn visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_
     }
     let response = get(format!("{ticket_root}stage-live"), None).await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND, "a page's ticket opens no live page");
+    let (status, _) = f.call("POST", "/v1/sessions/not-a-session/artifacts/stage-live/page", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a live page is minted only for a session this machine runs");
 
     // A published page opens its thread and nothing on disk. The file is a
     // real file card of this session, yet not one of the page's siblings.
@@ -225,6 +227,11 @@ async fn visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_
     // Revoking the minting device closes the page it opened.
     f.auth.revoke_device(&f.device_id, chrono::Utc::now()).unwrap();
     assert_ne!(get(page_url, None).await.unwrap().status(), StatusCode::OK);
+    // A live page has no file whose fetch would recheck the device: it is refused as any unknown ticket is.
+    let response = get(live_url, None).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.headers()["x-frame-options"], "DENY");
+    assert!(response.headers()["content-security-policy"].to_str().unwrap().contains("frame-ancestors 'none'"));
 }
 
 #[cfg(unix)]

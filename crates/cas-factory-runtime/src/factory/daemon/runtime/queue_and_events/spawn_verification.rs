@@ -1020,6 +1020,7 @@ impl FactoryDaemon {
                 launched_at: Instant::now(),
                 registered_at: None,
                 task_id: None,
+                assignment_unsettled: false,
                 launched_wall: launch_floor,
             },
         );
@@ -1066,6 +1067,8 @@ impl FactoryDaemon {
             .collect();
         enum VerificationAction {
             Confirmed,
+            /// Retry an assignment contention left unsettled; `last` reports it.
+            Settle { last: bool },
             Expired,
             Failed(String),
         }
@@ -1163,6 +1166,9 @@ impl FactoryDaemon {
                         verification.registered_at = Some(now);
                         return Some((worker.clone(), VerificationAction::Confirmed));
                     }
+                    if verification.assignment_unsettled {
+                        return Some((worker.clone(), VerificationAction::Settle { last: boot_window_elapsed }));
+                    }
                     if boot_window_elapsed {
                         // Registration and a repainting TUI do not prove the first prompt ran.
                         // Keep Claude's boot watch through its existing first-prompt grace.
@@ -1222,6 +1228,14 @@ impl FactoryDaemon {
             .collect();
 
         for (worker, action) in actions {
+            if let VerificationAction::Settle { last } = action {
+                if let Some((task_id, request_id)) = self.spawn_verifications.get(&worker)
+                    .and_then(|verification| Some((verification.task_id.clone()?, verification.request_id)))
+                {
+                    self.settle_worker_preassignment(&worker, &task_id, request_id, last);
+                }
+                continue;
+            }
             let is_confirmed = matches!(&action, VerificationAction::Confirmed);
             let is_expired = matches!(&action, VerificationAction::Expired);
             if is_expired {
@@ -1244,7 +1258,7 @@ impl FactoryDaemon {
                         .to_string(),
                 ),
                 VerificationAction::Failed(detail) => ("failed", false, detail),
-                VerificationAction::Expired => unreachable!(),
+                VerificationAction::Expired | VerificationAction::Settle { .. } => unreachable!(),
             };
             if !success {
                 // A worker that failed during boot may not be reachable through
@@ -1308,7 +1322,7 @@ impl FactoryDaemon {
             // settled — bound and briefed, or reported as failed. Never silence.
             if let Some(ref task_id) = verification.task_id {
                 if success {
-                    self.settle_worker_preassignment(&worker, task_id, verification.request_id);
+                    self.settle_worker_preassignment(&worker, task_id, verification.request_id, false);
                 } else {
                     let detail = format!(
                         "Task {task_id} was promised to worker '{worker}', whose harness failed \
@@ -1340,16 +1354,22 @@ impl FactoryDaemon {
     }
 
     /// cas-28a4 (GH #84): bind the promised task to a worker that has just
-    /// registered, brief it, and record the outcome either way.
-    fn settle_worker_preassignment(
+    /// registered, brief it, and record the outcome either way. SQLite
+    /// contention proves nothing about the binding, so it leaves the outcome
+    /// to a later poll unless this is the `last` attempt.
+    pub(super) fn settle_worker_preassignment(
         &mut self,
         worker: &str,
         task_id: &str,
         request_id: Option<i64>,
+        last: bool,
     ) {
+        let retrying = self.spawn_verifications.get_mut(worker)
+            .is_some_and(|verification| std::mem::take(&mut verification.assignment_unsettled));
         // Ordered spawn queues use the same selector/start/brief transaction
         // as successors. Do not independently preassign a stale spawn head.
-        if let Some(request_id) = request_id {
+        // A retry already passed this check.
+        if let Some(request_id) = request_id.filter(|_| !retrying) {
             match self.bind_spawn_queue(request_id, worker)
                 .and_then(|queues| queues.get(&self.session_name, worker))
             {
@@ -1361,7 +1381,21 @@ impl FactoryDaemon {
                 }
             }
         }
-        match ensure_worker_preassignment(self.app.cas_dir(), task_id, worker) {
+        let (assignment, contended) = {
+            let _busy = cas_store::wait_budget::busy_scope();
+            let assignment = ensure_worker_preassignment(self.app.cas_dir(), task_id, worker);
+            (assignment, cas_store::wait_budget::gave_up_busy())
+        };
+        if let Err(reason) = &assignment
+            && contended
+            && !last
+            && let Some(verification) = self.spawn_verifications.get_mut(worker)
+        {
+            verification.assignment_unsettled = true;
+            tracing::info!(%worker, %task_id, %reason, "pre-assignment unread under SQLite contention; retrying");
+            return;
+        }
+        match assignment {
             Ok((title, review)) => {
                 tracing::info!(
                     worker = %worker,
@@ -1412,10 +1446,17 @@ impl FactoryDaemon {
                 );
             }
             Err(reason) => {
-                let detail = format!(
-                    "Worker '{worker}' registered but the promised pre-assignment of task \
-                     {task_id} did not stick: {reason}. The worker is idle without it."
-                );
+                let detail = if contended {
+                    format!(
+                        "Worker '{worker}' registered but the pre-assignment of task {task_id} could \
+                         not be confirmed: {reason}. Check the task's assignee before reassigning it."
+                    )
+                } else {
+                    format!(
+                        "Worker '{worker}' registered but the promised pre-assignment of task \
+                         {task_id} did not stick: {reason}. The worker is idle without it."
+                    )
+                };
                 tracing::warn!(
                     worker = %worker,
                     task_id = %task_id,
@@ -1438,15 +1479,15 @@ impl FactoryDaemon {
                     crate::cloud::peer_mailbox::build_routes::refuse_failed_spawn(&cas_dir, &task, &refusal).map(drop)
                 });
                 self.app.set_error(detail.clone());
-                let _ = enqueue_preassign_failure_lifecycle_relay(
-                    self.app.cas_dir(),
-                    self.app.supervisor_name(),
-                    &self.session_name,
-                    request_id,
-                    worker,
-                    task_id,
-                    &detail,
+                let (cas_dir, supervisor, session) = (
+                    self.app.cas_dir().to_path_buf(), self.app.supervisor_name().to_owned(), self.session_name.clone(),
                 );
+                let (worker, task) = (worker.to_owned(), task_id.to_owned());
+                super::super::store_worker::persist_or_defer("report failed pre-assignment", move || {
+                    enqueue_preassign_failure_lifecycle_relay(
+                        &cas_dir, &supervisor, &session, request_id, &worker, &task, &detail,
+                    ).map(drop)
+                });
             }
         }
     }

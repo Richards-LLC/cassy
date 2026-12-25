@@ -1149,6 +1149,7 @@ pub async fn cas_58a3_worker_exit_writes_nothing_inside_the_enforced_step() {
             launched_at: Instant::now(),
             registered_at: None,
             task_id: None,
+            assignment_unsettled: false,
             launched_wall: std::time::SystemTime::now(),
         },
     );

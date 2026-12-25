@@ -107,7 +107,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 6. Find the conversation from the keyboard — Ctrl+K lands in the search, type the project, Enter: the conversation is open and the reply box has focus
    - An empty thread's card also leads with the project, with machine and codename beneath it
    - A 40-character machine name wraps in its project header and stays separate from session times — the full name remains keyboard reachable at 1280 and 390px
-7. Jump to a supervisor by name — the command palette ("Command or conversation"; grouped Conversations / Machines / Appearance / Advanced, the same groups with a conversation open, Advanced collapsed and holding only the dormant-session switch; "Dismiss all info" only when something is outstanding, found by its name and not its count, its description saying how many notices on how many machines it clears; it clears those only, never a warning or one that arrives while the palette is open) filters by supervisor or project and opens the conversation; each "Jump to" row leads with the project, the codename first in its description (right of the title on a desktop, on the line beneath on a phone); a filter that matches nothing says "No commands or conversations match"; the command Enter runs is marked and is the filter's active descendant ("light" marks "Jump to lighthouse"); Enter on a marked command that is scrolled out of view brings it back and runs nothing
+7. Jump to a supervisor by name — the command palette ("Command or conversation"; grouped Conversations / Machines / Appearance / Supervisors / Advanced, the same groups with a conversation open, Advanced collapsed and holding only the dormant-session switch; "Dismiss all info" only when something is outstanding, found by its name and not its count, its description saying how many notices on how many machines it clears; it clears those only, never a warning or one that arrives while the palette is open) filters by supervisor or project and opens the conversation; each "Jump to" row leads with the project, the codename first in its description (right of the title on a desktop, on the line beneath on a phone); a filter that matches nothing says "No commands or conversations match"; the command Enter runs is marked and is the filter's active descendant ("light" marks "Jump to lighthouse"); Enter on a marked command that is scrolled out of view brings it back and runs nothing
 8. Jump to a supervisor from the keyboard — Ctrl+K twice opens the palette, type the name, Enter: the palette closes, the conversation is open and the reply box has focus
    - Open Paired machines from the palette, then a conversation — the palette gives way to Paired machines and stays closed afterwards; it never comes back over the next conversation opened
 9. Open a conversation over a slow relay: one calm line, and the footer stays Connected — "Opening the conversation…", the attempt and relay stage only behind a closed Details; one loading look from the attach to the first history page, centred in the reading area, still for its first second and then a quiet pulse, with the header and row on Live and the composer's width steady (cas-813a)
@@ -982,3 +982,28 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 #### Edge paths
 
 - The hub refusing (a pairing without `pane:input`, an address it rejects) is shown in words in the dialog, which stays open to try again.
+
+### HUB-J30 · Message all your live supervisors at once
+
+- **Entry:** `/commander/` at 1280 light and 390 dark, Commands, on a browser paired with message access to at least one machine
+- **Goal:** send one message to every live supervisor you own: see exactly who it reaches, confirm once, and read what happened to each
+- **Touches:** `hub-web/src/broadcast-panel.ts`, `hub-web/src/broadcast-panel.css`, `hub-web/src/connection.ts`, `hub-web/src/palette-commands.ts`, `hub-web/src/main.ts`, `crates/cas-hub/src/server/broadcast.rs`
+- **Suite:** `hub-web/e2e/journeys/broadcast.journey.ts`
+- **Gaps:** the journey routes `/v1/broadcast` with a fixed answer. Whose supervisors are listed, the audit rows, the refusals and the `client_ref` replay are proven by the Rust hub tests in `crates/cas-hub/src/tests/broadcast.rs`. No live broadcast is sent.
+
+#### Steps
+
+1. Open Message all your supervisors from Commands — the sheet opens with the message field focused
+2. The sheet lists who it reaches — "Goes to 4 live supervisors on 1 machine", each project and supervisor under its machine; a machine paired without message access says it is not included
+3. Escape sends nothing — the sheet closes and no request was made
+4. Confirm sends one message to the listed supervisors — the button names the count, stays disabled while the message is empty, and one request carries the text and exactly the listed targets
+5. Each supervisor shows its own status — Delivered, Queued, "Offline, not sent" or "Failed, not sent" with its reason; Done closes the sheet
+
+#### Expected experience
+
+- Nothing is sent until the confirm button, which names how many supervisors it reaches.
+- The sheet fits its viewport at both widths, with long project names inside it.
+
+#### Edge paths
+
+- A machine that never answered shows "No answer" and offers Check again, which resends with the same `client_ref` so nobody gets the message twice.

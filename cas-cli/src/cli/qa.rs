@@ -161,6 +161,8 @@ struct CheckReport<'a> {
 pub enum QaCommand {
     /// Validate or scaffold a task evidence ledger
     Ledger(super::qa_ledger::LedgerArgs),
+    /// Lease headless emulators, walk an app and check release hygiene
+    Android(super::qa_android::AndroidArgs),
     /// Build an exact-revision binary for a task's real-build QA evidence
     Candidate(CandidateArgs),
     #[command(hide = true)]
@@ -291,6 +293,7 @@ fn author_override(task: &str, note: &str, cas_root: Option<&Path>) -> Result<()
 pub fn execute(command: &QaCommand, cli: &Cli, cas_root: Option<&Path>) -> Result<()> {
     match command {
         QaCommand::Ledger(args) => super::qa_ledger::execute(args, cli, cas_root),
+        QaCommand::Android(args) => super::qa_android::execute(args, cli, cas_root),
         QaCommand::Candidate(args) => candidate(args, cli, cas_root),
         QaCommand::AdmitProduction { target, base, head, train } => {
             let root = cas_root.context("production batch QA requires the project store")?;

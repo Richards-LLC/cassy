@@ -36,7 +36,8 @@ This pass does not replace fixture, unit or integration tests. Time-box every pa
    with the project's locked Playwright and Node. Browser authoring, target/network policy, auth,
    locks and test agents follow [cas-playwright-tests](../cas-playwright-tests/SKILL.md). For
    optional route discovery before the walk, use guarded agent-browser for compact snapshots
-   and clicks ([cas-browser-audit](../cas-browser-audit/SKILL.md)). Use `cas-playwright-debug`
+   and clicks ([cas-browser-audit](../cas-browser-audit/SKILL.md)). Android apps
+   use [cas-android-qa](../cas-android-qa/SKILL.md). Use `cas-playwright-debug`
    for failures and for the chrome-devtools tool's perf, network and console evidence.
    - Register long-lived servers through `cas-servers`; never substitute fixtures.
    - For a production batch walk, run the project's native journey runner

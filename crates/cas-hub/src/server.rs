@@ -54,6 +54,7 @@ mod launch_timing;
 #[path = "theme_routes.rs"]
 mod theme_routes;
 mod artifact_views;
+mod broadcast;
 mod device_auth;
 mod launch;
 mod operations;
@@ -108,6 +109,7 @@ pub struct HubState<R: SessionReadModel> {
     /// (cas-566b). Held across the whole operation, which also serializes
     /// operations on this hub.
     operations: Arc<tokio::sync::Mutex<HashMap<(String, String), OperationReplay>>>,
+    broadcasts: broadcast::Replays,
     recovery: super::connection_recovery::RecoveryTelemetry,
     /// Commander usage counts beside the auth store (cas-0b3d).
     usage: Option<super::usage::UsageStore>,
@@ -152,6 +154,7 @@ impl<R: SessionReadModel> HubState<R> {
             response_transport: TransportSecurity::Plaintext,
             launches: Arc::new(Mutex::new(HashMap::new())),
             operations: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            broadcasts: Default::default(),
             recovery: super::connection_recovery::RecoveryTelemetry::default(),
             usage: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -310,6 +313,7 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
             "/v1/projects/browse",
             get(projects_browse::<R>).options(preflight::<R>),
         )
+        .route("/v1/broadcast", get(broadcast::preview::<R>).post(broadcast::send::<R>).options(preflight::<R>))
         .route("/v1/events", get(events::<R>).options(preflight::<R>))
         .route("/v1/attach", get(machine_attach::<R>))
         .route(

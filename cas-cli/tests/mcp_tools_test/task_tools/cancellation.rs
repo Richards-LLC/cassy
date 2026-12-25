@@ -299,3 +299,44 @@ async fn registered_supervisor_can_reopen_cancelled_task_and_clear_outcome() {
         reopened.notes
     );
 }
+
+/// GH #2914: the emulator a cancelled task leased must not outlive it.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_releases_the_tasks_android_emulators() {
+    use cas::ui::factory::server_registry::{ServerSpec, ServerState, find, start};
+
+    let mut test_env = TestEnvGuard::temp_home();
+    let (temp, core) = setup_cas(&mut test_env);
+    let cas_dir = temp.path().join(".cas");
+    promote_test_agent(&cas_dir);
+    let store = open_task_store(&cas_dir).unwrap();
+    for id in ["cas-android-cancel", "cas-android-other"] {
+        store.add(&Task::new(id.into(), "walk the app".into())).unwrap();
+    }
+    let lease = |port: u16, task: &str| {
+        start(&cas_dir, &ServerSpec {
+            name: format!("android-emulator-{port}"),
+            command: "exec sleep 600".into(),
+            cwd: temp.path().into(),
+            expected_port: Some(port),
+            owner_task: Some(task.into()),
+            owner_worker: None,
+            factory_session: None,
+            owner_agent_id: None,
+            shared: false,
+        }).unwrap()
+    };
+    let (ours, other) = (lease(5554, "cas-android-cancel"), lease(5556, "cas-android-other"));
+
+    let service = CasService::new(core, None);
+    for (task, lease) in [("cas-android-cancel", &ours), ("cas-android-other", &other)] {
+        assert_eq!(find(&cas_dir, &lease.id).unwrap().unwrap().state, ServerState::Running);
+        let request = serde_json::from_value(serde_json::json!({
+            "action": "cancel", "id": task, "reason": "walk no longer needed"
+        })).unwrap();
+        service.task(Parameters(request)).await.unwrap();
+        assert_eq!(find(&cas_dir, &lease.id).unwrap().unwrap().state, ServerState::Stopped);
+        assert!(!cas_runtime::process_liveness::pid_alive(lease.pid));
+    }
+}

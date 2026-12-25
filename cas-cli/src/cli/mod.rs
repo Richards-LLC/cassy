@@ -45,6 +45,7 @@ mod known_repos;
 mod peers;
 mod project_overview_cmd;
 pub(crate) mod qa;
+mod qa_android;
 pub(crate) mod ledger;
 pub(crate) mod qa_ledger;
 mod qa_impact;

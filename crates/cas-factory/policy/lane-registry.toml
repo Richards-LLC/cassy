@@ -21,6 +21,12 @@ effort = "high"
 model = "gemini-4-neon-xhigh"
 effort = "xhigh"
 
+# Used when a spawn names OpenCode without a model (operator decision #4346734,
+# 2026-12-24). No lane routes to OpenCode.
+[defaults.opencode]
+model = "deepseek/deepseek-flash"
+effort = "high"
+
 # The recipe the automatic reviewer runs on each harness (operator decision
 # #597615). `[llm.reviewer]` in config overrides it.
 [reviewers]

@@ -4882,6 +4882,9 @@ invariants:
   HUB-J3-SAVED-SHOW-PICKER:
     statement: An operator can choose a saved show from the themed Fireworks dialog on desktop and phone. The selected hub broadcasts one show, the button shows the remaining wait after a rate limit, and the built-in release is available when the team library is unavailable or empty.
     check: Run the saved-show picker case in release-firework.journey.ts and commander_plays_a_saved_show_once_on_two_hub_streams. Inspect the desktop and phone captures and verify the reduced-motion explanation.
+  HUB-J30-GOAL:
+    statement: An operator can message every live supervisor they own from one sheet that lists exactly who it reaches, sends nothing until confirmed, sends once to the listed targets, and reports a status for each supervisor; machines paired without message access are named as not included.
+    check: Run HUB-J30 in broadcast.journey.ts at 1280 light and 390 dark; read the recipient count and list, that Escape sends nothing, that the one request carries the listed targets, and the four statuses. The Rust tests in crates/cas-hub/src/tests/broadcast.rs prove ownership, audit rows and client_ref replay.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -5354,7 +5357,7 @@ journeys:
   - An empty thread's card also leads with the project, with machine and codename beneath it
   - A 40-character machine name ellipsises in its row and never runs under the time stamp, on desktop and at 390px
   - Jump to a supervisor by name — the command palette ("Command or conversation"; grouped Conversations
-    / Machines / Appearance / Advanced, the same groups with a conversation open, Advanced collapsed and holding
+    / Machines / Appearance / Supervisors / Advanced, the same groups with a conversation open, Advanced collapsed and holding
     only the dormant-session switch; "Dismiss all info" only when something is outstanding, found by its name and not its count, its description saying how many notices on how many machines it clears; it clears those only, never a warning or one that arrives while the palette is open) filters by supervisor
     or project and opens the conversation; each "Jump to" row leads with the project, the codename first in its
     description (right of the title on a desktop, on the line beneath on a phone); a filter that matches nothing
@@ -7330,4 +7333,31 @@ journeys:
     basis: New control; no production traffic attribution yet.
   spec: hub-web/e2e/journeys/operator-pairing.journey.ts
   catalog_gaps: The hub is a protocol double with a stand-in QR; Rust tests own the guard, the audit rows and the QR encoding.
-
+- id: HUB-J30
+  name: Message all your live supervisors at once
+  status: live
+  kind: commander
+  entry:
+    url: /commander/
+    trigger: Open Commands and choose Message all your supervisors, at desktop or 390 px.
+  steps:
+  - Open Message all your supervisors from Commands
+  - The sheet lists who it reaches
+  - Escape sends nothing
+  - Confirm sends one message to the listed supervisors
+  - Each supervisor shows its own status
+  goal: The operator sends one message to every live supervisor they own, after seeing who it reaches, and reads what happened to each.
+  owner_groups: [commander_runtime]
+  owners:
+  - crates/cas-hub/src/server/broadcast.rs
+  - hub-web/src/broadcast-panel*
+  - hub-web/e2e/journeys/broadcast.journey.ts
+  edge_paths:
+  - A machine paired without message access is listed as not included.
+  - A machine that never answered offers Check again with the same client_ref.
+  invariants: [HUB-J30-GOAL]
+  traffic:
+    share_pct: null
+    basis: New control; no production traffic attribution yet.
+  spec: hub-web/e2e/journeys/broadcast.journey.ts
+  catalog_gaps: The journey routes /v1/broadcast; Rust tests own ownership, audit rows and replay.

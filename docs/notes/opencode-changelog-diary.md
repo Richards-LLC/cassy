@@ -5,8 +5,9 @@ each. Sibling to `claude-code-changelog-diary.md`, `codex-changelog-diary.md`,
 `grok-changelog-diary.md` and `antigravity-changelog-diary.md`.
 
 **Cassy starts OpenCode 2.6.7 as a worker and as a supervisor.** The support was first built and
-proven on 1.18.23, which this launch no longer runs. On 2.6.7 one route is proven: Qwen4 on this
-machine's own server. A `factory` spawn refuses every other model.
+proven on 1.18.23, which this launch no longer runs. On 2.6.7 two models are proven: the hosted
+`deepseek/deepseek-flash`, which is the default when none is named, and Qwen4 on this machine's own
+server. A `factory` spawn refuses every other model.
 
 OpenCode ships two lines. **2.x** is current. **1.x** still gets small fixes (latest 1.19.6) and
 moves to 2.x only when the user chooses to.
@@ -35,7 +36,10 @@ on upgrade) · 🔧 Cassy must change · 🏗 EPIC · ⏭ n/a
 - **Cassy validated against:** **2.6.7**, for two models: `local-qwen4/qwen4-35b` at
   `http://127.0.0.1:5003/v1` (typed receipt `opencode-2.6.7-local-qwen4-2026-12-22`) and the hosted
   `deepseek/deepseek-flash` (`opencode-2.6.7-deepseek-flash-2026-12-23`). The 1.18.23 Token Plan
-  receipt is history. OpenCode has no default model.
+  receipt is history.
+- **Default model:** `deepseek/deepseek-flash` at `high` (operator decision #4346734, 2026-12-24),
+  recorded as `[defaults.opencode]` in `crates/cas-factory/policy/lane-registry.toml`. It applies
+  when OpenCode is chosen without a model. No lane routes to OpenCode.
 - **Not covered by either receipt:** the alert for a worker that goes quiet on a task, Commander's view
   of a session, a full context, and subagents.
 - **Installed (Linux):** **2.6.7** (`~/.opencode/bin/opencode`), updated 2026-12-22.
@@ -122,6 +126,7 @@ scripted stand-in model and a stand-in `cas` MCP server, isolated XDG folders an
 | Where a hosted login goes | A project's `opencode.json` can move a provider's address, and the user's key goes with the request. An address in the launch's own settings wins on the provider and the model, but a project's address on the chosen effort variant still beat it. | Live, two stand-ins and a made-up key | **Done** for DeepSeek: Cassy pins the address in all three places. |
 | DeepSeek login readiness | OpenCode 2.6.7 lists DeepSeek models when project settings enable the provider, even without credentials. | Live, isolated home and a made-up key | Cassy checks the connection metadata from `opencode auth list` using a temporary database. Older model listings may have left a copy of the user's logins in `~/.cas/opencode/agents/model-list/opencode.db`. |
 | Where a model runs | A provider's address is `settings.baseURL`; a model may carry its own, and that one wins. `opencode debug config` lists every source in order, starts no MCP server and answers in 0.3 s. | Live | **Done.** Cassy reads the address there, before queueing and again at launch in the worker's own folder, and takes a `local-` model only when it is on this machine. |
+| Home Gateway | Not used. The gateway carries Claude, Codex, Antigravity and Grok only (`GATEWAY_CLIENTS` in `crates/cas-mux/src/gateway.rs`). OpenCode calls its model's provider itself, with the user's own login or a server on this machine. | Source, Cassy | None. Doctor never counts OpenCode as covered by the gateway (`GatewayReadiness::covers` in `cas-cli/src/cli/factory/doctor.rs`). With the gateway on, the hub still starts an OpenCode supervisor on its own route, and that supervisor's Claude, Codex, Antigravity and Grok workers still use the gateway (`own_route` in `crates/cas-hub/src/server/launch.rs`). |
 | Context reset | `/new` started a new session in the same pane, with a new id. | Live | **Done:** `clear_context` on a named worker recycles it, as for Codex. A supervisor cannot be recycled, so its reset is still refused. |
 | A full context | OpenCode compacts by itself near the limit and goes on. In a 40k window a worker kept its session and its role prompt through two compactions. | Live | None. |
 | A worker that dies | A killed worker shows as not live, and its task stays its own. `clear_context` gives a running worker a new session with the same task and a resume brief; it refuses a dead one, whatever the harness. A dead worker comes back through `spawn_workers`, whose code has no branch for OpenCode. | Live; the respawn is source only | Limit: `spawn_workers` takes only a model with a passing live receipt, today `local-qwen4/qwen4-35b` or `deepseek/deepseek-flash`. |
@@ -220,7 +225,7 @@ tool calls according to OpenCode's catalog. "Terms" is OpenCode's own published 
    rule. This brings back liveness.
 4. **Transcript (done).** Move to `session export --standalone` and check the JSON fields Cassy reads.
 5. **Proof (done for the local Qwen4 and DeepSeek Flash).** The full worker matrix, two workers at once, on the installed
-   2.6.7. Another model needs its own receipt, and a default needs the operator's choice.
+   2.6.7. Another model needs its own receipt. The operator chose DeepSeek Flash as the default.
 
 ## Index
 

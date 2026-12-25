@@ -439,8 +439,8 @@ fn opencode_serving_identities() -> &'static [(cas_pty::ServingRoute, cas_pty::S
     })
 }
 
-/// The representative route for readiness checks. OpenCode has a receipted
-/// route to check, but no default model to insert into spawns.
+/// The representative route for readiness checks. OpenCode's is its receipted
+/// local model; doctor checks its default, the hosted one, in a row of its own.
 pub fn harness_probe_model(harness: Harness) -> String {
     if harness == Harness::OpenCode {
         return opencode_serving_identities().iter()

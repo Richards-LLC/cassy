@@ -459,6 +459,7 @@ pub fn child_exits_immediately_before_registration_notifies_supervisor() {
             launched_at: Instant::now(),
             registered_at: None,
             task_id: None,
+            assignment_unsettled: false,
             launched_wall: std::time::SystemTime::now(),
         },
     )]);
@@ -806,6 +807,86 @@ pub fn registration_preassignment_is_idempotent() {
         ensure_worker_preassignment(&cas_dir, "cas-2702", "cosmic-crow-41").is_ok(),
         "re-confirming our own binding must succeed"
     );
+}
+
+/// Spawn 9007: a `QueueSelect replies` hold on the shared connection made the
+/// registration read fail, and the owned task was reported as missing.
+#[tokio::test]
+pub async fn registration_retries_an_assignment_it_could_not_read() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let temp = tempfile::TempDir::new().unwrap();
+    let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
+    let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
+    let tasks = crate::store::open_task_store_cached(&cas_dir).unwrap();
+    let agents = crate::store::open_agent_store(&cas_dir).unwrap();
+    let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
+    let shared = cas_store::shared_db::shared_connection(&cas_dir.join("cas.db")).unwrap();
+    for name in ["owning-worker", "idle-worker", "other-worker"] {
+        let mut agent = cas_types::Agent::new(format!("{name}-id"), name.into());
+        agent.role = cas_types::AgentRole::Worker;
+        agent.factory_session = Some(daemon.session_name.clone());
+        agent.pid = Some(std::process::id());
+        cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
+        agents.register(&agent).unwrap();
+    }
+    // The second worker's task really went to someone else.
+    for (worker, task_id, owner) in [
+        ("owning-worker", "cas-owned", "owning-worker"),
+        ("idle-worker", "cas-taken", "other-worker"),
+    ] {
+        crate::factory_hook_canary::record_session_start(&cas_dir, worker, worker).unwrap();
+        let mut task = Task::new(task_id.into(), "promised task".into());
+        task.assignee = Some(worker.into());
+        tasks.add(&task).unwrap();
+        // Launch already briefed the worker.
+        deliver_worker_task_brief(
+            &cas_dir, &daemon.session_name, worker, task_id, &task.title, daemon.app.harness_for(worker), None,
+        ).unwrap();
+        task.assignee = Some(owner.into());
+        tasks.update(&task).unwrap();
+        daemon.spawn_verifications.insert(worker.into(), SpawnVerification {
+            request_id: None,
+            launched_at: Instant::now(),
+            registered_at: Some(Instant::now()),
+            task_id: Some(task_id.into()),
+            assignment_unsettled: false,
+            launched_wall: std::time::SystemTime::now() - Duration::from_secs(5),
+        });
+        {
+            let _held = shared.lock().unwrap();
+            let _spent = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
+            daemon.settle_worker_preassignment(worker, task_id, None, false);
+        }
+        assert_eq!(daemon.app.error_message, None, "a refused read is not a missing assignment");
+        assert!(daemon.spawn_verifications[worker].assignment_unsettled);
+
+        daemon.reconcile_spawn_verifications().await;
+
+        assert!(!daemon.spawn_verifications[worker].assignment_unsettled);
+        assert_eq!(tasks.get(task_id).unwrap().assignee.as_deref(), Some(owner));
+        let rows = queue.peek_all(10).unwrap();
+        assert_eq!(rows.iter().filter(|row| row.target == worker).count(), 1, "one brief");
+        let reports: Vec<_> = rows.iter().filter(|row| row.prompt.contains("<spawn-preassign-failed")).collect();
+        if owner == worker {
+            assert!(reports.is_empty(), "{reports:?}");
+            assert_eq!(daemon.app.error_message, None);
+        } else {
+            assert_eq!(reports.len(), 1);
+            assert!(reports[0].prompt.contains("other-worker"), "{}", reports[0].prompt);
+        }
+    }
+
+    // Contention that outlasts the boot window is still reported.
+    {
+        let _held = shared.lock().unwrap();
+        let _spent = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
+        daemon.settle_worker_preassignment("owning-worker", "cas-owned", None, true);
+    }
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    assert!(store_worker::global().submit("pre-assignment report barrier", move || done_tx.send(()).unwrap()));
+    done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let rows = queue.peek_all(10).unwrap();
+    assert!(rows.iter().any(|row| row.prompt.contains("<spawn-preassign-failed task_id=\"cas-owned\"")));
 }
 
 /// Never steal another agent's work — but never stay silent about it
@@ -1294,6 +1375,7 @@ pub fn spawn_verification_carries_the_task_id_to_registration() {
             launched_at: Instant::now(),
             registered_at: None,
             task_id: Some("cas-aee6".to_string()),
+            assignment_unsettled: false,
             launched_wall: std::time::SystemTime::now(),
         },
     )]);
@@ -1369,7 +1451,7 @@ pub async fn first_prompt_timeout_is_task_bound_and_preserves_live_progress_cas_
         daemon.spawn_verifications.insert(worker.into(), SpawnVerification {
             request_id: Some(request), launched_at: Instant::now() - Duration::from_secs(400),
             registered_at: Some(Instant::now() - Duration::from_secs(61)),
-            task_id: Some(task_id.into()), launched_wall,
+            task_id: Some(task_id.into()), assignment_unsettled: false, launched_wall,
         });
         daemon.reconcile_spawn_verifications().await;
         assert!(daemon.spawn_verifications.contains_key(worker));
@@ -1454,6 +1536,7 @@ pub async fn post_registration_verification_tolerates_cas_server_wait_gh_1173() 
             launched_at: now - Duration::from_secs(40),
             registered_at: Some(now - Duration::from_secs(20)),
             task_id: None,
+            assignment_unsettled: false,
             launched_wall,
         },
     );
@@ -1514,6 +1597,7 @@ pub async fn intentional_shutdown_retires_the_boot_watch_gh_1592() {
                 launched_at: now - Duration::from_secs(40),
                 registered_at: registered.then(|| now - Duration::from_secs(30)),
                 task_id: None,
+                assignment_unsettled: false,
                 launched_wall: std::time::SystemTime::now() - Duration::from_secs(40),
             },
         );

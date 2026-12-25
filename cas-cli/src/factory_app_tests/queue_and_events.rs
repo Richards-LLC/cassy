@@ -187,6 +187,7 @@ async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
         daemon.spawn_verifications.insert(worker.into(), SpawnVerification {
             request_id: Some(request), launched_at: Instant::now() - Duration::from_secs(61),
             registered_at: None, task_id: Some(task_id.into()),
+            assignment_unsettled: false,
             launched_wall: std::time::SystemTime::now() - Duration::from_secs(61),
         });
         daemon.reconcile_spawn_verifications().await;

@@ -898,6 +898,7 @@ impl FactoryDaemon {
                                     launched_at: Instant::now(),
                                     registered_at: None,
                                     task_id: pending_task_id.clone(),
+                                    assignment_unsettled: false,
                                     launched_wall: launch_floor,
                                 },
                             );

@@ -3,10 +3,10 @@
 | Field | Contract |
 | --- | --- |
 | First two lines | The verdict line (fix count, job-minutes, repo and window), then fix 1: the costliest change, or the gate or green job that lets breaks in. |
-| Scannable | Fixes 1-3, a blank line, then one line per detector keyed a-i, each leading with numbers; under g, every red job on any branch by verdict, the largest infra outage with its run IDs, and compile reds off the default branch; long lines wrap at 80 columns with an indent, never truncated. |
+| Scannable | Fixes 1-3, a blank line, then one line per detector keyed a-i, each leading with numbers; under g, every red job on any branch by verdict, the largest infra outage with its run IDs, and compile reds off the default branch; under h, queue against run time, peak hosted jobs beside the plan limit, runs per landed change and a late or cut run list; long lines wrap at 80 columns with an indent, never truncated. |
 | Readable | Plain words with job names as GitHub shows them; no language- or tool-specific jargon. |
 | Machine output | Global `--json` emits one object: repo, window, run/job/API-call counts, top_fixes and every detector's findings with run IDs. |
-| Omitted | Per-run detail, every vacuous gate past the first, false greens and peaks past two; all are in `--json`. Nothing is ever written to GitHub. |
+| Omitted | Per-run detail, queue times past two jobs, every vacuous gate past the first, false greens and peaks past two; all are in `--json`. Nothing is ever written to GitHub. |
 
 ## Critique
 

@@ -9,6 +9,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use super::collect::{Fix, Job, Run, Snapshot, Step};
+use super::queue::{self, Queue};
 
 fn rx(pattern: &str) -> Regex {
     Regex::new(pattern).expect("static regex")
@@ -71,11 +72,11 @@ static HOSTED: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^(ubuntu|windows)-"))
 static HIT_COUNT: LazyLock<Regex> = LazyLock::new(|| rx(r"(\d+) hits? / (\d+) miss"));
 static HIT_RATE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)hit rate (\d+(?:\.\d+)?)%"));
 
-fn ts(s: Option<&str>) -> Option<DateTime<Utc>> {
+pub fn ts(s: Option<&str>) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s?).ok().map(|d| d.with_timezone(&Utc))
 }
 
-fn secs(a: Option<&str>, b: Option<&str>) -> f64 {
+pub fn secs(a: Option<&str>, b: Option<&str>) -> f64 {
     match (ts(a), ts(b)) {
         (Some(a), Some(b)) => (b - a).num_milliseconds() as f64 / 1000.0,
         _ => 0.0,
@@ -214,7 +215,7 @@ pub fn first_error(j: &Job) -> (Option<String>, Option<String>) {
     (err, None)
 }
 
-fn median(xs: &mut [f64]) -> f64 {
+pub fn median(xs: &mut [f64]) -> f64 {
     if xs.is_empty() {
         return 0.0;
     }
@@ -223,7 +224,7 @@ fn median(xs: &mut [f64]) -> f64 {
     if xs.len().is_multiple_of(2) { (xs[m - 1] + xs[m]) / 2.0 } else { xs[m] }
 }
 
-fn round1(x: f64) -> f64 {
+pub fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
@@ -252,6 +253,7 @@ pub struct Findings {
     pub default_branch_reds: Reds,
     pub job_reds: JobReds,
     pub critical_path: Vec<Critical>,
+    pub queue: Queue,
     pub cache: CacheHealth,
 }
 
@@ -448,6 +450,7 @@ pub fn analyze(s: &Snapshot) -> Findings {
         zero_catch: zero_catch(&dpush, &reds),
         runner_deaths: runner_deaths(s),
         critical_path: critical_path(s),
+        queue: queue::measure(s),
         cache: cache_health(s),
         default_branch_reds: reds,
         job_reds: job_reds(s),
@@ -658,7 +661,7 @@ fn is_setup(step: &str) -> bool {
     SETUP.is_match(step) && !runs_tests
 }
 
-fn is_red(j: &Job) -> bool {
+pub fn is_red(j: &Job) -> bool {
     matches!(j.conclusion.as_deref(), Some("failure" | "cancelled" | "timed_out"))
 }
 
@@ -697,6 +700,11 @@ fn gated_reds(r: &Run, i: usize) -> Vec<usize> {
     (0..r.jobs.len()).filter(|&k| k != i && is_red(&r.jobs[k]) && finished(&r.jobs[k])).collect()
 }
 
+/// A fork's pull request can come from a branch with the default's name.
+pub fn on_default_branch(s: &Snapshot, r: &Run) -> bool {
+    r.branch.as_deref() == Some(s.default_branch.as_str()) && !r.event.starts_with("pull_request")
+}
+
 /// Every red job on every branch: infra, cancelled or code by its failing step.
 fn job_reds(s: &Snapshot) -> JobReds {
     let mut out = JobReds {
@@ -708,8 +716,7 @@ fn job_reds(s: &Snapshot) -> JobReds {
     };
     let mut causes: BTreeMap<String, BTreeMap<u64, DateTime<Utc>>> = BTreeMap::new();
     for r in &s.runs {
-        // A fork's pull request can come from a branch with the default's name.
-        let default_branch = r.branch.as_deref() == Some(s.default_branch.as_str()) && !r.event.starts_with("pull_request");
+        let default_branch = on_default_branch(s, r);
         // In start order, so a gate over a gate gets the first job's verdict.
         let mut red: Vec<usize> = (0..r.jobs.len()).filter(|&i| is_red(&r.jobs[i])).collect();
         red.sort_by_key(|&i| ts(r.jobs[i].started_at.as_deref()));
@@ -1096,6 +1103,14 @@ pub(crate) mod tests {
     /// short test reds that start after an infra red.
     pub(crate) fn outage() -> Snapshot {
         let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ci_audit/container-outage.json"));
+        serde_json::from_str(text).expect("parse fixture")
+    }
+
+    /// Seven runs shaped like the Dec 16 CI plan reviews: lane jobs that wait
+    /// longer than they run, among a self-hosted job, a custom runner label, a
+    /// job cancelled before it got a runner and a run skipped whole.
+    pub(crate) fn queue_heavy() -> Snapshot {
+        let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ci_audit/queue-heavy.json"));
         serde_json::from_str(text).expect("parse fixture")
     }
 

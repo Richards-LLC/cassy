@@ -376,17 +376,29 @@ pub fn snapshot_save(root: &Path, sdk: &Sdk, serial: &str, name: &str) -> Result
 /// A writable emulator restores in place. A read-only one refuses that, so it
 /// restarts from the snapshot on the same port under the same owner.
 pub fn snapshot_load(root: &Path, sdk: &Sdk, serial: &str, name: &str) -> Result<()> {
+    snapshot_load_with_lock(root, sdk, serial, name, || {
+        reap_on_cancel();
+        lock_host()
+    })
+}
+
+fn snapshot_load_with_lock(
+    root: &Path, sdk: &Sdk, serial: &str, name: &str,
+    lock: impl FnOnce() -> Result<std::fs::File>,
+) -> Result<()> {
     ensure!(valid_name(name), "invalid snapshot name {name:?}");
     let record = held(root, serial)?;
     let lease = Lease::of(&record).context("lease record has no emulator command")?;
     if lease.writable {
         return sdk.console(&lease.serial, &["avd", "snapshot", "load", name]);
     }
-    reap_on_cancel();
     // One lock spans stop and restart, so nobody else can take the port between them.
-    let lock = lock_host()?;
+    let lock = lock()?;
     // Another restore may have replaced the emulator while this one waited.
     let record = held(root, serial)?;
+    let current = Lease::of(&record).context("lease record has no emulator command")?;
+    ensure!(current.avd == lease.avd && current.writable == lease.writable,
+        "{serial} changed AVD or writable mode while waiting to load the snapshot");
     let request = Request {
         avd: lease.avd,
         snapshot: Some(name.to_owned()),
@@ -399,4 +411,52 @@ pub fn snapshot_load(root: &Path, sdk: &Sdk, serial: &str, name: &str) -> Result
     drop(lock);
     restarted.and_then(|record| finish_boot(root, sdk, &record, &request))
         .map(drop).with_context(|| format!("{serial} was released"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_load_preserves_a_replacement_lease_with_a_different_avd_or_mode() -> Result<()> {
+        for (avd, mode) in [("different", "-read-only"), ("original", "")] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path();
+            let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
+            let serial = format!("emulator-{port}");
+            let sdk = Sdk { root: root.into(), adb: root.join("adb"), emulator: root.join("emulator") };
+            let start = |avd, mode| server_registry::start(root, &ServerSpec {
+                name: format!("{ANDROID_EMULATOR_PREFIX}{port}"),
+                command: format!("( exec sleep 60; : emulator -port {port} -avd {avd} {mode} )"),
+                cwd: root.into(),
+                expected_port: Some(port),
+                owner_task: None,
+                owner_worker: None,
+                factory_session: None,
+                owner_agent_id: env("CAS_SESSION_ID"),
+                shared: false,
+            });
+            let original = start("original", "-read-only")?;
+            let mut replacement = None;
+            let result = snapshot_load_with_lock(root, &sdk, &serial, "warm", || {
+                // Replace the lease after the first read and before the under-lock read.
+                let lock = lock_host()?;
+                stop_android_emulator(root, &original)?;
+                replacement = Some(start(avd, mode)?);
+                Ok(lock)
+            });
+            let Some(replacement) = replacement else {
+                stop_android_emulator(root, &original)?;
+                panic!("snapshot load never observed the replacement: {result:?}");
+            };
+            let liveness = server_registry::liveness(&replacement);
+            let records = server_registry::list(root);
+            stop_android_emulator(root, &replacement)?;
+
+            assert_eq!(liveness, server_registry::ServerLiveness::Live, "{avd} {mode}: {result:?}");
+            assert_eq!(records?.len(), 2, "snapshot load launched an emulator");
+            assert!(result.is_err(), "snapshot load accepted the replacement");
+        }
+        Ok(())
+    }
 }

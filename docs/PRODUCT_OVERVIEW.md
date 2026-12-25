@@ -25,11 +25,15 @@ Cassy gives developers a local-first coding factory for Git repositories. It run
 - **Commander pairing** — grants browser access to a machine for reading, control or session launch. Supervisor controls follow the harness and session state.
 - **Deliverable evidence** — `cas deliverable capture` records before/after evidence, and `cas deliverable pairs` selects verified pairs by task or commit.
 - **Narrated walkthrough** — a scene manifest ties words in the narration to browser actions. The walkthrough skill checks the captured results and audits the MP4 before export.
+- **Commander Stage and studios** — images, pages, PDFs, charts, diagrams and diffs open in one viewer. Video Studio adds chapters from a companion `.vtt`, frame stepping, speed, loop and synchronized Before and After playback. Audio Studio draws waveforms on reply cards and in the Stage.
+- **Commander reply cards and decks** — pages size to their content, pictures keep their proportions, and Markdown renders quotes, rules, task lists and nested lists. Consecutive images form contact sheets. Refused images fall back to their own Markdown rows and are excluded from the count. A `deck` fence plays mixed media in the Stage with captions and a progress rail.
+- **Commander pages** — published HTML and local HTML paths open in a hub sandbox with access to adjacent assets. An `html live` fence runs in the reply sandbox without an upload. The hub streams local video, audio, SVG and AVIF.
+- **Broadcast** — the operator previews the live supervisors they can reach, sends one message, and sees a status for each session. An enrolled machine exposes Broadcast recipients only to devices in the same account.
 
 ## Primary Journeys
 
 1. The operator launches `cas`, chooses an epic, and staffs workers. Each worker takes a task lease, proves its delivery, and pushes the branch for landing.
-2. A reviewer runs `cas qa impact`, walks the affected journeys on the candidate build, and checks the ledger with `cas qa ledger check` before submitting verdicts. Post-release checks exercise the released build.
+2. A reviewer runs `cas qa impact`, walks the affected journeys on the candidate build, and checks the ledger with `cas qa ledger check` before submitting verdicts. For Android, the reviewer leases a headless emulator with `cas qa android lease`, uses the numbered UI index or a YAML recipe, and hands in the evidence bundle. `cas qa android check-release` checks release source or an APK for test-only flags. Post-release checks exercise the released build.
 3. An agent uses `cas serve` to find tasks, memories, rules, skills and source-linked knowledge while it works.
 4. In Commander's New session sheet, the operator picks a paired machine and project, then launches a session or opens its existing supervisor. The Accounts view shows login and usage by machine and provider.
 5. A delivery author uses `cas deliverable` to collect before/after evidence or the `cas-walkthrough-video` skill to turn a scripted demo into an audited video.
@@ -41,7 +45,9 @@ Cassy gives developers a local-first coding factory for Git repositories. It run
 - Domain records in `crates/cas-types/src/task.rs`, `crates/cas-types/src/agent.rs`, `crates/cas-types/src/entry.rs`, `crates/cas-types/src/rule.rs` and `crates/cas-types/src/skill.rs`.
 - Launch flags in `cas-cli/src/cli/factory/args.rs`, factory orchestration in `crates/cas-factory-runtime/src/` and MCP tools in `crates/cas-mcp-server/src/tools/`.
 - Commander machine routes in `crates/cas-hub/src/server.rs` and browser journeys in `hub-web/src/launch-session.ts`, `hub-web/src/pairing-scopes.ts` and `hub-web/src/supervisor-controls.ts`.
+- Commander Stage in `hub-web/src/stage.ts`, page serving in `crates/cas-hub/src/server/artifact_views.rs` and Broadcast in `crates/cas-hub/src/server/broadcast.rs`. The [codemap](../.claude/CODEMAP.md#factory-runtime-commander-and-slack) points to the studio and reply modules.
 - QA registry in `crates/cas-factory-ops/src/qa_registry.rs`, QA workflow in `crates/cas-workflow/src/qa_impact.rs`, `crates/cas-workflow/src/qa_ledger.rs` and `crates/cas-workflow/src/qa_post_release.rs`, and journey declarations in `docs/qa/journeys.yaml`.
+- Android QA commands in `cas-cli/src/cli/qa_android.rs` and instructions in `cas-cli/src/builtins/skills/cas-android-qa/SKILL.md`.
 - Report evidence in `crates/cas-delivery/src/deliverable/` and narrated demos in `cas-cli/src/builtins/skills/cas-walkthrough-video/SKILL.md`.
 
 <!-- cas:project-overview

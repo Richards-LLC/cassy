@@ -49,6 +49,7 @@
 - `cas-cli/src/main.rs`, `cas-cli/src/lib.rs`, `cas-cli/src/cli/mod.rs` — executable entrypoint, crate re-exports and Clap command dispatch.
 - `cas-cli/src/ops/` — host trait installations for extracted crates (`factory_ops_host.rs`, `workflow_host.rs`, `delivery_host.rs`, `hooks_adapter.rs`).
 - `cas-cli/src/cli/` — subcommands: `init.rs`, `setup.rs`, `first_run.rs`, `doctor/`, `update.rs`, `factory/`, `hub.rs`, `task_cmd.rs`, `ledger.rs`, `ci_audit.rs` and `ci_audit/` (collection and job verdicts), `fixy_cmd.rs`, `theme_cmd.rs`, `tools_cmd.rs`, `integrate/`, `violet_cmd/`, `wait.rs`, `release_automation.rs`, `release_precheck.rs`.
+- `cas-cli/src/cli/qa_android.rs`, `cas-cli/src/cli/qa_android/` — `cas qa android` dispatch, emulator leases, numbered UI actions, recipe walks and release checks.
 - `cas-cli/src/builtins/` — canonical builtin skills (`skills/cas-supervisor/`, `skills/cas-cut-release/`, `skills/violet/`, `skills/cas-writing-tests/`, `skills/cas-qa-craft/`), agents and reference-history manifest.
 - `cas-cli/src/bridge/server/`, `cas-cli/src/hub/`, `cas-cli/src/mcp/`, `cas-cli/src/ui/` — CLI-side bridge, hub/MCP/UI facades and host bindings.
 - `cas-cli/src/*_app_tests/`, `cas-cli/tests/` — application-level integration tests (`hooks_app_tests/`, `mcp_app_tests/`, `workflow_app_tests/`, `factory_app_tests/`, `factory_ops_app_tests/`, `delivery_app_tests/`).
@@ -80,6 +81,10 @@
 - `crates/cas-factory-runtime/src/factory/daemon/runtime/` — daemon entrypoint (`mod.rs`), the merge line's staging and closeout passes (`merge_line.rs`, sharing state through `crates/cas-workflow/src/landing_line.rs`), `delivery/`, `queue_and_events/` (`delivery_wakes.rs`), `commander_mirror/`, `violet_intake.rs`, `progress_watchdog.rs`, `supervisor_commands/`.
 - `crates/cas-hub/src/` — `hub.rs`, `server.rs` (router), `server/`, `projects.rs` (bounded discovery), `command_receipts.rs`, `composer_upload.rs`, `gateway_accounts.rs`, `auth/`.
 - `hub-web/src/` — Commander UI (`main.ts`, `connection.ts`, `conversation-store.ts`, `project-navigation.ts`, `project-crown.ts`, `project-lanes.ts`, `markdown-renderer.ts`, `appearance-panel.ts`, `theme.ts`, `launch-session.ts`).
+- `hub-web/src/stage.ts`, `hub-web/src/stage-image.ts`, `hub-web/src/stage-video.ts`, `hub-web/src/stage-audio.ts` — unified Stage, image comparisons and the Video and Audio Studio players.
+- `hub-web/src/rich-deck.ts`, `hub-web/src/reply-images.ts`, `hub-web/src/reply-documents.ts` — deck playback, contact sheets and reply document cards.
+- `crates/cas-hub/src/server/artifact_views.rs`, `crates/cas-hub/src/visual_pages.rs` — hub page tickets, sandbox policy and sibling assets for published pages, local pages and live HTML.
+- `hub-web/src/broadcast-panel.ts`, `crates/cas-hub/src/server/broadcast.rs` — preview and delivery of one message to multiple supervisor sessions.
 - `hub-web/e2e/journeys/`, `hub-web/preview/` — Playwright journeys, protocol doubles and real-hub fixtures.
 - `slack-bridge/src/router-main.ts`, `slack-bridge/src/daemon-main.ts` — Slack router and user-daemon entrypoints.
 
@@ -88,6 +93,7 @@
 - **Package checks:** each member’s `src/lib.rs` documents dependency rules and a scoped `cas factory worker-check` command. `cas-operator-crypto` uses `--test interop`.
 - **Extracted tests:** `cas-cli/src/cli/factory/tests/worker_names.rs`, `cas-cli/src/mcp_app_tests/premerge_verification/candidate_reuse.rs`, `crates/cas-mux/src/mux_tests/launch_options.rs`.
 - **QA ownership:** `docs/qa/journeys.yaml` maps paths to journeys. `scripts/journeys-for-diff.py` selects them and `scripts/test-journey-selection.py` checks routing.
+- **Android QA:** `cas-cli/src/builtins/skills/cas-android-qa/SKILL.md` walks through emulator leases, evidence capture and release checks.
 - **Journey paths:** HUB-J26 covers `crates/cas-pty/src/pty/` (including `cpr_tests.rs`), HUB-J27 covers `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands/` (including `tests.rs`).
 - **Tests:** crate unit tests, `cas-cli/src/*_app_tests/`, and `cas-cli/tests/`; process env isolation uses `TestEnvGuard`. Browser tests use Vitest (`hub-web/src/`) and Playwright (`hub-web/e2e/`).
 - **Docs:** `cas-cli/docs/ARCHITECTURE.md`, `cas-cli/docs/CONTRIBUTING.md`, `docs/RELEASE_SLACK_RUBRIC.md`, `docs/release-notes/`, `docs/release-reports/`, `docs/qa/`, `docs/PRODUCT_OVERVIEW.md`.

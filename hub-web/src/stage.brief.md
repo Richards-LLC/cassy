@@ -18,7 +18,7 @@ Compare: swipe is the comparison with nothing pressed; 2-up, Onion skin and Diff
 
 Contact sheet: three or more pictures with nothing but blank lines between them share one grid, each still its own button and its own Stage item, in cells of one 4:3 shape so the grid is even and holds still while pictures load. A Before and After pair is never a cell.
 
-Inputs: ← → items (they stop at the ends), Escape close, the filmstrip, touch swipe; a slider, a field and a playing clip keep their own arrow keys. Focus begins at Close, and a control that leaves with its viewer hands focus to the current tile. Every phone target is at least 44px.
+Inputs: ← → items (they stop at the ends), Escape close, the filmstrip, touch swipe; a slider, a field and a playing clip keep their own arrow keys. A page that has been clicked into keeps every key, Escape included: the browser gives a sandboxed frame's keys to the page alone, so Close is the way out until focus is back in Commander. Focus begins at Close, and a control that leaves with its viewer hands focus to the current tile. Every phone target is at least 44px.
 
 Performance: the Stage, PDF Studio and the document reader each load on first use. Nothing new is fetched to open it: a tile reuses the picture the thread already drew.
 

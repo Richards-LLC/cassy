@@ -897,18 +897,6 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
     await journey.stage(`A hostile page keeps the same walls in the Stage and in its own tab (${name})`, async () => {
       await tab.keyboard.press("ArrowRight");
       await expect(hostileStage.locator(".stage-position")).toHaveText("2 / 2");
-      // In a tab there is no iframe attribute: the machine's CSP sandbox alone
-      // keeps the page out of the machine origin's storage. (A link the
-      // operator clicks there navigates that tab only, by design.)
-      const hostileOpened = tab.waitForEvent("popup");
-      await hostileStage.getByRole("button", { name: "Open original", exact: true }).click();
-      const hostileTab = await hostileOpened;
-      await expect(hostileTab.getByRole("heading", { name: "Hostile page" })).toBeVisible();
-      await hostileTab.waitForLoadState("load");
-      expect(await walls(hostileTab.locator("body"))).toMatchObject({ localStorage: "blocked", indexedDB: "blocked", cookie: "blocked" });
-      expect(hostileTab.url()).toMatch(/\/v1\/pages\/ticket-\d+-x+\/art-hostile$/);
-      expect(leaked, "the page's own tab stayed put").toEqual([]);
-      await hostileTab.close();
       // Full-bleed, the hostile page's script draws behind the same walls as inline.
       const staged = hostileStage.frameLocator("iframe");
       await expect(staged.getByRole("heading", { name: "Hostile page" })).toBeVisible();
@@ -924,6 +912,18 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       expect(tab.context().pages()).toHaveLength(tabs);
       expect(await storage()).toEqual(before);
       expect(leaked, "the tab never left for another host").toEqual([]);
+      // In a tab there is no iframe attribute: the machine's CSP sandbox alone
+      // keeps the page out of the machine origin's storage. (A link the
+      // operator clicks there navigates that tab only, by design.)
+      const hostileOpened = tab.waitForEvent("popup");
+      await hostileStage.getByRole("button", { name: "Open original", exact: true }).click();
+      const hostileTab = await hostileOpened;
+      await expect(hostileTab.getByRole("heading", { name: "Hostile page" })).toBeVisible();
+      await hostileTab.waitForLoadState("load");
+      expect(await walls(hostileTab.locator("body"))).toMatchObject({ localStorage: "blocked", indexedDB: "blocked", cookie: "blocked" });
+      expect(hostileTab.url()).toMatch(/\/v1\/pages\/ticket-\d+-x+\/art-hostile$/);
+      expect(leaked, "the page's own tab stayed put").toEqual([]);
+      await hostileTab.close();
     });
 
     await journey.stage(`Escape closes the Stage and returns to the page's card (${name})`, async () => {

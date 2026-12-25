@@ -982,7 +982,26 @@ for (const variant of variants) {
           const viewer = page.getByRole("dialog", { name: file.name, exact: true });
           await expect(viewer).toBeVisible();
           if (file.mime.startsWith("image/")) await expect(viewer.getByRole("img", { name: file.name })).toBeVisible();
-          else if (file.mime === "application/pdf") await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
+          else if (file.mime === "application/pdf") {
+            await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
+            const search = viewer.getByRole("searchbox", { name: "Search this PDF" });
+            await search.focus();
+            await expect(search).toBeFocused();
+            await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`pdf-search-focus-${variant.width}-${variant.scheme}.png`) });
+            const ring = await search.evaluate(input => {
+              const field = input.getBoundingClientRect();
+              const well = input.closest(".stage-well")!.getBoundingClientRect();
+              const style = getComputedStyle(input);
+              const width = parseFloat(style.outlineWidth);
+              const outset = width + parseFloat(style.outlineOffset);
+              return {
+                width,
+                clearance: Math.min(field.top - well.top, well.right - field.right, well.bottom - field.bottom, field.left - well.left) - outset,
+              };
+            });
+            expect(ring.width, "focused search has a visible outline").toBeGreaterThan(0);
+            expect(ring.clearance, "all four outline edges fit inside the Stage well").toBeGreaterThanOrEqual(0);
+          }
           else if (file.mime === "text/html") {
             const opened = viewer.locator("iframe");
             await readReport(opened);

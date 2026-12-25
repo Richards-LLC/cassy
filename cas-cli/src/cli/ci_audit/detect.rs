@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::Serialize;
 
-use super::collect::{Fix, Job, Run, Snapshot, Step};
+use super::collect::{Fix, HeadCheck, Job, RequiredCheck, Run, Snapshot, Step};
 
 fn rx(pattern: &str) -> Regex {
     Regex::new(pattern).expect("static regex")
@@ -246,6 +246,7 @@ pub struct Findings {
     pub duplicate_builds: Builds,
     pub duplicate_tests: Retests,
     pub vacuous_gates: Vec<Gate>,
+    pub required_checks: RequiredChecks,
     pub false_greens: Vec<FalseGreen>,
     pub zero_catch: ZeroCatch,
     pub runner_deaths: Deaths,
@@ -283,6 +284,37 @@ pub struct Gate {
     pub jobs_skipped: usize,
     pub jobs_gated: usize,
     pub evidence: Option<String>,
+}
+
+/// Runs whose label disagrees with the default branch's required checks.
+#[derive(Serialize)]
+pub struct RequiredChecks {
+    pub contexts: Vec<String>,
+    /// Why `contexts` may be incomplete. Not empty means the required checks
+    /// are unknown, and no run is called green on them.
+    pub unreadable: Vec<String>,
+    /// Not green, though every required check on the head commit succeeded.
+    pub mislabelled: Vec<Mislabelled>,
+    /// Optional job reds whose head commit's checks could not be read.
+    pub unknown_runs: Vec<u64>,
+    /// Labelled success, though a required check was skipped.
+    pub skipped: Vec<SkippedCheck>,
+}
+
+#[derive(Serialize)]
+pub struct Mislabelled {
+    pub run_id: u64,
+    pub branch: Option<String>,
+    pub conclusion: Option<String>,
+    /// The optional jobs that set the label.
+    pub jobs: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct SkippedCheck {
+    pub run_id: u64,
+    pub branch: Option<String>,
+    pub job: String,
 }
 
 #[derive(Serialize)]
@@ -444,6 +476,7 @@ pub fn analyze(s: &Snapshot) -> Findings {
         duplicate_builds: duplicate_builds(&dpush),
         duplicate_tests: duplicate_tests(s, &dpush),
         vacuous_gates: vacuous_gates(s),
+        required_checks: required_checks(s),
         false_greens: false_greens(s),
         zero_catch: zero_catch(&dpush, &reds),
         runner_deaths: runner_deaths(s),
@@ -452,6 +485,68 @@ pub fn analyze(s: &Snapshot) -> Findings {
         default_branch_reds: reds,
         job_reds: job_reds(s),
     }
+}
+
+/// The jobs that made a run not green, or none when a required job is among them.
+pub fn label_jobs<'a>(r: &'a Run, required: &[RequiredCheck]) -> Vec<&'a Job> {
+    let red: Vec<&Job> = r.jobs.iter().filter(|j| matches!(j.conclusion.as_deref(), Some("failure" | "timed_out" | "cancelled"))).collect();
+    if r.conclusion.is_none() || is(&r.conclusion, "success") || red.iter().any(|j| required.iter().any(|c| c.names(&j.name))) {
+        return Vec::new();
+    }
+    let same: Vec<&Job> = red.iter().copied().filter(|j| j.conclusion == r.conclusion).collect();
+    if same.is_empty() { red } else { same }
+}
+
+/// Whether each required check's newest result from every app that reports it succeeded.
+fn all_succeeded(required: &[RequiredCheck], on_head: &[HeadCheck]) -> bool {
+    let mut newest: BTreeMap<(&str, Option<u64>), &HeadCheck> = BTreeMap::new();
+    for c in on_head {
+        let e = newest.entry((&c.name, c.app)).or_insert(c);
+        if c.id > e.id {
+            *e = c;
+        }
+    }
+    required.iter().all(|r| {
+        let mut results = newest.values().filter(|c| r.names(&c.name) && (r.app.is_none() || r.app == c.app)).peekable();
+        results.peek().is_some() && results.all(|c| is(&c.conclusion, "success"))
+    })
+}
+
+/// (c) Runs labelled red by an optional job alone, and green runs that skipped a required check.
+fn required_checks(s: &Snapshot) -> RequiredChecks {
+    let (required, unreadable) = match &s.required {
+        Some(r) => (r.checks.as_slice(), r.unreadable.clone()),
+        None => (&[][..], vec!["not in this snapshot".to_string()]),
+    };
+    let mut out = RequiredChecks {
+        contexts: required.iter().map(|c| c.context.clone()).collect(),
+        unreadable,
+        mislabelled: Vec::new(),
+        unknown_runs: Vec::new(),
+        skipped: Vec::new(),
+    };
+    for r in &s.runs {
+        if is(&r.conclusion, "success") {
+            let skipped = r.jobs.iter().filter(|j| is(&j.conclusion, "skipped") && required.iter().any(|c| c.names(&j.name)));
+            out.skipped.extend(skipped.map(|j| SkippedCheck { run_id: r.id, branch: r.branch.clone(), job: j.name.clone() }));
+            continue;
+        }
+        let jobs = label_jobs(r, required);
+        if jobs.is_empty() || required.is_empty() || !out.unreadable.is_empty() {
+            continue;
+        }
+        match s.head_checks.get(&r.sha) {
+            None => out.unknown_runs.push(r.id),
+            Some(on_head) if all_succeeded(required, on_head) => out.mislabelled.push(Mislabelled {
+                run_id: r.id,
+                branch: r.branch.clone(),
+                conclusion: r.conclusion.clone(),
+                jobs: jobs.iter().map(|j| j.name.clone()).collect(),
+            }),
+            Some(_) => {}
+        }
+    }
+    out
 }
 
 /// (a) Jobs that each spend a minute or more building the same default-branch push.
@@ -1126,6 +1221,35 @@ pub(crate) mod tests {
         assert_eq!(r.other_branch_compile_reds, 1);
         let clusters: Vec<(&str, &[u64])> = r.infra_clusters.iter().map(|c| (c.cause.as_str(), c.run_ids.as_slice())).collect();
         assert_eq!(clusters, [("Initialize containers", &[1, 2, 3][..])], "run 4 failed there two hours later");
+    }
+
+    /// Runs 1 and 4 are the two disagreements. In 2, 3 and 6-8 a required check
+    /// failed, is missing, is pending, came from another app or was skipped;
+    /// nobody could read the checks on run 5's commit.
+    pub(crate) fn mislabelled() -> Snapshot {
+        let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ci_audit/required-checks.json"));
+        serde_json::from_str(text).expect("parse fixture")
+    }
+
+    #[test]
+    fn required_checks_judge_a_run_only_when_every_one_is_known() {
+        let judge = |s: &Snapshot| {
+            let r = analyze(s).required_checks;
+            let red: Vec<(u64, Vec<String>)> = r.mislabelled.into_iter().map(|m| (m.run_id, m.jobs)).collect();
+            let skipped: Vec<(u64, String)> = r.skipped.into_iter().map(|s| (s.run_id, s.job)).collect();
+            (red, skipped, r.unknown_runs, r.unreadable.len())
+        };
+        let archive = vec!["Full lane / Fast Validation — suite archive build (heavy slot)".to_string()];
+        let skipped = vec![(4, "Fast Validation".to_string())];
+        let mut s = mislabelled();
+        assert_eq!(judge(&s), (vec![(1, archive)], skipped.clone(), vec![5], 0));
+
+        s.required.as_mut().unwrap().unreadable.push("classic protection".into());
+        assert_eq!(judge(&s), (vec![], skipped, vec![], 1), "a hidden check may be red");
+        s.required = Some(Default::default());
+        assert_eq!(judge(&s), (vec![], vec![], vec![], 0), "no required checks prove nothing");
+        s.required = None;
+        assert_eq!(judge(&s), (vec![], vec![], vec![], 1), "an older snapshot is unknown");
     }
 
     #[test]

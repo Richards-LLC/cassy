@@ -1,5 +1,5 @@
 //! Whether each change that reached the default branch had its required checks
-//! green on its exact head commit at the moment it landed.
+//! green on its exact commit at the moment it landed.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -23,8 +23,6 @@ pub struct Flagged {
     /// The commit on the default branch.
     pub commit: String,
     pub pr: Option<u64>,
-    /// The merged commit whose checks were judged.
-    pub head: String,
     pub landed_at: DateTime<Utc>,
     pub checks: Vec<NotGreen>,
 }
@@ -43,6 +41,8 @@ pub enum AtLanding {
 #[derive(Serialize)]
 pub struct NotGreen {
     pub check: String,
+    /// The commit this was judged on: the merged head, or the pushed commit itself.
+    pub sha: String,
     pub at_landing: AtLanding,
     /// What that result finished as; a later rerun does not replace it.
     pub conclusion: Option<String>,
@@ -76,19 +76,43 @@ pub fn judge(s: &Snapshot) -> Landings {
     out
 }
 
+/// A direct push is also proven by the pushed commit's own checks: a merge can
+/// run the full suite off the branch before it lands. Its head is judged first,
+/// so CI that starts after the push never hides how the head's own check ended.
 fn at_landing(s: &Snapshot, l: &Landing, required: &[RequiredCheck]) -> Result<Option<Flagged>, &'static str> {
-    let head = l.head.as_ref().ok_or("pushed without a pull request or a merge")?;
     let landed_at = ts(l.landed_at.as_deref()).ok_or("landing time not recorded")?;
-    let on_head = s.head_checks.get(head).ok_or("checks on the head commit not readable")?;
-    if on_head.iter().any(|c| c.conclusion.is_some() && ts(c.completed_at.as_deref()).is_none()) {
-        return Err("a check does not say when it finished");
+    let shas: Vec<&String> = l.head.iter().chain(l.pr.is_none().then_some(&l.commit)).collect();
+    let mut checks = Vec::new();
+    for r in required {
+        let mut lacking = Vec::new();
+        let mut unknown = None;
+        let mut green = false;
+        for &sha in &shas {
+            match s.head_checks.get(sha) {
+                None => unknown = Some("checks on the landed commit not readable"),
+                Some(on_sha) if on_sha.iter().any(|c| c.conclusion.is_some() && ts(c.completed_at.as_deref()).is_none()) => {
+                    unknown = Some("a check does not say when it finished");
+                }
+                Some(on_sha) => match not_green(r, sha, on_sha, landed_at) {
+                    Some(found) => lacking.push(found),
+                    None => green = true,
+                },
+            }
+        }
+        if green {
+            continue;
+        }
+        if let Some(reason) = unknown {
+            return Err(reason);
+        }
+        let reported = lacking.iter().position(|c| c.at_landing != AtLanding::Missing).unwrap_or(0);
+        checks.push(lacking.swap_remove(reported));
     }
-    let checks: Vec<NotGreen> = required.iter().filter_map(|r| not_green(r, on_head, landed_at)).collect();
-    Ok((!checks.is_empty()).then(|| Flagged { commit: l.commit.clone(), pr: l.pr, head: head.clone(), landed_at, checks }))
+    Ok((!checks.is_empty()).then(|| Flagged { commit: l.commit.clone(), pr: l.pr, landed_at, checks }))
 }
 
-/// What `required` lacked at `landed_at`, judged by the newest result that had started by then.
-fn not_green(required: &RequiredCheck, on_head: &[HeadCheck], landed_at: DateTime<Utc>) -> Option<NotGreen> {
+/// What `required` lacked on `sha` at `landed_at`, judged by the newest result that had started by then.
+fn not_green(required: &RequiredCheck, sha: &str, on_head: &[HeadCheck], landed_at: DateTime<Utc>) -> Option<NotGreen> {
     let by_then = |at: &Option<String>| ts(at.as_deref()).is_some_and(|at| at <= landed_at);
     let current = newest(required, on_head.iter().filter(|c| by_then(&c.started_at)));
     let red = current.iter().find(|c| by_then(&c.completed_at) && c.conclusion.as_deref() != Some("success"));
@@ -109,6 +133,7 @@ fn not_green(required: &RequiredCheck, on_head: &[HeadCheck], landed_at: DateTim
         .or_else(|| on_head.iter().find(|c| required.accepts(c)));
     Some(NotGreen {
         check: result.map_or(&required.context, |c| &c.name).clone(),
+        sha: sha.to_string(),
         at_landing: match (red, result) {
             (Some(_), _) => AtLanding::Red,
             (None, Some(_)) => AtLanding::Pending,
@@ -137,19 +162,19 @@ pub(crate) mod tests {
         let flagged: Vec<_> = l
             .flagged
             .iter()
-            .flat_map(|f| f.checks.iter().map(|c| (f.pr, f.commit.as_str(), c.check.as_str(), c.at_landing, c.conclusion.as_deref())))
+            .flat_map(|f| f.checks.iter().map(|c| (f.pr, c.sha.as_str(), c.check.as_str(), c.at_landing, c.conclusion.as_deref())))
             .collect();
         use AtLanding::{Missing, Pending, Red};
         assert_eq!(flagged, [
-            (Some(2990), "0cd5b0882ee51a409272c2806611627b23a0d924", "Fast Validation", Pending, Some("failure")),
-            (None, "m775e", "Full lane / Fast Validation", Pending, Some("failure")),
-            (Some(3), "running", "Fast Validation", Pending, None),
-            (None, "red", "Fast Validation", Red, Some("failure")),
-            (None, "bare", "Fast Validation", Missing, None),
+            (Some(2990), "6ab80e0b1d99514c3023aa398680012dd42678c6", "Fast Validation", Pending, Some("failure")),
+            (None, "lane", "Full lane / Fast Validation", Pending, Some("failure")),
+            (Some(3), "h3", "Fast Validation", Pending, None),
+            (None, "h4", "Fast Validation", Red, Some("failure")),
+            (None, "h5", "Fast Validation", Missing, None),
         ]);
-        assert_eq!(l.green, 2, "a pull request and a direct merge, whatever a rerun said later");
+        assert_eq!(l.green, 4, "a pull request, a direct merge whose rerun failed later, and two proven on the pushed commit");
         let unknown: Vec<&str> = l.unknown.iter().map(|u| u.commit.as_str()).collect();
-        assert_eq!(unknown, ["no-merge", "no-time", "no-checks"]);
+        assert_eq!(unknown, ["no-time", "no-checks"]);
 
         s.required.as_mut().unwrap().unreadable.push("classic protection".into());
         assert_eq!(judge(&s).unreadable.as_deref(), Some("required checks not shown by classic protection"));

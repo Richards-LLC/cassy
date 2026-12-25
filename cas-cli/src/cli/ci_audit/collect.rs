@@ -40,8 +40,8 @@ pub struct Snapshot {
     /// behind them were not read.
     #[serde(default)]
     pub landings: Option<Vec<Landing>>,
-    /// Every result of the required checks on the head commit of each landing
-    /// and of each run whose label comes from an optional job. A commit GitHub
+    /// Every result of the required checks on each landed head, each direct
+    /// push and the head of each run whose label comes from an optional job. A commit GitHub
     /// could not answer for is absent.
     #[serde(default)]
     pub head_checks: BTreeMap<String, Vec<HeadCheck>>,
@@ -476,16 +476,17 @@ fn remaining_calls(gh: &Gh) -> Option<(usize, String)> {
     Some((left, reset))
 }
 
-/// Commits whose runs are not green, and one head per push to the default
-/// branch: each may cost a check-run and a status read.
+/// Commits whose runs are not green, and each push to the default branch with
+/// the head it merged: each may cost a check-run and a status read.
 fn judged_heads(raw_runs: &[Value], default_branch: Option<&str>) -> usize {
     let landed = |r: &Value| r["event"].as_str() == Some("push") && r["head_branch"].as_str() == default_branch;
-    let judged = raw_runs.iter().filter(|r| matches!(r["conclusion"].as_str(), Some("failure" | "cancelled")) || landed(r));
-    judged.filter_map(|r| r["head_sha"].as_str()).collect::<HashSet<_>>().len()
+    let red = |r: &Value| matches!(r["conclusion"].as_str(), Some("failure" | "cancelled"));
+    let judged = raw_runs.iter().flat_map(|r| [(r, false, red(r) || landed(r)), (r, true, landed(r))]);
+    judged.filter_map(|(r, merged_head, read)| read.then_some((r["head_sha"].as_str()?, merged_head))).collect::<HashSet<_>>().len()
 }
 
 /// The checks the default branch's rules and classic protection require, then
-/// what each reported on every landed head and every commit whose run label an
+/// what each reported on every landed commit and every commit whose run label an
 /// optional job set.
 fn fetch_required(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
     let branch = urlencoding::encode(&snap.default_branch).into_owned();
@@ -511,7 +512,7 @@ fn fetch_required(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
     }
     if !required.checks.is_empty() && required.unreadable.is_empty() {
         let mislabelled = snap.runs.iter().filter(|r| !detect::label_jobs(r, &required.checks).is_empty()).map(|r| r.sha.as_str());
-        let landed = snap.landings.iter().flatten().filter_map(|l| l.head.as_deref());
+        let landed = snap.landings.iter().flatten().flat_map(|l| l.head.as_deref().into_iter().chain(l.pr.is_none().then_some(l.commit.as_str())));
         let heads: BTreeSet<&str> = mislabelled.chain(landed).collect();
         let heads: Vec<&str> = heads.into_iter().collect();
         let got = par(&heads, |sha| head_checks(gh, sha, &required.checks))?;
@@ -786,7 +787,7 @@ case "$2" in
   */jobs*) echo '{"jobs":[{"id":1,"name":"Archive","conclusion":"cancelled"},{"id":2,"name":"Full lane / Gate","conclusion":"success"}]}' ;;
   */commits/abc/check-runs*) echo '{"check_runs":[{"id":2,"name":"Full lane / Gate","app":{"id":9},"conclusion":"success","started_at":"S","completed_at":"E"},{"id":1,"name":"Archive","app":{"id":9},"conclusion":"cancelled"}]}' ;;
   */commits/abc/status*) echo '[{"id":4,"context":"Deploy","state":"success","created_at":"B"},{"id":3,"context":"Deploy","state":"pending","created_at":"A"}]' ;;
-  */commits/def/*) echo '[]' ;;
+  */commits/def/*|*/commits/merge/*) echo '[]' ;;
   */commits?sha=*) cat 'DIR/commits' ;;
   */pulls?*) echo '[{"number":5,"merged_at":"2026-12-08T09:00:00Z","merge_commit_sha":"squash","head":{"sha":"def"}},{"number":4,"merged_at":null,"merge_commit_sha":"merge"}]' ;;
   *actions/runs*) echo '{"workflow_runs":[{"id":7,"status":"completed","conclusion":"cancelled","head_sha":"abc"},{"id":8,"status":"completed","conclusion":"success","event":"push","head_branch":"main","head_sha":"merge","created_at":"2026-12-08T10:00:03Z"},{"id":9,"status":"completed","conclusion":"success","event":"push","head_branch":"main","head_sha":"merge","created_at":"2026-12-08T10:00:02Z"}]}' ;;
@@ -837,7 +838,7 @@ esac
             landing("squash", Some("def"), Some(5), Some("2026-12-08T09:00:00Z")),
             landing("direct", None, None, None),
         ]);
-        assert!(snap.head_checks.contains_key("def"), "a landed head is read though none of its runs is red");
+        assert_eq!(snap.head_checks.keys().collect::<Vec<_>>(), ["abc", "def", "merge"], "nobody could read `direct`");
 
         for (classic, unreadable) in [
             (r#"{"message":"Branch not protected"}"#, &[][..]),

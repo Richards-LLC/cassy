@@ -63,11 +63,11 @@ A change has landed only when its exact commit's required checks are green and t
 ```bash
 git merge-base --is-ancestor <sha> "origin/$MAIN" && echo contained
 jq '.findings.landings | {unreadable, green, unknown}' audit.json
-jq -c '.findings.landings.flagged[] | {pr, commit, head, landed_at, checks}' audit.json
-gh api "repos/$R/commits/<head>/check-runs?filter=all" --paginate --jq '.check_runs[] | [.name, .conclusion, .started_at, .completed_at] | @tsv'
+jq -c '.findings.landings.flagged[] | {pr, commit, landed_at, checks}' audit.json
+gh api "repos/$R/commits/<sha>/check-runs?filter=all" --paginate --jq '.check_runs[] | [.name, .conclusion, .started_at, .completed_at] | @tsv'
 ```
 
-`landings` judges every change that reached the default branch in the window: a pull request by its head at its merge time, a merge pushed without one by its second parent when the push's first run was created, a few seconds after the push. `flagged` lists each required check that was not green at that moment:
+`landings` judges every change that reached the default branch in the window: a pull request by its head at its merge time, a direct push by the merge's second parent or the pushed commit itself, whichever was green, when the push's first run was created, a few seconds after the push. Each entry in `checks` names the `sha` it was judged on. `flagged` lists each required check that was not green at that moment:
 
 - `pending`: no conclusion yet. `conclusion` is how that result ended, not what a later rerun said, so `success` here still means the change landed before its proof.
 - `red`: it had finished without success.

@@ -525,8 +525,8 @@ mod tests {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             flat.contains(
-                "landings 5 of 7 landed without green required checks; PR #2990 Fast Validation pending, then failure; \
-                 merge m775e Full lane / Fast Validation pending, then failure; 3 more unknown"
+                "landings 5 of 9 landed without green required checks; PR #2990 Fast Validation pending, then failure; \
+                 merge m775e Full lane / Fast Validation pending, then failure; 2 more unknown"
             ),
             "{text}"
         );
@@ -589,16 +589,16 @@ esac
         std::fs::write(path("runs"), serde_json::json!({"workflow_runs": [run]}).to_string()).unwrap();
         std::fs::write(path("jobs"), serde_json::json!({"jobs": jobs}).to_string()).unwrap();
 
-        // About 303 calls fit in 1,200 left, but not with 1,000 kept for merges.
+        // About 305 calls fit in 1,200 left, but not with 1,000 kept for merges.
         std::fs::write(path("left"), "1200").unwrap();
         let refused = read_shared("o/r", day, day).err().expect("refused under the floor").to_string();
         assert!(refused.contains("1200 left until 4:08 PM ET, and Cassy keeps 1000"), "{refused}");
         assert_eq!(sent(), 3, "repository, one day's runs, the free quota read");
 
-        std::fs::write(path("left"), "1303").unwrap();
+        std::fs::write(path("left"), "1305").unwrap();
         let stopped = read_shared("o/r", day, day).err().expect("stopped at the floor").to_string();
         assert!(stopped.contains("Cassy keeps 1000 of the hourly quota"), "{stopped}");
-        assert!(sent() - 6 <= 1303 - 1000, "{} calls after admission", sent() - 6);
+        assert!(sent() - 6 <= 1305 - 1000, "{} calls after admission", sent() - 6);
 
         std::fs::write(path("runs"), r#"{"workflow_runs":[]}"#).unwrap();
         std::fs::write(path("left"), "4000").unwrap();

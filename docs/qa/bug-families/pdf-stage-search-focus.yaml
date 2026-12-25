@@ -1,0 +1,5 @@
+title: PDF search focus ring clipped in the Stage
+statement: Open a PDF from its reply card and focus search. The complete outline fits inside the Stage well at 1280×800 and 390×844.
+tasks: [cas-e524940e]
+invariants: [HUB-J22-REPLY-FILES]
+journeys: [HUB-J22]

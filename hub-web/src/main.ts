@@ -45,7 +45,7 @@ import { NoticePersistence, isOperatorNotice, NOTICE_KIND, noticeFingerprint, no
 import { REFUSED_SEE_ABOVE, refusalSentence, refusal } from "./refusal";
 import { installAttentionObjects } from "./attention-objects";
 import { clearTransientAttachmentNotes, installAttachmentSheet, isVisualPage, restateAttachmentNotes, setAttachmentNote } from "./attachment-sheet";
-import { inlineAttachment, retryAttachmentPreviews } from "./rich-attachment";
+import { inlineAttachment, retryAttachmentPreviews, stageItems } from "./rich-attachment";
 import { sentAttachments } from "./sent-attachments";
 import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, openArtifact, type ArtifactMachineReach } from "./artifact-open";
 import { focusConversationAction, applyActionAvailability, arrangeConversationShell, type ConversationShellModel, contextSheetWhere, ensureConversationStage, rawOutputDrawerMarkup, type ConversationRegions, bindKeyboardViewport, conversationAttentionBadge, loadedBadgeContent, keyboardViewportHeight, conversationListState, conversationNoMatchText, conversationSearchPlaceholder, conversationSkeletonMarkup, KEYBOARD_HINT_MEDIA_QUERY, fitConversationHost, applePlatform } from "./conversation-shell";
@@ -418,10 +418,19 @@ installAttachmentSheet((sheet, file, context) => {
   const thread = threadOf(context);
   if (!thread) return sheet;
   const available = () => connectionStates.get(thread.machineId)?.phase === "live";
-  const fetchImage = async (image: ArtifactRef) => available() ? connections.get(thread.machineId)?.artifactPreview(thread.session, image.artifact_id) : undefined;
+  // A page is framed from the machine's page route; every other file is read as media.
+  const fetchFile = async (entry: ArtifactRef): Promise<ArtifactViewResult | undefined> => {
+    const connection = available() ? connections.get(thread.machineId) : undefined;
+    if (!connection || !isVisualPage(entry)) return connection?.artifactPreview(thread.session, entry.artifact_id);
+    const ticket = await visualPageView(thread.machineId, thread.session, entry.artifact_id);
+    return ticket ? { ok: true, view: { artifact_id: entry.artifact_id, url: ticket.url } } : connection.visualPage(thread.session, entry.artifact_id);
+  };
+  // The Stage's Open original is the hosted copy of a supervisor's file; a page, and the operator's own upload, open as they are shown.
+  const fetchOriginal = async (entry: ArtifactRef) => isVisualPage(entry) || context.turn.event.kind === "send" ? fetchFile(entry) : connections.get(thread.machineId)?.artifactView(thread.session, entry.artifact_id);
   // A refused preview says why in the words an opened file would: this machine's label and reach.
   const explain = (refusal: Extract<ArtifactViewResult, { ok: false }>) => artifactOpenFailure(refusal, machines.get(thread.machineId)?.label ?? "that machine", artifactMachineReach(thread.machineId));
-  return inlineAttachment(sheet, file, () => fetchImage(file), { machineId: thread.machineId, available, gallery: context.reply.attachments, fetchImage, explain });
+  // Every image, page, PDF and clip of the turn opens in the one Stage, which walks them in order.
+  return inlineAttachment(sheet, file, () => fetchFile(file), { machineId: thread.machineId, available, gallery: () => stageItems(context.reply.attachments ?? [], fetchFile, fetchOriginal), explain });
 }, async (artifactId, context) => {
   const thread = threadOf(context);
   return thread ? (await visualPageView(thread.machineId, thread.session, artifactId))?.url : undefined;
@@ -7132,8 +7141,10 @@ app.addEventListener("click", (event) => { if (closeAppSwitcherAfterFollow(event
 // Count an explicit inspection, rather than every async diagram paint.
 bindRichInspectionUsage(app);
 
-// A tap on any artifact (the thread's sheet, the context rail, the operator
-// thread) opens the hosted copy through a signed view URL (cassy issue 910).
+// The Stage takes a card it can show first (rich-attachment.ts). Every other
+// artifact tap (a file with no viewer, a card whose preview failed, the context
+// rail, the operator thread) opens the hosted copy through a signed view URL
+// (cassy issue 910).
 app.addEventListener("click", (event) => {
   const link = artifactLinkFor(event.target);
   const artifactId = artifactIdFromHref(link?.getAttribute("href"));

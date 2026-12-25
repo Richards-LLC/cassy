@@ -18,7 +18,7 @@ function scopes() {
   }));
 }
 
-const RUNTIME = new Set(["--theme-motion-chrome", "--theme-motion-reveal", "--theme-motion-easing", "--theme-background-image", "--sk-fade", "--compare-position"]);
+const RUNTIME = new Set(["--theme-motion-chrome", "--theme-motion-reveal", "--theme-motion-easing", "--theme-background-image", "--sk-fade", "--compare-position", "--compare-panes", "--page-height", "--media-ratio", "--media-width"]);
 
 function assertResolved(properties: Record<string, string>, names: string[], chain: string[] = []) {
   for (const name of names) {

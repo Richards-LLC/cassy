@@ -24,14 +24,18 @@ const REPLY_HEADING_OFFSET = 2;
 const HEADING = /^\s{0,3}#{1,6}(?:\s+|$)(.*)$/;
 const CALLOUT = /^\s{0,3}>[ \t]?\[!(NOTE|WARNING|CAUTION)\][ \t]*$/i;
 const QUOTE_LINE = /^\s{0,3}>[ \t]?/;
+/** Quotes nested deeper than this stay literal text. */
+const QUOTE_DEPTH = 8;
+const RULE = /^ {0,3}([-*_])[ \t]*(?:\1[ \t]*){2,}$/;
+const TASK = /^\[([ xX])\][ \t]+/;
 const LIST = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
 const LEGACY_NUMBER = /(?:\(\d+\)|\d+\))(?=[ \t]+)/g;
 const ALL_CAPS_LABEL = "[A-Z][A-Z0-9]*(?:[ \\t]+[A-Z][A-Z0-9]*)*";
 const LEAD = new RegExp(`^(?:Status\\s+\\d{1,2}:[\\dx]{2}Z\\.(?:[ \\t]+${ALL_CAPS_LABEL}:)?|[^.\\n]{1,120}\\.[ \\t]+${ALL_CAPS_LABEL}:)`);
-const INLINE_MARKDOWN = /`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|!?\[[^\]\n]*\]\([^\n)]+\)/;
+const INLINE_MARKDOWN = /`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|!?\[[^\]\n]*\]\([^\n)]+\)/;
 
 function listMarker(line: string): ListMarker | undefined {
-  const match = LIST.exec(line);
+  const match = RULE.test(line) ? null : LIST.exec(line);
   if (!match) return undefined;
   return { indent: match[1]!.replace(/\t/g, "  ").length, ordered: /^\d/.test(match[2]!), content: match[3]! };
 }
@@ -47,7 +51,7 @@ function closesFence(line: string, opening: string): boolean {
 }
 
 function isBlockStart(line: string): boolean {
-  return isFence(line) || HEADING.test(line) || CALLOUT.test(line) || listMarker(line) !== undefined;
+  return isFence(line) || HEADING.test(line) || QUOTE_LINE.test(line) || RULE.test(line) || listMarker(line) !== undefined;
 }
 
 /** Whether rendering gives this message structure beyond inline text and paragraphs. */
@@ -63,7 +67,7 @@ function leadingPlainText(source: string): string | undefined {
 function hasMarkdownMarkers(source: string): boolean {
   if (INLINE_MARKDOWN.test(source)) return true;
   return source.split("\n").some((line) => {
-    if (isFence(line) || HEADING.test(line) || CALLOUT.test(line)) return true;
+    if (isFence(line) || HEADING.test(line) || QUOTE_LINE.test(line) || RULE.test(line)) return true;
     const marker = listMarker(line);
     // A closing parenthesis is the legacy prose form handled below. A dot or
     // a bullet at line start remains the Markdown contract.
@@ -158,6 +162,12 @@ function bareUrlAt(source: string, index: number): string | undefined {
   return url && isSafeLinkUrl(url) && url.length > "https://".length ? url : undefined;
 }
 
+/** Where the `~~struck~~` text opened at `index` ends; tildes beside a space are not markers. */
+function strikeEnd(source: string, index: number): number | undefined {
+  const close = source.indexOf("~~", index + 2);
+  return close > index + 2 && !/^\s|\s$/.test(source.slice(index + 2, close)) ? close : undefined;
+}
+
 export function appendInline(document: Document, parent: HTMLElement, source: string): void {
   let index = 0;
   let plainStart = 0;
@@ -180,8 +190,8 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
       }
     }
 
-    // An image is an artifact or a project artifacts-directory file the
-    // machine re-proves; every other image URL stays literal text.
+    // An image is an artifact or file the machine re-proves, or an https
+    // address; every other image URL stays literal text.
     if (source[index] === "!" && source[index + 1] === "[") {
       const labelEnd = source.indexOf("](", index + 2);
       const urlEnd = labelEnd < 0 ? -1 : source.indexOf(")", labelEnd + 2);
@@ -264,6 +274,19 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
       }
     }
 
+    if (source.startsWith("~~", index)) {
+      const close = strikeEnd(source, index);
+      if (close) {
+        flush(index);
+        const struck = document.createElement("del");
+        nested(struck, source.slice(index + 2, close));
+        parent.append(struck);
+        index = close + 2;
+        plainStart = index;
+        continue;
+      }
+    }
+
     if (source[index] === "*") {
       if (source[index + 1] !== "*") {
         const close = source.indexOf("*", index + 1);
@@ -315,6 +338,10 @@ function inlinePlainText(source: string): string {
       const close = source.indexOf("**", index + 2);
       if (close > index + 2) { output += inlinePlainText(source.slice(index + 2, close)); index = close + 2; continue; }
     }
+    if (source.startsWith("~~", index)) {
+      const close = strikeEnd(source, index);
+      if (close) { output += inlinePlainText(source.slice(index + 2, close)); index = close + 2; continue; }
+    }
     if (source[index] === "*" && source[index + 1] !== "*") {
       const close = source.indexOf("*", index + 1);
       if (close > index + 1) { output += inlinePlainText(source.slice(index + 1, close)); index = close + 1; continue; }
@@ -325,30 +352,31 @@ function inlinePlainText(source: string): string {
   return output;
 }
 
-function renderList(document: Document, lines: string[], start: number, baseIndent: number, ordered: boolean, depth: number): { node: HTMLElement; next: number } {
+function renderList(document: Document, lines: string[], start: number, baseIndent: number, ordered: boolean, nested = false): { node: HTMLElement; next: number } {
   const list = document.createElement(ordered ? "ol" : "ul");
-  list.className = depth === 0 ? "markdown-list" : "markdown-list markdown-list-nested";
+  list.className = nested ? "markdown-list markdown-list-nested" : "markdown-list";
   let index = start;
   while (index < lines.length) {
     const marker = listMarker(lines[index]!);
     if (!marker || marker.indent !== baseIndent || marker.ordered !== ordered) break;
     const item = document.createElement("li");
-    appendInline(document, item, marker.content);
+    const task = TASK.exec(marker.content);
+    if (task) {
+      item.className = "markdown-task";
+      const box = document.createElement("span"); box.className = "markdown-task-box"; box.dataset.done = String(task[1] !== " ");
+      box.setAttribute("role", "img"); box.setAttribute("aria-label", task[1] === " " ? "To do" : "Done");
+      item.append(box);
+    }
+    appendInline(document, item, task ? marker.content.slice(task[0].length) : marker.content);
     index += 1;
     while (index < lines.length) {
       const line = lines[index]!;
       if (!line.trim()) break;
       const nestedMarker = listMarker(line);
       if (nestedMarker && nestedMarker.indent > baseIndent) {
-        if (depth === 0) {
-          const nestedList = renderList(document, lines, index, nestedMarker.indent, nestedMarker.ordered, 1);
-          item.append(nestedList.node);
-          index = nestedList.next;
-        } else {
-          // A third level is outside the contract; preserve it as literal text.
-          item.append(document.createTextNode(`\n${line.trim()}`));
-          index += 1;
-        }
+        const nestedList = renderList(document, lines, index, nestedMarker.indent, nestedMarker.ordered, true);
+        item.append(nestedList.node);
+        index = nestedList.next;
         continue;
       }
       if (nestedMarker && nestedMarker.indent <= baseIndent) break;
@@ -367,10 +395,10 @@ function renderList(document: Document, lines: string[], start: number, baseInde
 
 /** Render the supported reply subset as safe DOM nodes. */
 export function renderMarkdown(document: Document, source: string): HTMLElement[] {
-  return pairReplyImages(renderBlocks(document, source, true));
+  return pairReplyImages(renderBlocks(document, source, 0));
 }
 
-function renderBlocks(document: Document, source: string, allowCallouts: boolean): HTMLElement[] {
+function renderBlocks(document: Document, source: string, quoteDepth: number): HTMLElement[] {
   // Keep original line separators for Copy; prose parsing still uses lines.
   const parts = normalizePlainText(source).split(/(\r\n|\r|\n)/);
   const lines = parts.filter((_, part) => part % 2 === 0);
@@ -384,8 +412,11 @@ function renderBlocks(document: Document, source: string, allowCallouts: boolean
       const fence = FENCE.exec(line)!;
       const info = fence[2]!.trim();
       const [tag = "", ...metadata] = info.split(/\s+/);
-      const filename = metadata.join(" ").replace(/^(?:title|filename)=["']?(.*?)["']?$/, "$1") || undefined;
       const language = tag.toLowerCase();
+      // `html live`, `live-html` and `artifact-html` run as a page; a plain `html` fence stays code.
+      const live = language === "live-html" || language === "artifact-html" || language === "html" && metadata[0]?.toLowerCase() === "live";
+      if (live && language === "html") metadata.shift();
+      const filename = metadata.join(" ").replace(/^(?:title|filename)=["']?(.*?)["']?$/, "$1") || undefined;
       index += 1;
       const start = index;
       while (index < lines.length && !closesFence(lines[index]!, fence[1]!)) index += 1;
@@ -393,9 +424,11 @@ function renderBlocks(document: Document, source: string, allowCallouts: boolean
       // bytes inside the source, including CRLF, tabs and blank lines, survive.
       const literal = index > start ? parts.slice(start * 2, (index - 1) * 2 + 1).join("") : "";
       if (index < lines.length) index += 1;
-      const { frame, pre } = createCodeFrame(document, { source: literal, language: tag, filename });
+      const { frame, pre } = createCodeFrame(document, { source: literal, language: live ? "html" : tag, filename });
       nodes.push(frame);
-      if (["mermaid", "diff", "patch", "chart"].includes(language)) {
+      // A deck's files and live HTML's page come from the reply's machine: they draw when the reply is hydrated.
+      if (live || language === "deck") pre.dataset.fence = live ? "live" : "deck";
+      else if (["mermaid", "diff", "patch", "chart"].includes(language)) {
         void import("./rich-code").then(({ enhanceCode }) => enhanceCode(pre, language)).catch(() => { pre.dataset.richState = "fallback"; });
       }
       continue;
@@ -409,8 +442,25 @@ function renderBlocks(document: Document, source: string, allowCallouts: boolean
       nodes.push(lead); index += 1; continue;
     }
 
-    const callout = allowCallouts ? CALLOUT.exec(line) : null;
-    if (callout) {
+    if (RULE.test(line)) {
+      const rule = document.createElement("hr"); rule.className = "markdown-rule";
+      nodes.push(rule); index += 1; continue;
+    }
+
+    if (quoteDepth < QUOTE_DEPTH && QUOTE_LINE.test(line)) {
+      // A callout is only ever a reply's own block; inside a quote its marker stays literal.
+      const callout = quoteDepth === 0 ? CALLOUT.exec(line) : null;
+      if (callout) index += 1;
+      const body: string[] = [];
+      while (index < lines.length && QUOTE_LINE.test(lines[index]!)) {
+        body.push(lines[index]!.replace(QUOTE_LINE, "") + (parts[index * 2 + 1] ?? ""));
+        index += 1;
+      }
+      const content = renderBlocks(document, body.join(""), quoteDepth + 1);
+      if (!callout) {
+        const quote = document.createElement("blockquote"); quote.className = "markdown-quote";
+        quote.append(...content); nodes.push(quote); continue;
+      }
       const kind = callout[1]!.toLowerCase();
       const label = kind[0]!.toUpperCase() + kind.slice(1);
       const aside = document.createElement("aside");
@@ -418,21 +468,13 @@ function renderBlocks(document: Document, source: string, allowCallouts: boolean
       aside.setAttribute("aria-label", label);
       const title = document.createElement("p"); title.className = "markdown-callout-label";
       const strong = document.createElement("strong"); strong.textContent = label;
-      title.append(strong); aside.append(title);
-      index += 1;
-      const body: string[] = [];
-      while (index < lines.length && QUOTE_LINE.test(lines[index]!)) {
-        body.push(lines[index]!.replace(QUOTE_LINE, "") + (parts[index * 2 + 1] ?? ""));
-        index += 1;
-      }
-      // Reuse safe blocks; nested callout markers stay literal, with bounded depth.
-      aside.append(...renderBlocks(document, body.join(""), false));
+      title.append(strong); aside.append(title, ...content);
       nodes.push(aside); continue;
     }
 
     const marker = listMarker(line);
     if (marker) {
-      const rendered = renderList(document, lines, index, marker.indent, marker.ordered, 0);
+      const rendered = renderList(document, lines, index, marker.indent, marker.ordered);
       nodes.push(rendered.node); index = rendered.next; continue;
     }
 
@@ -450,7 +492,8 @@ export function plainTextMarkdown(source: string): string {
   const output: string[] = [];
   let index = 0;
   while (index < lines.length) {
-    const line = lines[index]!;
+    const line = lines[index]!.replace(/^(?:\s{0,3}>[ \t]?)+/, "");
+    if (RULE.test(line)) { index += 1; continue; }
     if (isFence(line)) {
       const opening = FENCE.exec(line)![1]!;
       index += 1;
@@ -461,7 +504,7 @@ export function plainTextMarkdown(source: string): string {
     const heading = HEADING.exec(line);
     if (heading) { output.push(inlinePlainText(heading[1]!)); index += 1; continue; }
     const marker = listMarker(line);
-    if (marker) { output.push(inlinePlainText(marker.content)); index += 1; continue; }
+    if (marker) { output.push(inlinePlainText(marker.content.replace(TASK, ""))); index += 1; continue; }
     output.push(inlinePlainText(line)); index += 1;
   }
   return output.join(" ").replace(/\s+/g, " ").trim();

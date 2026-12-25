@@ -47,6 +47,7 @@ export const FIXED_USES = [
   { file: 'launch-session.css', tokens: ['--state-ok', '--state-warn'], reason: 'status: machine readiness and launch warnings' },
   { file: 'quality-panel.css', tokens: ['--state-ok', '--state-warn', '--state-crit'], reason: 'status: a rubric trend and a severity are better, warning or worse' },
   { file: 'rich-content.css', tokens: ['--state-ok', '--crit-bg'], reason: 'status: an added diff line is ok and a removed one critical' },
+  { file: 'rich-diff.css', tokens: ['--state-ok', '--crit-bg'], reason: 'status: an added word is ok and a removed one critical' },
   { file: 'styles.css', tokens: ['--state-ok', '--state-warn', '--state-crit', '--state-idle', '--tint-warn', '--tint-crit', '--warn-text', '--crit-bg'], reason: 'status: ok, warning, critical and idle dots, flags, banners and chips' },
   { file: 'styles.css', tokens: ['--ask-bg', '--ask-fg', '--ask-deep', '--ask-tint', '--ask-tint-fg', '--ask-tint-deep', '--tray-focus'], reason: 'the needs-you card and tray keep their own colours (agent-themes.md section 4)' },
   { file: 'styles.css', tokens: ['--overlay-backdrop'], reason: 'the modal scrim: a neutral wash, which a theme does not write' },

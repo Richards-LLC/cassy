@@ -1,6 +1,13 @@
 .rich-diagram, .rich-diff { margin: calc(10 * var(--space-unit)) 0 0; max-width: 100%; min-width: 0; background: var(--sheet-bg); color: var(--ink); border-radius: var(--radius-control); }
 .rich-diagram { padding: var(--space-3); overflow: auto; --pele-bg: var(--sheet-bg); --pele-fg: var(--ink); --pele-muted: var(--ink-mid); --pele-line: var(--ink); --pele-surface: var(--sheet-bg); --pele-surface-alt: var(--panel); --pele-border: var(--ink-mid); --pele-accent: var(--color-verdict); --pele-font: var(--font-ui); --pele-font-mono: var(--font-mono); }
 .rich-diagram > svg { --_bg: var(--sheet-bg); --_fg: var(--ink); --_m: var(--ink-mid); --_l: var(--ink); --_s: var(--sheet-bg); --_a: var(--panel); --_b: var(--ink-mid); --_c: var(--color-verdict); --_r: 4px; --_fm: var(--font-mono); font: calc(16 * var(--type-unit)) var(--font-ui); color: var(--ink); display: block; max-width: 100%; height: auto; margin: auto; }
+/* Zoom and pan move the viewBox (rich-diagram.ts). At fit a finger still scrolls the thread; zoomed in, it pans.
+   The floor keeps a long, flat diagram tall enough to zoom into. */
+.rich-diagram > svg { min-height: 6rem; touch-action: pan-y; }
+.rich-diagram[data-zoomed] > svg { touch-action: none; cursor: grab; user-select: none; }
+.rich-diagram:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: calc(-1 * var(--focus-ring-width)); }
+.diagram-controls { display: flex; justify-content: flex-end; gap: var(--space-1); padding-block-start: var(--space-2); }
+@media print { .diagram-controls { display: none; } }
 .rich-diagram summary, .rich-diff summary { padding: calc(10 * var(--space-unit)) var(--space-3); cursor: pointer; font: var(--weight-medium) var(--fs-meta)/1.4 var(--font-ui); color: var(--ink); overflow-wrap: anywhere; }
 .rich-diagram summary { padding: calc(10 * var(--space-unit)) 0 0; }
 .rich-diff pre { margin: 0; padding: calc(10 * var(--space-unit)) 0; overflow-x: auto; font: var(--weight-regular) var(--fs-xs)/1.5 var(--font-mono); }
@@ -17,3 +24,18 @@
 .rich-attachment > .sheet { width: 100%; box-sizing: border-box; }
 .preview-note { display: block; color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/1.4 var(--font-ui); }
 .bub > .rich-attachment + .sheet, .bub > .sheet + .rich-attachment, .bub > .rich-attachment + .rich-attachment { margin-top: var(--space-2); }
+/* Live HTML: the reply's own page in a machine frame (attachment-sheet.ts); styles.css sizes the frame to the height it reports. */
+.rich-live { overflow: hidden; border-radius: 0 0 var(--radius-container) var(--radius-container); background: var(--sheet-bg); }
+/* A deck: its name and count, Play, then the items in the order they play. Each row opens the deck at that item. */
+.rich-deck { margin: 0; padding: var(--space-3); color: var(--ink); background: var(--sheet-bg); }
+.deck-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.deck-head > strong { flex: 1 1 12ch; min-width: 0; font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
+.deck-count { color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/var(--line-ui) var(--font-mono); font-variant-numeric: tabular-nums; }
+.deck-items { display: grid; gap: var(--space-1); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.deck-item { display: grid; grid-template-columns: 2ch minmax(0, 1fr); gap: 0 var(--space-2); align-items: baseline; width: 100%; min-height: var(--button-height); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); background: none; color: var(--ink); font: var(--weight-regular) var(--fs-meta)/var(--line-ui) var(--font-ui); text-align: start; }
+.deck-item:hover { background: var(--bg-hover); }
+.deck-item:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: calc(-1 * var(--focus-ring-width)); }
+.deck-number { color: var(--ink-mid); font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: end; }
+.deck-name { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.deck-line { grid-column: 2; color: var(--ink-mid); overflow-wrap: anywhere; }
+@media (max-width: 53rem), (pointer: coarse) { .deck-item { min-height: var(--rail-item-min); } }

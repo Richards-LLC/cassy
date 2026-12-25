@@ -3,7 +3,7 @@ use super::*;
 pub use crate::hub::auth::MediaTicket;
 use cas_store::PublishedArtifact;
 use cas_types::ARTIFACT_MAX_BYTES;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 
 #[derive(Deserialize)]
 pub(super) struct MediaQuery {
@@ -16,6 +16,11 @@ pub(super) struct MediaQuery {
 pub(crate) struct AdditionalContentSecurityPolicy(pub HeaderValue);
 
 const MEDIA_MIME_ALLOWLIST: &[&str] = &["image/*", "video/*", "audio/*", "application/pdf"];
+/// Every type: for what a page loads under its own sandbox policy.
+const ANY_MIME: &[&str] = &["*/*"];
+/// A published artifact's bytes never change under its id, so the device may
+/// keep them for as long as a ticket lasts. Never a shared cache.
+const IMMUTABLE_CACHE: &str = "private, max-age=28800, immutable";
 /// The other types this hub's own upload sniffer assigns. The media routes admit
 /// them only for the session's own composer upload, and never as a document:
 /// text is served as sandboxed UTF-8 plain text and anything else downloads.
@@ -35,6 +40,7 @@ fn mime_allowed(mime: &str, allowlist: &'static [&'static str]) -> bool {
         && valid_token(subtype)
         && allowlist.iter().any(|allowed| {
             *allowed == mime
+                || *allowed == "*/*"
                 || allowed
                     .strip_suffix("/*")
                     .is_some_and(|allowed_family| allowed_family == family)
@@ -54,9 +60,27 @@ struct ScopedArtifact {
     source: ArtifactSource,
 }
 
+/// What a route asks a session for.
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    /// A published artifact, an own upload or a `local-…`/`file-…` reference.
+    Artifact(&'a str),
+    /// Only an artifact attached to the session's thread: never a path on
+    /// disk and never an upload, whatever the reference looks like.
+    Attached(&'a str),
+    /// The file at `path` beside the local page `page`.
+    Beside { page: &'a str, path: &'a str },
+}
+
 impl ScopedArtifact {
+    fn local_file(&self) -> bool {
+        matches!(self.source, ArtifactSource::Local(_))
+            && self.record.id.starts_with(super::local_image::LOCAL_FILE_PREFIX)
+    }
+
     /// `Some(false)` admits by the route's allowlist; `Some(true)` admits
-    /// local text or own uploads, which must be served as non-documents.
+    /// local Markdown, a local clip's WebVTT chapters or own uploads, which
+    /// must be served as non-documents.
     fn admission(
         &self,
         allowlist: &'static [&'static str],
@@ -64,9 +88,8 @@ impl ScopedArtifact {
     ) -> Option<bool> {
         if mime_allowed(&self.record.mime, allowlist) {
             Some(false)
-        } else if matches!(self.source, ArtifactSource::Local(_))
-            && self.record.id.starts_with(super::local_image::LOCAL_FILE_PREFIX)
-            && matches!(self.record.mime.as_str(), "text/html" | "text/markdown")
+        } else if self.local_file()
+            && matches!(self.record.mime.as_str(), "text/markdown" | "text/vtt")
             && allowlist == MEDIA_MIME_ALLOWLIST
         {
             Some(true)
@@ -80,11 +103,12 @@ impl ScopedArtifact {
     }
 }
 
-/// Resolve only a published thread ref or the session's own composer upload.
+/// Resolve only a published thread ref, the session's own composer upload or
+/// a local file its project's write roots admit.
 async fn scoped<R: SessionReadModel>(
     state: &HubState<R>,
     session: &str,
-    artifact: &str,
+    target: Target<'_>,
 ) -> Result<ScopedArtifact, Response> {
     let found = state
         .catalog
@@ -95,16 +119,25 @@ async fn scoped<R: SessionReadModel>(
         .find(|candidate| candidate.name == session)
         .ok_or_else(generic_not_found)?;
     let project = found.project_dir.ok_or_else(generic_not_found)?;
-    let artifact = artifact.to_owned();
+    let attached_only = matches!(target, Target::Attached(_));
+    let (artifact, beside) = match target {
+        Target::Artifact(artifact) | Target::Attached(artifact) => (artifact.to_owned(), None),
+        Target::Beside { page, path } => (path.to_owned(), Some(page.to_owned())),
+    };
     let session = session.to_owned();
     tokio::task::spawn_blocking(move || {
         let root = crate::store::find_cas_root_ignoring_env(std::path::Path::new(&project)).ok()?;
-        if artifact.starts_with(super::local_image::LOCAL_IMAGE_PREFIX) || artifact.starts_with(super::local_image::LOCAL_FILE_PREFIX) {
+        if let Some(page) = beside {
+            let (record, file) = super::local_image::open_page_sibling(&root, &page, &artifact).ok()?;
+            return Some(ScopedArtifact { record, source: ArtifactSource::Local(file) });
+        }
+        if !attached_only && (artifact.starts_with(super::local_image::LOCAL_IMAGE_PREFIX) || artifact.starts_with(super::local_image::LOCAL_FILE_PREFIX)) {
             let (record, file) = super::local_image::open_local_image(&root, &artifact).ok()?;
             return Some(ScopedArtifact { record, source: ArtifactSource::Local(file) });
         }
         let store = cas_store::SqliteArtifactStore::open(&root).ok()?;
-        if let Some(record) = store.get(&artifact).ok()?
+        if !attached_only
+            && let Some(record) = store.get(&artifact).ok()?
             && record.revocation.is_none()
             && record.task_id == format!("commander-{session}")
         {
@@ -138,11 +171,14 @@ async fn scoped<R: SessionReadModel>(
     .ok_or_else(generic_not_found)
 }
 
-fn private(mut response: Response, headers: &HeaderMap) -> Response {
-    response.headers_mut().insert(
-        "cache-control",
-        HeaderValue::from_static("private, no-store"),
-    );
+fn private(response: Response, headers: &HeaderMap) -> Response {
+    cached(response, headers, "private, no-store")
+}
+
+fn cached(mut response: Response, headers: &HeaderMap, policy: &'static str) -> Response {
+    response
+        .headers_mut()
+        .insert("cache-control", HeaderValue::from_static(policy));
     with_cors(response, headers)
 }
 
@@ -185,8 +221,13 @@ async fn issue_ticket<R: SessionReadModel>(
     }
     auth.ensure_active_context(context, chrono::Utc::now())
         .map_err(|error| refusal(&error))?;
-    let found = scoped(state, session, artifact).await?;
-    if found.admission(allowlist, own_uploads).is_none() {
+    let found = scoped(state, session, Target::Artifact(artifact)).await?;
+    // A local HTML file's media ticket names it and opens nothing: its bytes
+    // are a page, served only by the page route under the page policy.
+    let page = found.local_file()
+        && found.record.mime == "text/html"
+        && allowlist == MEDIA_MIME_ALLOWLIST;
+    if !page && found.admission(allowlist, own_uploads).is_none() {
         return Err(generic_not_found());
     }
     let mut ticket = auth.issue_media_ticket(context, session, artifact, chrono::Utc::now())
@@ -361,7 +402,7 @@ pub(crate) async fn fetch_session_media<R: SessionReadModel>(
         state,
         context,
         session,
-        artifact,
+        Target::Artifact(artifact),
         headers,
         MEDIA_MIME_ALLOWLIST,
         OWN_UPLOAD_MIME_ALLOWLIST,
@@ -383,10 +424,12 @@ pub(crate) async fn fetch_session_media<R: SessionReadModel>(
 }
 
 /// Fetch only a server-resolved, session-referenced artifact. All consumers
-/// retain the 25 MiB ceiling, reusable Range handling, cancellation/backpressure,
-/// no-store caching and no upstream bearer forwarding. A caller admitting HTML
-/// must apply its own sandbox/CSP and HTTP Origin policy before returning it.
-/// Origin binding for the media route remains in the fixed media facade.
+/// retain reusable Range handling, cancellation/backpressure and no upstream
+/// bearer forwarding. A published artifact keeps Cloud's 25 MiB ceiling and may
+/// be cached privately; a local file streams at any size and is never stored.
+/// A caller admitting HTML must apply its own sandbox/CSP and HTTP Origin
+/// policy before returning it. Origin binding for the media route remains in
+/// the fixed media facade.
 pub async fn fetch_session_artifact<R: SessionReadModel>(
     state: &HubState<R>,
     context: AuthContext,
@@ -395,14 +438,41 @@ pub async fn fetch_session_artifact<R: SessionReadModel>(
     headers: &HeaderMap,
     allowlist: &'static [&'static str],
 ) -> Response {
-    fetch_artifact(state, context, session, artifact, headers, allowlist, &[]).await
+    fetch_artifact(state, context, session, Target::Artifact(artifact), headers, allowlist, &[]).await
+}
+
+/// Fetch what a published page names beside itself: an artifact of any type
+/// attached to the session's thread, and nothing else. A `file-…` or `local-…`
+/// reference, or an upload's id, is not found. The caller applies the page's
+/// sandbox policy.
+pub(crate) async fn fetch_thread_artifact<R: SessionReadModel>(
+    state: &HubState<R>,
+    context: AuthContext,
+    session: &str,
+    artifact: &str,
+    headers: &HeaderMap,
+) -> Response {
+    fetch_artifact(state, context, session, Target::Attached(artifact), headers, ANY_MIME, &[]).await
+}
+
+/// Fetch the file at `path` beside the local page `page`, of any known type.
+/// The caller applies the page's sandbox policy.
+pub(crate) async fn fetch_page_sibling<R: SessionReadModel>(
+    state: &HubState<R>,
+    context: AuthContext,
+    session: &str,
+    page: &str,
+    path: &str,
+    headers: &HeaderMap,
+) -> Response {
+    fetch_artifact(state, context, session, Target::Beside { page, path }, headers, ANY_MIME, &[]).await
 }
 
 async fn fetch_artifact<R: SessionReadModel>(
     state: &HubState<R>,
     context: AuthContext,
     session: &str,
-    artifact: &str,
+    target: Target<'_>,
     headers: &HeaderMap,
     allowlist: &'static [&'static str],
     own_uploads: &'static [&'static str],
@@ -416,7 +486,7 @@ async fn fetch_artifact<R: SessionReadModel>(
     if let Err(error) = auth.ensure_active_context(&context, chrono::Utc::now()) {
         return private(refusal(&error), headers);
     }
-    let found = match scoped(state, session, artifact).await {
+    let found = match scoped(state, session, target).await {
         Ok(found) => found,
         Err(response) => return private(response, headers),
     };
@@ -424,6 +494,10 @@ async fn fetch_artifact<R: SessionReadModel>(
         return private(generic_not_found(), headers);
     };
     let ScopedArtifact { record, source } = found;
+    let cache = match source {
+        ArtifactSource::Cloud(_) | ArtifactSource::PublishedImage(_) => IMMUTABLE_CACHE,
+        ArtifactSource::Composer(_) | ArtifactSource::Local(_) => "private, no-store",
+    };
     if HeaderValue::from_str(&record.mime).is_err() {
         return private(generic_not_found(), headers);
     }
@@ -445,14 +519,18 @@ async fn fetch_artifact<R: SessionReadModel>(
     tokio::task::spawn_blocking(move || {
         // Resolve only the server-owned cloud id after all local checks. The
         // signed URL and upstream errors never appear in client errors/logs.
-        let opened = (|| -> anyhow::Result<(Box<dyn Read + Send + Sync>, bool)> {
+        // The reader, how many leading bytes to discard to reach `start`, and
+        // whether the stream must end exactly where the range does.
+        let opened = (|| -> anyhow::Result<(Box<dyn Read + Send + Sync>, u64, bool)> {
             auth.ensure_active_context(&context, chrono::Utc::now())?;
             let root = match source {
-                ArtifactSource::Composer(file) | ArtifactSource::Local(file) => {
-                    return Ok((Box::new(file), false));
+                ArtifactSource::Composer(mut file) | ArtifactSource::Local(mut file) => {
+                    // Seek, so a late range of a large clip reads only itself.
+                    file.seek(io::SeekFrom::Start(start))?;
+                    return Ok((Box::new(file), 0, requested.is_none()));
                 }
                 ArtifactSource::PublishedImage(bytes) => {
-                    return Ok((Box::new(io::Cursor::new(bytes)), false));
+                    return Ok((Box::new(io::Cursor::new(bytes)), start, requested.is_none()));
                 }
                 ArtifactSource::Cloud(root) => root,
             };
@@ -514,9 +592,10 @@ async fn fetch_artifact<R: SessionReadModel>(
                     "media unavailable"
                 );
             }
-            Ok((response.into_reader(), partial))
+            let skip = if partial { 0 } else { start };
+            Ok((response.into_reader(), skip, partial || requested.is_none()))
         })();
-        let (mut reader, partial) = match opened {
+        let (mut reader, skip, exact) = match opened {
             Ok(opened) => opened,
             Err(_) => {
                 let _ = head_tx.send(false);
@@ -527,11 +606,8 @@ async fn fetch_artifact<R: SessionReadModel>(
             return;
         }
         let transfer = (|| -> io::Result<()> {
-            if !partial && start != 0 {
-                let skipped = io::copy(&mut reader.by_ref().take(start), &mut io::sink())?;
-                if skipped != start {
-                    return Err(io::Error::other("short media stream"));
-                }
+            if io::copy(&mut reader.by_ref().take(skip), &mut io::sink())? != skip {
+                return Err(io::Error::other("short media stream"));
             }
             let mut remaining = count;
             let mut last_auth_check: Option<Instant> = None;
@@ -568,7 +644,7 @@ async fn fetch_artifact<R: SessionReadModel>(
                 }
             }
             // A full or upstream-partial body must match its metadata exactly.
-            if (partial || requested.is_none()) && reader.read(&mut [0u8; 1])? != 0 {
+            if exact && reader.read(&mut [0u8; 1])? != 0 {
                 return Err(io::Error::other("oversize media stream"));
             }
             Ok(())
@@ -596,9 +672,9 @@ async fn fetch_artifact<R: SessionReadModel>(
             "content-type",
             HeaderValue::from_str(&mime).expect("validated media MIME"),
         );
-    } else if matches!(mime.as_str(), "text/plain" | "text/html" | "text/markdown") {
-        // Both the upload sniffer and local file resolver prove UTF-8 text.
-        // HTML source never becomes an executable document at the hub origin.
+    } else if matches!(mime.as_str(), "text/plain" | "text/markdown" | "text/vtt") {
+        // The upload sniffer and local file resolver prove Markdown and plain
+        // text are UTF-8; a chapter file is read by Commander as text only.
         out.insert(
             "content-type",
             HeaderValue::from_static("text/plain; charset=utf-8"),
@@ -638,5 +714,5 @@ async fn fetch_artifact<R: SessionReadModel>(
                 "default-src 'none'; sandbox",
             )));
     }
-    private(response, headers)
+    cached(response, headers, cache)
 }

@@ -18,7 +18,7 @@ export const EXCEPTIONS = [
   { file: 'conversation-list.ts', rule: 'title-only', count: 1, reason: 'project card row; the card rebuild owns it (audit: Project card rows)' },
   { file: 'conversation-list.ts', rule: 'repeated-name', count: 3, reason: 'project card row actions; the card rebuild owns them (audit: Project card rows)' },
   { file: 'project-navigation.ts', rule: 'label-needs-role', count: 1, reason: 'project card badge; the card rebuild owns it (audit: Project card rows)' },
-  { file: 'image-viewer.ts', rule: 'alt-text', count: 1, reason: 'the artifact carries only its name; a markdown caption already arrives as that name (reply-images.ts)' },
+  { file: 'stage-image.ts', rule: 'alt-text', count: 1, reason: 'the artifact carries only its name; a markdown caption already arrives as that name (reply-images.ts)' },
   { file: 'rich-media.ts', rule: 'alt-text', count: 1, reason: 'the artifact carries only its name; a markdown caption already arrives as that name (reply-images.ts)' },
   { file: 'conversation-shell.ts', rule: 'label-in-name', count: 1, reason: 'the label is interruptLabel(), which always opens with the shown word Interrupt' },
   { file: 'conversation-shell.ts', rule: 'heading', match: '<h1><b title=', count: 1, reason: 'the conversation title is the page heading while a thread is open; the list title steps down to h2 beside it' },

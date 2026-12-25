@@ -380,7 +380,7 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
             "/v1/sessions/{session}/artifacts/{artifact}/page",
             post(visual_page_ticket::<R>).options(preflight::<R>),
         )
-        .route("/v1/pages/{ticket}/{artifact}", get(visual_page::<R>))
+        .route("/v1/pages/{ticket}/{*path}", get(visual_page::<R>))
         .route("/{*path}", options(preflight::<R>).get(|| async { generic_not_found() }))
         .with_state(state)
         .layer(middleware::from_fn_with_state(recovery, connection_evidence))
@@ -640,10 +640,11 @@ async fn security_headers(
     // machines (cas-3aff); each page carries its own sandbox policy.
     // img-src: pending raster attachments use local object URLs. Keep blob:
     // scoped to images; the composer never previews active SVG/HTML formats.
+    // `https:` shows a remote image a reply names.
     headers.insert(
         "content-security-policy",
         HeaderValue::from_static(concat!(
-            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; font-src 'self'; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:* ",
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self'; font-src 'self'; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:* ",
             "https://petra-stella-cloud.vercel.app/api/operator/",
             "; frame-src 'self' https: http://127.0.0.1:*",
             "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'"

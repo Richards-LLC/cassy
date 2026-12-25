@@ -35,10 +35,12 @@ describe("production dist", () => {
     expect(readFileSync(new URL("index.html", dist), "utf8")).toContain('href="/commander/app.css"');
     const globalStyles = readFileSync(new URL("app.css", dist), "utf8");
     expect(globalStyles).toContain("body{");
-    expect(globalStyles).not.toContain(".image-viewer{");
-    const viewerStyles = built.find((name) => /^chunk-image-viewer-.*\.css$/.test(name));
+    // The Stage, or the image viewer it replaced in a committed dist that predates it.
+    const viewerStyles = built.find((name) => /^chunk-(?:stage|image-viewer)-.*\.css$/.test(name));
     expect(viewerStyles, "the lazy viewer has its own hub-served stylesheet").toBeDefined();
-    expect(readFileSync(new URL(viewerStyles!, dist), "utf8")).toContain(".image-viewer{");
+    const shell = viewerStyles!.startsWith("chunk-stage-") ? ".stage{" : ".image-viewer{";
+    expect(globalStyles).not.toContain(shell);
+    expect(readFileSync(new URL(viewerStyles!, dist), "utf8")).toContain(shell);
   });
 
   it("carries no dynamic import the hub could not serve", () => {

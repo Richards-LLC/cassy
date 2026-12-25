@@ -6,7 +6,7 @@ import { joinSpoken, spokenSupervisor, supervisorDescription } from "./spoken-na
 import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
-import { hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
+import { hydrateReplyFences, hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
 import { hydrateReplyLinks, parseReplyLink, replyLinksAnswer } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
 import { syncReplyFold } from "./reply-fold";
@@ -2280,6 +2280,7 @@ function withReplyImages(nodes: HTMLElement[], context: TurnRenderContext | unde
   const resolveMedia = (reference: string, page?: boolean) => context && resolve ? resolve(reference, context, page) : Promise.resolve(undefined);
   hydrateReplyImages(nodes, resolveMedia);
   hydrateReplyFiles(nodes, resolveMedia);
+  hydrateReplyFences(nodes, resolveMedia);
   return nodes;
 }
 

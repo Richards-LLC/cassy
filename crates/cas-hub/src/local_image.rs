@@ -1,7 +1,8 @@
 //! Reply media, resolved only on the owning machine through session media tickets.
 //! Legacy image references retain their artifacts-only policy. File cards admit
-//! previewable files beneath project write roots after canonicalization, then
+//! files of a known type beneath project write roots after canonicalization, then
 //! open the canonical relative path with O_NOFOLLOW to prevent symlink races.
+//! A local page's sibling files pass the same checks. Files stream at any size.
 use super::composer_upload::open_beneath;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -14,8 +15,8 @@ use std::path::{Component, Path, PathBuf};
 /// Artifact references starting with this name a local image path.
 pub(crate) const LOCAL_IMAGE_PREFIX: &str = "local-";
 pub(crate) const LOCAL_FILE_PREFIX: &str = "file-";
-/// An inline reply image is a screenshot, not a download.
-pub(crate) const LOCAL_IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
+/// Commander parses a Markdown file whole, in its own origin.
+const MARKDOWN_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 /// The format the leading bytes prove, and the extensions that may name it.
 fn sniff(head: &[u8]) -> Option<(&'static str, &'static [&'static str])> {
@@ -30,6 +31,37 @@ fn sniff(head: &[u8]) -> Option<(&'static str, &'static [&'static str])> {
     } else {
         None
     }
+}
+
+/// The type an extension alone names: clips, sound, vector and AVIF images,
+/// and what a page loads from beside itself. Every response says `nosniff`, so
+/// the browser holds the file to this type. An extension outside the list,
+/// such as `.env`, `.pem` or `.log`, has no type and is never served.
+fn named_type(extension: &str) -> Option<&'static str> {
+    Some(match extension {
+        "html" | "htm" => "text/html",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "m4a" => "audio/mp4",
+        "ogg" | "opus" => "audio/ogg",
+        "js" | "mjs" => "text/javascript",
+        "css" => "text/css",
+        "json" | "map" => "application/json",
+        "csv" => "text/csv",
+        "txt" => "text/plain",
+        "vtt" => "text/vtt",
+        "wasm" => "application/wasm",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        _ => return None,
+    })
 }
 
 #[cfg(unix)]
@@ -60,7 +92,7 @@ pub(crate) fn open_local_image(cas_root: &Path, reference: &str) -> anyhow::Resu
     if let Some(encoded) = reference.strip_prefix(LOCAL_FILE_PREFIX) {
         anyhow::ensure!(!encoded.is_empty() && encoded.len() <= 4_096, "file unavailable");
         let written = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded)?)?;
-        return open_reply_file(cas_root, Path::new(&written), reference);
+        return open_reply_file(cas_root, Path::new(&written), reference, None);
     }
     let encoded = reference.strip_prefix(LOCAL_IMAGE_PREFIX).filter(|value| !value.is_empty() && value.len() <= 4_096);
     let encoded = encoded.ok_or_else(|| anyhow::anyhow!("image unavailable"))?;
@@ -87,10 +119,7 @@ pub(crate) fn open_local_image(cas_root: &Path, reference: &str) -> anyhow::Resu
     );
     let mut file = open_beneath(&base, &project.strip_prefix(&base)?.join(&relative))?;
     let metadata = file.metadata()?;
-    anyhow::ensure!(
-        metadata.is_file() && metadata.len() > 0 && metadata.len() <= LOCAL_IMAGE_MAX_BYTES,
-        "image unavailable"
-    );
+    anyhow::ensure!(metadata.is_file() && metadata.len() > 0, "image unavailable");
     let mut head = [0u8; 12];
     let read = file.read(&mut head)?;
     let (mime, extensions) = sniff(&head[..read]).ok_or_else(|| anyhow::anyhow!("image unavailable"))?;
@@ -117,10 +146,25 @@ pub(crate) fn open_local_image(cas_root: &Path, reference: &str) -> anyhow::Resu
     ))
 }
 
+/// A file beside the local page `page` (a `file-…` reference): `path` names it
+/// from the page's own directory, its real target is still inside that
+/// directory, and it passes every check a file card does.
+pub(crate) fn open_page_sibling(cas_root: &Path, page: &str, path: &str) -> anyhow::Result<(PublishedArtifact, File)> {
+    let encoded = page.strip_prefix(LOCAL_FILE_PREFIX).ok_or_else(|| anyhow::anyhow!("file unavailable"))?;
+    let page = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded)?)?;
+    let relative = Path::new(path);
+    anyhow::ensure!(relative.components().all(|part| matches!(part, Component::Normal(_))), "file unavailable");
+    let directory = Path::new(&page).parent().ok_or_else(|| anyhow::anyhow!("file unavailable"))?;
+    open_reply_file(cas_root, &directory.join(relative), path, Some(&directory.canonicalize()?))
+}
+
 /// The same grants as the write guard, without granting session transcripts.
-fn open_reply_file(cas_root: &Path, written: &Path, reference: &str) -> anyhow::Result<(PublishedArtifact, File)> {
+/// With `within`, a canonical directory, the real target must also lie inside
+/// it, so a symlink cannot lead out of it to another admitted file.
+fn open_reply_file(cas_root: &Path, written: &Path, reference: &str, within: Option<&Path>) -> anyhow::Result<(PublishedArtifact, File)> {
     anyhow::ensure!(written.is_absolute() && written.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_))), "file unavailable");
     let resolved = written.canonicalize()?;
+    anyhow::ensure!(within.is_none_or(|directory| resolved.starts_with(directory)), "file unavailable");
     let project = cas_root.parent().ok_or_else(|| anyhow::anyhow!("file unavailable"))?.canonicalize()?;
     let config = crate::config::Config::load(cas_root)?;
     let factory = config.factory();
@@ -149,7 +193,7 @@ fn open_reply_file(cas_root: &Path, written: &Path, reference: &str) -> anyhow::
     anyhow::ensure!(!relative.components().any(|part| matches!(part, Component::Normal(name) if name.to_str().is_some_and(|name| name.eq_ignore_ascii_case(".cas") || name.eq_ignore_ascii_case(".git")))), "file unavailable");
     let mut file = open_beneath(&base, relative)?;
     let metadata = file.metadata()?;
-    anyhow::ensure!(metadata.is_file() && metadata.len() > 0 && metadata.len() <= LOCAL_IMAGE_MAX_BYTES, "file unavailable");
+    anyhow::ensure!(metadata.is_file() && metadata.len() > 0, "file unavailable");
     // Gate on the real target's extension and bytes, never the symlink's name.
     let extension = resolved.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
     let mut head = [0u8; 512];
@@ -159,15 +203,15 @@ fn open_reply_file(cas_root: &Path, written: &Path, reference: &str) -> anyhow::
         mime
     } else if extension == "pdf" && head[..read].starts_with(b"%PDF-") {
         "application/pdf"
-    } else if matches!(extension.as_str(), "html" | "htm" | "md" | "markdown") {
+    } else if matches!(extension.as_str(), "md" | "markdown") {
         file.rewind()?;
         let mut text = String::new();
-        (&mut file).take(LOCAL_IMAGE_MAX_BYTES + 1).read_to_string(&mut text)?;
-        anyhow::ensure!(text.len() as u64 <= LOCAL_IMAGE_MAX_BYTES, "file unavailable");
+        (&mut file).take(MARKDOWN_MAX_BYTES + 1).read_to_string(&mut text)?;
+        anyhow::ensure!(text.len() as u64 <= MARKDOWN_MAX_BYTES, "file unavailable");
         anyhow::ensure!(!text.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t')), "file unavailable");
-        if matches!(extension.as_str(), "html" | "htm") { "text/html" } else { "text/markdown" }
+        "text/markdown"
     } else {
-        anyhow::bail!("file unavailable");
+        named_type(&extension).ok_or_else(|| anyhow::anyhow!("file unavailable"))?
     };
     file.rewind()?;
     Ok((PublishedArtifact {
@@ -223,7 +267,6 @@ mod tests {
         std::fs::write(project.join("cas-1/after/shot.png"), png).unwrap();
         std::fs::write(project.join("cas-1/page.png"), b"<svg onload=alert(1)>").unwrap();
         std::fs::write(project.join("cas-1/notes.txt"), png).unwrap();
-        std::fs::write(project.join("cas-1/big.png"), [png.as_slice(), &vec![0; LOCAL_IMAGE_MAX_BYTES as usize]].concat()).unwrap();
         let outside = temp.path().join("secret.png");
         std::fs::write(&outside, png).unwrap();
         std::os::unix::fs::symlink(&outside, project.join("cas-1/link.png")).unwrap();
@@ -243,7 +286,6 @@ mod tests {
             "cas-1/link.png",
             "cas-1/page.png",
             "cas-1/notes.txt",
-            "cas-1/big.png",
             "cas-1/missing.png",
             "cas-1",
         ] {
@@ -283,6 +325,15 @@ mod tests {
             (downloads.join("report.pdf"), b"%PDF-1.7\n", "application/pdf"),
             (project.join("report.html"), b"<h1>Report</h1><script>bad()</script>", "text/html"),
             (project_artifacts.join("notes.md"), b"# Report", "text/markdown"),
+            (checkout.join("walk.mp4"), b"\0\0\0\x18ftypmp42", "video/mp4"),
+            (checkout.join("walk.webm"), b"\x1a\x45\xdf\xa3", "video/webm"),
+            (checkout.join("voice.mp3"), b"ID3\x04", "audio/mpeg"),
+            (checkout.join("voice.wav"), b"RIFF\0\0\0\0WAVE", "audio/wav"),
+            (checkout.join("voice.m4a"), b"\0\0\0\x18ftypM4A ", "audio/mp4"),
+            (checkout.join("voice.ogg"), b"OggS", "audio/ogg"),
+            (checkout.join("voice.opus"), b"OggS", "audio/ogg"),
+            (checkout.join("diagram.svg"), b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "image/svg+xml"),
+            (checkout.join("shot.avif"), b"\0\0\0\x1cftypavif", "image/avif"),
         ];
         let reference = |path: &Path| format!("{LOCAL_FILE_PREFIX}{}", URL_SAFE_NO_PAD.encode(path.to_str().unwrap()));
         for (path, bytes, mime) in &allowed {

@@ -17,6 +17,8 @@ export const LATEST_RELEASE_URL = "https://api.github.com/repos/Richards-LLC/cas
 export const RELAY = "https://petra-stella-cloud.vercel.app";
 /** The hub's visual page policy, the very file it embeds (cas-3aff). */
 const VISUAL_PAGE_CSP = runtime.visualPageCsp;
+/** What the hub lets a page do; Commander's frame must grant exactly the same. */
+export const PAGE_SANDBOX = /^sandbox ([^;]+);/.exec(VISUAL_PAGE_CSP)?.[1] ?? "";
 export const SCOPES = ["machine-read", "session-read", "pane-read", "pane-input", "message-send", "pane-interrupt"];
 
 export type Session = {
@@ -115,9 +117,9 @@ export type DoubleOptions = {
   /** Conversation history pages served in order for each session, newest first. */
   history?: Record<string, HistoryPage[]>;
   /**
-   * Artifacts the machine's visual page route serves, by id (cas-3aff): an
-   * HTML page and the passive assets it names. Served under the real hub's
-   * sandbox policy, read from the same file the hub embeds.
+   * What the machine's page route serves (cas-3aff): an HTML page by its id,
+   * and each file it names by its path beside the page. Served under the real
+   * hub's sandbox policy, read from the same file the hub embeds.
    */
   visualPages?: Record<string, { mime: string; body: string | Buffer }>;
   /** Relay pairing: which machine the relay authorizes, and after how many polls. */
@@ -1130,30 +1132,34 @@ export class HubDouble {
   }
 
   /**
-   * The hub's visual page route (hub/server.rs `visual_page`): the page must
-   * be HTML, a sibling only a passive type, and every refusal one plain 404.
-   * A reply's local file (`file-…`, GH #2987) has no siblings and a policy
-   * that names no hub source (`visual_pages::local_page_csp`).
+   * The hub's page route (`visual_page`), `/v1/pages/{ticket}/{*path}`: the
+   * page must be HTML and carries the stage bridge, a published page and a
+   * reply's local file (`file-…`, GH #2987) alike; the files beside it answer
+   * its opaque origin; every refusal is one plain 404. A `stage-live` ticket
+   * opens the empty document a reply's live HTML is written into.
    */
   private visualPage(route: Route, path: string): Promise<void> {
     this.pageRequests.push(path);
-    const [, , , ticket, artifact] = path.split("/");
+    const [, , , ticket, ...rest] = path.split("/");
+    const name = decodeURIComponent(rest.join("/"));
     const held = this.pageTickets.get(ticket ?? "");
-    const found = this.options.visualPages?.[decodeURIComponent(artifact ?? "")];
-    const type = found?.mime.split(";")[0]!.trim().toLowerCase() ?? "";
-    const local = held?.page.startsWith("file-");
-    const allowed = held && found && (decodeURIComponent(artifact!) === held.page ? type === "text/html" : !local && (/^(image|video|audio|font)\//.test(type) || type === "text/css"));
-    if (!allowed) return route.fulfill({ status: 404, headers: { "x-frame-options": "DENY" } });
+    // A reply's live HTML opens the hub's empty page and nothing beside it (`LIVE_PAGE` in visual_pages.rs).
+    const live = held?.page === "stage-live";
+    const found = live ? (name === held.page ? { mime: "text/html", body: "<!doctype html>" } : undefined) : this.options.visualPages?.[name];
+    const html = found?.mime.split(";")[0]!.trim().toLowerCase() === "text/html";
+    if (!held || !found || (name === held.page && !html)) return route.fulfill({ status: 404, headers: { "x-frame-options": "DENY" } });
     return route.fulfill({
       status: 200,
       headers: {
         "content-type": found.mime,
-        "content-security-policy": (local ? VISUAL_PAGE_CSP.replaceAll(" 'self'", "") : VISUAL_PAGE_CSP).replace("{frame_ancestor}", held.origin),
+        "content-security-policy": VISUAL_PAGE_CSP.replace("{frame_ancestor}", held.origin),
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
         "cache-control": "no-store",
+        // The page is navigated to; only the files beside it are read by its opaque origin.
+        ...(name === held.page ? {} : { "access-control-allow-origin": "*" }),
       },
-      body: found.body,
+      body: html ? String(found.body).replace(/^\s*(?:<!doctype[^>]*>)?/i, (start) => `${start}<script>${runtime.stageBridge}</script>`) : found.body,
     });
   }
 
@@ -1171,7 +1177,7 @@ export class HubDouble {
       status: 200,
       headers: {
         "content-type": "text/html; charset=utf-8",
-        "content-security-policy": document === "wrapper" ? sceneWrapperCsp(held.origin, runtime.hash(runtime.sceneWrapperScript)) : sceneCsp(VISUAL_PAGE_CSP, `${held.origin} 'self'`),
+        "content-security-policy": document === "wrapper" ? sceneWrapperCsp(held.origin, runtime.hash(runtime.sceneWrapperScript)) : sceneCsp(`${held.origin} 'self'`),
         "content-disposition": "inline",
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",

@@ -1,0 +1,108 @@
+/* The Stage: one full-bleed overlay for a turn's images, pages, PDFs, clips and fences, and for a deck (DESIGN.md "Stage"). */
+.stage {
+  width: calc(100vw - 2 * var(--space-6));
+  height: calc(100dvh - 2 * var(--space-6));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: var(--space-3);
+  box-sizing: border-box;
+  border-radius: var(--radius-container);
+  background: var(--bg-panel);
+  color: var(--ink);
+  font-family: var(--font-ui);
+}
+.stage[open] { gap: var(--space-2); }
+.stage [hidden] { display: none; }
+
+/* Commander's chrome: name and position, Open original, Close. */
+.stage-head { display: flex; flex: none; align-items: center; gap: var(--space-2); }
+.stage-names { flex: 1; min-width: 0; }
+.stage-title { margin: 0; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; }
+.stage-position { margin: 0; color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/var(--line-ui) var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* The viewing well: a viewer draws here and nowhere else. */
+.stage-well { position: relative; flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; overflow: hidden; border-radius: var(--radius-control); background: var(--bg-raised); color: var(--ink); }
+.stage-viewport { grid-area: 1 / 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.stage[data-state="loading"] .stage-viewport { visibility: hidden; }
+.stage-notice { grid-area: 1 / 1; place-self: center; display: grid; justify-items: center; gap: var(--space-3); max-width: 40ch; padding: var(--space-4); text-align: center; --btn-tone: var(--bg-panel); }
+.stage[data-state="ready"] .stage-notice { display: none; }
+.stage-status, .stage-note, .stage-help { margin: 0; color: var(--ink-mid); font: var(--weight-regular) var(--fs-meta)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; }
+.stage-note:empty { display: none; }
+
+/* A viewer's own controls, in Commander's bar. */
+.stage-tools, .stage-zoom { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.stage-tools { flex: none; }
+.stage-tools:empty { display: none; }
+.stage-zoom-value { min-width: 4ch; text-align: center; font: var(--weight-regular) var(--fs-meta)/var(--line-ui) var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* The turn's items; the one in the well takes the selection wash and edge. */
+.stage-filmstrip { display: flex; flex: none; gap: var(--space-2); padding: var(--space-1); overflow-x: auto; scrollbar-width: thin; }
+.stage-tile { position: relative; display: grid; flex: none; place-items: center; width: calc(64 * var(--space-unit)); min-width: var(--rail-item-min); height: calc(48 * var(--space-unit)); min-height: var(--rail-item-min); padding: 0; overflow: hidden; border-radius: var(--radius-control); background: var(--bg-raised); color: var(--ink-mid); font: var(--weight-medium) var(--fs-xs)/1 var(--font-mono); }
+.stage-tile > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.stage-tile[aria-current="true"] { background: var(--bg-active); color: var(--ink); outline: var(--focus-ring-width) solid var(--color-action); outline-offset: calc(-1 * var(--focus-ring-width)); }
+.stage-tile[aria-current="true"] > img { inset: var(--focus-ring-width); width: calc(100% - 2 * var(--focus-ring-width)); height: calc(100% - 2 * var(--focus-ring-width)); }
+
+/* Image Studio (stage-image.ts). */
+.stage-canvas { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; }
+.stage-canvas:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
+.stage-canvas[data-zoomed="true"] { cursor: grab; }
+.stage-canvas[data-zoomed="true"]:active { cursor: grabbing; }
+.stage-canvas[data-loupe="true"] { cursor: crosshair; }
+.stage-canvas > img { display: block; width: auto; max-width: 100%; height: auto; max-height: 100%; object-fit: contain; user-select: none; }
+.stage-loupe { position: absolute; top: 0; left: 0; width: calc(176 * var(--space-unit)); aspect-ratio: 1; overflow: hidden; border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-pill); background: var(--bg-raised); pointer-events: none; }
+.stage-loupe > img { position: absolute; top: 0; left: 0; max-width: none; height: auto; user-select: none; }
+@media (hover: none) { dialog.stage .stage-loupe-toggle { display: none; } }
+
+/* A comparison fills the well; its buttons step back to the panel tone on the raised ground. */
+dialog.stage span.image-compare { display: flex; flex-direction: column; width: 100%; height: 100%; margin: 0; padding: var(--space-2); box-sizing: border-box; --btn-tone: var(--bg-panel); }
+dialog.stage span.image-compare :is(.image-compare-stage, .image-compare-slider) { width: 100%; }
+dialog.stage span.image-compare .image-compare-stage { flex: 1; min-height: 0; aspect-ratio: auto; }
+/* Opaque like the reply's own picture box, so in swipe After's bars and clear pixels never show Before. */
+.stage-picture { position: absolute; inset: 0; display: block; background: var(--bg-raised); }
+.stage-picture > img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
+
+/* Pages, documents and clips. A PDF brings its own well and bar. */
+.stage-page { min-width: 0; min-height: 0; overflow: auto; }
+.stage-page > iframe { display: block; width: 100%; height: 100%; border: 0; }
+.stage-page > .reply-markdown-document { max-width: 46rem; margin-inline: auto; }
+.stage-viewport > video { width: 100%; height: 100%; object-fit: contain; }
+.stage-viewport > audio { place-self: center; width: min(100%, 40rem); max-width: 100%; }
+.stage[data-kind="pdf"] .stage-well { border-radius: 0; background: none; }
+
+/* A fence's figure (a diagram, a chart, a diff) on the sheet it has in a reply, scrolling inside the well. */
+.stage-figure { min-width: 0; min-height: 0; overflow: auto; background: var(--sheet-bg); }
+.stage-figure > .rich-diagram { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; margin: 0; }
+.stage-figure > .rich-diagram > svg { flex: 1; width: 100%; min-height: 0; }
+/* A chart sits in the middle of a well taller than it, and scrolls from its top in one that is shorter. */
+.stage-figure:has(> .rich-chart) { display: grid; align-content: safe center; }
+.stage-figure > .rich-chart { max-inline-size: min(100%, 60rem); margin-inline: auto; }
+.stage-figure > .rich-diff { margin: 0; }
+
+/* A deck: the item's caption under the well, then a rail of one step per item. A step already shown is full ink, one
+   ahead is a line, and only the one in the well takes the accent. A sideways touch on the bar walks the deck. */
+.stage-deck { display: grid; flex: none; gap: var(--space-2); touch-action: pan-y; }
+.stage-caption { margin: 0; font: var(--weight-regular) var(--fs-md)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; text-wrap: pretty; }
+.stage-caption:empty { display: none; }
+.stage-rail { display: flex; gap: var(--space-1); }
+.stage-step { flex: 1; min-width: 0; height: var(--button-height); padding: 0; background: none; }
+.stage-step::before { content: ""; display: block; height: calc(4 * var(--space-unit)); border-radius: var(--radius-pill); background: var(--line-strong); }
+.stage-step[data-shown]::before { background: var(--ink); }
+.stage-step[aria-current="true"]::before { background: var(--color-action); }
+.stage-step:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
+@media (forced-colors: active) {
+  .stage-step::before { background: GrayText; }
+  .stage-step[data-shown]::before { background: CanvasText; }
+  .stage-step[aria-current="true"]::before { background: Highlight; }
+}
+
+@media (forced-colors: none) { .stage, .stage-loupe { box-shadow: var(--shadow-overlay); } }
+@media (prefers-contrast: more), (forced-colors: active) { :root dialog.stage { border: var(--line-width) var(--line-style) var(--line-strong); } }
+@media (max-width: 53rem), (pointer: coarse) {
+  .stage-help { display: none; }
+  .stage-step { height: var(--rail-item-min); }
+}
+/* A phone gets a square, full-screen sheet clear of the notch and the home bar. */
+@media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
+  :root dialog.stage { width: 100vw; height: 100dvh; padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-2), env(safe-area-inset-right)) max(var(--space-2), env(safe-area-inset-bottom)) max(var(--space-2), env(safe-area-inset-left)); border-radius: 0; box-shadow: none; }
+}

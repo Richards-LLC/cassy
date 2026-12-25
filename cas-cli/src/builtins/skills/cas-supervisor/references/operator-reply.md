@@ -11,12 +11,14 @@ Routing (pane reply versus `target=operator`): [verified Commander messages](ref
 | Content | Form | Write | Terminal pane shows |
 |---|---|---|---|
 | A flow, dependency, state change or timeline | Diagram | a `mermaid` fence; `flowchart TD` stays narrow on a phone | the Mermaid source as a code block |
-| Numbers over time or across categories | Chart | a `chart` fence with JSON: `kind` (`line` or `bar`), `title`, `xLabel`, `yLabel`, `labels`, and `series` (`name`, numeric `values`); example below | the JSON source as a code block |
+| Numbers over time or across categories | Chart | a `chart` fence with JSON: `kind` (`line`, `bar`, `area`, `stacked`, `scatter`, `donut` or `sparkline`), `title`, `xLabel`, `yLabel`, `labels`, and `series` (`name`, numeric `values`); [examples below](#charts) | the JSON source as a code block |
 | Bad news, a blocker, a risk or a decision | Callout | `> [!WARNING]` for bad news or a blocker, `> [!CAUTION]` for a destructive or irreversible step, `> [!NOTE]` for a decision or context, each body line also starting with `>` | a quote block with the marker as text |
 | A command, config or code | Code block | a fence with a language tag; `bash`, `ts`, `js`, `json`, `python` and `rust` are colored, `diff` opens a change view | a code block |
 | A comparison of options, workers, gates or before/after | Table | a pipe table with a header and dash rule row; start and end every row with a pipe | the table |
 | A screenshot or other picture of a delivery | Image | `![alt](artifact:<id>)` for a published artifact, or `![alt](<path>)` for a PNG, JPEG, WebP or GIF under `[factory] artifacts_root/<project-key>/` (absolute, or relative to that directory), at most 10 MiB; the operator taps it to enlarge | the Markdown as text |
 | An image, PDF, HTML or Markdown report | File | paste the absolute path of the file under a project write root; Commander shows a preview with Open and Copy path | the path |
+| A walkthrough of several pictures, pages, clips or fences in order | Deck | a `deck` fence with a JSON array of items, each with a `title` and `caption`; [format below](#decks) | the JSON source as a code block |
+| Something the operator should try: a control, a canvas, a sortable table | Live HTML | an `html live` fence holding one self-contained page; [rules below](#live-html) | the HTML source as a code block |
 | A short choice | Reply chips | `[Ship it](reply:Ship%20it) [Hold](reply:Hold)`; make the label match the exact answer, percent-encoded after `reply:` | the same answer text and Markdown targets; the operator types their choice |
 | Current work | Live task chip | `[Docs lane](task:cas-1234)`; Commander adds the task's reported state and opens Tasks & progress on tap | the label and task ID |
 | A clock time | Device-local time | `[Release at 10:30 AM ET](time:2026-12-10T15:30:00Z)`; use an ISO instant with `Z` or an explicit offset | the descriptive fallback label and ISO instant |
@@ -63,11 +65,75 @@ gh run list --branch "main" --limit 3
 
 ## Charts
 
-Use a line for change over time, or bars for category comparisons. Supply a claim as the title and units in the axis label. Chart JSON is limited to 16 KiB, 1–24 unique labels, and 1–2 uniquely named series with one finite value per label (absolute value at most one trillion). Axis names are at most 24 characters; labels and series names 80; title 160. Invalid input stays source. CSV is not supported. The chart's Data table disclosure exposes every exact value; Source keeps the original JSON available.
+Use a line for change over time, or bars for category comparisons. Supply a claim as the title and units in the axis label. Supported kinds are `line`, `bar`, `area`, `stacked`, `scatter`, `donut`, and `sparkline`.
+
+Chart JSON is limited to 64 KiB and 1–8 uniquely named series. Supply 1–256 unique labels and one `values` entry per label in each series. For `scatter`, use 1–256 `points` per series as `[x, y]` pairs. For `donut`, supply exactly one series and up to 8 slices. All values and coordinates must be finite, with an absolute value of at most one trillion. `stacked` and `donut` values must be nonnegative, and a `donut` needs at least one positive value. Axis names are at most 24 characters, labels and series names 80, and title 160.
+
+Invalid input stays source. Use JSON for the chart fence. Open Data table for every exact value or Source for the original JSON.
 
 ````markdown
 ```chart
 {"kind":"line","title":"CI duration fell over 7 days","xLabel":"Day","yLabel":"Minutes","labels":["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],"series":[{"name":"CI","values":[12,11,13,9,8,7,6]}]}
+```
+````
+
+Pick the kind by the claim: `area` for a total over time, `stacked` for parts of a whole per category, `scatter` for two measures against each other, `donut` for one split, `sparkline` for several small trends side by side.
+
+````markdown
+```chart
+{"kind":"scatter","title":"Bigger diffs take longer to review","xLabel":"Lines","yLabel":"Minutes","series":[{"name":"PRs","points":[[40,6],[120,14],[400,38]]}]}
+```
+
+```chart
+{"kind":"donut","title":"Browser checks are half of CI time","xLabel":"Stage","yLabel":"Minutes","labels":["Build","Unit","Browser"],"series":[{"name":"Minutes","values":[6,5,11]}]}
+```
+````
+
+A diagram, chart, diff or live page has **Open in Stage** on its frame: the same full-screen viewer that opens pictures, PDFs, pages and clips, where ← and → walk every item of the reply.
+
+## Decks
+
+Use a deck when the order tells the story: before, the change, after, the proof. The reply shows a card listing the items; **Play deck** opens the Stage with each item's caption under it and a progress rail. The operator walks it with → and ←, or by swiping the caption bar on a phone.
+
+A deck is a JSON array of 1–24 items, at most 64 KiB. Give every item a `title` (at most 160 characters) and a `caption` (at most 500) that says what to notice. Each item is one of:
+
+- A file: `"src"` is an absolute path a file card accepts (image, PDF, HTML, Markdown, clip or sound), an `https` image address, or `artifact:<id>`. For an artifact that is not an image, add `"kind"`: `page`, `pdf`, `video` or `audio`.
+- A fence written in place: `"kind"` is `chart`, `diagram`, `diff` or `html`, and `"source"` is what the fence would hold. A chart's `source` may be the JSON object itself; in the others, write line breaks as `\n`.
+
+An item the Stage cannot show leaves the whole deck as source, so check paths before sending.
+
+````markdown
+```deck Header fix walkthrough
+[
+  {"src": "/repo/qa/before-390.png", "title": "Before", "caption": "The header wraps to two lines at 390 px."},
+  {"kind": "diff", "title": "The change", "caption": "One flex rule.", "source": "--- a/header.css\n+++ b/header.css\n@@ -1 +1 @@\n-flex-wrap: wrap;\n+flex-wrap: nowrap;"},
+  {"src": "/repo/qa/after-390.png", "title": "After", "caption": "One line, nothing cut off."},
+  {"kind": "chart", "title": "No layout cost", "caption": "Render time is flat.", "source": {"kind":"bar","title":"Render time held","xLabel":"Build","yLabel":"ms","labels":["Before","After"],"series":[{"name":"p50","values":[41,40]}]}},
+  {"src": "/repo/qa/report.pdf", "title": "Full QA report", "caption": "Every size and scheme."}
+]
+```
+````
+
+## Live HTML
+
+Use an `html live` fence when the operator should operate the thing, not read about it. Commander runs the page in the reply, sized to its content up to 80% of the screen, with **Open in Stage** and **Source** on its frame. Nothing is uploaded and no file is needed. Text after `live` names the frame.
+
+- Write one self-contained document: inline `<style>` and `<script>`; libraries may load from an `https` CDN.
+- The page runs in a sandbox with no access to Commander, cookies or `localStorage`, and cannot navigate the tab. Keep state in memory.
+- Declare `color-scheme: light dark` and use system colors or `light-dark()` so the page follows Commander's scheme.
+- A machine that has not updated shows the fence as HTML source, as the terminal pane does.
+
+````markdown
+```html live Retry budget explorer
+<!doctype html>
+<style>:root { color-scheme: light dark; } body { font: 15px system-ui; }</style>
+<label>Retries <input id="n" type="range" min="0" max="5" value="2"></label>
+<p id="out"></p>
+<script>
+  const n = document.getElementById("n"), out = document.getElementById("out");
+  const show = () => { out.textContent = `Worst case: ${(2 ** n.value - 1) * 200} ms of backoff`; };
+  n.oninput = show; show();
+</script>
 ```
 ````
 

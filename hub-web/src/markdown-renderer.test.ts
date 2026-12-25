@@ -180,6 +180,30 @@ describe("supervisor markdown subset", () => {
     expect(root.textContent).not.toContain("```sh");
   });
 
+  it("renders quotes, rules, struck text, task lists and deep lists, and strips their markers from previews", () => {
+    const root = document.createElement("div");
+    const source = [
+      "Before the quote", "> Quoted **claim**", ">> Reply inside", ">", "> - point", "---", "~~old plan~~ new plan, but a ~~ b ~~ c stays",
+      "* * *", "- [x] shipped", "- [ ] pending", "  - two", "    1. three", "       - four", "  - back at two", "- plain [ ] text",
+    ].join("\n");
+    root.append(...renderMarkdown(document, source));
+    expect([...root.children].map(node => node.tagName)).toEqual(["P", "BLOCKQUOTE", "HR", "P", "HR", "UL"]);
+    const quote = root.querySelector("blockquote")!;
+    expect([...quote.children].map(node => node.tagName)).toEqual(["P", "BLOCKQUOTE", "UL"]);
+    expect(quote.querySelector("blockquote")?.textContent).toBe("Reply inside");
+    expect([...root.querySelectorAll("del")].map(node => node.textContent)).toEqual(["old plan"]);
+    expect(root.textContent).toContain("a ~~ b ~~ c stays");
+    expect([...root.querySelectorAll(".markdown-task")].map(item => [item.querySelector('[role="img"]')!.getAttribute("aria-label"), item.childNodes[1]!.textContent])).toEqual([["Done", "shipped"], ["To do", "pending"]]);
+    expect(root.querySelector("ul > li > ul > li > ol > li > ul > li")?.textContent).toBe("four");
+    expect([...root.querySelectorAll(":scope > ul > li > ul > li")].map(item => item.firstChild!.textContent)).toEqual(["two", "back at two"]);
+    const preview = plainTextMarkdown(source);
+    for (const marker of [">", "---", "* *", "[x]", "~~old"]) expect(preview).not.toContain(marker);
+    for (const kept of ["old plan new plan", "shipped pending", "plain [ ] text"]) expect(preview).toContain(kept);
+    // Depth is bounded, so a wall of markers can't exhaust the stack.
+    root.replaceChildren(...renderMarkdown(document, `${">".repeat(20_000)} deep`));
+    expect(root.querySelectorAll("blockquote")).toHaveLength(8);
+  });
+
   it("keeps tags, entities, and unsafe links literal", () => {
     const root = document.createElement("div");
     root.append(...renderMarkdown(document, "<script>alert(1)</script> &lt;b&gt; [run](javascript:alert(1)) [safe](https://example.com)"));
@@ -326,17 +350,32 @@ it("renders Mermaid through sanitized SVG and keeps invalid diagrams as source",
   canvas.mockRestore(); root.remove();
 });
 
-it("never inserts a renderer's scripts, event handlers or foreignObject", async () => {
+it("keeps a diagram's links, HTML labels and motion, and never its scripts, handlers or embeds", async () => {
   const pele = await import("pele/lazy");
-  const render = vi.spyOn(pele, "renderAsync").mockResolvedValue({ svg: '<svg xmlns="http://www.w3.org/2000/svg" style="font-size:12px;fill:var(--_fg)" onload="window.compromised=1"><script>window.compromised=1</script><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="window.compromised=1" /></div></foreignObject><text onclick="window.compromised=1">Safe label</text></svg>', width: 200, height: 100, links: [], type: "flowchart", mermaidType: "flowchart-v2" });
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" style="font-size:12px;fill:var(--_fg)" onload="window.compromised=1"><script>window.compromised=1</script>
+    <a href="https://example.com/runbook" onclick="window.compromised=1"><text>Runbook</text></a><a href="javascript:window.compromised=1"><text>Trap</text></a><a href="#step-2"><text>Step 2</text></a><a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://example.com/older"><text>Older</text></a>
+    <rect width="10" height="10"><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="2s"/><animate attributeName="opacity" values="0;1" dur="1s"/><animate attributeName="href" values="javascript:window.compromised=1"/><set attributeName="onclick" to="window.compromised=1"/></rect>
+    <foreignObject width="100" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><b>Bold</b> label<img src="x" onerror="window.compromised=1" /><form action="https://example.com"><input name="q" /></form><iframe src="https://example.com"></iframe></div></foreignObject>
+    <text onclick="window.compromised=1">Safe label</text></svg>`;
+  const render = vi.spyOn(pele, "renderAsync").mockResolvedValue({ svg, width: 200, height: 100, links: [], type: "flowchart", mermaidType: "flowchart-v2" });
   const root = document.createElement("div"); document.body.append(root);
   try {
     root.append(...renderMarkdown(document, "```mermaid\nflowchart LR\nA --> B\n```"));
-    await vi.waitFor(() => expect(root.querySelector("svg")?.textContent).toBe("Safe label"));
-    expect(root.querySelector("script, foreignObject, [onload], [onclick], [onerror], [style]")).toBeNull();
-    expect(root.querySelector("svg")?.getAttribute("font-size")).toBe("12px");
-    root.querySelector("svg")!.dispatchEvent(new Event("load"));
-    root.querySelector("text")!.dispatchEvent(new MouseEvent("click"));
+    await vi.waitFor(() => expect(root.querySelector("svg")?.textContent).toContain("Safe label"));
+    const drawn = root.querySelector("svg")!;
+    expect(drawn.querySelector('script, style, img, form, input, iframe, set, [attributeName="href"], [onload], [onclick], [onerror], [style]')).toBeNull();
+    expect(drawn.getAttribute("font-size")).toBe("12px");
+    const [runbook, trap, local, older] = drawn.querySelectorAll("a");
+    expect([runbook!.getAttribute("href"), runbook!.getAttribute("target"), runbook!.getAttribute("rel")]).toEqual(["https://example.com/runbook", "_blank", "noopener noreferrer"]);
+    expect([trap!.hasAttribute("href"), trap!.hasAttribute("target")]).toEqual([false, false]);
+    // Only a link that leaves Commander opens beside it, however its address is spelt.
+    expect([local!.getAttribute("href"), local!.hasAttribute("target")]).toEqual(["#step-2", false]);
+    expect([older!.getAttribute("xlink:href"), older!.getAttribute("target"), older!.getAttribute("rel")]).toEqual(["https://example.com/older", "_blank", "noopener noreferrer"]);
+    expect(drawn.querySelector("animateTransform")).not.toBeNull();
+    expect(drawn.querySelector('animate[attributeName="opacity"]')).not.toBeNull();
+    expect(drawn.querySelector("foreignObject b")?.textContent).toBe("Bold");
+    drawn.dispatchEvent(new Event("load"));
+    for (const node of drawn.querySelectorAll("a, text")) node.dispatchEvent(new MouseEvent("click", { cancelable: true }));
     expect((window as unknown as { compromised?: number }).compromised).toBeUndefined();
   } finally { render.mockRestore(); root.remove(); }
 });
@@ -379,7 +418,8 @@ it("pairs only consecutive Before/After image alt text, including admitted file-
     ["![After](artifact:art-after) ![Before](artifact:art-before)", 0],
     ["![Before](artifact:art-before) ![Desktop](artifact:art-after)", 0],
     ["![Before](artifact:art-before)", 0],
-    ["![Before](https://example.com/before.png) ![After](artifact:art-after)", 0],
+    ["![Before](https://example.com/before.png) ![After](artifact:art-after)", 1],
+    ["![Before](http://example.com/before.png) ![After](artifact:art-after)", 0],
     ["~~~md\n![Before](artifact:art-before) ![After](artifact:art-after)\n~~~", 0],
   ] as const) {
     const root = document.createElement("div"); root.append(...renderMarkdown(document, source));
@@ -391,19 +431,23 @@ it("pairs only consecutive Before/After image alt text, including admitted file-
   }
 });
 
-it("renders only artifact and artifacts-directory images, and falls back to the reply's text when the machine refuses (cas-85bfb)", async () => {
+it("renders artifact, artifacts-directory and https images, and falls back to the reply's text when one is refused or doesn't load (cas-85bfb)", async () => {
   const { hydrateReplyImages } = await import("./reply-images");
-  const lines = ["![After](artifact:art-1)", "![Phone](cas-1/after/phone.png)", "![Remote](https://example.com/x.png)", "![Data](data:image/png;base64,AA)", "![Script](javascript:alert(1))", "![Text](notes.txt)", "![Refused](/etc/shadow.png)"];
+  const lines = ["![After](artifact:art-1)", "![Phone](cas-1/after/phone.png)", "![Remote](http://example.com/x.png)", "![Data](data:image/png;base64,AA)", "![Script](javascript:alert(1))", "![Text](notes.txt)", "![Refused](/etc/shadow.png)", "![Web](https://example.com/x.png)"];
   const root = document.createElement("div");
   root.append(...renderMarkdown(document, lines.join("\n\n")));
   const refs = [...root.querySelectorAll<HTMLElement>(".markdown-image")].map(node => node.dataset.imageRef);
-  expect(refs).toEqual(["art-1", `local-${btoa("cas-1/after/phone.png").replace(/=+$/, "")}`, `local-${btoa("/etc/shadow.png").replace(/=+$/, "")}`]);
+  expect(refs).toEqual(["art-1", `local-${btoa("cas-1/after/phone.png").replace(/=+$/, "")}`, `local-${btoa("/etc/shadow.png").replace(/=+$/, "")}`, "https://example.com/x.png"]);
   for (const literal of lines.slice(2, 6)) expect(root.textContent).toContain(literal);
-  expect(root.querySelector("img[src]")).toBeNull();
+  // Only the https image loads without the machine.
+  expect([...root.querySelectorAll("img[src]")].map(image => image.getAttribute("src"))).toEqual(["https://example.com/x.png"]);
   const resolve = vi.fn(async (reference: string) => reference === "art-1"
     ? { ok: true as const, view: { artifact_id: reference, url: "https://machine.test/v1/sessions/s/artifacts/art-1/content?t=x" } }
     : { ok: false as const, status: 404 });
   hydrateReplyImages([root], resolve);
+  expect(resolve).not.toHaveBeenCalledWith("https://example.com/x.png");
+  root.querySelector('img[alt="Web"]')!.dispatchEvent(new Event("error"));
+  expect(root.textContent).toContain("![Web](https://example.com/x.png)");
   await vi.waitFor(() => expect(root.querySelectorAll(".markdown-image")).toHaveLength(1));
   expect(root.querySelector("img")?.getAttribute("src")).toBe("https://machine.test/v1/sessions/s/artifacts/art-1/content?t=x");
   expect(root.querySelector("img")?.getAttribute("loading")).toBe("lazy");
@@ -457,5 +501,46 @@ it("upgrades admitted bare, code and file URL paths while preserving refused mar
   }
   expect(writeText).toHaveBeenCalledTimes(paths.length);
   expect(root.querySelector('[aria-label="Open report.html"]')).not.toBeNull();
+  // Local clips, sound and drawings become cards of their own kind.
+  const media = { "/repo/walk.mp4": "video/mp4", "/repo/walk.webm": "video/webm", "/repo/note.mp3": "audio/mpeg", "/repo/note.opus": "audio/ogg", "/repo/chart.svg": "image/svg+xml", "/repo/shot.avif": "image/avif" };
+  root.replaceChildren(...renderMarkdown(document, Object.keys(media).join("\n\n")));
+  document.body.append(root);
+  hydrateReplyFiles([root], async reference => {
+    const path = atob(reference.slice(5).replace(/-/g, "+").replace(/_/g, "/")) as keyof typeof media;
+    return { ok: true as const, view: { artifact_id: reference, url: "https://machine.test/content?t=opaque", name: path.slice(6), mime: media[path] } };
+  });
+  await vi.waitFor(() => expect([...root.querySelectorAll(".reply-file-card commander-media-preview > :is(video, audio, img)")].map(node => node.tagName)).toEqual(["VIDEO", "VIDEO", "AUDIO", "AUDIO", "IMG", "IMG"]));
   root.remove();
+});
+
+it("leaves a deck or live HTML fence as source until a machine answers, and keeps the source when the deck is malformed or the machine serves no live page", async () => {
+  const { hydrateReplyFences } = await import("./reply-images");
+  const root = document.createElement("div");
+  const deck = JSON.stringify([{ kind: "diff", source: "-a\n+b", title: "The change" }]);
+  root.append(...renderMarkdown(document, `\`\`\`deck Walkthrough\n${deck}\n\`\`\`\n\n\`\`\`deck\n[{"src":"ftp://nowhere"}]\n\`\`\`\n\n\`\`\`html live Explorer\n<h1>Hi</h1>\n\`\`\`\n\n\`\`\`html\n<h1>Plain</h1>\n\`\`\``));
+  document.body.append(root);
+  const sources = [...root.querySelectorAll<HTMLElement>("pre")];
+  // Nothing draws, and no script chunk is asked for, without a machine: a plain `html` fence is never a page.
+  expect(sources.map(pre => pre.dataset.fence)).toEqual(["deck", "deck", "live", undefined]);
+  expect(root.querySelectorAll("iframe, .rich-deck")).toHaveLength(0);
+  hydrateReplyFences([root], async () => ({ ok: false, status: 404 }));
+  await vi.waitFor(() => expect(sources.map(pre => pre.dataset.richState)).toEqual([undefined, "fallback", "fallback", undefined]));
+  expect(root.querySelector(".rich-deck")!.textContent).toBe("Walkthrough1 itemPlay deck1The change");
+  expect(sources.map(pre => pre.hidden)).toEqual([true, false, false, false]);
+  expect(root.querySelector("iframe")).toBeNull();
+  root.remove();
+});
+
+it("draws every chart and deck example the supervisor's reply reference teaches", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { chart } = await import("./rich-chart");
+  const { deckCard } = await import("./rich-deck");
+  const guide = readFileSync("../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md", "utf8"); // vitest runs in hub-web
+  const examples = [...guide.matchAll(/^```(chart|deck)[^\n]*\n([\s\S]*?)\n```$/gm)].map(match => [match[1]!, match[2]!] as const);
+  expect(examples.map(([kind]) => kind)).toEqual(["chart", "chart", "chart", "deck"]);
+  for (const [kind, source] of examples) {
+    const drawn = kind === "chart" ? chart(document, source) : deckCard(document, source, "Deck", async () => undefined);
+    expect(drawn.querySelector(kind === "chart" ? "svg" : "li"), source).not.toBeNull();
+  }
+  expect(deckCard(document, examples[3]![1], "Deck", async () => undefined).querySelectorAll("li")).toHaveLength(5);
 });

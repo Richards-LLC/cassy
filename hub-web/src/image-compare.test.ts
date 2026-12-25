@@ -83,3 +83,30 @@ it("labels Before and After panes outside the image buttons in swipe and side-by
   expect(toggle.getAttribute("aria-pressed")).toBe("false");
   expect(slider.disabled).toBe(false);
 });
+
+it("offers four ways to compare, one at a time: swipe with nothing pressed, 2-up, onion skin and difference", () => {
+  const { compare, stage, slider } = mountCompare();
+  const modes = [...compare.querySelectorAll<HTMLButtonElement>(".image-compare-modes button")];
+  const state = () => [compare.dataset.layout, modes.filter(mode => mode.getAttribute("aria-pressed") === "true").map(mode => mode.textContent).join(), slider.disabled];
+  expect(modes.map(mode => mode.textContent)).toEqual(["2-up", "Onion skin", "Difference"]);
+  expect(state()).toEqual(["swipe", "", false]);
+
+  // Onion skin keeps the slider: it fades After over Before instead of moving a divider.
+  modes[1]!.click();
+  expect(state()).toEqual(["onion", "Onion skin", false]);
+  expect(slider.getAttribute("aria-valuetext")).toBe("After at 50% over Before");
+  slider.value = "30"; slider.dispatchEvent(new Event("input"));
+  expect(stage.style.getPropertyValue("--compare-position")).toBe("30%");
+  expect(slider.getAttribute("aria-valuetext")).toBe("After at 30% over Before");
+
+  // Difference and 2-up show both pictures whole, so there is nothing to slide.
+  modes[2]!.click();
+  expect(state()).toEqual(["difference", "Difference", true]);
+  modes[0]!.click();
+  expect(state()).toEqual(["side", "2-up", true]);
+
+  // Pressing the mode again returns to swipe, at the position the slider kept.
+  modes[0]!.click();
+  expect(state()).toEqual(["swipe", "", false]);
+  expect(slider.getAttribute("aria-valuetext")).toBe("30% After, 70% Before");
+});

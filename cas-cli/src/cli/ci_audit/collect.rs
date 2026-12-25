@@ -1,6 +1,6 @@
 //! Read-only collector: GitHub Actions history through `gh api` into a [`Snapshot`].
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::bounded_process::Command;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -33,6 +33,47 @@ pub struct Snapshot {
     /// First-parent commits that reached the default branch in the window.
     #[serde(default)]
     pub landed_changes: Option<usize>,
+    /// What the default branch requires; `None` in snapshots saved before it was read.
+    #[serde(default)]
+    pub required: Option<Required>,
+    /// Required checks reported on the head commit of each run whose label
+    /// comes from an optional job. A commit GitHub could not answer for is absent.
+    #[serde(default)]
+    pub head_checks: BTreeMap<String, Vec<HeadCheck>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Required {
+    pub checks: Vec<RequiredCheck>,
+    /// Sources GitHub refused to show, so `checks` may be incomplete.
+    #[serde(default)]
+    pub unreadable: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct RequiredCheck {
+    pub context: String,
+    /// The only GitHub App whose result counts, when the rule names one.
+    #[serde(default)]
+    pub app: Option<u64>,
+}
+
+impl RequiredCheck {
+    /// A reusable workflow's caller prefixes the gate: `Full lane / Fast Validation`.
+    pub fn names(&self, job: &str) -> bool {
+        job.strip_suffix(self.context.as_str()).is_some_and(|caller| caller.is_empty() || caller.ends_with(" / "))
+    }
+}
+
+/// One check run, or one commit status (which names no app).
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct HeadCheck {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub app: Option<u64>,
+    /// `None` while it has not finished.
+    pub conclusion: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -128,6 +169,12 @@ const RESERVE: usize = 1000;
 
 impl Gh {
     fn run(&self, args: &[&str]) -> anyhow::Result<Option<String>> {
+        Ok(self.answer(args)?.ok())
+    }
+
+    /// GitHub's answer, or the text of its refusal.
+    fn answer(&self, args: &[&str]) -> anyhow::Result<Result<String, String>> {
+        let mut last = String::new();
         for _ in 0..3 {
             if self.allowance.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1)).is_err() {
                 bail!(
@@ -144,14 +191,14 @@ impl Gh {
             self.calls.fetch_add(1, Ordering::Relaxed);
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
             if out.status.success() {
-                return Ok(Some(stdout));
+                return Ok(Ok(stdout));
             }
-            let last = format!("{}{}", String::from_utf8_lossy(&out.stderr), stdout);
+            last = format!("{}{}", String::from_utf8_lossy(&out.stderr), stdout);
             if last.contains("unknown flag") || last.contains("Not Found") || last.contains("HTTP 404") || last.contains("HTTP 410") {
                 break;
             }
         }
-        Ok(None)
+        Ok(Err(last))
     }
 
     fn json(&self, path: &str) -> anyhow::Result<Option<Value>> {
@@ -247,7 +294,7 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
     }
     let budget = remaining_calls(&gh);
     if let Some((left, reset)) = budget {
-        let need = raw_runs.len() + raw_runs.len() / 3 + 300;
+        let need = raw_runs.len() + raw_runs.len() / 3 + 300 + 2 * red_heads(&raw_runs);
         if left < need + RESERVE {
             bail!(
                 "needs about {need} GitHub API calls for {} runs; {left} left until {reset}, and Cassy keeps {RESERVE} for merges and CI. Shorten --days or rerun after the reset",
@@ -318,6 +365,7 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
     let account = gh.json(&format!("{owner}/{}", repo.split('/').next().unwrap_or(repo)))?;
     snap.plan = account.and_then(|a| s(&a["plan"], "name"));
     snap.landed_changes = landed_changes(&gh, &snap.default_branch, since, until)?;
+    fetch_required(&gh, &mut snap)?;
     fetch_needs(&gh, &mut snap)?;
     annotate(&gh, &mut snap)?;
     fetch_logs(&gh, &mut snap)?;
@@ -360,6 +408,97 @@ fn remaining_calls(gh: &Gh) -> Option<(usize, String)> {
     let left = core["remaining"].as_u64()? as usize;
     let reset = crate::cli::release_report::eastern_time(chrono::DateTime::from_timestamp(core["reset"].as_i64()?, 0)?);
     Some((left, reset))
+}
+
+/// Commits whose runs are not green: each may cost a check-run and a status read.
+fn red_heads(raw_runs: &[Value]) -> usize {
+    let red = raw_runs.iter().filter(|r| matches!(r["conclusion"].as_str(), Some("failure" | "cancelled")));
+    red.filter_map(|r| r["head_sha"].as_str()).collect::<HashSet<_>>().len()
+}
+
+/// The checks the default branch's rules and classic protection require, then
+/// what each reported on every commit whose run label an optional job set.
+fn fetch_required(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
+    let branch = urlencoding::encode(&snap.default_branch).into_owned();
+    let mut required = Required::default();
+    for (source, path, parse) in [
+        ("branch rules", format!("repos/{}/rules/branches/{branch}?per_page=100", gh.repo), ruleset_checks as fn(&Value) -> Option<Vec<RequiredCheck>>),
+        ("classic protection", format!("repos/{}/branches/{branch}/protection/required_status_checks", gh.repo), classic_checks),
+    ] {
+        let found = match gh.answer(&[&path])? {
+            Ok(text) => serde_json::from_str(&text).ok().and_then(|v| parse(&v)),
+            Err(refusal) => requires_nothing(&refusal).then(Vec::new),
+        };
+        match found {
+            Some(checks) => {
+                for check in checks {
+                    if !required.checks.contains(&check) {
+                        required.checks.push(check);
+                    }
+                }
+            }
+            None => required.unreadable.push(source.to_string()),
+        }
+    }
+    if !required.checks.is_empty() && required.unreadable.is_empty() {
+        let heads: BTreeSet<&str> =
+            snap.runs.iter().filter(|r| !detect::label_jobs(r, &required.checks).is_empty()).map(|r| r.sha.as_str()).collect();
+        let heads: Vec<&str> = heads.into_iter().collect();
+        let got = par(&heads, |sha| head_checks(gh, sha, &required.checks))?;
+        snap.head_checks = heads.into_iter().map(str::to_string).zip(got).filter_map(|(sha, checks)| Some((sha, checks?))).collect();
+    }
+    snap.required = Some(required);
+    Ok(())
+}
+
+/// GitHub's definitive refusals: the branch has no protection, requires no
+/// checks, or sits on a plan without protection. Any other refusal is unknown.
+fn requires_nothing(refusal: &str) -> bool {
+    let text = refusal.to_ascii_lowercase();
+    text.contains("branch not protected")
+        || text.contains("required status checks not enabled")
+        || (text.contains("upgrade to github") && text.contains("make this repository public"))
+}
+
+fn required_check(v: &Value, app: &str) -> Option<RequiredCheck> {
+    // Classic protection writes -1 for "any app".
+    Some(RequiredCheck { context: s(v, "context")?, app: v[app].as_u64() })
+}
+
+fn ruleset_checks(v: &Value) -> Option<Vec<RequiredCheck>> {
+    let mut out = Vec::new();
+    for rule in v.as_array()?.iter().filter(|rule| rule["type"].as_str() == Some("required_status_checks")) {
+        for check in rule["parameters"]["required_status_checks"].as_array()? {
+            out.push(required_check(check, "integration_id")?);
+        }
+    }
+    Some(out)
+}
+
+fn classic_checks(v: &Value) -> Option<Vec<RequiredCheck>> {
+    v["checks"].as_array()?.iter().map(|check| required_check(check, "app_id")).collect()
+}
+
+/// `None` when GitHub did not show every result on the commit.
+fn head_checks(gh: &Gh, sha: &str, required: &[RequiredCheck]) -> anyhow::Result<Option<Vec<HeadCheck>>> {
+    let mut out = Vec::new();
+    for (path, list, name) in [("check-runs", "check_runs", "name"), ("status", "statuses", "context")] {
+        let mut page = 1;
+        loop {
+            let Some(d) = gh.json(&format!("repos/{}/commits/{sha}/{path}?per_page=100&page={page}", gh.repo))? else { return Ok(None) };
+            let Some(batch) = d[list].as_array() else { return Ok(None) };
+            out.extend(batch.iter().filter_map(|c| {
+                let name = s(c, name).filter(|name| required.iter().any(|r| r.names(name)))?;
+                let conclusion = s(c, "conclusion").or_else(|| s(c, "state").filter(|state| state != "pending"));
+                Some(HeadCheck { id: c["id"].as_u64().unwrap_or(0), name, app: c["app"]["id"].as_u64(), conclusion })
+            }));
+            if batch.len() < 100 {
+                break;
+            }
+            page += 1;
+        }
+    }
+    Ok(Some(out))
 }
 
 fn fetch_needs(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
@@ -539,7 +678,7 @@ fn find_fixes(gh: &Gh, snap: &Snapshot) -> anyhow::Result<Vec<Fix>> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -552,5 +691,53 @@ mod tests {
         let commits =
             [commit("late", 17, &["merge"]), commit("merge", 16, &["direct", "lane2"]), commit("lane2", 16, &["lane1"]), commit("lane1", 16, &["direct"]), commit("direct", 16, &["older"])];
         assert_eq!(first_parents_until(&commits, NaiveDate::from_ymd_opt(2026, 12, 16).unwrap()), 2, "the merge and the direct commit");
+    }
+
+    /// Rules and classic protection are both read; a refusal that does not say
+    /// "nothing is required" leaves the required checks unknown, never zero.
+    #[test]
+    fn required_checks_come_from_rules_and_classic_protection_or_are_unknown() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let script = r#"#!/bin/sh
+case "$2" in
+  */rules/branches/*) cat 'DIR/rules' ;;
+  */protection/*) cat 'DIR/classic'; grep -q '"message"' 'DIR/classic' && exit 1; exit 0 ;;
+  */jobs*) echo '{"jobs":[{"id":1,"name":"Archive","conclusion":"cancelled"},{"id":2,"name":"Full lane / Gate","conclusion":"success"}]}' ;;
+  */commits/abc/check-runs*) echo '{"check_runs":[{"id":2,"name":"Full lane / Gate","app":{"id":9},"conclusion":"success"},{"id":1,"name":"Archive","app":{"id":9},"conclusion":"cancelled"}]}' ;;
+  */commits/abc/status*) echo '{"statuses":[{"id":3,"context":"Deploy","state":"pending"}]}' ;;
+  *actions/runs*) echo '{"workflow_runs":[{"id":7,"status":"completed","conclusion":"cancelled","head_sha":"abc"}]}' ;;
+  repos/*) echo '{"default_branch":"main"}' ;;
+  *) echo '{}' ;;
+esac
+"#;
+        crate::test_paths::warm_stub(&path("gh"), &script.replace("DIR", &dir.path().display().to_string()));
+        env.set(crate::github_issue_attach::GH_BIN_ENV, path("gh"));
+        let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let read = |rules: &str, classic: &str| {
+            std::fs::write(path("rules"), rules).unwrap();
+            std::fs::write(path("classic"), classic).unwrap();
+            collect("o/r", day, day).unwrap().0
+        };
+        let rules = r#"[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Gate","integration_id":9}]}}]"#;
+
+        let snap = read(rules, r#"{"checks":[{"context":"Deploy","app_id":-1}]}"#);
+        let required = snap.required.unwrap();
+        assert_eq!(required.checks, [
+            RequiredCheck { context: "Gate".into(), app: Some(9) },
+            RequiredCheck { context: "Deploy".into(), app: None },
+        ]);
+        assert!(required.unreadable.is_empty());
+        let heads: Vec<_> = snap.head_checks["abc"].iter().map(|c| (c.name.as_str(), c.app, c.conclusion.as_deref())).collect();
+        assert_eq!(heads, [("Full lane / Gate", Some(9), Some("success")), ("Deploy", None, None)]);
+
+        for (classic, unreadable) in [
+            (r#"{"message":"Branch not protected"}"#, &[][..]),
+            (r#"{"message":"Resource not accessible by personal access token"}"#, &["classic protection"][..]),
+        ] {
+            assert_eq!(read(rules, classic).required.unwrap().unreadable, unreadable, "{classic}");
+        }
+        assert_eq!(read("{}", r#"{"message":"Not Found"}"#).required.unwrap().unreadable, ["branch rules", "classic protection"]);
     }
 }

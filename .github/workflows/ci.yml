@@ -1049,13 +1049,11 @@ jobs:
       contents: read
       actions: write
     runs-on: ubuntu-latest
-    # cas-4c40: run 49451201119 spent 23m44s building cold and hit the 25 min
-    # limit one second into upload. A comparable cold upload took 6s (run
-    # 49454600305). The cold shipped-binary check adds 5 min (cas-62bb, run
-    # 50940904947). Allow 32 min for setup, check, build, packaging and upload.
-    # On a heavy route add the 13 min adopt wait, so a fallback build keeps the
-    # same 32 min.
-    timeout-minutes: ${{ github.run_attempt == '1' && needs.ci-diff.outputs.archive-mode == 'self-hosted' && 45 || 32 }}
+    # Run 51798007721 (job 160134712881) hit the 32 min hosted limit with
+    # zero sccache hits, still compiling 31m07s into the full archive step.
+    # Allow 45 min for setup, the shipped-binary check, archive and upload.
+    # A first attempt on the heavy route adds the 13 min adoption allowance.
+    timeout-minutes: ${{ github.run_attempt == '1' && needs.ci-diff.outputs.archive-mode == 'self-hosted' && 58 || 45 }}
     # Profile inputs must be visible when rust-cache computes its key, not
     # only at compile time. suite-archive-heavy repeats this mapping.
     env:

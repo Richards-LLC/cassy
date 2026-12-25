@@ -157,11 +157,11 @@ release-fast:
 test-release-panic: test-release-panic-release test-release-panic-release-fast
 
 test-release-panic-release:
-	CARGO="$(CARGO)" ../scripts/run-verified-tests.sh nextest run -p cas --release --lib panic_regression
+	CARGO="$(CARGO)" ../scripts/run-verified-tests.sh nextest run -p cas --release --lib mcp_app_tests::system_dispatch_panic::
 	CARGO="$(CARGO)" ../scripts/run-verified-tests.sh nextest run -p cas --release --test integration_cloud search_utf8_regression_test::
 
 test-release-panic-release-fast:
-	CARGO="$(CARGO)" ../scripts/run-verified-tests.sh nextest run -p cas --cargo-profile release-fast --lib panic_regression
+	CARGO="$(CARGO)" ../scripts/run-verified-tests.sh nextest run -p cas --cargo-profile release-fast --lib mcp_app_tests::system_dispatch_panic::
 	CARGO="$(CARGO)" ../scripts/run-verified-tests.sh nextest run -p cas --cargo-profile release-fast --test integration_cloud search_utf8_regression_test::
 
 # Prove a test run writes nothing into a real CAS store (cas-78c8 / GH #156).

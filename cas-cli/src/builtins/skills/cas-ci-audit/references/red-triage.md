@@ -3,7 +3,7 @@
 Give every red a verdict before anyone repairs, reruns or calls it flaky. Each rule below is a check you run, then the verdict it decides. Set these once:
 
 ```bash
-R=<owner>/<repo>; MAIN=<default branch>; CI=<main CI workflow file>; SINCE=<YYYY-MM-DD>
+R=<owner>/<repo>; MAIN=<default branch>; CI=<main CI workflow file>
 ```
 
 ## 1. Classify the red by its failing step
@@ -62,14 +62,18 @@ A change has landed only when its exact commit's required checks are green and t
 
 ```bash
 git merge-base --is-ancestor <sha> "origin/$MAIN" && echo contained
-gh pr list -R "$R" --state merged --search "merged:>=$SINCE" --limit 200 --json number,headRefOid,mergedAt \
-  | jq -r '.[] | [.number, .headRefOid, .mergedAt] | @tsv'
-gh api "repos/$R/commits/<headRefOid>/check-runs" --paginate --jq '.check_runs[] | [.name, .conclusion, .completed_at] | @tsv'
+jq '.findings.landings | {unreadable, green, unknown}' audit.json
+jq -c '.findings.landings.flagged[] | {pr, commit, head, landed_at, checks}' audit.json
+gh api "repos/$R/commits/<head>/check-runs?filter=all" --paginate --jq '.check_runs[] | [.name, .conclusion, .started_at, .completed_at] | @tsv'
 ```
 
-For a merge pushed without a pull request, the delivered tip is the merge's second parent: `git log --first-parent --merges --since="${SINCE}T00:00:00Z" --format='%H %P %cI' "origin/$MAIN"`.
+`landings` judges every change that reached the default branch in the window: a pull request by its head at its merge time, a merge pushed without one by its second parent when the push's first run was created, a few seconds after the push. `flagged` lists each required check that was not green at that moment:
 
-Flag every landing where a required check on the head SHA has no conclusion, is not `success`, or completed after `mergedAt`: that path lands with CI pending. Done when each landing in the window is proven or flagged with its PR number and check name.
+- `pending`: no conclusion yet. `conclusion` is how that result ended, not what a later rerun said, so `success` here still means the change landed before its proof.
+- `red`: it had finished without success.
+- `missing`: it never reported on that commit.
+
+`unknown` lists landings nobody could judge, each with its `reason`, and a non-null `unreadable` means none could be. Never count either as proven. The audit applies today's required checks to the whole window, so discount landings from before a check became required. Done when each landing in the window is proven, flagged with its PR or merge commit and check name, or reported unknown.
 
 ## 5. Hold on a deterministic red
 

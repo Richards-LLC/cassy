@@ -7,6 +7,7 @@
 
 mod collect;
 mod detect;
+mod landings;
 mod needs;
 mod queue;
 
@@ -313,6 +314,33 @@ fn required_lines(c: &detect::RequiredChecks) -> Vec<String> {
     lines
 }
 
+fn landing_line(l: &landings::Landings) -> String {
+    if let Some(why) = &l.unreadable {
+        return format!("  landings  unknown: {why}");
+    }
+    let flagged = l.flagged.iter().take(2).map(|f| {
+        let change = f.pr.map_or_else(|| format!("merge {}", f.commit.get(..10).unwrap_or(&f.commit)), |pr| format!("PR #{pr}"));
+        let checks: Vec<String> = f
+            .checks
+            .iter()
+            .map(|c| match (c.at_landing, c.conclusion.as_deref()) {
+                (landings::AtLanding::Pending, Some(end)) => format!("{} pending, then {end}", c.check),
+                (landings::AtLanding::Pending, None) => format!("{} pending", c.check),
+                (landings::AtLanding::Red, end) => format!("{} {}", c.check, end.unwrap_or("red")),
+                (landings::AtLanding::Missing, _) => format!("{} never reported", c.check),
+            })
+            .collect();
+        format!("; {change} {}", checks.join(", "))
+    });
+    let unknown = if l.unknown.is_empty() { String::new() } else { format!("; {} more unknown", l.unknown.len()) };
+    format!(
+        "  landings  {} of {} landed without green required checks{}{unknown}",
+        l.flagged.len(),
+        l.flagged.len() + l.green,
+        flagged.collect::<String>()
+    )
+}
+
 fn render(r: &Report) -> String {
     let f = &r.findings;
     let mut lines = Vec::new();
@@ -347,6 +375,7 @@ fn render(r: &Report) -> String {
         None => lines.push("c gates     0 vacuous passes".to_string()),
     }
     lines.extend(required_lines(&f.required_checks));
+    lines.push(landing_line(&f.landings));
     for g in f.false_greens.iter().take(2) {
         lines.push(format!("d greens    {} green {} of {} with \"{}\"", g.job, g.with_errors, g.sampled, g.example));
     }
@@ -488,6 +517,19 @@ mod tests {
         assert!(text.contains("1 green runs skipped a required check; run 4 Fast Validation"), "{text}");
         snap.required = None;
         assert!(flat(&snap).contains("unknown which checks are required"));
+    }
+
+    #[test]
+    fn the_report_names_the_change_and_check_that_landed_early() {
+        let text = render(&report(&landings::tests::landed(), 0));
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "landings 5 of 7 landed without green required checks; PR #2990 Fast Validation pending, then failure; \
+                 merge m775e Full lane / Fast Validation pending, then failure; 3 more unknown"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

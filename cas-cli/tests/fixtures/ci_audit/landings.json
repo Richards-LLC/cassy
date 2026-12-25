@@ -1,0 +1,36 @@
+{
+ "repo": "example/app",
+ "since": "2026-12-25",
+ "until": "2026-12-25",
+ "default_branch": "main",
+ "private": false,
+ "runs": [],
+ "landed_changes": 10,
+ "required": {"checks": [{"context": "Fast Validation"}], "unreadable": []},
+ "landings": [
+  {"commit": "0cd5b0882ee51a409272c2806611627b23a0d924", "head": "6ab80e0b1d99514c3023aa398680012dd42678c6", "pr": 2990, "landed_at": "2026-12-25T17:07:24Z"},
+  {"commit": "m775e", "head": "lane", "pr": null, "landed_at": "2026-12-25T12:00:00Z"},
+  {"commit": "green-pr", "head": "h1", "pr": 2, "landed_at": "2026-12-25T12:00:00Z"},
+  {"commit": "green-merge", "head": "h2", "pr": null, "landed_at": "2026-12-25T12:00:00Z"},
+  {"commit": "running", "head": "h3", "pr": 3, "landed_at": "2026-12-25T12:00:00Z"},
+  {"commit": "red", "head": "h4", "pr": null, "landed_at": "2026-12-25T12:00:00Z"},
+  {"commit": "bare", "head": "h5", "pr": null, "landed_at": "2026-12-25T12:00:00Z"},
+  {"commit": "no-merge", "head": null, "pr": null, "landed_at": "2026-12-25T12:00:00Z"},
+  {"commit": "no-time", "head": "h1", "pr": null, "landed_at": null},
+  {"commit": "no-checks", "head": "h9", "pr": null, "landed_at": "2026-12-25T12:00:00Z"}
+ ],
+ "head_checks": {
+  "6ab80e0b1d99514c3023aa398680012dd42678c6": [{"id": 160207074353, "name": "Fast Validation", "app": 15368, "conclusion": "success", "started_at": "2026-12-25T17:19:00Z", "completed_at": "2026-12-25T17:19:09Z"},
+   {"id": 160202442489, "name": "Fast Validation", "app": 15368, "conclusion": "failure", "started_at": "2026-12-25T17:07:23Z", "completed_at": "2026-12-25T17:07:30Z"}],
+  "lane": [{"id": 1, "name": "Full lane / Fast Validation", "app": 15368, "conclusion": "failure", "started_at": "2026-12-25T12:20:00Z", "completed_at": "2026-12-25T12:20:09Z"},
+   {"id": 2, "name": "Full lane / Fast Validation", "app": 15368, "conclusion": "success", "started_at": "2026-12-25T13:00:00Z", "completed_at": "2026-12-25T13:00:09Z"}],
+  "h1": [{"id": 3, "name": "Fast Validation", "app": 15368, "conclusion": "success", "started_at": "2026-12-25T11:50:00Z", "completed_at": "2026-12-25T11:50:09Z"}],
+  "h2": [{"id": 4, "name": "Fast Validation", "app": 15368, "conclusion": "failure", "started_at": "2026-12-25T11:40:00Z", "completed_at": "2026-12-25T11:40:09Z"},
+   {"id": 5, "name": "Fast Validation", "app": 15368, "conclusion": "success", "started_at": "2026-12-25T11:50:00Z", "completed_at": "2026-12-25T12:00:00Z"},
+   {"id": 6, "name": "Fast Validation", "app": 15368, "conclusion": "failure", "started_at": "2026-12-25T12:30:00Z", "completed_at": "2026-12-25T12:30:09Z"}],
+  "h3": [{"id": 7, "name": "Fast Validation", "app": 15368, "conclusion": null, "started_at": "2026-12-25T11:59:00Z", "completed_at": null}],
+  "h4": [{"id": 8, "name": "Fast Validation", "app": 15368, "conclusion": "failure", "started_at": "2026-12-25T11:50:00Z", "completed_at": "2026-12-25T11:50:09Z"},
+   {"id": 9, "name": "Fast Validation", "app": 15368, "conclusion": "success", "started_at": "2026-12-25T12:30:00Z", "completed_at": "2026-12-25T12:30:09Z"}],
+  "h5": []
+ }
+}

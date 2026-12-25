@@ -218,7 +218,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_regex_quotes_and_braces_do_not_hide_fixture_ownership(self):
         path = 'hub-web/e2e/fixture.ts'
-        source = "export function replyOnly() { return /[}']+\\/[{]/.test(value); }\nexport function fleetOnly() { return value / 2 / 3; }\n"
+        source = "export function replyOnly() { return /[}']+\\/[{]/.test(value); }\nexport function fleetOnly() { return value / 2 / 3; }\nexport function share() { return values[0]! / 2; }\n"
         self.write(path, source)
         spec = self.root / 'hub-web/e2e/reply.journey.ts'
         spec.write_text(spec.read_text() + 'replyOnly();')

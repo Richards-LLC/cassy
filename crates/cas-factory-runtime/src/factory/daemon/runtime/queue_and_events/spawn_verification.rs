@@ -1474,9 +1474,10 @@ impl FactoryDaemon {
                     &detail,
                 );
                 // A preassign failure ends no spawn request, so the failed
-                // request refusal never sees it; refuse a routed task here.
+                // request refusal never sees it; refuse a routed task here. Its
+                // read waits for the connection without a budget, so never on the loop.
                 let (cas_dir, task, refusal) = (self.app.cas_dir().to_path_buf(), task_id.to_owned(), detail.clone());
-                super::super::store_worker::persist_or_defer("refuse failed build route", move || {
+                super::super::store_worker::submit_write("refuse failed build route", move || {
                     crate::cloud::peer_mailbox::build_routes::refuse_failed_spawn(&cas_dir, &task, &refusal).map(drop)
                 });
                 self.app.set_error(detail.clone());

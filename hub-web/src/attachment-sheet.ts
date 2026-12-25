@@ -208,6 +208,8 @@ function framedPageUrl(document: Document, url: string): string {
 }
 
 const framedPages = new WeakMap<HTMLIFrameElement, () => Promise<string | undefined>>();
+/** The HTML each live frame is sent when its page asks for it. */
+const liveDocuments = new WeakMap<HTMLIFrameElement, string>();
 const watchedDocuments = new WeakSet<Document>();
 
 /** One watcher per document: frames follow Commander's scheme and take the height their page reports. */
@@ -215,16 +217,26 @@ function watchPageFrames(document: Document): void {
   const view = document.defaultView;
   if (!view || watchedDocuments.has(document)) return;
   watchedDocuments.add(document);
+  const scheme = (iframe: HTMLIFrameElement) => {
+    const scheme = document.documentElement.dataset.scheme;
+    if (scheme === "light" || scheme === "dark") iframe.contentWindow?.postMessage({ stage: 1, type: "scheme", scheme }, "*");
+  };
   view.addEventListener("message", (event) => {
-    const size = event.data as { stage?: unknown; type?: unknown; height?: unknown } | null;
-    if (size?.stage !== 1 || size.type !== "size" || typeof size.height !== "number" || !Number.isFinite(size.height) || size.height <= 0) return;
+    const data = event.data as { stage?: unknown; type?: unknown; height?: unknown } | null;
+    if (data?.stage !== 1 || !event.source) return;
     // An opaque frame has no origin to check: the message counts only when it comes from that frame's own window.
-    const iframe = event.source && [...document.querySelectorAll("iframe")].find((frame) => framedPages.has(frame) && frame.contentWindow === event.source);
+    const iframe = [...document.querySelectorAll("iframe")].find((frame) => (framedPages.has(frame) || liveDocuments.has(frame)) && frame.contentWindow === event.source);
+    if (!iframe) return;
+    const html = liveDocuments.get(iframe);
+    // An empty live page asks for its document; only that frame's window is sent it, then the scheme it is read in.
+    if (data.type === "live" && html !== undefined) { iframe.contentWindow?.postMessage({ stage: 1, type: "document", html }, "*"); scheme(iframe); }
     // styles.css clamps it to the card's limit; the full-screen view ignores it.
-    if (iframe) iframe.style.setProperty("--page-height", `${Math.ceil(size.height)}px`);
+    else if (data.type === "size" && typeof data.height === "number" && Number.isFinite(data.height) && data.height > 0) iframe.style.setProperty("--page-height", `${Math.ceil(data.height)}px`);
   });
   new view.MutationObserver(() => {
     for (const iframe of document.querySelectorAll("iframe")) {
+      // A live page has no address to mint again: its bridge takes the scheme.
+      if (liveDocuments.has(iframe)) scheme(iframe);
       void framedPages.get(iframe)?.().then((url) => {
         const next = url && framedPageUrl(document, url);
         if (next && next !== iframe.src && iframe.isConnected) iframe.src = next;
@@ -235,6 +247,22 @@ function watchPageFrames(document: Document): void {
 
 /** What a page may do. Never `allow-same-origin` (Commander's device key) or `allow-top-navigation`. */
 export const PAGE_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-presentation";
+/** What a reply's live HTML may do: a page's rights without pointer lock or presentation. */
+export const LIVE_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads";
+/** The empty page a machine serves for live HTML (`LIVE_PAGE` in crates/cas-hub/src/visual_pages.rs). */
+export const LIVE_PAGE = "stage-live";
+
+function pageFrame(document: Document, title: string, url: string, sandbox: string): HTMLIFrameElement {
+  const iframe = document.createElement("iframe");
+  iframe.className = "page-frame";
+  iframe.setAttribute("sandbox", sandbox);
+  iframe.setAttribute("referrerpolicy", "no-referrer");
+  iframe.setAttribute("allow", "");
+  iframe.title = title;
+  iframe.src = url;
+  watchPageFrames(document);
+  return iframe;
+}
 
 /**
  * The one renderer for a machine page, published or local. The page runs in
@@ -245,15 +273,21 @@ export const PAGE_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups
  * docs/design/hub-web/visual-replies-threat-model.md.
  */
 export function sandboxedPageFrame(document: Document, title: string, url: string, pageUrl: () => Promise<string | undefined>): HTMLIFrameElement {
-  const iframe = document.createElement("iframe");
-  iframe.className = "page-frame";
-  iframe.setAttribute("sandbox", PAGE_SANDBOX);
-  iframe.setAttribute("referrerpolicy", "no-referrer");
-  iframe.setAttribute("allow", "");
-  iframe.title = title;
-  iframe.src = framedPageUrl(document, url);
+  const iframe = pageFrame(document, title, framedPageUrl(document, url), PAGE_SANDBOX);
   framedPages.set(iframe, pageUrl);
-  watchPageFrames(document);
+  return iframe;
+}
+
+/**
+ * HTML a reply wrote in a fence, running as a machine page does: in an opaque
+ * origin under the machine's page policy, sized by the same bridge. `url` is
+ * the machine's empty live page ({@link LIVE_PAGE}); `html` is posted to that
+ * frame's own window when its bridge asks, so the markup never enters this
+ * document and nothing is uploaded or stored.
+ */
+export function liveHtmlFrame(document: Document, title: string, url: string, html: string): HTMLIFrameElement {
+  const iframe = pageFrame(document, title, url, LIVE_SANDBOX);
+  liveDocuments.set(iframe, html);
   return iframe;
 }
 

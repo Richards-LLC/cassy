@@ -5,7 +5,7 @@ const MAX_ZOOM = 8;
 /** How much closer the loupe looks than the picture behind it. */
 const LOUPE_POWER = 2;
 /** A touch this far sideways at fit walks to the neighbouring item. */
-const SWIPE = 48;
+export const SWIPE = 48;
 
 function picture(document: Document, source: StageSource): HTMLImageElement {
   const image = document.createElement("img");

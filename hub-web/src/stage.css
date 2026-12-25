@@ -1,4 +1,4 @@
-/* The Stage: one full-bleed overlay for a turn's images, pages, PDFs and clips (DESIGN.md "Stage"). */
+/* The Stage: one full-bleed overlay for a turn's images, pages, PDFs, clips and fences, and for a deck (DESIGN.md "Stage"). */
 .stage {
   width: calc(100vw - 2 * var(--space-6));
   height: calc(100dvh - 2 * var(--space-6));
@@ -70,9 +70,36 @@ dialog.stage span.image-compare .image-compare-stage { flex: 1; min-height: 0; a
 .stage-viewport > audio { place-self: center; width: min(100%, 40rem); max-width: 100%; }
 .stage[data-kind="pdf"] .stage-well { border-radius: 0; background: none; }
 
+/* A fence's figure (a diagram, a chart, a diff) on the sheet it has in a reply, scrolling inside the well. */
+.stage-figure { min-width: 0; min-height: 0; overflow: auto; background: var(--sheet-bg); }
+.stage-figure > .rich-diagram { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; margin: 0; }
+.stage-figure > .rich-diagram > svg { flex: 1; width: 100%; min-height: 0; }
+.stage-figure > .rich-chart { max-inline-size: min(100%, 60rem); margin-inline: auto; }
+.stage-figure > .rich-diff { margin: 0; }
+
+/* A deck: the item's caption under the well, then a rail of one step per item. Steps already shown and the one in the
+   well are full ink; only the one in the well takes the accent. A sideways touch on the bar walks the deck. */
+.stage-deck { display: grid; flex: none; gap: var(--space-2); touch-action: pan-y; }
+.stage-caption { margin: 0; font: var(--weight-regular) var(--fs-md)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; text-wrap: pretty; }
+.stage-caption:empty { display: none; }
+.stage-rail { display: flex; gap: var(--space-1); }
+.stage-step { flex: 1; min-width: 0; height: var(--button-height); padding: 0; background: none; }
+.stage-step::before { content: ""; display: block; height: calc(4 * var(--space-unit)); border-radius: var(--radius-pill); background: var(--line-strong); }
+.stage-step[data-shown]::before { background: var(--ink-mid); }
+.stage-step[aria-current="true"]::before { background: var(--color-action); }
+.stage-step:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
+@media (forced-colors: active) {
+  .stage-step::before { background: GrayText; }
+  .stage-step[data-shown]::before { background: CanvasText; }
+  .stage-step[aria-current="true"]::before { background: Highlight; }
+}
+
 @media (forced-colors: none) { .stage, .stage-loupe { box-shadow: var(--shadow-overlay); } }
 @media (prefers-contrast: more), (forced-colors: active) { :root dialog.stage { border: var(--line-width) var(--line-style) var(--line-strong); } }
-@media (max-width: 53rem), (pointer: coarse) { .stage-help { display: none; } }
+@media (max-width: 53rem), (pointer: coarse) {
+  .stage-help { display: none; }
+  .stage-step { height: var(--rail-item-min); }
+}
 /* A phone gets a square, full-screen sheet clear of the notch and the home bar. */
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
   :root dialog.stage { width: 100vw; height: 100dvh; padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-2), env(safe-area-inset-right)) max(var(--space-2), env(safe-area-inset-bottom)) max(var(--space-2), env(safe-area-inset-left)); border-radius: 0; box-shadow: none; }

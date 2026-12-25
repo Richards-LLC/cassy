@@ -21,7 +21,8 @@
   color: var(--ink-mid);
   font: var(--weight-medium) var(--fs-xs)/var(--line-ui) var(--font-mono);
 }
-.code-frame-actions { display: flex; flex: none; gap: var(--space-1); }
+/* A frame with every control (a diff: Open in Stage, Wrap, Copy, Source, Expand) wraps them on a phone instead of widening the bubble. */
+.code-frame-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
 .code-frame-actions button {
   min-height: var(--button-height);
   padding-inline: var(--space-2);
@@ -35,8 +36,8 @@
 /* The cap bounds long source. A rendered diagram is read whole, so none of it is
    cut and there is nothing to expand or wrap; its source view keeps the cap and
    both controls. */
-.code-frame-content:has(> .rich-diagram:not([hidden])) { max-height: none; }
-.code-frame:has(> .code-frame-content > .rich-diagram:not([hidden])) :is([data-action="wrap"], [data-action="expand"]) { display: none; }
+.code-frame-content:has(> :is(.rich-diagram, .rich-live, .rich-deck):not([hidden])) { max-height: none; }
+.code-frame:has(> .code-frame-content > :is(.rich-diagram, .rich-live, .rich-deck):not([hidden])) :is([data-action="wrap"], [data-action="expand"]) { display: none; }
 .code-frame-content > [hidden] { display: none; }
 .code-frame .rich-diagram { margin: 0; }
 .code-frame-actions button:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: calc(-1 * var(--focus-ring-width)); }

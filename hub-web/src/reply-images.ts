@@ -21,7 +21,7 @@ const drawnBy = new WeakMap<HTMLElement, Openers>();
 const pairs = new WeakMap<Element, StageItem>();
 /** What holds one reply's pictures and cards: a turn's bubble, or a Markdown file drawn as a document. */
 const REPLY = ".reply-markdown-document, .conversation-turn";
-const OPENER = ".markdown-image, .reply-file-card";
+const OPENER = ".markdown-image, .reply-file-card, .code-frame";
 
 function openersOf(nodes: readonly HTMLElement[]): Openers {
   let openers = replyOpeners.get(nodes);
@@ -33,13 +33,18 @@ function register(openers: Openers, node: HTMLElement, item: () => StageItem | u
   openers.set(node, item); drawnBy.set(node, openers);
 }
 
+/** A fence drawn after its reply was hydrated (a diagram, a chart, a diff, live HTML) joins the reply's walk. */
+export function registerReplyOpener(node: HTMLElement, item: () => StageItem | undefined): void {
+  register(new Map(), node, item);
+}
+
 /**
  * The reply's items in the order drawn, and where the pressed one sits among
  * them. The reply is read from the page as it stands, so a card kept through a
  * redraw of its bubble still walks with the pictures drawn around it; nodes
  * outside any bubble fall back to the rendering that drew the pressed one.
  */
-function replyStage(pressed: HTMLElement): { items: StageItem[]; index: number } {
+export function replyStage(pressed: HTMLElement): { items: StageItem[]; index: number } {
   const reply = pressed.closest(REPLY);
   const drawn = reply
     ? [...reply.querySelectorAll<HTMLElement>(OPENER)].filter(node => drawnBy.has(node) && node.closest(REPLY) === reply)
@@ -208,6 +213,13 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachi
       const { items, index } = replyStage(button);
       void import("./stage").then(({ openStage }) => openStage(button, items, index));
     };
+  }
+}
+
+/** A deck or live HTML fence draws once its reply has a machine to ask; without one it stays source. */
+export function hydrateReplyFences(nodes: readonly HTMLElement[], resolve: (reference: string, page?: boolean) => Promise<ArtifactViewResult | undefined>): void {
+  for (const pre of nodes.flatMap(node => [...node.querySelectorAll<HTMLPreElement>("pre[data-fence]")])) {
+    void import("./rich-code").then(({ enhanceCode }) => enhanceCode(pre, pre.dataset.fence!, resolve)).catch(() => { pre.dataset.richState = "fallback"; });
   }
 }
 

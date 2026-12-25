@@ -1135,14 +1135,17 @@ export class HubDouble {
    * The hub's page route (`visual_page`), `/v1/pages/{ticket}/{*path}`: the
    * page must be HTML and carries the stage bridge, a published page and a
    * reply's local file (`file-…`, GH #2987) alike; the files beside it answer
-   * its opaque origin; every refusal is one plain 404.
+   * its opaque origin; every refusal is one plain 404. A `stage-live` ticket
+   * opens the empty document a reply's live HTML is written into.
    */
   private visualPage(route: Route, path: string): Promise<void> {
     this.pageRequests.push(path);
     const [, , , ticket, ...rest] = path.split("/");
     const name = decodeURIComponent(rest.join("/"));
     const held = this.pageTickets.get(ticket ?? "");
-    const found = this.options.visualPages?.[name];
+    // A reply's live HTML opens the hub's empty page and nothing beside it (`LIVE_PAGE` in visual_pages.rs).
+    const live = held?.page === "stage-live";
+    const found = live ? (name === held.page ? { mime: "text/html", body: "<!doctype html>" } : undefined) : this.options.visualPages?.[name];
     const html = found?.mime.split(";")[0]!.trim().toLowerCase() === "text/html";
     if (!held || !found || (name === held.page && !html)) return route.fulfill({ status: 404, headers: { "x-frame-options": "DENY" } });
     return route.fulfill({

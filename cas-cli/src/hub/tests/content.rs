@@ -178,6 +178,26 @@ async fn visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_
         assert_eq!(body, expected, "{path}");
     }
 
+    // A reply's live HTML: the ticket opens an empty document with the bridge
+    // under the same policy, and nothing beside it. The hub holds no HTML.
+    let (status, minted) = f.call("POST", &format!("/v1/sessions/{OPS_SESSION}/artifacts/stage-live/page"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let live_url = minted["url"].as_str().unwrap().to_owned();
+    let response = get(live_url.clone(), Some("null")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get_all("content-security-policy").iter().collect::<Vec<_>>(), [STAGE_CSP]);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert!(!response.headers().contains_key("access-control-allow-origin"));
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(body, format!("<!doctype html>{}", stage_bridge()).as_bytes());
+    let live_root = live_url.strip_suffix("stage-live").unwrap();
+    for beside in ["art-chart", "art-page", "stage-live/art-chart"] {
+        let response = get(format!("{live_root}{beside}"), None).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "a live page opens nothing beside it: {beside}");
+    }
+    let response = get(format!("{ticket_root}stage-live"), None).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND, "a page's ticket opens no live page");
+
     // A published page opens its thread and nothing on disk. The file is a
     // real file card of this session, yet not one of the page's siblings.
     let on_disk = f.cas_dir.parent().unwrap().join("chart.png");

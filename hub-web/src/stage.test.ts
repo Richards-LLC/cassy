@@ -180,6 +180,40 @@ it("stops an item left while it loads, and gives it nowhere to draw over its suc
   arrive(); await successor();
 });
 
+it("plays a deck in order: each item's own title and caption, a progress rail, and a swipe on the bar; a fence item draws from its source and has no original", async () => {
+  const { opener } = page();
+  registerStageViewer("written", (viewport, item) => { viewport.textContent = `drawn from ${item.source}`; });
+  openStage(opener, [
+    item("before.png", { title: "The old header", caption: "It wrapped at 390 px." }),
+    item("fence", { kind: "written", source: "flowchart LR", title: "How it merges" }),
+    item("after.png", { caption: "One line now." }),
+  ], 0, { deck: true });
+  await ready();
+  const steps = [...stage().querySelectorAll<HTMLButtonElement>(".stage-rail .stage-step")];
+  const walked = () => steps.map(step => step.getAttribute("aria-current") ? "now" : step.hasAttribute("data-shown") ? "shown" : "ahead");
+  expect(stage().querySelector(".stage-filmstrip")).toBeNull();
+  expect(steps.map(step => step.getAttribute("aria-label"))).toEqual(["The old header, 1 of 3", "How it merges, 2 of 3", "after.png, 3 of 3"]);
+  expect([text(".stage-title"), text(".stage-caption"), text(".stage-position"), walked()]).toEqual(["The old header", "It wrapped at 390 px.", "1 / 3", ["now", "ahead", "ahead"]]);
+  const original = [...stage().querySelectorAll("button")].find(button => button.textContent === "Open original")!;
+  expect(original.hidden).toBe(false);
+
+  key("ArrowRight"); await ready();
+  expect([text(".stage-title"), text(".stage-caption"), text(".stage-viewport"), walked()]).toEqual(["How it merges", "", "drawn from flowchart LR", ["shown", "now", "ahead"]]);
+  expect(original.hidden).toBe(true);
+
+  // A touch dragged left across the bar is the next item; the lift is not also a press on the step under it.
+  const bar = stage().querySelector<HTMLElement>(".stage-deck")!;
+  const touch = (type: string, x: number, target: Element = bar) => target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 10 }), { pointerId: 7, pointerType: "touch" }));
+  touch("pointerdown", 200, steps[0]); touch("pointerup", 120, steps[0]); steps[0]!.click();
+  await ready();
+  expect([text(".stage-title"), text(".stage-caption"), walked()]).toEqual(["after.png", "One line now.", ["shown", "shown", "now"]]);
+  // → stops at the end; a step is still a way back.
+  key("ArrowRight"); await ready();
+  expect(text(".stage-position")).toBe("3 / 3");
+  steps[0]!.click(); await ready();
+  expect(text(".stage-title")).toBe("The old header");
+});
+
 it("is the only full-size viewer: the image dialog and the file dialog it replaced are gone", () => {
   for (const legacy of ["image-viewer.ts", "image-viewer.css", "reply-file-viewer.ts"]) expect(existsSync(new URL(legacy, import.meta.url)), legacy).toBe(false);
 });

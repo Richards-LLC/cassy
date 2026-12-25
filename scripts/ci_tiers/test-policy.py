@@ -93,14 +93,17 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(self.gh_expr(job['if'], {'github.event_name': event,
                                                     'github.ref': 'refs/heads/factory/probe',
                                                     'inputs.full-set': False}), event != 'push')
-        dry_run = subprocess.run(['make', '-n', '-C', str(policy.ROOT / 'cas-cli'),
-                                  make_args[-1]], capture_output=True, text=True)
-        self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
-        invocations = [shlex.split(line) for line in dry_run.stdout.splitlines() if 'nextest run' in line]
-        self.assertEqual([args[args.index('nextest'):] for args in invocations], [
-            ['nextest', 'run', '-p', 'cas', '--cargo-profile', 'release-fast', '--lib', 'panic_regression'],
-            ['nextest', 'run', '-p', 'cas', '--cargo-profile', 'release-fast', '--test',
-             'integration_cloud', 'search_utf8_regression_test::']])
+        for profile_name, profile_args in [('release', ['--release']),
+                                           ('release-fast', ['--cargo-profile', 'release-fast'])]:
+            with self.subTest(profile=profile_name):
+                dry_run = subprocess.run(['make', '-n', '-C', str(policy.ROOT / 'cas-cli'),
+                                          f'test-release-panic-{profile_name}'], capture_output=True, text=True)
+                self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
+                invocations = [shlex.split(line) for line in dry_run.stdout.splitlines() if 'nextest run' in line]
+                self.assertEqual([args[args.index('nextest'):] for args in invocations], [
+                    ['nextest', 'run', '-p', 'cas', *profile_args, '--lib', 'mcp_app_tests::system_dispatch_panic::'],
+                    ['nextest', 'run', '-p', 'cas', *profile_args, '--test',
+                     'integration_cloud', 'search_utf8_regression_test::']])
         release_prebuild = policy.load(self.root / '.github/workflows/release-prebuild.yml')
         self.assertEqual(release_prebuild['env']['RELEASE_PROFILE'], 'release-fast')
         profile = (policy.ROOT / 'Cargo.toml').read_text().split('[profile.release-fast]')[1].split('[')[0]
@@ -1852,7 +1855,7 @@ done
         self.assertGreater(build * 60, 342)
         self.assertGreaterEqual((heavy - build) * 60, 95)
         self.assertGreaterEqual(adopt * 60, grace + heavy * 60 + poll)
-        for attempt, mode, minutes in [('1', 'self-hosted', 32 + adopt), ('1', 'hosted', 32), ('2', 'self-hosted', 32)]:
+        for attempt, mode, minutes in [('1', 'self-hosted', 45 + adopt), ('1', 'hosted', 45), ('2', 'self-hosted', 45)]:
             context = {'github.run_attempt': attempt, 'needs.ci-diff.outputs.archive-mode': mode}
             self.assertEqual(self.gh_value(archive['timeout-minutes'], context), minutes)
 

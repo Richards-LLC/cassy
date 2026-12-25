@@ -1,0 +1,73 @@
+/* Video and Audio Studio (stage-video.ts, stage-audio.ts) and the clip cards rich-media.ts dresses. */
+
+/* The timeline: a slider laid over its track, its chapter marks and, for sound, its waveform.
+   The slider is wider than the timeline by one thumb, so the playhead reaches both ends. */
+.media-scrub { --media-thumb: calc(16 * var(--space-unit)); --media-playhead: var(--color-action); position: relative; flex: 1; min-width: 0; height: calc(32 * var(--space-unit)); margin-inline: calc(var(--media-thumb) / 2); }
+.media-scrub::before, .media-scrub::after { content: ""; position: absolute; top: 50%; left: 0; height: calc(4 * var(--space-unit)); margin-top: calc(-2 * var(--space-unit)); border-radius: var(--radius-pill); }
+.media-scrub::before { right: 0; background: var(--line-strong); }
+.media-scrub::after { width: var(--played, 0%); background: var(--ink-mid); }
+.media-scrub[data-wave]::before, .media-scrub[data-wave]::after { content: none; }
+.media-scrub > .field { position: absolute; inset: 0; display: block; }
+.media-seek { appearance: none; display: block; box-sizing: border-box; width: calc(100% + var(--media-thumb)); height: 100%; margin: 0 calc(var(--media-thumb) / -2); padding: 0; border: 0; border-radius: var(--radius-tag); background: none; cursor: pointer; }
+.media-seek::-webkit-slider-runnable-track { height: 100%; background: none; }
+.media-seek::-moz-range-track { height: 100%; background: none; }
+/* The playhead is a rule as tall as the timeline; the clear thumb around it is what a finger holds. */
+.media-seek::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: var(--media-thumb); height: 100%; border-width: 0 calc((var(--media-thumb) - var(--state-rule-width)) / 2); border-style: var(--line-style); border-color: var(--color-transparent); border-radius: 0; background: var(--media-playhead) padding-box; }
+.media-seek::-moz-range-thumb { box-sizing: border-box; width: var(--media-thumb); height: 100%; border-width: 0 calc((var(--media-thumb) - var(--state-rule-width)) / 2); border-style: var(--line-style); border-color: var(--color-transparent); border-radius: 0; background: var(--media-playhead) padding-box; }
+.media-marks, .media-wave { position: absolute; inset: 0; pointer-events: none; }
+.media-mark { position: absolute; top: 25%; bottom: 25%; width: var(--line-width); background: var(--ink-mid); }
+.media-scrub[data-wave] .media-mark { top: 0; bottom: 0; }
+.media-wave { width: 100%; height: 100%; fill: var(--ink-mid); }
+.media-wave-played { fill: var(--ink); clip-path: inset(0 calc(100% - var(--played, 0%)) 0 0); }
+
+.media-time { color: var(--ink-mid); font: var(--weight-regular) var(--fs-meta)/var(--line-ui) var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The Stage's bar: the timeline, the controls, then the chapters as a rail that scrolls sideways. */
+.media-bar { display: grid; flex: 1 1 100%; gap: var(--space-2); min-width: 0; }
+.media-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.media-controls > .media-time { margin-inline-end: auto; }
+/* Play and Pause are one width, so nothing beside the button moves when it turns. */
+.media-controls > .media-play { min-width: calc(72 * var(--space-unit)); }
+.media-speed.field { display: flex; align-items: center; gap: var(--space-2); }
+.media-speed > .field-label { color: var(--ink-mid); }
+.media-speed > select { min-height: calc(36 * var(--space-unit)); padding: 0 var(--space-2); border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-tag); background: var(--bg-raised); color: var(--ink); font: var(--weight-regular) var(--fs-meta)/var(--line-ui) var(--font-mono); font-variant-numeric: tabular-nums; }
+.media-chapters { display: flex; gap: var(--space-2); padding: var(--space-1); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.media-chapter { display: flex; flex: none; align-items: center; gap: var(--space-2); max-width: calc(280 * var(--space-unit)); font-size: var(--fs-meta); }
+.media-chapter > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-chapter[aria-current="true"] { background: var(--bg-active); }
+.media-chapter[aria-current="true"] > .media-time { color: var(--ink); }
+
+/* The well: one clip, or Before beside After. */
+.media-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.media-stage video { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; cursor: pointer; }
+.media-stage[data-pair="true"] { grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); gap: var(--space-2); padding: var(--space-2); }
+.media-side { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; margin: 0; }
+/* Before and After are facts, so they are tags. */
+.media-tag { position: absolute; top: var(--space-2); left: var(--space-2); padding: var(--space-1) var(--space-2); border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-tag); background: var(--bg-panel); color: var(--ink); font: var(--weight-semibold) var(--fs-xs)/1 var(--font-ui); }
+.media-sound { align-items: center; padding: var(--space-4); }
+.media-sound > .media-scrub { height: min(100%, calc(200 * var(--space-unit))); }
+
+/* A clip's card: how long it runs and how many chapters it names, until it plays. */
+.rich-media > video, .rich-media > .media-badge { grid-area: 1 / 1; }
+.media-badge { z-index: 1; place-self: start end; margin: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-tag); background: var(--bg-raised); color: var(--ink); font: var(--weight-regular) var(--fs-xs)/var(--line-ui) var(--font-mono); font-variant-numeric: tabular-nums; pointer-events: none; }
+/* A sound clip's card: Play, the waveform, the time. */
+.rich-media > .media-strip { display: flex; justify-self: stretch; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-3); container-type: inline-size; }
+.media-strip > .media-scrub { height: calc(40 * var(--space-unit)); }
+/* A narrow card says only how long the clip runs; the playhead says where it is. */
+@container (max-width: 24rem) { .media-strip .media-now { display: none; } }
+
+/* Two clips share a phone's width one over the other. */
+@media (max-width: 30rem) {
+  .media-stage[data-pair="true"] { grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr); }
+}
+@media (max-width: 53rem), (pointer: coarse) {
+  .media-scrub { --media-thumb: var(--rail-item-min); min-height: var(--space-12); }
+  .media-chapter { min-height: var(--rail-item-min); }
+}
+@media (forced-colors: active) {
+  .media-scrub { --media-playhead: Highlight; forced-color-adjust: none; }
+  .media-scrub::before { background: GrayText; }
+  .media-scrub::after, .media-mark { background: CanvasText; }
+  .media-wave { fill: GrayText; }
+  .media-wave-played { fill: CanvasText; }
+}

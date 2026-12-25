@@ -79,7 +79,8 @@ impl ScopedArtifact {
     }
 
     /// `Some(false)` admits by the route's allowlist; `Some(true)` admits
-    /// local Markdown or own uploads, which must be served as non-documents.
+    /// local Markdown, a local clip's WebVTT chapters or own uploads, which
+    /// must be served as non-documents.
     fn admission(
         &self,
         allowlist: &'static [&'static str],
@@ -88,7 +89,7 @@ impl ScopedArtifact {
         if mime_allowed(&self.record.mime, allowlist) {
             Some(false)
         } else if self.local_file()
-            && self.record.mime == "text/markdown"
+            && matches!(self.record.mime.as_str(), "text/markdown" | "text/vtt")
             && allowlist == MEDIA_MIME_ALLOWLIST
         {
             Some(true)
@@ -671,8 +672,9 @@ async fn fetch_artifact<R: SessionReadModel>(
             "content-type",
             HeaderValue::from_str(&mime).expect("validated media MIME"),
         );
-    } else if matches!(mime.as_str(), "text/plain" | "text/markdown") {
-        // Both the upload sniffer and local file resolver prove UTF-8 text.
+    } else if matches!(mime.as_str(), "text/plain" | "text/markdown" | "text/vtt") {
+        // The upload sniffer and local file resolver prove Markdown and plain
+        // text are UTF-8; a chapter file is read by Commander as text only.
         out.insert(
             "content-type",
             HeaderValue::from_static("text/plain; charset=utf-8"),

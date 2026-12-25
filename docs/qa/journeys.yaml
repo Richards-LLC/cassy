@@ -5510,6 +5510,9 @@ journeys:
   - hub-web/src/stage.ts
   - hub-web/src/stage.css
   - hub-web/src/stage-image.ts
+  - hub-web/src/stage-video.ts
+  - hub-web/src/stage-audio.ts
+  - hub-web/src/stage-media.css
   - hub-web/src/stage.brief.md
   - hub-web/e2e/journeys/read-history.journey.ts
   - hub-web/src/app-switcher.ts

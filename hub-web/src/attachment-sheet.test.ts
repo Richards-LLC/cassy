@@ -385,12 +385,15 @@ it("loads supported inline media into reserved space and keeps the original Open
     // An image's box is reserved by the thread's own stylesheet; the others carry theirs inline.
     expect(viewport!.style.aspectRatio || viewport!.style.height || viewport!.classList.contains("rich-inline-image")).toBeTruthy();
     await vi.waitFor(() => expect(root.querySelector(tag!)).not.toBeNull());
-    expect(root.querySelector(tag!)?.getAttribute("src")).toBe("https://files.example/evidence");
+    // A clip opens a moment in, so a phone draws that frame as its poster.
+    expect(root.querySelector(tag!)?.getAttribute("src")).toBe(tag === "video" ? "https://files.example/evidence#t=0.001" : "https://files.example/evidence");
     expect(root.querySelector("a.sheet")).toBe(sheet);
     root.remove(); document.body.append(root);
     await Promise.resolve();
     expect(resolve).toHaveBeenCalledTimes(1);
-    if (tag === "video" || tag === "audio") { expect(root.querySelector(tag)?.hasAttribute("controls")).toBe(true); expect(root.querySelector(tag)?.hasAttribute("autoplay")).toBe(false); }
+    // A sound clip's own strip stands in for the browser's controls (stage-audio.test.ts).
+    if (tag === "video") expect(root.querySelector(tag)?.hasAttribute("controls")).toBe(true);
+    if (tag === "video" || tag === "audio") expect(root.querySelector(tag)?.hasAttribute("autoplay")).toBe(false);
     root.remove();
   }
   const root = inlineAttachment(renderAttachmentSheet(document, brief), brief, async () => ({ ok: true, view: { artifact_id: brief.artifact_id, url: "javascript:alert(1)" } }));

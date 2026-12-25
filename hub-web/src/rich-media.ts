@@ -65,11 +65,27 @@ const PREVIEW_REASONS = {
   wrongFile: "The machine answered with a different file, so it wasn't shown.",
 } as const;
 
+/** A clip's card says how long it runs and how many chapters it names, until it plays. */
+async function clipBadge(viewport: HTMLElement, player: HTMLVideoElement, file: ArtifactRef, fetchView: (sibling?: string) => Promise<ArtifactViewResult | undefined>): Promise<void> {
+  const { loadChapters, timecode } = await import("./stage-video");
+  const badge = viewport.ownerDocument.createElement("span"); badge.className = "media-badge";
+  let chapters = 0;
+  const say = () => {
+    badge.textContent = [Number.isFinite(player.duration) ? timecode(player.duration) : "", chapters ? `${chapters} ${chapters === 1 ? "chapter" : "chapters"}` : ""].filter(Boolean).join(" · ");
+    badge.hidden = !badge.textContent || !player.paused;
+  };
+  for (const change of ["loadedmetadata", "durationchange", "play", "pause"]) player.addEventListener(change, say);
+  say();
+  if (player.parentElement === viewport) viewport.append(badge);
+  chapters = (await loadChapters(file, fetchView)).length; say();
+}
+
 /**
  * Tickets stay in ephemeral DOM and are never added to the reply journal.
  * `explain` words a machine refusal (its label and reach live with the caller).
+ * `fetchView` given a reference answers for the file beside this one, where the caller can.
  */
-export async function loadMedia(viewport: HTMLElement, file: ArtifactRef, fetchView: () => Promise<ArtifactViewResult | undefined>, explain: (refusal: Extract<ArtifactViewResult, { ok: false }>) => string = (refusal) => artifactOpenFailure(refusal, "that machine")): Promise<void> {
+export async function loadMedia(viewport: HTMLElement, file: ArtifactRef, fetchView: (sibling?: string) => Promise<ArtifactViewResult | undefined>, explain: (refusal: Extract<ArtifactViewResult, { ok: false }>) => string = (refusal) => artifactOpenFailure(refusal, "that machine")): Promise<void> {
   const document = viewport.ownerDocument;
   let refreshed = false;
   let resume: { time: number; playing: boolean } | undefined;
@@ -131,24 +147,26 @@ export async function loadMedia(viewport: HTMLElement, file: ArtifactRef, fetchV
         const image = document.createElement("img"); image.alt = file.name; image.width = 640; image.height = 360; image.loading = file.artifact_id.startsWith("file-") ? "eager" : "lazy"; image.decoding = "async"; image.referrerPolicy = "no-referrer"; media = image;
         image.addEventListener("load", () => showNaturalAspect(viewport, image, mime === "image/svg+xml"));
       } else {
-        const player = document.createElement(mime.startsWith("video/") ? "video" : "audio"); player.controls = true; player.preload = "none"; player.setAttribute("aria-label", file.name);
+        const player = document.createElement(mime.startsWith("video/") ? "video" : "audio"); player.controls = true; player.preload = "metadata"; player.setAttribute("aria-label", file.name);
         player.addEventListener("play", () => { wantedPlayback = true; });
         player.addEventListener("pause", () => { if (!player.error) wantedPlayback = false; });
         const restore = resume; resume = undefined;
         if (restore) player.addEventListener("loadedmetadata", () => {
           if (!viewport.isConnected || player.parentElement !== viewport) return;
           try { if (Number.isFinite(restore.time) && restore.time > 0) player.currentTime = restore.time; } catch { /* A non-seekable clip can still resume. */ }
-          player.preload = "none";
         }, { once: true });
         if (restore?.playing) restart = player;
-        else if (restore && restore.time > 0) player.preload = "metadata";
         if (player instanceof HTMLVideoElement) { player.width = 640; player.height = 360; player.playsInline = true; }
         media = player;
       }
       media.addEventListener("error", () => { void failed(); }, { once: true });
-      media.src = url.href;
+      // A clip opens a moment in, so a phone draws that frame as its poster.
+      media.src = media instanceof HTMLVideoElement ? `${url.href}#t=0.001` : url.href;
       viewport.replaceChildren(media);
       viewport.dataset.previewState = "ready";
+      // Without its studio a clip keeps the browser's own controls.
+      if (media instanceof HTMLVideoElement) void clipBadge(viewport, media, file, fetchView).catch(() => {});
+      else if (media instanceof HTMLAudioElement) { const sound = media; void import("./stage-audio").then(({ audioStrip }) => { if (sound.parentElement === viewport) audioStrip(viewport, sound, url.href); }).catch(() => {}); }
       if (restart) void restart.play().catch(() => { /* Native controls remain available. */ });
     } catch { fallback(PREVIEW_REASONS.noConnection, true); }
   };

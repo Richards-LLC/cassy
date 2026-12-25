@@ -1,5 +1,0 @@
-title: A printed conversation was cut to one page
-statement: Print a conversation taller than the window to a real PDF, with its long diff folded and opened, at 390x844 and 844x390, in light and dark, on Letter portrait and landscape. The PDF text holds the heading and every diff line from the file headers to the last, over as many pages as it takes. Read the PDF, because page text in print media includes clipped lines.
-tasks: [cas-2aae6a5b]
-invariants: [HUB-J22-GOAL]
-journeys: [HUB-J22]

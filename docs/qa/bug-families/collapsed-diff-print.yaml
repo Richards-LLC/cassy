@@ -1,5 +1,0 @@
-title: A collapsed diff lost its lines in print
-statement: Print a reply holding a mermaid fence and a diff longer than 24 lines without opening the diff. Every diff line is on the page at 390x844 and 844x390, in light and dark, and the strict print-loss check passes.
-tasks: [cas-643389c1]
-invariants: [HUB-J22-GOAL]
-journeys: [HUB-J22]

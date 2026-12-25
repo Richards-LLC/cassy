@@ -248,7 +248,7 @@ function watchPageFrames(document: Document): void {
 /** What a page may do. Never `allow-same-origin` (Commander's device key) or `allow-top-navigation`. */
 export const PAGE_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-presentation";
 /** What a reply's live HTML may do: a page's rights without pointer lock or presentation. */
-export const LIVE_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads";
+const LIVE_SANDBOX ="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads";
 /** The empty page a machine serves for live HTML (`LIVE_PAGE` in crates/cas-hub/src/visual_pages.rs). */
 export const LIVE_PAGE = "stage-live";
 

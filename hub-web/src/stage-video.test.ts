@@ -33,18 +33,23 @@ const press = (name: string) => [...stage().querySelectorAll("button")].find(but
 const slider = () => stage().querySelector<HTMLInputElement>(".media-seek")!;
 const choose = (control: HTMLInputElement | HTMLSelectElement, value: string, event: string) => { control.value = value; control.dispatchEvent(new Event(event, { bubbles: true })); };
 /** Open the Stage on `items` and let each clip's bytes arrive with its length. */
-async function show(items: Parameters<typeof openStage>[1], lengths: readonly number[]): Promise<HTMLVideoElement[]> {
+async function show(items: Parameters<typeof openStage>[1], lengths: readonly number[], prepare?: (player: HTMLVideoElement) => void): Promise<HTMLVideoElement[]> {
   const opener = document.createElement("button"); document.body.append(opener);
   openStage(opener, items, 0);
   const players = await vi.waitFor(() => { const found = [...stage().querySelectorAll("video")]; expect(found.map(player => player.hasAttribute("src"))).toEqual(lengths.map(() => true)); return found; });
-  players.forEach((player, at) => answer(player, lengths[at]!));
+  players.forEach((player, at) => { prepare?.(player); answer(player, lengths[at]!); });
   await ready();
   return players;
 }
 
 it("plays a clip from the chapters beside it: a chapter seeks, , and . step one frame, and speed and loop reach the clip", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(CHAPTERS)));
-  const [player] = await show([clip("/work/walk.mp4", "video/mp4", ["/work/walk.vtt"])], [60]);
+  let frameCallback: VideoFrameRequestCallback;
+  const present = (mediaTime: number) => frameCallback(0, { mediaTime } as VideoFrameCallbackMetadata);
+  const [player] = await show([clip("/work/walk.mp4", "video/mp4", ["/work/walk.vtt"])], [60], player => {
+    player.requestVideoFrameCallback = callback => { frameCallback = callback; return 1; };
+    player.cancelVideoFrameCallback = vi.fn();
+  });
   expect(player!.getAttribute("src")).toBe(addressOf("/work/walk.mp4"));
   expect(vi.mocked(fetch).mock.calls[0]![0]).toBe(addressOf("/work/walk.vtt"));
 
@@ -53,10 +58,26 @@ it("plays a clip from the chapters beside it: a chapter seeks, , and . step one 
   expect(stops.map(stop => [...stop.children].map(part => part.textContent))).toEqual([["0:00", "Sign in"], ["0:20", "Checkout with a saved card"], ["0:45", "Receipt"]]);
   expect(stops.map(stop => stop.getAttribute("aria-current"))).toEqual(["true", null, null]);
   expect([...stage().querySelectorAll<HTMLElement>(".media-mark")].map(mark => mark.style.left)).toEqual([`${20 / 60 * 100}%`, `${45.5 / 60 * 100}%`]);
+  present(0);
   stops[1]!.click();
+  present(20);
   expect(player!.currentTime).toBe(20);
   expect(stops.map(stop => stop.getAttribute("aria-current"))).toEqual([null, "true", null]);
   expect(slider().getAttribute("aria-valuetext")).toBe("0:20 of 1:00");
+
+  // A chapter or scrub presents a distant frame even though the clip has never played.
+  for (const [jump, target] of [[() => stops[1]!.click(), 20], [() => choose(slider(), "30", "input"), 30]] as const) {
+    for (const [direction, sign] of [["Forward", 1], ["Back", -1]] as const) {
+      jump();
+      present(target);
+      press(`${direction} one frame`);
+      expect(player!.currentTime).toBeCloseTo(target + sign / 30, 5);
+      present(target + sign / 30);
+    }
+  }
+  expect(player!.paused).toBe(true);
+  stops[1]!.click();
+  present(20);
 
   // One frame forward and back, from the Stage's keys, the slider's own and the buttons; a step holds the clip still.
   press("Play");
@@ -69,6 +90,22 @@ it("plays a clip from the chapters beside it: a chapter seeks, , and . step one 
   expect(player!.currentTime).toBeCloseTo(20 + 3 / 30, 5);
   key(","); key(","); press("Back one frame");
   expect(player!.currentTime).toBeCloseTo(20, 5);
+
+  // A seek while playing also breaks the sample pair. Consecutive playback
+  // frames after it give this 25 fps clip its own step size.
+  press("Play");
+  present(20);
+  choose(slider(), "30", "input");
+  player!.dispatchEvent(new Event("seeking"));
+  present(30);
+  key(".");
+  expect(player!.currentTime).toBeCloseTo(30 + 1 / 30, 5);
+  press("Play");
+  present(30.04);
+  player!.currentTime = 30.08;
+  present(30.08);
+  key(".");
+  expect(player!.currentTime).toBeCloseTo(30.12, 5);
 
   // Half to twice the speed, and round again.
   const speed = stage().querySelector<HTMLSelectElement>(".media-speed select")!;

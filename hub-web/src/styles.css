@@ -1760,6 +1760,9 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 @media print {
   html, body, #app { height: auto; overflow: visible; }
 
+  /* The window-high shell and its scrolling thread run on, page after page. */
+  #app :is(.conversation-shell, .conversation-main, .conversation-pane-slot, .conversation-reading.thread) { height: auto; overflow: visible; }
+
   .conversation-stage, .transcript, .transcript-diagram, .transcript-line, .attention-detail, .connection-log, .connection-log pre, .pair-details { height: auto; max-height: none; overflow: visible; }
 
   .transcript-line, .connection-log pre, .attention-payload pre { white-space: pre-wrap; overflow-wrap: anywhere; }

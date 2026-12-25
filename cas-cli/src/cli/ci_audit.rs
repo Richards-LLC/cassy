@@ -7,6 +7,7 @@
 
 mod collect;
 mod detect;
+mod landings;
 mod needs;
 mod queue;
 
@@ -313,6 +314,33 @@ fn required_lines(c: &detect::RequiredChecks) -> Vec<String> {
     lines
 }
 
+fn landing_line(l: &landings::Landings) -> String {
+    if let Some(why) = &l.unreadable {
+        return format!("  landings  unknown: {why}");
+    }
+    let flagged = l.flagged.iter().take(2).map(|f| {
+        let change = f.pr.map_or_else(|| format!("merge {}", f.commit.get(..10).unwrap_or(&f.commit)), |pr| format!("PR #{pr}"));
+        let checks: Vec<String> = f
+            .checks
+            .iter()
+            .map(|c| match (c.at_landing, c.conclusion.as_deref()) {
+                (landings::AtLanding::Pending, Some(end)) => format!("{} pending, then {end}", c.check),
+                (landings::AtLanding::Pending, None) => format!("{} pending", c.check),
+                (landings::AtLanding::Red, end) => format!("{} {}", c.check, end.unwrap_or("red")),
+                (landings::AtLanding::Missing, _) => format!("{} never reported", c.check),
+            })
+            .collect();
+        format!("; {change} {}", checks.join(", "))
+    });
+    let unknown = if l.unknown.is_empty() { String::new() } else { format!("; {} more unknown", l.unknown.len()) };
+    format!(
+        "  landings  {} of {} landed without green required checks{}{unknown}",
+        l.flagged.len(),
+        l.flagged.len() + l.green,
+        flagged.collect::<String>()
+    )
+}
+
 fn render(r: &Report) -> String {
     let f = &r.findings;
     let mut lines = Vec::new();
@@ -347,6 +375,7 @@ fn render(r: &Report) -> String {
         None => lines.push("c gates     0 vacuous passes".to_string()),
     }
     lines.extend(required_lines(&f.required_checks));
+    lines.push(landing_line(&f.landings));
     for g in f.false_greens.iter().take(2) {
         lines.push(format!("d greens    {} green {} of {} with \"{}\"", g.job, g.with_errors, g.sampled, g.example));
     }
@@ -491,6 +520,19 @@ mod tests {
     }
 
     #[test]
+    fn the_report_names_the_change_and_check_that_landed_early() {
+        let text = render(&report(&landings::tests::landed(), 0));
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "landings 5 of 9 landed without green required checks; PR #2990 Fast Validation pending, then failure; \
+                 merge m775e Full lane / Fast Validation pending, then failure; 2 more unknown"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn the_audit_counts_each_kind_of_test_smell_in_this_checkout() {
         let dir = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(dir.path()).output().unwrap().status.success());
@@ -547,16 +589,16 @@ esac
         std::fs::write(path("runs"), serde_json::json!({"workflow_runs": [run]}).to_string()).unwrap();
         std::fs::write(path("jobs"), serde_json::json!({"jobs": jobs}).to_string()).unwrap();
 
-        // About 303 calls fit in 1,200 left, but not with 1,000 kept for merges.
+        // About 305 calls fit in 1,200 left, but not with 1,000 kept for merges.
         std::fs::write(path("left"), "1200").unwrap();
         let refused = read_shared("o/r", day, day).err().expect("refused under the floor").to_string();
         assert!(refused.contains("1200 left until 4:08 PM ET, and Cassy keeps 1000"), "{refused}");
         assert_eq!(sent(), 3, "repository, one day's runs, the free quota read");
 
-        std::fs::write(path("left"), "1303").unwrap();
+        std::fs::write(path("left"), "1305").unwrap();
         let stopped = read_shared("o/r", day, day).err().expect("stopped at the floor").to_string();
         assert!(stopped.contains("Cassy keeps 1000 of the hourly quota"), "{stopped}");
-        assert!(sent() - 6 <= 1303 - 1000, "{} calls after admission", sent() - 6);
+        assert!(sent() - 6 <= 1305 - 1000, "{} calls after admission", sent() - 6);
 
         std::fs::write(path("runs"), r#"{"workflow_runs":[]}"#).unwrap();
         std::fs::write(path("left"), "4000").unwrap();

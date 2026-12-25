@@ -36,10 +36,28 @@ pub struct Snapshot {
     /// What the default branch requires; `None` in snapshots saved before it was read.
     #[serde(default)]
     pub required: Option<Required>,
-    /// Required checks reported on the head commit of each run whose label
-    /// comes from an optional job. A commit GitHub could not answer for is absent.
+    /// The same commits one by one; `None` when they or the pull requests
+    /// behind them were not read.
+    #[serde(default)]
+    pub landings: Option<Vec<Landing>>,
+    /// Every result of the required checks on each landed head, each direct
+    /// push and the head of each run whose label comes from an optional job. A commit GitHub
+    /// could not answer for is absent.
     #[serde(default)]
     pub head_checks: BTreeMap<String, Vec<HeadCheck>>,
+}
+
+/// One commit on the default branch's own line.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+pub struct Landing {
+    pub commit: String,
+    /// The pull request's head, or a direct merge's second parent.
+    pub head: Option<String>,
+    pub pr: Option<u64>,
+    /// When the pull request merged, or when GitHub created the first run of
+    /// the direct push, seconds after it. The commit date is no substitute: a
+    /// merge can wait locally for its checks.
+    pub landed_at: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -63,6 +81,10 @@ impl RequiredCheck {
     pub fn names(&self, job: &str) -> bool {
         job.strip_suffix(self.context.as_str()).is_some_and(|caller| caller.is_empty() || caller.ends_with(" / "))
     }
+
+    pub fn accepts(&self, check: &HeadCheck) -> bool {
+        self.names(&check.name) && (self.app.is_none() || self.app == check.app)
+    }
 }
 
 /// One check run, or one commit status (which names no app).
@@ -74,6 +96,10 @@ pub struct HeadCheck {
     pub app: Option<u64>,
     /// `None` while it has not finished.
     pub conclusion: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -294,7 +320,7 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
     }
     let budget = remaining_calls(&gh);
     if let Some((left, reset)) = budget {
-        let need = raw_runs.len() + raw_runs.len() / 3 + 300 + 2 * red_heads(&raw_runs);
+        let need = raw_runs.len() + raw_runs.len() / 3 + 300 + 2 * judged_heads(&raw_runs, meta["default_branch"].as_str());
         if left < need + RESERVE {
             bail!(
                 "needs about {need} GitHub API calls for {} runs; {left} left until {reset}, and Cassy keeps {RESERVE} for merges and CI. Shorten --days or rerun after the reset",
@@ -364,7 +390,11 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
     let owner = if meta["owner"]["type"].as_str() == Some("Organization") { "orgs" } else { "users" };
     let account = gh.json(&format!("{owner}/{}", repo.split('/').next().unwrap_or(repo)))?;
     snap.plan = account.and_then(|a| s(&a["plan"], "name"));
-    snap.landed_changes = landed_changes(&gh, &snap.default_branch, since, until)?;
+    let landed = landed_changes(&gh, &snap.default_branch, since, until)?;
+    snap.landed_changes = landed.as_ref().map(Vec::len);
+    if let Some(landed) = landed {
+        snap.landings = merged_pulls(&gh, &snap.default_branch, since)?.map(|pulls| landings(&landed, &pulls, &snap));
+    }
     fetch_required(&gh, &mut snap)?;
     fetch_needs(&gh, &mut snap)?;
     annotate(&gh, &mut snap)?;
@@ -381,7 +411,7 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
 }
 
 /// Unknown when a page is unreadable or the window lies over 5,000 commits back.
-fn landed_changes(gh: &Gh, branch: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result<Option<usize>> {
+fn landed_changes(gh: &Gh, branch: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result<Option<Vec<Value>>> {
     let mut commits = Vec::new();
     for page in 1..=50 {
         let got = gh.json(&format!("repos/{}/commits?sha={branch}&since={since}T00:00:00Z&per_page=100&page={page}", gh.repo))?;
@@ -395,11 +425,47 @@ fn landed_changes(gh: &Gh, branch: &str, since: NaiveDate, until: NaiveDate) -> 
 }
 
 /// Commits on the branch's own line, from its head back, dated by `until`'s end (UTC).
-fn first_parents_until(commits: &[Value], until: NaiveDate) -> usize {
+fn first_parents_until(commits: &[Value], until: NaiveDate) -> Vec<Value> {
     let by_sha: HashMap<&str, &Value> = commits.iter().filter_map(|c| Some((c["sha"].as_str()?, c))).collect();
     std::iter::successors(commits.first(), |c| by_sha.get(c["parents"][0]["sha"].as_str()?).copied())
         .filter(|c| c["commit"]["committer"]["date"].as_str().is_some_and(|date| date.get(..10).unwrap_or(date) <= until.to_string().as_str()))
-        .count()
+        .cloned()
+        .collect()
+}
+
+/// Pull requests merged into the branch and updated since the window opened;
+/// unknown when a page is unreadable or over 1,000 were updated.
+fn merged_pulls(gh: &Gh, branch: &str, since: NaiveDate) -> anyhow::Result<Option<Vec<Value>>> {
+    let (base, since) = (urlencoding::encode(branch), since.to_string());
+    let mut pulls = Vec::new();
+    for page in 1..=10 {
+        let path = format!("repos/{}/pulls?state=closed&base={base}&sort=updated&direction=desc&per_page=100&page={page}", gh.repo);
+        let Some(Value::Array(batch)) = gh.json(&path)? else { return Ok(None) };
+        let last = batch.len() < 100 || batch.last().and_then(|p| p["updated_at"].as_str()).is_some_and(|at| at < since.as_str());
+        pulls.extend(batch.into_iter().filter(|p| p["merged_at"].is_string()));
+        if last {
+            return Ok(Some(pulls));
+        }
+    }
+    Ok(None)
+}
+
+fn landings(commits: &[Value], pulls: &[Value], snap: &Snapshot) -> Vec<Landing> {
+    let by_commit: HashMap<&str, &Value> = pulls.iter().filter_map(|p| Some((p["merge_commit_sha"].as_str()?, p))).collect();
+    let h = Heur::new(snap);
+    let mut pushed: HashMap<&str, &str> = HashMap::new();
+    for r in snap.runs.iter().filter(|r| h.is_default_push(r)) {
+        let at = pushed.entry(&r.sha).or_insert(&r.created_at);
+        *at = (*at).min(&r.created_at);
+    }
+    let landing = |c: &Value| {
+        let commit = s(c, "sha").unwrap_or_default();
+        match by_commit.get(commit.as_str()) {
+            Some(p) => Landing { head: s(&p["head"], "sha"), pr: p["number"].as_u64(), landed_at: s(p, "merged_at"), commit },
+            None => Landing { head: s(&c["parents"][1], "sha"), pr: None, landed_at: pushed.get(commit.as_str()).map(|at| at.to_string()), commit },
+        }
+    };
+    commits.iter().map(landing).collect()
 }
 
 fn remaining_calls(gh: &Gh) -> Option<(usize, String)> {
@@ -410,14 +476,18 @@ fn remaining_calls(gh: &Gh) -> Option<(usize, String)> {
     Some((left, reset))
 }
 
-/// Commits whose runs are not green: each may cost a check-run and a status read.
-fn red_heads(raw_runs: &[Value]) -> usize {
-    let red = raw_runs.iter().filter(|r| matches!(r["conclusion"].as_str(), Some("failure" | "cancelled")));
-    red.filter_map(|r| r["head_sha"].as_str()).collect::<HashSet<_>>().len()
+/// Commits whose runs are not green, and each push to the default branch with
+/// the head it merged: each may cost a check-run and a status read.
+fn judged_heads(raw_runs: &[Value], default_branch: Option<&str>) -> usize {
+    let landed = |r: &Value| r["event"].as_str() == Some("push") && r["head_branch"].as_str() == default_branch;
+    let red = |r: &Value| matches!(r["conclusion"].as_str(), Some("failure" | "cancelled"));
+    let judged = raw_runs.iter().flat_map(|r| [(r, false, red(r) || landed(r)), (r, true, landed(r))]);
+    judged.filter_map(|(r, merged_head, read)| read.then_some((r["head_sha"].as_str()?, merged_head))).collect::<HashSet<_>>().len()
 }
 
 /// The checks the default branch's rules and classic protection require, then
-/// what each reported on every commit whose run label an optional job set.
+/// what each reported on every landed commit and every commit whose run label an
+/// optional job set.
 fn fetch_required(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
     let branch = urlencoding::encode(&snap.default_branch).into_owned();
     let mut required = Required::default();
@@ -441,8 +511,9 @@ fn fetch_required(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
         }
     }
     if !required.checks.is_empty() && required.unreadable.is_empty() {
-        let heads: BTreeSet<&str> =
-            snap.runs.iter().filter(|r| !detect::label_jobs(r, &required.checks).is_empty()).map(|r| r.sha.as_str()).collect();
+        let mislabelled = snap.runs.iter().filter(|r| !detect::label_jobs(r, &required.checks).is_empty()).map(|r| r.sha.as_str());
+        let landed = snap.landings.iter().flatten().flat_map(|l| l.head.as_deref().into_iter().chain(l.pr.is_none().then_some(l.commit.as_str())));
+        let heads: BTreeSet<&str> = mislabelled.chain(landed).collect();
         let heads: Vec<&str> = heads.into_iter().collect();
         let got = par(&heads, |sha| head_checks(gh, sha, &required.checks))?;
         snap.head_checks = heads.into_iter().map(str::to_string).zip(got).filter_map(|(sha, checks)| Some((sha, checks?))).collect();
@@ -479,18 +550,27 @@ fn classic_checks(v: &Value) -> Option<Vec<RequiredCheck>> {
     v["checks"].as_array()?.iter().map(|check| required_check(check, "app_id")).collect()
 }
 
-/// `None` when GitHub did not show every result on the commit.
+/// Every attempt, not only the latest; `None` when GitHub did not show them all.
 fn head_checks(gh: &Gh, sha: &str, required: &[RequiredCheck]) -> anyhow::Result<Option<Vec<HeadCheck>>> {
     let mut out = Vec::new();
-    for (path, list, name) in [("check-runs", "check_runs", "name"), ("status", "statuses", "context")] {
+    for (path, name) in [("check-runs?filter=all&", "name"), ("statuses?", "context")] {
         let mut page = 1;
         loop {
-            let Some(d) = gh.json(&format!("repos/{}/commits/{sha}/{path}?per_page=100&page={page}", gh.repo))? else { return Ok(None) };
-            let Some(batch) = d[list].as_array() else { return Ok(None) };
+            let Some(d) = gh.json(&format!("repos/{}/commits/{sha}/{path}per_page=100&page={page}", gh.repo))? else { return Ok(None) };
+            let Some(batch) = d.get("check_runs").unwrap_or(&d).as_array() else { return Ok(None) };
             out.extend(batch.iter().filter_map(|c| {
                 let name = s(c, name).filter(|name| required.iter().any(|r| r.names(name)))?;
                 let conclusion = s(c, "conclusion").or_else(|| s(c, "state").filter(|state| state != "pending"));
-                Some(HeadCheck { id: c["id"].as_u64().unwrap_or(0), name, app: c["app"]["id"].as_u64(), conclusion })
+                // A status is an event: its one time is its start and, unless pending, its end.
+                let created = s(c, "created_at");
+                Some(HeadCheck {
+                    id: c["id"].as_u64().unwrap_or(0),
+                    name,
+                    app: c["app"]["id"].as_u64(),
+                    started_at: s(c, "started_at").or_else(|| created.clone()),
+                    completed_at: s(c, "completed_at").or(created.filter(|_| conclusion.is_some())),
+                    conclusion,
+                })
             }));
             if batch.len() < 100 {
                 break;
@@ -690,7 +770,7 @@ mod tests {
         };
         let commits =
             [commit("late", 17, &["merge"]), commit("merge", 16, &["direct", "lane2"]), commit("lane2", 16, &["lane1"]), commit("lane1", 16, &["direct"]), commit("direct", 16, &["older"])];
-        assert_eq!(first_parents_until(&commits, NaiveDate::from_ymd_opt(2026, 12, 16).unwrap()), 2, "the merge and the direct commit");
+        assert_eq!(first_parents_until(&commits, NaiveDate::from_ymd_opt(2026, 12, 16).unwrap()).len(), 2, "the merge and the direct commit");
     }
 
     /// Rules and classic protection are both read; a refusal that does not say
@@ -705,15 +785,24 @@ case "$2" in
   */rules/branches/*) cat 'DIR/rules' ;;
   */protection/*) cat 'DIR/classic'; grep -q '"message"' 'DIR/classic' && exit 1; exit 0 ;;
   */jobs*) echo '{"jobs":[{"id":1,"name":"Archive","conclusion":"cancelled"},{"id":2,"name":"Full lane / Gate","conclusion":"success"}]}' ;;
-  */commits/abc/check-runs*) echo '{"check_runs":[{"id":2,"name":"Full lane / Gate","app":{"id":9},"conclusion":"success"},{"id":1,"name":"Archive","app":{"id":9},"conclusion":"cancelled"}]}' ;;
-  */commits/abc/status*) echo '{"statuses":[{"id":3,"context":"Deploy","state":"pending"}]}' ;;
-  *actions/runs*) echo '{"workflow_runs":[{"id":7,"status":"completed","conclusion":"cancelled","head_sha":"abc"}]}' ;;
+  */commits/abc/check-runs*) echo '{"check_runs":[{"id":2,"name":"Full lane / Gate","app":{"id":9},"conclusion":"success","started_at":"S","completed_at":"E"},{"id":1,"name":"Archive","app":{"id":9},"conclusion":"cancelled"}]}' ;;
+  */commits/abc/status*) echo '[{"id":4,"context":"Deploy","state":"success","created_at":"B"},{"id":3,"context":"Deploy","state":"pending","created_at":"A"}]' ;;
+  */commits/def/*|*/commits/merge/*) echo '[]' ;;
+  */commits?sha=*) cat 'DIR/commits' ;;
+  */pulls?*) echo '[{"number":5,"merged_at":"2026-12-08T09:00:00Z","merge_commit_sha":"squash","head":{"sha":"def"}},{"number":4,"merged_at":null,"merge_commit_sha":"merge"}]' ;;
+  *actions/runs*) echo '{"workflow_runs":[{"id":7,"status":"completed","conclusion":"cancelled","head_sha":"abc"},{"id":8,"status":"completed","conclusion":"success","event":"push","head_branch":"main","head_sha":"merge","created_at":"2026-12-08T10:00:03Z"},{"id":9,"status":"completed","conclusion":"success","event":"push","head_branch":"main","head_sha":"merge","created_at":"2026-12-08T10:00:02Z"}]}' ;;
   repos/*) echo '{"default_branch":"main"}' ;;
   *) echo '{}' ;;
 esac
 "#;
         crate::test_paths::warm_stub(&path("gh"), &script.replace("DIR", &dir.path().display().to_string()));
         env.set(crate::github_issue_attach::GH_BIN_ENV, path("gh"));
+        let commit = |sha: &str, parents: &[&str]| {
+            let parents: Vec<_> = parents.iter().map(|p| serde_json::json!({"sha": p})).collect();
+            serde_json::json!({"sha": sha, "parents": parents, "commit": {"committer": {"date": "2026-12-08T08:00:00Z"}}})
+        };
+        let commits = [commit("merge", &["squash", "abc"]), commit("squash", &["direct"]), commit("direct", &["older"])];
+        std::fs::write(path("commits"), serde_json::json!(commits).to_string()).unwrap();
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
         let read = |rules: &str, classic: &str| {
             std::fs::write(path("rules"), rules).unwrap();
@@ -729,8 +818,27 @@ esac
             RequiredCheck { context: "Deploy".into(), app: None },
         ]);
         assert!(required.unreadable.is_empty());
-        let heads: Vec<_> = snap.head_checks["abc"].iter().map(|c| (c.name.as_str(), c.app, c.conclusion.as_deref())).collect();
-        assert_eq!(heads, [("Full lane / Gate", Some(9), Some("success")), ("Deploy", None, None)]);
+        let heads: Vec<_> = snap.head_checks["abc"]
+            .iter()
+            .map(|c| (c.name.as_str(), c.app, c.conclusion.as_deref(), c.started_at.as_deref(), c.completed_at.as_deref()))
+            .collect();
+        assert_eq!(heads, [
+            ("Full lane / Gate", Some(9), Some("success"), Some("S"), Some("E")),
+            ("Deploy", None, Some("success"), Some("B"), Some("B")),
+            ("Deploy", None, None, Some("A"), None),
+        ]);
+        let landing = |commit: &str, head: Option<&str>, pr, at: Option<&str>| Landing {
+            commit: commit.into(),
+            head: head.map(Into::into),
+            pr,
+            landed_at: at.map(Into::into),
+        };
+        assert_eq!(snap.landings.unwrap(), [
+            landing("merge", Some("abc"), None, Some("2026-12-08T10:00:02Z")),
+            landing("squash", Some("def"), Some(5), Some("2026-12-08T09:00:00Z")),
+            landing("direct", None, None, None),
+        ]);
+        assert_eq!(snap.head_checks.keys().collect::<Vec<_>>(), ["abc", "def", "merge"], "nobody could read `direct`");
 
         for (classic, unreadable) in [
             (r#"{"message":"Branch not protected"}"#, &[][..]),

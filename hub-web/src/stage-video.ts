@@ -157,11 +157,15 @@ export function transport(document: Document, players: readonly HTMLMediaElement
     if (lead.paused) void lead.play().catch(() => { /* The button still says Play. */ });
     else lead.pause();
   };
-  // The frame a clip shows is timed as it plays: the shortest gap between two it presented.
+  // Measure frame duration from uninterrupted playback. A paused seek can present a distant frame.
   let frame = Infinity, last: number | undefined, timing = 0;
   const timed = (_now: number, presented: { mediaTime: number }) => {
-    const gap = presented.mediaTime - (last ?? presented.mediaTime); last = presented.mediaTime;
-    if (gap > 0.001) frame = Math.min(frame, gap);
+    if (lead.paused || lead.seeking) last = undefined;
+    else {
+      const gap = presented.mediaTime - (last ?? presented.mediaTime);
+      if (gap > 0.001) frame = Math.min(frame, gap);
+      last = presented.mediaTime;
+    }
     timing = video!.requestVideoFrameCallback(timed);
   };
   if (video && "requestVideoFrameCallback" in video) timing = video.requestVideoFrameCallback(timed);
@@ -173,6 +177,7 @@ export function transport(document: Document, players: readonly HTMLMediaElement
   const run = () => { draw(); loopFrame = lead.paused ? 0 : view?.requestAnimationFrame?.(run) ?? 0; };
 
   const on = (names: string, act: () => void) => { for (const name of names.split(" ")) lead.addEventListener(name, act, { signal: left }); };
+  on("pause seeking", () => { last = undefined; });
   on("play pause seeking seeked ratechange timeupdate ended", () => { follow(); draw(); });
   on("waiting", () => { stalled = true; follow(); });
   on("playing", () => { stalled = false; follow(); });

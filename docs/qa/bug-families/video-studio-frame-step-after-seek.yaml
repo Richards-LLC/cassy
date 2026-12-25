@@ -1,0 +1,5 @@
+title: Video Studio frame steps jump seconds after a seek before first playback
+statement: Open a clip with a chapter file, jump to a later chapter or scrub the timeline, and wait for the new frame. Forward and Back one frame should each move at most one frame. Timing samples must come from uninterrupted playback.
+tasks: [cas-d994f611]
+invariants: [HUB-J22-GOAL]
+journeys: [HUB-J22]

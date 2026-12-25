@@ -1357,6 +1357,7 @@ impl FactoryDaemon {
     /// registered, brief it, and record the outcome either way. SQLite
     /// contention proves nothing about the binding, so it leaves the outcome
     /// to a later poll unless this is the `last` attempt.
+    // gate-audit[last]: excluded retry selector: ends the wait and reports; accepts nothing
     pub(super) fn settle_worker_preassignment(
         &mut self,
         worker: &str,

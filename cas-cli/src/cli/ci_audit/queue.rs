@@ -15,6 +15,8 @@ use super::detect::{ident, is_red, job_secs, median, on_default_branch, round1, 
 static HOSTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(ubuntu|windows|macos)-").expect("static regex"));
 /// The most runs GitHub lists for one query; the collector asks per UTC day.
 const LISTED_PER_DAY: usize = 1000;
+/// GitHub fails a job that waits this long for a runner, so a run still queued is stuck.
+const STALE_HOURS: i64 = 24;
 
 #[derive(Serialize)]
 pub struct Queue {
@@ -30,6 +32,17 @@ pub struct Queue {
     pub peak_hosted: PeakHosted,
     pub volume: Volume,
     pub window: Window,
+    /// Runs queued over 24 hours, from any date, oldest first; null when the queue was not read.
+    pub stale_runs: Option<Vec<StaleRun>>,
+}
+
+#[derive(Serialize)]
+pub struct StaleRun {
+    pub run_id: u64,
+    pub workflow: String,
+    pub branch: Option<String>,
+    pub queued_at: DateTime<Utc>,
+    pub hours: i64,
 }
 
 #[derive(Serialize)]
@@ -186,7 +199,30 @@ pub fn measure(s: &Snapshot) -> Queue {
         peak_hosted: peak_hosted(s, &ran, &hours),
         volume: volume(s, &hours),
         window: window(s),
+        stale_runs: stale_runs(s),
     }
+}
+
+fn stale_runs(s: &Snapshot) -> Option<Vec<StaleRun>> {
+    let queued = s.queued.as_ref()?;
+    let read_at = ts(Some(&queued.read_at))?;
+    let mut stale: Vec<StaleRun> = queued
+        .runs
+        .iter()
+        .filter_map(|r| {
+            let queued_at = ts(Some(&r.queued_at))?;
+            let age = read_at - queued_at;
+            (age > chrono::Duration::hours(STALE_HOURS)).then(|| StaleRun {
+                run_id: r.id,
+                workflow: r.path.clone(),
+                branch: r.branch.clone(),
+                queued_at,
+                hours: age.num_hours(),
+            })
+        })
+        .collect();
+    stale.sort_by_key(|r| r.queued_at);
+    Some(stale)
 }
 
 /// Sweeps job starts and ends; a job ending as another starts frees its slot first.
@@ -286,6 +322,8 @@ mod tests {
         assert_eq!((v.workflows[0].branch_runs, v.workflows[0].runs_per_landed_change), (4, Some(2.0)));
         assert_eq!(v.busiest_hour.as_ref().map(|h| h.runs), Some(3));
         assert!(q.window.starts_late && q.window.cut_days.is_empty());
+        let stale: Vec<_> = q.stale_runs.iter().flatten().map(|r| (r.run_id, r.hours)).collect();
+        assert_eq!(stale, [(34748880342, 2269), (9, 24)], "a run queued exactly 24 hours is not stale");
 
         s.plan = Some("free".into());
         s.landed_changes = Some(0);
@@ -299,6 +337,7 @@ mod tests {
     fn a_snapshot_saved_before_queue_times_reports_them_unknown() {
         let q = measure(&cassy());
         assert_eq!((q.queue_minutes, q.volume.runs_per_landed_change), (None, None));
+        assert!(q.stale_runs.is_none(), "an unread queue is unknown, not empty");
         assert!(q.jobs_without_queue_time > 0 && q.jobs.iter().all(|j| j.queue_median_seconds.is_none()));
         assert!(q.peak_hosted.jobs > 0, "starts and ends alone give the peak");
     }

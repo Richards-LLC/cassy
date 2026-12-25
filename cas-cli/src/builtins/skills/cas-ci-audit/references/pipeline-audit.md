@@ -21,6 +21,7 @@ jq "$Q.jobs[:10]" "$OUT/ci-audit.json"          # median and p90 queue and run s
 jq "$Q.peak_hosted" "$OUT/ci-audit.json"        # most hosted jobs at once, when, and the plan's limit
 jq "$Q.volume" "$OUT/ci-audit.json"             # branch runs, landed changes, runs per landed change, busiest hour
 jq "$Q.window" "$OUT/ci-audit.json"             # whether the run list is whole
+jq "$Q.stale_runs" "$OUT/ci-audit.json"         # runs queued over 24 hours, from any date
 jq '.top_fixes, (.findings.critical_path[] | {workflow, wall_job, wall_job_median_minutes, queue_median_minutes})' "$OUT/ci-audit.json"
 ```
 
@@ -29,6 +30,7 @@ jq '.top_fixes, (.findings.critical_path[] | {workflow, wall_job, wall_job_media
 - `jobs_on_unknown_runners` counts jobs whose labels name neither a GitHub image nor `self-hosted`; the peak leaves them out.
 - `runs_per_landed_change` divides runs off the default branch by first-parent commits on it; `volume.workflows` splits it by workflow. `null` means nothing landed or the commits were unreadable.
 - A day in `window.cut_days` hit GitHub's 1,000-run list cap, so its volume, peak and waits are too low: use another day. `starts_late` alone is not proof of a cut, because a quiet start looks the same.
+- `stale_runs` reads GitHub's current queue, not the window. `null` means it was not read. A listed run with no jobs holds no runner; confirm with `gh api "repos/$R/actions/runs/<id>/jobs"` before blaming it for waits.
 
 The full-suite count and sections 2 to 4 need runner names, failing steps and commits per job. Read the same window's runs, then every job (one paginated API call per run):
 

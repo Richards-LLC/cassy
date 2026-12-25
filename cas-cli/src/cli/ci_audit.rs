@@ -424,6 +424,14 @@ fn queue_lines(q: &queue::Queue) -> Vec<String> {
             ));
         }
     }
+    lines.push(match q.stale_runs.as_deref() {
+        None => "  stuck     unknown: the queued runs were not read".to_string(),
+        Some([]) => "  stuck     0 runs queued over 24 hours".to_string(),
+        Some(stale) => {
+            let ids: Vec<String> = stale.iter().map(|r| r.run_id.to_string()).collect();
+            format!("  stuck     {} runs queued over 24 hours, oldest since {}: {}", ids.len(), at(stale[0].queued_at), ids.join(", "))
+        }
+    });
     let p = &q.peak_hosted;
     let when = p.at.map(|t| format!(" at {}, {} runs created that hour", at(t), p.runs_that_hour)).unwrap_or_default();
     let unplaced = if p.jobs_on_unknown_runners > 0 { format!("; {} jobs on unknown runners", p.jobs_on_unknown_runners) } else { String::new() };
@@ -466,6 +474,7 @@ mod tests {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(flat.contains("hosted peak 3 of plan limit unknown; cut the 2.5 branch runs per landed change"), "{text}");
         assert!(flat.contains("peak 3 jobs, plan limit unknown at Dec 16, 10:10 AM ET, 2 runs created that hour"), "{text}");
+        assert!(flat.contains("stuck 2 runs queued over 24 hours, oldest since Sep 13, 5:03 AM ET: 34748880342, 9"), "{text}");
         assert!(flat.contains("oldest run Dec 16, 9:00 AM ET, after the window opened"), "{text}");
         assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
     }

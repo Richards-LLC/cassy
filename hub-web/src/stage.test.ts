@@ -4,6 +4,16 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { ArtifactViewResult } from "./artifact-open";
 import { openStage, registerStageViewer, type StageItem } from "./stage";
 
+// The PDF viewer's contract without pdf.js: it draws into the viewport it was given once its bytes arrive, unless it was unmounted first.
+const pdf = vi.hoisted(() => ({ mounted: 0, arrive: () => {}, unmount: vi.fn() }));
+vi.mock("./rich-pdf", () => ({
+  mountPdfViewer: (viewport: HTMLElement) => {
+    let left = false; pdf.mounted += 1;
+    const ready = new Promise<void>(resolve => { pdf.arrive = () => { if (!left && viewport.isConnected) viewport.replaceChildren("PDF pages"); resolve(); }; });
+    return { ready, unmount: () => { left = true; pdf.unmount(); } };
+  },
+}));
+
 // jsdom has no modal dialog: the stubs open and close it and fire `close` as a browser does.
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -122,6 +132,52 @@ it("never lets a viewer the Stage has left draw over its successor, and a later 
   expect(stage().querySelector<HTMLElement>(".stage-filmstrip")!.hidden).toBe(true);
   stage().close();
   expect(unmount).toHaveBeenCalledTimes(1);
+});
+
+it("stops an item left while it loads, and gives it nowhere to draw over its successor", async () => {
+  const { opener } = page();
+  const typed = (name: string, mime: string) => item(name, { kind: undefined, file: { artifact_id: name, name, mime, size_bytes: 1, sha256: "" } });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  const successor = async () => {
+    await settle();
+    expect(text(".stage-title")).toBe("shot.txt");
+    expect(text(".stage-viewport")).toBe("shot.txt at https://files.example/shot.txt");
+    expect(text(".stage-tools")).toBe("");
+    expect(stage().dataset.state).toBe("ready");
+  };
+
+  // A PDF still downloading when the reader steps on: the step stops it, and its pages never arrive in the next item's well.
+  openStage(opener, [typed("report.pdf", "application/pdf"), item("shot.txt")], 0);
+  await vi.waitFor(() => expect(pdf.mounted).toBe(1));
+  key("ArrowRight");
+  expect(pdf.unmount).toHaveBeenCalled();
+  await ready(); pdf.arrive(); await successor();
+  // Closing the Stage stops one too.
+  openStage(opener, [typed("report.pdf", "application/pdf")], 0);
+  await vi.waitFor(() => expect(pdf.mounted).toBe(2));
+  pdf.unmount.mockClear(); stage().close();
+  expect(pdf.unmount).toHaveBeenCalled();
+
+  // A clip that has not answered stops buffering.
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  openStage(opener, [typed("clip.webm", "video/webm"), item("shot.txt")], 0);
+  const clip = await vi.waitFor(() => { const player = stage().querySelector("video")!; expect(player.getAttribute("src")).toBe("https://files.example/clip.webm"); return player; });
+  key("ArrowRight");
+  expect(clip.hasAttribute("src")).toBe(false);
+  await ready(); await successor();
+  stage().close();
+
+  // A viewer that ignores the signal and draws late writes only to the well and the bar that left with it.
+  let arrive!: () => void;
+  registerStageViewer("late", async (viewport, _item, host) => {
+    await new Promise<void>(resolve => { arrive = resolve; });
+    viewport.replaceChildren("late pages"); host.tools.replaceChildren("late tools");
+  });
+  openStage(opener, [item("slow.bin", { kind: "late" }), item("shot.txt")], 0);
+  await vi.waitFor(() => expect(arrive).toBeTypeOf("function"));
+  key("ArrowRight"); await ready();
+  arrive(); await successor();
 });
 
 it("is the only full-size viewer: the image dialog and the file dialog it replaced are gone", () => {

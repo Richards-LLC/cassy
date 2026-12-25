@@ -13,11 +13,16 @@ function picture(document: Document, source: StageSource): HTMLImageElement {
   return image;
 }
 
-/** The image is in the document first, so its bytes arrive at a node that is already laid out. */
-function loaded(image: HTMLImageElement, url: string): Promise<void> {
+/**
+ * The image is in the document first, so its bytes arrive at a node that is already laid out.
+ * A picture the Stage leaves before it arrives stops downloading.
+ */
+function loaded(image: HTMLImageElement, url: string, left: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    image.onload = () => resolve();
-    image.onerror = () => reject(new Error("Image unavailable"));
+    const leave = () => { image.removeAttribute("src"); reject(new Error("Image left")); };
+    image.onload = () => { left.removeEventListener("abort", leave); resolve(); };
+    image.onerror = () => { left.removeEventListener("abort", leave); reject(new Error("Image unavailable")); };
+    left.addEventListener("abort", leave, { once: true });
     image.src = url;
   });
 }
@@ -136,7 +141,7 @@ export async function imageViewer(viewport: HTMLElement, item: StageItem, host: 
   document.defaultView?.addEventListener("resize", draw, { signal: host.signal });
 
   viewport.replaceChildren(canvas); host.tools.replaceChildren(bar);
-  await loaded(image, url);
+  await loaded(image, url, host.signal);
   magnified.src = url; ready = true; draw();
   return {
     help: "+ − zoom · 0 fit · 1 actual size · Shift + arrows pan",
@@ -166,5 +171,5 @@ export async function compareViewer(viewport: HTMLElement, item: StageItem, host
     return frame;
   });
   viewport.replaceChildren(imageCompare(frames[0]!, frames[1]!));
-  await Promise.all(frames.map((frame, at) => loaded(frame.querySelector("img")!, urls[at]!)));
+  await Promise.all(frames.map((frame, at) => loaded(frame.querySelector("img")!, urls[at]!, host.signal)));
 }

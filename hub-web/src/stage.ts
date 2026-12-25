@@ -43,7 +43,12 @@ export interface StageViewer {
   help?: string;
 }
 
-/** Draws one item into `viewport`; a rejection is shown as the item's failure. */
+/**
+ * Draws one item into `viewport`; a rejection is shown as the item's failure.
+ * `viewport` and `host.tools` belong to this one showing of the item: once the
+ * Stage moves on they are out of the document, so a late write lands nowhere.
+ * A viewer still stops its own downloads and timers when `host.signal` aborts.
+ */
 export type StageViewerFactory = (viewport: HTMLElement, item: StageItem, host: StageHost) => StageViewer | void | Promise<StageViewer | void>;
 
 const viewers = new Map<string, StageViewerFactory>();
@@ -77,6 +82,8 @@ registerStageViewer("pdf", async (viewport, item, host) => {
   const { mountPdfViewer } = await import("./rich-pdf");
   if (host.signal.aborted) return;
   const viewer = mountPdfViewer(viewport, { url, name: item.file.name }, { density: host.density });
+  // Leaving the item or the Stage stops the download and the parse at once.
+  host.signal.addEventListener("abort", viewer.unmount, { once: true });
   try { await viewer.ready; } catch (error) { viewer.unmount(); throw error; }
   return { unmount: viewer.unmount };
 });
@@ -85,13 +92,16 @@ for (const tag of ["video", "audio"] as const) registerStageViewer(tag, async (v
   const player = viewport.ownerDocument.createElement(tag);
   player.controls = true; player.preload = "metadata"; player.setAttribute("aria-label", item.file.name);
   if (player instanceof HTMLVideoElement) player.playsInline = true;
+  const stop = () => { player.pause(); player.removeAttribute("src"); player.load(); };
   const loaded = new Promise<void>((resolve, reject) => {
     player.addEventListener("loadedmetadata", () => resolve(), { once: true });
     player.addEventListener("error", () => reject(new Error("Clip unavailable")), { once: true });
+    // A clip left before it answered stops buffering.
+    host.signal.addEventListener("abort", () => { stop(); reject(new Error("Clip left")); }, { once: true });
   });
   player.src = url; viewport.replaceChildren(player);
   await loaded;
-  return { unmount: () => { player.pause(); player.removeAttribute("src"); player.load(); } };
+  return { unmount: stop };
 });
 
 /** A comparison is named for both of its pictures. */
@@ -125,12 +135,12 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
   const original = button("btn btn-quiet", "Open original");
   const close = button("btn btn-secondary", "Close");
   const head = element("header", "stage-head"); head.append(names, original, close);
-  const viewport = element("div", "stage-viewport");
+  let viewport = element("div", "stage-viewport");
   const status = element("p", "stage-status"); status.setAttribute("role", "status");
   const retry = button("btn btn-secondary stage-retry", "Try again"); retry.hidden = true;
   const notice = element("div", "stage-notice"); notice.append(status, retry);
   const well = element("div", "stage-well"); well.append(viewport, notice);
-  const tools = element("div", "stage-tools");
+  let tools = element("div", "stage-tools");
   const note = element("p", "stage-note"); note.setAttribute("role", "status");
   const film = element("div", "stage-filmstrip"); film.setAttribute("role", "group"); film.setAttribute("aria-label", "Items in this turn");
   const help = element("p", "stage-help", HELP);
@@ -168,7 +178,10 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     const item = items[index]!;
     // Focus inside a viewer leaves with it; the keyboard stays in the dialog.
     const held = viewport.contains(document.activeElement) || tools.contains(document.activeElement);
-    unmount(); viewport.replaceChildren(); tools.replaceChildren();
+    unmount();
+    // Each showing gets a well and a bar of its own: a viewer the Stage has left keeps only the nodes that left with it.
+    const fresh = element("div", "stage-viewport"), bar = element("div", "stage-tools");
+    viewport.replaceWith(fresh); tools.replaceWith(bar); viewport = fresh; tools = bar;
     if (held) (film.hidden ? close : tiles[index]!).focus({ preventScroll: true });
     title.textContent = nameOf(item);
     position.textContent = `${index + 1} / ${items.length}`;
@@ -179,7 +192,7 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     const mine = life = new AbortController();
     const current = () => !closed && turn === generation;
     const host: StageHost = {
-      density: "stage", tools, signal: mine.signal, step,
+      density: "stage", tools: bar, signal: mine.signal, step,
       url: async (source = item) => {
         const result = await source.fetchView();
         // A viewer the Stage has moved on from stops here, before it draws over its successor.
@@ -190,7 +203,7 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     const factory = viewers.get(kindOf(item));
     try {
       if (!factory) throw new Error("No viewer");
-      const mounted = (await factory(viewport, item, host)) ?? undefined;
+      const mounted = (await factory(fresh, item, host)) ?? undefined;
       if (!current()) { mounted?.unmount?.(); return; }
       viewer = mounted;
       dialog.dataset.state = "ready"; status.textContent = "";

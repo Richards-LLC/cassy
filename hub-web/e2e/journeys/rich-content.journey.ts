@@ -746,8 +746,8 @@ for (const variant of variants) {
 
         // Onion skin fades the whole of After over Before; the slider is its opacity.
         const stageEl = compare.locator(".image-compare-stage");
-        const sample = async (fx: number, fy: number) => {
-          const shot = await stageEl.screenshot();
+        const sample = async (fx: number, fy: number, target = stageEl) => {
+          const shot = await target.screenshot();
           return page.evaluate(async ([data, px, py]: [string, number, number]) => {
             const img = new Image(); img.src = data; await img.decode();
             const canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
@@ -793,6 +793,21 @@ for (const variant of variants) {
         await expect(viewer).toBeVisible(); await expect(viewer.getByRole("img", { name: "After: conversation" })).toBeVisible();
         const large = viewer.getByRole("group", { name: "Before and after screenshots" });
         for (const mode of ["2-up", "Onion skin", "Difference"]) await expect(large.getByRole("button", { name: mode, exact: true })).toHaveAttribute("aria-pressed", "false");
+        // Swiped all the way to After, the bars beside the narrower After are the well's ground: Before never shows through them.
+        const largeStage = large.locator(".image-compare-stage");
+        const room = (await largeStage.boundingBox())!;
+        const [beforeWide, afterWide] = [640, 320].map(width => width * Math.min(room.width / width, room.height / 360)) as [number, number];
+        // On the phone After stands as wide as Before, so there is no bar to read.
+        if (beforeWide - afterWide > 40) {
+          const between = 0.5 - (beforeWide + afterWide) / 4 / room.width;
+          const largeSlider = large.getByRole("slider", { name: "Before and after divider" });
+          await largeSlider.focus(); await page.keyboard.press("Home");
+          const alone = await sample(between, 0.75, largeStage);
+          expect(alone[2] - alone[1], "with After swiped away the point is Before's purple").toBeGreaterThan(80);
+          await page.keyboard.press("End");
+          const bar = await sample(between, 0.75, largeStage);
+          expect(Math.max(...bar) - Math.min(...bar), "After's bar hides Before").toBeLessThanOrEqual(25);
+        }
         await large.getByRole("button", { name: "2-up", exact: true }).click();
         const [largeBefore, largeAfter] = [(await large.getByRole("img", { name: "Before: conversation" }).boundingBox())!, (await large.getByRole("img", { name: "After: conversation" }).boundingBox())!];
         if (isPhone) expect(Math.abs(largeBefore.y + largeBefore.height - largeAfter.y)).toBeLessThanOrEqual(1);

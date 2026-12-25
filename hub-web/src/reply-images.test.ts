@@ -71,3 +71,32 @@ it("opens a reply's pictures and file cards in one Stage, in the order drawn, wi
   root.querySelector<HTMLButtonElement>('[aria-label="Open shot.png"]')!.click();
   expect(await shown()).toEqual(["shot.png", "5 / 5"]);
 });
+
+it("keeps a file card in its reply's filmstrip when the bubble is redrawn around it", async () => {
+  const resolve = vi.fn(async (reference: string) => ({ ok: true as const, view: { artifact_id: reference, url: `https://machine.test/${reference}`, ...(reference.startsWith("file-") ? { name: "shot.png", mime: "image/png" } : {}) } }));
+  const draw = () => {
+    const bubble = reply("![Home](a.png)\n\n/repo/shot.png"); bubble.className = "conversation-turn";
+    const nodes = [...bubble.children] as HTMLElement[];
+    hydrateReplyImages(nodes, resolve); hydrateReplyFiles(nodes, resolve);
+    return bubble;
+  };
+  const first = draw(); document.body.append(first);
+  const card = await vi.waitFor(() => { const drawn = first.querySelector<HTMLElement>(".reply-file-card"); expect(drawn).not.toBeNull(); return drawn!; });
+  // A receipt redraws the bubble; the card is moved into the new one with its preview intact (conversation-view.ts).
+  const second = draw();
+  second.querySelector(".reply-file-pending")!.replaceWith(card); first.replaceWith(second);
+  const picture = second.querySelector<HTMLElement>(".markdown-image")!;
+  await vi.waitFor(() => expect(picture.querySelector("img")!.getAttribute("src")).toBeTruthy());
+  picture.querySelector("img")!.dispatchEvent(new Event("load"));
+
+  const stage = () => document.querySelector<HTMLDialogElement>("dialog.stage");
+  const tiles = async () => {
+    await vi.waitFor(() => expect(stage()?.open).toBe(true));
+    return [stage()!.querySelector(".stage-position")!.textContent, ...[...stage()!.querySelectorAll(".stage-tile")].map(tile => tile.getAttribute("aria-label"))];
+  };
+  card.querySelector<HTMLButtonElement>('[aria-label="Open shot.png"]')!.click();
+  expect(await tiles()).toEqual(["2 / 2", "Home, 1 of 2", "shot.png, 2 of 2"]);
+  stage()!.close();
+  picture.click();
+  expect(await tiles()).toEqual(["1 / 2", "Home, 1 of 2", "shot.png, 2 of 2"]);
+});

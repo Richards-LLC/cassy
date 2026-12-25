@@ -16,7 +16,12 @@ import type { StageItem, StageSource } from "./stage";
 /** A reply's openers and what each shows, so its pictures and file cards share the Stage's filmstrip. */
 type Openers = Map<HTMLElement, () => StageItem | undefined>;
 const replyOpeners = new WeakMap<readonly HTMLElement[], Openers>();
+/** The rendering each opener was drawn by. A card outlives it when its bubble is redrawn around it. */
+const drawnBy = new WeakMap<HTMLElement, Openers>();
 const pairs = new WeakMap<Element, StageItem>();
+/** What holds one reply's pictures and cards: a turn's bubble, or a Markdown file drawn as a document. */
+const REPLY = ".reply-markdown-document, .conversation-turn";
+const OPENER = ".markdown-image, .reply-file-card";
 
 function openersOf(nodes: readonly HTMLElement[]): Openers {
   let openers = replyOpeners.get(nodes);
@@ -24,13 +29,25 @@ function openersOf(nodes: readonly HTMLElement[]): Openers {
   return openers;
 }
 
-/** The reply's items in the order drawn, and where the pressed one sits among them. */
-function replyStage(openers: Openers, pressed: HTMLElement): { items: StageItem[]; index: number } {
-  const drawn = [...openers.keys()].filter(node => node.isConnected)
-    .sort((a, b) => a.compareDocumentPosition(b) & 4 /* b follows a */ ? -1 : 1);
+function register(openers: Openers, node: HTMLElement, item: () => StageItem | undefined): void {
+  openers.set(node, item); drawnBy.set(node, openers);
+}
+
+/**
+ * The reply's items in the order drawn, and where the pressed one sits among
+ * them. The reply is read from the page as it stands, so a card kept through a
+ * redraw of its bubble still walks with the pictures drawn around it; nodes
+ * outside any bubble fall back to the rendering that drew the pressed one.
+ */
+function replyStage(pressed: HTMLElement): { items: StageItem[]; index: number } {
+  const reply = pressed.closest(REPLY);
+  const drawn = reply
+    ? [...reply.querySelectorAll<HTMLElement>(OPENER)].filter(node => drawnBy.has(node) && node.closest(REPLY) === reply)
+    : [...drawnBy.get(pressed)?.keys() ?? []].filter(node => node.isConnected)
+      .sort((a, b) => a.compareDocumentPosition(b) & 4 /* b follows a */ ? -1 : 1);
   const items: StageItem[] = []; let index = 0;
   for (const node of drawn) {
-    const item = openers.get(node)!();
+    const item = drawnBy.get(node)!.get(node)!();
     if (!item) continue;
     // Both halves of a comparison open the one comparison.
     let at = items.indexOf(item);
@@ -176,7 +193,7 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachi
         if (result?.ok) button.querySelector("img")!.src = result.view.url; else showAsText(button);
       }, () => showAsText(button));
     }
-    openers.set(button, () => {
+    register(openers, button, () => {
       if (!ready(button)) return undefined;
       const compare = button.closest(".image-compare");
       const [before, after] = compare ? [...compare.querySelectorAll<HTMLElement>(".markdown-image")] : [];
@@ -188,7 +205,7 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachi
     button.onclick = event => {
       if (!ready(button)) return;
       event.preventDefault();
-      const { items, index } = replyStage(openers, button);
+      const { items, index } = replyStage(button);
       void import("./stage").then(({ openStage }) => openStage(button, items, index));
     };
   }
@@ -259,10 +276,10 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
         return current?.ok && (!current.view.expires_at || Date.parse(current.view.expires_at) > Date.now())
           ? Promise.resolve(current) : view();
       };
-      const preview = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(openers, preview).items });
+      const preview = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(preview).items });
       preview.classList.add("reply-file-card");
       // The card's own picture, or a PDF's first page, is its filmstrip tile.
-      openers.set(preview, () => ({ file, fetchView: view, thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src }));
+      register(openers, preview, () => ({ file, fetchView: view, thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src }));
       preview.dataset.filePath = holder.dataset.filePath!;
       const original = [...holder.childNodes];
       const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
@@ -277,7 +294,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
       const open = document.createElement("button"); open.type = "button"; open.className = "btn"; open.textContent = "Open"; open.setAttribute("aria-label", `Open ${file.name}`);
       const copy = document.createElement("button"); copy.type = "button"; copy.className = "btn"; copy.textContent = "Copy path"; copy.setAttribute("aria-label", `Copy path for ${file.name}`);
       open.onclick = () => {
-        const { items, index } = replyStage(openers, preview);
+        const { items, index } = replyStage(preview);
         void import("./stage").then(({ openStage }) => openStage(open, items, index)).catch(() => { open.textContent = "Try Open again"; });
       };
       copy.onclick = () => {

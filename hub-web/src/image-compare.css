@@ -24,3 +24,4 @@ span.image-compare[data-layout="difference"] .image-compare-slider { visibility:
 .contact-sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: var(--space-2); width: min(100%, 40rem); margin-block: var(--space-2); }
 /* Every cell is one shape, so the sheet is an even grid that holds still while pictures of any shape load into it. */
 span.contact-sheet > .markdown-image { width: 100%; aspect-ratio: 4 / 3; margin: 0; }
+.contact-sheet-source { grid-column: 1 / -1; overflow-wrap: anywhere; }

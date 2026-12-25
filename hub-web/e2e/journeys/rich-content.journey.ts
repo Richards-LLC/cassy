@@ -593,6 +593,41 @@ for (const variant of variants) {
         await expect(viewer).toBeHidden();
         await expect(opener).toBeFocused();
       });
+      await journey.stage("Read each refused contact-sheet source and open the remaining picture", async () => {
+        const refused = ["![Gone one](/repo/a.png)", "![Gone two](/repo/b.png)", "![Gone three](/repo/c.png)"];
+        for (const mixed of [false, true]) {
+          const title = mixed ? "One picture available" : "All pictures refused";
+          const lines = mixed ? [refused[0]!, `![Remaining picture](${shown})`, refused[2]!] : refused;
+          hub.supervisorSays(PELICAN, `${title}\n\n${lines.join("\n")}`);
+          const reply = log.locator(".conversation-turn").filter({ hasText: title });
+          const remaining = reply.getByRole("button", { name: "Remaining picture. Enlarge image" });
+          const refusedLines = lines.filter(line => refused.includes(line));
+          for (const line of refusedLines) await expect(reply).toContainText(line);
+          await expect(reply.locator(".markdown-image")).toHaveCount(mixed ? 1 : 0);
+          if (mixed) await expect(remaining).toHaveAttribute("data-state", "ready");
+          await reply.screenshot({ path: testInfo.outputPath(`contact-sheet-${mixed ? "mixed" : "refused"}.png`) });
+          const groups = reply.getByRole("group", { name: /^\d+ images?$/ });
+          await expect(groups).toHaveCount(mixed ? 1 : 0);
+          if (mixed) await expect(groups).toHaveAccessibleName("1 image");
+
+          let bottom = -Infinity;
+          for (const line of refusedLines) {
+            const source = reply.getByText(line, { exact: true });
+            await expect(source).toBeVisible();
+            const box = (await source.boundingBox())!;
+            expect(box.y).toBeGreaterThanOrEqual(bottom);
+            bottom = box.y + box.height;
+            expect(await source.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+          }
+          if (mixed) {
+            await remaining.click();
+            const stage = page.getByRole("dialog", { name: "Remaining picture", exact: true });
+            await expect(stage.getByRole("img", { name: "Remaining picture", exact: true })).toBeVisible();
+            await page.keyboard.press("Escape");
+            await expect(remaining).toBeFocused();
+          }
+        }
+      });
     });
   });
 }

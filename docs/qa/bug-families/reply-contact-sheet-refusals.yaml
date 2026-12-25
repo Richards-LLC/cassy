@@ -1,0 +1,5 @@
+title: Refused contact-sheet sources merged into one line
+statement: When a machine refuses reply images in a contact sheet, each source gets its own wrapping row. A mixed sheet counts its remaining images and opens them in the Stage. An all-refused sheet has no image-group label.
+tasks: [cas-bd380ab1]
+invariants: [HUB-J22-REPLY-IMAGES]
+journeys: [HUB-J22]

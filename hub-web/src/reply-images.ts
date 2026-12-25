@@ -105,9 +105,24 @@ export function showNaturalAspect(box: HTMLElement, image: HTMLImageElement, vec
 }
 
 function showAsText(button: HTMLElement): void {
+  const source = button.dataset.imageSource ?? "";
+  const sheet = button.parentElement;
+  if (sheet?.matches(".contact-sheet")) {
+    const row = button.ownerDocument.createElement("span");
+    row.className = "contact-sheet-source";
+    row.textContent = source;
+    button.replaceWith(row);
+    const count = sheet.querySelectorAll(":scope > .markdown-image").length;
+    if (count) sheet.setAttribute("aria-label", count === 1 ? "1 image" : `${count} images`);
+    else {
+      sheet.removeAttribute("aria-label");
+      sheet.removeAttribute("role");
+    }
+    return;
+  }
   const compare = button.closest(".image-compare");
   if (compare) compare.replaceWith(...compare.querySelectorAll(".markdown-image"));
-  button.replaceWith(button.ownerDocument.createTextNode(button.dataset.imageSource ?? ""));
+  button.replaceWith(button.ownerDocument.createTextNode(source));
 }
 
 function watchImage(button: HTMLElement): void {

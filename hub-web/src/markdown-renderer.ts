@@ -412,8 +412,11 @@ function renderBlocks(document: Document, source: string, quoteDepth: number): H
       const fence = FENCE.exec(line)!;
       const info = fence[2]!.trim();
       const [tag = "", ...metadata] = info.split(/\s+/);
-      const filename = metadata.join(" ").replace(/^(?:title|filename)=["']?(.*?)["']?$/, "$1") || undefined;
       const language = tag.toLowerCase();
+      // `html live`, `live-html` and `artifact-html` run as a page; a plain `html` fence stays code.
+      const live = language === "live-html" || language === "artifact-html" || language === "html" && metadata[0]?.toLowerCase() === "live";
+      if (live && language === "html") metadata.shift();
+      const filename = metadata.join(" ").replace(/^(?:title|filename)=["']?(.*?)["']?$/, "$1") || undefined;
       index += 1;
       const start = index;
       while (index < lines.length && !closesFence(lines[index]!, fence[1]!)) index += 1;
@@ -421,9 +424,11 @@ function renderBlocks(document: Document, source: string, quoteDepth: number): H
       // bytes inside the source, including CRLF, tabs and blank lines, survive.
       const literal = index > start ? parts.slice(start * 2, (index - 1) * 2 + 1).join("") : "";
       if (index < lines.length) index += 1;
-      const { frame, pre } = createCodeFrame(document, { source: literal, language: tag, filename });
+      const { frame, pre } = createCodeFrame(document, { source: literal, language: live ? "html" : tag, filename });
       nodes.push(frame);
-      if (["mermaid", "diff", "patch", "chart"].includes(language)) {
+      // A deck's files and live HTML's page come from the reply's machine: they draw when the reply is hydrated.
+      if (live || language === "deck") pre.dataset.fence = live ? "live" : "deck";
+      else if (["mermaid", "diff", "patch", "chart"].includes(language)) {
         void import("./rich-code").then(({ enhanceCode }) => enhanceCode(pre, language)).catch(() => { pre.dataset.richState = "fallback"; });
       }
       continue;

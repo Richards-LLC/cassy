@@ -20,6 +20,9 @@
 //!   would open.
 //! - The hub adds [`STAGE_BRIDGE`] to each HTML document it serves here, so
 //!   Commander can size the frame to the page.
+//! - A reply's live HTML has no bytes on the machine: its ticket opens
+//!   [`LIVE_PAGE`], an empty document under the same policy, and nothing beside
+//!   it. The bridge writes the HTML its framing Commander posts to it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -55,6 +58,11 @@ pub(crate) fn page_csp(frame_ancestor: &str) -> String {
 /// `{stage: 1, type: "size", height}` to the framing Commander as the page
 /// resizes, and takes `{stage: 1, type: "scheme", scheme}` from it.
 const STAGE_BRIDGE: &str = include_str!("stage_bridge.js");
+
+/// The page a ticket opens for a reply's live HTML: no artifact and no file.
+/// The hub serves it as a doctype and the bridge, which takes the HTML from
+/// the Commander that frames it, so the hub stores and receives none of it.
+pub(crate) const LIVE_PAGE: &str = "stage-live";
 
 /// A theme's scene policy (cas-0625), its own literal so the page policy can
 /// change without moving it: inline script in a sandbox with no

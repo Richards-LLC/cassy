@@ -9,9 +9,26 @@
   new ResizeObserver(() => {
     parent.postMessage({ stage: 1, type: "size", height: Math.ceil(root.getBoundingClientRect().height) }, "*");
   }).observe(root);
+  // A live page (`/v1/pages/{ticket}/stage-live`) is served empty. It asks the
+  // Commander that frames it for the reply's HTML once; the document it then
+  // writes must not ask again.
+  const live = /\/stage-live$/.test(location.pathname) && !self.stageLive;
+  if (live) parent.postMessage({ stage: 1, type: "live" }, "*");
   addEventListener("message", event => {
     const data = event.data;
-    if (event.source !== parent || !data || data.stage !== 1 || data.type !== "scheme") return;
+    if (event.source !== parent || !data || data.stage !== 1) return;
+    if (live && data.type === "document" && typeof data.html === "string") {
+      // The HTML replaces this document in the same opaque origin, under the
+      // same response policy. Writing it drops this script's listeners, so the
+      // bridge goes back in after the doctype, where the hub puts it in a page.
+      const at = /^\s*(?:<!doctype[^>]*>)?/i.exec(data.html)[0].length;
+      self.stageLive = true;
+      document.open();
+      document.write(data.html.slice(0, at) + "<script>" + bridge.textContent + "<" + "/script>" + data.html.slice(at));
+      document.close();
+      return;
+    }
+    if (data.type !== "scheme") return;
     const scheme = data.scheme;
     if (scheme !== "light" && scheme !== "dark") return;
     // A page the hub served for one scheme carries the hub's own rule next to

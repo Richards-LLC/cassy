@@ -512,3 +512,35 @@ it("upgrades admitted bare, code and file URL paths while preserving refused mar
   await vi.waitFor(() => expect([...root.querySelectorAll(".reply-file-card commander-media-preview > :is(video, audio, img)")].map(node => node.tagName)).toEqual(["VIDEO", "VIDEO", "AUDIO", "AUDIO", "IMG", "IMG"]));
   root.remove();
 });
+
+it("leaves a deck or live HTML fence as source until a machine answers, and keeps the source when the deck is malformed or the machine serves no live page", async () => {
+  const { hydrateReplyFences } = await import("./reply-images");
+  const root = document.createElement("div");
+  const deck = JSON.stringify([{ kind: "diff", source: "-a\n+b", title: "The change" }]);
+  root.append(...renderMarkdown(document, `\`\`\`deck Walkthrough\n${deck}\n\`\`\`\n\n\`\`\`deck\n[{"src":"ftp://nowhere"}]\n\`\`\`\n\n\`\`\`html live Explorer\n<h1>Hi</h1>\n\`\`\`\n\n\`\`\`html\n<h1>Plain</h1>\n\`\`\``));
+  document.body.append(root);
+  const sources = [...root.querySelectorAll<HTMLElement>("pre")];
+  // Nothing draws, and no script chunk is asked for, without a machine: a plain `html` fence is never a page.
+  expect(sources.map(pre => pre.dataset.fence)).toEqual(["deck", "deck", "live", undefined]);
+  expect(root.querySelectorAll("iframe, .rich-deck")).toHaveLength(0);
+  hydrateReplyFences([root], async () => ({ ok: false, status: 404 }));
+  await vi.waitFor(() => expect(sources.map(pre => pre.dataset.richState)).toEqual([undefined, "fallback", "fallback", undefined]));
+  expect(root.querySelector(".rich-deck")!.textContent).toBe("Walkthrough1 itemPlay deck1The change");
+  expect(sources.map(pre => pre.hidden)).toEqual([true, false, false, false]);
+  expect(root.querySelector("iframe")).toBeNull();
+  root.remove();
+});
+
+it("draws every chart and deck example the supervisor's reply reference teaches", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { chart } = await import("./rich-chart");
+  const { deckCard } = await import("./rich-deck");
+  const guide = readFileSync("../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md", "utf8"); // vitest runs in hub-web
+  const examples = [...guide.matchAll(/^```(chart|deck)[^\n]*\n([\s\S]*?)\n```$/gm)].map(match => [match[1]!, match[2]!] as const);
+  expect(examples.map(([kind]) => kind)).toEqual(["chart", "chart", "chart", "deck"]);
+  for (const [kind, source] of examples) {
+    const drawn = kind === "chart" ? chart(document, source) : deckCard(document, source, "Deck", async () => undefined);
+    expect(drawn.querySelector(kind === "chart" ? "svg" : "li"), source).not.toBeNull();
+  }
+  expect(deckCard(document, examples[3]![1], "Deck", async () => undefined).querySelectorAll("li")).toHaveLength(5);
+});

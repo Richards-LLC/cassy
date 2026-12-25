@@ -24,3 +24,18 @@
 .rich-attachment > .sheet { width: 100%; box-sizing: border-box; }
 .preview-note { display: block; color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/1.4 var(--font-ui); }
 .bub > .rich-attachment + .sheet, .bub > .sheet + .rich-attachment, .bub > .rich-attachment + .rich-attachment { margin-top: var(--space-2); }
+/* Live HTML: the reply's own page in a machine frame (attachment-sheet.ts); styles.css sizes the frame to the height it reports. */
+.rich-live { overflow: hidden; border-radius: 0 0 var(--radius-container) var(--radius-container); background: var(--sheet-bg); }
+/* A deck: its name and count, Play, then the items in the order they play. Each row opens the deck at that item. */
+.rich-deck { margin: 0; padding: var(--space-3); color: var(--ink); background: var(--sheet-bg); }
+.deck-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.deck-head > strong { flex: 1 1 12ch; min-width: 0; font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
+.deck-count { color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/var(--line-ui) var(--font-mono); font-variant-numeric: tabular-nums; }
+.deck-items { display: grid; gap: var(--space-1); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.deck-item { display: grid; grid-template-columns: 2ch minmax(0, 1fr); gap: 0 var(--space-2); align-items: baseline; width: 100%; min-height: var(--button-height); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); background: none; color: var(--ink); font: var(--weight-regular) var(--fs-meta)/var(--line-ui) var(--font-ui); text-align: start; }
+.deck-item:hover { background: var(--bg-hover); }
+.deck-item:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: calc(-1 * var(--focus-ring-width)); }
+.deck-number { color: var(--ink-mid); font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: end; }
+.deck-name { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.deck-line { grid-column: 2; color: var(--ink-mid); overflow-wrap: anywhere; }
+@media (max-width: 53rem), (pointer: coarse) { .deck-item { min-height: var(--rail-item-min); } }

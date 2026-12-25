@@ -1011,3 +1011,225 @@ for (const variant of variants) {
     });
   });
 }
+
+// What a reply writes in a `html live` fence: a canvas, a control that grows the page, and what the page could read.
+const LIVE = `<!doctype html>
+<meta charset="utf-8">
+<style>:root { color-scheme: light dark; } body { margin: 0; padding: 12px; background: Canvas; color: CanvasText; font: 14px system-ui; }</style>
+<h1>Latency explorer</h1>
+<canvas width="120" height="60" aria-label="Latency sketch"></canvas>
+<p><button id="grow">Show more</button></p>
+<p role="status"></p>
+<div id="more"></div>
+<script>
+  const context = document.querySelector("canvas").getContext("2d");
+  context.fillStyle = "rgb(47, 111, 222)"; context.fillRect(0, 0, 120, 60);
+  const probe = read => { try { read(); return "open"; } catch { return "blocked"; } };
+  document.querySelector("[role=status]").textContent = "storage " + probe(() => localStorage.length) + ", parent " + probe(() => parent.document.body);
+  document.getElementById("grow").onclick = () => { document.getElementById("more").style.height = "300px"; };
+</script>`;
+const LIVE_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads";
+
+for (const variant of variants) {
+  const isPhone = variant.width === 390;
+  test.describe(`decks, live HTML and fences in the Stage · ${variant.name}`, () => {
+    test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme, hasTouch: isPhone });
+    const shot = async (page: Page, testInfo: { outputPath: (name: string) => string }, name: string) => {
+      const filename = `stage-${name}-${variant.width}-${variant.scheme}.png`;
+      await page.screenshot({ animations: "disabled", path: testInfo.outputPath(filename) });
+      if (process.env.REPLY_STAGE_QA) { mkdirSync(process.env.REPLY_STAGE_QA, { recursive: true }); await page.screenshot({ animations: "disabled", path: `${process.env.REPLY_STAGE_QA}/${filename}` }); }
+    };
+    const open = async (page: Page, journey: { open: () => Promise<unknown> }, hub: { socketOpen: (session: string) => Promise<unknown> }) => {
+      await journey.open(); await conversationRow(page).click();
+      await expect(connection(page)).toHaveAttribute("data-phase", "live");
+      await hub.socketOpen(PELICAN);
+    };
+    const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+    test(`HUB-J22 a five-item deck plays start to finish with captions and a progress rail · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const origin = new URL(baseURL!).origin;
+      await underHubPolicy(page, origin);
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
+      const files = [
+        { path: "/repo/qa/header.png", name: "header.png", mime: "image/png", body: readFileSync(new URL("../media/evidence.png", import.meta.url)) },
+        { path: "/repo/qa/report.pdf", name: "report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
+      ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
+      await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+        const found = files.find(file => file.id === decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!));
+        return found ? route.fulfill({ json: { ticket: "deck-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: found.name, mime: found.mime } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+      });
+      for (const found of files) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${found.id}/content?*`, route => route.fulfill({ contentType: found.mime, body: found.body }));
+      const deck = [
+        { src: files[0]!.path, title: "The header today", caption: "It wraps to two lines on a phone." },
+        { kind: "chart", title: "CI got faster", caption: "Seven days of build minutes.", source: { kind: "line", title: "CI duration fell over 7 days", xLabel: "Day", yLabel: "Minutes", labels: ["Mon", "Tue", "Wed"], series: [{ name: "Build", values: [12, 9, 6] }] } },
+        { kind: "diagram", title: "How the fix lands", caption: "One worker, one merge.", source: "flowchart LR\n  A[Worker] --> B[Epic] --> C[main]" },
+        { kind: "diff", title: "The change", caption: "One call swapped.", source: patch },
+        { src: files[1]!.path, title: "The full report", caption: "Every page of the evidence." },
+      ];
+      const log = page.getByRole("log");
+      await journey.stage("Read the deck's card in the reply", async () => {
+        await open(page, journey, hub);
+        hub.supervisorSays(PELICAN, `The walkthrough is ready.\n\n\`\`\`deck Release walkthrough\n${JSON.stringify(deck)}\n\`\`\``);
+        const card = log.getByTestId("rich-deck");
+        await expect(card).toContainText("Release walkthrough");
+        await expect(card).toContainText("5 items");
+        await expect(card.getByRole("listitem")).toHaveText(deck.map((item, at) => `${at + 1}${item.title}${item.caption}`));
+        expect(await fits(page)).toBe(true);
+        await card.screenshot({ animations: "disabled", path: testInfo.outputPath(`deck-card-${variant.width}-${variant.scheme}.png`) });
+        if (process.env.REPLY_STAGE_QA) { mkdirSync(process.env.REPLY_STAGE_QA, { recursive: true }); await card.screenshot({ animations: "disabled", path: `${process.env.REPLY_STAGE_QA}/deck-card-${variant.width}-${variant.scheme}.png` }); }
+      });
+      await journey.stage("Play the deck from its first item to its last", async () => {
+        const play = log.getByRole("button", { name: "Play deck: Release walkthrough, 5 items", exact: true });
+        await play.click();
+        const stage = page.locator("dialog.stage");
+        const rail = stage.getByRole("group", { name: "Deck progress" });
+        await expect(rail.getByRole("button")).toHaveCount(5);
+        const drawn = [
+          () => expect.poll(() => stage.getByRole("img", { name: "The header today" }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0),
+          () => expect(stage.getByRole("img", { name: /^CI duration fell over 7 days/ })).toBeVisible(),
+          () => expect(stage.getByRole("figure", { name: "Zoomable diagram" }).getByRole("img", { name: "Mermaid diagram" })).toBeVisible(),
+          () => expect(stage.getByTestId("rich-diff").getByText("launchWithEvidence()")).toBeVisible(),
+          () => expect(stage.getByRole("img", { name: /Page 1 of/ })).toBeVisible(),
+        ];
+        // A touch dragged left across the deck's bar; the keyboard's → on a desktop.
+        const next = () => isPhone ? stage.locator(".stage-deck").evaluate(bar => {
+          const { top, width } = bar.getBoundingClientRect();
+          const touch = (type: string, x: number) => bar.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", clientX: x, clientY: top + 4 }));
+          touch("pointerdown", width * 0.8); touch("pointerup", width * 0.2);
+        }) : page.keyboard.press("ArrowRight");
+        for (const [at, item] of deck.entries()) {
+          await expect(page.getByRole("dialog", { name: item.title, exact: true })).toBeVisible();
+          await expect(stage.locator(".stage-position")).toHaveText(`${at + 1} / 5`);
+          await expect(stage.locator(".stage-caption")).toHaveText(item.caption);
+          await expect(stage).toHaveAttribute("data-state", "ready");
+          await drawn[at]!();
+          await expect(rail.getByRole("button", { name: `${item.title}, ${at + 1} of 5`, exact: true })).toHaveAttribute("aria-current", "true");
+          expect(await fits(page)).toBe(true);
+          await shot(page, testInfo, `deck-${at + 1}`);
+          await next();
+        }
+        // The deck ends on its last item; a step on the rail is the way back.
+        await expect(stage.locator(".stage-position")).toHaveText("5 / 5");
+        await rail.getByRole("button", { name: "The header today, 1 of 5", exact: true }).click();
+        await expect(stage.locator(".stage-position")).toHaveText("1 / 5");
+        await stage.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(stage).toBeHidden(); await expect(play).toBeFocused();
+      });
+    });
+
+    test(`HUB-J22 live HTML runs in the reply behind the page wall and opens in the Stage · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const origin = new URL(baseURL!).origin;
+      await underHubPolicy(page, origin);
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
+      const log = page.getByRole("log");
+      const uploads: string[] = [];
+      page.on("request", request => { if (request.method() !== "GET" && /\/artifacts\//.test(request.url())) uploads.push(`${request.method()} ${new URL(request.url()).pathname.split("/").slice(-2).join("/")} ${request.postData() ?? ""}`); });
+      // The same page in the reply and in the Stage: it runs, it draws, and it reads nothing of Commander's.
+      const runs = async (frame: Locator) => {
+        await expect(frame).toHaveAttribute("sandbox", LIVE_SANDBOX);
+        await expect(frame).toHaveAttribute("allow", "");
+        await expect(frame).toHaveAttribute("src", /\/v1\/pages\/ticket-\d+-x+\/stage-live$/);
+        const inside = frame.contentFrame();
+        await expect(inside.getByRole("heading", { name: "Latency explorer" })).toBeVisible();
+        expect(await inside.locator("canvas").evaluate((canvas: HTMLCanvasElement) => [...canvas.getContext("2d")!.getImageData(20, 20, 1, 1).data])).toEqual([47, 111, 222, 255]);
+        await expect(inside.getByRole("status")).toHaveText("storage blocked, parent blocked");
+        expect(await inside.locator("body").evaluate(() => { try { return String(parent.document.body); } catch { return "blocked"; } })).toBe("blocked");
+        expect(await inside.locator("body").evaluate(() => { try { return String(localStorage.length); } catch { return "blocked"; } })).toBe("blocked");
+      };
+      const scheme = (frame: Locator) => frame.contentFrame().locator("html").evaluate(root => root.style.getPropertyValue("color-scheme"));
+      await journey.stage("Run the fence's HTML in the reply", async () => {
+        await open(page, journey, hub);
+        hub.supervisorSays(PELICAN, `Try the explorer.\n\n\`\`\`html live Latency explorer\n${LIVE}\n\`\`\``);
+        const card = codeFrame(page, "Latency explorer");
+        const frame = card.locator("iframe");
+        await runs(frame);
+        // Nothing was uploaded: the only write is the ticket request, which has no body.
+        expect(uploads).toEqual(["POST stage-live/page "]);
+        await expect(page.locator("iframe[srcdoc], iframe[src^='blob:'], iframe[src^='data:']")).toHaveCount(0);
+        // The frame is as tall as the page says, up to 80% of the screen, and follows it when the page grows.
+        const height = () => frame.evaluate(node => node.getBoundingClientRect().height);
+        const content = () => frame.contentFrame().locator("html").evaluate(root => Math.ceil(root.getBoundingClientRect().height));
+        const before = await content();
+        await expect.poll(height).toBeCloseTo(Math.min(before, variant.height * 0.8), 0);
+        await frame.contentFrame().getByRole("button", { name: "Show more" }).click();
+        await expect.poll(content).toBeGreaterThan(before + 250);
+        await expect.poll(height).toBeCloseTo(Math.min(await content(), variant.height * 0.8), 0);
+        // The page written into the frame still takes Commander's scheme from the bridge.
+        const other = variant.scheme === "light" ? "dark" : "light";
+        await expect.poll(() => scheme(frame)).toBe(variant.scheme);
+        await page.emulateMedia({ colorScheme: other });
+        await expect.poll(() => scheme(frame)).toBe(other);
+        await page.emulateMedia({ colorScheme: variant.scheme });
+        await expect.poll(() => scheme(frame)).toBe(variant.scheme);
+        expect(await fits(page)).toBe(true);
+        await card.screenshot({ animations: "disabled", path: testInfo.outputPath(`live-card-${variant.width}-${variant.scheme}.png`) });
+        if (process.env.REPLY_STAGE_QA) { mkdirSync(process.env.REPLY_STAGE_QA, { recursive: true }); await card.screenshot({ animations: "disabled", path: `${process.env.REPLY_STAGE_QA}/live-card-${variant.width}-${variant.scheme}.png` }); }
+      });
+      await journey.stage("Read its source, then open it in the Stage", async () => {
+        const card = codeFrame(page, "Latency explorer");
+        await card.getByRole("button", { name: "Show source from Latency explorer", exact: true }).click();
+        await expect(card.getByRole("code")).toHaveText(LIVE, { useInnerText: false });
+        await expect(card.locator("iframe")).toBeHidden();
+        await card.getByRole("button", { name: "Show preview from Latency explorer", exact: true }).click();
+        const opener = card.getByRole("button", { name: "Open in Stage: Latency explorer", exact: true });
+        await opener.click();
+        const viewer = page.getByRole("dialog", { name: "Latency explorer", exact: true });
+        await expect(viewer).toBeVisible();
+        await runs(viewer.locator("iframe"));
+        await expect(viewer.getByRole("button", { name: "Open original" })).toBeHidden();
+        await shot(page, testInfo, "live");
+        await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
+      });
+      await journey.stage("The other names for the fence run too; plain html stays code", async () => {
+        hub.supervisorSays(PELICAN, "```artifact-html Second page\n<h1>Second page</h1><script>document.querySelector('h1').textContent += ' ran'</script>\n```\n\n```html plain.html\n<h1>Only source</h1>\n```");
+        await expect(codeFrame(page, "Second page").locator("iframe").contentFrame().getByRole("heading", { name: "Second page ran" })).toBeVisible();
+        await expect(codeFrame(page, "plain.html").getByRole("code")).toHaveText("<h1>Only source</h1>");
+        await expect(codeFrame(page, "plain.html").locator("iframe")).toHaveCount(0);
+      });
+    });
+
+    test(`HUB-J22 a diagram, a chart and a diff open in the Stage with the reply's other items · ${variant.name}`, journeyPart, async ({ page, journey }, testInfo) => {
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
+      const log = page.getByRole("log");
+      const chart = { kind: "bar", title: "Build is the largest CI stage", xLabel: "Stage", yLabel: "Minutes", labels: ["Build", "Unit"], series: [{ name: "Monday", values: [12, 8] }] };
+      await journey.stage("Open the diagram from its frame and walk to the chart and the diff", async () => {
+        await open(page, journey, hub);
+        hub.supervisorSays(PELICAN, `Three views of the change.\n\n\`\`\`mermaid merge-flow\nflowchart LR\n  A[Worker] --> B[Epic] --> C[main]\n\`\`\`\n\n\`\`\`chart ci-stages\n${JSON.stringify(chart)}\n\`\`\`\n\n\`\`\`diff launch.diff\n${patch}\n\`\`\``);
+        const opener = log.getByRole("button", { name: "Open in Stage: merge-flow", exact: true });
+        await opener.click();
+        const stage = page.locator("dialog.stage");
+        const tiles = stage.getByRole("group", { name: "Items in this turn" }).getByRole("button");
+        await expect(tiles).toHaveText(["DIAGRAM", "CHART", "DIFF"]);
+        await expect(page.getByRole("dialog", { name: "merge-flow", exact: true })).toBeVisible();
+        await expect(stage.getByRole("figure", { name: "Zoomable diagram" }).getByRole("img", { name: "Mermaid diagram" })).toBeVisible();
+        // The diagram fills the well it is given.
+        const well = (await stage.locator(".stage-well").boundingBox())!, drawing = (await stage.getByRole("img", { name: "Mermaid diagram" }).boundingBox())!;
+        expect(drawing.height).toBeGreaterThan(well.height * 0.5);
+        await expect(stage.getByRole("button", { name: "Open original" })).toBeHidden();
+        await shot(page, testInfo, "diagram");
+        await tiles.nth(1).click();
+        await expect(page.getByRole("dialog", { name: "ci-stages", exact: true })).toBeVisible();
+        await expect(stage.getByRole("img", { name: /^Build is the largest CI stage/ })).toBeVisible();
+        await shot(page, testInfo, "chart");
+        await tiles.nth(2).click();
+        await expect(page.getByRole("dialog", { name: "launch.diff", exact: true })).toBeVisible();
+        await expect(stage.getByTestId("rich-diff").getByText("launchWithEvidence()")).toBeVisible();
+        expect(await fits(page)).toBe(true);
+        await shot(page, testInfo, "diff");
+        await stage.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(stage).toBeHidden(); await expect(opener).toBeFocused();
+      });
+      await journey.stage("Each frame opens the Stage at its own item", async () => {
+        await log.getByRole("button", { name: "Open in Stage: launch.diff", exact: true }).click();
+        await expect(page.getByRole("dialog", { name: "launch.diff", exact: true })).toBeVisible();
+        await expect(page.locator("dialog.stage .stage-position")).toHaveText("3 / 3");
+        await page.keyboard.press("Escape");
+        await log.getByRole("button", { name: "Open in Stage: ci-stages", exact: true }).click();
+        await expect(page.locator("dialog.stage .stage-position")).toHaveText("2 / 3");
+        await page.keyboard.press("Escape");
+        await expect(page.locator("dialog.stage")).toBeHidden();
+        expect(await fits(page)).toBe(true);
+      });
+    });
+  });
+}

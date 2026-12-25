@@ -1,8 +1,8 @@
 import "./stage.css";
 import { openArtifact, type ArtifactViewResult } from "./artifact-open";
-import { attachmentTypeMark } from "./attachment-sheet";
+import { attachmentTypeMark, liveHtmlFrame } from "./attachment-sheet";
 import { bindModal, closeModal, dismissModal, openModal } from "./modal";
-import { compareViewer, imageViewer } from "./stage-image";
+import { compareViewer, imageViewer, SWIPE } from "./stage-image";
 import type { ArtifactRef } from "./types";
 
 /** A file and how to ask its machine for a current address. */
@@ -21,6 +21,12 @@ export interface StageItem extends StageSource {
   before?: StageSource;
   /** The stored copy "Open original" opens, when it is not the view itself. */
   fetchOriginal?: () => Promise<ArtifactViewResult | undefined>;
+  /** What a fence wrote: its viewer draws from this text, and no stored copy exists to open. */
+  source?: string;
+  /** A deck's own name for the item, shown in place of the file's. */
+  title?: string;
+  /** A deck's line about the item, shown under the well. */
+  caption?: string;
 }
 
 export interface StageHost {
@@ -104,8 +110,27 @@ for (const tag of ["video", "audio"] as const) registerStageViewer(tag, async (v
   return { unmount: stop };
 });
 
-/** A comparison is named for both of its pictures. */
-const nameOf = (item: StageItem) => item.before ? `${item.before.file.name} / ${item.file.name}` : item.file.name;
+// What a fence drew in the reply, drawn again from its source at the Stage's size.
+for (const kind of ["diagram", "chart", "diff"] as const) registerStageViewer(kind, async (viewport, item, host) => {
+  const { fenceFigure } = await import("./rich-code");
+  const figure = await fenceFigure(viewport.ownerDocument, kind, item.source ?? "");
+  if (!figure) throw new Error("Nothing to draw");
+  if (host.signal.aborted) return;
+  const sheet = viewport.ownerDocument.createElement("div"); sheet.className = "stage-figure";
+  sheet.append(figure); viewport.replaceChildren(sheet);
+  // A long diff is folded in a reply to spare the thread; the Stage was opened to read it.
+  const fold = figure.querySelector<HTMLDetailsElement>(":scope > details");
+  if (fold) fold.open = true;
+});
+registerStageViewer("live", async (viewport, item, host) => {
+  const url = await host.url();
+  const page = viewport.ownerDocument.createElement("div"); page.className = "stage-page";
+  page.append(liveHtmlFrame(viewport.ownerDocument, item.file.name, url, item.source ?? ""));
+  viewport.replaceChildren(page);
+});
+
+/** A deck names its items; a comparison is named for both of its pictures. */
+const nameOf = (item: StageItem) => item.title ?? (item.before ? `${item.before.file.name} / ${item.file.name}` : item.file.name);
 
 const stages = new WeakMap<Document, () => void>();
 const HELP = "← → items · Escape close";
@@ -114,8 +139,10 @@ const HELP = "← → items · Escape close";
  * Show one turn's items full-bleed. Commander owns the chrome: the name, the
  * position, Close, Open original and the filmstrip; a viewer draws only inside
  * the well and its tool bar. Addresses and viewer state live only in this dialog.
+ * A deck is the same walk told in order: each item's caption sits under the
+ * well and a progress rail stands where the filmstrip would.
  */
-export function openStage(opener: HTMLElement, items: readonly StageItem[], selected: number): void {
+export function openStage(opener: HTMLElement, items: readonly StageItem[], selected: number, { deck = false } = {}): void {
   if (!items.length) return;
   const document = opener.ownerDocument;
   stages.get(document)?.();
@@ -142,15 +169,18 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
   const well = element("div", "stage-well"); well.append(viewport, notice);
   let tools = element("div", "stage-tools");
   const note = element("p", "stage-note"); note.setAttribute("role", "status");
-  const film = element("div", "stage-filmstrip"); film.setAttribute("role", "group"); film.setAttribute("aria-label", "Items in this turn");
+  const film = element("div", deck ? "stage-rail" : "stage-filmstrip"); film.setAttribute("role", "group"); film.setAttribute("aria-label", deck ? "Deck progress" : "Items in this turn");
+  const caption = element("p", "stage-caption");
+  const bar = element("div", "stage-deck"); bar.append(caption, film);
   const help = element("p", "stage-help", HELP);
-  dialog.append(head, well, tools, note, film, help);
+  dialog.append(head, well, tools, note, deck ? bar : film, help);
 
   const tiles = items.map((item, at) => {
     const mime = item.file.mime;
-    const tile = button("stage-tile", item.before ? "A | B" : mime.endsWith("/*") ? "IMG" : attachmentTypeMark(mime, item.file.name));
+    // A rail step is a bare segment; a tile says what kind of thing it holds.
+    const tile = deck ? button("stage-step", "") : button("stage-tile", item.before ? "A | B" : item.source !== undefined ? kindOf(item).toUpperCase() : mime.endsWith("/*") ? "IMG" : attachmentTypeMark(mime, item.file.name));
     tile.setAttribute("aria-label", `${nameOf(item)}, ${at + 1} of ${items.length}`);
-    if (item.thumb) {
+    if (item.thumb && !deck) {
       const thumb = element("img", ""); thumb.alt = ""; thumb.draggable = false; thumb.referrerPolicy = "no-referrer";
       // An address the thread no longer holds leaves the type mark showing.
       thumb.onerror = () => thumb.remove();
@@ -185,7 +215,13 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     if (held) (film.hidden ? close : tiles[index]!).focus({ preventScroll: true });
     title.textContent = nameOf(item);
     position.textContent = `${index + 1} / ${items.length}`;
-    tiles.forEach((tile, at) => { if (at === index) tile.setAttribute("aria-current", "true"); else tile.removeAttribute("aria-current"); });
+    caption.textContent = item.caption ?? "";
+    // A fence has no stored copy: its source is in the reply.
+    original.hidden = item.source !== undefined;
+    tiles.forEach((tile, at) => {
+      if (at === index) tile.setAttribute("aria-current", "true"); else tile.removeAttribute("aria-current");
+      tile.toggleAttribute("data-shown", at < index);
+    });
     tiles[index]!.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     dialog.dataset.state = "loading"; dialog.dataset.kind = kindOf(item);
     status.textContent = `Loading ${nameOf(item)}…`; retry.hidden = true; note.textContent = ""; help.textContent = HELP;
@@ -248,6 +284,20 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     if (viewer?.key?.(event)) { event.preventDefault(); return; }
     if (!event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) { event.preventDefault(); step(event.key === "ArrowLeft" ? -1 : 1); }
   });
+  if (deck) {
+    // A sideways touch on the deck's bar walks it: a page, a diagram or a diff in the well keeps its own touches.
+    let from: { id: number; x: number; y: number } | undefined, swiped = false;
+    bar.addEventListener("pointerdown", event => { swiped = false; from = event.pointerType === "touch" ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined; });
+    bar.addEventListener("pointercancel", () => { from = undefined; });
+    bar.addEventListener("pointerup", event => {
+      const start = from?.id === event.pointerId ? from : undefined; from = undefined;
+      const across = start ? event.clientX - start.x : 0;
+      if (Math.abs(across) < SWIPE || Math.abs(across) <= 2 * Math.abs(event.clientY - start!.y)) return;
+      swiped = true; step(across < 0 ? 1 : -1);
+    });
+    // The lift that ends a swipe is not also a press on the step under it.
+    bar.addEventListener("click", event => { if (swiped) { swiped = false; event.stopPropagation(); } }, true);
+  }
   document.body.append(dialog);
   openModal(dialog, { opener, focus: close });
   void show();

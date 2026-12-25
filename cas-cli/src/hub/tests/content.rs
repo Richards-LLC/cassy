@@ -178,6 +178,28 @@ async fn visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_
         assert_eq!(body, expected, "{path}");
     }
 
+    // A reply's live HTML: the ticket opens an empty document with the bridge
+    // under the same policy, and nothing beside it. The hub holds no HTML.
+    let (status, minted) = f.call("POST", &format!("/v1/sessions/{OPS_SESSION}/artifacts/stage-live/page"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let live_url = minted["url"].as_str().unwrap().to_owned();
+    let response = get(live_url.clone(), Some("null")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get_all("content-security-policy").iter().collect::<Vec<_>>(), [STAGE_CSP]);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert!(!response.headers().contains_key("access-control-allow-origin"));
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(body, format!("<!doctype html>{}", stage_bridge()).as_bytes());
+    let live_root = live_url.strip_suffix("stage-live").unwrap();
+    for beside in ["art-chart", "art-page", "stage-live/art-chart"] {
+        let response = get(format!("{live_root}{beside}"), None).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "a live page opens nothing beside it: {beside}");
+    }
+    let response = get(format!("{ticket_root}stage-live"), None).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND, "a page's ticket opens no live page");
+    let (status, _) = f.call("POST", "/v1/sessions/not-a-session/artifacts/stage-live/page", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a live page is minted only for a session this machine runs");
+
     // A published page opens its thread and nothing on disk. The file is a
     // real file card of this session, yet not one of the page's siblings.
     let on_disk = f.cas_dir.parent().unwrap().join("chart.png");
@@ -205,6 +227,11 @@ async fn visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_
     // Revoking the minting device closes the page it opened.
     f.auth.revoke_device(&f.device_id, chrono::Utc::now()).unwrap();
     assert_ne!(get(page_url, None).await.unwrap().status(), StatusCode::OK);
+    // A live page has no file whose fetch would recheck the device: it is refused as any unknown ticket is.
+    let response = get(live_url, None).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.headers()["x-frame-options"], "DENY");
+    assert!(response.headers()["content-security-policy"].to_str().unwrap().contains("frame-ancestors 'none'"));
 }
 
 #[cfg(unix)]

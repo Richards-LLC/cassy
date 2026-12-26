@@ -539,14 +539,16 @@ impl EventStore for SqliteEventStore {
         let cutoff = (Utc::now() - chrono::Duration::days(days)).to_rfc3339();
         let mut archived = 0usize;
         // Rows are taken in id order above a moving watermark, so each batch
-        // reads a fresh slice and a row is never archived twice.
+        // reads a fresh slice and a row is never archived twice. Returned
+        // deliveries stay: the limit on failed rounds counts them.
         let mut after_id = 0i64;
         loop {
             let events = {
                 let conn = crate::shared_db::lock_connection(&self.conn)?;
                 let mut stmt = conn.prepare_cached(
                     "SELECT id, event_type, entity_type, entity_id, summary, metadata, created_at, session_id
-                     FROM events WHERE created_at < ?1 AND id > ?2 ORDER BY id LIMIT ?3",
+                     FROM events WHERE created_at < ?1 AND id > ?2
+                       AND COALESCE(metadata, '') NOT LIKE '%"supervisor_return"%' ORDER BY id LIMIT ?3",
                 )?;
                 stmt.query_map(
                     params![cutoff, after_id, EVENT_PRUNE_MAX_BATCH as i64],

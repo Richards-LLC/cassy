@@ -740,6 +740,12 @@ impl CasCore {
         let status_reentry = req.status.as_deref().and_then(|value| value.parse::<TaskStatus>().ok())
             .is_some_and(|status| status != task.status && (status == TaskStatus::InProgress
                 || status == TaskStatus::Open && task.assignee.is_some()));
+        // Unassigning or reopening a stopped task is allowed; working on it is not.
+        if assignment_changes && req.assignee.as_deref().and_then(normalize_assignee_update_value).is_some()
+            || status_reentry && req.status.as_deref().and_then(|value| value.parse().ok()) == Some(TaskStatus::InProgress)
+        {
+            super::repeat_review::refuse_past_limit(&self.cas_root, &task.id)?;
+        }
         let repair_review = if assignment_changes || status_reentry || proof_scope_fix {
             super::repeat_review::admit_repair(&self.cas_root, &task.id)?
         } else { super::repeat_review::RepairAdmission::default() };

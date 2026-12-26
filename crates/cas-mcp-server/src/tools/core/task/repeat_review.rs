@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cas_store::{
-    REPEAT_REVIEW_REQUIRED, RequestChangesOutcome, SqliteVerificationStore,
+    RequestChangesOutcome, SqliteVerificationStore,
     StoreError, VerificationStore, request_changes_for_reviewed_delivery,
 };
 use cas_types::{Event, EventEntityType, EventType};
@@ -13,16 +13,15 @@ use crate::error::CasError;
 use crate::store::{AgentStore, detect::open_sqlite_agent_store};
 
 pub use cas_landing::repair_hold::{is_repair_hold, mismatch_brief};
-pub use cas_review_facts::rejections::{require_review, settle};
+pub use cas_review_facts::rejections::{refuse_past_limit, require_review, settle};
 pub(crate) use cas_review_facts::rejections::{RepairAdmission, admit_repair, approach_ruling_owed, recurring_blocking_files, supervisor_returns};
 use cas_review_facts::rejections::{
-    APPROACH_ANSWERS, cites_review, latest_repeated_rejection, markdown_tables, outside_factory,
-    parked_rejection, solo_session, unrecorded_rejections, verified_review_artifact,
+    APPROACH_ANSWERS, ask_operator, markdown_tables, outside_factory,
+    solo_session, unrecorded_failure, unrecorded_rejections, verified_review_artifact,
 };
 #[cfg(any(test, feature = "test-support"))]
 use cas_review_facts::rejections::REVIEW_NOTE;
 pub use cas_landing::repeat_review_refusal::lease_claim_error;
-use cas_landing::repeat_review_refusal::repeat_review_refusal;
 
 /// Supply optional whole-flow review evidence to MCP lease previews.
 pub(crate) fn open_agent_store_with_review(
@@ -86,12 +85,16 @@ pub(crate) fn rejected_before(root: &Path, task_id: &str, dispatch: &str) -> any
 
 /// Record a supervisor's own `request_changes`. Outside reviews reject this way
 /// without a verdict, and cas-4b3a2 took seven that nothing counted. `rejection`
-/// marks one of those; a recorded verdict already counts itself.
-fn record_return(root: &Path, task: &cas_types::Task, supervisor_id: &str, reason: &str, rejection: bool) -> anyhow::Result<()> {
+/// marks one of those; a recorded verdict already counts itself. `held` marks a
+/// return that was refused: its failed review counts, and nothing went back.
+/// `operator` is the message that allowed a round past the limit.
+fn record_return(
+    root: &Path, task: &cas_types::Task, supervisor_id: &str, reason: &str, rejection: bool, held: bool, operator: Option<i64>,
+) -> anyhow::Result<()> {
     crate::store::open_event_store(root)?.record(&Event::new(
         EventType::TaskNoteAdded, EventEntityType::Task, &task.id, format!("Delivery returned by the supervisor: {}", task.id),
     ).with_session(supervisor_id).with_metadata(serde_json::json!({
-        "supervisor_return":{"reason":reason, "head":task.deliverables.factory_branch_anchor, "rejection":rejection}})))?;
+        "supervisor_return":{"reason":reason, "head":task.deliverables.factory_branch_anchor, "rejection":rejection, "held":held, "operator":operator}})))?;
     Ok(())
 }
 
@@ -126,12 +129,17 @@ pub(crate) fn supervisor_transition<T>(
     transition: impl FnOnce(&str, Option<&str>) -> Result<T, McpError>,
 ) -> Result<(T, String), McpError> {
     let unreadable = |error: anyhow::Error| McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the rejections of {}: {error}", task.id), None);
-    if let Some(owed) = approach_ruling_owed(root, &task.id, Some(reason)).map_err(unreadable)? { return Err(owed); }
-    let rejection = cites_review(reason) && parked_rejection(root, &task.id).map_err(unreadable)?.is_none();
-    let returned = admitted_transition(root, &task.id, reason, transition)?;
-    if let Err(error) = record_return(root, task, supervisor_id, reason.trim(), rejection) {
-        tracing::warn!(task_id = %task.id, %error, "returned delivery not counted as a rejection");
+    let rejection = unrecorded_failure(root, task, reason).map_err(unreadable)?;
+    if let Some(owed) = approach_ruling_owed(root, &task.id, Some(reason)).map_err(unreadable)? {
+        // The failed review counts even though its repair is refused, so another reason cannot hide it.
+        if rejection { record_return(root, task, supervisor_id, reason.trim(), true, true, None).map_err(unreadable)?; }
+        ask_operator(root, &task.id).map_err(unreadable)?;
+        return Err(owed);
     }
+    let operator = cas_store::repair_limit(root, &task.id, rejection, reason)
+        .map_err(|error| unreadable(error.into()))?.and_then(|limit| limit.operator);
+    let returned = admitted_transition(root, &task.id, reason, transition)?;
+    record_return(root, task, supervisor_id, reason.trim(), rejection, false, operator).map_err(unreadable)?;
     Ok(returned)
 }
 
@@ -161,12 +169,8 @@ fn admitted_transition<T>(
     Ok((outcome, brief))
 }
 
-pub(crate) fn transition_error(root: &Path, task_id: &str, error: StoreError) -> McpError {
-    if matches!(&error, StoreError::Parse(reason) if reason == REPEAT_REVIEW_REQUIRED) {
-        let latest = latest_repeated_rejection(root, task_id).ok().flatten();
-        return repeat_review_refusal(task_id, latest.as_ref().map(|(id, _, _)| id.as_str()), latest.as_ref().map(|(_, _, count)| *count), true, false);
-    }
-    McpError::new(ErrorCode::INVALID_PARAMS, format!("request_changes rejected: {error}"), None)
+pub(crate) fn transition_error(error: StoreError) -> McpError {
+    lease_claim_error(error, |error| McpError::new(ErrorCode::INVALID_PARAMS, format!("request_changes rejected: {error}"), None))
 }
 
 pub fn repair_parked(
@@ -174,7 +178,7 @@ pub fn repair_parked(
 ) -> Result<(RequestChangesOutcome, String), McpError> {
     repair_transition(root, task_id, reason, |brief, reviewed| {
         request_changes_for_reviewed_delivery(root, task_id, owner, brief, &[], reviewed, None)
-            .map_err(|error| transition_error(root, task_id, error))
+            .map_err(|error| transition_error(error))
     })
 }
 

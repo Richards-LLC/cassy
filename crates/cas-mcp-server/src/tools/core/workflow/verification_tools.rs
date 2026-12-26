@@ -462,6 +462,7 @@ impl CasCore {
         let refuse = |error: String| Self::error(ErrorCode::INVALID_PARAMS, error);
         let id = task_id.ok_or_else(|| refuse("task_id required for review_prompt".into()))?;
         let task = self.open_task_store()?.get(id).map_err(|error| refuse(error.to_string()))?;
+        crate::tools::core::task::repeat_review::refuse_past_limit(&self.cas_root, id)?;
         let prompt = super::premerge_verification::automatic::independent_prompt(self, &task).map_err(refuse)?;
         let path = self.cas_root.join("verification-runs").join(format!("independent-{id}")).join("prompt.txt");
         std::fs::create_dir_all(path.parent().expect("prompt directory"))

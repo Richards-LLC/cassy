@@ -159,25 +159,15 @@ impl ThemeStore {
         Ok(queued)
     }
 
-    pub(in crate::theme) fn held_images(&self) -> anyhow::Result<Vec<String>> {
+    pub(in crate::theme) fn held_themes(&self) -> anyhow::Result<impl Iterator<Item = SolvedTheme>> {
         let state = self.read_stored()?;
-        Ok(state
-            .theme
-            .history
-            .iter()
-            .chain(&state.theme.current)
-            .filter_map(|entry| match &entry.choice {
-                ThemeChoice::Custom(theme) => theme.background.as_ref(),
+        Ok(state.theme.history.into_iter()
+            .chain(state.theme.current)
+            .filter_map(|entry| match entry.choice {
+                ThemeChoice::Custom(theme) => Some(theme),
                 ThemeChoice::Colourway(_) => None,
             })
-            .chain(
-                state
-                    .pending_saves
-                    .iter()
-                    .filter_map(|job| job.theme.background.as_ref()),
-            )
-            .map(|image| image.id.clone())
-            .collect())
+            .chain(state.pending_saves.into_iter().map(|job| job.theme)))
     }
 
     /// Cloud library edits and autosaves share this lock. Local applies take

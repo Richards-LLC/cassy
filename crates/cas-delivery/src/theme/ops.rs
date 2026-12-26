@@ -159,9 +159,12 @@ impl Themes {
     }
 
     pub fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
-        let mut themes = Self::for_user()?;
-        themes.store = themes.store.in_project(cas_root);
-        Ok(themes)
+        Ok(Self::for_user()?.in_project(cas_root))
+    }
+
+    pub fn in_project(mut self, cas_root: &Path) -> Self {
+        self.store = self.store.in_project(cas_root);
+        self
     }
 
     pub fn save_history(&self, ids: &[String], team: &str) -> Result<Vec<String>, Refusal> {
@@ -218,6 +221,7 @@ impl Themes {
     ) -> Result<Preview, Refusal> {
         let mut spec: ThemeSpec = serde_json::from_value(spec)
             .map_err(|error| out_of_bounds(format!("the theme spec is not valid: {error}")))?;
+        let assets = super::assets::read(&mut spec, self.store.project.as_deref())?;
         let mut solved = solve(&spec)?;
         let image = spec
             .background_image
@@ -225,7 +229,7 @@ impl Themes {
             .map(|path| ThemeImage::read(Path::new(&path)))
             .transpose()?;
         solved.theme.background = image.as_ref().map(ThemeImage::background);
-        self.preview_solved(spec, solved, image, now, shoot)
+        self.preview_solved(spec, solved, image, assets, now, shoot)
     }
 
     pub fn preview_library(
@@ -250,7 +254,7 @@ impl Themes {
             .as_ref()
             .map(|image| library.download_image(image))
             .transpose()?;
-        self.preview_solved(theme.spec, solved, image, now, shoot)
+        self.preview_solved(theme.spec, solved, image, Default::default(), now, shoot)
     }
 
     /// [`Self::preview_library_with`], for `cas`'s theme tests, which run
@@ -269,8 +273,9 @@ impl Themes {
     fn preview_solved(
         &self,
         spec: ThemeSpec,
-        solved: Solved,
+        mut solved: Solved,
         image: Option<ThemeImage>,
+        assets: super::assets::Bundle,
         now: DateTime<Utc>,
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
@@ -279,6 +284,7 @@ impl Themes {
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(previews.join(".lock")).map_err(unwritable)?;
         lock.lock_exclusive().map_err(unwritable)?;
 
+        solved.theme.scene_assets = super::assets::keep(self.store.dir(), assets)?;
         if let Some(image) = image {
             self.keep_image(image)?;
         }
@@ -317,7 +323,7 @@ impl Themes {
         let report_path = folder.join("report.json");
         temporary.persist(&report_path).map_err(unwritable)?;
         capture::prune(&previews);
-        self.prune_images();
+        self.prune_files();
 
         Ok(Preview { preview_id, theme: solved.theme, report: solved.report, report_path, captures })
     }
@@ -342,6 +348,9 @@ impl Themes {
     }
 
     fn spec_from_theme(&self, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<ThemeSpec, Refusal> {
+        if !theme.scene_assets.is_empty() {
+            return Err(out_of_bounds("The team library cannot save local scene assets yet."));
+        }
         let background_image = theme
             .background
             .as_ref()
@@ -385,6 +394,8 @@ impl Themes {
             surface: theme.surface,
             parts: theme.parts,
             scene: theme.scene,
+            scene_file: None,
+            scene_assets: Default::default(),
         })
     }
 
@@ -543,18 +554,30 @@ impl Themes {
         Ok(())
     }
 
-    fn prune_images(&self) {
-        let Ok(images) = std::fs::read_dir(capture::image_path(&self.previews(), "")) else { return };
-        let Ok(mut shown) = self.store.held_images() else { return };
-        let mut show = |theme: &SolvedTheme| shown.extend(theme.background.iter().map(|background| background.id.clone()));
-        for preview in std::fs::read_dir(self.previews()).into_iter().flatten().flatten() {
-            if let Some(saved) = std::fs::read(preview.path().join("report.json")).ok().and_then(|bytes| serde_json::from_slice::<SavedPreview>(&bytes).ok()) {
-                show(&saved.theme);
-            }
+    fn prune_files(&self) {
+        let Ok(held) = self.store.held_themes() else { return };
+        let Ok(entries) = std::fs::read_dir(self.previews()) else { return };
+        let previews = entries.flatten().filter_map(|entry| {
+            let bytes = std::fs::read(entry.path().join("report.json")).ok()?;
+            Some(serde_json::from_slice::<SavedPreview>(&bytes).ok()?.theme)
+        });
+        let mut images = std::collections::BTreeSet::new();
+        let mut assets = std::collections::BTreeSet::new();
+        for theme in held.chain(previews) {
+            images.extend(theme.background.into_iter().map(|image| image.id));
+            assets.extend(theme.scene_assets.into_values().map(|asset| asset.id));
         }
-        for image in images.flatten() {
-            if !shown.iter().any(|id| image.file_name().to_str() == Some(id.as_str())) {
-                let _ = std::fs::remove_file(image.path());
+        for (folder, kept) in [("images", images), ("assets", assets)] {
+            let path = self.store.dir().join(folder);
+            if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                continue;
+            }
+            for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+                if let Some(id) = entry.file_name().to_str()
+                    && id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) && !kept.contains(id)
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
             }
         }
     }
@@ -679,7 +702,9 @@ pub fn vocabulary() -> Value {
             "shadow": ["none", "soft", "standard", "firm"],
             "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle", "snappy", "springy", "linear"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
-            "scene": format!("optional, one self-contained HTML document of up to 100,000 bytes locally: inline script, CSS, SVG and canvas, with images and fonts only as data: URLs. To save to the team library, keep the scene at or below {} KiB including inline assets and the whole JSON spec at or below {} KiB. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
+            "scene": format!("optional, one offline HTML document of up to 100,000 bytes locally. To save to the team library, keep the scene at or below {} KiB including inline assets and the whole JSON spec at or below {} KiB. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
+            "scene_file": "An absolute path to a UTF-8 .html or .htm file within the project's write roots. Use instead of scene with the same size limit.",
+            "scene_assets": "For scene or scene_file, map up to 32 flat names (1–64 ASCII letters, digits, dots, underscores or dashes, no ..) to absolute paths in the project's write roots. Still PNG, JPEG, WebP, AVIF, KTX2, GLB, JSON, binary geometry (.bin) and WOFF2 files can total 16 MiB. These bundles stay local. Before your first script runs, window.sceneAssets[name] holds {mediaType, bytes} with bytes as a Uint8Array.",
             "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB; it needs css, which shows it as var(--theme-background-image)",
         },
         "surface": surface::vocabulary(),

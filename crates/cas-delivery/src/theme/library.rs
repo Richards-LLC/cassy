@@ -486,6 +486,7 @@ pub(super) fn portable_spec(mut spec: ThemeSpec) -> Result<(ThemeSpec, Option<Th
 }
 
 pub(super) fn require_scene_size(spec: &ThemeSpec) -> Result<(), Refusal> {
+    super::assets::require_resolved(spec)?;
     if let Some(bytes) = spec.scene.as_ref().map(String::len).filter(|bytes| *bytes > MAX_LIBRARY_SCENE_BYTES) {
         return Err(Refusal::new(
             RefusalCode::LibrarySpecTooLarge,

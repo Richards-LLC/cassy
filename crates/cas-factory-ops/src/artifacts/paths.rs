@@ -6,7 +6,8 @@
 //! containment check. Comparing the lexical path would accept
 //! `artifacts/cas-b72a/escape -> /etc/shadow`.
 
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::path::{Component, Path, PathBuf};
 
 /// The two places a worker may publish from.
 #[derive(Debug, Clone)]
@@ -80,6 +81,92 @@ pub fn registered_checkout_root(candidate: &Path, project_root: &Path) -> Option
         .canonicalize()
         .ok()?;
     (toplevel == checkout).then_some(checkout)
+}
+
+/// The same grants as the write guard, without granting session transcripts.
+/// With `within`, a canonical directory, the real target must also lie inside
+/// it, so a symlink cannot lead out of it to another admitted file.
+pub fn open_project_file(cas_root: &Path, written: &Path, within: Option<&Path>) -> anyhow::Result<(PathBuf, File)> {
+    anyhow::ensure!(written.is_absolute() && written.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_))), "file unavailable");
+    let resolved = written.canonicalize()?;
+    anyhow::ensure!(within.is_none_or(|directory| resolved.starts_with(directory)), "file unavailable");
+    let project = cas_root.parent().ok_or_else(|| anyhow::anyhow!("file unavailable"))?.canonicalize()?;
+    let config = crate::config::Config::load(cas_root)?;
+    let factory = config.factory();
+    let mut roots = crate::config::operator_policy::effective_write_roots(&factory.write_roots, &crate::config::operator_policy::user_write_roots(), cas_root);
+    let artifacts = crate::config::resolved_factory_artifacts_root(factory.artifacts_root.as_deref());
+    let scoped = crate::config::project_factory_artifacts_root(cas_root, &artifacts);
+    let scoped = crate::config::canonical_factory_task_artifact_dir(&artifacts, &scoped);
+    if let Ok(base) = artifacts.canonicalize() {
+        // An operator grant cannot widen the artifact namespace. Also check
+        // the written path so an aliased project slice cannot escape the base.
+        if resolved.starts_with(&base) || written.starts_with(&base) || written.starts_with(&artifacts) {
+            anyhow::ensure!(scoped.as_ref().is_some_and(|root| resolved.starts_with(root)), "file unavailable");
+        }
+    }
+    roots.extend(scoped);
+    let checkout = registered_checkout_root(&resolved, &project)
+        .unwrap_or_else(|| project.clone());
+    roots.push(checkout);
+    anyhow::ensure!(!resolved.components().any(|part| matches!(part, Component::Normal(name) if name == "transcripts" || name == "sessions")), "file unavailable");
+    let base = roots.into_iter().filter_map(|root| root.canonicalize().ok())
+        .filter(|root| resolved.starts_with(root)).max_by_key(|root| root.components().count())
+        .ok_or_else(|| anyhow::anyhow!("file unavailable"))?;
+    let relative = resolved.strip_prefix(&base)?;
+    // Granted roots may themselves live under .cas (artifacts and worktrees).
+    // Private components below the matched root are forbidden for every grant.
+    anyhow::ensure!(!relative.components().any(|part| matches!(part, Component::Normal(name) if name.to_str().is_some_and(|name| name.eq_ignore_ascii_case(".cas") || name.eq_ignore_ascii_case(".git")))), "file unavailable");
+    let file = open_beneath(&base, relative)?;
+    Ok((resolved, file))
+}
+
+/// Open `relative` beneath the trusted directory `base`, one component at a
+/// time with O_NOFOLLOW: a symlink or `..` anywhere below `base` is refused,
+/// and the file opened is the file checked (no path re-resolution race).
+pub fn open_beneath(base: &Path, relative: &Path) -> anyhow::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::ffi::OsStrExt;
+        let mut current = File::open(base)?;
+        let components = relative.components().collect::<Vec<_>>();
+        anyhow::ensure!(!components.is_empty(), "upload unavailable");
+        for (index, component) in components.iter().enumerate() {
+            anyhow::ensure!(
+                matches!(component, std::path::Component::Normal(_)),
+                "upload unavailable"
+            );
+            let name = CString::new(component.as_os_str().as_bytes())?;
+            let directory = if index + 1 == components.len() {
+                0
+            } else {
+                libc::O_DIRECTORY
+            };
+            // O_NONBLOCK also prevents a replaced FIFO from blocking the hub.
+            let fd = unsafe {
+                libc::openat(
+                    current.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::O_RDONLY
+                        | libc::O_NOFOLLOW
+                        | libc::O_CLOEXEC
+                        | libc::O_NONBLOCK
+                        | directory,
+                )
+            };
+            if fd == -1 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            current = unsafe { File::from_raw_fd(fd) };
+        }
+        Ok(current)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (base, relative);
+        anyhow::bail!("upload previews unavailable on this platform")
+    }
 }
 
 /// Why a path may not be published. Each variant names what the operator can

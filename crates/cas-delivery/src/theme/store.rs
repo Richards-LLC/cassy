@@ -128,7 +128,7 @@ pub enum RevertTo {
 #[derive(Debug, Clone)]
 pub struct ThemeStore {
     dir: PathBuf,
-    project: Option<PathBuf>,
+    pub(super) project: Option<PathBuf>,
 }
 
 fn unwritable(error: impl std::fmt::Display) -> Refusal {
@@ -166,14 +166,20 @@ impl ThemeStore {
         }
     }
 
-    /// The scene of the custom theme `id` in the history, which holds the current theme.
+    fn scene_theme(&self, id: &str) -> Option<SolvedTheme> {
+        let entry = self.read().ok()?.history.into_iter().find(|entry| entry.id == id)?;
+        let ThemeChoice::Custom(theme) = entry.choice else { return None };
+        theme.scene.is_some().then_some(theme)
+    }
+
+    /// Tickets and trusted wrappers only need to know whether the scene exists.
+    pub fn has_scene(&self, id: &str) -> bool {
+        self.scene_theme(id).is_some()
+    }
+
+    /// Build the opaque child document only after the hub has checked access.
     pub fn scene(&self, id: &str) -> Option<String> {
-        let state = self.read().ok()?;
-        let entry = state.history.iter().find(|entry| entry.id == id)?;
-        match &entry.choice {
-            ThemeChoice::Custom(theme) => theme.scene.clone(),
-            ThemeChoice::Colourway(_) => None,
-        }
+        super::assets::document(&self.dir, &self.scene_theme(id)?).ok()?
     }
 
     /// Applies `choice`. A manual or requested choice makes the operator the
@@ -208,8 +214,7 @@ impl ThemeStore {
         } else {
             state.theme.owner = Owner::Operator;
         }
-        self.apply(state, entry);
-        Ok(())
+        self.apply(state, entry)
     }
 
     /// Goes back one step (the entry keeps its author and intent), or to the
@@ -228,8 +233,7 @@ impl ThemeStore {
                     AppliedTheme { id: choice.id(), choice, library_id: None, library_save: None, author, intent: Intent::Manual, set_at: now }
                 }
             };
-            self.apply(state, entry);
-            Ok(())
+            self.apply(state, entry)
         })
     }
 
@@ -249,9 +253,13 @@ impl ThemeStore {
         })
     }
 
-    fn apply(&self, state: &mut StoredState, mut entry: AppliedTheme) {
+    fn apply(&self, state: &mut StoredState, mut entry: AppliedTheme) -> Result<(), Refusal> {
+        if let ThemeChoice::Custom(theme) = &entry.choice {
+            super::assets::verified(&self.dir, theme, |_, _, _| {})?;
+        }
         self.queue_save(state, &mut entry);
         apply(&mut state.theme, entry);
+        Ok(())
     }
 
     fn update_choice(&self, change: impl FnOnce(&mut StoredState) -> Result<(), Refusal>) -> Result<ThemeState, Refusal> {

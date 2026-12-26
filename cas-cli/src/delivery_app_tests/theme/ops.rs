@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 
 use crate::theme::capture::{self, Capture, CapturesUnavailable, Shots};
-use crate::theme::library::LibrarySpec;
+use crate::theme::library::{LibrarySpec, ThemeLibrary};
 use crate::theme::ops::*;
 use crate::theme::store::{Author, ThemeChoice};
 use crate::theme::{PairCheck, PairKind, Refusal, RefusalCode, Scheme, ThemeSpec, default_colourway, solve};
@@ -206,4 +206,55 @@ fn revert_goes_back_one_step_for_everyone_but_workers() {
     let home = themes.revert(Author::operator(), Some("default"), at(3)).unwrap();
     assert_eq!(home["name"], default_colourway());
     assert_eq!(code(themes.revert(agent("supervisor"), Some("sideways"), at(4))), RefusalCode::OutOfBounds);
+}
+
+/// A pair is kept, applied, read back and reverted whole, and one bad half keeps nothing.
+#[test]
+fn a_light_and_dark_pair_is_kept_whole_or_refused() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let themes = Themes::new(&hub);
+    let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(Vec::new()));
+    let still = |name: &str, bytes: &[u8]| {
+        let path = temp.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let (noon, dusk) = (still("noon.jpg", b"\xff\xd8\xff\xe0 noon"), still("dusk.jpg", b"\xff\xd8\xff\xe0 dusk"));
+    let preview = |images: Value| {
+        let mut spec = forest();
+        spec["css"] = json!(":root .conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }");
+        spec["background_image"] = images;
+        themes.preview_with(spec, at(0), looked)
+    };
+
+    for (images, code) in [
+        (json!({"light": noon, "dark": still("moving.gif", b"GIF89a")}), RefusalCode::ImageRefused),
+        (json!({"light": noon}), RefusalCode::OutOfBounds),
+    ] {
+        assert_eq!(preview(images).unwrap_err().code, code);
+    }
+    assert!(!hub.join("theme/images").exists() && !hub.join("theme/previews").exists(), "a refused pair leaves nothing behind");
+
+    let kept = preview(json!({"light": noon, "dark": dusk})).unwrap();
+    let report = std::fs::read_to_string(&kept.report_path).unwrap();
+    assert!(!report.contains(temp.path().to_str().unwrap()), "{report}");
+    themes.set(agent("supervisor"), requested(&kept.preview_id), at(1)).unwrap();
+    // With its preview gone, only the applied theme keeps the images through the next preview's pruning.
+    std::fs::remove_dir_all(hub.join("theme/previews")).unwrap();
+    themes.preview_with(forest(), at(2), looked).unwrap();
+    let read = Themes::new(&hub).read(at(2)).unwrap();
+    let applied = &read["current"]["choice"]["custom"]["background"];
+    for (scheme, bytes) in [("light", b"\xff\xd8\xff\xe0 noon"), ("dark", b"\xff\xd8\xff\xe0 dusk")] {
+        let id = applied[scheme]["id"].as_str().unwrap();
+        assert_eq!(std::fs::read(hub.join("theme/images").join(id)).unwrap(), bytes);
+    }
+
+    // The team library holds one image, so a pair is refused before anything is sent.
+    let library = ThemeLibrary::new("http://127.0.0.1:1", "token".into(), "team-a").unwrap();
+    assert_eq!(library.save(themes.library_spec(None).unwrap(), None, None, "here").unwrap_err().code, RefusalCode::ImageRefused);
+
+    themes.revert(agent("supervisor"), None, at(3)).unwrap();
+    assert!(themes.read(at(3)).unwrap()["current"]["choice"]["custom"].is_null());
 }

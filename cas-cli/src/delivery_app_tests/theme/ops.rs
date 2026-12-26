@@ -23,7 +23,7 @@ fn agent(role: &str) -> Author {
 fn shots(unreadable: Vec<PairCheck>) -> Shots {
     let captures = capture::Viewport::ALL
         .into_iter()
-        .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")) }))
+        .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")), graphics: Default::default() }))
         .collect();
     Shots { captures, unreadable }
 }

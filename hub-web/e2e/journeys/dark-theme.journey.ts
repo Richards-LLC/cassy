@@ -856,7 +856,7 @@ const SCENE_ECHO = `<script>addEventListener("message", event => {
   });
 });</script>`;
 
-test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request or the scene going (cas-38fff165)", journeyPart, async ({ page, journey }, testInfo) => {
+test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request or the scene going (cas-38fff165)", journeyPart, async ({ page, journey }) => {
   if (await phoneLayout(page)) return;
   const theme = new ThemeDouble("atlas");
   theme.agentSets(sceneTheme("Blustery day", CLAW_CLIP + SCENE_ECHO), SUPERVISOR);
@@ -867,7 +867,6 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
   const toggle = page.getByTestId("theme-chip").getByRole("button", { name: "Tank Mode" });
   const draft = page.getByRole("textbox", { name: "Your message" });
   const send = page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true });
-  const shot = async (name: string) => testInfo.attach(name, { body: await page.screenshot(), contentType: "image/png" });
   const hidden = async () => {
     await expect(html(page)).toHaveAttribute("data-ambient", "");
     await expect(app).toHaveCSS("opacity", "0");
@@ -891,18 +890,21 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     }
   };
 
-  await journey.stage("Ctrl+Alt+A hides Commander and the scene has the whole page", async () => {
+  // Each stage ends on its screenshot: this one is the page before Tank Mode, the next one the page in it.
+  await journey.stage("The look control offers Tank Mode while a scene plays", async () => {
     await journey.open();
     await conversationRow(page).click();
     await expect.poll(() => hub.hasSocket(PELICAN), { timeout: 15_000, message: "Tank Mode conversation socket never opened" }).toBe(true);
     await expect(insideScene(page)).toHaveClass(/\bready\b/);
     await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAccessibleDescription(/Ctrl\+Alt\+A/);
     await draft.fill("Half a thought");
-    await shot("tank-mode-before.png");
+  });
+
+  await journey.stage("Ctrl+Alt+A hides Commander and the scene has the whole page", async () => {
     await page.keyboard.press("Control+Alt+a");
     await hidden();
     await expect(draft).toHaveValue("Half a thought");
-    await shot("tank-mode-after.png");
   });
 
   await journey.stage("A key wakes Commander with the draft and focus where they were", async () => {
@@ -946,7 +948,6 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     const waiting = page.getByRole("region", { name: "Needs you" }).getByRole("button").first();
     await expect(waiting).toContainText("Ship the reef tonight or hold it?");
     await expect(waiting).toBeFocused();
-    await shot("tank-mode-woken-by-request.png");
   });
 
   await journey.stage("A request already waiting stays in sight and idle never hides it", async () => {
@@ -958,12 +959,11 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     // Past the moment the button shows itself for: the count holds it in sight.
     await idleFor(3);
     await expect(exit).toHaveCSS("opacity", "1");
-    await shot("tank-mode-request-waiting.png");
-    await page.keyboard.press("Escape");
-    await back();
   });
 
   await journey.stage("On a phone a tap wakes it and reduced motion drops the fade", async () => {
+    await page.keyboard.press("Escape");
+    await back();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Conversations" }).click();
     await expect(app).not.toHaveCSS("transition-duration", "0s");
@@ -972,7 +972,6 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     await toggle.click();
     await hidden();
     await expect(insideScene(page)).toHaveClass(/\bstill\b/);
-    await shot("tank-mode-phone.png");
     await page.mouse.click(195, 300);
     await back();
     await expect(toggle).toBeFocused();

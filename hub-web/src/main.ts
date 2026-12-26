@@ -7227,7 +7227,7 @@ initTankMode({
   // off screen); otherwise focus returns to where it was, or to the nearest control still on the page.
   restored: (reason, previous) => landFocus([
     ...(reason === "attention" ? [() => document.querySelector<HTMLElement>(".needs-you-shortcut"), () => document.querySelector<HTMLElement>("#conversation-attention")] : []),
-    () => previous instanceof HTMLElement ? previous : null,
+    () => previous instanceof HTMLElement && previous !== document.body ? previous : null,
     () => document.querySelector<HTMLElement>(".theme-chip-tank"), focusTargets.composer, focusTargets.thread,
     () => document.querySelector<HTMLElement>("#command-palette-toggle"),
   ]),

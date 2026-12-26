@@ -13,15 +13,15 @@
  */
 
 /** Why the chrome came back: the operator's own input, a new waiting request, or the scene was lost. */
-export type TankWake = "input" | "attention" | "scene";
+type TankWake = "input" | "attention" | "scene";
 
-export interface TankHost {
+interface TankHost {
   /** The chrome is back: land focus where the operator left it, or on what woke Commander. */
   restored(reason: TankWake, previous: Element | null): void;
 }
 
 export const TANK_IDLE_MINUTES = [0, 1, 5, 15] as const;
-export type TankIdle = typeof TANK_IDLE_MINUTES[number];
+type TankIdle = typeof TANK_IDLE_MINUTES[number];
 
 const IDLE_KEY = "commander.tank-idle";
 /** The exit button shows itself this long after the mode starts and after the pointer moves. */
@@ -50,7 +50,7 @@ export function setTankIdle(minutes: number): void {
   arm();
 }
 
-export function tankModeActive(): boolean { return cover !== undefined; }
+const tankModeActive = (): boolean => cover !== undefined;
 
 /** One timer, and only while it could act: an idle time is chosen, a scene shows and the chrome is up. */
 function arm(): void {
@@ -113,7 +113,7 @@ export function enterTankMode(): boolean {
   return true;
 }
 
-export function exitTankMode(reason: TankWake): void {
+function exitTankMode(reason: TankWake): void {
   if (!cover) return;
   window.clearTimeout(peekTimer);
   cover.remove();
@@ -141,7 +141,8 @@ export function setTankWaiting(count: number): void {
  * that wakes Commander does nothing else, and a modifier alone wakes nothing.
  */
 export function tankKeydown(event: KeyboardEvent): boolean {
-  const toggle = (event.ctrlKey || event.metaKey) && event.altKey && event.code === "KeyA";
+  // AltGr reads as Ctrl+Alt on Windows, and AltGr+A is a letter on some keyboards: that is typing, not the shortcut.
+  const toggle = (event.ctrlKey || event.metaKey) && event.altKey && event.code === "KeyA" && !event.getModifierState("AltGraph");
   if (!tankModeActive() && !toggle) return false;
   if (MODIFIERS.has(event.key)) return tankModeActive();
   event.preventDefault();

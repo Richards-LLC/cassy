@@ -18,7 +18,7 @@ use super::library::{
 use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
-    ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, Solved, SolvedTheme,
+    ContrastReport, PerScheme, Refusal, RefusalCode, Role, RoleOverrides, Seeds, Solved, SolvedTheme,
     ThemeSpec, colourways, contrast, default_colourway, solve, surface,
 };
 use crate::host::Application;
@@ -222,9 +222,9 @@ impl Themes {
         let image = spec
             .background_image
             .take()
-            .map(|path| ThemeImage::read(Path::new(&path)))
+            .map(|paths| paths.try_map(|path| ThemeImage::read(Path::new(path))))
             .transpose()?;
-        solved.theme.background = image.as_ref().map(ThemeImage::background);
+        solved.theme.background = image.as_ref().map(ThemeImage::backgrounds);
         self.preview_solved(spec, solved, image, now, shoot)
     }
 
@@ -248,7 +248,7 @@ impl Themes {
         let image = theme
             .background_image
             .as_ref()
-            .map(|image| library.download_image(image))
+            .map(|image| library.download_image(image).map(PerScheme::Both))
             .transpose()?;
         self.preview_solved(theme.spec, solved, image, now, shoot)
     }
@@ -270,7 +270,7 @@ impl Themes {
         &self,
         spec: ThemeSpec,
         solved: Solved,
-        image: Option<ThemeImage>,
+        images: Option<PerScheme<ThemeImage>>,
         now: DateTime<Utc>,
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
@@ -279,7 +279,7 @@ impl Themes {
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(previews.join(".lock")).map_err(unwritable)?;
         lock.lock_exclusive().map_err(unwritable)?;
 
-        if let Some(image) = image {
+        for image in images.iter().flat_map(PerScheme::values) {
             self.keep_image(image)?;
         }
         let choice = ThemeChoice::Custom(solved.theme.clone());
@@ -345,7 +345,7 @@ impl Themes {
         let background_image = theme
             .background
             .as_ref()
-            .map(|background| {
+            .map(|backgrounds| backgrounds.try_map(|background| {
                 if background.id.len() != 16
                     || !background.id.bytes().all(|byte| byte.is_ascii_hexdigit())
                 {
@@ -363,7 +363,7 @@ impl Themes {
                             "the saved background location is not UTF-8",
                         )
                     })
-            })
+            }))
             .transpose()?;
         if let Some(mut spec) = spec {
             spec.name = theme.name;
@@ -402,7 +402,7 @@ impl Themes {
             return Err(Refusal::new(RefusalCode::PreviewRequired, "preview this library theme locally and look at its captures before applying it"));
         }
         if let (Some(expected), ThemeChoice::Custom(solved)) = (&theme.background_image, &choice)
-            && let Some(background) = &solved.background
+            && let Some(PerScheme::Both(background)) = &solved.background
         {
             let image = ThemeImage::read(&capture::image_path(&self.previews(), &background.id))?;
             expected.verify(&image)?;
@@ -532,7 +532,7 @@ impl Themes {
         Ok((ThemeChoice::Custom(saved.theme), saved.captured))
     }
 
-    fn keep_image(&self, image: ThemeImage) -> Result<(), Refusal> {
+    fn keep_image(&self, image: &ThemeImage) -> Result<(), Refusal> {
         let kept = capture::image_path(&self.previews(), &image.background().id);
         if !ThemeImage::read(&kept).is_ok_and(|existing| existing.bytes == image.bytes) {
             std::fs::create_dir_all(kept.parent().expect("an image has a folder")).map_err(unwritable)?;
@@ -546,7 +546,7 @@ impl Themes {
     fn prune_images(&self) {
         let Ok(images) = std::fs::read_dir(capture::image_path(&self.previews(), "")) else { return };
         let Ok(mut shown) = self.store.held_images() else { return };
-        let mut show = |theme: &SolvedTheme| shown.extend(theme.background.iter().map(|background| background.id.clone()));
+        let mut show = |theme: &SolvedTheme| shown.extend(theme.background.iter().flat_map(PerScheme::values).map(|background| background.id.clone()));
         for preview in std::fs::read_dir(self.previews()).into_iter().flatten().flatten() {
             if let Some(saved) = std::fs::read(preview.path().join("report.json")).ok().and_then(|bytes| serde_json::from_slice::<SavedPreview>(&bytes).ok()) {
                 show(&saved.theme);
@@ -680,7 +680,7 @@ pub fn vocabulary() -> Value {
             "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle", "snappy", "springy", "linear"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
             "scene": format!("optional, one self-contained HTML document of up to 100,000 bytes locally: inline script, CSS, SVG and canvas, with images and fonts only as data: URLs. To save to the team library, keep the scene at or below {} KiB including inline assets and the whole JSON spec at or below {} KiB. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
-            "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB; it needs css, which shows it as var(--theme-background-image)",
+            "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB, or {light: path, dark: path} for a different still in each scheme; it needs css, which shows the right one as var(--theme-background-image)",
         },
         "surface": surface::vocabulary(),
         "css": {
@@ -829,11 +829,59 @@ mod tests {
         };
 
         let preview = with(b"\xff\xd8\xff\xe0 dusk", true).unwrap();
-        let background = preview.theme.background.expect("the image is part of the theme");
+        let Some(PerScheme::Both(background)) = preview.theme.background else { panic!("the image is part of the theme") };
         assert_eq!(background.media_type, "image/jpeg");
         assert_eq!(std::fs::read(temp.path().join("hub/theme/images").join(&background.id)).unwrap(), b"\xff\xd8\xff\xe0 dusk");
 
         assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
         assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
+    }
+
+    /// A pair is kept, applied, read back and reverted whole, and one bad half keeps nothing.
+    #[test]
+    fn a_light_and_dark_pair_is_kept_whole_or_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let hub = temp.path().join("hub");
+        let themes = Themes::new(&hub);
+        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(Vec::new()));
+        let still = |name: &str, bytes: &[u8]| {
+            let path = temp.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let (noon, dusk) = (still("noon.jpg", b"\xff\xd8\xff\xe0 noon"), still("dusk.jpg", b"\xff\xd8\xff\xe0 dusk"));
+        let preview = |images: Value| {
+            let mut spec = forest();
+            spec["css"] = json!(".conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }");
+            spec["background_image"] = images;
+            themes.preview_with(spec, at(0), looked)
+        };
+
+        for (images, code) in [
+            (json!({"light": noon, "dark": still("moving.gif", b"GIF89a")}), RefusalCode::ImageRefused),
+            (json!({"light": noon}), RefusalCode::OutOfBounds),
+        ] {
+            assert_eq!(preview(images).unwrap_err().code, code);
+        }
+        assert!(!hub.join("theme/images").exists() && !hub.join("theme/previews").exists(), "a refused pair leaves nothing behind");
+
+        let kept = preview(json!({"light": noon, "dark": dusk})).unwrap();
+        let report = std::fs::read_to_string(&kept.report_path).unwrap();
+        assert!(!report.contains(temp.path().to_str().unwrap()), "{report}");
+        let author = || Author { name: "agile-hawk-33".into(), role: "supervisor".into() };
+        themes.store.set(ThemeChoice::Custom(kept.theme.clone()), author(), Intent::Requested, at(1)).unwrap();
+        let ThemeChoice::Custom(applied) = Themes::new(&hub).store.read().unwrap().current.unwrap().choice else { panic!("a custom theme is applied") };
+        assert_eq!(applied, kept.theme);
+        themes.prune_images();
+        let pair = applied.background.unwrap();
+        for (scheme, bytes) in [(Scheme::Light, b"\xff\xd8\xff\xe0 noon"), (Scheme::Dark, b"\xff\xd8\xff\xe0 dusk")] {
+            assert_eq!(std::fs::read(hub.join("theme/images").join(&pair.get(scheme).id)).unwrap(), bytes);
+        }
+
+        // The team library holds one image, so nothing of a pair is sent.
+        let refused = crate::theme::library::portable_spec(themes.library_spec(None).unwrap()).err().unwrap();
+        assert_eq!(refused.code, RefusalCode::ImageRefused);
+        themes.store.revert(RevertTo::Previous, author(), at(2)).unwrap();
+        assert!(themes.store.read().unwrap().current.is_none_or(|current| matches!(current.choice, ThemeChoice::Colourway(_))));
     }
 }

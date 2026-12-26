@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use super::render::{self, Line};
 use super::store::ThemeChoice;
-use super::{PairCheck, PairKind, Scheme, skin};
+use super::{PairCheck, PairKind, PerScheme, Scheme, skin};
 use crate::host::Application;
 
 /// Preview folders kept under `previews/`, newest first.
@@ -175,11 +175,13 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
         ThemeChoice::Colourway(key) => format!("colourway={}", urlencoding::encode(key)),
         ThemeChoice::Custom(theme) => {
             served.theme = Some(serde_json::to_vec(theme).map_err(|error| unavailable(format!("could not encode the theme: {error}"), "report this as a bug"))?);
-            if let Some(background) = &theme.background {
-                let path = image_path(previews_dir, &background.id);
-                let bytes = std::fs::read(&path)
-                    .map_err(|error| unavailable(format!("could not read the theme's background image {}: {error}", path.display()), "preview the spec again with its background_image"))?;
-                served.background = Some((bytes, background.media_type.clone()));
+            if let Some(backgrounds) = &theme.background {
+                served.background = Some(backgrounds.try_map(|background| {
+                    let path = image_path(previews_dir, &background.id);
+                    let bytes = std::fs::read(&path)
+                        .map_err(|error| unavailable(format!("could not read the theme's background image {}: {error}", path.display()), "preview the spec again with its background_image"))?;
+                    Ok((bytes, background.media_type.clone()))
+                })?);
             }
             served.scene = theme.scene.clone().map(String::into_bytes);
             "theme=served".to_owned()
@@ -445,7 +447,7 @@ fn playwright_headless_shell(root: &Path) -> Option<PathBuf> {
 pub struct Served {
     pub assets: Assets,
     pub theme: Option<Vec<u8>>,
-    pub background: Option<(Vec<u8>, String)>,
+    pub background: Option<PerScheme<(Vec<u8>, String)>>,
     /// The theme's scene, served as the hub serves one: see [`respond`].
     pub scene: Option<Vec<u8>>,
 }
@@ -511,13 +513,15 @@ fn respond(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
     let name = target.split('?').next().and_then(|path| path.strip_prefix("/commander/")).unwrap_or_default();
     let wrapper = Application.scene_wrapper();
     let framed = head.lines().filter_map(|line| line.split_once(':')).any(|(name, value)| name.eq_ignore_ascii_case("sec-fetch-dest") && value.trim() == "iframe");
+    let background = |scheme| served.background.as_ref().map(|images| images.get(scheme)).map(|(image, media_type)| (image.as_slice(), media_type.as_str()));
     let asset: Option<(&[u8], &str)> = match name {
         "preview-settle" => {
             std::thread::sleep(SETTLE);
             return stream.write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\ncache-control: no-store\r\nconnection: close\r\n\r\n");
         }
         "preview-theme.json" => served.theme.as_deref().map(|theme| (theme, "application/json")),
-        "preview-background" => served.background.as_ref().map(|(image, media_type)| (image.as_slice(), media_type.as_str())),
+        "preview-background-light" => background(Scheme::Light),
+        "preview-background-dark" => background(Scheme::Dark),
         "preview-scene/wrapper" if framed => served.scene.as_ref().map(|_| (wrapper.as_bytes(), "text/html; charset=utf-8")),
         "preview-scene/scene" => served.scene.as_deref().map(|scene| (scene, "text/html; charset=utf-8")),
         name => (served.assets)(name),

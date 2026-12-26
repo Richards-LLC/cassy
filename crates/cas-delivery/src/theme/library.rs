@@ -15,7 +15,7 @@ use crate::artifacts::{
 };
 use cas_cloud::{CloudConfig, auth::CloudRequestExt, mutation_request};
 
-use super::{Background, Refusal, RefusalCode, Solved, ThemeSpec, css, solver};
+use super::{Background, PerScheme, Refusal, RefusalCode, Solved, ThemeSpec, css, solver};
 use super::store::autosave::is_staging_name;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -76,7 +76,7 @@ impl LibrarySpec {
         let background = self
             .background_image
             .as_ref()
-            .map(LibraryImage::background)
+            .map(|image| image.background().map(PerScheme::Both))
             .transpose()?;
         solver::solve_with_background(&self.spec, background)
     }
@@ -182,6 +182,11 @@ impl ThemeImage {
             id: self.sha256[..16].to_owned(),
             media_type: self.mime.to_owned(),
         }
+    }
+
+    pub(super) fn backgrounds(images: &PerScheme<Self>) -> PerScheme<Background> {
+        let Ok(backgrounds) = images.try_map(|image| Ok::<_, std::convert::Infallible>(image.background()));
+        backgrounds
     }
 }
 
@@ -479,7 +484,12 @@ fn check_name<'a>(name: &'a str, resource: &str, has_line_break_or_control: bool
 }
 
 pub(super) fn portable_spec(mut spec: ThemeSpec) -> Result<(ThemeSpec, Option<ThemeImage>), Refusal> {
-    let background = spec.background_image.take();
+    let background = match spec.background_image.take() {
+        // The library holds one image a theme; saving one half would change the look.
+        Some(PerScheme::Each(_)) => return Err(image_refused("the team library cannot save separate light and dark background images yet; the theme stays on this machine")),
+        Some(PerScheme::Both(path)) => Some(path),
+        None => None,
+    };
     require_scene_size(&spec)?;
     let image = background.as_deref().map(Path::new).map(ThemeImage::read).transpose()?;
     Ok((spec, image))

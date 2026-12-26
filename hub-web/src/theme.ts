@@ -13,6 +13,7 @@ import { EASINGS, OVERLAYS, PACES, parseParts, parseSurface, partsCss, surfacePr
 
 export type Intent = "manual" | "requested" | "mood";
 export interface Author { name: string; role: string }
+interface Background { id: string; media_type: string }
 export interface SolvedTheme {
   solver: number;
   name: string;
@@ -25,7 +26,8 @@ export interface SolvedTheme {
   surface?: SurfaceMap;
   parts?: PartsMap;
   css?: string;
-  background?: { id: string; media_type: string };
+  /** One still, or one for each scheme. */
+  background?: Background | Record<"light" | "dark", Background>;
   /** One self-contained HTML document the hub serves to a sandboxed frame behind the panels (cas-0625). */
   scene?: string;
 }
@@ -60,6 +62,17 @@ function parseRoles(value: unknown): Record<Role, string> | undefined {
   return roles;
 }
 
+function parseBackground(value: unknown): Background | undefined {
+  if (!isRecord(value) || typeof value.id !== "string" || !/^[0-9a-f]{16}$/.test(value.id) || typeof value.media_type !== "string") return undefined;
+  return { id: value.id, media_type: value.media_type };
+}
+
+function parseBackgrounds(value: unknown): SolvedTheme["background"] {
+  if (!isRecord(value) || !("light" in value || "dark" in value)) return parseBackground(value);
+  const light = parseBackground(value.light), dark = parseBackground(value.dark);
+  return light && dark && { light, dark };
+}
+
 function parseSolved(value: unknown): SolvedTheme | undefined {
   if (!isRecord(value) || !isRecord(value.radius) || !isRecord(value.motion)) return undefined;
   const { name, radius, shadow, motion } = value as { name: unknown; radius: Record<string, unknown>; shadow: unknown; motion: Record<string, unknown> };
@@ -74,13 +87,14 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
   if (parts !== undefined && !readParts) return undefined;
   if (css !== undefined && (typeof css !== "string" || css.length > 100_000)) return undefined;
   if (scene !== undefined && (typeof scene !== "string" || scene.length > 100_000)) return undefined;
-  if (background !== undefined && !(isRecord(background) && typeof background.id === "string" && /^[0-9a-f]{16}$/.test(background.id) && typeof background.media_type === "string")) return undefined;
+  const readBackground = background === undefined ? undefined : parseBackgrounds(background);
+  if (background !== undefined && !readBackground) return undefined;
   return {
     ...(surface === undefined ? {} : { surface: surface as SurfaceMap }),
     ...(readParts === undefined ? {} : { parts: readParts }),
     ...(css === undefined ? {} : { css }),
     ...(scene === undefined ? {} : { scene }),
-    ...(background === undefined ? {} : { background: { id: background.id as string, media_type: background.media_type as string } }),
+    ...(readBackground === undefined ? {} : { background: readBackground }),
     solver: value.solver, name, light, dark, shadow,
     radius: { container: radii[0] as number, control: radii[1] as number, tag: radii[2] as number },
     motion: { pace: motion.pace, easing: motion.easing, effects: motion.effects.filter(effect => effect === "crossfade") },
@@ -463,7 +477,11 @@ export class ThemeController {
       }, () => undefined);
     }
     if (!background) return;
-    void this.host.image(hub, background.id).then(image => { if (this.painted === key) paintThemeBackground(URL.createObjectURL(image)); }, () => undefined);
+    const { light, dark } = "light" in background ? background : { light: background, dark: background };
+    const lightImage = this.host.image(hub, light.id);
+    void Promise.all([lightImage, dark.id === light.id ? lightImage : this.host.image(hub, dark.id)]).then(([light, dark]) => {
+      if (this.painted === key) paintThemeBackground({ light: URL.createObjectURL(light), dark: URL.createObjectURL(dark) });
+    }, () => undefined);
   }
 
   private emit(): void {

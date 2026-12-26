@@ -11,7 +11,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Refusal, RefusalCode, SolvedTheme, colourways, default_colourway};
+use super::{PerScheme, Refusal, RefusalCode, SolvedTheme, colourways, default_colourway};
 
 mod report;
 pub(super) mod autosave;

@@ -19,7 +19,7 @@ use crate::theme::capture::Shots;
 use crate::theme::library::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, ThemeLibrary};
 use crate::theme::ops::Themes;
 use crate::theme::store::{Author, is_staging_name};
-use crate::theme::{Background, RefusalCode, ThemeSpec, css};
+use crate::theme::{Background, PerScheme, RefusalCode, Scheme, ThemeSpec, css};
 
 #[tokio::test]
 async fn theme_library_round_trips_team_entries_and_reports_cloud_refusals() {
@@ -223,7 +223,7 @@ async fn autosave_replays_offline_without_overwriting_a_competing_theme() {
         // A legacy history photo can remain applied after its cached file
         // is lost. Reapplying it must surface the save refusal.
         let mut photo = preview.theme;
-        photo.background = Some(Background { id: "0123456789abcdef".into(), media_type: "image/png".into() });
+        photo.background = Some(PerScheme::Both(Background { id: "0123456789abcdef".into(), media_type: "image/png".into() }));
         let history = store().set(ThemeChoice::Custom(photo), Author::operator(), Intent::Manual, now).unwrap();
         store().retry_library_saves().unwrap();
         let refusal = themes.read(now).unwrap()["current"].clone();
@@ -620,7 +620,7 @@ async fn round_trip_photo() {
         let restored = target_preview(get()).unwrap();
         assert_eq!(restored.preview_id, preview.preview_id);
         assert!(restored.report.pairs.iter().all(|pair| pair.pass));
-        let id = restored.theme.background.unwrap().id;
+        let id = restored.theme.background.unwrap().get(Scheme::Light).id.clone();
         let kept = target_root.join("theme/images").join(id);
         assert_eq!(std::fs::read(&kept).unwrap(), bytes);
         let competing = target.preview_with(json!({

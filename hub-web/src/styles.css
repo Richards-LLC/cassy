@@ -14,6 +14,10 @@
 @property --sk-fade { syntax: "*"; inherits: false; }
 @keyframes skin-fade { from { opacity: 0; } to { opacity: 1; } }
 
+/* The still a theme's CSS shows (theme-css.ts sets both), so a scheme change switches it with the colours. */
+html[data-scheme="light"] { --theme-background-image: var(--theme-background-image-light); }
+html[data-scheme="dark"] { --theme-background-image: var(--theme-background-image-dark); }
+
 * { box-sizing: border-box; }
 
 html {

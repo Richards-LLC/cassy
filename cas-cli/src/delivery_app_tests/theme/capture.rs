@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 
 use crate::theme::capture::*;
+use crate::theme::{PerScheme, SchemePair};
 
 fn stub_assets(name: &str) -> Option<(&'static [u8], &'static str)> {
     (name == SPECIMEN).then_some((b"<!doctype html>".as_slice(), "text/html; charset=utf-8"))
@@ -12,7 +13,7 @@ fn stub_assets(name: &str) -> Option<(&'static [u8], &'static str)> {
 #[test]
 fn listener_serves_only_the_assets_under_commander() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let server = SpecimenServer::start(Served { assets: stub_assets, theme: Some(b"{}".to_vec()), background: None, scene: Some(b"<p>scene</p>".to_vec()) }).unwrap();
+    let server = SpecimenServer::start(Served { assets: stub_assets, theme: Some(b"{}".to_vec()), background: Some(PerScheme::Each(SchemePair { light: (b"noon".to_vec(), "image/webp".into()), dark: (b"dusk".to_vec(), "image/png".into()) })), scene: Some(b"<p>scene</p>".to_vec()) }).unwrap();
     let get = |target: &str| {
         let mut stream = TcpStream::connect(server.addr).unwrap();
         write!(stream, "GET {target} HTTP/1.1\r\nhost: x\r\nsec-fetch-dest: iframe\r\n\r\n").unwrap();
@@ -23,6 +24,10 @@ fn listener_serves_only_the_assets_under_commander() {
     let found = get("/commander/theme-specimen.html?scheme=dark");
     assert!(found.starts_with("HTTP/1.1 200") && found.ends_with("<!doctype html>"), "{found}");
     assert!(get("/commander/preview-theme.json").ends_with("{}"));
+    for (scheme, media_type, still) in [("light", "image/webp", "noon"), ("dark", "image/png", "dusk")] {
+        let image = get(&format!("/commander/preview-background-{scheme}"));
+        assert!(image.contains(media_type) && image.ends_with(still), "{image}");
+    }
     assert!(get("/commander/preview-background").starts_with("HTTP/1.1 404"));
     // Only the scene carries a policy, and it is the sandbox with scripts and no way back to the page.
     assert!(!found.contains("content-security-policy"), "{found}");

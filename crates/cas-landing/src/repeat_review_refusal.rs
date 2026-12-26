@@ -22,23 +22,23 @@ pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u
              `approach: simplify` (build the simplest safe version) or `approach: drop`. If you keep it, fix every finding in one repair. \
              No review named a simplest version? Run verification action=review_prompt task_id={task_id}.")
     };
-    refusal(task_id, rejection_id, count, format!("{}: {task_id} has {count} rejections. {choices}", if solo { "DECISION NEEDED" } else { "SUPERVISOR DECISION" }))
+    held(task_id, rejection_id, count, crate::gates::tag("G-172", format!("{}: {task_id} has {count} rejections. {choices}", if solo { "DECISION NEEDED" } else { "SUPERVISOR DECISION" })))
 }
 
 /// The refusal at the limit on failed rounds, which no ruling releases.
 pub fn repair_limit_refusal(task_id: &str, rejection_id: Option<&str>, count: u64) -> McpError {
     let task = format!("{}task action", tool_prefix::caller_prefix());
-    refusal(task_id, rejection_id, count, format!(
+    held(task_id, rejection_id, count, crate::gates::tag("G-172", format!(
         "OPERATOR DECISION: {task_id} has {count} failed review rounds. No repair or review starts again, whatever the approach, until the operator allows one more. \
          Their Commander message must name {task_id} or reply to one that does. Then cite it: \
          `{task}=notes id={task_id} note_type=decision notes=\"approach: <keep|simplify> <why> operator #<message id>\"`. It allows one round. \
-         To stop instead: `{task}=cancel id={task_id} reason=\"<why>\"`."))
+         To stop instead: `{task}=cancel id={task_id} reason=\"<why>\"`.")))
 }
 
-fn refusal(task_id: &str, rejection_id: Option<&str>, count: u64, message: String) -> McpError {
+fn held(task_id: &str, rejection_id: Option<&str>, count: u64, message: String) -> McpError {
     McpError {
         code: ErrorCode::INVALID_PARAMS,
-        message: crate::gates::tag("G-172", message).into(),
+        message: message.into(),
         data: Some(serde_json::json!({"rule_id":REPEAT_REVIEW_RULE_ID, "task_id":task_id, "rejection_id":rejection_id, "count":count})),
     }
 }

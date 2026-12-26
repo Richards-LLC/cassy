@@ -153,14 +153,21 @@ pub fn unrecorded_rejections(root: &Path, task_id: &str) -> anyhow::Result<usize
     Ok(supervisor_returns(root, task_id)?.iter().filter(|(_, returned)| returned["rejection"] == true).count())
 }
 
-/// Whether a return fails the delivery. Red CI, a merge conflict or a source
-/// grant sends work back without judging it; anything else does judge it, and
-/// so does a reason that cites a review, whatever else it names.
-pub fn fails_delivery(reason: &str) -> bool {
+/// Whether a return's reason passes on a review's rejection. "Re-park for
+/// review" cites none.
+fn cites_review(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase().replace("for review", "").replace("and review", "");
-    let words = || reason.split(|c: char| !c.is_ascii_alphanumeric() && c != '-');
-    !reason.contains("merge_source=") && (reason.contains("review") || rules_on_approach(&reason) || words().any(|word| word.starts_with("ver-"))
-        || !words().any(|word| word == "ci" || word.starts_with("conflict")))
+    reason.contains("review") || rules_on_approach(&reason)
+        || reason.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| word.starts_with("ver-"))
+}
+
+/// Whether a return is a failed round. Red CI, a merge conflict or a source
+/// grant sends work back without judging it. Anything else judges it, cited
+/// review or not, so leaving the word out never hides a round.
+fn fails_delivery(reason: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    !lower.contains("merge_source=") && (cites_review(reason)
+        || !lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "ci" || word.starts_with("conflict")))
 }
 
 /// The newest rejected verdict, once this task has been rejected twice.
@@ -234,6 +241,8 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
     if let Some(limit) = cas_store::repair_limit(root, task_id, another, returning.unwrap_or_default())? {
         return Ok(limit.operator.is_none().then(|| repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count)));
     }
+    // Before the limit, only a cited review makes this return owe a ruling.
+    let another = another && returning.is_some_and(cites_review);
     let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
     let rejected: Vec<_> = verdicts.iter().filter(|verdict| verdict.is_rejected()).collect();
     let returns = supervisor_returns(root, task_id)?;

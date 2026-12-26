@@ -925,7 +925,7 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
   await journey.stage("Idle time chosen in Appearance starts it", async () => {
     await page.getByTestId("theme-chip").getByRole("button", { name: /^Theme: Blustery day/ }).click();
     const sheet = page.getByRole("dialog", { name: "Appearance" });
-    const idle = sheet.getByRole("radiogroup", { name: "Tank Mode when idle" });
+    const idle = sheet.getByRole("group", { name: "Tank Mode when idle" });
     await expect(idle.getByRole("radio", { name: "Off" }), "idle Tank Mode is off until chosen").toBeChecked();
     await idle.getByRole("radio", { name: "1 minute" }).check();
     await sheet.getByRole("button", { name: "Close appearance" }).click();

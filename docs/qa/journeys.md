@@ -353,7 +353,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 - **Entry:** an open conversation in the light theme
 - **Goal:** I switch to dark and the choice sticks
-- **Touches:** `hub-web/src/scheme.ts`, `hub-web/src/theme.ts`, `hub-web/src/theme-paint.ts`, `hub-web/src/appearance-panel.ts`, `hub-web/src/appearanceFonts.ts`, `hub-web/src/cloud-brand.ts`, `hub-web/scripts/generate-tokens.mjs`
+- **Touches:** `hub-web/src/scheme.ts`, `hub-web/src/theme.ts`, `hub-web/src/theme-paint.ts`, `hub-web/src/tank-mode.ts`, `hub-web/src/appearance-panel.ts`, `hub-web/src/appearanceFonts.ts`, `hub-web/src/cloud-brand.ts`, `hub-web/scripts/generate-tokens.mjs`
 - **Suite:** `hub-web/e2e/journeys/dark-theme.journey.ts`, `hub-web/e2e/journeys/themeability.journey.ts`
 - **Gaps:** none
 
@@ -388,6 +388,14 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 27. A real status refresh observes the merge and the cat walks — the actual producer drives the nested scene and its animation is captured
 28. Evening changes the sky and reduced motion stills the cat — hidden tabs pause it and reduced motion stills it
 29. Foreign window and port pongs cannot keep a silent scene alive — the watchdog removes the frame despite forged telemetry
+30. Ctrl+Alt+A hides Commander and the scene has the whole page — the app fades out and goes inert, the scene is told `ambient`, the exit button takes focus and the draft is kept
+31. A key wakes Commander with the draft and focus where they were — the key that wakes it types nothing
+32. The look control starts it and a click wakes without pressing what is under it — a click over Send lands on the cover, the draft is not sent and focus returns to the Tank Mode button
+33. Idle time chosen in Appearance starts it — off until chosen, then one minute without input hides Commander
+34. A new request wakes Commander onto it — focus lands on the request's Needs you shortcut
+35. A request already waiting stays in sight and idle never hides it — the exit button carries the count for as long as the request waits
+36. On a phone a tap wakes it and reduced motion drops the fade — the scene stands still and focus returns to the Tank Mode button
+37. Losing the scene wakes Commander and Tank Mode is no longer offered — an agent's theme without a scene brings the panels back, and Ctrl+Alt+A does nothing
 
 #### Expected experience
 

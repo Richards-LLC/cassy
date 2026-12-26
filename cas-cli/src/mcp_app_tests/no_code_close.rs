@@ -608,7 +608,7 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
     let asked = crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap()
         .list_pending_prompt_outbox("operator", "supervisor_notice", 10).unwrap();
     assert_eq!(asked.len(), 1, "{asked:?}");
-    for part in [id, "3 failed", "Last decision: approach: simplify", "lost row"] {
+    for part in [id, "3 failed", "Last decision: approach: simplify", "Last failure: Fix the overwrite"] {
         assert!(asked[0].payload.contains(part), "{part}: {}", asked[0].payload);
     }
 

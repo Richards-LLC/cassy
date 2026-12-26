@@ -69,7 +69,8 @@ pub(super) fn earlier_reviews(core: &CasCore, task: &Task, dispatch: &str, revie
             "verdict":verdict.id, "status":verdict.status, "summary":verdict.summary, "findings":findings}))
     }).collect();
     for (at, returned) in crate::tools::core::task::repeat_review::supervisor_returns(&core.cas_root, &task.id).map_err(|e| e.to_string())? {
-        if returned["rejection"] != true { continue; }
+        // A refused return judged the version still parked, not an earlier one.
+        if returned["rejection"] != true || (returned["held"] == true && returned["head"] == review["head"]) { continue; }
         rounds.push((at, returned["head"].as_str().map(str::to_owned), serde_json::json!({"status":"returned by the supervisor", "summary":returned["reason"]})));
     }
     rounds.sort_by_key(|(at, ..)| *at);

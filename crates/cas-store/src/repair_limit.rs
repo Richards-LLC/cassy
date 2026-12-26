@@ -60,8 +60,16 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
     }
     let approved = verdicts.iter().filter(|(_, status, _)| status == "approved").map(|(.., at)| *at).max();
     let rejected = || verdicts.iter().filter(|(_, status, at)| status == "rejected" && Some(*at) > approved);
+    // A refused return and the verdict later recorded for it are one round. No
+    // new version is taken up until a ruling or a return, so neither lies between.
+    let moved_on = |event: &serde_json::Value| (event["supervisor_return"].is_object() && event["supervisor_return"]["held"] != true)
+        || [&event["supervisor_decision"], &event["owner_decision"]].iter().any(|note| note.as_str().is_some_and(|note|
+            note.lines().any(|line| line.trim().to_ascii_lowercase().starts_with("approach:"))));
+    let recorded = |held: DateTime<Utc>| rejected().any(|(.., verdict)| *verdict > held
+        && !events.iter().any(|(at, event)| *at > held && at < verdict && moved_on(event)));
     let failures: Vec<_> = rejected().map(|(.., at)| *at)
-        .chain(events.iter().filter(|(at, event)| event["supervisor_return"]["rejection"] == true && Some(*at) > approved).map(|(at, _)| *at))
+        .chain(events.iter().filter(|(at, event)| event["supervisor_return"]["rejection"] == true && Some(*at) > approved
+            && !(event["supervisor_return"]["held"] == true && recorded(*at))).map(|(at, _)| *at))
         .collect();
     let count = failures.len() + usize::from(failing);
     if count < MAX_FAILED_ROUNDS { return Ok(None); }

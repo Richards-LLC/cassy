@@ -1,28 +1,26 @@
 //! Team-scoped Commander theme library in Cassy Cloud.
 
-use std::io::Read;
+mod manifest;
+mod transfer;
+
 use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use url::Url;
 
-use crate::artifacts::{
-        cloud::{ArtifactDigest, ArtifactUploadClient, UploadFailure, UploadStep},
-    slack::safe_url,
-};
+use crate::artifacts::cloud::{ArtifactUploadClient, UploadFailure, UploadStep};
 use cas_cloud::{CloudConfig, auth::CloudRequestExt, mutation_request};
 
-use super::{Background, PerScheme, Refusal, RefusalCode, Solved, ThemeSpec, css, solver};
+use super::{Refusal, RefusalCode};
 use super::store::autosave::is_staging_name;
+pub use manifest::{LibraryDraft, LibrarySpec};
+pub(super) use manifest::require_scene_size;
+pub(super) use transfer::{ThemeFile, ThemeFiles};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-const IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
-// Twice the largest of the first scene, an SVG woodland and a raster-backed
-// canvas pond, rounded up to 16 KiB. Inline assets count as part of the HTML.
-pub const MAX_LIBRARY_SCENE_BYTES: usize = 32 * 1024;
+pub const MAX_LIBRARY_SCENE_BYTES: usize = 64 * 1024;
 pub const MAX_LIBRARY_SPEC_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -58,154 +56,16 @@ pub struct LibraryThemeSpec {
 }
 
 #[derive(Deserialize)]
+struct WireEntry {
+    #[serde(flatten)]
+    metadata: LibraryTheme,
+    #[serde(flatten)]
+    content: serde_json::Value,
+}
+
 pub(super) struct SaveCandidate {
-    #[serde(flatten)]
     pub metadata: LibraryTheme,
-    #[serde(flatten)]
-    pub content: serde_json::Value,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct LibrarySpec {
-    pub spec: ThemeSpec,
-    pub background_image: Option<LibraryImage>,
-}
-
-impl LibrarySpec {
-    pub(super) fn solve(&self) -> Result<Solved, Refusal> {
-        let background = self
-            .background_image
-            .as_ref()
-            .map(|image| image.background().map(PerScheme::Both))
-            .transpose()?;
-        solver::solve_with_background(&self.spec, background)
-    }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct LibraryImage {
-    artifact_id: String,
-    mime: String,
-    pub size_bytes: u64,
-    sha256: String,
-}
-
-impl LibraryImage {
-    fn background(&self) -> Result<Background, Refusal> {
-        if !matches!(
-            self.mime.as_str(),
-            "image/png" | "image/jpeg" | "image/webp"
-        ) || !(1..=css::MAX_IMAGE_BYTES).contains(&self.size_bytes)
-            || self.sha256.len() != 64
-            || !self.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err(image_refused(
-                "invalid team theme background image metadata",
-            ));
-        }
-        Ok(Background {
-            id: self.sha256[..16].to_ascii_lowercase(),
-            media_type: self.mime.clone(),
-        })
-    }
-
-    pub(super) fn verify(&self, image: &ThemeImage) -> Result<(), Refusal> {
-        if image.size_bytes() != self.size_bytes
-            || !image.sha256.eq_ignore_ascii_case(&self.sha256)
-            || image.mime != self.mime
-        {
-            return Err(image_refused(
-                "the background image does not match the team's declared size, SHA-256 or type",
-            ));
-        }
-        Ok(())
-    }
-}
-
-pub(super) struct ThemeImage {
-    pub(super) bytes: Vec<u8>,
-    mime: &'static str,
-    sha256: String,
-}
-
-impl ThemeImage {
-    pub(super) fn read(path: &Path) -> Result<Self, Refusal> {
-        if !path.is_absolute() {
-            return Err(image_refused(
-                "give the background image's absolute path on this machine",
-            ));
-        }
-        let unreadable = |_| image_refused("could not read the background image");
-        let metadata = std::fs::metadata(path).map_err(unreadable)?;
-        if !metadata.is_file() {
-            return Err(image_refused("the background image must be a regular file"));
-        }
-        if metadata.len() > css::MAX_IMAGE_BYTES {
-            return Err(image_refused(
-                "the background image exceeds the 16 MiB limit",
-            ));
-        }
-        Self::read_bounded(
-            std::fs::File::open(path).map_err(unreadable)?,
-            css::MAX_IMAGE_BYTES,
-        )
-    }
-
-    fn read_bounded(reader: impl Read, limit: u64) -> Result<Self, Refusal> {
-        let mut bytes = Vec::new();
-        reader
-            .take(limit + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| image_refused("could not read the background image bytes"))?;
-        if bytes.len() as u64 > limit {
-            return Err(image_refused("the background image exceeds its size limit"));
-        }
-        let mime = css::still_image(&bytes).map_err(|why| {
-            image_refused(format!(
-                "the background image is {why}; use a still PNG, JPEG or WebP"
-            ))
-        })?;
-        let sha256 = format!("{:x}", Sha256::digest(&bytes));
-        Ok(Self {
-            bytes,
-            mime,
-            sha256,
-        })
-    }
-
-    /// Whether a browser could show it: the signature `read` checks says
-    /// nothing of the pixels, and CSS falls back without a word.
-    pub(super) fn check_decodes(&self) -> Result<(), Refusal> {
-        image::load_from_memory(&self.bytes)
-            .map(|_| ())
-            .map_err(|error| image_refused(format!("the background image does not decode: {error}")))
-    }
-
-    fn size_bytes(&self) -> u64 {
-        self.bytes.len() as u64
-    }
-
-    pub(super) fn background(&self) -> Background {
-        Background {
-            id: self.sha256[..16].to_owned(),
-            media_type: self.mime.to_owned(),
-        }
-    }
-
-    pub(super) fn backgrounds(images: &PerScheme<Self>) -> PerScheme<Background> {
-        let Ok(backgrounds) = images.try_map(|image| Ok::<_, std::convert::Infallible>(image.background()));
-        backgrounds
-    }
-}
-
-/// The image kept under `images/<id>` of the hub's theme folder and its media
-/// type, or `None` if it is missing or no longer the bytes `id` names.
-pub fn kept_image(theme_dir: &Path, id: &str) -> Option<(Vec<u8>, &'static str)> {
-    if id.len() != 16 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let image = ThemeImage::read(&theme_dir.join("images").join(id)).ok()?;
-    (image.background().id == id).then_some((image.bytes, image.mime))
+    pub content: Option<LibrarySpec>,
 }
 
 #[derive(Deserialize)]
@@ -297,34 +157,44 @@ impl ThemeLibrary {
 
     pub fn save(
         &self,
-        mut spec: ThemeSpec,
+        draft: impl Into<LibraryDraft>,
         name: Option<&str>,
         description: Option<&str>,
         machine: &str,
     ) -> Result<LibraryTheme, Refusal> {
-        spec.name = library_name(name.unwrap_or(&spec.name))?.to_owned();
-        let (spec, image) = portable_spec(spec)?;
-        self.put_spec(&spec.name, &spec, image.as_ref(), description, machine, false)
+        let mut draft = draft.into();
+        draft.prepare(name)?;
+        self.put_spec(&draft.spec.name, &draft, description, machine, false)
+    }
+
+    fn require_asset_support(&self, autosave: bool) -> Result<(), Refusal> {
+        // Older servers silently discard additional top-level fields on PUT.
+        let result = self.request("GET", &self.url).cloud_call();
+        let list: serde_json::Value = if autosave { decode_autosave(result) } else { decode(result) }?;
+        if list["capabilities"]["scene_assets"] != true {
+            return Err(unavailable("This Cloud library does not yet support scene files or paired backgrounds."));
+        }
+        Ok(())
     }
 
     pub(super) fn put_spec(
         &self,
         name: &str,
-        spec: &ThemeSpec,
-        image: Option<&ThemeImage>,
+        draft: &LibraryDraft,
         description: Option<&str>,
         machine: &str,
         autosave: bool,
     ) -> Result<LibraryTheme, Refusal> {
-        let url = self.entry_url(name);
-        let mut body = json!({"spec": spec, "description": description.unwrap_or_default(), "machine": machine});
-        if let Some(image) = image {
-            let artifact_id = self.upload_image(image, autosave)?;
-            body["background_image"] = json!({"artifact_id": artifact_id});
+        let manifest = draft.upload(self, autosave)?;
+        let mut body = json!(manifest);
+        body["description"] = json!(description.unwrap_or_default());
+        body["machine"] = json!(machine);
+        let result = self.request("PUT", &self.entry_url(name)).cloud_send_json(body);
+        let response: ThemeResponse<WireEntry> = if autosave { decode_autosave(result) } else { decode(result) }?;
+        if manifest.rich() && serde_json::from_value::<LibrarySpec>(response.theme.content).ok().as_ref() != Some(&manifest) {
+            return Err(unavailable("Cloud did not confirm the complete team theme and its files"));
         }
-        let result = self.request("PUT", &url).cloud_send_json(body);
-        let response: ThemeResponse<LibraryTheme> = if autosave { decode_autosave(result) } else { decode(result) }?;
-        Ok(response.theme)
+        Ok(response.theme.metadata)
     }
 
     pub fn list(&self) -> Result<Vec<LibraryTheme>, Refusal> {
@@ -342,33 +212,36 @@ impl ThemeLibrary {
     }
 
     pub(super) fn inspect_save(&self, name: &str) -> Result<Option<SaveCandidate>, Refusal> {
-        let result = decode_autosave::<ThemeResponse<SaveCandidate>>(
+        let result = decode_autosave::<ThemeResponse<WireEntry>>(
             self.request("GET", &self.entry_url(name)).cloud_call(),
         );
         match result {
-            Ok(response) => Ok(Some(response.theme)),
+            Ok(response) => {
+                // An older client must still respect a name occupied by a spec it cannot parse.
+                let WireEntry { metadata, content } = response.theme;
+                let mut content = serde_json::from_value::<LibrarySpec>(content).ok();
+                if let Some(spec) = content.as_mut() {
+                    spec.resolve(self)?;
+                }
+                Ok(Some(SaveCandidate { metadata, content }))
+            }
             Err(error) if error.code == RefusalCode::LibraryNotFound => Ok(None),
             Err(error) => Err(error),
         }
     }
 
     pub fn get(&self, name: &str) -> Result<LibraryThemeSpec, Refusal> {
-        let response: ThemeResponse<LibraryThemeSpec> =
+        let mut response: ThemeResponse<LibraryThemeSpec> =
             self.read(&self.entry_url(library_name(name)?))?;
-        let spec = &response.theme.content.spec;
-        if spec.background_image.is_some() {
-            return Err(image_refused(
-                "the team theme contains a local background image path",
-            ));
-        }
-        require_scene_size(spec)?;
+        response.theme.content.resolve(self)?;
         Ok(response.theme)
     }
 
     pub(super) fn rename(&self, name: &str, new_name: &str) -> Result<LibraryThemeSpec, Refusal> {
         let request = self.request("PATCH", &self.entry_url(library_name(name)?));
-        let response: ThemeResponse<LibraryThemeSpec> =
+        let mut response: ThemeResponse<LibraryThemeSpec> =
             decode(request.cloud_send_json(json!({"name": library_name(new_name)?})))?;
+        response.theme.content.resolve(self)?;
         Ok(response.theme)
     }
 
@@ -394,67 +267,6 @@ impl ThemeLibrary {
             return Err(unavailable("Cloud did not confirm deletion of the saved theme"));
         }
         Ok(())
-    }
-
-    fn upload_image(&self, image: &ThemeImage, autosave: bool) -> Result<String, Refusal> {
-        let size_bytes = image.size_bytes();
-        let begun = self
-            .artifacts
-            .begin_theme_image(&self.team_id, image.mime, size_bytes, &image.sha256)
-            .map_err(|error| upload_refused(error, "Cloud could not reserve a team theme background upload", autosave))?;
-        if !safe_url(&begun.upload_url) {
-            return Err(unavailable(
-                "Cloud returned an invalid background image upload location",
-            ));
-        }
-        self.artifacts
-            .upload(&begun, image.mime, size_bytes, image.bytes.as_slice())
-            .map_err(|error| upload_refused(error, "could not upload the team theme background image", autosave))?;
-        self.artifacts
-            .complete(
-                &begun.artifact_id,
-                &ArtifactDigest {
-                    sha256: Some(image.sha256.clone()),
-                    size_bytes: Some(size_bytes),
-                },
-            )
-            .map_err(|error| {
-                upload_refused(error, "Cloud could not complete the team theme background upload", autosave)
-            })?;
-        Ok(begun.artifact_id)
-    }
-
-    pub(super) fn download_image(&self, image: &LibraryImage) -> Result<ThemeImage, Refusal> {
-        image.background()?;
-        let view = self
-            .artifacts
-            .view_url(&image.artifact_id)
-            .map_err(|_| unavailable("Cloud could not locate the team theme background image"))?;
-        if view.artifact_id != image.artifact_id
-            || view.size_bytes.is_some_and(|size| size != image.size_bytes)
-            || view.mime.as_ref().is_some_and(|mime| mime != &image.mime)
-            || !safe_url(&view.url)
-        {
-            return Err(image_refused(
-                "Cloud returned a background image location that does not match the team theme",
-            ));
-        }
-        // The storage URL carries its own authorization. Keep it out of errors.
-        let response = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout(IMAGE_DOWNLOAD_TIMEOUT)
-            .build()
-            .get(&view.url)
-            .call()
-            .map_err(|_| unavailable("could not download the team theme background image"))?;
-        if response.status() != 200 {
-            return Err(unavailable(
-                "could not download the team theme background image",
-            ));
-        }
-        let downloaded = ThemeImage::read_bounded(response.into_reader(), image.size_bytes)?;
-        image.verify(&downloaded)?;
-        Ok(downloaded)
     }
 
     fn read<T: DeserializeOwned>(&self, url: &Url) -> Result<T, Refusal> {
@@ -499,42 +311,6 @@ fn check_name<'a>(name: &'a str, resource: &str, has_line_break_or_control: bool
         ));
     }
     Ok(name)
-}
-
-pub(super) fn portable_spec(mut spec: ThemeSpec) -> Result<(ThemeSpec, Option<ThemeImage>), Refusal> {
-    let background = match spec.background_image.take() {
-        // The library holds one image a theme; saving one half would change the look.
-        Some(PerScheme::Each(_)) => return Err(image_refused("the team library cannot save separate light and dark background images yet; the theme stays on this machine")),
-        Some(PerScheme::Both(path)) => Some(path),
-        None => None,
-    };
-    require_scene_size(&spec)?;
-    let image = background.as_deref().map(Path::new).map(ThemeImage::read).transpose()?;
-    Ok((spec, image))
-}
-
-pub(super) fn require_scene_size(spec: &ThemeSpec) -> Result<(), Refusal> {
-    super::assets::require_resolved(spec)?;
-    if let Some(bytes) = spec.scene.as_ref().map(String::len).filter(|bytes| *bytes > MAX_LIBRARY_SCENE_BYTES) {
-        return Err(Refusal::new(
-            RefusalCode::LibrarySpecTooLarge,
-            format!(
-                "scene payload is {bytes} bytes including inline assets; the team library cap is {MAX_LIBRARY_SCENE_BYTES} bytes"
-            ),
-        ));
-    }
-    let bytes = serde_json::to_vec(spec)
-        .map_err(|error| unavailable(format!("could not encode the library theme: {error}")))?
-        .len();
-    if bytes > MAX_LIBRARY_SPEC_BYTES {
-        return Err(Refusal::new(
-            RefusalCode::LibrarySpecTooLarge,
-            format!(
-                "theme spec is {bytes} bytes of JSON; the team library cap is {MAX_LIBRARY_SPEC_BYTES} bytes"
-            ),
-        ));
-    }
-    Ok(())
 }
 
 fn image_refused(message: impl Into<String>) -> Refusal {
@@ -601,6 +377,7 @@ pub(super) fn decode_for<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::ThemeSpec;
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -620,7 +397,6 @@ mod tests {
             }))
             .unwrap();
             let raw = "雪".repeat(MAX_LIBRARY_SCENE_BYTES / 3 + 1);
-            let escaped = "\u{0001}".repeat(MAX_LIBRARY_SCENE_BYTES);
             let cases = [
                 (
                     ThemeSpec {
@@ -629,14 +405,6 @@ mod tests {
                     },
                     raw.len(),
                     MAX_LIBRARY_SCENE_BYTES,
-                ),
-                (
-                    ThemeSpec {
-                        scene: Some(escaped),
-                        ..base.clone()
-                    },
-                    0,
-                    MAX_LIBRARY_SPEC_BYTES,
                 ),
                 (
                     ThemeSpec {
@@ -650,7 +418,7 @@ mod tests {
             ];
             for (spec, raw_bytes, cap) in cases {
                 let bytes = if raw_bytes == 0 {
-                    serde_json::to_vec(&spec).unwrap().len()
+                    serde_json::to_vec(&ThemeSpec { scene: None, ..spec.clone() }).unwrap().len()
                 } else {
                     raw_bytes
                 };

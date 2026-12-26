@@ -267,6 +267,10 @@ pub struct RevokeResponse {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ViewUrlResponse {
     pub artifact_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
     /// Signed and short-lived: hand it to the viewer, never persist or log it.
     pub url: String,
     #[serde(default)]
@@ -277,6 +281,28 @@ pub struct ViewUrlResponse {
     pub mime: Option<String>,
     #[serde(default)]
     pub size_bytes: Option<u64>,
+}
+
+/// Team-owned files have no project or task. Names are fixed so uploads
+/// cannot disclose a local path.
+#[derive(Clone, Copy)]
+pub enum ThemeArtifact {
+    Image,
+    Asset,
+}
+
+pub enum ThemeUpload {
+    Reused(String),
+    Pending(BeginResponse),
+}
+
+impl ThemeArtifact {
+    pub fn purpose(self) -> &'static str {
+        match self {
+            Self::Image => "theme_image",
+            Self::Asset => "theme_asset",
+        }
+    }
 }
 
 // The signed URL is a capability; keep it out of any Debug output.
@@ -587,27 +613,51 @@ impl ArtifactUploadClient {
                 body.project_id = body.project_id.or_else(|| self.project_id.clone());
             }
         }
-        self.begin_request(&body)
+        let (_, reply) = self.begin_request(&body)?;
+        Self::upload_slot(&reply)
     }
 
-    pub fn begin_theme_image(
+    pub fn begin_theme_artifact(
         &self,
         team_id: &str,
+        kind: ThemeArtifact,
         mime: &str,
         size_bytes: u64,
         sha256: &str,
-    ) -> Result<BeginResponse, UploadFailure> {
-        self.begin_request(&serde_json::json!({
-            "purpose": "theme_image",
+    ) -> Result<ThemeUpload, UploadFailure> {
+        let name = match kind {
+            ThemeArtifact::Image => "Commander background",
+            ThemeArtifact::Asset => "Commander scene",
+        };
+        let mut request = serde_json::json!({
+            "purpose": kind.purpose(),
             "team_id": team_id,
-            "name": "Commander background",
+            "name": name,
             "mime": mime,
             "size_bytes": size_bytes,
             "sha256": sha256,
-        }))
+        });
+        if matches!(kind, ThemeArtifact::Image) {
+            request["reuse"] = true.into();
+        }
+        let (status, body) = self.begin_request(&request)?;
+        if status == 200 {
+            let reply = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
+            if reply["reused"] == true && reply.get("upload_url").is_none()
+                && let Some(id) = reply["artifact_id"].as_str()
+                && ["team_id", "purpose", "mime", "size_bytes", "sha256"]
+                    .iter().all(|&key| reply[key] == request[key])
+            {
+                return Ok(ThemeUpload::Reused(id.to_owned()));
+            }
+            return Err(UploadFailure::failed(
+                UploadStep::Begin, "invalid reused theme artifact", "POST /api/artifacts/begin",
+            ));
+        }
+        Self::upload_slot(&body).map(ThemeUpload::Pending)
     }
 
-    fn begin_request(&self, body: &impl Serialize) -> Result<BeginResponse, UploadFailure> {
+    fn begin_request(&self, body: &impl Serialize) -> Result<(u16, String), UploadFailure> {
         let url = format!("{}/api/artifacts/begin", self.endpoint);
         let response = crate::cloud::mutation_request("POST", &url)
             .set("Authorization", &format!("Bearer {}", self.token))
@@ -643,18 +693,22 @@ impl ArtifactUploadClient {
             return Err(UploadFailure::http_failed(UploadStep::Begin, status, interaction));
         }
 
-        let begun: BeginResponse = serde_json::from_str(&body).map_err(|error| {
+        Ok((status, body))
+    }
+
+    fn upload_slot(body: &str) -> Result<BeginResponse, UploadFailure> {
+        let begun: BeginResponse = serde_json::from_str(body).map_err(|error| {
             UploadFailure::failed(
                 UploadStep::Begin,
                 format!("could not read the server's response: {error}"),
-                format!("POST {url} -> {status}: {}", body_excerpt(&body)),
+                "POST /api/artifacts/begin",
             )
         })?;
         if begun.artifact_id.trim().is_empty() {
             return Err(UploadFailure::failed(
                 UploadStep::Begin,
                 "the server returned no artifact id",
-                format!("POST {url} -> {status}"),
+                "POST /api/artifacts/begin",
             ));
         }
         check_upload_url(&begun.upload_url)?;

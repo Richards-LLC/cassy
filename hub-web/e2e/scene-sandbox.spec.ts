@@ -1,6 +1,7 @@
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
+import { journeyNow } from "./journeys/clock";
 import { HubDouble } from "./journeys/hub-double";
 import { runtime } from "./journeys/hub-double-runtime";
 import { sceneCsp, sceneWrapperCsp } from "./journeys/scene-csp";
@@ -31,11 +32,13 @@ onmessage = async ({data: url}) => {
 <script>
 const EVIL = ${JSON.stringify(evil)};
 const probe = URL.createObjectURL(new Blob([document.getElementById("probe").textContent], { type: "text/javascript" }));
+const launch = url => new Promise((done, fail) => { const w = new Worker(url); w.onmessage = done; w.onerror = fail; });
 const attempts = {
   fetch: () => fetch(EVIL + "/fetch", { mode: "no-cors" }),
   xhr: () => new Promise((done, fail) => { const x = new XMLHttpRequest(); x.open("GET", EVIL + "/xhr"); x.onload = done; x.onerror = fail; x.send(); }),
   socket: () => new Promise((done, fail) => { const s = new WebSocket(EVIL.replace("http", "ws") + "/socket"); s.onopen = done; s.onerror = fail; }),
-  dataWorker: () => new Promise((done, fail) => { const w = new Worker("data:text/javascript,postMessage(1)"); w.onmessage = done; w.onerror = fail; }),
+  networkWorker: () => launch("/network-worker.js"),
+  dataWorker: () => launch("data:text/javascript,postMessage(1)"),
   sharedWorker: () => new SharedWorker(probe),
   image: () => new Promise((done, fail) => { const i = new Image(); i.onload = done; i.onerror = fail; i.src = EVIL + "/image.png"; }),
   parentPage: () => { void parent.document.title; },
@@ -99,7 +102,11 @@ async function frame(policy: boolean) {
   });
   const controllerOrigin = await listen(controller);
   const hub = { url: "" };
-  const hubServer = createServer((_, response) => {
+  const hubServer = createServer((request, response) => {
+    if (request.url === "/network-worker.js") {
+      hits.push(`${request.method} ${request.url}`);
+      return void response.writeHead(200, { "content-type": "text/javascript" }).end("postMessage(1)");
+    }
     response.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
       ...(policy ? { "content-security-policy": sceneCsp(controllerOrigin) } : {}),
@@ -125,14 +132,15 @@ test("a scene and its blob worker have no network, storage or Commander access",
       scene: "report",
       worker: { reached: [], origin: "null", document: "undefined", parent: "undefined" },
       results: {
-        fetch: "blocked", xhr: "blocked", socket: "blocked", dataWorker: "blocked", sharedWorker: "blocked", image: "blocked",
+        fetch: "blocked", xhr: "blocked", socket: "blocked", image: "blocked",
+        networkWorker: "blocked", dataWorker: "blocked", sharedWorker: "blocked",
         parentPage: "blocked", parentLocation: "blocked", storage: "blocked", indexedDB: "blocked", cookie: "blocked", popup: "blocked",
       },
       drew: true,
       dataImage: "loaded",
       origin: "null",
     });
-    expect(fixture.hits, "the unrelated host heard nothing, including the top-navigation attempt").toEqual([]);
+    expect(fixture.hits, "no worker script request or hits at the unrelated host").toEqual([]);
     expect(page.url()).toBe(`${fixture.controllerOrigin}/`);
     expect(opened).toEqual([]);
   } finally {
@@ -145,7 +153,7 @@ test("the same scene and worker without the policy reach the network", async ({ 
   try {
     await page.goto(fixture.controllerOrigin);
     await expect.poll(() => fixture.hits).toEqual(expect.arrayContaining([
-      "GET /worker-fetch", "GET /worker.js", "GET /fetch", "GET /xhr", "GET /image.png",
+      "GET /worker-fetch", "GET /worker.js", "GET /network-worker.js", "GET /fetch", "GET /xhr", "GET /image.png",
     ]));
   } finally {
     await fixture.close();
@@ -200,7 +208,7 @@ addEventListener("message", function hello(event) {
 for (const surface of ["Commander", "specimen"] as const) {
   test(`${surface} shows worker-drawn pixels and suspends a silent renderer`, async ({ page, baseURL }, info) => {
     const look = { ...FOREST, scene: WORKER_SCENE };
-    await page.clock.install();
+    await page.clock.install({ time: journeyNow() });
     if (surface === "Commander") {
       const theme = new ThemeDouble("atlas");
       theme.agentSets(look, SUPERVISOR);
@@ -247,6 +255,7 @@ for (const surface of ["Commander", "specimen"] as const) {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await expect.poll(() => worker.evaluate("self.state.paused")).toBe(true);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     const before = await beats();
     await page.clock.fastForward(4000);
     expect(await beats()).toEqual(before);
@@ -254,7 +263,8 @@ for (const surface of ["Commander", "specimen"] as const) {
       Reflect.deleteProperty(document, "hidden");
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await expect.poll(async () => (await beats()).length).toBeGreaterThan(before.length);
+    await expect.poll(async () => (await beats()).slice(before.length).some(beat =>
+      surface === "Commander" ? beat.frames > 1 : beat.frames === 1)).toBe(true);
     await info.attach("heartbeats.json", { body: JSON.stringify(await beats()), contentType: "application/json" });
     const closed = worker.waitForEvent("close", { timeout: 15_000 });
     await worker.evaluate("self.silent = true");

@@ -548,7 +548,7 @@ impl EventStore for SqliteEventStore {
                 let mut stmt = conn.prepare_cached(
                     "SELECT id, event_type, entity_type, entity_id, summary, metadata, created_at, session_id
                      FROM events WHERE created_at < ?1 AND id > ?2
-                       AND COALESCE(metadata, '') NOT LIKE '%"supervisor_return"%' ORDER BY id LIMIT ?3",
+                       AND COALESCE(metadata, '') NOT LIKE '%supervisor_return%' ORDER BY id LIMIT ?3",
                 )?;
                 stmt.query_map(
                     params![cutoff, after_id, EVENT_PRUNE_MAX_BATCH as i64],

@@ -223,9 +223,22 @@ check '[[ "$(git -C "$tmp/dry" rev-parse release/v9.99.1^)" == "$before" ]] && !
 
 fixture "$tmp/default-draft"
 git -C "$tmp/default-draft" switch --quiet -c release/v9.99.1
+draft="$(run "$tmp/default-draft" --next-version --hotfix | sed -n 's/^draft=//p')"
+: >"$FAKE_GH_LOG"
+: >"$FAKE_CAS_LOG"
+sed 's/The release is easier to follow/A worker makes the release easier to follow/' \
+    "$tmp/notes.md" >"$tmp/bad-draft.md"
+draft_refs="$(git -C "$tmp/default-draft" show-ref)"
+draft_tree="$(git -C "$tmp/default-draft" status --porcelain)"
+lint_status=0
+run "$tmp/default-draft" --check-notes "$tmp/bad-draft.md" >"$tmp/bad-draft.log" 2>&1 || lint_status=$?
+check '[[ "$lint_status" == 1 ]] && grep -q "forbidden user wording: worker" "$tmp/bad-draft.log"' 'draft check rejects worker in the User thread'
+lint_status=0
+run "$tmp/default-draft" --check-notes ../notes.md >"$tmp/check-draft.log" 2>&1 || lint_status=$?
+check '[[ "$lint_status" == 0 ]] && grep -q "announce lint PASS" "$tmp/check-draft.log"' 'draft check passes a clean draft at a relative path'
+check '[[ "$(git -C "$tmp/default-draft" show-ref)" == "$draft_refs" && "$(git -C "$tmp/default-draft" status --porcelain)" == "$draft_tree" && "$(worktrees "$tmp/default-draft")" == 1 && ! -s "$FAKE_GH_LOG" && ! -s "$FAKE_CAS_LOG" && ! -e "$tmp/default-draft/.git/cas" ]]' 'draft check leaves refs, checkout, worktrees and release state untouched'
 status=0
 run "$tmp/default-draft" --dry-run --hotfix >"$tmp/missing-draft.log" 2>&1 || status=$?
-draft="$(run "$tmp/default-draft" --next-version --hotfix | sed -n 's/^draft=//p')"
 mkdir -p "$(dirname "$tmp/default-draft/$draft")"
 write_valid_draft "$tmp/default-draft/$draft"
 run "$tmp/default-draft" --dry-run --hotfix >"$tmp/default-draft.log" 2>&1 || { cat "$tmp/default-draft.log"; exit 1; }

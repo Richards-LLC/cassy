@@ -14,7 +14,9 @@ is a version-bump PR from green `main`, through that same queue.
 1. In a current-source checkout at remote `main`, run `scripts/release.sh --next-version`
    to read the version and draft path. The supervisor writes the draft per
    `docs/release-notes/RUBRIC.md` and `docs/RELEASE_SLACK_RUBRIC.md`; workers never
-   draft release notes. Keep `changelog.d/` and product overview fragments on main.
+   draft release notes. As soon as the draft is written, run
+   `scripts/release.sh --check-notes <draft>` and fix any lint errors before continuing.
+   Keep `changelog.d/` and product overview fragments on main.
    Refresh `.claude/CODEMAP.md` during release preparation.
    Read `cas qa polish --range v<last release>..HEAD` once: it lists every review
    remark in the release, most serious first. Staff what loses data, money or

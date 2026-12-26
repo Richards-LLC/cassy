@@ -9,6 +9,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use super::collect::{Fix, HeadCheck, Job, RequiredCheck, Run, Snapshot, Step};
+use super::landings::{self, Landings};
 use super::queue::{self, Queue};
 
 fn rx(pattern: &str) -> Regex {
@@ -248,6 +249,7 @@ pub struct Findings {
     pub duplicate_tests: Retests,
     pub vacuous_gates: Vec<Gate>,
     pub required_checks: RequiredChecks,
+    pub landings: Landings,
     pub false_greens: Vec<FalseGreen>,
     pub zero_catch: ZeroCatch,
     pub runner_deaths: Deaths,
@@ -479,6 +481,7 @@ pub fn analyze(s: &Snapshot) -> Findings {
         duplicate_tests: duplicate_tests(s, &dpush),
         vacuous_gates: vacuous_gates(s),
         required_checks: required_checks(s),
+        landings: landings::judge(s),
         false_greens: false_greens(s),
         zero_catch: zero_catch(&dpush, &reds),
         runner_deaths: runner_deaths(s),
@@ -500,18 +503,23 @@ pub fn label_jobs<'a>(r: &'a Run, required: &[RequiredCheck]) -> Vec<&'a Job> {
     if same.is_empty() { red } else { same }
 }
 
-/// Whether each required check's newest result from every app that reports it succeeded.
-fn all_succeeded(required: &[RequiredCheck], on_head: &[HeadCheck]) -> bool {
+/// A required check's newest result under each name and app that reports it.
+pub fn newest<'a>(required: &RequiredCheck, on_head: impl Iterator<Item = &'a HeadCheck>) -> Vec<&'a HeadCheck> {
     let mut newest: BTreeMap<(&str, Option<u64>), &HeadCheck> = BTreeMap::new();
-    for c in on_head {
+    for c in on_head.filter(|c| required.accepts(c)) {
         let e = newest.entry((&c.name, c.app)).or_insert(c);
         if c.id > e.id {
             *e = c;
         }
     }
+    newest.into_values().collect()
+}
+
+/// Whether each required check's newest result from every app that reports it succeeded.
+fn all_succeeded(required: &[RequiredCheck], on_head: &[HeadCheck]) -> bool {
     required.iter().all(|r| {
-        let mut results = newest.values().filter(|c| r.names(&c.name) && (r.app.is_none() || r.app == c.app)).peekable();
-        results.peek().is_some() && results.all(|c| is(&c.conclusion, "success"))
+        let results = newest(r, on_head.iter());
+        !results.is_empty() && results.iter().all(|c| is(&c.conclusion, "success"))
     })
 }
 

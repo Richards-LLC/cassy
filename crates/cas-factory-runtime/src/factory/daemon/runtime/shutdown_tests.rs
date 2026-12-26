@@ -648,7 +648,7 @@ pub async fn recycle_retries_shared_connection_contention_cas_aea9() {
     let past = Instant::now() - Duration::from_secs(61);
     daemon.spawn_verifications.insert(name.into(), super::super::SpawnVerification {
         request_id: Some(original), launched_at: past, registered_at: Some(past),
-        task_id: Some(task.id.clone()), launched_wall: std::time::SystemTime::now(),
+        task_id: Some(task.id.clone()), assignment_unsettled: false, launched_wall: std::time::SystemTime::now(),
     });
     let request = open_spawn_queue_store(&cas_dir).unwrap().enqueue_recycle(
         name, Some(&serde_json::to_string(&spec).unwrap()), Some(SESSION),
@@ -805,7 +805,7 @@ pub async fn recycle_with_a_refused_recipe_keeps_the_worker_running_cas_033a() {
 
     daemon.spawn_verifications.insert(name.into(), super::super::SpawnVerification {
         request_id: None, launched_at: Instant::now(), registered_at: Some(Instant::now()),
-        task_id: None, launched_wall: std::time::SystemTime::now(),
+        task_id: None, assignment_unsettled: false, launched_wall: std::time::SystemTime::now(),
     });
     let refused = cas_mux::WorkerSpec {
         cli: cas_mux::SupervisorCli::Codex,
@@ -954,6 +954,7 @@ pub async fn a_duplicate_recycle_leaves_the_replacement_and_its_task_binding_alo
             launched_at: Instant::now(),
             registered_at: None,
             task_id: None,
+            assignment_unsettled: false,
             launched_wall: std::time::SystemTime::now(),
         },
     );

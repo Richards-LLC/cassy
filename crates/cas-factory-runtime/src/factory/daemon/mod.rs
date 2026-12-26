@@ -186,6 +186,9 @@ pub struct SpawnVerification {
     /// registration so the binding is re-confirmed (and the worker briefed)
     /// at the only moment the worker is provably alive.
     pub task_id: Option<String>,
+    /// SQLite contention left the binding of `task_id` unknown at registration.
+    /// The next poll reads it again instead of reporting it missing.
+    pub assignment_unsettled: bool,
     /// cas-0f5b: wall-clock launch floor; the hook canary (SessionStart marker)
     /// must be written at or after it, so a previous worker's marker never
     /// counts. cas-2a49: captured BEFORE the PTY starts

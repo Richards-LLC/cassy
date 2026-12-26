@@ -479,6 +479,9 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     follow();
     assert_eq!(state().0, Some(third));
 
+    // The operator's own reply answers the rejections before it, not the next one.
+    let reply = || super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), &format!("yes, one more round on {id}"));
+    let early = reply();
     // A third failed round ends every ruling, also when only the return's own
     // reason records it.
     f.supervisor = CasService::new(supervisor, None);
@@ -492,10 +495,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
     let rule = |note: &str| call(&f.supervisor, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note}));
     let held = || crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_some();
-    // The operator's own reply answers the rejections before it, not the next one.
-    let reply = || super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), &format!("yes, one more round on {id}"));
     let keep = |message: i64| format!("approach: keep the list is needed operator #{message}");
-    let early = reply();
     reject_repeat_review_gh2373(&f, id, "The third version still overwrites a newer row").await;
     rule("approach: keep the list is needed").await;
     rule(&keep(early)).await;

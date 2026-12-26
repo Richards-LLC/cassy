@@ -155,6 +155,7 @@ esac
         parked.status = TaskStatus::AwaitingMerge;
         tasks.update(&parked).unwrap();
         // Each filter is its own case, not another round of one delivery.
+        crate::store::open_event_store(&root).unwrap();
         rusqlite::Connection::open(root.join("cas.db")).unwrap()
             .execute("DELETE FROM events WHERE entity_id = ?1", [TASK]).unwrap();
         supervisor.cas_task_request_changes(request(class)).await.unwrap();

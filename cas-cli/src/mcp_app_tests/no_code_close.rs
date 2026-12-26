@@ -559,7 +559,8 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
     let mut repairs = 0;
     for round in 1..=52 {
         env.set("CAS_AGENT_ROLE", "supervisor");
-        let reason = match round % 4 {
+        let reason = match round % 5 {
+            4 => format!("CI is red, round {round}"),
             0 => format!("approach: drop\nReview {round} found a lost row"),
             3 => format!("Fix the overwrite in feature.rs, round {round}"),
             _ => format!("approach: simplify\nReview {round} found a lost row"),
@@ -618,8 +619,9 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
 
     // An operator message about something else allows nothing. One about this task allows one round.
     let says = |words: &str| super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), words);
-    let other = says("yes, go ahead with the release");
-    assert!(send_back(&format!("approach: simplify operator #{other}")).await.is_err());
+    for other in ["yes, one more round on the release", "no more work on cas-0eb1", "one more round on cas-0eb1e843"] {
+        assert!(send_back(&format!("approach: simplify operator #{}", says(other))).await.is_err(), "{other}");
+    }
     let allowed = format!("approach: simplify operator #{}\nReview found a lost row", says(&format!("one more round on {id}")));
     send_back(&allowed).await.unwrap();
     env.set("CAS_AGENT_ROLE", "worker");

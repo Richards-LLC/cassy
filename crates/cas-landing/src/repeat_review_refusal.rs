@@ -30,7 +30,7 @@ pub fn repair_limit_refusal(task_id: &str, rejection_id: Option<&str>, count: u6
     let task = format!("{}task action", tool_prefix::caller_prefix());
     held(task_id, rejection_id, count, crate::gates::tag("G-172", format!(
         "OPERATOR DECISION: {task_id} has {count} failed review rounds. No repair or review starts again, whatever the approach, until the operator allows one more. \
-         Their Commander message must name {task_id} or reply to one that does. Then cite it: \
+         Their Commander message must say \"one more round\" and name {task_id}, or reply that to a message about {task_id} alone. Then cite it: \
          `{task}=notes id={task_id} note_type=decision notes=\"approach: <keep|simplify> <why> operator #<message id>\"`. It allows one round. \
          To stop instead: `{task}=cancel id={task_id} reason=\"<why>\"`.")))
 }

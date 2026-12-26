@@ -39,13 +39,15 @@ pub(crate) fn admit_round_with_conn(conn: &Connection, task_id: &str, reason: &s
 }
 
 fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reason: &str) -> Result<Option<RepairLimit>> {
-    let mut verdicts: Vec<(String, String, DateTime<Utc>)> = Vec::new();
+    let mut verdicts: Vec<(String, String, DateTime<Utc>, Option<String>)> = Vec::new();
     if conn.table_exists(None, "verifications")? {
         let mut query = conn.prepare_cached(
-            "SELECT id, status, created_at FROM verifications WHERE task_id = ?1 AND status IN ('approved', 'rejected')")?;
-        for row in query.query_map([task_id], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?)))? {
-            let (id, status, at) = row?;
-            verdicts.push((id, status, time(&at)?));
+            "SELECT v.id, v.status, v.created_at, d.repository_proof FROM verifications v
+             LEFT JOIN verification_dispatches d ON d.id = v.dispatch_id
+             WHERE v.task_id = ?1 AND v.status IN ('approved', 'rejected')")?;
+        for row in query.query_map([task_id], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?, row.get(3)?)))? {
+            let (id, status, at, proof) = row?;
+            verdicts.push((id, status, time(&at)?, proof));
         }
     }
     let mut events: Vec<(DateTime<Utc>, serde_json::Value)> = Vec::new();
@@ -58,42 +60,40 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
             if let Ok(metadata) = serde_json::from_str(&metadata) { events.push((time(&at)?, metadata)); }
         }
     }
-    let approved = verdicts.iter().filter(|(_, status, _)| status == "approved").map(|(.., at)| *at).max();
-    let rejected = || verdicts.iter().filter(|(_, status, at)| status == "rejected" && Some(*at) > approved);
-    // A refused return and the verdict later recorded for it are one round. No
-    // new version is taken up until a ruling or a return, so neither lies between.
-    let moved_on = |event: &serde_json::Value| (event["supervisor_return"].is_object() && event["supervisor_return"]["held"] != true)
-        || [&event["supervisor_decision"], &event["owner_decision"]].iter().any(|note| note.as_str().is_some_and(|note|
-            note.lines().any(|line| line.trim().to_ascii_lowercase().starts_with("approach:"))));
-    let recorded = |held: DateTime<Utc>| rejected().any(|(.., verdict)| *verdict > held
-        && !events.iter().any(|(at, event)| *at > held && at < verdict && moved_on(event)));
-    let failures: Vec<_> = rejected().map(|(.., at)| *at)
-        .chain(events.iter().filter(|(at, event)| event["supervisor_return"]["rejection"] == true && Some(*at) > approved
-            && !(event["supervisor_return"]["held"] == true && recorded(*at))).map(|(at, _)| *at))
-        .collect();
+    let approved = verdicts.iter().filter(|(_, status, ..)| status == "approved").map(|(_, _, at, _)| *at).max();
+    let rejected = || verdicts.iter().filter(|(_, status, at, _)| status == "rejected" && Some(*at) > approved);
+    let failed: Vec<_> = events.iter().filter(|(at, event)| event["supervisor_return"]["rejection"] == true && Some(*at) > approved).collect();
+    let returns = || events.iter().filter(|(_, event)| event["supervisor_return"].is_object() && event["supervisor_return"]["held"] != true);
+    let ruled = |event: &serde_json::Value| [&event["supervisor_decision"], &event["owner_decision"]].iter().any(|note| note.as_str()
+        .is_some_and(|note| note.lines().any(|line| line.trim().to_ascii_lowercase().starts_with("approach:"))));
+    // A refused return and the verdict later recorded for that version are one
+    // round, at the time of the return. No new version is taken up before a
+    // ruling, so only after one does the verdict have to name the same head.
+    let recounts = |at: DateTime<Utc>, proof: Option<&str>| failed.iter().any(|(held, event)| {
+        let event = &event["supervisor_return"];
+        event["held"] == true && *held < at && !returns().any(|(returned, _)| returned > held && *returned < at)
+            && (event["head"].as_str().is_some_and(|head| proof.is_some_and(|proof| proof.contains(head)))
+                || !events.iter().any(|(noted, note)| noted > held && *noted < at && ruled(note)))
+    });
+    let failures: Vec<_> = failed.iter().map(|(at, _)| *at)
+        .chain(rejected().filter(|(_, _, at, proof)| !recounts(*at, proof.as_deref())).map(|(_, _, at, _)| *at)).collect();
     let count = failures.len() + usize::from(failing);
     if count < MAX_FAILED_ROUNDS { return Ok(None); }
     let newest = failures.iter().max().copied();
-    let returns = || events.iter().filter(|(_, event)| event["supervisor_return"].is_object() && event["supervisor_return"]["held"] != true);
-    // The return that used the operator's message started the round it allows.
-    let started = returns().filter(|(at, _)| !failing && Some(*at) >= newest)
-        .find_map(|(_, event)| event["supervisor_return"]["operator"].as_i64());
-    let mut since = newest;
-    if failing {
-        // An unrecorded failure is newer than the version it judged.
-        since = since.max(returns().map(|(at, _)| *at).max());
-        if let Some(at) = conn.query_row(
-            "SELECT requested_at FROM verification_dispatches WHERE task_id = ?1 ORDER BY requested_at DESC LIMIT 1",
-            [task_id], |row| row.get::<_, String>(0)).optional()? { since = since.max(Some(time(&at)?)); }
-    }
-    let decisions = events.iter().filter(|(at, _)| Some(*at) > since)
-        .flat_map(|(_, event)| [&event["supervisor_decision"], &event["owner_decision"]]).filter_map(|note| note.as_str());
-    let mut operator = started;
-    for id in decisions.chain([reason]).flat_map(cited_messages) {
-        if operator.is_none() && operator_allows(conn, id, task_id, since)? { operator = Some(id); }
+    // A failure nobody has recorded always stops first: no answer can be older than its question.
+    let mut operator = None;
+    if !failing {
+        // The return that used the operator's message started the round it allows.
+        operator = returns().filter(|(at, _)| Some(*at) >= newest)
+            .find_map(|(_, event)| event["supervisor_return"]["operator"].as_i64());
+        let decisions = events.iter().filter(|(at, _)| Some(*at) > newest)
+            .flat_map(|(_, event)| [&event["supervisor_decision"], &event["owner_decision"]]).filter_map(|note| note.as_str());
+        for id in decisions.chain([reason]).flat_map(cited_messages) {
+            if operator.is_none() && operator_allows(conn, id, task_id, newest)? { operator = Some(id); }
+        }
     }
     Ok(Some(RepairLimit {
-        rejection_id: rejected().max_by_key(|(.., at)| *at).map(|(id, ..)| id.clone()),
+        rejection_id: rejected().max_by_key(|(_, _, at, _)| *at).map(|(id, ..)| id.clone()),
         count: count as u64, failed_at: newest.unwrap_or_else(Utc::now), operator,
     }))
 }
@@ -108,19 +108,32 @@ fn cited_messages(text: &str) -> Vec<i64> {
 }
 
 /// Whether message `id` is the operator's own, sent through Commander from a
-/// paired device after `since`, and names this task or answers a message that does.
+/// paired device after `since`, and says "one more round" about this task: it
+/// names the task, or answers a message that names this task and no other.
 fn operator_allows(conn: &Connection, id: i64, task_id: &str, since: Option<DateTime<Utc>>) -> Result<bool> {
     if !conn.table_exists(None, "prompt_queue")? { return Ok(false); }
     let row: Option<(String, String, Option<String>)> = conn.query_row(
-        "SELECT q.created_at, q.prompt, (SELECT asked.prompt FROM prompt_queue asked WHERE asked.id =
-                CASE WHEN json_valid(q.attribution_json) THEN json_extract(q.attribution_json, '$.in_reply_to') END)
-         FROM prompt_queue q WHERE q.id = ?1 AND q.source LIKE 'commander:%' AND q.operator_verified = 1
+        "SELECT q.created_at, COALESCE(json_extract(q.reply, '$.reply_text'), q.prompt),
+                (SELECT asked.prompt FROM prompt_queue asked WHERE asked.id = json_extract(q.reply, '$.in_reply_to'))
+         FROM (SELECT *, CASE WHEN json_valid(attribution_json) THEN attribution_json END AS reply FROM prompt_queue) q
+         WHERE q.id = ?1 AND q.source LIKE 'commander:%' AND q.operator_verified = 1
            AND q.origin_kind = 'paired_device' AND q.operator_device_id <> '' AND q.origin_agent_id = q.operator_device_id",
         params![id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional()?;
     let Some((at, words, asked)) = row else { return Ok(false) };
-    let names = |text: &str| text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| word.eq_ignore_ascii_case(task_id));
-    Ok(Some(time(&at)?) > since && (names(&words) || asked.as_deref().is_some_and(names)))
+    let words = words.to_ascii_lowercase();
+    let allows = words.lines().any(|line| {
+        let line = line.trim_start();
+        line.strip_prefix("yes").unwrap_or(line).trim_start_matches([' ', ',', '.', ':', '!']).starts_with("one more round")
+    });
+    let tasks = |text: &str| text.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|word| word.eq_ignore_ascii_case(task_id) || word.strip_prefix("cas-").is_some_and(|id|
+            id.chars().any(|c| c.is_ascii_digit()) && id.chars().all(|c| c.is_ascii_alphanumeric())))
+        .map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+    let only = |text: &str| { let named = tasks(text); named.len() == 1 && named.contains(&task_id.to_ascii_lowercase()) };
+    let named = tasks(&words);
+    Ok(Some(time(&at)?) > since && allows
+        && (named.contains(&task_id.to_ascii_lowercase()) || named.is_empty() && asked.as_deref().is_some_and(only)))
 }
 
 fn time(text: &str) -> Result<DateTime<Utc>> {

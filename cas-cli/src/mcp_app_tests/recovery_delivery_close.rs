@@ -154,6 +154,9 @@ esac
         let mut parked = tasks.get(TASK).unwrap();
         parked.status = TaskStatus::AwaitingMerge;
         tasks.update(&parked).unwrap();
+        // Each filter is its own case, not another round of one delivery.
+        rusqlite::Connection::open(root.join("cas.db")).unwrap()
+            .execute("DELETE FROM events WHERE entity_id = ?1", [TASK]).unwrap();
         supervisor.cas_task_request_changes(request(class)).await.unwrap();
         assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::Open);
         assert!(tasks.get_execution_state(TASK).unwrap().unwrap().get("class_audit").is_none());

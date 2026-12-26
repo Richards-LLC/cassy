@@ -164,10 +164,10 @@ fn cites_review(reason: &str) -> bool {
 /// Whether a return is a failed round. Red CI, failing tests, a merge conflict or a source
 /// grant sends work back without judging it. Anything else judges it, cited
 /// review or not, so leaving the word out never hides a round.
-fn fails_delivery(reason: &str) -> bool {
+pub fn fails_delivery(reason: &str) -> bool {
     let lower = reason.to_ascii_lowercase();
     !lower.contains("merge_source=") && (cites_review(reason) || !lower.contains("failing test")
-        && !lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "ci" || word.starts_with("conflict")))
+        && !lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| matches!(word, "ci" | "rebase" | "lint" | "fmt") || word.starts_with("conflict")))
 }
 
 /// The newest rejected verdict, once this task has been rejected twice.
@@ -206,11 +206,21 @@ fn rules_on_approach(text: &str) -> bool {
     })
 }
 
+/// Returns that name CI, a conflict or a source grant go uncounted this often.
+/// Later ones count, so no wording sends a delivery back without limit.
+const FREE_RETURNS: usize = 2;
+
 /// Whether returning the parked delivery for `reason` is a failed round that
 /// neither a verdict nor an earlier refused return has recorded.
 pub fn unrecorded_failure(root: &Path, task: &cas_types::Task, reason: &str) -> anyhow::Result<bool> {
-    if !fails_delivery(reason) || parked_rejection(root, &task.id)?.is_some() { return Ok(false); }
+    if parked_rejection(root, &task.id)?.is_some() { return Ok(false); }
     let returns = supervisor_returns(root, &task.id)?;
+    if !fails_delivery(reason) {
+        let approved = SqliteVerificationStore::open(root)?.get_for_task(&task.id)?.into_iter()
+            .filter(|verdict| verdict.status == cas_types::VerificationStatus::Approved).map(|verdict| verdict.created_at).max();
+        let free = returns.iter().filter(|(at, returned)| returned["free"] == true && Some(*at) > approved).count();
+        if free < FREE_RETURNS { return Ok(false); }
+    }
     let returned = returns.iter().filter(|(_, returned)| returned["held"] != true).map(|(at, _)| *at).max();
     Ok(!returns.iter().any(|(at, held)| held["held"] == true && Some(*at) > returned
         && held["head"].as_str() == task.deliverables.factory_branch_anchor.as_deref()))
@@ -373,7 +383,7 @@ pub fn ask_operator(root: &Path, task_id: &str) -> anyhow::Result<()> {
         .max_by_key(|(at, _)| *at).map(|(_, text)| first(&text)).unwrap_or_default();
     let detail = format!(
         "{task_id} stopped after {} failed review rounds.{} Last failure: {failed}\nLast decision: {decided}\n\
-         Reply to allow one more round, or to stop the task.",
+         Reply \"one more round\" to allow one, or say to stop the task.",
         limit.count, common_failure(root, task_id)?);
     crate::supervisor_notices::enqueue_once(
         root, &crate::supervisor_notices::Recipient::operator("supervisor-recovery"), "repair_limit", &detail,

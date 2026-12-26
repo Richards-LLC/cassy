@@ -545,6 +545,10 @@ impl CasCore {
             })?;
         }
 
+        // An approval ends the count of failed rounds, so a stopped task takes none.
+        if review_status == VerificationStatus::Approved && !task.is_terminal() {
+            crate::tools::core::task::repeat_review::refuse_past_limit(&self.cas_root, &task.id)?;
+        }
         // cas-b269: refuse verification against an already-closed task so
         // stale post-close guidance cannot restart the verify/re-close loop.
         if crate::tools::core::task::lifecycle::stale_close_guard::is_terminal_closed(

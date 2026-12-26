@@ -318,7 +318,7 @@ pub use verification_store::{
     retry_verification_dispatch_after_error_with_conn, recover_errored_verification_dispatch_with_conn,
     save_verification_issues_with_conn, timeout_verification_dispatch, update_system_verification,
 };
-pub use repair_limit::{MAX_FAILED_ROUNDS, RepairLimit, repair_limit};
+pub use repair_limit::{RepairLimit, repair_limit};
 pub use verification_hold::{
     ReviewPrerequisite, end_held_verification_dispatch_with_conn, record_review_prerequisite_with_conn, review_prerequisite,
 };

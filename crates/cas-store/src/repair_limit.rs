@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Result, StoreError};
 
-pub const MAX_FAILED_ROUNDS: usize = 3;
+const MAX_FAILED_ROUNDS: usize = 3;
 
 /// A task at the limit. `operator` is the message that allows its next round.
 #[derive(Debug, Clone)]

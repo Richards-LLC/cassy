@@ -433,23 +433,25 @@ it("pairs only consecutive Before/After image alt text, including admitted file-
 
 it("renders artifact, artifacts-directory and https images, and falls back to the reply's text when one is refused or doesn't load (cas-85bfb)", async () => {
   const { hydrateReplyImages } = await import("./reply-images");
-  const lines = ["![After](artifact:art-1)", "![Phone](cas-1/after/phone.png)", "![Remote](http://example.com/x.png)", "![Data](data:image/png;base64,AA)", "![Script](javascript:alert(1))", "![Text](notes.txt)", "![Refused](/etc/shadow.png)", "![Web](https://example.com/x.png)"];
+  const lines = ["![After](artifact:art-1)", "![Phone](cas-1/after/phone.png)", "![Remote](http://example.com/x.png)", "![Data](data:image/png;base64,AA)", "![Script](javascript:alert(1))", "![Text](notes.txt)", "![Refused](/etc/shadow.png)", "![Web](https://example.com/x.png)", "![Checkout](/repo/shot.png)"];
   const root = document.createElement("div");
   root.append(...renderMarkdown(document, lines.join("\n\n")));
   const refs = [...root.querySelectorAll<HTMLElement>(".markdown-image")].map(node => node.dataset.imageRef);
-  expect(refs).toEqual(["art-1", `local-${btoa("cas-1/after/phone.png").replace(/=+$/, "")}`, `local-${btoa("/etc/shadow.png").replace(/=+$/, "")}`, "https://example.com/x.png"]);
+  // An absolute path asks by file reference, which the machine admits under any project write root.
+  const checkout = `file-${btoa("/repo/shot.png").replace(/=+$/, "")}`;
+  expect(refs).toEqual(["art-1", `local-${btoa("cas-1/after/phone.png").replace(/=+$/, "")}`, `file-${btoa("/etc/shadow.png").replace(/=+$/, "")}`, "https://example.com/x.png", checkout]);
   for (const literal of lines.slice(2, 6)) expect(root.textContent).toContain(literal);
   // Only the https image loads without the machine.
   expect([...root.querySelectorAll("img[src]")].map(image => image.getAttribute("src"))).toEqual(["https://example.com/x.png"]);
-  const resolve = vi.fn(async (reference: string) => reference === "art-1"
-    ? { ok: true as const, view: { artifact_id: reference, url: "https://machine.test/v1/sessions/s/artifacts/art-1/content?t=x" } }
+  const resolve = vi.fn(async (reference: string) => reference === "art-1" || reference === checkout
+    ? { ok: true as const, view: { artifact_id: reference, url: `https://machine.test/v1/sessions/s/artifacts/${reference}/content?t=x` } }
     : { ok: false as const, status: 404 });
   hydrateReplyImages([root], resolve);
   expect(resolve).not.toHaveBeenCalledWith("https://example.com/x.png");
   root.querySelector('img[alt="Web"]')!.dispatchEvent(new Event("error"));
   expect(root.textContent).toContain("![Web](https://example.com/x.png)");
-  await vi.waitFor(() => expect(root.querySelectorAll(".markdown-image")).toHaveLength(1));
-  expect(root.querySelector("img")?.getAttribute("src")).toBe("https://machine.test/v1/sessions/s/artifacts/art-1/content?t=x");
+  await vi.waitFor(() => expect([...root.querySelectorAll(".markdown-image img")].map(image => image.getAttribute("src"))).toEqual(
+    ["art-1", checkout].map(reference => `https://machine.test/v1/sessions/s/artifacts/${reference}/content?t=x`)));
   expect(root.querySelector("img")?.getAttribute("loading")).toBe("lazy");
   expect(root.textContent).toContain("![Refused](/etc/shadow.png)");
   expect(root.textContent).toContain("![Phone](cas-1/after/phone.png)");

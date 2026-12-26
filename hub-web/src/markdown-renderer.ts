@@ -199,7 +199,7 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
         const text = source.slice(index, urlEnd + 1);
         const reference = imageReference(source.slice(labelEnd + 2, urlEnd));
         flush(index);
-        parent.append(reference ? imagePlaceholder(document, source.slice(index + 2, labelEnd).trim(), reference, text, fileReference(source.slice(labelEnd + 2, urlEnd))) : document.createTextNode(text));
+        parent.append(reference ? imagePlaceholder(document, source.slice(index + 2, labelEnd).trim(), reference, text) : document.createTextNode(text));
         index = urlEnd + 1;
         plainStart = index;
         continue;

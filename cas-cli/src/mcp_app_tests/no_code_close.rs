@@ -612,6 +612,10 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         assert!(asked[0].payload.contains(part), "{part}: {}", asked[0].payload);
     }
 
+    // Archiving old events keeps the returns the limit counts.
+    crate::store::open_event_store(&f.cas_dir()).unwrap().archive_old(&f.cas_dir().join("archive"), -1).unwrap();
+    assert!(review().is_err());
+
     // An operator message about something else allows nothing. One about this task allows one round.
     let says = |words: &str| super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), words);
     let other = says("yes, go ahead with the release");

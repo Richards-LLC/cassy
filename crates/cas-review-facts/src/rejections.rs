@@ -161,13 +161,13 @@ fn cites_review(reason: &str) -> bool {
         || reason.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| word.starts_with("ver-"))
 }
 
-/// Whether a return is a failed round. Red CI, a merge conflict or a source
+/// Whether a return is a failed round. Red CI, failing tests, a merge conflict or a source
 /// grant sends work back without judging it. Anything else judges it, cited
 /// review or not, so leaving the word out never hides a round.
 fn fails_delivery(reason: &str) -> bool {
     let lower = reason.to_ascii_lowercase();
-    !lower.contains("merge_source=") && (cites_review(reason)
-        || !lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "ci" || word.starts_with("conflict")))
+    !lower.contains("merge_source=") && (cites_review(reason) || !lower.contains("failing test")
+        && !lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "ci" || word.starts_with("conflict")))
 }
 
 /// The newest rejected verdict, once this task has been rejected twice.

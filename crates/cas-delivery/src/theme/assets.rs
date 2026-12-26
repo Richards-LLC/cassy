@@ -84,7 +84,7 @@ fn still_webp(bytes: &[u8]) -> bool {
             _ => {}
         }
         let len = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-        let Some(rest) = chunks.get(8 + len + len % 2..) else { return false };
+        let Some(rest) = chunks.get(len.saturating_add(8 + len % 2)..) else { return false };
         chunks = rest;
     }
     still && chunks.is_empty()
@@ -101,14 +101,27 @@ fn still_avif(bytes: &[u8]) -> bool {
     // Check the major brand AND compatible brands. A sequence may carry
     // both avif (its primary still) and avis or msf1 (its timed track).
     let mut still = false;
-    for brand in brands.chunks_exact(4) {
+    for brand in std::iter::once(&brands[..4]).chain(brands[8..].chunks_exact(4)) {
         match brand {
             b"avis" | b"msf1" => return false,
             b"avif" => still = true,
             _ => {}
         }
     }
-    still
+    // A timed track lives in a movie box even if the writer omitted avis.
+    let mut boxes = &bytes[size..];
+    while let Some(header) = boxes.get(..8) {
+        if &header[4..] == b"moov" {
+            return false;
+        }
+        let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        if len == 0 {
+            return still; // This final box spans the remainder.
+        }
+        let Some(rest) = boxes.get(len..).filter(|_| len >= 8) else { return false };
+        boxes = rest;
+    }
+    still && boxes.is_empty()
 }
 
 fn valid(kind: &str, bytes: &[u8]) -> bool {
@@ -166,10 +179,10 @@ pub(super) fn read(spec: &mut ThemeSpec, project: Option<&Path>) -> Result<Bundl
         let (target, file) = open(&path)?;
         let unsupported = || refused(format!("Scene asset {name} has an unsupported or mismatched type. Use still images, KTX2, GLB, JSON, binary geometry or WOFF2."));
         let kind = mime(&extension(&target)).ok_or_else(unsupported)?;
-        let suffix = extension(Path::new(&name));
         let bytes = bounded(file, remaining)
             .ok_or_else(|| refused("Scene assets must be nonempty regular files totaling at most 16 MiB."))?;
-        if (!suffix.is_empty() && mime(&suffix) != Some(kind)) || !valid(kind, &bytes) {
+        // The name is a lookup key. The real target supplies the extension.
+        if !valid(kind, &bytes) {
             return Err(unsupported());
         }
         remaining -= bytes.len();
@@ -182,12 +195,15 @@ pub(super) fn read(spec: &mut ThemeSpec, project: Option<&Path>) -> Result<Bundl
 pub(super) fn keep(dir: &Path, bundle: Bundle) -> Result<BTreeMap<String, SceneAsset>, Refusal> {
     let folder = dir.join("assets");
     let mut kept = BTreeMap::new();
+    if bundle.is_empty() {
+        return Ok(kept);
+    }
+    let failed = |_| Refusal::new(RefusalCode::HubStateUnwritable, "Could not store scene assets.");
+    std::fs::create_dir_all(&folder).map_err(failed)?;
+    if !std::fs::symlink_metadata(&folder).map_err(failed)?.is_dir() {
+        return Err(refused("The scene asset store must be a directory."));
+    }
     for (name, (asset, bytes)) in bundle {
-        let failed = |_| Refusal::new(RefusalCode::HubStateUnwritable, "Could not store scene assets.");
-        std::fs::create_dir_all(&folder).map_err(failed)?;
-        if !std::fs::symlink_metadata(&folder).map_err(failed)?.is_dir() {
-            return Err(refused("The scene asset store must be a directory."));
-        }
         let mut temp = tempfile::NamedTempFile::new_in(&folder).map_err(failed)?;
         temp.write_all(&bytes).map_err(failed)?;
         temp.persist(folder.join(&asset.id)).map_err(|e| failed(e.error))?;
@@ -246,6 +262,6 @@ for (const [name, mediaType, data] of JSON.parse(table.textContent)) {
 }
 table.remove();
 })();</script>"#);
-    html.push_str(theme.scene.as_deref().unwrap());
+    html.push_str(theme.scene.as_deref().expect("verified bundle has a scene"));
     Ok(Some(html))
 }

@@ -724,8 +724,8 @@ pub fn vocabulary() -> Value {
         "scene": {
             "what": "A live picture behind the panels: people, things, weather. Commander frames the document at the size of the window, behind the page, where it takes no click or key and is hidden from screen readers. It shows only where the theme's css made a panel translucent, so write that css too.",
             "sandbox": "Scripts only: no network from the stored scene, no cookies or storage, no access to Commander, no popups or top navigation. Only data: images and fonts load. A static trusted hub wrapper blocks navigation outside the exact scene ticket route before relaying the port. The inner scene remains opaque with scripts only. Navigation violations and silence remove the scene.",
-            "messages": "Accept {scene: \"hello\", version: 1} only from parent with exactly one transferred MessagePort, then remove the window message listener. All further messages use that port: {scene: \"state\", still, lite, paused, dark}, {scene: \"ping\"} every second, and {scene: \"signal\", version: 1, type: \"time-of-day\", bucket} (morning, afternoon, evening or night), {scene: \"signal\", version: 1, type: \"merge-landed\"}, and {scene: \"signal\", version: 1, type: \"needs-you\", count} (nonnegative integer). Answer a ping with port.postMessage({scene: \"pong\", frames, work}): integral frames drawn and finite nonnegative milliseconds spent drawing since your last pong. Window replies are ignored.",
-            "rails": "still (the operator prefers reduced motion, or the theme's pace is still): draw one still frame and run nothing. lite (a phone): draw less. paused (the tab is hidden): stop. dark: the dark scheme is showing. Start as a still frame until the first state arrives. A scene that stops answering, or spends over a quarter of its time drawing for three beats in a row, is taken away and the header says \"scene paused\"; CSS transform and opacity animation costs no script.",
+            "messages": "Accept {scene: \"hello\", version: 1} only from parent with exactly one transferred MessagePort, then remove the window message listener. All further messages use that port: {scene: \"state\", still, lite, paused, dark, ambient}, {scene: \"ping\"} every second, and {scene: \"signal\", version: 1, type: \"time-of-day\", bucket} (morning, afternoon, evening or night), {scene: \"signal\", version: 1, type: \"merge-landed\"}, and {scene: \"signal\", version: 1, type: \"needs-you\", count} (nonnegative integer). Answer a ping with port.postMessage({scene: \"pong\", frames, work}): integral frames drawn and finite nonnegative milliseconds spent drawing since your last pong. Window replies are ignored.",
+            "rails": "still (the operator prefers reduced motion, or the theme's pace is still): draw one still frame and run nothing. lite (a phone): draw less. paused (the tab is hidden): stop. dark: the dark scheme is showing. ambient is true in Tank Mode when Commander hides the panels. The same motion and frame budgets apply. Start as a still frame until the first state arrives. A scene that stops answering, or spends over a quarter of its time drawing for three beats in a row, is taken away and the header says \"scene paused\"; CSS transform and opacity animation costs no script.",
             "checked": "The captures include the scene's still frame, and every line of text is measured with the scene present and again without it; text the scene leaves below its floor refuses the preview with render_unreadable. A theme with a scene can only be set from a preview that was captured.",
         },
         "contrast": {
@@ -835,6 +835,97 @@ mod tests {
         }
         let surface = vocabulary["surface"].as_str().unwrap();
         assert!(surface.contains("radius.pill") && surface.contains("badge.unread") && surface.contains("typewriter"), "{surface}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scene_preview_refuses_unsafe_files_before_capture() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let project = env.home().join("project");
+        let root = project.join(".cas");
+        std::fs::create_dir_all(&root).unwrap();
+        let themes = Themes::new(&env.home().join("hub")).in_project(&root);
+        let html = project.join("scene.html");
+        let bin = project.join("mesh.bin");
+        let file = |path: &Path| json!({"scene_file": path});
+        let asset = |name: &str, path: &Path| json!({"scene": "<canvas>", "scene_assets": { (name): path }});
+        let input = |patch: &Value| {
+            let mut spec = forest();
+            spec.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+            spec
+        };
+        let refuse = |patch: Value| {
+            let error = themes.preview_with(input(&patch), at(0), |_, _| panic!("captured refused {patch}")).unwrap_err();
+            assert_eq!(error.code, RefusalCode::OutOfBounds, "{patch}");
+            assert!(!error.message.contains(&*project.to_string_lossy()));
+        };
+        for bytes in [vec![0xff], vec![b'x'; crate::theme::MAX_SCENE_BYTES + 1]] {
+            std::fs::write(&html, bytes).unwrap();
+            refuse(file(&html));
+        }
+        std::fs::write(&html, "<canvas>").unwrap();
+        std::fs::write(&bin, [0, 1]).unwrap();
+        refuse(json!({"scene": "inline", "scene_file": html}));
+        refuse(json!({"scene_assets": {"mesh": bin}}));
+        refuse(file(&project.join("../project/scene.html")));
+        let outside = env.home().join("outside.bin");
+        std::fs::write(&outside, [0, 1]).unwrap();
+        let alias = project.join("alias.bin");
+        std::os::unix::fs::symlink(&outside, &alias).unwrap();
+        refuse(asset("mesh", &alias));
+        for name in ["", ".", "a..b", "a/b", "../x", "bad\\path", "a\"", &"x".repeat(65)] {
+            refuse(asset(name, &bin));
+        }
+        let many: serde_json::Map<_, _> = (0..33).map(|i| (i.to_string(), json!(bin))).collect();
+        refuse(json!({"scene": "<canvas>", "scene_assets": many}));
+        let big = project.join("big.bin");
+        std::fs::File::create(&big).unwrap().set_len(16 * 1024 * 1024).unwrap();
+        refuse(json!({"scene": "<canvas>", "scene_assets": {"a": bin, "b": big}}));
+        for (name, bytes) in [
+            ("bad.png", b"<script>".as_slice()),
+            ("motion.png", b"\x89PNG\r\n\x1a\n\0\0\0\0acTL\0\0\0\0\0\0\0\0IDAT"),
+            ("motion.webp", b"RIFF\x14\0\0\0WEBPANIM\x04\0\0\0abcdVP8L\0\0\0\0"),
+            ("motion.avif", b"\0\0\0\x14ftypavif\0\0\0\0avis"),
+            ("movie.avif", b"\0\0\0\x10ftypavif\0\0\0\0\0\0\0\x08moov"),
+            ("motion.bin", b"GIF89a\0"),
+            ("script.bin", b"alert(1)"),
+            ("script.svg", b"<svg><script>alert(1)</script></svg>"),
+            ("style.css", b"p{color:red}"),
+            ("script.js", b"alert(1)"),
+            ("bad.json", b"{broken}"),
+            ("fish.glb", b"glTF"),
+        ] {
+            let path = project.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            refuse(asset(name, &path));
+        }
+
+        let mut files = json!({});
+        for (name, bytes) in [
+            ("sun.jpg", b"\xff\xd8\xff\xe0".as_slice()),
+            ("sea.webp", b"RIFF\x0e\0\0\0WEBPVP8L\x02\0\0\0ab"),
+            ("sky.avif", b"\0\0\0\x14ftypmif1\0\0\0\0avif"),
+            ("reef.ktx2", b"\xabKTX 20\xbb\r\n\x1a\n"),
+            ("fin.glb", b"glTF\x02\0\0\0\x18\0\0\0\x04\0\0\0JSON{}  "),
+            ("rig.json", br#"{"bones":[]}"#),
+            ("type.woff2", b"wOF2"),
+        ] {
+            let path = project.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            files[name] = json!(path);
+        }
+        let spec = input(&json!({"scene": "<canvas>", "scene_assets": files}));
+        let preview = themes.preview_with(spec, at(0), |_, _| Ok(shots(vec![]))).unwrap();
+        assert_eq!(preview.theme.scene_assets.len(), 7);
+        assert_eq!(preview.theme.scene_assets["fin.glb"].media_type, "model/gltf-binary");
+
+        // The same valid paths are never meaningful in a library entry.
+        for patch in [file(&html), asset("mesh", &bin)] {
+            let spec = serde_json::from_value(input(&patch)).unwrap();
+            let remote = LibrarySpec { spec, background_image: None };
+            assert!(remote.solve().is_err());
+            assert!(crate::theme::library::portable_spec(remote.spec).is_err());
+        }
     }
 
     #[test]

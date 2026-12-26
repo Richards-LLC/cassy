@@ -845,6 +845,155 @@ test("HUB-J10 an agent's scene plays behind the panels, follows the screen and s
   });
 });
 
+// cas-38fff165: Tank Mode hides Commander so the whole scene shows. The echo, beside the scene's own listener on the
+// same port, marks the document with what Commander told it and counts heartbeats, so the walk can step the clock.
+const SCENE_ECHO = `<script>addEventListener("message", event => {
+  const port = event.ports[0], root = document.documentElement;
+  if (event.source !== parent || !port) return;
+  port.addEventListener("message", ({ data }) => {
+    if (data?.scene === "state") root.classList.toggle("ambient", data.ambient === true);
+    else if (data?.scene === "ping") root.dataset.pings = String(Number(root.dataset.pings ?? 0) + 1);
+  });
+});</script>`;
+
+test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request or the scene going (cas-38fff165)", journeyPart, async ({ page, journey }, testInfo) => {
+  if (await phoneLayout(page)) return;
+  const theme = new ThemeDouble("atlas");
+  theme.agentSets(sceneTheme("Blustery day", CLAW_CLIP + SCENE_ECHO), SUPERVISOR);
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+  const app = page.locator("#app");
+  const exit = page.getByRole("button", { name: /Exit Tank Mode$/ });
+  const toggle = page.getByTestId("theme-chip").getByRole("button", { name: "Tank Mode" });
+  const draft = page.getByRole("textbox", { name: "Your message" });
+  const send = page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true });
+  const shot = async (name: string) => testInfo.attach(name, { body: await page.screenshot(), contentType: "image/png" });
+  const hidden = async () => {
+    await expect(html(page)).toHaveAttribute("data-ambient", "");
+    await expect(app).toHaveCSS("opacity", "0");
+    await expect(app).toHaveAttribute("inert", "");
+    await expect(insideScene(page)).toHaveClass(/\bambient\b/);
+    await expect(exit).toBeFocused();
+  };
+  const back = async (scene = true) => {
+    await expect(html(page)).not.toHaveAttribute("data-ambient");
+    await expect(app).toHaveCSS("opacity", "1");
+    await expect(app).not.toHaveAttribute("inert");
+    await expect(exit).toHaveCount(0);
+    if (scene) await expect(insideScene(page)).not.toHaveClass(/\bambient\b/);
+  };
+  // The scene's watchdog reads the same clock, so idle time passes a heartbeat at a time, each one heard.
+  const idleFor = async (seconds: number) => {
+    for (let second = 0; second < seconds; second++) {
+      const heard = await insideScene(page).getAttribute("data-pings");
+      await page.clock.fastForward(1000);
+      await expect(insideScene(page)).not.toHaveAttribute("data-pings", heard ?? "");
+    }
+  };
+
+  await journey.stage("Ctrl+Alt+A hides Commander and the scene has the whole page", async () => {
+    await journey.open();
+    await conversationRow(page).click();
+    await expect.poll(() => hub.hasSocket(PELICAN), { timeout: 15_000, message: "Tank Mode conversation socket never opened" }).toBe(true);
+    await expect(insideScene(page)).toHaveClass(/\bready\b/);
+    await expect(toggle).toBeVisible();
+    await draft.fill("Half a thought");
+    await shot("tank-mode-before.png");
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    await expect(draft).toHaveValue("Half a thought");
+    await shot("tank-mode-after.png");
+  });
+
+  await journey.stage("A key wakes Commander with the draft and focus where they were", async () => {
+    await page.keyboard.press("x");
+    await back();
+    await expect(draft).toBeFocused();
+    await expect(draft, "the key that woke Commander typed nothing").toHaveValue("Half a thought");
+  });
+
+  await journey.stage("The look control starts it and a click wakes without pressing what is under it", async () => {
+    await toggle.click();
+    await hidden();
+    const box = (await send.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await back();
+    await expect(draft, "the click landed on the cover, not on Send").toHaveValue("Half a thought");
+    await expect(toggle).toBeFocused();
+  });
+
+  await journey.stage("Idle time chosen in Appearance starts it", async () => {
+    await page.getByTestId("theme-chip").getByRole("button", { name: /^Theme: Blustery day/ }).click();
+    const sheet = page.getByRole("dialog", { name: "Appearance" });
+    const idle = sheet.getByRole("radiogroup", { name: "Tank Mode when idle" });
+    await expect(idle.getByRole("radio", { name: "Off" }), "idle Tank Mode is off until chosen").toBeChecked();
+    await idle.getByRole("radio", { name: "1 minute" }).check();
+    await sheet.getByRole("button", { name: "Close appearance" }).click();
+    await expect(sheet).toBeHidden();
+    await idleFor(30);
+    await back();
+    await idleFor(31);
+    await hidden();
+    await page.keyboard.press("Escape");
+    await back();
+  });
+
+  await journey.stage("A new request wakes Commander onto it", async () => {
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(PELICAN, "Ship the reef tonight or hold it?", { kind: "ask", options: ["Ship it", "Hold it"] });
+    await back();
+    const waiting = page.getByRole("region", { name: "Needs you" }).getByRole("button").first();
+    await expect(waiting).toContainText("Ship the reef tonight or hold it?");
+    await expect(waiting).toBeFocused();
+    await shot("tank-mode-woken-by-request.png");
+  });
+
+  await journey.stage("A request already waiting stays in sight and idle never hides it", async () => {
+    await idleFor(61);
+    await back();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    await expect(exit).toHaveAccessibleName("1 waiting on you · Exit Tank Mode");
+    // Past the moment the button shows itself for: the count holds it in sight.
+    await idleFor(3);
+    await expect(exit).toHaveCSS("opacity", "1");
+    await shot("tank-mode-request-waiting.png");
+    await page.keyboard.press("Escape");
+    await back();
+  });
+
+  await journey.stage("On a phone a tap wakes it and reduced motion drops the fade", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Conversations" }).click();
+    await expect(app).not.toHaveCSS("transition-duration", "0s");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(app).toHaveCSS("transition-duration", "0s");
+    await toggle.click();
+    await hidden();
+    await expect(insideScene(page)).toHaveClass(/\bstill\b/);
+    await shot("tank-mode-phone.png");
+    await page.mouse.click(195, 300);
+    await back();
+    await expect(toggle).toBeFocused();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  await journey.stage("Losing the scene wakes Commander and Tank Mode is no longer offered", async () => {
+    await toggle.click();
+    await hidden();
+    theme.agentSets({ ...FOREST, name: "Plain forest" }, SUPERVISOR);
+    await back(false);
+    await expect(sceneFrame(page)).toHaveCount(0);
+    await expect(toggle).toBeHidden();
+    await expect(page.locator("body"), "focus is on a control, not dropped on the page").not.toBeFocused();
+    await page.keyboard.press("Control+Alt+a");
+    await expect(html(page)).not.toHaveAttribute("data-ambient");
+    await expect(app).toHaveCSS("opacity", "1");
+  });
+});
+
 test("HUB-J10 a scene that hangs, overruns or wanders off is taken away and the header says so (cas-a4b12)", journeyPart, async ({ page, journey }) => {
   if (await phoneLayout(page)) return;
   const theme = new ThemeDouble("atlas");

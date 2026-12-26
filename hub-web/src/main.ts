@@ -54,6 +54,7 @@ import { syncContextRail, waitingOnOperator } from "./context-rail";
 import { applyScheme, colourwayPreference, COLOURWAYS, markAppearanceCommands, schemePreference, setScheme, type Colourway, type SchemePreference } from "./scheme";
 import { ThemeController } from "./theme";
 import { paintThemeChip } from "./theme-chip";
+import { enterTankMode, initTankMode, setTankWaiting, tankKeydown } from "./tank-mode";
 import { applyAttentionEnrichment, attentionUrl, coalesceAttention, createAttentionItem, dismissableInfoItems, groupAttention, machineEventAttention, machineEventRaisesAttention, mergeAttentionItem, type AttentionAction, type AttentionContent, type AttentionEnrichment } from "./attention";
 import { renderAttentionPanel } from "./attention-view";
 import { AuthenticationError, HubConnectionSupervisor, HubRequestError, type ConnectionState, type HubMachineInfo } from "./connection";
@@ -5581,6 +5582,8 @@ function renderConversationList(): void {
     renderConversationRows(container, rows);
   }
   themes.setSceneNeedsYou(rows.filter(row => row.needsYou).length);
+  // After the rows are drawn: a new request wakes Tank Mode onto its Needs you shortcut.
+  setTankWaiting(rows.reduce((sum, row) => sum + row.attention, 0));
   // A fresh reply or wait changes what Enter picks in an open palette.
   refreshPaletteEnterTarget?.();
   const state = document.querySelector<HTMLElement>("#conversation-connection");
@@ -6609,6 +6612,8 @@ function openCommandPalette(event?: MouseEvent): void {
 }
 
 function globalShortcut(event: KeyboardEvent): void {
+  // Ctrl/Cmd+Alt+A starts Tank Mode; while it is on, the key that wakes Commander is spent on waking it.
+  if (tankKeydown(event)) return;
   const command = event.metaKey || event.ctrlKey;
   // Ctrl/Cmd+Alt+0: the default look at once, whatever a theme did and whether or not a machine answers.
   if (command && event.altKey && event.code === "Digit0") {
@@ -6637,7 +6642,7 @@ function renderThemeChip(): void {
   const chip = document.querySelector<HTMLElement>("#theme-chip");
   if (!chip) return;
   const { look, canRevert, scenePaused } = themes.snapshot();
-  paintThemeChip(chip, look, { open: openAppearance, ...(canRevert ? { revert: () => { void themes.revertPrevious(); } } : {}) }, scenePaused ? "scene paused" : undefined);
+  paintThemeChip(chip, look, { open: openAppearance, tank: () => { enterTankMode(); }, ...(canRevert ? { revert: () => { void themes.revertPrevious(); } } : {}) }, scenePaused ? "scene paused" : undefined);
 }
 
 function bindEvents(): void {
@@ -7217,6 +7222,16 @@ function visualPageView(machineId: string, session: string, artifactId: string):
 
 
 window.addEventListener("keydown", globalShortcut, true);
+initTankMode({
+  // A new request lands on its Needs you shortcut (the open conversation's Attention button where the list is
+  // off screen); otherwise focus returns to where it was, or to the nearest control still on the page.
+  restored: (reason, previous) => landFocus([
+    ...(reason === "attention" ? [() => document.querySelector<HTMLElement>(".needs-you-shortcut"), () => document.querySelector<HTMLElement>("#conversation-attention")] : []),
+    () => previous instanceof HTMLElement ? previous : null,
+    () => document.querySelector<HTMLElement>(".theme-chip-tank"), focusTargets.composer, focusTargets.thread,
+    () => document.querySelector<HTMLElement>("#command-palette-toggle"),
+  ]),
+});
 // The conversation header's machine · codename line is fitted to its room
 // (cas-71af): a width change can make the machine name step aside or return.
 window.addEventListener("resize", () => scheduleConversationLayout(), { passive: true });

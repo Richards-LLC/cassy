@@ -1,5 +1,6 @@
 {
   "entry": [
+    "e2e/journeys/real-hub-server.mjs",
     "preview/*",
     "scripts/*",
     "public/cassy-tokens.css",

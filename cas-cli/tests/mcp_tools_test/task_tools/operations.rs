@@ -6458,18 +6458,6 @@ async fn transfer_adopt_branch_uses_isolated_receivers_managed_worktree_cas_2d20
     assert_eq!(commit(), "deny", "a foreign worker's branch is still a misbinding");
 }
 
-// cas-3ed5: supervisor force-transfer (bypass live-worker lease without shutdown)
-// =============================================================================
-
-/// RAII guard that sets CAS_AGENT_ROLE=supervisor for the duration of a test.
-struct ScopedSupervisorRole;
-
-impl ScopedSupervisorRole {
-    fn enter(env: &mut TestEnvGuard) -> ScopedFactoryEnv<'_> {
-        ScopedFactoryEnv::apply(env, &[("CAS_AGENT_ROLE", Some("supervisor"))])
-    }
-}
-
 pub(super) fn make_task_create_req(title: &str) -> TaskCreateRequest {
     TaskCreateRequest {
         depth: None,
@@ -6944,7 +6932,7 @@ async fn a_task_without_a_lease_needs_its_assignee_or_a_supervisor() {
 #[tokio::test]
 async fn transfer_by_session_id_stores_the_worker_name_cas_1638() {
     let mut test_env = TestEnvGuard::temp_home();
-    let (temp, worker_core) = setup_cas(&mut test_env);
+    let (temp, supervisor_core) = setup_cas_as(&mut test_env, AgentRole::Supervisor);
     let cas_dir = temp.path().join(".cas");
     let agent_store = open_agent_store(&cas_dir).expect("open agent store");
     // The registration id is the session id (the observed case) ...
@@ -6957,16 +6945,13 @@ async fn transfer_by_session_id_stores_the_worker_name_cas_1638() {
     reset.heartbeat();
     agent_store.register(&reset).expect("register reset worker");
 
-    let supervisor_core = CasCore::with_daemon(cas_dir.clone(), None, None);
-    supervisor_core.set_agent_id_for_testing("supervisor-session-id".to_string());
-    let _role_guard = ScopedSupervisorRole::enter(&mut test_env);
     let task_store = cas::store::open_task_store(&cas_dir).expect("open task store");
 
     for (to_agent, name) in [
         ("60502d01-90f8-4b86-99be-e7ca2cf14bc6", "bold-lark-15"),
         ("11112222-3333-4444-5555-666677778888", "calm-heron-2"),
     ] {
-        let task_id = create_task_for_transfer(&worker_core, &format!("Transfer to {name}")).await;
+        let task_id = create_task_for_transfer(&supervisor_core, &format!("Transfer to {name}")).await;
         supervisor_core
             .cas_task_transfer(Parameters(TaskTransferRequest {
                 adopt_branch: None,
@@ -6997,7 +6982,7 @@ async fn transfer_then_close_parks_the_named_factory_branch_cas_1638() {
         ("reset-harness-session-id", true, true),
     ] {
         let mut env = TestEnvGuard::temp_home();
-        let (temp, supervisor) = setup_cas(&mut env);
+        let (temp, supervisor) = setup_cas_as(&mut env, AgentRole::Supervisor);
         let cas_dir = temp.path().join(".cas");
         std::fs::write(
             cas_dir.join("config.toml"),
@@ -7071,21 +7056,18 @@ async fn transfer_then_close_parks_the_named_factory_branch_cas_1638() {
         worker.heartbeat();
         let agents = open_agent_store(&cas_dir).unwrap();
         agents.register(&worker).unwrap();
-        let transfer = {
-            let _role = ScopedSupervisorRole::enter(&mut env);
-            extract_text(
-                supervisor
-                    .cas_task_transfer(Parameters(TaskTransferRequest {
-                        adopt_branch: None,
-                        task_id: task_id.clone(),
-                        to_agent: token.to_string(),
-                        note: None,
-                        supervisor_override: Some(true),
-                    }))
-                    .await
-                    .expect("transfer to registered id"),
-            )
-        };
+        let transfer = extract_text(
+            supervisor
+                .cas_task_transfer(Parameters(TaskTransferRequest {
+                    adopt_branch: None,
+                    task_id: task_id.clone(),
+                    to_agent: token.to_string(),
+                    note: None,
+                    supervisor_override: Some(true),
+                }))
+                .await
+                .expect("transfer to registered id"),
+        );
         assert!(
             transfer.contains(&format!("recipient-worker (given as {token})")),
             "{transfer}"

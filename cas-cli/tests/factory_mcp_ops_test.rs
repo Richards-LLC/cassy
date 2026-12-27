@@ -15241,6 +15241,9 @@ async fn shared_clone_supervisors_cannot_mutate_each_others_fleet_cas_bebc() {
     env.register_supervisor_in_session("sup-b", "session-b");
     env.register_worker_in_session("worker-a", "session-a");
     env.register_worker_in_session("worker-b", "session-b");
+    let dirty_worker = "worker-b";
+    let path = init_sync_repo(&env, dirty_worker);
+    std::fs::write(path.join("unfinished"), "local work").unwrap();
     let task_a = assigned_task(&env, "session A lane", "worker-a");
     let task_b = assigned_task(&env, "session B lane", "worker-b");
     let core = CasCore::with_daemon(env.cas_root.clone(), None, None);
@@ -15270,8 +15273,7 @@ async fn shared_clone_supervisors_cannot_mutate_each_others_fleet_cas_bebc() {
         // shutdown_workers: refused, naming the owning session.
         let mut shutdown = coord_req("shutdown_workers");
         shutdown.worker_names = Some(foreign.to_string());
-        let refused = env
-            .service
+        env.service
             .factory(Parameters(shutdown))
             .await
             .expect_err("another session's worker must not be shut down");
@@ -15336,6 +15338,9 @@ async fn shared_clone_supervisors_cannot_mutate_each_others_fleet_cas_bebc() {
         // The caller's own fleet still works.
         let mut own_shutdown = coord_req("shutdown_workers");
         own_shutdown.worker_names = Some(own.to_string());
+        if own == dirty_worker {
+            own_shutdown.force = Some(true);
+        }
         env.service
             .factory(Parameters(own_shutdown))
             .await
@@ -15348,7 +15353,6 @@ async fn shared_clone_supervisors_cannot_mutate_each_others_fleet_cas_bebc() {
             .factory_request(Parameters(own_spawn))
             .await
             .expect("own spawn is queued");
-        // A forced stop and the replacement that follows are one pair, per caller.
         let forced = cas_store::quality_interventions_since(
             &env.cas_root,
             cas_store::InterventionKind::ForceShutdown,
@@ -15361,7 +15365,8 @@ async fn shared_clone_supervisors_cannot_mutate_each_others_fleet_cas_bebc() {
             chrono::Utc::now() - chrono::Duration::minutes(5),
         )
         .unwrap();
-        assert!(!forced.is_empty() && respawns.len() == forced.len(), "{forced:?} {respawns:?}");
+        assert_eq!(forced.len(), usize::from(own == dirty_worker));
+        assert_eq!(respawns.len(), forced.len());
         let own_merge = core
             .worktree_merge(
                 &format!("factory/{own}"),

@@ -936,7 +936,7 @@ async fn independent_rejection_returns_a_parked_delivery_unpublished_cas_201c710
     assert!(review.contains(&sha), "{review}");
     // It never becomes approval authority.
     let refused = add("approved", Some(&review)).await.unwrap_err();
-    assert!(refused.contains("only a rejection"), "{refused}");
+    assert!(refused.contains("INDEPENDENT_REVIEW_REJECTS_ONLY"), "{refused}");
 
     // Neither changed criteria, an unparked push nor a re-parked tip takes it.
     let tasks = core.open_task_store().unwrap();
@@ -944,15 +944,15 @@ async fn independent_rejection_returns_a_parked_delivery_unpublished_cas_201c710
     let mut changed = original.clone();
     changed.acceptance_criteria.push_str("\nAlso reverse.");
     tasks.update(&changed).unwrap();
-    assert!(add("rejected", Some(&review)).await.unwrap_err().contains("other criteria"));
+    assert!(add("rejected", Some(&review)).await.unwrap_err().contains("INDEPENDENT_REVIEW_STALE"));
     tasks.update(&original).unwrap();
     let moved = commit_file(&f.worker_path, "crates/widget/src/gear.rs", "pub fn turn() { let _ = 2; }\n", "fix(cas-br01): turn again");
     let refused = add("rejected", Some(&review)).await.unwrap_err();
-    assert!(refused.contains("no longer matches"), "{refused}");
+    assert!(refused.contains("INDEPENDENT_REVIEW_STALE"), "{refused}");
     let mut changed = original.clone();
     changed.deliverables.factory_branch_anchor = Some(moved);
     tasks.update(&changed).unwrap();
-    assert!(add("rejected", Some(&review)).await.unwrap_err().contains("another tip"));
+    assert!(add("rejected", Some(&review)).await.unwrap_err().contains("INDEPENDENT_REVIEW_STALE"));
     assert!(latest().is_none(), "a refused verdict left a dispatch behind");
 
     let review = review_id();
@@ -963,7 +963,7 @@ async fn independent_rejection_returns_a_parked_delivery_unpublished_cas_201c710
     let retried = add("rejected", Some(&review)).await.unwrap();
     assert!(retried.contains("idempotent retry"), "{retried}");
     let held = core.worktree_merge(LANE, false, Some(ID), false, Some(false), false, None).await;
-    assert!(format!("{held:?}").contains("rejected this delivery"), "{held:?}");
+    assert!(format!("{held:?}").contains("INDEPENDENT_REVIEW_REJECTED"), "{held:?}");
     assert_eq!(latest().unwrap().id, dispatch.id, "the merge replaced a rejected review");
 
     let returned = call(&f.supervisor, serde_json::json!({"action":"request_changes","id":ID,"reason":"Independent review: turn it forwards"})).await;
@@ -971,5 +971,5 @@ async fn independent_rejection_returns_a_parked_delivery_unpublished_cas_201c710
     assert_eq!((task.status, &task.assignee), (TaskStatus::Open, &original.assignee), "{returned}");
     assert_eq!(run(f._origin.path(), &["rev-parse", "main"]), target);
     assert!(!f._origin.path().join("publications").exists() && !crate::factory_ci_retry::is_armed(&root, ID));
-    assert!(add("rejected", Some(&review)).await.unwrap_err().contains("not a parked delivery"));
+    assert!(add("rejected", Some(&review)).await.unwrap_err().contains("INDEPENDENT_REVIEW_STALE"));
 }

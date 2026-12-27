@@ -1026,7 +1026,8 @@ impl CasCore {
         let authored_content = review_content(self, &req, Some(&proof_dispatch))
             .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         let status = authored_content.status;
-        let proof_receipt = proof_dispatch.receipt()
+        let receipt_source = proof_dispatch.clone();
+        let proof_receipt = receipt_source.receipt()
             .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
         // cas-5c33: the boundary that matters is the delivered commit
         // identity. A branch that moved on to the next task keeps the verdict
@@ -1119,7 +1120,7 @@ impl CasCore {
         };
         if unrecorded.is_some() && status != VerificationStatus::Rejected {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, format!(
-                "An independent review records only a rejection, and this verdict is {status} under the finding impact policy. Nothing was recorded; approval needs the merge candidate's own review.",
+                "INDEPENDENT_REVIEW_REJECTS_ONLY: an independent review records only a rejection, and this verdict is {status} under the finding impact policy. Nothing was recorded; approval needs the merge candidate's own review.",
             )));
         }
 
@@ -2001,9 +2002,9 @@ impl CasCore {
         use crate::tools::core::task::lifecycle::repository_proof::capture_parked_delivery_proof;
         let refuse = |error: String| Self::error(ErrorCode::INVALID_PARAMS, format!("Independent rejection refused: {error}"));
         let parked = automatic::independent_review_id(task)
-            .ok_or_else(|| refuse(format!("task {} is {}, not a parked delivery", task.id, task.status)))?;
+            .ok_or_else(|| refuse(format!("INDEPENDENT_REVIEW_STALE: task {} is {}, not a parked delivery", task.id, task.status)))?;
         if parked != review {
-            return Err(refuse(format!("{review} reviewed another tip or other criteria than {parked}; review the parked delivery again")));
+            return Err(refuse(format!("INDEPENDENT_REVIEW_STALE: {review} reviewed another tip or other criteria than {parked}; review the parked delivery again")));
         }
         if let Some(latest) = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id)
             .map_err(|error| refuse(error.to_string()))?
@@ -2015,7 +2016,8 @@ impl CasCore {
             };
         }
         let (repo, target) = crate::qa_batch::task_context(&self.cas_root, task).map_err(&refuse)?;
-        let proof = capture_parked_delivery_proof(&repo, task, Some(&target)).map_err(&refuse)?;
+        let proof = capture_parked_delivery_proof(&repo, task, Some(&target))
+            .map_err(|error| refuse(format!("INDEPENDENT_REVIEW_STALE: {error}")))?;
         if Some(&proof.head_commit) != task.deliverables.factory_branch_anchor.as_ref() {
             return Err(refuse(format!("the delivery is already on {target}; record the verdict without a dispatch_id")));
         }

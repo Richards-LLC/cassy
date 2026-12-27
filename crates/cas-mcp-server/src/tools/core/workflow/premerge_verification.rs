@@ -2393,7 +2393,7 @@ impl CasCore {
             && let Some(verdict) = independent_rejection(&self.cas_root, &current, dispatch).map_err(fail)?
         {
             return Err(fail(format!(
-                "independent review {verdict} rejected this delivery; return it with {}task action=request_changes id={}",
+                "INDEPENDENT_REVIEW_REJECTED: {verdict} rejected this delivery; return it with {}task action=request_changes id={}",
                 crate::tools::core::guidance::caller_prefix(), task.id,
             )));
         }

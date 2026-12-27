@@ -5526,7 +5526,8 @@ function renderConversationList(): void {
     // operator has not answered, never by attention events (cas-0546).
     const asks = conversationHistories.get(key)?.waiting() ?? [];
     const waiting = asks.length;
-    for (const ask of asks) waitingAsks.set(`${key}\u0000${ask.notification_id}`, key);
+    // An ended session is not in Needs you, so it has no shortcut to wake onto.
+    if (!session.ended) for (const ask of asks) waitingAsks.set(`${key}\u0000${ask.notification_id}`, key);
     // cas-55a4: each row's time is its own session's last activity (its
     // newest turn here, its newest queue row, or its panes' output), so
     // several sessions of one project never show one shared catalog time.
@@ -7226,16 +7227,17 @@ function visualPageView(machineId: string, session: string, artifactId: string):
 
 window.addEventListener("keydown", globalShortcut, true);
 /**
- * Where focus lands for the request that woke Tank Mode: its conversation's
- * Needs you shortcut, brought on screen first. A search or machine filter that
- * hides it gives way, and a phone leaves another conversation's thread for the
- * list as Back does. A phone already in that conversation lands on its thread,
- * where the request is the newest turn. Nothing is opened or answered here.
+ * Where focus lands for the request that woke Tank Mode, once the request is
+ * on screen. A phone with a conversation open shows no list: the asking
+ * conversation's thread takes focus when it is the one open and in view (Team
+ * hides it), and otherwise the phone goes back to the list as Back does. There
+ * the request's Needs you shortcut takes focus; a machine filter hiding it
+ * gives way, and so does a search, only when it hides it. Nothing is opened,
+ * answered or sent here.
  */
 function revealWaiting(key: string): FocusTarget {
-  const open = selectedMachineId && selectedSession ? sessionKey(selectedMachineId, selectedSession) : undefined;
-  if (phoneLayout() && open === key) return focusTargets.thread;
   if (phoneLayout() && selectedMachineId && selectedSession) {
+    if (sessionKey(selectedMachineId, selectedSession) === key && focusTargets.thread()?.getClientRects().length) return focusTargets.thread;
     attentionSheetOpen = false;
     commitSelection({ machineId: selectedMachineId });
     render();
@@ -7246,15 +7248,15 @@ function revealWaiting(key: string): FocusTarget {
 
 initTankMode({
   restored: (_reason, previous, conversation) => {
-    // Focus returns to where it was, or to the nearest control still on the page.
-    const back: FocusTarget[] = [
+    // A request wakes Tank Mode from inside the list's render: reveal it once that render is done. Focus goes to
+    // the request or nowhere, never back to a control that could send or answer on the next key.
+    if (conversation !== undefined) { queueMicrotask(() => landFocus([revealWaiting(conversation)])); return; }
+    // The operator's own wake: focus returns to where it was, or to the nearest control still on the page.
+    landFocus([
       () => previous instanceof HTMLElement && previous !== document.body ? previous : null,
       () => document.querySelector<HTMLElement>(".theme-chip-tank"), focusTargets.composer, focusTargets.thread,
       () => document.querySelector<HTMLElement>("#command-palette-toggle"),
-    ];
-    if (conversation === undefined) landFocus(back);
-    // A request wakes Tank Mode from inside the list's render: reveal it once that render is done.
-    else queueMicrotask(() => landFocus([revealWaiting(conversation), ...back]));
+    ]);
   },
 });
 // The conversation header's machine · codename line is fitted to its room

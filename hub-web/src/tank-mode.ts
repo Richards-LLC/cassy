@@ -11,7 +11,8 @@
  * tap, a new request waiting on the operator, or the scene going out of
  * sight. A request already waiting stays on the exit button for as long as it
  * waits. The key or double-click that starts or ends the mode does nothing
- * else: a held key and the second click reach no control.
+ * else: each such key is spent until its own release, and the second press of
+ * the double-click is spent whole, from the press it armed to its click.
  */
 
 /** Why the chrome came back: the operator's own input, a new waiting request, or the scene was lost. */
@@ -35,10 +36,12 @@ let host: TankHost | undefined;
 let cover: HTMLElement | undefined;
 let previous: Element | null = null;
 let asks: ReadonlyMap<string, string> = new Map();
-/** The key that started or ended the mode, by `code`, until it is released. */
-let spentKey: string | undefined;
+/** The keys that started or ended the mode, by `code`, each until its own release. */
+const spentKeys = new Set<string>();
 /** Set by the click that started or ended the mode, for the rest of that double-click. */
 let spentClick = false;
+/** The press in flight, and whether it is the rest of that double-click. */
+let press: { pointerId: number; pointerType: string; target: EventTarget | null; spent: boolean } | undefined;
 let idle: TankIdle = 0;
 let lastInput = Date.now();
 let idleTimer: number | undefined;
@@ -154,34 +157,47 @@ function spend(event: Event): void {
 
 /**
  * The page's first look at every key. True when Tank Mode took it: the key
- * that starts or ends the mode does nothing else until it is released, a held
- * key does neither, and a modifier alone wakes nothing.
+ * that starts or ends the mode does nothing else until its own release, a
+ * held key does neither, and a modifier alone wakes nothing.
  */
 export function tankKeydown(event: KeyboardEvent): boolean {
   if (MODIFIERS.has(event.key)) return tankModeActive();
-  if (!event.repeat) spentKey = undefined;
+  const key = event.code || event.key;
+  // Only the key itself frees it: pressed afresh, its release was missed. No other key does.
+  if (!event.repeat) spentKeys.delete(key);
   // AltGr reads as Ctrl+Alt on Windows, and AltGr+A is a letter on some keyboards: that is typing, not the shortcut.
   const toggle = (event.ctrlKey || event.metaKey) && event.altKey && event.code === "KeyA" && !event.getModifierState("AltGraph");
-  if (!tankModeActive() && !toggle && event.code !== spentKey) return false;
+  if (!tankModeActive() && !toggle && !spentKeys.has(key)) return false;
   spend(event);
+  spentKeys.add(key);
   if (event.repeat) return true;
-  spentKey = event.code;
   if (tankModeActive()) exitTankMode("input"); else enterTankMode();
   return true;
 }
 
 function tankKeyup(event: KeyboardEvent): void {
-  if (event.code !== spentKey) return;
-  spentKey = undefined;
-  spend(event);
+  if (spentKeys.delete(event.code || event.key)) spend(event);
 }
 
-/** After the click that started or ended the mode, the rest of a double-click presses and focuses nothing. */
+/**
+ * After the click that started or ended the mode, the second press of a
+ * double-click presses, focuses and opens nothing. Only `mousedown` and
+ * `click` say a press is the second one, and `pointerdown` comes before both,
+ * so whatever armed itself on it (a conversation row opens on the press alone)
+ * is told the press is off, as the browser tells it: `pointercancel`.
+ */
 function tankPress(event: MouseEvent): void {
-  if (event.detail <= 1) { if (event.type === "mousedown") spentClick = false; return; }
-  if (!spentClick) return;
+  const counted = event.detail > 0 && (event.type === "mousedown" || event.type === "click");
+  if (counted && event.detail === 1) spentClick = false;
+  if (counted && event.detail > 1 && spentClick && press && !press.spent) {
+    press.spent = true;
+    const armed = press.target instanceof Node && press.target.isConnected ? press.target : document;
+    armed.dispatchEvent(new PointerEvent("pointercancel", { pointerId: press.pointerId, pointerType: press.pointerType, isPrimary: true, bubbles: true }));
+  }
+  // A click from the keyboard belongs to no press.
+  if (!press?.spent || (event.type === "click" && event.detail === 0)) return;
   spend(event);
-  // One click only while the chrome is hidden, so clicking on in the same place still wakes Commander.
+  // One press only while the chrome is hidden, so clicking on in the same place still wakes Commander.
   if (event.type === "click" && tankModeActive()) spentClick = false;
 }
 
@@ -191,7 +207,8 @@ export function initTankMode(owner: TankHost): void {
   const input = (): void => { lastInput = Date.now(); };
   for (const type of ["pointerdown", "pointermove", "keydown", "wheel"]) window.addEventListener(type, input, { capture: true, passive: true });
   window.addEventListener("keyup", tankKeyup, true);
-  for (const type of ["mousedown", "click"] as const) window.addEventListener(type, tankPress, true);
+  window.addEventListener("pointerdown", event => { press = { pointerId: event.pointerId, pointerType: event.pointerType, target: event.target, spent: false }; }, true);
+  for (const type of ["mousedown", "pointerup", "mouseup", "click", "dblclick"] as const) window.addEventListener(type, tankPress, true);
   // The scene layer owns `data-scene`, and forced colours draws no scene (styles.css): either way it is out of sight.
   const scene = (): void => { if (!sceneShowing()) exitTankMode("scene"); arm(); };
   new MutationObserver(scene).observe(root, { attributes: true, attributeFilter: ["data-scene"] });

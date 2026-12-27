@@ -8,16 +8,18 @@
  *
  * In: Ctrl/Cmd+Alt+A, the look control's Tank Mode button, or this device's
  * idle time from Appearance (off unless chosen). Out: any key, any click or
- * tap, a new request waiting on the operator, or the scene going away. A
- * request already waiting stays on the exit button for as long as it waits.
+ * tap, a new request waiting on the operator, or the scene going out of
+ * sight. A request already waiting stays on the exit button for as long as it
+ * waits. The key or double-click that starts or ends the mode does nothing
+ * else: a held key and the second click reach no control.
  */
 
 /** Why the chrome came back: the operator's own input, a new waiting request, or the scene was lost. */
 type TankWake = "input" | "attention" | "scene";
 
 interface TankHost {
-  /** The chrome is back: land focus where the operator left it, or on what woke Commander. */
-  restored(reason: TankWake, previous: Element | null): void;
+  /** The chrome is back: land focus where the operator left it, or on the conversation whose request woke Commander. */
+  restored(reason: TankWake, previous: Element | null, conversation?: string): void;
 }
 
 export const TANK_IDLE_MINUTES = [0, 1, 5, 15] as const;
@@ -32,7 +34,11 @@ const root = document.documentElement;
 let host: TankHost | undefined;
 let cover: HTMLElement | undefined;
 let previous: Element | null = null;
-let waiting = 0;
+let asks: ReadonlyMap<string, string> = new Map();
+/** The key that started or ended the mode, by `code`, until it is released. */
+let spentKey: string | undefined;
+/** Set by the click that started or ended the mode, for the rest of that double-click. */
+let spentClick = false;
 let idle: TankIdle = 0;
 let lastInput = Date.now();
 let idleTimer: number | undefined;
@@ -61,7 +67,7 @@ function arm(): void {
   idleTimer = window.setTimeout(() => {
     idleTimer = undefined;
     // Idle never hides a waiting request, a dialog or a tab nobody is looking at: it measures again from now.
-    if (Date.now() - lastInput >= idle * 60_000 && (waiting > 0 || document.hidden || !enterTankMode())) lastInput = Date.now();
+    if (Date.now() - lastInput >= idle * 60_000 && (asks.size > 0 || document.hidden || !enterTankMode())) lastInput = Date.now();
     arm();
   }, wait);
 }
@@ -69,10 +75,10 @@ function arm(): void {
 function paintExit(button: HTMLButtonElement): void {
   const label = document.createElement("span");
   label.textContent = "Exit Tank Mode";
-  if (waiting === 0) { button.removeAttribute("data-waiting"); button.replaceChildren(label); return; }
+  if (asks.size === 0) { button.removeAttribute("data-waiting"); button.replaceChildren(label); return; }
   const count = document.createElement("span");
   count.className = "needs-you-count";
-  count.textContent = String(waiting);
+  count.textContent = String(asks.size);
   const words = document.createElement("span");
   // The spaces are for the spoken name; the button's own gap draws them.
   words.textContent = " waiting on you · ";
@@ -101,7 +107,7 @@ export function enterTankMode(): boolean {
   paintExit(exit);
   cover.append(exit);
   // The whole gesture lands on the cover, so the click that wakes Commander presses nothing under it.
-  cover.addEventListener("click", () => exitTankMode("input"));
+  cover.addEventListener("click", () => { exitTankMode("input"); spentClick = true; });
   cover.addEventListener("pointermove", peek, { passive: true });
   root.setAttribute("data-ambient", "");
   document.querySelector("#app")?.toggleAttribute("inert", true);
@@ -110,10 +116,11 @@ export function enterTankMode(): boolean {
   document.body.append(cover);
   peek();
   exit.focus({ preventScroll: true });
+  spentClick = true;
   return true;
 }
 
-function exitTankMode(reason: TankWake): void {
+function exitTankMode(reason: TankWake, conversation?: string): void {
   if (!cover) return;
   window.clearTimeout(peekTimer);
   cover.remove();
@@ -124,31 +131,58 @@ function exitTankMode(reason: TankWake): void {
   previous = null;
   lastInput = Date.now();
   arm();
-  host?.restored(reason, was);
+  host?.restored(reason, was, conversation);
 }
 
-/** Requests waiting on the operator. One more than before wakes Commander; the rest stay on the exit button. */
-export function setTankWaiting(count: number): void {
-  const rose = count > waiting;
-  waiting = count;
+/**
+ * The requests waiting on the operator: each one's identity, and the
+ * conversation it waits in. One that was not waiting before wakes Commander
+ * onto its conversation, whatever the total; the rest stay on the exit button.
+ */
+export function setTankWaiting(waiting: ReadonlyMap<string, string>): void {
+  const fresh = [...waiting].find(([ask]) => !asks.has(ask));
+  asks = waiting;
   if (!cover) return;
-  if (rose) exitTankMode("attention");
+  if (fresh) exitTankMode("attention", fresh[1]);
   else paintExit(cover.querySelector<HTMLButtonElement>(".tank-exit")!);
+}
+
+function spend(event: Event): void {
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 /**
  * The page's first look at every key. True when Tank Mode took it: the key
- * that wakes Commander does nothing else, and a modifier alone wakes nothing.
+ * that starts or ends the mode does nothing else until it is released, a held
+ * key does neither, and a modifier alone wakes nothing.
  */
 export function tankKeydown(event: KeyboardEvent): boolean {
+  if (MODIFIERS.has(event.key)) return tankModeActive();
+  if (!event.repeat) spentKey = undefined;
   // AltGr reads as Ctrl+Alt on Windows, and AltGr+A is a letter on some keyboards: that is typing, not the shortcut.
   const toggle = (event.ctrlKey || event.metaKey) && event.altKey && event.code === "KeyA" && !event.getModifierState("AltGraph");
-  if (!tankModeActive() && !toggle) return false;
-  if (MODIFIERS.has(event.key)) return tankModeActive();
-  event.preventDefault();
-  event.stopPropagation();
+  if (!tankModeActive() && !toggle && event.code !== spentKey) return false;
+  spend(event);
+  if (event.repeat) return true;
+  spentKey = event.code;
   if (tankModeActive()) exitTankMode("input"); else enterTankMode();
   return true;
+}
+
+function tankKeyup(event: KeyboardEvent): void {
+  if (event.code !== spentKey) return;
+  spentKey = undefined;
+  spend(event);
+}
+
+/** After the click that started or ended the mode, the rest of a double-click presses and focuses nothing. */
+function tankPress(event: MouseEvent): void {
+  if (event.detail <= 1) { if (event.type === "mousedown") spentClick = false; return; }
+  if (!spentClick) return;
+  spend(event);
+  // One click only while the chrome is hidden, so clicking on in the same place still wakes Commander.
+  if (event.type === "click" && tankModeActive()) spentClick = false;
 }
 
 export function initTankMode(owner: TankHost): void {
@@ -156,7 +190,11 @@ export function initTankMode(owner: TankHost): void {
   try { idle = TANK_IDLE_MINUTES.find(choice => choice === Number(localStorage.getItem(IDLE_KEY))) ?? 0; } catch { idle = 0; }
   const input = (): void => { lastInput = Date.now(); };
   for (const type of ["pointerdown", "pointermove", "keydown", "wheel"]) window.addEventListener(type, input, { capture: true, passive: true });
-  // The scene layer owns `data-scene`: gone means the scene was reverted, replaced or taken away.
-  new MutationObserver(() => { if (!root.hasAttribute("data-scene")) exitTankMode("scene"); arm(); }).observe(root, { attributes: true, attributeFilter: ["data-scene"] });
+  window.addEventListener("keyup", tankKeyup, true);
+  for (const type of ["mousedown", "click"] as const) window.addEventListener(type, tankPress, true);
+  // The scene layer owns `data-scene`, and forced colours draws no scene (styles.css): either way it is out of sight.
+  const scene = (): void => { if (!sceneShowing()) exitTankMode("scene"); arm(); };
+  new MutationObserver(scene).observe(root, { attributes: true, attributeFilter: ["data-scene"] });
+  matchMedia("(forced-colors: active)").addEventListener("change", scene);
   arm();
 }

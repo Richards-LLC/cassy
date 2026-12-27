@@ -3815,9 +3815,9 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .tank-mode { z-index: 25; cursor: default; }
 /* Two classes, to outrank the button system's own opacity and transition further down. */
 :root .tank-mode .tank-exit { --btn-tone: var(--bg-panel); position: absolute; left: 50%; bottom: calc(var(--space-6) + env(safe-area-inset-bottom)); gap: var(--space-2); transform: translateX(-50%); box-shadow: var(--shadow-overlay); opacity: 0; transition: opacity var(--motion-reveal) var(--motion-easing); }
-/* The look control offers Tank Mode only while a scene is on screen; forced colours draws no scene. */
-html:not([data-scene]) .theme-chip-tank { display: none; }
-@media (forced-colors: active) { .theme-chip-tank { display: none; } }
+/* The look control offers Tank Mode only while a scene is on screen; forced colours draws no scene. Three classes, over :root .btn. */
+:root:not([data-scene]) .theme-chip .theme-chip-tank { display: none; }
+@media (forced-colors: active) { :root .theme-chip .theme-chip-tank { display: none; } }
 
 @media (forced-colors: none) {
   :root .conversation-shell { position: relative; isolation: isolate; background: var(--bg-root); }

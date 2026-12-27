@@ -5504,6 +5504,7 @@ function renderConversationList(): void {
   syncCassyBadge();
   const container = document.querySelector<HTMLElement>("#conversation-list");
   if (!container) return;
+  const waitingAsks = new Map<string, string>();
   const rows: ConversationRow[] = [...machines.values()].flatMap((machine) => visibleSessions(machine.id).filter((session) => supervisorTarget(session)).map((session) => {
     const key = sessionKey(machine.id, session.name);
     const selected = machine.id === selectedMachineId && session.name === selectedSession;
@@ -5523,7 +5524,9 @@ function renderConversationList(): void {
     const unreadCount = mark === undefined ? Math.max(0, replies - (readReplies.get(key) ?? 0)) : replyIds.filter((id) => id > mark).length;
     // Waiting (ochre dot, hot time) is driven by asks and blockers the
     // operator has not answered, never by attention events (cas-0546).
-    const waiting = waitingOnOperator(conversationHistories.get(key));
+    const asks = conversationHistories.get(key)?.waiting() ?? [];
+    const waiting = asks.length;
+    for (const ask of asks) waitingAsks.set(`${key}\u0000${ask.notification_id}`, key);
     // cas-55a4: each row's time is its own session's last activity (its
     // newest turn here, its newest queue row, or its panes' output), so
     // several sessions of one project never show one shared catalog time.
@@ -5582,8 +5585,8 @@ function renderConversationList(): void {
     renderConversationRows(container, rows);
   }
   themes.setSceneNeedsYou(rows.filter(row => row.needsYou).length);
-  // After the rows are drawn: a new request wakes Tank Mode onto its Needs you shortcut.
-  setTankWaiting(rows.reduce((sum, row) => sum + row.attention, 0));
+  // After the rows are drawn: a request that was not waiting before wakes Tank Mode onto its conversation.
+  setTankWaiting(waitingAsks);
   // A fresh reply or wait changes what Enter picks in an open palette.
   refreshPaletteEnterTarget?.();
   const state = document.querySelector<HTMLElement>("#conversation-connection");
@@ -7222,15 +7225,37 @@ function visualPageView(machineId: string, session: string, artifactId: string):
 
 
 window.addEventListener("keydown", globalShortcut, true);
+/**
+ * Where focus lands for the request that woke Tank Mode: its conversation's
+ * Needs you shortcut, brought on screen first. A search or machine filter that
+ * hides it gives way, and a phone leaves another conversation's thread for the
+ * list as Back does. A phone already in that conversation lands on its thread,
+ * where the request is the newest turn. Nothing is opened or answered here.
+ */
+function revealWaiting(key: string): FocusTarget {
+  const open = selectedMachineId && selectedSession ? sessionKey(selectedMachineId, selectedSession) : undefined;
+  if (phoneLayout() && open === key) return focusTargets.thread;
+  if (phoneLayout() && selectedMachineId && selectedSession) {
+    attentionSheetOpen = false;
+    commitSelection({ machineId: selectedMachineId });
+    render();
+  }
+  if (conversationSearchQuery && !conversationList.waitingShortcut(key)) clearConversationSearch();
+  return () => conversationList.waitingShortcut(key);
+}
+
 initTankMode({
-  // A new request lands on its Needs you shortcut (the open conversation's Attention button where the list is
-  // off screen); otherwise focus returns to where it was, or to the nearest control still on the page.
-  restored: (reason, previous) => landFocus([
-    ...(reason === "attention" ? [() => document.querySelector<HTMLElement>(".needs-you-shortcut"), () => document.querySelector<HTMLElement>("#conversation-attention")] : []),
-    () => previous instanceof HTMLElement && previous !== document.body ? previous : null,
-    () => document.querySelector<HTMLElement>(".theme-chip-tank"), focusTargets.composer, focusTargets.thread,
-    () => document.querySelector<HTMLElement>("#command-palette-toggle"),
-  ]),
+  restored: (_reason, previous, conversation) => {
+    // Focus returns to where it was, or to the nearest control still on the page.
+    const back: FocusTarget[] = [
+      () => previous instanceof HTMLElement && previous !== document.body ? previous : null,
+      () => document.querySelector<HTMLElement>(".theme-chip-tank"), focusTargets.composer, focusTargets.thread,
+      () => document.querySelector<HTMLElement>("#command-palette-toggle"),
+    ];
+    if (conversation === undefined) landFocus(back);
+    // A request wakes Tank Mode from inside the list's render: reveal it once that render is done.
+    else queueMicrotask(() => landFocus([revealWaiting(conversation), ...back]));
+  },
 });
 // The conversation header's machine · codename line is fitted to its room
 // (cas-71af): a width change can make the machine name step aside or return.

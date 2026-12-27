@@ -76,6 +76,12 @@ export class ProjectNavigation {
     this.repaint();
   }
 
+  /** A waiting conversation's Needs you shortcut. A machine filter that hides it gives way. */
+  waitingShortcut(key: string): HTMLButtonElement | undefined {
+    if (!this.shortcuts.has(key) && this.filter.startsWith("machine:") && this.latest?.rows.some(row => row.key === key && needsYou(row) && !row.ended)) this.setFilter("all");
+    return this.shortcuts.get(key);
+  }
+
   private repaint(): void {
     const latest = this.latest;
     if (latest) this.render(latest.container, latest.rows, latest.open, latest.end, latest.options);

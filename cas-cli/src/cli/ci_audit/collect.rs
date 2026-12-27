@@ -45,6 +45,24 @@ pub struct Snapshot {
     /// could not answer for is absent.
     #[serde(default)]
     pub head_checks: BTreeMap<String, Vec<HeadCheck>>,
+    /// Every run GitHub listed as queued, whatever its age; `None` when not read.
+    #[serde(default)]
+    pub queued: Option<Queued>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Queued {
+    pub read_at: String,
+    pub runs: Vec<QueuedRun>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct QueuedRun {
+    pub id: u64,
+    pub path: String,
+    pub branch: Option<String>,
+    /// When the current attempt was queued; a re-run keeps its first creation time.
+    pub queued_at: String,
 }
 
 /// One commit on the default branch's own line.
@@ -395,6 +413,7 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
     if let Some(landed) = landed {
         snap.landings = merged_pulls(&gh, &snap.default_branch, since)?.map(|pulls| landings(&landed, &pulls, &snap));
     }
+    snap.queued = queued_runs(&gh)?;
     fetch_required(&gh, &mut snap)?;
     fetch_needs(&gh, &mut snap)?;
     annotate(&gh, &mut snap)?;
@@ -408,6 +427,26 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
     snap.fixes = find_fixes(&gh, &snap)?;
     let calls = gh.calls();
     Ok((snap, calls))
+}
+
+/// Read apart from the window, which a run stuck for weeks falls out of.
+/// Unknown when a page is unreadable.
+fn queued_runs(gh: &Gh) -> anyhow::Result<Option<Queued>> {
+    let mut queued = Queued { read_at: chrono::Utc::now().to_rfc3339(), runs: Vec::new() };
+    for page in 1..=10 {
+        let got = gh.json(&format!("repos/{}/actions/runs?status=queued&per_page=100&page={page}", gh.repo))?;
+        let Some(batch) = got.as_ref().and_then(|d| d["workflow_runs"].as_array()) else { return Ok(None) };
+        queued.runs.extend(batch.iter().map(|r| QueuedRun {
+            id: r["id"].as_u64().unwrap_or(0),
+            path: s(r, "path").unwrap_or_default(),
+            branch: s(r, "head_branch"),
+            queued_at: s(r, "run_started_at").or_else(|| s(r, "created_at")).unwrap_or_default(),
+        }));
+        if batch.len() < 100 {
+            break;
+        }
+    }
+    Ok(Some(queued))
 }
 
 /// Unknown when a page is unreadable or the window lies over 5,000 commits back.
@@ -790,6 +829,7 @@ case "$2" in
   */commits/def/*|*/commits/merge/*) echo '[]' ;;
   */commits?sha=*) cat 'DIR/commits' ;;
   */pulls?*) echo '[{"number":5,"merged_at":"2026-12-08T09:00:00Z","merge_commit_sha":"squash","head":{"sha":"def"}},{"number":4,"merged_at":null,"merge_commit_sha":"merge"}]' ;;
+  *actions/runs*status=queued*) echo '{"workflow_runs":[{"id":5,"path":"ci.yml","head_branch":"main","created_at":"2026-08-01T00:00:00Z","run_started_at":"2026-09-13T09:03:52Z"}]}' ;;
   *actions/runs*) echo '{"workflow_runs":[{"id":7,"status":"completed","conclusion":"cancelled","head_sha":"abc"},{"id":8,"status":"completed","conclusion":"success","event":"push","head_branch":"main","head_sha":"merge","created_at":"2026-12-08T10:00:03Z"},{"id":9,"status":"completed","conclusion":"success","event":"push","head_branch":"main","head_sha":"merge","created_at":"2026-12-08T10:00:02Z"}]}' ;;
   repos/*) echo '{"default_branch":"main"}' ;;
   *) echo '{}' ;;
@@ -812,6 +852,8 @@ esac
         let rules = r#"[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Gate","integration_id":9}]}}]"#;
 
         let snap = read(rules, r#"{"checks":[{"context":"Deploy","app_id":-1}]}"#);
+        let queued = snap.queued.expect("the queue is read apart from the window").runs;
+        assert_eq!((queued.len(), queued[0].id, queued[0].queued_at.as_str()), (1, 5, "2026-09-13T09:03:52Z"));
         let required = snap.required.unwrap();
         assert_eq!(required.checks, [
             RequiredCheck { context: "Gate".into(), app: Some(9) },

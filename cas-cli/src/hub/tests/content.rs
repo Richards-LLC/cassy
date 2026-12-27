@@ -44,7 +44,7 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     let headers = response.headers().clone();
     assert_eq!(
         headers["content-security-policy"],
-        "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example 'self'"
+        "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; worker-src blob:; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example 'self'"
     );
     assert_eq!(headers.get_all("content-security-policy").iter().count(), 1);
     assert_eq!(headers["content-type"], "text/html; charset=utf-8");

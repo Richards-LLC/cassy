@@ -5,6 +5,7 @@ import { ConversationList, ROW_TAP_CLICK_WAIT_MS, conversationRowMarkup, filterC
 import { ConversationView } from "./conversation-view";
 import { applePlatform, appearanceButtonMarkup, arrangeConversationShell, conversationNoMatchText, conversationSearchPlaceholder, conversationShellMarkup, dressComposer, fitMachineLine, hostMarkup, KEYBOARD_HINT_MEDIA_QUERY, paletteShortcutLabel } from "./conversation-shell";
 import { renderConversationFixture } from "../fixtures/conversations";
+import { markProbes } from "../fixtures/theme-specimen";
 import { projectName } from "./cloud-brand";
 import { composerMarkup } from "./composer-markup";
 import { cassyLoadedBadge } from "./machine-version";
@@ -1015,4 +1016,29 @@ describe("history cursor across a reattach (cas-2093)", () => {
     expect(container.querySelector('.conversation-standby')).toBeNull();
     expect(container.querySelector('[data-resume-standby]')).toBeNull();
   });
+});
+
+it('records a preview line as it will be photographed when no frame has pinned the thread or faded its card in yet (cas-cf0ffaae)', async () => {
+  document.body.innerHTML = '<div class="conversation-reading"><p>Gate run failed</p></div>';
+  const thread = document.querySelector('div')!, line = document.querySelector('p')!;
+  // The measured phone thread: 803px of turns in 541px, left 18px short of its tail until a frame runs.
+  let top = 244, entered = false;
+  Object.defineProperties(thread, { scrollHeight: { value: 803 }, scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, 803 - 541); } } });
+  Object.assign(document, { fonts: { ready: Promise.resolve() }, elementFromPoint: () => line, getAnimations: () => [
+    { effect: { getComputedTiming: () => ({ endTime: 200 }) }, finish: () => { entered = true; } },
+    { effect: { getComputedTiming: () => ({ endTime: Infinity }) }, finish: () => { throw new Error('an endless animation has no end'); } },
+  ] });
+  Object.assign(line, { checkVisibility: () => entered });
+  const rects = Range.prototype.getClientRects;
+  Range.prototype.getClientRects = () => [{ left: 31, top: 359 - top, right: 268, bottom: 380 - top }] as unknown as DOMRectList;
+  vi.stubGlobal('fetch', async () => undefined);
+  try {
+    await markProbes(document.documentElement, new URLSearchParams('check=ink'), document.body);
+    expect(document.documentElement.dataset.themeProbes).toContain('|31 97 237 21 ');
+  } finally {
+    Range.prototype.getClientRects = rects;
+    vi.unstubAllGlobals();
+    delete document.documentElement.dataset.themeProbes;
+    for (const name of ['fonts', 'elementFromPoint', 'getAnimations']) Reflect.deleteProperty(document, name);
+  }
 });

@@ -66,7 +66,6 @@ pub(crate) fn track_session_file(cas_root: &std::path::Path, file_path: &str) {
 
     if !files.contains(&file_path.to_string()) {
         files.insert(0, file_path.to_string());
-        // Keep only recent files
         files.truncate(MAX_RECENT_FILES);
 
         let _ = std::fs::write(
@@ -528,7 +527,6 @@ impl ExitBlockers {
     }
 }
 
-/// Whether `text` names task `id` as a whole token (`` is not named by ``).
 fn names_task_id(text: &str, id: &str) -> bool {
     let is_id_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     !id.is_empty()
@@ -582,12 +580,10 @@ pub(crate) fn get_exit_blockers(
     let mut epic_ids = std::collections::HashSet::new();
 
     if let Some(ref agent) = agent {
-        // 1. Check for active child agents
         blockers
             .active_children
             .extend(agent_store.get_active_children(&agent.id)?);
 
-        // 2. Get claimed tasks (active leases)
         if let Ok(leases) = agent_store.list_agent_leases(&agent.id) {
             for lease in &leases {
                 if let Ok(task) = task_store.get(&lease.task_id) {
@@ -618,7 +614,6 @@ pub(crate) fn get_exit_blockers(
     // used for working_epics will always match the session_id in Stop hook.
     // No need to check other agents' working_epics.
 
-    // 5. Get subtasks of all relevant epics
     let claimed_ids: std::collections::HashSet<_> = blockers
         .claimed_tasks
         .iter()
@@ -638,7 +633,6 @@ pub(crate) fn get_exit_blockers(
 
         if let Ok(subtasks) = task_store.get_subtasks(epic_id) {
             for subtask in subtasks {
-                // Include all non-closed subtasks - agent must complete the entire epic
                 if !subtask.is_terminal() && !claimed_ids.contains(subtask.id.as_str()) {
                     blockers
                         .subtask_epics

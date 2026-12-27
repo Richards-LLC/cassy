@@ -140,11 +140,9 @@ impl ColorPalette {
             info: Color::Rgb(96, 140, 245),     // Bright denim blue (WCAG AA)
             info_dim: Color::Rgb(48, 70, 123),  // Dark denim
 
-            // Override cyan to goggle silver
             cyan: Color::Rgb(192, 200, 210),    // Goggle silver
             cyan_dim: Color::Rgb(96, 100, 105), // Dark goggle
 
-            // Keep everything else from the base
             ..base
         }
     }

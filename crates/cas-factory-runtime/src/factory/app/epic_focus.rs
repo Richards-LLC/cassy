@@ -197,7 +197,6 @@ pub enum EpicStateChange {
 pub fn detect_epic_state(data: &DirectorData, preferred_epic_id: Option<&str>) -> EpicState {
     use cas_types::TaskStatus;
 
-    // If we have an explicit epic ID, try to use it directly (skip scanning)
     if let Some(epic_id) = preferred_epic_id {
         if let Some(epic) = data.epic_tasks.iter().find(|e| e.id == epic_id) {
             if epic.status != TaskStatus::Closed {

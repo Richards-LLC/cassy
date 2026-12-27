@@ -665,7 +665,6 @@ pub fn build_context_ai(
 
     let prompt = build_ai_prioritization_prompt(&candidates, &input.cwd, token_budget);
 
-    // Call Claude for selection
     let response = call_claude_for_selection(&prompt, model)?;
     let selected_ids = parse_ai_selection(&response);
 
@@ -863,7 +862,6 @@ impl ContextCandidate {
             _ => 15,
         };
 
-        // Boost items with documentation
         let doc_boost = if symbol.documentation.is_some() {
             10
         } else {
@@ -943,7 +941,6 @@ IMPORTANT: Only return the JSON object, no other text."#,
 
 /// Parse AI response to extract selected item IDs
 fn parse_ai_selection(response: &str) -> Vec<String> {
-    // Try to extract JSON from the response
     let json_start = response.find('{');
     let json_end = response.rfind('}');
 

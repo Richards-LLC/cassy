@@ -14,7 +14,6 @@ pub fn daemonize(config: DaemonConfig) -> anyhow::Result<()> {
     let mut cmd = Command::new(exe);
     cmd.args(daemon_relaunch_args(&config));
 
-    // Spawn daemon process (redirect stderr to log file for debugging)
     let log_path = daemon_log_path(&config.session_name);
     let log_file = open_log_file_append(&log_path)?;
     let child = spawn_daemon_process(cmd, log_file)?;
@@ -203,7 +202,6 @@ pub fn fork_into_daemon(app: FactoryApp, session_name: String) -> anyhow::Result
     // shares its file descriptors and locks with the parent, which SQLite does not support across
     // fork.
     cas_store::shared_db::close_idle_connections();
-    // Fork!
     match unsafe { fork() } {
         Ok(NixForkResult::Parent { child }) => {
             // Parent process - will become client
@@ -313,7 +311,6 @@ pub(super) fn from_app_after_fork(
     let (cols, rows) = handoff.map(|h| (h.app.mux.cols, h.app.mux.rows))
         .unwrap_or_else(crate::factory::app::boot_terminal_size);
 
-    // Sync pane sizes to match current dimensions
     if handoff.is_none() { let _ = app.handle_resize(cols, rows); }
 
     let session_manager = SessionManager::new();

@@ -200,14 +200,12 @@ impl PaneGrid {
                 if col == 0 {
                     return None;
                 }
-                // Moving left from supervisor to workers
                 if col == self.supervisor_col && self.worker_cols > 0 {
                     for c in (0..self.worker_cols).rev() {
                         if let Some(pane) = self.pane_at(row, c) {
                             return Some(pane);
                         }
                     }
-                    // Fallback: find any worker in rightmost col
                     for r in 0..self.dims.0 {
                         if let Some(pane) = self.pane_at(r, self.worker_cols - 1) {
                             return Some(pane);
@@ -763,7 +761,6 @@ pub mod tests {
         let area = Rect::new(0, 0, 120, 40);
         let mc = MissionControlLayout::calculate(area, 3);
 
-        // Status strip: 1 row at top
         assert_eq!(mc.status_strip.height, 1);
         assert_eq!(mc.status_strip.y, 0);
         assert_eq!(mc.status_strip.width, 120);
@@ -803,7 +800,6 @@ pub mod tests {
             "Bottom panels need >= 6 rows, got {bottom_height}"
         );
 
-        // Status bar at the very bottom
         assert_eq!(mc.status_bar.y, 29);
         assert_eq!(mc.status_bar.height, 1);
     }
@@ -816,7 +812,6 @@ pub mod tests {
         // Workers table should get minimum 3 rows
         assert!(mc.workers_area.height >= 3);
 
-        // All areas should be non-zero width
         assert!(mc.tasks_area.width > 0);
         assert!(mc.changes_area.width > 0);
         assert!(mc.activity_area.width > 0);

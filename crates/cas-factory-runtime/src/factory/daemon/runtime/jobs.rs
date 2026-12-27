@@ -609,8 +609,6 @@ impl<T: Send + 'static> JobRuntime<T> {
                     }) {
                     Ok(handle) => Some(handle),
                     Err(error) => {
-                        // A lane with no thread must refuse work, not swallow it
-                        // (review round 1, item 7).
                         tracing::error!(?lane, %error, "could not start a factory job lane");
                         lock(&shared.lanes[&lane].state).closed = true;
                         None
@@ -934,9 +932,6 @@ fn run_work<T: Send + 'static>(
         Work::Read(work) => {
             let _ = started.set(Instant::now());
             if let Some(open) = reader.take() {
-                // A panicking factory must not wedge the lane (review round 2,
-                // M1). This job fails; later reads run without a context, as
-                // when the factory returns None.
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(open)) {
                     Ok(opened) => *context = opened,
                     Err(panic) => {
@@ -1036,8 +1031,6 @@ fn run_lane<T: Send + 'static>(
             let mut state = lock(&slot.state);
             loop {
                 if let Some(queued) = state.queue.pop_front() {
-                    // After close, refresh work is skipped; critical work
-                    // still runs (review round 1, item 2).
                     if state.closed && queued.spec.criticality == Criticality::Refresh {
                         if let Some(follow_up) = shared.release_key(&queued.spec.key) {
                             state.queue.push_back(follow_up);
@@ -1083,9 +1076,6 @@ fn run_lane<T: Send + 'static>(
             &started,
         );
         let finished = Instant::now();
-        // Time the job itself; a write job's wait for the StoreWorker is
-        // reported apart (review round 2, M3). A job that never started (the
-        // writer was gone) ran for zero time.
         let began = started.get().copied().unwrap_or(finished);
         let elapsed = finished.saturating_duration_since(began);
         let writer_wait = if writer.is_some() {
@@ -1541,8 +1531,6 @@ pub mod tests {
                 log.lock().unwrap().push(key);
             });
         }
-        // Close while row-1 still runs, so the backlog is drained under
-        // shutdown rules, then let row-1 finish (no sleep, review round 2 L1).
         runtime.close();
         release.wait();
         assert!(

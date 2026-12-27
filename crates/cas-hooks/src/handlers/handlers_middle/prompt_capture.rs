@@ -65,9 +65,6 @@ pub fn handle_user_prompt_submit(
     } else {
         String::new()
     };
-    // A turn whose prompt is a Teams copy Claude Code rendered delivered that row. Record it after
-    // the "already shown" read above, so no later tool boundary shows it again ( does the same for
-    // a turn that fires no UserPromptSubmit).
     if is_factory && let Some(root) = cas_root {
         super::factory_inbox::record_turn_prompt_envelopes(
             root,
@@ -174,7 +171,6 @@ fn handle_user_prompt_submit_capture(
     }
 
     if is_preference_prompt(prompt_text) {
-        // Try to extract and create a rule from the preference
         if let Some(preference) = extract_preference(prompt_text) {
             if let Ok(rule_store) = crate::store::open_rule_store(cas_root) {
                 let rule_id = rule_store
@@ -224,7 +220,6 @@ fn handle_user_prompt_submit_capture(
         }
     }
 
-    // Silent success
     Ok(HookOutput::empty())
 }
 
@@ -240,13 +235,11 @@ pub fn capture_prompt_for_attribution(
     input: &HookInput,
     prompt_text: &str,
 ) {
-    // Try to open the prompt store
     let store = match open_prompt_store(cas_root) {
         Ok(s) => s,
         Err(_) => return, // Silent failure - don't break the hook
     };
 
-    // Use session_id-based agent ID for attribution
     let agent_id = current_agent_id(input);
 
     let task_id = get_current_task_id(cas_root);
@@ -271,7 +264,6 @@ pub fn generate_prompt_id() -> String {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
 
-    // Simple ULID-like format: prompt-{timestamp_hex}-{random_hex}
     let random: u32 = rand::random();
     format!("prompt-{:x}-{:04x}", timestamp, random & 0xFFFF)
 }
@@ -348,7 +340,6 @@ pub fn capture_transcript_for_prompts(cas_root: &std::path::Path, input: &HookIn
 pub fn is_important_prompt(prompt: &str) -> bool {
     let prompt_lower = prompt.to_lowercase();
 
-    // Task indicators - starting a new task
     let task_indicators = [
         "implement",
         "create",
@@ -392,7 +383,6 @@ pub fn is_important_prompt(prompt: &str) -> bool {
         }
     }
 
-    // Capture longer prompts (likely detailed instructions)
     if prompt.len() > 100 {
         return true;
     }
@@ -409,14 +399,11 @@ pub fn is_important_prompt(prompt: &str) -> bool {
 pub fn is_preference_prompt(prompt: &str) -> bool {
     let prompt_lower = prompt.to_lowercase();
 
-    // Too short to be a meaningful preference
     if prompt.len() < 15 {
         return false;
     }
 
-    // Preference indicators - patterns that suggest a rule/preference
     let preference_patterns = [
-        // Negative patterns
         "never ",
         "don't ",
         "dont ",
@@ -424,12 +411,10 @@ pub fn is_preference_prompt(prompt: &str) -> bool {
         "don't ever",
         "avoid ",
         "stop ",
-        // Positive patterns
         "always ",
         "prefer ",
         "i prefer ",
         "use ",
-        // Comparative patterns
         " instead of ",
         " over ",
         " rather than ",

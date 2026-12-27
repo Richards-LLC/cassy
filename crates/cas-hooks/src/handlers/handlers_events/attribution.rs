@@ -41,26 +41,22 @@ pub fn normalize_to_relative_path(cas_root: &std::path::Path, file_path: &str) -
 
     let path = Path::new(file_path);
 
-    // If already relative, return as-is
     if path.is_relative() {
         return file_path.to_string();
     }
 
-    // Try to strip the project root (parent of .cas directory)
     if let Some(project_root) = cas_root.parent() {
         if let Ok(relative) = path.strip_prefix(project_root) {
             return relative.to_string_lossy().to_string();
         }
     }
 
-    // Try to strip current working directory (handles clone directories)
     if let Ok(cwd) = std::env::current_dir() {
         if let Ok(relative) = path.strip_prefix(&cwd) {
             return relative.to_string_lossy().to_string();
         }
     }
 
-    // Fallback: return original path
     file_path.to_string()
 }
 
@@ -83,7 +79,6 @@ pub fn capture_file_change_for_attribution(
         None => return,
     };
 
-    // Normalize absolute paths to relative paths for cross-clone compatibility
     let file_path = normalize_to_relative_path(cas_root, file_path_raw);
 
     let store = match open_file_change_store(cas_root) {
@@ -95,7 +90,6 @@ pub fn capture_file_change_for_attribution(
 
     let prompt_id = get_current_prompt_id(cas_root, &input.session_id);
 
-    // Determine change type and compute content hash
     let (change_type, old_content_hash, new_content_hash) = match tool_name {
         "Edit" => {
             let old_string = tool_input
@@ -152,7 +146,6 @@ pub fn get_current_prompt_id(cas_root: &std::path::Path, session_id: &str) -> Op
     prompts.into_iter().next().map(|p| p.id)
 }
 
-// GIT COMMIT DETECTION (Code Attribution)
 
 /// Detect git commit command and link uncommitted file changes
 ///
@@ -721,7 +714,6 @@ pub fn extract_commit_hash(stdout: &str) -> Option<String> {
         if line.starts_with('[') {
             if let Some(bracket_end) = line.find(']') {
                 let inside = &line[1..bracket_end];
-                // Split by space and get the hash (second word)
                 let parts: Vec<&str> = inside.split_whitespace().collect();
                 if parts.len() >= 2 {
                     let potential_hash = parts[1];
@@ -746,7 +738,6 @@ pub fn extract_commit_hash(stdout: &str) -> Option<String> {
 
 /// Extract commit message from git commit command
 pub fn extract_commit_message(command: &str) -> Option<String> {
-    // Look for -m "message" or -m 'message' pattern
     let patterns = ["-m \"", "-m '", "-m \"$(", "--message=\"", "--message='"];
 
     for pattern in patterns {
@@ -761,7 +752,6 @@ pub fn extract_commit_message(command: &str) -> Option<String> {
         }
     }
 
-    // Try heredoc pattern: -m "$(cat <<'EOF'\nmessage\nEOF\n)"
     if command.contains("<<") {
         if let Some(start) = command.find("<<") {
             let after_marker = &command[start + 2..];

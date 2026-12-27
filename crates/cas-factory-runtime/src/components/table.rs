@@ -612,7 +612,6 @@ mod tests {
         assert!(lines[0].contains("Right"));
         assert!(lines[0].contains("Center"));
 
-        // Data line — check alignment
         let data_line = lines[1];
         // Left-aligned: "abc" followed by spaces
         assert!(data_line.contains("abc       "));

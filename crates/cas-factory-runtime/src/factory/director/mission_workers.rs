@@ -168,7 +168,6 @@ pub fn render_workers_panel_with_focus(
         let indent = " ".repeat(2 + 2 + 1 + name_width + name_pad); // align under task info
         let mut detail_spans: Vec<Span> = vec![Span::raw(indent)];
 
-        // File change stats for this worker
         let worker_changes = data
             .changes
             .iter()
@@ -184,7 +183,6 @@ pub fn render_workers_panel_with_focus(
         }
 
         if !is_disconnected {
-            // Latest activity description
             if let Some((ref desc, _)) = agent.latest_activity {
                 let max_desc = if total_files > 0 {
                     (inner.width as usize)

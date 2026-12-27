@@ -792,10 +792,6 @@ impl FactoryDaemon {
     ///      like "Fix 1 for the WorkerIdle debounce race" or "the idle
     ///      detector emits …" — both of which contain the literal word
     ///      "idle" but are clearly not idle heartbeats.
-    ///
-    /// Previously this used unanchored substring matches including a bare `"idle"` and the phrase
-    /// `"mcp tools unavailable"`, which produced false positives on legitimate status/debug
-    /// messages..
     pub(super) fn is_idle_message(text: &str) -> bool {
         const MAX_IDLE_LEN: usize = 300;
 
@@ -1249,17 +1245,6 @@ impl FactoryDaemon {
                 now,
             );
         }
-        // Traced from the live incident (prompt_queue row 6744): the recipient
-        // had NO in-progress task — its own task had been parked
-        // `awaiting_merge` almost three minutes earlier — and it was doing
-        // nothing at all. What vetoed the nudge was `agent_signals_look_quiet`:
-        // an AUTOMATED `worker_git_commit` checkpoint 112 seconds before
-        // delivery still counted as "recent activity" (window: 120s), and the
-        // heartbeat is stamped by the daemon from process liveness. Two signals
-        // that track neither turns nor work therefore agreed the worker was
-        // busy, and the message sat in a file until the worker next spoke for
-        // its own reasons.
-        //
         // So when the registry says "active", ask the pane and the transcript
         // instead — evidence that does track turns.
         if Self::target_looks_like_idle_worker(data, pane_target, supervisor_name, now) {

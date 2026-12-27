@@ -487,7 +487,6 @@ impl FactoryApp {
         let _ = self.mux.focus(&target);
         self.sidecar_focus = SidecarFocus::None;
 
-        // Sync worker tab selection
         if let Some(idx) = self.worker_names.iter().position(|n| n == &target) {
             self.selected_worker_tab = idx;
         }
@@ -515,7 +514,6 @@ impl FactoryApp {
         let _ = self.mux.focus(&target);
         self.sidecar_focus = SidecarFocus::None;
 
-        // Sync worker tab selection
         if let Some(idx) = self.worker_names.iter().position(|n| n == &target) {
             self.selected_worker_tab = idx;
         }
@@ -1015,12 +1013,10 @@ impl FactoryApp {
             self.close_changes_dialog();
             return true;
         }
-        // If a panel is focused, unfocus it
         if self.mc_focus != crate::factory::renderer::MissionControlFocus::None {
             self.mc_focus = crate::factory::renderer::MissionControlFocus::None;
             return true;
         }
-        // Otherwise switch back to Panes view
         self.factory_view_mode = crate::factory::renderer::FactoryViewMode::Panes;
         true
     }
@@ -1253,7 +1249,6 @@ pub mod tests {
         );
     }
 
-    // P1 #1: Mission Control guard (any MC state, including mc_focus == None)
 
     /// When Mission Control is active with mc_focus == None (overview, no panel
     /// focused), scroll must NOT be forwarded to the background worker PTY.
@@ -1325,7 +1320,6 @@ pub mod tests {
         let pane = Pane::director("test-pane", 24, 80).unwrap();
         app.mux.add_pane(pane);
         app.mux.focus("test-pane");
-        // Normal screen (no alt-screen entry)
         assert!(!app.mux.focused_is_in_alt_screen());
 
         assert_eq!(
@@ -1860,7 +1854,6 @@ while True:
         assert!(!app.focused_grok_turn_in_flight());
         assert_eq!(app.focused_grok_esc_action(), GrokEscAction::ForwardRaw);
 
-        // Submit starts in-flight.
         assert!(cas_mux::Pane::is_true_prompt_submit(b"\r"));
         assert!(cas_mux::Pane::key_stream_is_submit(b"hello\r"));
         assert!(!cas_mux::Pane::is_true_prompt_submit(

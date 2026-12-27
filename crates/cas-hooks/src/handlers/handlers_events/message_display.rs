@@ -64,7 +64,6 @@ pub fn handle_message_display(
         modified = true;
     }
 
-    // 2. Redact secret-shaped tokens.
     if guard_enabled {
         let (redacted, secrets_found) = redact_secrets(text.clone());
         if secrets_found {
@@ -207,11 +206,8 @@ mod inner_tests {
     fn sanitize_removes_nested_labeled_fence() {
         let text = "```markdown\n# Heading\n```rust\nfn main() {}\n```\nend\n```\n".to_string();
         let out = sanitize_nested_fences(text);
-        // After sanitization no nested fence must remain.
         assert!(!has_nested_fence(&out));
-        // The outer fence markers must be preserved.
         assert!(out.contains("```markdown\n"), "outer opener preserved: {out}");
-        // The inner fence must be converted to tildes.
         assert!(out.contains("~~~rust\n"), "inner fence replaced: {out}");
         assert!(out.contains("~~~\n"), "inner closer replaced: {out}");
     }

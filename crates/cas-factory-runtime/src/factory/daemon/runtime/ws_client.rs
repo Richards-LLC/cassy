@@ -190,7 +190,6 @@ impl FactoryDaemon {
 
         for client_id in client_ids {
             if let Some(client) = self.ws_clients.get_mut(&client_id) {
-                // Try to receive messages without blocking (poll once)
                 loop {
                     match futures_util::StreamExt::next(&mut client.stream).now_or_never() {
                         Some(Some(Ok(msg))) => match msg {

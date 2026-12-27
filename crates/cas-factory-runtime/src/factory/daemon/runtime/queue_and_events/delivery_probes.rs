@@ -435,8 +435,6 @@ pub(in super::super) enum DeferredInboxOutcome {
 /// incidents where a message sat unread for hours and only an urgent interrupt woke the recipient.
 /// So the two facts are now decided by two different signals:
 /// - `copy_still_unread` governs whether to write again (never, once drained);
-/// - `pane_turn` — pane output observed after our write, the same corroboration
-///   's urgent probe uses — governs whether to consume.
 ///
 /// `pane_turn` is [`UrgentWakeOutcome`] so both wake probes share one
 /// classifier: `Observed` = the pane spoke after our write (a turn happened),

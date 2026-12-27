@@ -38,7 +38,6 @@ pub fn handle_loop_iteration(
         if let Some(ref transcript_path) = input.transcript_path {
             let path = std::path::Path::new(transcript_path);
             if check_promise_in_transcript(path, promise).unwrap_or(false) {
-                // Promise found - complete the loop
                 active_loop.complete(&format!("Promise '{promise}' detected"));
                 let _ = loop_store.update(active_loop);
                 eprintln!(
@@ -104,7 +103,6 @@ pub fn handle_loop_iteration(
         active_loop.id, active_loop.iteration
     );
 
-    // If linked to a task, add a progress note
     if let Some(ref task_id) = active_loop.task_id {
         if let Ok(task_store) = crate::store::open_task_store(cas_root) {
             if let Ok(mut task) = task_store.get(task_id) {
@@ -152,7 +150,6 @@ pub fn build_learning_review_context(store: &dyn Store, config: &Config) -> Opti
         .map(|s| s.learning_review_threshold)
         .unwrap_or(5);
 
-    // Validate threshold > 0 when enabled
     if threshold == 0 {
         eprintln!(
             "cas: ERROR - learning_review_threshold must be > 0 when learning_review_enabled is true"
@@ -246,7 +243,6 @@ pub fn build_rule_review_context(rule_store: &dyn RuleStore, config: &Config) ->
 
     let threshold = stop_config.map(|s| s.rule_review_threshold).unwrap_or(5);
 
-    // Validate threshold > 0 when enabled
     if threshold == 0 {
         eprintln!(
             "cas: ERROR - rule_review_threshold must be > 0 when rule_review_enabled is true"
@@ -341,7 +337,6 @@ pub fn build_duplicate_detection_context(store: &dyn Store, config: &Config) -> 
         .map(|s| s.duplicate_detection_threshold)
         .unwrap_or(20);
 
-    // Validate threshold > 0 when enabled
     if threshold == 0 {
         eprintln!(
             "cas: ERROR - duplicate_detection_threshold must be > 0 when duplicate_detection_enabled is true"
@@ -357,7 +352,6 @@ pub fn build_duplicate_detection_context(store: &dyn Store, config: &Config) -> 
         return Some(error_context);
     }
 
-    // Count recent entries
     // Fail explicitly if store query fails (no silent skip)
     let recent = match store.list() {
         Ok(entries) => entries,
@@ -510,7 +504,6 @@ pub fn emit_worker_final_git_state(
     // stderr in the hook output stream, AC3).
     eprintln!("cas: worker {} turn-checkpoint: {summary}", worker_name);
 
-    // Structured metadata for machine-readable consumption.
     let metadata = serde_json::json!({
         "branch": gs.branch,
         "head_sha": gs.head_sha,

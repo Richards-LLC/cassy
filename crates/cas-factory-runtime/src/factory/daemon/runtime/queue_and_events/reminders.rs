@@ -358,7 +358,6 @@ pub fn run_reminder_scan(scan: ReminderScanInput) {
         .then(|| open_supervisor_queue_store(&cas_dir).ok())
         .flatten();
 
-    // Open prompt queue for PTY injection of fired reminders
     let prompt_queue = any_due
         .then(|| open_prompt_queue_store(&cas_dir).ok())
         .flatten();
@@ -544,7 +543,6 @@ pub fn fire_reminder(
     // Enqueue to prompt queue for PTY injection into the resolved recipient.
     if let Some(queue) = prompt_queue {
 
-        // Include triggering event context for event-based reminders.
         let event_context = triggering_event.map(|event| event.description.clone());
         let task_record = reminder.task_id.as_deref().and_then(|task_id| {
             crate::store::open_task_store_cached(cas_dir)

@@ -1420,7 +1420,6 @@ pub fn cas_c926_held_worker_gets_no_merge_retry_relay_until_release() {
         "a held worker gets no relay: {prompts:?}"
     );
     f.app.event_detector.clear_worker_hold("merge-w");
-    // Release restores the merge relay.
     let (_, prompts, _) = f.app.revalidate_and_prompt_for_delivery(&retries);
     assert_eq!(prompts.len(), 1);
 }
@@ -1622,7 +1621,6 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         f
     };
 
-    // 1. Parked delivery with active verification dispatch + queued_on_verdict marker.
     {
         let mut f = setup_main_fixture();
         let dispatch = cas_store::create_verification_dispatch_bound(

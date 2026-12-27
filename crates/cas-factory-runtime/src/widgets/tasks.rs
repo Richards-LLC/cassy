@@ -238,7 +238,6 @@ pub fn render_compact_task_list(
 
     let mut items: Vec<ListItem> = Vec::new();
 
-    // In-progress tasks first
     for task in in_progress {
         // Task assignees store agent names directly (not IDs)
         let agent_color = task

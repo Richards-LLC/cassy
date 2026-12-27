@@ -103,9 +103,7 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
     let session_entries = store.list_by_session(&input.session_id)?;
     let session_obs_for_title: Vec<&Entry> = session_entries.iter().take(20).collect();
 
-    // End session for analytics and generate title
     if let Ok(sqlite_store) = SqliteStore::open(cas_root) {
-        // Generate title before ending (if not already set)
         if let Ok(Some(session)) = sqlite_store.get_session(&input.session_id) {
             if session.title.is_none() && !session_obs_for_title.is_empty() {
                 match generate_session_title_sync(&session_obs_for_title) {
@@ -163,7 +161,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
 
     let mut summary_parts = Vec::new();
 
-    // Categorize observations by tool and extract patterns
     let mut writes: Vec<&str> = Vec::new();
     let mut edits: Vec<&str> = Vec::new();
     let mut bash_cmds: Vec<&str> = Vec::new();
@@ -176,7 +173,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         if content.starts_with("Write:") {
             let file = content.strip_prefix("Write: ").unwrap_or(content);
             writes.push(file);
-            // Detect architectural files
             if is_architectural_file(file) {
                 architectural_changes.push(format!("Created: {file}"));
             }
@@ -189,7 +185,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         } else if content.starts_with("Bash:") {
             let cmd = content.strip_prefix("Bash: ").unwrap_or(content);
             bash_cmds.push(cmd);
-            // Detect failed tests or builds as unresolved issues
             if cmd.contains("cargo test") || cmd.contains("npm test") || cmd.contains("pytest") {
                 if obs
                     .tags
@@ -255,7 +250,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
     if obs_count > 0 {
         let session_short = &input.session_id[..8.min(input.session_id.len())];
 
-        // session_entries already contains only this session's entries
         let has_activity_summary = session_entries
             .iter()
             .any(|e| e.tags.iter().any(|t| t == "session-activity"));
@@ -263,7 +257,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
             .iter()
             .any(|e| e.tags.iter().any(|t| t == "session-summary"));
 
-        // Only generate AI-powered summary if enabled and no existing summary
         if generate_summaries && obs_count >= 3 && !has_ai_summary {
             if let Ok(ai_summary) = generate_session_summary_sync(&session_observations) {
                 let id = store.generate_id()?;
@@ -305,7 +298,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                 };
 
                 if store.add(&entry).is_ok() {
-                    // Index the summary
                     let index_dir = crate::hybrid_search::tantivy_index_dir(cas_root);
                     if let Ok(search) = SearchIndex::open(&index_dir) {
                         let _ = search.index_entry(&entry);
@@ -369,7 +361,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                         }
                     }
                     Ok(_) => {
-                        // No learnings found, that's fine
                     }
                     Err(e) => {
                         eprintln!("cas: Learning extraction failed: {e}");
@@ -438,7 +429,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                                     && d.dedup_hits.is_empty()
                                     && !d.content.trim().is_empty()
                             }) {
-                                // BM25 overlap-detection gate
                                 if find_similar_entry(cas_root, &draft.content) {
                                     eprintln!(
                                         "cas: session-learn: skipping near-duplicate: {}",
@@ -495,7 +485,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                             }
                         }
                         Ok(_) => {
-                            // No drafts — trivial session or no signal-worthy findings
                         }
                         Err(e) => {
                             eprintln!("cas: session-learn failed: {e}");
@@ -539,7 +528,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         }
 
         // Archive raw observations after creating summary (they're now redundant)
-        // Keep only the last few for debugging
         let obs_to_archive: Vec<_> = session_observations
             .iter()
             .filter(|e| e.entry_type == EntryType::Observation)

@@ -384,7 +384,6 @@ impl FactoryDaemon {
                 continue;
             }
             if facts.answered_blocker {
-                // Keep the committed body and its delivery identity intact.
                 // The answer withdraws the wake, not the readable alert.
                 self.queue_jobs.stamp(
                     self.app.cas_dir(), queued.id, &queued.target,
@@ -415,10 +414,6 @@ impl FactoryDaemon {
                 && Self::supervisor_wake_class(&wake_sender, &supervisor_name, &queued.source, &queued.prompt)
                     == Some(SupervisorWakeClass::LifecycleProgress);
 
-            // A context-reset control command is not a message and must never enter message
-            // routing — that is precisely how `/clear` used to end up as inbox text a Claude
-            // worker read and ignored. Handle it first, in its own lane: type the harness's own
-            // reset command into the pane, or refuse and say why.
             if crate::factory_context_reset::is_context_reset_control(&queued.prompt) {
                 let target = target.clone();
                 if let Err(outcome) = self.context_reset_preflight(&target) {
@@ -798,7 +793,6 @@ impl FactoryDaemon {
                 }
             }
 
-            // Resolve the queue source to a valid team member name for inbox writes.
             // The source must be a registered team member name for Claude Code to
             // accept it. The supervisor's team name is "supervisor" (not the generated
             // pane name), so we also accept the pane name and map it.

@@ -193,7 +193,6 @@ impl FactoryApp {
         let theme_config = cas_config.theme;
         let theme = ActiveTheme::resolve(theme_config.as_ref());
 
-        // Register agent colors so TUI renders match Claude Code's Teams colors
         for (name, tc) in &config.teams_configs {
             crate::theme::register_agent_color(name, &tc.agent_color);
         }

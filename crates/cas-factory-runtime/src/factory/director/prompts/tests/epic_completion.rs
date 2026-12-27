@@ -234,7 +234,6 @@ pub fn test_9fff_two_supervisors_only_owner_gets_epic_complete_prompt() {
     .expect("owner should get a prompt");
     assert_eq!(owner_prompt.target, "owner-sup");
 
-    // Prompt for foreign supervisor is suppressed
     let foreign_prompt = generate_prompt(
         &event,
         &foreign_data,

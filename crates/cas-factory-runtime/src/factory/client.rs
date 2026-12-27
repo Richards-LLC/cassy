@@ -277,7 +277,6 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
             }
         }
 
-        // Poll for terminal events
         let polled = event::poll(Duration::from_millis(10));
         if terminal_guard.exit_signal() != 0 {
             break;
@@ -562,7 +561,6 @@ pub fn list_session_summaries_for_project(
 
 /// Convert a key event to terminal bytes using ghostty_vt's key encoding
 fn key_to_bytes(key: &KeyEvent) -> Vec<u8> {
-    // Convert crossterm modifiers to ghostty_vt modifiers
     let mods = GhosttyKeyModifiers {
         shift: key.modifiers.contains(KeyModifiers::SHIFT),
         ctrl: key.modifiers.contains(KeyModifiers::CONTROL),
@@ -578,7 +576,6 @@ fn key_to_bytes(key: &KeyEvent) -> Vec<u8> {
         }
     }
 
-    // Try ghostty_vt's encode_key for named keys (handles modifiers properly)
     let key_name = match key.code {
         KeyCode::Up => Some("up"),
         KeyCode::Down => Some("down"),

@@ -1297,7 +1297,6 @@ pub async fn cas_58a3_a_same_batch_record_is_not_mistaken_for_a_vanished_one() {
     assert!(daemon.relay_jobs.submit_write(&mut daemon.queue_jobs, "earlier-group", None, || {
         RelayOutput::DeathsRelayed { group: Vec::new(), done: true }
     }));
-    // Second: this exit's death record.
     let record_key = super::queue_and_events::worker_death_record_key(relay_worker(), at);
     let record_key_out = record_key.clone();
     assert!(daemon.relay_jobs.submit_write(&mut daemon.queue_jobs, &record_key, None, move || {
@@ -1478,7 +1477,6 @@ pub async fn cas_58a3_a_cleanup_that_keeps_failing_is_given_up_and_releases_the_
     settle_relays(&mut daemon).await;
 }
 
-/// A git repo with `worker`'s worktree tracked by a manager ( M2).
 fn worktree_fixture(worker: &str) -> (tempfile::TempDir, crate::worktree::WorktreeManager) {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");

@@ -906,7 +906,6 @@ pub async fn build_skew_survives_changing_provisioner_during_probe_and_bounds_st
     assert!(daemon.build_skew_probing());
     assert_eq!(daemon.pending_spawns.len(), 1);
 
-    // Release probe 1; snapshot changed -> triggers 1 bounded re-probe onto i2.
     std::fs::write(&probe1_release, "go").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !probe2_entered.exists() && Instant::now() < deadline {

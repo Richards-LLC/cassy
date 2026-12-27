@@ -539,21 +539,6 @@ impl FactoryDaemon {
                     },
                 );
             }
-            // TRADE-OFF, stated deliberately: for a `TeamsInbox` recipient this arm's evidence is
-            // "the inbox write landed and the wake fired", not "the harness surfaced it" — so the
-            // receipt costs `inbox_poll` as a recovery path if the harness silently drops the
-            // copy. That is accepted for three reasons. (1) The bug this pairs against is OBSERVED
-            // (rows 8210/8215/8217 and 8221/8223/8225/8229/8241 re-served in full after being
-            // read, acted on and replied to); the recovery it costs is hypothetical. (2) Not
-            // writing the receipt here would leave the reported Claude-worker case unfixed, since
-            // that is precisely the channel those rows travelled. (3) The drop case keeps its own,
-            // stronger safety net: `message_status` still reports the row `delivered` with
-            // `confirmed_at` NULL and its undelivered clock running, and 's drained-awaiting-wake
-            // machinery plus the re-nudge cadence still cover the deferred path. The recipient's
-            // unread view was never the right place to hide a delivery failure. Both stamps are
-            // QueueStamp jobs on the writer, in order on this row's key. Authoritative transport
-            // handoff only. The bytes are already in the pane, so the writer retries a busy store
-            // instead of losing it.
             self.queue_jobs.stamp(
                 self.app.cas_dir(),
                 queued.id,
@@ -828,9 +813,6 @@ impl FactoryDaemon {
         }
     }
 
-    /// Record a wake-gate decline for a tool call in flight as the worker's activity, through 's
-    /// per-worker recorder, so the stall detector does not call a working worker stalled. The
-    /// write is a queue-job stamp, never inline on the loop.
     pub(super) fn record_gate_decline_activity(
         &mut self,
         row: i64,

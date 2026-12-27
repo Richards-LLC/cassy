@@ -515,14 +515,12 @@ impl FactoryApp {
 
         // Force a DB reload next refresh; relying only on mtime can miss rapid same-second writes.
         self.last_db_fingerprint = None;
-        // Refresh director data immediately so UI shows updated state
         let _ = self.refresh_data();
 
         self.remove_worker_from_event_detector_with_known_ids(name, &matching_agent_ids);
 
         self.pane_grid = PaneGrid::new(&self.worker_names, &self.supervisor_name, self.is_tabbed);
 
-        // Ensure selected tab is still valid
         self.clamp_selected_worker_tab();
 
         // Teardown the worker's worktree when it's safe. "Safe" means all of its
@@ -534,7 +532,6 @@ impl FactoryApp {
             crate::worktree::should_finalize_worker_worktree(preserve_worktree, has_open_tasks),
             release_claims);
 
-        // Sync pane sizes to adjust layout
         let _ = self.sync_pane_sizes();
 
         crate::cloud::peer_claims::release_retired_worker_claims_off_runtime(&cas_dir, retired_claims).await;
@@ -863,10 +860,8 @@ impl FactoryApp {
 
         self.pane_grid = PaneGrid::new(&self.worker_names, &self.supervisor_name, self.is_tabbed);
 
-        // Ensure selected tab is still valid
         self.clamp_selected_worker_tab();
 
-        // Sync pane sizes to adjust layout
         let _ = self.sync_pane_sizes();
 
         let workers_remaining = self.worker_names.len().to_string();

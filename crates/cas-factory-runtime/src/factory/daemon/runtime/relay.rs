@@ -247,7 +247,6 @@ pub(super) fn snapshot_to_ansi(snap: &TerminalSnapshot, in_alt_screen: bool) -> 
     let mut prev_flags: u32 = 0;
 
     for row in 0..snap.rows {
-        // Move cursor to start of row
         tmp.clear();
         let _ = write!(tmp, "\x1b[{};1H", row + 1);
         buf.extend_from_slice(tmp.as_bytes());
@@ -256,7 +255,6 @@ pub(super) fn snapshot_to_ansi(snap: &TerminalSnapshot, in_alt_screen: bool) -> 
             let idx = (row as usize) * (snap.cols as usize) + (col as usize);
             let cell = &snap.cells[idx];
 
-            // Emit SGR sequence when style changes
             if cell.fg != prev_fg || cell.bg != prev_bg || cell.flags != prev_flags {
                 emit_sgr(&mut buf, cell.fg, cell.bg, cell.flags);
                 prev_fg = cell.fg;

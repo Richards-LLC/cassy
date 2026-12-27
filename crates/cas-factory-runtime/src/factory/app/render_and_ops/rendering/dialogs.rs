@@ -428,7 +428,6 @@ impl FactoryApp {
             }
         };
 
-        // Determine task color based on type
         let task_color = match task.task_type {
             cas_types::TaskType::Epic => palette.accent,
             cas_types::TaskType::Feature => palette.status_success,
@@ -534,7 +533,6 @@ impl FactoryApp {
             lines.extend(render_markdown(&task.notes, self.theme()));
         }
 
-        // Labels
         if !task.labels.is_empty() {
             lines.push(Line::from(vec![
                 Span::styled("Labels: ", styles.text_muted),
@@ -837,7 +835,6 @@ impl FactoryApp {
             .wrap(Wrap { trim: false });
         frame.render_widget(content, content_area);
 
-        // Footer
         let sep_width = footer_area.width as usize;
         let footer = Paragraph::new(vec![
             Line::styled("─".repeat(sep_width), styles.text_muted),
@@ -903,7 +900,6 @@ impl FactoryApp {
             })
             .collect();
 
-        // Show feedback text with cursor
         let display_text = if self.feedback_buffer.is_empty() {
             Span::styled("Type your feedback here...", styles.text_muted)
         } else {
@@ -1017,7 +1013,6 @@ impl FactoryApp {
                 let _ = pane.resize(content_height, content_width);
             }
 
-            // Render terminal content
             if let Some(pane) = self.mux.get(&name) {
                 let lines: Vec<Line> = (0..content_height)
                     .map(|row| pane.row_as_line(row).unwrap_or_default())

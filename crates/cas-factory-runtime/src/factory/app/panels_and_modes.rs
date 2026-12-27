@@ -358,7 +358,6 @@ impl FactoryApp {
         }
         let source_name = source_name?;
 
-        // Look up the source and file in director_data
         for source in &self.director_data.changes {
             if source.source_name == *source_name {
                 for change in &source.changes {
@@ -435,7 +434,6 @@ impl FactoryApp {
             self.terminal_pane_name = None;
         }
 
-        // Spawn a new shell PTY
         use cas_mux::{Pane, Pty, PtyConfig};
 
         let pane_name = "__terminal__";
@@ -633,7 +631,6 @@ impl FactoryApp {
             _ => {
                 // Try without HEAD (for untracked files, show the file content)
                 if let Ok(content) = std::fs::read_to_string(source_path.join(file_path)) {
-                    // Format as added lines
                     self.changes_dialog_diff.push(DiffLine {
                         old_line: None,
                         new_line: None,

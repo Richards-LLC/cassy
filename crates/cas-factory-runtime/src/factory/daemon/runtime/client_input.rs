@@ -657,7 +657,6 @@ impl FactoryDaemon {
                     i += 1;
                     continue;
                 }
-                // Forward everything else to the shell PTY (preserving escape sequences)
                 if let Some(ref name) = self.app.terminal_pane_name {
                     let name = name.clone();
                     let chunk_len = if byte == 0x1b && i + 2 < input.len() && input[i + 1] == b'[' {
@@ -869,7 +868,6 @@ impl FactoryDaemon {
                         i += 3;
                         continue;
                     } else if self.app.focused_accepts_input() {
-                        // Forward arrow keys to focused pane
                         let _ = self.app.mux.send_input(&input[i..i + 3]).await;
                         i += 3;
                         continue;
@@ -1050,7 +1048,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // If focused pane accepts input, forward most input
             if self.app.focused_accepts_input() {
                 // Ctrl+P (0x10) = toggle sidecar focus (use Ctrl+P instead of Tab
                 // so Tab flows through to the PTY for autocomplete acceptance)
@@ -1069,7 +1066,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // When focused on a non-input pane, handle navigation keys
             match byte {
                 // Tab or Ctrl+P = go to sidecar (workers are view-only, not in tab cycle)
                 b'\t' | 0x10 => {

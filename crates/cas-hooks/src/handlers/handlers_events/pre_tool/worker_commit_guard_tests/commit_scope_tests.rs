@@ -109,7 +109,6 @@ fn history_changing_git_commands_are_guarded_cas_93e8() {
 
 #[test]
 fn factory_branches_are_allowed() {
-    // factory/* branches are still allowed
     assert!(is_worker_commit_allowed_branch("factory/worker1"));
     assert!(is_worker_commit_allowed_branch("factory/guards"));
     assert!(is_worker_commit_allowed_branch("factory/surface"));

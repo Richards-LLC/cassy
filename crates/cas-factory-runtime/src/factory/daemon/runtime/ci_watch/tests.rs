@@ -1726,7 +1726,6 @@ pub fn external_wake_git_probe_uses_fresh_origin_and_reports_observation() {
     git(&repo, &["add", "file"]);
     git(&repo, &["commit", "-qm", "first"]);
     let first = git_output(&repo, &["rev-parse", "HEAD"]);
-    // release.sh creates an annotated tag before the build and push.
     git(&repo, &["tag", "-a", "v1", "-m", "release v1"]);
     git(&repo, &["branch", "-M", "factory/crisp-crane-67"]);
     git(&repo, &["checkout", "--orphan", "main"]);

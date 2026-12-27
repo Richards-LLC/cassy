@@ -29,7 +29,6 @@ pub fn role_tag(role: &str, cli: cas_mux::SupervisorCli) -> String {
 /// Matches `ratatui::widgets::Block::inner` for a default all-sides border so
 /// Stop-click / PTY coordinates align with painted cells (cas-7f6f).
 pub fn bordered_pty_content(outer: Rect) -> Rect {
-    // Keep identical to `full_mode_pty_content` in sidecar_and_selection.
     crate::factory::app::sidecar_and_selection::full_mode_pty_content(outer)
 }
 
@@ -400,7 +399,6 @@ impl FactoryApp {
         self.mc_changes_area = mc.changes_area;
         self.mc_activity_area = mc.activity_area;
 
-        // Status strip — compact epic progress + task counts + worker chips
         mission_epic::render_status_strip(
             frame,
             mc.status_strip,
@@ -409,7 +407,6 @@ impl FactoryApp {
             self.current_epic_id.as_deref(),
         );
 
-        // WORKERS panel — live content from DirectorData (focused border when selected)
         mission_workers::render_workers_panel_with_focus(
             frame,
             mc.workers_area,
@@ -423,7 +420,6 @@ impl FactoryApp {
             },
         );
 
-        // TASKS column — reuse the director tasks renderer
         let mission_control_scoped_tasks = crate::factory::director::tasks::ScopedTaskView::new(
             &self.director_data,
             self.current_epic_id.as_deref(),
@@ -443,7 +439,6 @@ impl FactoryApp {
             Some(&mut self.panels.tasks.list_state),
         );
 
-        // CHANGES column — reuse the director changes renderer
         self.changes_item_types = crate::factory::director::changes::render_with_focus(
             frame,
             mc.changes_area,
@@ -456,7 +451,6 @@ impl FactoryApp {
             &self.collapsed_dirs,
         );
 
-        // ACTIVITY column — reuse the director activity renderer
         let activity_backend_tags = self.activity_backend_tags();
         crate::factory::director::activity::render_with_focus(
             frame,
@@ -493,7 +487,6 @@ impl FactoryApp {
             self.render_reminder_dialog(frame);
         }
 
-        // Render terminal dialog if visible
         if self.show_terminal_dialog {
             self.render_terminal_dialog(frame);
         }
@@ -522,7 +515,6 @@ impl FactoryApp {
         let area = frame.area();
         Self::clear_pane_hyperlinks(&self.compact_pane_hyperlinks);
 
-        // Split: 1-row status bar + rest for supervisor
         let chunks = Layout::default()
             .direction(ratatui::layout::Direction::Vertical)
             .constraints([Constraint::Length(1), Constraint::Min(3)])
@@ -539,7 +531,6 @@ impl FactoryApp {
         let styles = &self.theme().styles;
         let mut spans = Vec::new();
 
-        // Cassy badge
         spans.push(Span::styled(
             " Cassy ",
             Style::default()
@@ -549,7 +540,6 @@ impl FactoryApp {
         ));
         spans.push(Span::raw(" "));
 
-        // Epic progress
         match self.epic_state() {
             EpicState::Idle => {
                 spans.push(Span::styled("no epic", styles.text_muted));
@@ -576,7 +566,6 @@ impl FactoryApp {
                 ));
                 spans.push(Span::raw(" "));
 
-                // Progress bar
                 let bar_width = 8usize;
                 let filled = if total > 0 {
                     (done * bar_width) / total
@@ -590,7 +579,6 @@ impl FactoryApp {
             }
         }
 
-        // Worker status dots (right-aligned)
         let mut worker_spans = Vec::new();
         for name in self.worker_names() {
             let is_active = self
@@ -639,7 +627,6 @@ impl FactoryApp {
     fn render_workers(&self, frame: &mut Frame, layout: &FactoryLayout) {
         let all_names = self.layout_worker_names();
         if layout.is_tabbed {
-            // Tabbed mode: render tab bar + selected worker content
             if let Some(tab_bar_area) = layout.worker_tab_bar {
                 self.render_worker_tab_bar(frame, tab_bar_area);
             }
@@ -654,7 +641,6 @@ impl FactoryApp {
                 }
             }
         } else {
-            // Side-by-side mode: render all workers in their own areas
             for (i, name) in all_names.iter().enumerate() {
                 if let Some(worker_area) = layout.worker_areas.get(i) {
                     if self.is_pending_worker(name) {
@@ -685,17 +671,13 @@ impl FactoryApp {
                 role_tag("worker", self.harness_for(name))
             );
 
-            // Determine border style based on mode
             let (border_color, border_type) = if is_pane_select {
                 if is_focused {
-                    // Focused pane in PaneSelect: bright highlight with thick border
                     (palette.accent, BorderType::Thick)
                 } else {
-                    // Other panes in PaneSelect: visible but not focused
                     (palette.accent_dim, BorderType::Rounded)
                 }
             } else {
-                // Normal mode: muted border
                 (palette.border_muted, BorderType::Rounded)
             };
 
@@ -719,7 +701,6 @@ impl FactoryApp {
             frame.render_widget(content, area);
             self.record_pane_hyperlinks(&self.full_pane_hyperlinks, pane, inner);
 
-            // Show new-lines indicator when user has scrolled up
             let new_below = pane.new_lines_below();
             if pane.is_user_scrolled() && new_below > 0 {
                 let label = format!(" ↓ {} new lines ", new_below);
@@ -750,22 +731,16 @@ impl FactoryApp {
         let palette = &self.theme().palette;
         let all_names = self.layout_worker_names();
 
-        // Braille spinner frames for pending workers
         const SPINNER_FRAMES: &[char] = &[
             '\u{2801}', '\u{2809}', '\u{2819}', '\u{2838}', '\u{283C}', '\u{2834}', '\u{2826}',
             '\u{2827}', '\u{2807}', '\u{280F}',
         ];
 
-        // Tab bar background: darkest layer (bg_primary)
         let tab_bar_bg = palette.bg_primary;
-        // Active tab: elevated surface to "pop" above the bar
         let active_tab_bg = palette.bg_elevated;
-        // Inactive tab text: subdued
         let inactive_fg = palette.text_muted;
-        // Border/separator color
         let border_color = palette.border_default;
 
-        // -- Build the content line (middle row) --
         let mut content_spans: Vec<Span> = Vec::new();
         content_spans.push(Span::styled(" ", Style::default().bg(tab_bar_bg)));
 
@@ -799,7 +774,6 @@ impl FactoryApp {
             );
 
             if is_selected {
-                // Active tab: elevated bg, agent-colored text, bold
                 content_spans.push(Span::styled(
                     label,
                     Style::default()
@@ -808,14 +782,12 @@ impl FactoryApp {
                         .add_modifier(Modifier::BOLD),
                 ));
             } else {
-                // Inactive tab: no bg (inherits bar bg), dimmed text
                 content_spans.push(Span::styled(
                     label,
                     Style::default().fg(inactive_fg).bg(tab_bar_bg),
                 ));
             }
 
-            // Thin separator between tabs
             if i < all_names.len() - 1 {
                 content_spans.push(Span::styled(
                     " ",
@@ -824,7 +796,6 @@ impl FactoryApp {
             }
         }
 
-        // Fill remaining width with bar background
         let used: usize = content_spans
             .iter()
             .map(|s| s.content.chars().count())
@@ -840,13 +811,11 @@ impl FactoryApp {
         let content_line = Line::from(content_spans);
 
         let lines = if area.height >= 3 {
-            // Top row: blank with bar bg
             let top_line = Line::from(Span::styled(
                 " ".repeat(area.width as usize),
                 Style::default().bg(tab_bar_bg),
             ));
 
-            // Bottom row: border line with accent under active tab
             let mut bottom_spans: Vec<Span> = Vec::new();
             bottom_spans.push(Span::styled(
                 "─",
@@ -885,20 +854,17 @@ impl FactoryApp {
                 let tab_width = tab_label.chars().count();
 
                 if is_selected {
-                    // Active tab gets a colored underline accent
                     bottom_spans.push(Span::styled(
                         "▀".repeat(tab_width),
                         Style::default().fg(agent_color).bg(tab_bar_bg),
                     ));
                 } else {
-                    // Inactive tabs get a thin border line
                     bottom_spans.push(Span::styled(
                         "─".repeat(tab_width),
                         Style::default().fg(border_color).bg(tab_bar_bg),
                     ));
                 }
 
-                // Separator width
                 if i < all_names.len() - 1 {
                     bottom_spans.push(Span::styled(
                         "─",
@@ -907,7 +873,6 @@ impl FactoryApp {
                 }
             }
 
-            // Fill remaining bottom with border
             let bottom_used: usize = bottom_spans.iter().map(|s| s.content.chars().count()).sum();
             let bottom_remaining = (area.width as usize).saturating_sub(bottom_used);
             if bottom_remaining > 0 {
@@ -947,13 +912,11 @@ impl FactoryApp {
         let is_isolate = pending.map(|pw| pw.isolate).unwrap_or(false);
         let elapsed_ms = elapsed.as_millis() as usize;
 
-        // Colors matching boot screen
         let purple = Color::Rgb(180, 130, 255);
         let green = Color::Rgb(80, 250, 120);
         let orange = Color::Rgb(255, 200, 80);
         let gray = Color::Rgb(120, 120, 130);
 
-        // Animated braille spinner for title
         const SPINNER: &[char] = &[
             '\u{280B}', '\u{2819}', '\u{2839}', '\u{2838}', '\u{283C}', '\u{2834}', '\u{2826}',
             '\u{2827}', '\u{2807}', '\u{280F}',
@@ -973,7 +936,6 @@ impl FactoryApp {
         let inner = block.inner(area);
         let mut lines: Vec<Line> = Vec::new();
 
-        // Boot steps with status indicators
         let steps: Vec<(&str, u64)> = if is_isolate {
             vec![
                 ("Resolving name", 0),
@@ -985,7 +947,6 @@ impl FactoryApp {
             vec![("Resolving name", 0), ("Spawning agent", 500)]
         };
 
-        // Blank line at top
         lines.push(Line::default());
 
         let elapsed_secs_ms = elapsed.as_millis() as u64;
@@ -994,13 +955,10 @@ impl FactoryApp {
             let next_start = steps.get(i + 1).map(|(_, ms)| *ms).unwrap_or(u64::MAX);
 
             let (icon, icon_color) = if elapsed_secs_ms >= next_start {
-                // Completed
                 ("\u{2714}", green) // checkmark
             } else if elapsed_secs_ms >= *start_ms {
-                // In progress - animated spinner
                 let step_spinner_idx = ((elapsed_secs_ms - start_ms) / 80) as usize % SPINNER.len();
                 let c = SPINNER[step_spinner_idx];
-                // We need to convert char to &str; use a match on a few cases
                 let s: &str = match c {
                     '\u{280B}' => "\u{280B}",
                     '\u{2819}' => "\u{2819}",
@@ -1016,7 +974,6 @@ impl FactoryApp {
                 };
                 (s, orange)
             } else {
-                // Not started
                 ("\u{25CB}", gray) // circle
             };
 
@@ -1057,7 +1014,6 @@ impl FactoryApp {
             ]));
         }
 
-        // Pad remaining lines
         while lines.len() < inner.height as usize {
             lines.push(Line::default());
         }
@@ -1074,25 +1030,19 @@ impl FactoryApp {
 
         if let Some(pane) = self.mux.get(&self.supervisor_name) {
             let palette = &self.theme().palette;
-            // Supervisor is only truly focused if mux says so AND sidecar is not focused
             let is_focused = pane.is_focused() && !self.sidecar_is_focused();
             let _agent_color = get_agent_color(&self.supervisor_name);
             let is_pane_select = self.input_mode.is_pane_select();
 
-            // Determine border style based on mode
             let (border_color, border_type) = if is_pane_select {
                 if is_focused {
-                    // Focused pane in PaneSelect: bright highlight with thick border
                     (palette.accent, BorderType::Thick)
                 } else {
-                    // Other panes in PaneSelect: visible but not focused
                     (palette.accent_dim, BorderType::Rounded)
                 }
             } else if is_focused {
-                // Normal mode, focused: use theme border color
                 (palette.border_focused, BorderType::Rounded)
             } else {
-                // Normal mode, not focused: dimmed
                 (palette.border_muted, BorderType::Rounded)
             };
 
@@ -1132,7 +1082,6 @@ impl FactoryApp {
             frame.render_widget(content, layout.supervisor_area);
             self.record_pane_hyperlinks(&self.full_pane_hyperlinks, pane, inner);
 
-            // Show new-lines indicator when user has scrolled up
             let new_below = pane.new_lines_below();
             if pane.is_user_scrolled() && new_below > 0 {
                 let label = format!(" ↓ {} new lines ", new_below);
@@ -1533,8 +1482,6 @@ pub mod tests {
         let mut app = FactoryApp::for_test();
         app.factory_session = Some("session-beta".to_string());
         app.worker_names = vec!["worker-one".to_string(), "worker-two".to_string()];
-        // Elapsed clock is session identity — it must render with NO epic focused
-        // (regression: it was nested inside the epic-focus block).
         app.session_created_at = Some(chrono::Utc::now() - chrono::Duration::minutes(90));
 
         let backend = TestBackend::new(100, 24);

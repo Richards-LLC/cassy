@@ -790,7 +790,6 @@ impl FactoryDaemon {
                             None,
                         )
                     });
-                    // Register TUI color to match the Teams color
                     if let Some(ref tc) = teams_config {
                         crate::theme::register_agent_color(&tc.agent_name, &tc.agent_color);
                     }
@@ -861,7 +860,6 @@ impl FactoryDaemon {
                                 },
                             );
                             self.dead_workers.remove(&name);
-                            // Register new worker with native Agent Teams
                             if let Some(ref teams) = self.teams {
                                 if let Err(e) = teams.add_member(&name, &bound_cwd, color_idx) {
                                     tracing::error!(
@@ -886,7 +884,6 @@ impl FactoryDaemon {
                                     );
                                 }
                             }
-                            // Notify GUI and WS clients of new worker pane
                             self.gui_notify_pane_added(&name, cas_mux::PaneKind::Worker);
                         }
                         Err(e) => {
@@ -1083,7 +1080,6 @@ impl FactoryDaemon {
                             self.fail_unbound_spawn(request_id, &worker_name, task_id.as_deref(), &error.to_string());
                             return;
                         }
-                        // Preassign before provisioning unless the ordered queue owns the start.
                         let queued_spawn = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
                             .and_then(|queues| queues.get(&self.session_name, &worker_name))
                             .map(|queue| queue.revision > 0).unwrap_or(true);
@@ -1177,7 +1173,6 @@ impl FactoryDaemon {
                             self.fail_unbound_spawn(request_id, &worker_name, task_id.as_deref(), &error.to_string());
                             return;
                         }
-                        // Preassign before provisioning unless the ordered queue owns the start.
                         let queued_spawn = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(self.app.cas_dir())
                             .and_then(|queues| queues.get(&self.session_name, &worker_name))
                             .map(|queue| queue.revision > 0).unwrap_or(true);
@@ -1498,7 +1493,6 @@ impl FactoryDaemon {
                     if let Some(ref teams) = self.teams {
                         let _ = teams.remove_member(name);
                     }
-                    // Notify GUI and WS clients that panes were removed
                     self.gui_notify_pane_removed(name);
                 }
             }
@@ -1515,11 +1509,9 @@ impl FactoryDaemon {
                         None,
                     )
                 });
-                // Register TUI color to match the Teams color
                 if let Some(ref tc) = teams_config {
                     crate::theme::register_agent_color(&tc.agent_name, &tc.agent_color);
                 }
-                // Respawn reuses existing worktree - fast enough to run synchronously
                 let launch_floor = crate::factory_hook_canary::launch_floor();
                 match self.app.respawn_worker(&name, teams_config) {
                     Ok(()) => {

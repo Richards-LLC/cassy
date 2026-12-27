@@ -200,7 +200,6 @@ impl WorkerSpawnContext {
                 // in the wrong project. The verified-spawn lifecycle surfaces
                 // this per-request failure to the supervisor.
                 validate_live_spawn_repo_root(session_repo_root, &self.project_path)?;
-                // Verify repo has commits before trying to create worktrees
                 if !crate::worktree::GitOperations::new(session_repo_root.clone())
                     .has_commits()
                     .unwrap_or(false)
@@ -776,7 +775,6 @@ impl FactoryApp {
                 cleanup_on_close: false, promote_entries_on_merge: false,
             })?);
         }
-        // Register the worktree with the manager if applicable
         if let (Some(manager), Some(wt)) = (&mut self.worktree_manager, result.worktree) {
             manager.register_worktree(&worker_name, wt);
         }
@@ -929,7 +927,6 @@ impl FactoryApp {
         self.pane_grid = PaneGrid::new(&self.worker_names, &self.supervisor_name, self.is_tabbed);
         self.sync_worker_pane_branch_titles();
 
-        // Sync pane sizes to accommodate new worker
         let _ = self.sync_pane_sizes();
 
         let workers_active = self.worker_names.len().to_string();

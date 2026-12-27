@@ -157,10 +157,8 @@ Respond with ONLY the title, no quotes or punctuation at the end."#
 
     let title = result.text().trim().to_string();
 
-    // Clean up the title - remove quotes if present
     let title = title.trim_matches('"').trim_matches('\'').to_string();
 
-    // Ensure reasonable length
     if title.chars().count() > 100 {
         Ok(title.chars().take(100).collect())
     } else if title.is_empty() {
@@ -214,7 +212,6 @@ async fn extract_learnings_async(
     // Find a valid char boundary to avoid slicing in the middle of multi-byte UTF-8 chars
     let transcript_excerpt = if transcript.len() > 50000 {
         let mut start = transcript.len() - 50000;
-        // Walk forward to find a valid UTF-8 char boundary
         while start < transcript.len() && !transcript.is_char_boundary(start) {
             start += 1;
         }

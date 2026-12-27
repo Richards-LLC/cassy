@@ -288,10 +288,8 @@ impl FactoryDaemon {
         }
         self.flush_epic_focus_write(store_worker);
 
-        // Process reminders (time-based and event-based)
         crate::factory::app::timed_refresh_step("reminders", || self.process_reminders(&delivery_events));
 
-        // Push state and events to cloud (best-effort, no-op if not connected)
         crate::factory::app::timed_refresh_step("cloud push", || {
         });
 
@@ -299,7 +297,6 @@ impl FactoryDaemon {
         // alert may be stale when Claude reads it.
         self.submit_supervisor_inbox_retraction();
 
-        // Inject prompts (config already checked in generate_prompt)
         loop_progress.enter(runtime::loop_watchdog::LoopPhase::RefreshInject);
         if !prompts.is_empty()
             && (refresh.has_pending_deliverability()
@@ -316,7 +313,6 @@ impl FactoryDaemon {
             ) {
                 Ok(()) => return,
                 Err(prompts) => {
-                    // No job lanes: re-check on this pass, as before.
                     for mut prompt in prompts {
                         if !self.app.refresh_prompt_for_delivery(&mut prompt) {
                             log_dropped_stale_prompt(&prompt);

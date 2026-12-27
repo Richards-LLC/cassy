@@ -131,7 +131,6 @@ impl FactoryApp {
                             .unwrap_or("Unknown")
                             .to_string();
 
-                        // Transition to Completing state
                         self.epic_state = EpicState::Completing {
                             epic_id: epic_id.clone(),
                             epic_title: title.clone(),

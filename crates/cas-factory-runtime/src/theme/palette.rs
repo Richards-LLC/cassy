@@ -81,7 +81,6 @@ pub struct Palette {
     pub rule_stale: Color,
     pub rule_retired: Color,
 
-    // Verification
     pub verification_approved: Color,
     pub verification_rejected: Color,
     pub verification_error: Color,
@@ -112,7 +111,6 @@ pub struct Palette {
     pub bar_error: Color,
     pub bar_info: Color,
 
-    // Heatmap
     pub heatmap_empty: Color,
     pub heatmap_low: Color,
     pub heatmap_medium: Color,
@@ -171,7 +169,6 @@ impl Palette {
             selection_bg: colors.gray_700,
             highlight_bg: colors.primary_500,
 
-            // Status
             status_success: colors.success,
             status_warning: colors.warning,
             status_error: colors.error,
@@ -184,7 +181,6 @@ impl Palette {
             task_blocked: colors.warning,
             task_closed: colors.success,
 
-            // Priority
             priority_critical: colors.error,
             priority_high: Color::Rgb(255, 120, 100),
             priority_medium: colors.warning,
@@ -214,13 +210,11 @@ impl Palette {
             rule_stale: colors.warning,
             rule_retired: colors.error,
 
-            // Verification
             verification_approved: colors.success,
             verification_rejected: colors.error,
             verification_error: colors.purple,
             verification_skipped: colors.gray_500,
 
-            // Worktree
             worktree_active: colors.success,
             worktree_merged: colors.cyan,
             worktree_abandoned: colors.error,
@@ -245,7 +239,6 @@ impl Palette {
             bar_error: colors.error,
             bar_info: colors.info,
 
-            // Heatmap
             heatmap_empty: colors.gray_800,
             heatmap_low: Color::Rgb(70, 140, 70),
             heatmap_medium: Color::Rgb(80, 160, 80),
@@ -304,7 +297,6 @@ impl Palette {
             selection_bg: colors.gray_700,
             highlight_bg: colors.primary_500,
 
-            // Status
             status_success: colors.success,
             status_warning: colors.warning,
             status_error: colors.error,
@@ -317,7 +309,6 @@ impl Palette {
             task_blocked: colors.warning,
             task_closed: colors.success,
 
-            // Priority
             priority_critical: colors.error,
             priority_high: Color::Rgb(200, 80, 60),
             priority_medium: colors.warning,
@@ -347,13 +338,11 @@ impl Palette {
             rule_stale: colors.warning,
             rule_retired: colors.error,
 
-            // Verification
             verification_approved: colors.success,
             verification_rejected: colors.error,
             verification_error: colors.purple,
             verification_skipped: colors.gray_500,
 
-            // Worktree
             worktree_active: colors.success,
             worktree_merged: colors.cyan,
             worktree_abandoned: colors.error,
@@ -378,7 +367,6 @@ impl Palette {
             bar_error: colors.error,
             bar_info: colors.info,
 
-            // Heatmap
             heatmap_empty: colors.gray_300,
             heatmap_low: Color::Rgb(150, 220, 150),
             heatmap_medium: Color::Rgb(100, 180, 100),

@@ -558,7 +558,6 @@ impl FactoryDaemon {
                 if is_supervisor && self.absorb_supervisor_restart_exit() {
                     return;
                 }
-                // Notify GUI and WS clients
                 self.gui_notify_pane_exited(&pane_id, exit_code);
                 let is_worker = self.app.worker_names().contains(&pane_id);
 
@@ -1143,7 +1142,6 @@ impl FactoryDaemon {
                 epic_title,
                 previous_state,
             } => {
-                // Update terminal title with the new epic
                 set_terminal_title(self.app.project_path(), Some(&epic_title));
 
                 if matches!(previous_state, crate::factory::app::EpicState::Idle) {
@@ -1173,7 +1171,6 @@ impl FactoryDaemon {
                 epic_id,
                 epic_title,
             } => {
-                // Update terminal title to show no active epic
                 set_terminal_title(self.app.project_path(), None);
 
                 // Merge worker branches to epic branch

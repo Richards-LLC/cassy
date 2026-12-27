@@ -1103,7 +1103,6 @@ impl FactoryApp {
 
     /// Handle resize event
     pub fn handle_resize(&mut self, cols: u16, rows: u16) -> anyhow::Result<()> {
-        // Store terminal dimensions
         self.terminal_cols = cols;
         self.terminal_rows = rows;
 

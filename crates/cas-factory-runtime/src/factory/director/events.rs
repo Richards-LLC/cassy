@@ -796,7 +796,6 @@ impl DirectorState {
             .map(|e| (e.id.clone(), (e.status, e.branch.is_some())))
             .collect();
 
-        // Count active (non-closed) subtasks per epic.
         // Tasks in ready_tasks or in_progress_tasks are active by definition.
         let mut epic_active_subtask_counts: HashMap<String, usize> = HashMap::new();
         for task in data.ready_tasks.iter().chain(data.in_progress_tasks.iter()) {
@@ -1653,7 +1652,6 @@ impl DirectorEventDetector {
             .map(|t| (t.id.as_str(), t))
             .collect();
 
-        // Detect task assignments (task now has assignee that it didn't before).
         for (task_id, (new_status, new_assignee)) in &new_state.tasks {
             if let Some(assignee) = new_assignee {
                 let dispatchable = matches!(new_status, TaskStatus::Open | TaskStatus::InProgress);
@@ -1688,7 +1686,6 @@ impl DirectorEventDetector {
                 }
             }
 
-            // Detect task blocked
             if *new_status == TaskStatus::Blocked {
                 let was_blocked = self
                     .last_state
@@ -2133,7 +2130,6 @@ impl DirectorEventDetector {
         self.stall_escalated
             .retain(|id| seen_factory_agents.contains(id));
 
-        // Detect new agent registrations
         for agent_id in &new_state.active_agents {
             if !self.last_state.active_agents.contains(agent_id) {
                 let agent_name = self.resolve_agent_name(agent_id, data);

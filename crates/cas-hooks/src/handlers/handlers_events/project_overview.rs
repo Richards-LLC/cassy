@@ -1255,10 +1255,8 @@ watch_dirs = ["watched"]
         assert!(run_git(&tmp, &["add", "-A"]));
         assert!(run_git(&tmp, &["commit", "-q", "-m", "add watched"]));
 
-        // Act.
         detect_structural_changes(&tmp, None).expect("detect must succeed");
 
-        // Assert: pending JSONL contains one entry with the watched path.
         let entries = read_pending(&tmp).expect("read_pending");
         assert_eq!(entries.len(), 1, "one pending entry expected");
         let entry = &entries[0];

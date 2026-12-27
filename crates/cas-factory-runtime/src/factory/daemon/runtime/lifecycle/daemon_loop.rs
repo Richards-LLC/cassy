@@ -140,7 +140,6 @@ impl FactoryDaemon {
             }
         };
 
-        // Bind notification socket for instant prompt queue wakeup
         let notify_rx = match cas_factory::DaemonNotifier::bind(app.cas_dir()) {
             Ok(n) => Some(n),
             Err(e) => {
@@ -319,7 +318,6 @@ impl FactoryDaemon {
             }
         }
 
-        // Refresh intervals
         let mut last_refresh = std::time::Instant::now();
         let mut last_prompt_poll = std::time::Instant::now();
         // GitHub polling is intentionally decoupled from the two-second UI
@@ -388,7 +386,6 @@ impl FactoryDaemon {
             self.session_name.clone(),
             std::sync::Arc::clone(&self.shutdown),
         );
-        // A worker's candidate request builds here, with no supervisor turn.
         let _candidate_queue = crate::factory_candidate_queue::spawn_runner(
             self.app.cas_dir().to_path_buf(),
             std::sync::Arc::clone(&self.shutdown),
@@ -440,7 +437,6 @@ impl FactoryDaemon {
 
             let new_gui_clients = self.accept_gui_clients();
 
-            // Accept new WebSocket client connections (non-blocking)
             let new_ws_clients = self.accept_ws_clients().await;
 
             let input_activity = self.process_client_input().await?;
@@ -537,13 +533,11 @@ impl FactoryDaemon {
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::PendingSpawns);
             self.process_worker_control_tick().await;
 
-            // Periodic Cassy data refresh
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::Refresh);
             let mut refreshed = false;
             let refresh_due = last_refresh.elapsed() >= refresh_interval
                 || std::mem::take(&mut self.operator_refresh_requested);
             if refresh_due || director_refresh.has_finished(&mut self.queue_jobs) {
-                // Collect a completed GitHub Actions snapshot in the background.
                 let ci_interval = runtime::ci_watch::ci_watch_interval(
                     ci_wake_pending,
                     !last_merge_queue_membership.is_empty(),
@@ -765,7 +759,6 @@ impl FactoryDaemon {
                     .await;
             }
 
-            // Apply debounced resize after 100ms of no new resize events
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::Render);
             let resize_applied = self.apply_debounced_resize()?;
 
@@ -774,7 +767,6 @@ impl FactoryDaemon {
                 .values()
                 .any(|c| c.view_mode == ClientViewMode::Full && c.needs_full_redraw);
             if needs_full_redraw || resize_applied {
-                // Resize the backend to match current dimensions
                 terminal.backend_mut().resize(self.cols, self.rows);
                 terminal.autoresize()?;
                 // When a client needs a full redraw (new connection, buffer overflow),
@@ -854,7 +846,6 @@ impl FactoryDaemon {
             if layout_changed || state_changed {
                 render_scheduler.note_layout();
             }
-            // The spawn spinner and a loading dialog animate at <= 10 fps.
             if spawning || self.app.task_dialog_load.is_loading() {
                 render_scheduler.note_animation();
             }
@@ -901,7 +892,6 @@ impl FactoryDaemon {
                     }
                 }
             }
-            // An empty diff sends nothing and is not a frame.
             if let Some(frame) = frame
                 && frame_bytes > 0
             {
@@ -918,7 +908,6 @@ impl FactoryDaemon {
                 self.flush_gui_client_output();
             }
 
-            // Flush pending WebSocket client output
             self.serve_ws_clients().await;
 
             loop_progress.set_commander_clients(self.ws_clients.len());
@@ -1123,12 +1112,10 @@ impl FactoryDaemon {
             crate::factory::relay_token::remove(&root, &self.session_name);
         }
 
-        // Clean up notification socket
         if let Some(ref notify) = self.notify_rx {
             notify.cleanup();
         }
 
-        // Clean up native Agent Teams directory
         if let Some(ref teams) = self.teams {
             teams.cleanup();
         }

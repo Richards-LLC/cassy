@@ -369,8 +369,6 @@ pub mod tests {
                 stat.comm, "rustc",
                 "the planted orphan must look like rustc"
             );
-            // Claim its process group as a live worker's — the exact condition
-            // that used to spare it.
             let protected: HashSet<u32> = [stat.pgid].into_iter().collect();
 
             let report = scan(&cas_root, &HashSet::new(), &protected, &HashSet::new());

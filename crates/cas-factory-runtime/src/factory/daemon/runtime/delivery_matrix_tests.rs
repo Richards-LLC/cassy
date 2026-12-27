@@ -79,19 +79,16 @@ const SHAPES: [FactoryShape; 9] = [
         worker: Codex,
         label: "claude-sup / codex-worker",
     },
-    // 1. codex-sup → claude-worker: codex supervisor, claude worker.
     FactoryShape {
         supervisor: Codex,
         worker: Claude,
         label: "codex-sup / claude-worker",
     },
-    // 2. codex-sup → codex-worker: codex-only factory.
     FactoryShape {
         supervisor: Codex,
         worker: Codex,
         label: "codex-sup / codex-worker",
     },
-    // 3. claude-sup → claude-worker: the all-Claude regression baseline.
     FactoryShape {
         supervisor: Claude,
         worker: Claude,
@@ -361,7 +358,6 @@ pub fn worker_to_codex_supervisor_is_pty_gated_framed() {
     assert!(requires_pty_readiness_gate(recipient, shape.teams_active()));
     assert!(pty_payload_needs_framing(recipient));
 
-    // And the cross-harness variant: codex supervisor with a *claude* worker.
     let cross = SHAPES[1]; // codex-sup / claude-worker
     let codex_sup = cross.recipient(Direction::Upward);
     assert_eq!(codex_sup, Codex);
@@ -588,14 +584,6 @@ pub mod supervisor_claude_delivery {
         serde_json::from_str(&content).expect("parse inbox")
     }
 
-    /// Faithful reproduction of the **pre-`` single-lane** selection query (see git `88db49d^`):
-    /// one query mixing legacy NULL-session rows and the live session's rows, ordered by
-    /// `(priority, id)` under a single `LIMIT`. Opens an independent connection to the same
-    /// `cas.db` so it observes the exact rows the store enqueued. Returns the selected ids in
-    /// window order.
-    /// This is the historical baseline control — the thing the HOL fix replaced —
-    /// used only to prove the regression's fail-before half; production code never
-    /// calls it again.
     fn peek_single_lane_legacy_baseline(
         cas_dir: &Path,
         targets: &[&str],

@@ -230,7 +230,6 @@ pub fn render_compact_agent_list(
         .map(|agent| {
             let agent_color = get_agent_color(&agent.name);
 
-            // Compute heartbeat staleness for status icon coloring
             let heartbeat_secs = agent
                 .last_heartbeat
                 .map(|hb| chrono::Utc::now().signed_duration_since(hb).num_seconds())

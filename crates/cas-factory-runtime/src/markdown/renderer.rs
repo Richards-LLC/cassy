@@ -70,7 +70,6 @@ impl<'a> MarkdownRenderer<'a> {
             self.process_event(event);
         }
 
-        // Flush any remaining content
         self.flush_line();
 
         self.lines
@@ -144,7 +143,6 @@ impl<'a> MarkdownRenderer<'a> {
             | Event::Start(Tag::DefinitionListDefinition)
             | Event::End(TagEnd::DefinitionListDefinition) => {}
 
-            // Math (render as inline code for now)
             Event::InlineMath(text) => self.add_inline_code(&text),
             Event::DisplayMath(text) => {
                 self.flush_line();
@@ -201,13 +199,11 @@ impl<'a> MarkdownRenderer<'a> {
 
     fn add_text(&mut self, text: &str) {
         if self.in_code_block {
-            // Accumulate code block content
             self.code_block_content.push(text.to_string());
             return;
         }
 
         if let Some(ref mut table) = self.table_builder {
-            // Accumulate table cell content
             table.add_cell_text(text);
             return;
         }
@@ -276,7 +272,6 @@ impl<'a> MarkdownRenderer<'a> {
     fn end_code_block(&mut self) {
         self.in_code_block = false;
 
-        // Join accumulated code content and split by lines
         let code = std::mem::take(&mut self.code_block_content).join("");
 
         for line in code.lines() {

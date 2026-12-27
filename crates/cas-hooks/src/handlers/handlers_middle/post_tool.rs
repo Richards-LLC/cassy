@@ -82,7 +82,6 @@ fn handle_post_tool_use_with_guardrail(
             description,
             entity_id: extract_activity_entity_id(tool_name, input),
         };
-        // Best-effort send - don't block hook on daemon availability
         let _ = integration::send_event(cas_root, event);
     }
 
@@ -106,7 +105,6 @@ fn handle_post_tool_use_with_guardrail(
         None
     };
 
-    // When a file linked to a task or spec is modified, remind agent to check consistency
     if tool_name == "Write" || tool_name == "Edit" {
         // gate[N-94 notice]: Ripple check
         if let Some(reminder) = check_ripple_consistency(&mut stores, input) {
@@ -156,7 +154,6 @@ fn handle_post_tool_use_with_guardrail(
         );
     }
 
-    // Detect git commit and link file changes (Bash tool only)
     if tool_name == "Bash" {
         crate::handlers::handlers_events::detect_and_link_git_commit(cas_root, input);
         crate::handlers::handlers_events::detect_codemap_structural_changes(cas_root, input);
@@ -201,14 +198,12 @@ fn handle_post_tool_use_with_guardrail(
         return Ok(output);
     }
 
-    // Only capture significant observations to reduce noise
     let should_buffer = should_buffer_observation(input, tool_name);
 
     if !should_buffer {
         return Ok(HookOutput::empty());
     }
 
-    // Format observation content (use configurable skip lists)
     let skip_config = config.hooks.as_ref().map(|h| &h.post_tool_use.skip);
     let content = format_observation(input, skip_config);
 
@@ -221,7 +216,6 @@ fn handle_post_tool_use_with_guardrail(
         .as_ref()
         .and_then(|ti| ti.get("file_path").and_then(|v| v.as_str()));
 
-    // This enables "streaming observations" - context adapts to files being worked on
     if let Some(fp) = file_path {
         track_session_file(cas_root, fp);
     }
@@ -253,7 +247,6 @@ fn handle_post_tool_use_with_guardrail(
         );
     }
 
-    // Silent success - don't clutter Claude's output
     Ok(HookOutput::empty())
 }
 
@@ -725,7 +718,6 @@ fn merge_post_tool_contexts(warning: Option<&HookOutput>, reminder: String) -> S
 pub fn should_buffer_observation(input: &HookInput, tool_name: &str) -> bool {
     match tool_name {
         "Bash" => {
-            // Always capture errors
             let exit_code = input
                 .tool_response
                 .as_ref()
@@ -736,7 +728,6 @@ pub fn should_buffer_observation(input: &HookInput, tool_name: &str) -> bool {
                 return true;
             }
 
-            // Capture build/test commands (even successful ones - patterns matter)
             if let Some(ti) = &input.tool_input {
                 if let Some(cmd) = ti.get("command").and_then(|v| v.as_str()) {
                     let cmd_lower = cmd.to_lowercase();
@@ -762,11 +753,9 @@ pub fn should_buffer_observation(input: &HookInput, tool_name: &str) -> bool {
             false
         }
         "Write" => {
-            // New file creation is always significant
             true
         }
         "Edit" => {
-            // Only capture large edits (significant changes)
             if let Some(ti) = &input.tool_input {
                 let old_string = ti.get("old_string").and_then(|v| v.as_str()).unwrap_or("");
                 let new_string = ti.get("new_string").and_then(|v| v.as_str()).unwrap_or("");
@@ -775,14 +764,12 @@ pub fn should_buffer_observation(input: &HookInput, tool_name: &str) -> bool {
                 let new_lines = new_string.lines().count();
                 let line_diff = (new_lines as i32 - old_lines as i32).abs();
 
-                // Capture edits that add/remove 10+ lines or involve 50+ line changes
                 line_diff >= 10 || old_lines + new_lines >= 50
             } else {
                 false
             }
         }
         "Read" => {
-            // Don't buffer reads - they're just information gathering
             false
         }
         _ => false,
@@ -822,7 +809,6 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
                     trace.file_path = Some(path.to_string());
                     trace.is_dependency = ToolTrace::is_dep_path(path);
                 }
-                // Capture edit content for semantic analysis
                 if let Some(old) = tool_input.get("old_string").and_then(|v| v.as_str()) {
                     trace.old_content = Some(old.chars().take(1000).collect());
                     trace.old_content_hash = Some(ToolTrace::hash_content(old));
@@ -858,7 +844,6 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
                     trace.file_path = Some(path.to_string());
                     trace.is_dependency = ToolTrace::is_dep_path(path);
                 }
-                // Capture written content
                 if let Some(content) = tool_input.get("content").and_then(|v| v.as_str()) {
                     trace.new_content = Some(content.chars().take(1000).collect());
                     trace.new_content_hash = Some(ToolTrace::hash_content(content));
@@ -894,12 +879,10 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
                         trace.error_type = Some(ToolTrace::classify_error(stderr).to_string());
                     }
                 }
-                // Also check for error in result field
                 if let Some(result) = response.get("result").and_then(|v| v.as_str()) {
                     if trace.output_snippet.is_none() && !result.is_empty() {
                         trace.output_snippet = Some(result.chars().take(500).collect());
                     }
-                    // If still no error type, try to classify from result
                     if trace.error_type.is_none() && !trace.success {
                         trace.error_type = Some(ToolTrace::classify_error(result).to_string());
                     }
@@ -924,11 +907,9 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
                 }
             }
             if let Some(ref response) = input.tool_response {
-                // Try to count matches from response
                 if let Some(matches) = response.get("matches").and_then(|v| v.as_array()) {
                     trace.search_results_count = Some(matches.len() as u32);
                 }
-                // Or count from files_with_matches
                 if let Some(files) = response.get("files").and_then(|v| v.as_array()) {
                     trace.search_results_count = Some(files.len() as u32);
                 }
@@ -1006,7 +987,6 @@ pub fn format_file_change(input: &HookInput) -> String {
 
     let tool_name = input.tool_name.as_deref().unwrap_or("Write");
 
-    // Don't capture the full content, just the fact that it was modified
     format!("{tool_name}: {file_path}")
 }
 
@@ -1025,20 +1005,16 @@ pub fn format_bash_command(
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    // Use config skip lists or defaults
     let default_skip = crate::config::PostToolUseSkipConfig::default();
     let skip = skip_config.unwrap_or(&default_skip);
 
-    // Default commands to always skip (hardcoded for safety)
     let always_skip = [
         "which", "type", "command", "whereis", "file", "wc", "sort", "uniq", "tr", "cut", "awk",
         "sed", "grep", "rg", "find", "fd", "ag", "true", "false", "test", "[",
     ];
 
-    // Cassy dev build prefixes (always skip, not configurable)
     let dev_prefixes = ["./target/release/cas ", "./target/debug/cas "];
 
-    // Git readonly commands with extended set (always skip)
     let always_skip_git = [
         "git remote",
         "git tag",
@@ -1067,17 +1043,14 @@ pub fn format_bash_command(
         return String::new();
     }
 
-    // Check configurable read-only git commands
     if skip.git_readonly.iter().any(|gc| command.starts_with(gc)) {
         return String::new();
     }
 
-    // Check always-skip git commands
     if always_skip_git.iter().any(|gc| command.starts_with(gc)) {
         return String::new();
     }
 
-    // Truncate long commands
     let cmd = truncate_display(command, 200);
 
     format!("Bash: {cmd}")
@@ -1098,7 +1071,6 @@ pub fn format_file_read(
         .and_then(|v| v.as_str())
         .unwrap_or("unknown");
 
-    // Use config skip extensions or defaults
     let default_skip = crate::config::PostToolUseSkipConfig::default();
     let skip = skip_config.unwrap_or(&default_skip);
 
@@ -1138,7 +1110,6 @@ fn check_ripple_consistency(stores: &mut ToolHookStores, input: &HookInput) -> O
         }
     }
 
-    // Compute relative path from cwd for matching against task descriptions
     let cwd = std::env::current_dir().ok()?;
     let relative = path
         .strip_prefix(&cwd)
@@ -1172,7 +1143,6 @@ fn check_ripple_consistency(stores: &mut ToolHookStores, input: &HookInput) -> O
         }
     }
 
-    // Also check active specs using cached store
     let mut matching_spec_ids = Vec::new();
     if let Some(spec_store) = stores.specs().cloned() {
         if let Ok(specs) = spec_store.list(None) {

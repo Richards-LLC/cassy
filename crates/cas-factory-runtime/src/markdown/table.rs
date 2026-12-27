@@ -75,7 +75,6 @@ impl TableBuilder {
             }
         }
 
-        // Ensure minimum column width
         for width in &mut col_widths {
             *width = (*width).max(3);
         }

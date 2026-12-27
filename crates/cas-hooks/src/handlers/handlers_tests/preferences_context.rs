@@ -59,7 +59,6 @@ fn test_compute_content_hash_consistency() {
     assert_ne!(hash1, hash3); // Different content = different hash
 }
 
-// GIT COMMIT DETECTION TESTS
 
 #[test]
 fn test_is_git_commit_command_simple() {

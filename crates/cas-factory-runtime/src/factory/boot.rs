@@ -55,7 +55,6 @@ pub fn run_boot_screen_client(
     let separator_row = step_base + 6; // 5 steps in fork-first mode with spacing
     screen.agent_row = separator_row + 2;
 
-    // Connect to daemon socket with retry
     let stream = connect_with_retry(sock_path, Duration::from_secs(30))?;
     stream.set_read_timeout(Some(Duration::from_millis(100)))?;
 
@@ -63,7 +62,6 @@ pub fn run_boot_screen_client(
     let mut agent_rows: AgentMap<String, u16> = AgentMap::new();
     let mut next_agent_row = screen.agent_row;
 
-    // Process messages until InitComplete
     let mut read_buf = Vec::new();
     let mut temp_buf = [0u8; 4096];
 
@@ -73,7 +71,6 @@ pub fn run_boot_screen_client(
             screen.spin_step(step_base + current_step, 1)?;
         }
 
-        // Try to read data
         match (&stream).read(&mut temp_buf) {
             Ok(0) => {
                 anyhow::bail!("Daemon closed connection during initialization");
@@ -94,7 +91,6 @@ pub fn run_boot_screen_client(
             }
         }
 
-        // Process all complete messages in buffer
         while read_buf.len() >= FRAME_HEADER_SIZE {
             let len = protocol::decode_length(read_buf[..FRAME_HEADER_SIZE].try_into().unwrap());
             if len > MAX_MESSAGE_SIZE {
@@ -131,7 +127,6 @@ pub fn run_boot_screen_client(
                     progress,
                     ready,
                 } => {
-                    // Draw separator with AGENTS label before first agent
                     if agent_rows.is_empty() {
                         screen.draw_section_divider(separator_row, "AGENTS")?;
                     }

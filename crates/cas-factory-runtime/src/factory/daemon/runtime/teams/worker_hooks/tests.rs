@@ -1065,7 +1065,6 @@ pub fn worker_hooks_allow_the_own_per_task_branch_cas_73b8() {
             .output()
             .unwrap()
     };
-    // The frozen delivery branch is on origin.
     let frozen = git(&["push", "-u", "origin", "factory/credit-repairs"]);
     assert!(frozen.status.success(), "{}", String::from_utf8_lossy(&frozen.stderr));
 

@@ -966,7 +966,6 @@ pub fn test_dbbb_agent_registered_suppressed_via_session_id_in_ready_open_task()
 /// resume/reconnect paths (the recurrence pattern described in cas-c790).
 #[test]
 pub fn test_c790_worker_idle_never_fires_for_supervisor() {
-    // The worker name in the event is the supervisor's name.
     let event = DirectorEvent::WorkerIdle {
         worker: "supervisor".to_string(),
         active_task: None,

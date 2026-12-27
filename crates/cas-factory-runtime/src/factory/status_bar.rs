@@ -103,7 +103,6 @@ impl StatusBar {
         left_spans.push(mode);
         left_spans.push(Span::raw(" "));
 
-        // SELECT MODE indicator (mouse capture disabled for native drag-select)
         if app.select_mode {
             left_spans.push(Span::styled(
                 " SELECT MODE — F10 to exit ",
@@ -150,7 +149,6 @@ impl StatusBar {
             left_spans.push(Span::raw(" "));
         }
 
-        // Background terminal indicator
         if app.has_background_terminal() {
             left_spans.push(Span::styled(
                 " ● TERM ",
@@ -213,7 +211,6 @@ impl StatusBar {
             }
         }
 
-        // Error message (if any)
         if let Some(error) = &app.error_message {
             let max_error_width = if area.width >= 120 {
                 40

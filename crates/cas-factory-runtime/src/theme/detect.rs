@@ -21,7 +21,6 @@ use super::config::ThemeMode;
 /// This function does not consult the config file — callers should check
 /// explicit config before calling this.
 pub fn detect_background_theme() -> ThemeMode {
-    // 1. Try OSC 11 terminal query
     if let Some(is_dark) = query_osc11_background() {
         return if is_dark {
             ThemeMode::Dark
@@ -30,7 +29,6 @@ pub fn detect_background_theme() -> ThemeMode {
         };
     }
 
-    // 2. Try COLORFGBG env var
     if let Some(is_dark) = parse_colorfgbg() {
         return if is_dark {
             ThemeMode::Dark
@@ -39,7 +37,6 @@ pub fn detect_background_theme() -> ThemeMode {
         };
     }
 
-    // 3. Default to dark
     ThemeMode::Dark
 }
 

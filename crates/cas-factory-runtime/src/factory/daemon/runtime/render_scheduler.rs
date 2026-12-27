@@ -270,7 +270,6 @@ pub mod tests {
         frames
     }
 
-    /// A pass every ~4.2 ms is a pane writing 236 times/s ('s busiest codex worker).
     const PASS_236_PER_SEC: Duration = Duration::from_micros(4_237);
     /// 200 writes/s (the acceptance criterion's fake panes).
     const PASS_200_PER_SEC: Duration = Duration::from_millis(5);

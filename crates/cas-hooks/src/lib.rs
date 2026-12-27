@@ -114,7 +114,6 @@ pub use cas_core::hooks::{
     // Caching
     RuleMatchCache,
     SurfacedItemCallback,
-    // Context building (with stores)
     build_context_with_stores,
     build_plan_context_with_stores,
     estimate_tokens,
@@ -126,7 +125,6 @@ pub use cas_core::hooks::{
 // Re-export CLI scorers
 pub use scorer::HybridContextScorer;
 
-// Re-export transcript functions from cas-core
 pub use cas_core::hooks::transcript::{
     ContentBlock, TranscriptEntry, TranscriptMessage, check_promise_in_transcript,
     get_last_assistant_text,

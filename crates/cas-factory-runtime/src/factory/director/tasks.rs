@@ -180,7 +180,6 @@ pub fn render_with_focus(
         styles.border_default
     };
 
-    // If collapsed, just render the header
     if collapsed {
         super::panel::render_collapsed_header(
             frame,
@@ -320,7 +319,6 @@ fn render_task_item(
     // Task assignees store agent names directly (not IDs)
     let agent_name = task.assignee.clone();
 
-    // Color by assignee agent's name
     let task_color = agent_name
         .as_ref()
         .map(|name| get_agent_color(name))

@@ -814,7 +814,6 @@ pub async fn registration_retries_an_assignment_it_could_not_read() {
         cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
         agents.register(&agent).unwrap();
     }
-    // The second worker's task really went to someone else.
     for (worker, task_id, owner) in [
         ("owning-worker", "cas-owned", "owning-worker"),
         ("idle-worker", "cas-taken", "other-worker"),
@@ -823,7 +822,6 @@ pub async fn registration_retries_an_assignment_it_could_not_read() {
         let mut task = Task::new(task_id.into(), "promised task".into());
         task.assignee = Some(worker.into());
         tasks.add(&task).unwrap();
-        // Launch already briefed the worker.
         deliver_worker_task_brief(
             &cas_dir, &daemon.session_name, worker, task_id, &task.title, daemon.app.harness_for(worker), None,
         ).unwrap();

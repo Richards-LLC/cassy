@@ -345,7 +345,6 @@ pub fn test_idle_events_suppressed_for_removed_workers() {
     };
     detector.initialize(&data1);
 
-    // Shut down swift-fox
     detector.mark_worker_hold("swift-fox");
     detector.remove_worker("swift-fox");
     assert!(

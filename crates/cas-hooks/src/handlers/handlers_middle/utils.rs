@@ -42,7 +42,6 @@ pub fn find_similar_rule(cas_root: &std::path::Path, content: &str) -> bool {
 
     match search.search_unified(&opts) {
         Ok(results) => {
-            // If any result has a high BM25 score, consider it a duplicate
             // BM25 scores vary but > 5.0 typically indicates strong match
             results.iter().any(|r| r.bm25_score > 5.0)
         }

@@ -158,7 +158,6 @@ impl Backend for BufferBackend {
         let mut active_link: Option<Arc<str>> = None;
 
         for (x, y, cell) in content {
-            // Move cursor if not contiguous
             if last_pos != Some((x.saturating_sub(1), y)) {
                 self.close_active_link(&mut active_link);
                 self.write_command(MoveTo(x, y))?;
@@ -178,7 +177,6 @@ impl Backend for BufferBackend {
             if cell.modifier != last_modifier {
                 self.write_command(SetAttribute(Attribute::Reset))?;
 
-                // Reapply colors after reset
                 if last_fg != Color::Reset {
                     self.write_command(SetForegroundColor(Self::to_crossterm_color(last_fg)))?;
                 }

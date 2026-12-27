@@ -69,7 +69,6 @@ pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
         _ => return, // No structural changes or error
     };
 
-    // Write to codemap-pending.json (JSONL append)
     let pending = CodemapPending {
         changes,
         commit: commit_hash,
@@ -78,13 +77,11 @@ pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
 
     let pending_path = cas_root.join(CODEMAP_PENDING_FILE);
 
-    // Serialize as single-line JSON for JSONL format
     let line = match serde_json::to_string(&pending) {
         Ok(json) => format!("{json}\n"),
         Err(_) => return,
     };
 
-    // Append to file (create if doesn't exist)
     use std::io::Write;
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -112,7 +109,6 @@ fn get_structural_changes(cwd: &str, commit_hash: &str) -> Option<Vec<CodemapCha
         }
         command.output().ok()
     };
-    // Use the specific commit to diff against its parent
     let output = diff_tree(&[&format!("{commit_hash}~1"), commit_hash])?;
 
     if !output.status.success() {

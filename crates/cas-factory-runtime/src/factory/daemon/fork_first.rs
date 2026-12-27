@@ -102,10 +102,8 @@ pub fn fork_first_daemon(
     // shares its file descriptors and locks with the parent, which SQLite does not support across
     // fork.
     cas_store::shared_db::close_idle_connections();
-    // Fork!
     match unsafe { fork() } {
         Ok(NixForkResult::Parent { child }) => {
-            // Parent returns immediately
             tracing::info!("Forked daemon child with PID {}", child);
             Ok(ForkFirstResult::Parent {
                 session_name,
@@ -114,20 +112,17 @@ pub fn fork_first_daemon(
             })
         }
         Ok(NixForkResult::Child) => {
-            // Child: daemonize first
             let _ = nix::unistd::setsid();
             // The boot client and later TUI/GUI clients can vanish while the daemon writes to
             // them; that must not kill it.
             crate::server_signals::ignore_sigpipe_for_server();
 
-            // Redirect stdio to log files
             let devnull = std::fs::File::open("/dev/null")?;
             let devnull_fd = devnull.as_raw_fd();
             unsafe {
                 libc::dup2(devnull_fd, 0); // stdin
                 libc::dup2(devnull_fd, 1); // stdout
             }
-            // Redirect stderr to log file
             let log_path = daemon_log_path(&session_name);
             let log_file = super::process::open_log_file_append(&log_path)?;
             let log_fd = log_file.as_raw_fd();
@@ -225,7 +220,6 @@ impl DaemonInitPhase {
         self.send_progress("Loading configuration", 1, 6, true)?;
 
         self.send_progress("Setting up worktree manager", 2, 6, false)?;
-        // Determine worktree root: CLI flag > config file > default
         let worktree_root = self
             .factory_config
             .worktree_root
@@ -323,7 +317,6 @@ impl DaemonInitPhase {
                     {
                         if let Some(ppid) = agent.ppid {
                             if !cas_runtime::process_liveness::pid_alive(ppid) {
-                                // Process dead - clean up this stale agent
                                 if let Err(e) = agent_store.graceful_shutdown(&agent.id) {
                                     tracing::warn!(
                                         "Failed to cleanup stale agent {}: {}",
@@ -392,7 +385,6 @@ impl DaemonInitPhase {
         if !worker_host { mux.focus(&supervisor_name); }
         if !worker_host { crate::timings::launch_mark(&self.session_name, "harness_boot"); }
 
-        // Supervisor done
         if !worker_host { self.send_agent_progress(&supervisor_name, true, 1.0, true)?; }
 
         // Workers were spawned by Mux::factory, send their progress
@@ -494,7 +486,6 @@ impl DaemonInitPhase {
             drop(stream);
         }
 
-        // Bind notification socket for instant prompt queue wakeup
         let notify_rx = match cas_factory::DaemonNotifier::bind(app.cas_dir()) {
             Ok(n) => Some(n),
             Err(e) => {

@@ -311,7 +311,6 @@ pub fn test_is_idle_message_matches_stock_heartbeats() {
     assert!(FactoryDaemon::is_idle_message("Awaiting task."));
     assert!(FactoryDaemon::is_idle_message("Waiting for work."));
     assert!(FactoryDaemon::is_idle_message("No task assigned."));
-    // Case-insensitive and leading whitespace tolerant.
     assert!(FactoryDaemon::is_idle_message("  STANDING BY."));
     assert!(FactoryDaemon::is_idle_message(
         "standing by for further direction"

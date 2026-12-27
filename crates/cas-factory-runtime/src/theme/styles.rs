@@ -28,7 +28,6 @@ pub struct Styles {
     pub bg_elevated: Style,
     pub bg_selection: Style,
 
-    // Borders
     pub border_default: Style,
     pub border_focused: Style,
     pub border_muted: Style,
@@ -39,19 +38,16 @@ pub struct Styles {
     pub entity_id: Style,
     pub entity_type: Style,
 
-    // Headers
     pub header_title: Style,
     pub header_subtitle: Style,
     pub section_title: Style,
 
-    // Tabs
     pub tab_inactive: Style,
     pub tab_active: Style,
 
     pub status_bar: Style,
     pub status_bar_key: Style,
 
-    // Input
     pub input_normal: Style,
     pub input_focused: Style,
     pub input_placeholder: Style,
@@ -67,7 +63,6 @@ pub struct Styles {
     pub task_blocked: Style,
     pub task_closed: Style,
 
-    // Priority
     pub priority_critical: Style,
     pub priority_high: Style,
     pub priority_medium: Style,
@@ -90,13 +85,11 @@ pub struct Styles {
     pub rule_stale: Style,
     pub rule_retired: Style,
 
-    // Verification
     pub verification_approved: Style,
     pub verification_rejected: Style,
     pub verification_error: Style,
     pub verification_skipped: Style,
 
-    // Worktree
     pub worktree_active: Style,
     pub worktree_merged: Style,
     pub worktree_abandoned: Style,
@@ -116,7 +109,6 @@ pub struct Styles {
     pub bar_error: Style,
     pub bar_info: Style,
 
-    // Heatmap
     pub heatmap_empty: Style,
     pub heatmap_low: Style,
     pub heatmap_medium: Style,
@@ -147,7 +139,6 @@ pub struct Styles {
 impl Styles {
     pub fn from_palette(p: &Palette) -> Self {
         Self {
-            // Text
             text_primary: Style::default().fg(p.text_primary),
             text_secondary: Style::default().fg(p.text_secondary),
             text_muted: Style::default().fg(p.text_muted),
@@ -174,12 +165,10 @@ impl Styles {
                 .bg(p.selection_bg)
                 .add_modifier(Modifier::BOLD),
 
-            // Borders
             border_default: Style::default().fg(p.border_default),
             border_focused: Style::default().fg(p.border_focused),
             border_muted: Style::default().fg(p.border_muted),
 
-            // Lists
             list_item: Style::default().fg(p.text_primary),
             list_item_selected: Style::default()
                 .bg(p.selection_bg)
@@ -199,7 +188,6 @@ impl Styles {
                 .fg(p.text_accent)
                 .add_modifier(Modifier::BOLD),
 
-            // Tabs
             tab_inactive: Style::default().fg(p.text_muted),
             tab_active: Style::default()
                 .fg(p.text_accent)
@@ -210,12 +198,10 @@ impl Styles {
                 .fg(p.text_secondary)
                 .add_modifier(Modifier::BOLD),
 
-            // Input
             input_normal: Style::default().fg(p.text_primary),
             input_focused: Style::default().fg(p.text_accent),
             input_placeholder: Style::default().fg(p.text_muted),
 
-            // Scores
             score_positive: Style::default().fg(p.score_positive),
             score_negative: Style::default().fg(p.score_negative),
             score_neutral: Style::default().fg(p.score_neutral),
@@ -226,7 +212,6 @@ impl Styles {
             task_blocked: Style::default().fg(p.task_blocked),
             task_closed: Style::default().fg(p.task_closed),
 
-            // Priority
             priority_critical: Style::default()
                 .fg(p.priority_critical)
                 .add_modifier(Modifier::BOLD),
@@ -251,13 +236,11 @@ impl Styles {
             rule_stale: Style::default().fg(p.rule_stale),
             rule_retired: Style::default().fg(p.rule_retired),
 
-            // Verification
             verification_approved: Style::default().fg(p.verification_approved),
             verification_rejected: Style::default().fg(p.verification_rejected),
             verification_error: Style::default().fg(p.verification_error),
             verification_skipped: Style::default().fg(p.verification_skipped),
 
-            // Worktree
             worktree_active: Style::default().fg(p.worktree_active),
             worktree_merged: Style::default().fg(p.worktree_merged),
             worktree_abandoned: Style::default().fg(p.worktree_abandoned),
@@ -279,7 +262,6 @@ impl Styles {
             bar_error: Style::default().fg(p.bar_error),
             bar_info: Style::default().fg(p.bar_info),
 
-            // Heatmap
             heatmap_empty: Style::default().fg(p.heatmap_empty),
             heatmap_low: Style::default().fg(p.heatmap_low),
             heatmap_medium: Style::default().fg(p.heatmap_medium),

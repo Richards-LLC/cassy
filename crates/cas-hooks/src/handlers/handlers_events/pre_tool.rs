@@ -52,7 +52,6 @@ pub(super) use shell_syntax::{
     shell_statement_words, shell_word_basename,
 };
 
-// PreToolUse Hook Handler
 
 /// Handle PreToolUse hook - rule-based auto-approval
 ///
@@ -1197,7 +1196,6 @@ fn handle_pre_tool_use_checked(
         .map(|leases| leases.into_iter().map(|l| l.task_id).collect())
         .unwrap_or_default();
 
-    // FACTORY MODE: clean up stranded legacy native SendMessage copies
     if is_factory_agent {
         // The auto-route below returns `allow`, so the harness's native SendMessage runs too and
         // writes a second copy into THIS process's config-dir teams tree. When that tree is not
@@ -1214,7 +1212,6 @@ fn handle_pre_tool_use_checked(
 
     // WORKTREE MERGE JAIL: Block all tools except the worktree merge when pending
     //
-    // When a task has pending_worktree_merge=true, block all tools except:
     // 1. `factory action=worktree_merge` (any harness prefix), or a
     //    Task/Agent spawn of a project-defined `worktree-merger` agent —
     //    either unjails by clearing pending_worktree_merge.
@@ -1233,7 +1230,6 @@ fn handle_pre_tool_use_checked(
     if worktrees_enabled && !is_factory_worker_for_wt {
         if let Some(task_store) = stores.tasks().cloned() {
             if let Ok(tasks) = task_store.list_pending_worktree_merge() {
-                // Only consider tasks the current agent owns (reuses agent_task_ids from above)
                 let pending_merge_tasks: Vec<_> = tasks
                     .iter()
                     .filter(|t| {
@@ -1312,7 +1308,6 @@ fn handle_pre_tool_use_checked(
                                                         if let Some(ref worktree_id) =
                                                             parent.worktree_id
                                                         {
-                                                            // Epic has a worktree - check if file is in main repo
                                                             if let Some(wt_store) =
                                                                 stores.worktrees().cloned()
                                                             {
@@ -1325,7 +1320,6 @@ fn handle_pre_tool_use_checked(
                                                                     let main_repo =
                                                                         input.cwd.clone();
 
-                                                                    // If file is in main repo but NOT in worktree, block
                                                                     let file_in_main = file_path
                                                                         .starts_with(&main_repo);
                                                                     let file_in_worktree =
@@ -1387,12 +1381,10 @@ fn handle_pre_tool_use_checked(
                             for worktree in worktrees {
                                 let worktree_path_str = worktree.path.to_string_lossy();
                                 if file_path.starts_with(worktree_path_str.as_ref()) {
-                                    // File is in this worktree - check the lease
                                     if let Ok(Some(lease)) =
                                         agent_store.get_worktree_lease(&worktree.id)
                                     {
                                         if lease.agent_id != current_agent_id && lease.is_valid() {
-                                            // Another agent holds the lease - warn but don't block
                                             eprintln!(
                                                 "⚠️  WORKTREE LEASE: {} is locked by agent {} (expires in {}s)",
                                                 worktree.path.display(),
@@ -1423,7 +1415,6 @@ fn handle_pre_tool_use_checked(
         .and_then(|ti| ti.get("file_path").and_then(|v| v.as_str()));
 
     for rule in stores.rules()?.list_proven_for_auto_approval(tool_name)? {
-        // If rule has path patterns, check if the file matches
         if let Some(path) = file_path {
             if rule.matches_auto_approve_path(path) {
                 eprintln!(
@@ -1436,7 +1427,6 @@ fn handle_pre_tool_use_checked(
                 ));
             }
         } else {
-            // No file path - auto-approve if tool is in safe list and rule allows it
             if Rule::SAFE_AUTO_APPROVE_TOOLS
                 .iter()
                 .any(|t| t.eq_ignore_ascii_case(tool_name))
@@ -1477,7 +1467,6 @@ fn handle_pre_tool_use_checked(
             .chain(shell_targets.iter().map(String::as_str))
         {
             let exact_granted = has_env_exact_edit_grant(cas_root, &mut stores, input, path);
-            // Block access to protected files (e.g., .env files)
             for pattern in &protection.files {
                 if pattern == ".env" && exact_granted {
                     continue;
@@ -1490,7 +1479,6 @@ fn handle_pre_tool_use_checked(
                 }
             }
 
-            // Block access to credential files
             if operator_store_read {
                 continue;
             }
@@ -1659,7 +1647,6 @@ fn handle_pre_tool_use_checked(
         ));
     }
 
-    // No rule matched, no protection triggered - let Claude ask the user
     Ok(HookOutput::empty())
 }
 
@@ -1944,7 +1931,6 @@ mod worker_commit_guard_tests {
     mod commit_scope_tests;
     mod pre_tool_integration_tests;
 
-    // Helper: create a temp git repo with an initial commit on `main`.
     fn make_git_repo() -> tempfile::TempDir {
         let tmp = tempfile::tempdir().expect("tempdir");
         let p = tmp.path();

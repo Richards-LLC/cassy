@@ -53,7 +53,6 @@ mod colors {
         b: 90,
     };
 
-    // Progress bar colors
     pub const PROGRESS_DONE: Color = Color::Rgb {
         r: 80,
         g: 220,
@@ -77,7 +76,6 @@ mod colors {
         b: 80,
     };
 
-    // Box/frame colors
     pub const BOX: Color = Color::Rgb {
         r: 70,
         g: 70,
@@ -443,7 +441,6 @@ impl BootScreen {
         }
         self.steps_row = steps_row;
 
-        // Draw box outline
         execute!(self.stdout, SetForegroundColor(themed!(self, BOX)))?;
 
         // Top border with double line for emphasis
@@ -648,7 +645,6 @@ impl BootScreen {
         let done_color = themed!(self, PROGRESS_DONE);
         let empty_color = themed!(self, PROGRESS_EMPTY);
 
-        // Move to progress bar position
         execute!(
             self.stdout,
             MoveTo(self.box_left + 4 + 12 + name_width as u16 + 3, row),
@@ -656,7 +652,6 @@ impl BootScreen {
             Print("█".repeat(full_chars))
         )?;
 
-        // Draw partial character if needed
         if partial_char_idx > 0 {
             execute!(
                 self.stdout,
@@ -665,7 +660,6 @@ impl BootScreen {
             )?;
         }
 
-        // Draw empty portion
         execute!(
             self.stdout,
             SetForegroundColor(empty_color),

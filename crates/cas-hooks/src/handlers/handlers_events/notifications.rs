@@ -85,7 +85,6 @@ pub fn handle_permission_request(
                 ));
             }
 
-            // For Write/Edit, check if path is mentioned in task notes/description
             if let Some(path) = file_path {
                 let path_filename = std::path::Path::new(path)
                     .file_name()
@@ -303,7 +302,6 @@ pub fn handle_pre_compact(
 
     let mut context_parts: Vec<String> = snapshot_reset_error.into_iter().collect();
 
-    // 1. Inject high-importance memories (importance >= 0.7)
     let store = open_store(cas_root)?;
     let entries = store.list()?;
     let high_importance: Vec<_> = entries
@@ -320,7 +318,6 @@ pub fn handle_pre_compact(
         }
     }
 
-    // 2. Preserve active task context
     let task_store = open_task_store(cas_root)?;
     let in_progress = task_store.list(Some(TaskStatus::InProgress))?;
 
@@ -339,7 +336,6 @@ pub fn handle_pre_compact(
         }
     }
 
-    // 3. Get recent decisions from current session
     let session_entries = store.list_by_session(&input.session_id)?;
     let decisions: Vec<_> = session_entries
         .iter()
@@ -359,7 +355,6 @@ pub fn handle_pre_compact(
         }
     }
 
-    // 4. Include proven rules for current file context
     let rule_store = open_rule_store(cas_root)?;
     let critical_rules = rule_store.list_critical()?;
 

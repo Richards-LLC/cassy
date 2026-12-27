@@ -25,6 +25,9 @@ use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::sync::OnceLock;
 
+mod project_stack;
+pub use project_stack::{project_contains_js_ts, project_contains_typescript};
+
 /// Factory supervisor guide - embedded at compile time (source of truth)
 pub const SUPERVISOR_GUIDE: &str = include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor.md");
 
@@ -4434,7 +4437,7 @@ pub fn user_skill_catalog_for_harness(harness: SupervisorCli) -> Vec<BuiltinFile
 /// default installs.
 ///
 /// Test authoring skills are installed for every project. `fallow` belongs in
-/// JavaScript/TypeScript projects, `cas-playwright-debug` belongs in projects
+/// JavaScript, TypeScript and Rust projects. `cas-playwright-debug` belongs in projects
 /// that run Playwright Test, `cas-frontend-engineering` belongs in frontend web
 /// projects, and `cas-technical-drawing` is explicit opt-in only. A project can
 /// explicitly enable any of these ids in `.cas/config.toml` `[skills].optional`
@@ -4679,7 +4682,10 @@ fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str>
     let package = std::fs::read_to_string(&package_path)
         .ok()
         .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok());
-    if package_path.is_file() || project_contains_js_ts(project_root) {
+    if project_root.join("Cargo.toml").is_file()
+        || package_path.is_file()
+        || project_contains_js_ts(project_root)
+    {
         enabled.insert("fallow");
     }
     if package.as_ref().is_some_and(package_declares_playwright) {
@@ -4724,28 +4730,6 @@ fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str>
         enabled.insert("cas-frontend-engineering");
     }
     enabled
-}
-
-fn project_contains_js_ts(project_root: &Path) -> bool {
-    walkdir::WalkDir::new(project_root)
-        .follow_links(false)
-        .max_depth(4)
-        .into_iter()
-        .filter_entry(|entry| {
-            !entry.file_type().is_dir()
-                || !matches!(
-                    entry.file_name().to_str(),
-                    Some(".git" | ".cas" | "node_modules" | "target")
-                )
-        })
-        .filter_map(Result::ok)
-        .any(|entry| {
-            entry.file_type().is_file()
-                && matches!(
-                    entry.path().extension().and_then(|ext| ext.to_str()),
-                    Some("js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")
-                )
-        })
 }
 
 fn package_declares_frontend(package: &serde_json::Value) -> bool {

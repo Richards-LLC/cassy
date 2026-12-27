@@ -25,6 +25,9 @@ use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
 use std::sync::OnceLock;
 
+mod project_stack;
+pub use project_stack::{project_contains_js_ts, project_contains_typescript};
+
 /// Factory supervisor guide - embedded at compile time (source of truth)
 pub const SUPERVISOR_GUIDE: &str = include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor.md");
 
@@ -4729,37 +4732,6 @@ fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str>
     enabled
 }
 
-pub fn project_contains_js_ts(project_root: &Path) -> bool {
-    project_contains_typescript_or_js(project_root, true)
-}
-
-pub fn project_contains_typescript(project_root: &Path) -> bool {
-    project_contains_typescript_or_js(project_root, false)
-}
-
-fn project_contains_typescript_or_js(project_root: &Path, include_js: bool) -> bool {
-    walkdir::WalkDir::new(project_root)
-        .follow_links(false)
-        .max_depth(4)
-        .into_iter()
-        .filter_entry(|entry| {
-            !entry.file_type().is_dir()
-                || !matches!(
-                    entry.file_name().to_str(),
-                    Some(".git" | ".cas" | "node_modules" | "target")
-                )
-        })
-        .filter_map(Result::ok)
-        .any(|entry| {
-            entry.file_type().is_file()
-                && match entry.path().extension().and_then(|ext| ext.to_str()) {
-                    Some("ts" | "tsx" | "mts" | "cts") => true,
-                    Some("js" | "jsx" | "mjs" | "cjs") => include_js,
-                    _ => false,
-                }
-        })
-}
-
 fn package_declares_frontend(package: &serde_json::Value) -> bool {
     package_declares_any(
         package,
@@ -6913,28 +6885,6 @@ This is the body content."#;
             .iter()
             .find(|b| b.path == "skills/project-overview/SKILL.md")
             .unwrap();
-    }
-
-    #[test]
-    fn rust_enables_fallow_for_project_sync() {
-        let fallow = "skills/fallow/SKILL.md";
-        for (harness, dir) in [
-            (SupervisorCli::Claude, ".claude"),
-            (SupervisorCli::Codex, ".codex"),
-            (SupervisorCli::Grok, ".grok"),
-            (SupervisorCli::Agy, ".agents"),
-        ] {
-            let project = tempfile::tempdir().unwrap();
-            let root = project.path();
-            let skill = root.join(dir).join(fallow);
-            sync_all_builtins_for_project(harness, root).unwrap();
-            assert!(!skill.exists(), "{harness:?}");
-
-            std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-            sync_all_builtins_for_project(harness, root).unwrap();
-            let skill = std::fs::read_to_string(skill).unwrap();
-            assert!(skill.contains("cargo-fallow"), "{harness:?}");
-        }
     }
 
     #[test]

@@ -46,7 +46,7 @@ fn task_sync_intent_quarantine_requires_an_explicit_reason() {
     );
 }
 
-fn cas_cmd(root: &std::path::Path) -> Command {
+pub(super) fn cas_cmd(root: &std::path::Path) -> Command {
     let mut cmd = Command::new(cas::test_paths::cas_binary());
     let home = root.join(".test-home");
     let xdg = root.join(".test-xdg-config");
@@ -1439,25 +1439,6 @@ fn test_init_json_syncs_grok_builtins_when_grok_dir_present() {
     // .mcp.json is reused (no separate Grok config writer) — confirm it
     // was still created so Grok's own MCP doctor can find it.
     assert!(temp.path().join(".mcp.json").exists());
-}
-
-#[test]
-fn rust_init_installs_fallow_for_antigravity_in_both_output_modes() {
-    for mode in ["--json", "--yes"] {
-        let temp = TempDir::new().unwrap();
-        let root = temp.path();
-        std::fs::create_dir_all(root.join(".test-home/.gemini")).unwrap();
-        std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-
-        cas_cmd(root)
-            .current_dir(root)
-            .args(["init", mode, "--no-integrations"])
-            .assert()
-            .success();
-
-        let skill = std::fs::read_to_string(root.join(".agents/skills/fallow/SKILL.md")).unwrap();
-        assert!(skill.contains("cargo-fallow"), "{mode}");
-    }
 }
 
 #[test]

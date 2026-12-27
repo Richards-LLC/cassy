@@ -139,6 +139,8 @@ export function mountScene(url: string, { still, bundled, onSuspend, needsYou = 
     if (removed) return;
     if (++loads > 1) { suspend(); return; }
     heardAt = Date.now();
+    // Only a loaded scene shows, so Tank Mode never hides Commander behind an empty frame.
+    root.setAttribute("data-scene", "");
     const channel = new MessageChannel();
     port = channel.port1;
     port.onmessage = onMessage;
@@ -148,7 +150,6 @@ export function mountScene(url: string, { still, bundled, onSuspend, needsYou = 
     sendTime();
     sendNeedsYou();
   });
-  root.setAttribute("data-scene", "");
   document.body.prepend(frame);
   return {
     remove,

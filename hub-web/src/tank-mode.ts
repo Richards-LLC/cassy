@@ -38,6 +38,8 @@ let previous: Element | null = null;
 let asks: ReadonlyMap<string, string> = new Map();
 /** The keys that started or ended the mode, by `code`, each until its own release. */
 const spentKeys = new Set<string>();
+/** The modifier last pressed while the chrome is hidden: released with no other key pressed, it wakes Commander. */
+let loneModifier: string | undefined;
 /** Set by the click that started or ended the mode, for the rest of that double-click. */
 let spentClick = false;
 /** The press in flight, and whether it is the rest of that double-click. */
@@ -101,6 +103,7 @@ export function enterTankMode(): boolean {
   if (tankModeActive() || !sceneShowing() || document.querySelector(":modal")) return false;
   window.clearTimeout(idleTimer);
   idleTimer = undefined;
+  loneModifier = undefined;
   previous = document.activeElement;
   cover = document.createElement("div");
   cover.className = "tank-mode";
@@ -158,11 +161,15 @@ function spend(event: Event): void {
 /**
  * The page's first look at every key. True when Tank Mode took it: the key
  * that starts or ends the mode does nothing else until its own release, a
- * held key does neither, and a modifier alone wakes nothing.
+ * held key does neither, and a modifier waits for its release, since it may
+ * be the start of the shortcut.
  */
 export function tankKeydown(event: KeyboardEvent): boolean {
-  if (MODIFIERS.has(event.key)) return tankModeActive();
   const key = event.code || event.key;
+  if (MODIFIERS.has(event.key)) {
+    if (!event.repeat) loneModifier = key;
+    return tankModeActive();
+  }
   // Only the key itself frees it: pressed afresh, its release was missed. No other key does.
   if (!event.repeat) spentKeys.delete(key);
   // AltGr reads as Ctrl+Alt on Windows, and AltGr+A is a letter on some keyboards: that is typing, not the shortcut.
@@ -176,7 +183,9 @@ export function tankKeydown(event: KeyboardEvent): boolean {
 }
 
 function tankKeyup(event: KeyboardEvent): void {
-  if (spentKeys.delete(event.code || event.key)) spend(event);
+  const key = event.code || event.key;
+  if (spentKeys.delete(key)) spend(event);
+  else if (tankModeActive() && loneModifier === key) { spend(event); exitTankMode("input"); }
 }
 
 /**

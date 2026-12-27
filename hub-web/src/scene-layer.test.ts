@@ -61,9 +61,10 @@ it("holds the scene in an inert script-only frame and tells it when to stand sti
   expect(frame.getAttribute("allow")).toBe("");
   expect(frame.getAttribute("aria-hidden")).toBe("true");
   expect(frame.tabIndex).toBe(-1);
-  expect(root.hasAttribute("data-scene")).toBe(true);
+  expect(root.hasAttribute("data-scene")).toBe(false);
 
   loaded();
+  expect(root.hasAttribute("data-scene")).toBe(true);
   expect(frame.contentWindow!.postMessage).toHaveBeenCalledExactlyOnceWith({ scene: "hello", version: 1 }, "https://hub.test", [channels[0]!.port2]);
   expect(lastState()).toEqual({ scene: "state", still: false, lite: false, paused: false, dark: false, ambient: false });
   const change = () => listeners.forEach(listener => listener());

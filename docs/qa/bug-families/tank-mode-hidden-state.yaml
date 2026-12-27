@@ -1,0 +1,5 @@
+title: Tank Mode hides Commander too early or loses what arrived behind it
+statement: Tank Mode starts only over a loaded scene. A reply to the open conversation stays unread until Commander is back, and the click that wakes Commander never dismisses a notice.
+tasks: [cas-f5d50c6d]
+invariants: [HUB-J10-GOAL]
+journeys: [HUB-J10]

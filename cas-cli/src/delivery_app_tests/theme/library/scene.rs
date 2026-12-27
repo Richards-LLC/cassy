@@ -1,6 +1,7 @@
 //! The source and destination use separate hub stores. Only Cloud and its
 //! object store are replaced. The latter serves the actual uploaded bytes.
 use super::*;
+use crate::theme::capture::scene_bytes;
 use crate::theme::store::{Intent, ThemeChoice, ThemeStore};
 use serde_json::Value;
 use std::sync::Arc;
@@ -168,6 +169,7 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
             .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC")
             .unwrap();
         let mesh = b"glTF\x02\0\0\0\x30\0\0\0\x1c\0\0\0JSON{\"asset\":{\"version\":\"2.0\"}} ";
+        let geometry = b"\x89GEO\x04\0\0\0\0\x2a\x80\xff";
         let html = format!(
             "{:<width$}",
             "<canvas></canvas><script>let a=window.sceneAssets</script>",
@@ -189,7 +191,10 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
             "css":":root .conversation-shell { background: var(--theme-background-image); }",
             "background_image":{"light":write("a.png", &light), "dark":write("b.png", &dark)},
             "scene_file":write("private.html", html.as_bytes()),
-            "scene_assets":{"rock.png":rock,"alias.png":rock,"reef.glb":write("private.glb", mesh)}
+            "scene_assets":{
+                "rock.png":rock,"alias.png":rock,"reef.glb":write("private.glb", mesh),
+                "vertices":write("private.bin", geometry)
+            }
         });
         let now = chrono::Utc::now();
         let looked = |_: &Path, _: &ThemeChoice| Ok(Shots { captures: vec![], unreadable: vec![] });
@@ -208,15 +213,18 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         store.set(ThemeChoice::Custom(preview.theme.clone()), Author::operator(), Intent::Manual, now).unwrap();
         store.retry_library_saves().unwrap();
         assert_eq!(source.read(now).unwrap()["current"]["library_save"]["status"], "saved");
-        assert_eq!(cloud.lock().unwrap().files.len(), 5);
+        assert_eq!(cloud.lock().unwrap().files.len(), 6);
 
         let get = || library.get("Reef").unwrap().content;
         let import = || {
             target.preview_library_with_for_test(&library, get(), now, |dir, choice| {
                 assert_eq!(*choice, ThemeChoice::Custom(preview.theme.clone()));
-                for asset in preview.theme.scene_assets.values() {
-                    assert!(dir.parent().unwrap().join("assets").join(&asset.id).is_file());
-                }
+                // All files must be present and verified before capture. Only
+                // the scene document strips the geometry frame.
+                let document = String::from_utf8(scene_bytes(dir, &preview.theme)?.unwrap()).unwrap();
+                let base64 = base64::engine::general_purpose::STANDARD;
+                assert!(document.contains(&base64.encode(&geometry[8..])));
+                assert!(!document.contains(&base64.encode(geometry)));
                 looked(dir, choice)
             })
         };
@@ -258,17 +266,21 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
             cloud.lock().unwrap().rows.insert("Reef".into(), bad);
             assert!(library.get("Reef").is_err(), "{field}");
         }
-        // The hash is right and the PNG signature survives, but there are no
-        // pixels after the IDAT header. Neither plate should reach the store.
-        let truncated = dark[..41].to_vec();
-        let mut bad = row.clone();
-        let image = &mut bad["background_image"]["dark"];
-        image["artifact_id"] = json!("broken");
-        image["size_bytes"] = json!(truncated.len());
-        image["sha256"] = json!(format!("{:x}", Sha256::digest(&truncated)));
-        cloud.lock().unwrap().files.insert("broken".into(), (image.clone(), truncated));
-        cloud.lock().unwrap().rows.insert("Reef".into(), bad);
-        assert_eq!(import().unwrap_err().code, RefusalCode::ImageRefused);
+        // Correct hashes cannot rescue a PNG with no pixels after the
+        // IDAT header or a frame shorter than its own declared length.
+        for (pointer, truncated) in [
+            ("/background_image/dark", &dark[..41]),
+            ("/scene_assets/vertices", &geometry[..geometry.len() - 1]),
+        ] {
+            let mut bad = row.clone();
+            let file = bad.pointer_mut(pointer).unwrap();
+            file["artifact_id"] = json!("broken");
+            file["size_bytes"] = json!(truncated.len());
+            file["sha256"] = json!(format!("{:x}", Sha256::digest(truncated)));
+            cloud.lock().unwrap().files.insert("broken".into(), (file.clone(), truncated.to_vec()));
+            cloud.lock().unwrap().rows.insert("Reef".into(), bad);
+            assert_eq!(import().unwrap_err().code, RefusalCode::ImageRefused, "{pointer}");
+        }
         cloud.lock().unwrap().rows.insert("Reef".into(), row);
         cloud.lock().unwrap().denied = true;
         assert!(import().is_err());
@@ -280,7 +292,7 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         assert!(apply().is_err());
         let before = cloud.lock().unwrap().downloads;
         let restored = import().unwrap();
-        assert_eq!(cloud.lock().unwrap().downloads - before, 5);
+        assert_eq!(cloud.lock().unwrap().downloads - before, 6);
         assert_eq!(restored.preview_id, preview.preview_id);
         assert_eq!(restored.theme, preview.theme);
         let assets = &restored.theme.scene_assets;
@@ -288,6 +300,7 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         let asset = |name: &str| dir.join("assets").join(&assets[name].id);
         assert_eq!(std::fs::read(asset("rock.png")).unwrap(), texture);
         assert_eq!(std::fs::read(asset("reef.glb")).unwrap(), mesh);
+        assert_eq!(std::fs::read(asset("vertices")).unwrap(), geometry);
         for (scheme, bytes) in [(Scheme::Light, light), (Scheme::Dark, dark)] {
             let image = restored.theme.background.as_ref().unwrap().get(scheme);
             assert_eq!(std::fs::read(dir.join("images").join(&image.id)).unwrap(), bytes);
@@ -301,10 +314,10 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
     .await
     .unwrap();
     let requests = server.received_requests().await.unwrap();
-    // Five distinct files on each save, plus one refused cross-team reuse.
-    assert_eq!(requests.iter().filter(|q| q.url.path() == "/api/artifacts/begin").count(), 11);
+    // Six distinct files on each save, plus one refused cross-team reuse.
+    assert_eq!(requests.iter().filter(|q| q.url.path() == "/api/artifacts/begin").count(), 13);
     assert_eq!(
         requests.iter().filter(|q| q.method.as_str() == "PUT" && q.url.path().starts_with("/storage/")).count(),
-        5
+        6
     );
 }

@@ -389,7 +389,7 @@ async fn round_trip_photo() {
     let server = MockServer::start().await;
     let endpoint = server.uri();
     let bytes = base64::engine::general_purpose::STANDARD.decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0l8AAAAASUVORK5CYII=",
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC",
     ).unwrap();
     let digest =
         json!({"size_bytes": bytes.len(), "sha256": format!("{:x}", Sha256::digest(&bytes))});

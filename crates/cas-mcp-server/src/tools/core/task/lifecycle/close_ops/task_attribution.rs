@@ -934,29 +934,6 @@ pub(super) fn reviewable(
     Some(false)
 }
 
-pub(super) fn violations(
-    repo: &Path,
-    target: &str,
-    window: &TaskCommitReceiptWindow,
-    is_violation: &impl Fn(char) -> bool,
-) -> Option<Vec<AdditiveOnlyViolation>> {
-    let ranges = task_delivery_ranges(repo, target, window, None)?;
-    let mut violations = vec![];
-    for range in ranges {
-        let statuses = git_text(
-            repo,
-            &["diff", "--name-status", &range.base, &range.tip, "--"],
-        )?;
-        violations.extend(retain_foreign_violations(
-            repo,
-            &range.base,
-            &window.identity,
-            parse_name_status_filtered(&statuses, is_violation),
-        ));
-    }
-    Some(violations)
-}
-
 pub(super) fn diff_stat(
     repo: &Path,
     target: &str,

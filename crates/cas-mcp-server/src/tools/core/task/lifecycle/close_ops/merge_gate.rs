@@ -915,9 +915,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
 /// - The merge-base between the two refs cannot be computed.
 /// - `git rev-list --count` fails or returns an unparseable value.
 ///
-/// Mirrors the shell-out style of
-/// [`check_additive_only_branch_violations`] — no external git crate.
-///
 /// cas-cf64 (P3, option-injection hardening): returns `u32::MAX`
 /// ("maximally stranded", forcing the caller to Reject) instead of the
 /// usual graceful-degradation `0` when either ref fails

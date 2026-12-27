@@ -101,11 +101,11 @@ mod task_actions;
 mod awaiting_merge_ops;
 pub mod commit_identity;
 pub use commit_identity::{commit_is_task_attributable, message_references_task, task_commit_identity};
-pub(crate) use commit_identity::{AdditiveOnlyViolation, check_additive_only_branch_violations, check_value_only_branch_violations, classify_commit_receipt, clean_tree_receipt, CleanTreeReceipt, message_claims_other_task, ReceiptProvenance, task_commit_identity_in_repo, TaskCommitIdentity, UncommittedEntry};
+pub(crate) use commit_identity::{classify_commit_receipt, clean_tree_receipt, CleanTreeReceipt, message_claims_other_task, ReceiptProvenance, task_commit_identity_in_repo, TaskCommitIdentity, UncommittedEntry};
 use commit_identity::{
     commit_ids_match, current_factory_branch_receipt_for_identity,
     include_approved_verification_delivery_commits, merge_tip_contains_recorded_anchor,
-    retain_foreign_violations, stray_main_checkout_edit_note,
+    stray_main_checkout_edit_note,
 };
 #[cfg(test)]
 pub(crate) use commit_identity::check_uncommitted_work;
@@ -209,7 +209,6 @@ pub(crate) use reviewable_changes::{
     has_worker_committed_reviewable_changes, is_reviewable_path, run_search_manifest_gate,
     SearchManifestGateOutcome,
 };
-use reviewable_changes::parse_name_status_filtered;
 mod pushed_receipt;
 #[cfg(test)]
 use pushed_receipt::parked_anchor_delivery_ref;

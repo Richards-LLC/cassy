@@ -1351,25 +1351,6 @@ fn cancelled_delivery_transfers_only_to_its_successor_cas_aacc() {
 }
 
 #[test]
-fn value_only_ignores_earlier_task_merged_on_remote_target() {
-    let dir = fixture();
-    let p = dir.path();
-    let prior = commit(
-        p,
-        "prior.rs",
-        "pub fn prior() {}\n",
-        "cas-taska: prior delivery",
-    );
-    git(p, &["update-ref", "refs/remotes/origin/main", &prior]);
-    commit(p, "copy.txt", "new\n", "cas-taskb: edit value");
-    assert!(check_value_only_branch_violations(p, "main", None, &window().identity).is_empty());
-    assert!(
-        violations(p, "main", &window(), &|status| status != 'M')
-            .unwrap()
-            .is_empty()
-    );
-}
-#[test]
 fn receipt_diff_includes_unnamed_predecessor_of_two_commit_delivery() {
     let dir = fixture();
     let p = dir.path();

@@ -58,7 +58,13 @@ fn verified_commander_rows_request_one_reply_on_the_attached_route() {
     let transcript = logs.join("transcript.jsonl");
     std::fs::write(&transcript, "").unwrap();
     cas_pty::record_agy_conversation_in(&state, "agy-owner", "conv-1").unwrap();
-    let frame = |row: &cas_store::QueuedPrompt| super::commander_reply_framing(Some(&root), row).unwrap();
+    let frame = |row: &cas_store::QueuedPrompt| {
+        let text = super::commander_reply_framing(Some(&root), row).unwrap();
+        // Both routes carry the pair Commander draws as one comparison
+        // (rendered by hub-web/src/markdown-renderer.test.ts).
+        assert!(text.contains("\n![Before](/absolute/before.png)\n![After](/absolute/after.png)\n"), "{text}");
+        text
+    };
     let explicit = |row: &cas_store::QueuedPrompt| {
         let text = frame(row);
         assert!(text.contains("coordination action=message target=operator in_reply_to=3139"), "{text}");

@@ -12,14 +12,31 @@ pub fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> R
 /// binds no dispatch and records nothing; the caller records the verdict. It is
 /// the Claude wording, whose `coverage` that recording needs.
 pub fn independent_prompt(core: &CasCore, task: &Task) -> Result<String, String> {
+    compose(core, task, &unrecorded_dispatch(task, format!("{INDEPENDENT_REVIEW}{}", task.id)), true, false)
+}
+
+pub(crate) const INDEPENDENT_REVIEW: &str = "independent-";
+
+/// Names the parked tip, delivery cycle and review context an independent
+/// review reads. A rejection carries it back as `dispatch_id`, so it cannot
+/// land on a later delivery.
+pub(crate) fn independent_review_id(root: &Path, task: &Task) -> Result<Option<String>, String> {
+    let Some(anchor) = task.deliverables.factory_branch_anchor.as_deref()
+        .filter(|_| task.status == cas_types::TaskStatus::AwaitingMerge) else { return Ok(None) };
+    let context = super::super::context_digest_for_tip(root, task, Some(anchor))?;
+    Ok(Some(format!("{INDEPENDENT_REVIEW}{}-{anchor}-{}-{}", task.id, task.deliverables.delivery_cycle, &context[..12])))
+}
+
+/// An independent review's dispatch, which exists only in memory.
+pub(crate) fn unrecorded_dispatch(task: &Task, id: String) -> VerificationDispatch {
     let now = chrono::Utc::now();
-    compose(core, task, &VerificationDispatch {
-        id: format!("independent-{}", task.id), task_id: task.id.clone(), receipt_id: None, delivery_transaction_id: None,
+    VerificationDispatch {
+        id, task_id: task.id.clone(), receipt_id: None, delivery_transaction_id: None,
         repository: None, requester_agent_id: String::new(), owner_agent_id: String::new(), owner_factory_session: None,
         owner_machine_id: None, verifier_agent_id: None, capability_id: None,
         state: cas_types::VerificationDispatchState::Pending, requested_at: now, deadline_at: now, resolved_at: None,
         recovery_action: cas_types::VerificationRecoveryAction::SupervisorRedispatchOrDirect,
-    }, true, false)
+    }
 }
 
 /// One review's prompt, written for the model that runs it. Codex keeps the

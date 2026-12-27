@@ -43,6 +43,8 @@ WEB_INPUTS = (
     'crates/cas-hub/src/stage_bridge.js',
     # The fence contract hub-web/src/markdown-renderer.test.ts checks replies against.
     'cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md',
+    # The image example on every verified message, drawn by hub-web/src/markdown-renderer.test.ts.
+    'crates/cas-notices/src/provenance.rs',
     # Where hub-web/scripts/firework-strips.mjs draws the firework design strips.
     'docs/design/commander/2026-12-07-firework-shows/',
     # The user-journey catalog the Commander journeys implement.

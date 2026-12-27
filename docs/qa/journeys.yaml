@@ -6016,7 +6016,7 @@ journeys:
   - A request that takes another's place wakes Commander with the count unchanged — one history page settles the waiting
     request and opens another, and focus lands on its shortcut
   - Another conversation's request wakes Commander onto its own shortcut — focus lands on the conversation that asked,
-    not on the first one waiting
+    not on the first one waiting, and the search that hid it is cleared
   - On a phone a request leaves another conversation's thread for its shortcut — the open thread gives way to the list
     and focus lands on the asking conversation's shortcut
   - On a phone a tap wakes it and reduced motion drops the fade — the scene stands still and focus returns to the Tank

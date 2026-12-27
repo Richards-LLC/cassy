@@ -364,6 +364,12 @@ describe("project-first navigation", () => {
     nav.querySelector<HTMLButtonElement>('.project-machine-chip[data-project-machine="prowl"]')!.click();
     expect(nav.querySelectorAll(".conversation-row")).toHaveLength(1);
     expect((nav.querySelector(".conversation-row") as HTMLElement).dataset.threadKey).toBe("merge-me");
+    // cas-38fff165: the machine filter gives way to a waiting conversation it hides, and to nothing else.
+    expect(list.waitingShortcut("only-unread")).toBeUndefined();
+    expect(nav.querySelectorAll(".conversation-row")).toHaveLength(1);
+    expect(list.waitingShortcut("answer-me")?.querySelector("q")?.textContent).toBe("Ship now, or hold?");
+    expect(nav.querySelectorAll(".conversation-row")).toHaveLength(3);
+    nav.querySelector<HTMLButtonElement>('.project-machine-chip[data-project-machine="prowl"]')!.click();
     list.render(nav, [rows[0]!], open);
     expect(nav.querySelector(".project-nav-empty")?.textContent).toBeTruthy();
     document.querySelector<HTMLButtonElement>(".machine-filter")!.click();

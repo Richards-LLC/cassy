@@ -981,6 +981,10 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
   });
 
   await journey.stage("Another conversation's request wakes Commander onto its own shortcut", async () => {
+    // A search that hides the asking conversation gives way to its request.
+    const search = page.getByRole("searchbox", { name: "Search conversations" });
+    await search.fill("cas-src");
+    await expect(rows.getByRole("button", { name: /^gabber-studio on / })).toBeHidden();
     await page.keyboard.press("Control+Alt+a");
     await hidden();
     hub.supervisorSays(OTTER, "Feed the otters before the demo?", { kind: "ask", options: ["Feed them", "After"] });
@@ -988,6 +992,7 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     await expect(page.getByRole("region", { name: "Needs you" }).getByRole("button")).toHaveCount(2);
     await expect(shortcut("gabber-studio")).toContainText("Feed the otters before the demo?");
     await expect(shortcut("gabber-studio"), "focus is on the conversation that asked, not the first one waiting").toBeFocused();
+    await expect(search).toHaveValue("");
   });
 
   await journey.stage("On a phone a request leaves another conversation's thread for its shortcut", async () => {

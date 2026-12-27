@@ -883,12 +883,6 @@ pub fn test_closed_task_with_stale_assignee_not_redispatched() {
     };
     detector.initialize(&data1);
 
-    // A Closed task is synthesized into ready_tasks with a stale assignee
-    // (matches the cas-3bd4 close-path condition). The data loader should
-    // never produce this, but the detector must not depend on that —
-    // specifically because supervisor-close once left assignee populated
-    // on Closed rows. The guard must fire regardless of what last_state
-    // looked like before the task appeared.
     let data2 = DirectorData {
         ready_tasks: vec![make_task(
             "task-1",

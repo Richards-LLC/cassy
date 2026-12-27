@@ -270,9 +270,9 @@ impl FactoryApp {
         self.worker_areas = layout.worker_areas.clone();
         self.supervisor_area = Some(layout.supervisor_area);
         self.sidecar_area = Some(layout.sidecar_area);
-        // Full-mode panes always render with Borders::ALL — PTY content is the
-        // bordered inner rect. Written only to full_pty_content_areas so a later
-        // compact render does not overwrite full-client Stop geometry (cas-7f6f).
+        // Full-mode panes always render with Borders::ALL — PTY content is the bordered inner
+        // rect. Written only to full_pty_content_areas so a later compact render does not
+        // overwrite full-client Stop geometry.
         self.full_pty_content_areas.clear();
         self.full_pty_content_areas.insert(
             self.supervisor_name.clone(),
@@ -1425,13 +1425,6 @@ pub mod hyperlink_tests {
     }
 }
 
-/// cas-eb7f (review finding, cas-ebc1 final): char-count-counterpart of
-/// `crate::widgets::utils::truncate` (byte-length based). Kept as a
-/// separate function — callers here pass a `max_chars` *character* budget
-/// (the identity header's epic-title slot), not a byte length — but unified
-/// on `truncate()`'s "..." ellipsis convention/threshold so titles don't
-/// visually truncate differently panel-to-panel depending on which helper
-/// rendered them.
 fn truncate_chars(value: &str, max_chars: usize) -> String {
     if value.chars().count() <= max_chars {
         return value.to_string();
@@ -1854,9 +1847,6 @@ pub mod tests {
 
     #[test]
     pub fn truncate_chars_over_threshold_truncates_with_unified_ellipsis() {
-        // max_chars=28, kept prefix is (max_chars - 3) chars + "..."
-        // (cas-eb7f: unified with crate::widgets::utils::truncate's
-        // "..." convention, not the old single "…" glyph).
         let title = "This Title Is Definitely Long";
         assert!(title.chars().count() > 28, "fixture must exceed max_chars");
         let truncated = truncate_chars(title, 28);

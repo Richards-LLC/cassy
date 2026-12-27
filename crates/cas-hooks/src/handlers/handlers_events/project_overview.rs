@@ -758,10 +758,9 @@ fn structural_changes_since(
 
 /// Map NUL-delimited `git log --name-status -z` output onto overview changes.
 ///
-/// Wire-format parsing is [`crate::git_log::parse_name_status_z`], shared with
-/// codemap and the git-history walker (cas-7a21). Overview-specific policy kept
-/// here: only A/D survive (`--no-renames` at the call site means R never
-/// arrives), deduplicated across commits.
+/// Wire-format parsing is [`crate::git_log::parse_name_status_z`], shared with codemap and the
+/// git-history walker. Overview-specific policy kept here: only A/D survive (`--no-renames` at the
+/// call site means R never arrives), deduplicated across commits.
 fn parse_git_log_nul_output(raw: &str) -> Vec<ProjectOverviewChange> {
     let mut changes = Vec::new();
     let mut seen = std::collections::HashSet::new();

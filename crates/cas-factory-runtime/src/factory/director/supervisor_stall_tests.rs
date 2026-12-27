@@ -406,9 +406,8 @@ pub fn merged_close_blocked_stall_wakes_for_changed_delivery_without_refiring_sa
     );
 }
 
-/// GH #896 (cas-e4f8): a parked delivery the supervisor deliberately holds —
-/// a held worker or a blocker note after the park — is not "merge now", so it
-/// never produces a supervisor_stalled wake.
+/// A parked delivery the supervisor deliberately holds — a held worker or a blocker note after the
+/// park — is not "merge now", so it never produces a supervisor_stalled wake.
 fn held_delivery_snapshot() -> DirectorData {
     let mut snapshot = data();
     snapshot.in_progress_tasks.push(task(
@@ -558,8 +557,8 @@ pub fn legacy_merge_classifier_entry_point_still_names_unheld_deliveries() {
 }
 
 
-/// cas-58d3: the notes cas-247a carried when the relay kept nagging. The
-/// supervisor's decision after the park holds the merge until after the cut.
+/// The notes carried when the relay kept nagging. The supervisor's decision after the park holds
+/// the merge until after the cut.
 const CAS_247A_PARK: &str = "[2026-10-02 15:02] Close rejected: MERGE REQUIRED. Task parked as awaiting_merge; worker lease released until supervisor merge completes.";
 const CAS_247A_HOLD: &str = "[2026-10-02 15:02] ✅ DECISION Supervisor decision 2026-10-02 at about 15:03Z: the merge of 942a65e1 is held until after the release cut. The delivery touches scripts/release-gate.sh.";
 
@@ -786,8 +785,8 @@ pub fn lane_ci_pending_delivery_is_not_a_ready_merge_cas_207e() {
     assert!(!wake_for(only_pending, now), "pending CI alone is no nudge");
 }
 
-/// cas-03ff: a pending `ci_completed` or `branch_contained_in` reminder the
-/// supervisor set for this delivery.
+/// A pending `ci_completed` or `branch_contained_in` reminder the supervisor set for this
+/// delivery.
 fn delivery_reminder(event: &str, filter: serde_json::Value) -> cas_store::Reminder {
     serde_json::from_value(serde_json::json!({
         "id": 1,
@@ -809,7 +808,7 @@ fn delivery_reminder(event: &str, filter: serde_json::Value) -> cas_store::Remin
     .expect("reminder")
 }
 
-/// cas-03ff: deliveries with full-SHA tips, as production resolves them.
+/// Deliveries with full-SHA tips, as production resolves them.
 fn sha_tip(task: &TaskSummary, worker: &str) -> (String, Option<String>) {
     let tip = if task.id == "cas-waiting" {
         "0b04a99e8b56f99da4c0d0dd954599a1f11568f4"

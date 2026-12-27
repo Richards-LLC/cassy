@@ -26,8 +26,8 @@ const MAX_REPLY_CHARS: usize = 4_000;
 const UNBOUND_CODEX_RETRY: Duration = Duration::from_secs(1);
 const MAX_UNBOUND_CODEX_RETRY: Duration = Duration::from_secs(30);
 const FINALIZED_RECEIPT_POLL: Duration = Duration::from_secs(30);
-/// How far from a turn's start a recorded terminal question may be and still
-/// be the question that turn answers (cas-5c89).
+/// How far from a turn's start a recorded terminal question may be and still be the question that
+/// turn answers.
 const TERMINAL_TURN_MATCH_SECS: i64 = 120;
 
 fn bounded_reply(text: &str) -> String {
@@ -240,8 +240,8 @@ pub(super) fn codex_rollout_owns_recipient(
     })
 }
 
-/// cas-c1598: the rollout an eagerly registered (unbound) Codex supervisor is
-/// writing, chosen by the same cwd and envelope-ownership rule the mirror uses.
+/// The rollout an eagerly registered (unbound) Codex supervisor is writing, chosen by the same cwd
+/// and envelope-ownership rule the mirror uses.
 pub(super) fn unbound_codex_supervisor_rollout(
     project_path: &Path,
     queue: &dyn PromptQueueStore,
@@ -432,8 +432,8 @@ fn scan_transcripts(
                 if miss_held { return None; }
                 #[cfg(any(test, feature = "test-support"))]
                 { state.resolution_scans += 1; }
-                // cas-4735: eagerly registered factory Codex ids are synthetic.
-                // Never cache a same-cwd guess before this pane's rollout exists.
+                // Eagerly registered factory Codex ids are synthetic. Never cache a same-cwd guess
+                // before this pane's rollout exists.
                 if unbound_codex {
                     return cas_observe::transcripts::resolve_codex_mirror_transcript(
                         Some(project_path.to_str()?), account.as_deref(),

@@ -31,9 +31,9 @@ pub fn make_agent_working_stalled(
     }
 }
 
-/// Set `effort` on an already-built agent summary (cas-09d0). Kept as a
-/// small wrapper rather than adding a parameter to `make_agent_working_stalled`
-/// so the 9 existing call sites of that helper don't need touching.
+/// Set `effort` on an already-built agent summary. Kept as a small wrapper rather than adding a
+/// parameter to `make_agent_working_stalled` so the 9 existing call sites of that helper don't
+/// need touching.
 fn with_effort(mut agent: AgentSummary, effort: cas_mux::Effort) -> AgentSummary {
     agent.effort = Some(effort);
     agent
@@ -474,10 +474,6 @@ pub fn test_728b_transcript_confirms_stall_for_path_freshness_decision() {
         "a transcript written moments ago must suppress the stall verdict"
     );
 
-    // Resolved cold transcript — positive evidence of inactivity; confirm.
-    // cas-7e85: TRANSCRIPT_FRESH_WINDOW widened 60s -> 3min, so 200s (past
-    // the widened window, still within Codex's 5m — covered by the cas-ab80
-    // harness-window tests below) replaces the old 120s fixture.
     let stale = tmp.path().join("stale.jsonl");
     std::fs::write(&stale, b"{}").unwrap();
     let old_mtime = filetime::FileTime::from_system_time(
@@ -864,8 +860,6 @@ pub fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
         cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Claude),
         cas_observe::transcript_evidence::TRANSCRIPT_FRESH_WINDOW
     );
-    // cas-7e85: Grok kept at its own (unwidened) constant — deliberately NOT
-    // the same value as Claude's TRANSCRIPT_FRESH_WINDOW anymore.
     assert_eq!(
         cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Grok),
         cas_observe::transcript_evidence::GROK_TRANSCRIPT_FRESH_WINDOW
@@ -880,8 +874,6 @@ pub fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
         ),
         "Codex transcript active within 5m window must NOT confirm stall"
     );
-    // cas-7e85: TRANSCRIPT_FRESH_WINDOW widened 60s -> 3min, so this
-    // sub-case needs an age past 3min (not 120s) to still confirm for Claude.
     let past_claude_window = std::time::Duration::from_secs(200);
     assert!(
         transcript_confirms_stall_for_age(

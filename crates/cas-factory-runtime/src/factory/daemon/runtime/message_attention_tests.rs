@@ -708,8 +708,8 @@ pub fn gh_1196_cancelled_task_no_longer_needs_attention() {
     );
 }
 
-// A handed-off Codex row can lack a usable transcript binding. The watchdog
-// must distinguish later authored action from transport alone (cas-0cdaa).
+// A handed-off Codex row can lack a usable transcript binding. The watchdog must distinguish later
+// authored action from transport alone.
 pub fn handed_off_row(f: &Fixture, source: &str, target: &str) -> i64 {
     let agents = open_agent_store(&f.cas_dir).unwrap();
     let mut worker = agents.get("worker-id").unwrap();

@@ -3,11 +3,10 @@ use super::{enqueue_stall_nudge_prompt, relay_delivery_events};
 use crate::factory::daemon::{imports::*, runtime};
 
 impl FactoryDaemon {
-    /// cas-d2a2: retract stale alerts from the supervisor's Teams inbox as a
-    /// job (factory loop v2 §4.3). The decision comes from a fresh read
-    /// issued for it on the queue jobs' read connection, never the cached
-    /// director snapshot (app/mod.rs:1541–1547); only the exact rows judged
-    /// stale are removed, under the inbox lock.
+    /// Retract stale alerts from the supervisor's Teams inbox as a job (factory loop v2 §4.3). The
+    /// decision comes from a fresh read issued for it on the queue jobs' read connection, never
+    /// the cached director snapshot (app/mod.rs:1541–1547); only the exact rows judged stale are
+    /// removed, under the inbox lock.
     pub(in super::super) fn submit_supervisor_inbox_retraction(&mut self) {
         let Some(teams) = self.teams.as_ref() else {
             return;
@@ -29,8 +28,6 @@ impl FactoryDaemon {
 }
 
 impl FactoryDaemon {
-    /// One loop pass's share of the two-second director refresh (cas-ee9ab).
-    /// Returns true when a director read was applied.
     #[cfg(any(test, feature = "test-support"))]
     pub(in super::super) async fn director_refresh_pass(
         &mut self,
@@ -170,8 +167,8 @@ impl FactoryDaemon {
         refreshed
     }
 
-    /// Last resort when the job runtime could not start its lanes: revalidate
-    /// against a read on this pass, as before cas-ee9ab.
+    /// Last resort when the job runtime could not start its lanes: revalidate against a read on
+    /// this pass, as.
     async fn deliver_without_jobs(
         &mut self,
         refresh: &mut runtime::director_refresh::DirectorRefresh,
@@ -238,8 +235,7 @@ impl FactoryDaemon {
         crate::factory::app::timed_refresh_step("notify events", || self.app.notify_events(&delivery_events));
         crate::factory::app::timed_refresh_step("worker availability relay", || self.relay_worker_availability());
         crate::factory::app::timed_refresh_step("auth-failure relay", || self.relay_auth_failed_workers());
-        // cas-4143: answer (or surface) teammate permission
-        // requests Claude parked for a lead nobody plays.
+        // Answer (or surface) teammate permission requests Claude parked for a lead nobody plays.
         crate::factory::app::timed_refresh_step("permission relay", || self.relay_worker_permission_requests());
         crate::factory::app::timed_refresh_step("correlated deaths relay", || self.relay_correlated_worker_deaths());
 
@@ -299,28 +295,8 @@ impl FactoryDaemon {
         crate::factory::app::timed_refresh_step("cloud push", || {
         });
 
-        // cas-ed6c: retract stale WorkerIdle-class alerts already
-        // queued in the supervisor's inbox — before injecting any
-        // NEW prompts this tick — using the SAME live snapshot
-        // just loaded for revalidation (no extra DB load). A
-        // `WorkerIdle` alert is revalidated against live state
-        // only at the instant it's written; if the named worker
-        // gained a real assignment before the recipient's next
-        // turn boundary (Claude Code only polls its inbox then,
-        // and `read` is never flipped by production code — see
-        // `InboxMessage::retract_worker` doc), the written row
-        // just sits there, stale, with nothing to catch it. This
-        // is the live-evidence-quoted-a-superseded-tip class of
-        // bug (three workers announced idle/ready ~7 minutes
-        // after each had a genuine InProgress assignment).
-        //
-        // cas-d2a2 (factory loop v2 §4.3): the sweep is a job. The decision
-        // comes from a fresh read issued for it (RevalidateFresh, on the
-        // queue jobs' read connection), never the cached director snapshot
-        // (app/mod.rs:1541–1547). The merge-freshness checks (cas-e48f re-reads
-        // the CURRENT epic tip) and the epic-completion check (cas-06ca) then
-        // run on the blocking lane, before the inbox lock is taken; missing
-        // state preserves every row.
+        // Claude Code only polls its inbox at the next turn boundary, so an already queued idle
+        // alert may be stale when Claude reads it.
         self.submit_supervisor_inbox_retraction();
 
         // Inject prompts (config already checked in generate_prompt)
@@ -460,7 +436,7 @@ impl FactoryDaemon {
         idle && pointers_idle
     }
 
-    /// Hand the latest epic-focus write to the store worker (cas-5e72).
+    /// Hand the latest epic-focus write to the store worker.
     pub(in super::super) fn flush_epic_focus_write(&mut self, store_worker: &runtime::store_worker::StoreWorker) {
         if let Some((path, workers)) = self.app.take_worker_roster_write() {
             store_worker.submit("worker roster metadata", move || {
@@ -483,9 +459,9 @@ impl FactoryDaemon {
     /// supervisor wake through the queue, an unready worker pane through the
     /// queue, and other worker messages to the recipient's inbox or PTY.
     ///
-    /// `assignment` is the assignment state read off the loop with the
-    /// prompt's re-check (cas-4491f). `None` reads it here: only the paths
-    /// that run without job lanes (no runtime, or shutdown) pass `None`.
+    /// `assignment` is the assignment state read off the loop with the prompt's re-check. `None`
+    /// reads it here: only the paths that run without job lanes (no runtime, or shutdown) pass
+    /// `None`.
     pub(super) async fn inject_director_prompt(
         &mut self,
         prompt: crate::factory::director::Prompt,
@@ -539,10 +515,6 @@ impl FactoryDaemon {
                 );
                 return;
             }
-            // Task mutations and director snapshots share one durable
-            // assignment row; a late tick cannot duplicate the wake. The row
-            // is written on the store worker (cas-4491f). If that write fails
-            // the wake goes to the durable queue rather than being lost.
             AssignmentRead::Task(task) => {
                 let cas_dir = self.app.cas_dir().to_path_buf();
                 let session = self.session_name.clone();
@@ -567,9 +539,6 @@ impl FactoryDaemon {
                 });
                 return;
             }
-            // Review M4 (GH #682): the re-check never read this wake's task.
-            // Read it, check it and write its row on the store worker; a
-            // wake that is not an assignment after all is delivered as usual.
             AssignmentRead::Unread
                 if crate::prompt_revalidation::assignment_solicited_task_id(&prompt.text)
                     .is_some() =>
@@ -583,24 +552,15 @@ impl FactoryDaemon {
             }
             AssignmentRead::NotAssignment | AssignmentRead::Unavailable | AssignmentRead::Unread => {}
         }
-        // Every supervisor director wake needs one attributed row, including
-        // a ready Claude inbox. The queue owns normal busy/draft gating and
-        // re-checks retraction context after any delivery delay.
-        // cas-ae6d (GH #100): a loss-intolerant worker prompt (today:
-        // the assignment wake-up) bound for a PTY pane that is
-        // not ready for injection goes to the durable
-        // prompt_queue instead of being written into a pane
-        // that silently swallows it during harness startup.
-        // The director lane has no readiness gate and no
-        // retry; the queue lane has both. Claude-under-teams
-        // recipients are unaffected — their inbox write is
-        // durable by construction, which is exactly why the
-        // same assignment woke a claude worker while codex
+        // Every supervisor director wake needs one attributed row, including a ready Claude inbox.
+        // The queue owns normal busy/draft gating and re-checks retraction context after any
+        // delivery delay. A loss-intolerant worker prompt (today: the assignment wake-up) bound
+        // for a PTY pane that is not ready for injection goes to the durable prompt_queue instead
+        // of being written into a pane that silently swallows it during harness startup. The
+        // director lane has no readiness gate and no retry; the queue lane has both.
+        // Claude-under-teams recipients are unaffected — their inbox write is durable by
+        // construction, which is exactly why the same assignment woke a claude worker while codex
         // workers were left idle.
-        //
-        // cas-4491f: the queue write runs on the store worker. A write that
-        // fails there is logged; injecting into a pane that is not ready
-        // would only be swallowed by its startup input buffer.
         if prompt.target == "supervisor" || prompt.target == self.app.supervisor_name()
             || crate::supervisor_message_wakes::quiet(&prompt.text)
             || self.route_director_prompt_to_queue(&prompt)
@@ -612,16 +572,12 @@ impl FactoryDaemon {
             return;
         }
         let inject_started = std::time::Instant::now();
-        // Recipient-aware routing (cas-b68a): a director event aimed
-        // at a Codex agent must reach its PTY, not a Claude inbox.
         let inject_result = self
             .deliver_to_worker(
                 &prompt.target,
                 runtime::teams::DIRECTOR_AGENT_NAME,
                 &prompt.text,
                 None,
-                // D-4 (cas-405f): pass the director's config.json color so
-                // the inbox bubble matches the registered team entry.
                 Some(runtime::teams::DIRECTOR_AGENT_COLOR),
                 prompt.retract_worker.as_deref(),
                 prompt.retract_task.as_deref(),

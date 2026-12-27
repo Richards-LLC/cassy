@@ -3,9 +3,7 @@ use crate::handlers::*;
 use cas_store::PromptQueueStore;
 
 
-/// Combine the factory turn-start context with whatever the normal capture
-/// path produced (cas-7a01).
-///
+/// Combine the factory turn-start context with whatever the normal capture path produced.
 /// The factory block goes first: it is the only part of the output that can
 /// carry an instruction the agent has not seen yet.
 fn merge_prompt_context(factory_context: String, base: HookOutput) -> HookOutput {
@@ -32,9 +30,9 @@ pub(crate) fn is_operator_terminal_prompt(input: &HookInput, prompt: &str) -> bo
     !is_harness_prompt(prompt)
 }
 
-/// cas-131a: an hour of work was due at a meeting the supervisor treated as
-/// passing context. A scheduled event the operator names is a deadline to
-/// look up, whether typed in the pane or sent from Commander.
+/// An hour of work was due at a meeting the supervisor treated as passing context. A scheduled
+/// event the operator names is a deadline to look up, whether typed in the pane or sent from
+/// Commander.
 pub(crate) fn meeting_lookup(text: &str) -> Option<&'static str> {
     const EVENTS: &[&str] = &[
         "meeting", "meetings", "demo", "demos", "presentation", "standup",
@@ -59,23 +57,6 @@ pub fn handle_user_prompt_submit(
     cas_root: Option<&Path>,
 ) -> Result<HookOutput, MemError> {
     crate::timings::supervisor_launch_mark("first_prompt");
-    //
-    // cas-7a01 (GH #155): this is the *only* place in Cassy that reads the
-    // prompt queue back and puts it in front of a recipient. Before it existed
-    // the daemon's delivery had no counterpart, so a non-urgent message to an
-    // idle Claude worker was written to an inbox file and never surfaced —
-    // across turns the worker took.
-    //
-    // cas-78d3 (GH #165): this block now runs BEFORE the empty-prompt early
-    // return, which used to sit at the top of this function. That ordering was
-    // the third and worst instance of the same mistake: an unrelated capture
-    // precondition ("is this prompt worth recording?") silently decided
-    // whether a factory agent's mail got delivered at all. Combined with the
-    // `prompt` vs `user_prompt` field-name mismatch it made the answer "no" on
-    // every real Claude turn, which is why `acked_via = 'hook_surfaced'` had
-    // never once been written by a live session. Surfacing must not depend on
-    // the prompt: a blank or absent prompt is still a turn the recipient is
-    // taking, and mail withheld from it is mail withheld indefinitely.
     let is_factory = crate::harness_policy::is_factory_agent(input);
     let is_supervisor = is_factory && crate::harness_policy::is_supervisor(input);
     // gate[N-82 notice]: Inbox turn-start block
@@ -84,10 +65,9 @@ pub fn handle_user_prompt_submit(
     } else {
         String::new()
     };
-    // cas-a1ed: a turn whose prompt is a Teams copy Claude Code rendered
-    // delivered that row. Record it after the "already shown" read above, so
-    // no later tool boundary shows it again (cas-7bfa does the same for a
-    // turn that fires no UserPromptSubmit).
+    // A turn whose prompt is a Teams copy Claude Code rendered delivered that row. Record it after
+    // the "already shown" read above, so no later tool boundary shows it again ( does the same for
+    // a turn that fires no UserPromptSubmit).
     if is_factory && let Some(root) = cas_root {
         super::factory_inbox::record_turn_prompt_envelopes(
             root,
@@ -159,9 +139,9 @@ pub fn handle_user_prompt_submit(
 }
 
 /// Attribution capture + context/preference extraction: the historical body of
-/// [`handle_user_prompt_submit`], unchanged. Split out (cas-7a01) so the
-/// factory turn-start context can be merged into whatever it returns instead
-/// of every early `HookOutput::empty()` silently discarding surfaced mail.
+/// [`handle_user_prompt_submit`], unchanged. Split out so the factory turn-start context can be
+/// merged into whatever it returns instead of every early `HookOutput::empty` silently discarding
+/// surfaced mail.
 fn handle_user_prompt_submit_capture(
     input: &HookInput,
     cas_root: Option<&Path>,
@@ -233,9 +213,6 @@ fn handle_user_prompt_submit_capture(
 
                 // gate[N-89 notice]: Auto-detected preference
                 if rule_store.add(&rule).is_ok() {
-                    // Return context to inform the user about the created rule.
-                    // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — was
-                    // hardcoded to mcp__cas__.
                     let prefix = crate::harness_policy::own_tool_prefix();
                     let msg = format!(
                         "\n<system-reminder>\n📝 Auto-detected preference from your message: \"{}\"\n   Created rule {} (scope: {}). Use `{prefix}rule action=helpful id={}` to confirm and promote to active.\n</system-reminder>",
@@ -551,7 +528,6 @@ If this is NOT a preference to remember, respond with: null"#
         return Ok(None);
     }
 
-    // Parse JSON response
     let json_str = response_text
         .find('{')
         .and_then(|start| {

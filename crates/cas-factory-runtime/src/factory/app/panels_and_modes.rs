@@ -549,7 +549,6 @@ impl FactoryApp {
         let filename = format!("{timestamp}.json");
         let filepath = feedback_dir.join(&filename);
 
-        // Build feedback JSON
         let feedback = serde_json::json!({
             "timestamp": chrono::Utc::now().to_rfc3339(),
             "category": self.feedback_category.as_str(),
@@ -602,7 +601,6 @@ impl FactoryApp {
             }
         };
 
-        // Get the old (HEAD) file content via git show
         let old_content = crate::bounded_process::Command::new("git")
             .args(["show", &format!("HEAD:{file_path}")])
             .current_dir(source_path)
@@ -625,7 +623,6 @@ impl FactoryApp {
     fn load_changes_dialog_diff(&mut self, source_path: &std::path::Path, file_path: &str) {
         self.changes_dialog_diff.clear();
 
-        // Run git diff for the file
         let output = crate::bounded_process::Command::new("git")
             .args(["diff", "HEAD", "--", file_path])
             .current_dir(source_path)

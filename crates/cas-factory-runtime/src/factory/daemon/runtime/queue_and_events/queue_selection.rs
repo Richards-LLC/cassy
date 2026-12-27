@@ -12,9 +12,9 @@ fn target_repo_root(cas_dir: &std::path::Path, target: &cas_types::WorkTarget) -
         .map(|repo| repo.repo_root)
 }
 
-/// Withdraw obsolete task alarms at the probe cadence, even for a busy pane.
-/// Whether a daemon stall nudge's worker no longer holds its task (read
-/// only; the withdrawal is a stamp). cas-786a6: read in the selecting job.
+/// Withdraw obsolete task alarms at the probe cadence, even for a busy pane. Whether a daemon
+/// stall nudge's worker no longer holds its task (read only; the withdrawal is a stamp). Read in
+/// the selecting job.
 fn stall_nudge_task_stale(
     tasks: &dyn cas_store::TaskStore,
     row: &cas_store::QueuedPrompt,
@@ -499,9 +499,9 @@ pub fn run_queue_select(
         selection.rows = rows;
         selection.facts = facts;
     }
-    // cas-7aca: a Codex supervisor has no turn-start hook, so its typed wake
-    // carries the snapshot. Rendered here, off the control lane, and only
-    // when a supervisor row can become a wake (cas-7a05): whole rows carry none.
+    // A Codex supervisor has no turn-start hook, so its typed wake carries the snapshot. Rendered
+    // here, off the control lane, and only when a supervisor row can become a wake : whole rows
+    // carry none.
     if request.supervisor_cli == cas_mux::SupervisorCli::Codex
         && selection.rows.iter().any(|row| {
             (row.target == "supervisor" || row.target == request.supervisor_name)
@@ -522,9 +522,8 @@ pub fn run_queue_select(
     Ok(selection)
 }
 
-/// Whether the operator half of a selection has a reply to read or a notice to
-/// adopt (cas-1d2a). Reads only. An error counts as pending, so the writer hop
-/// then does what it always did.
+/// Whether the operator half of a selection has a reply to read or a notice to adopt. Reads only.
+/// An error counts as pending, so the writer hop then does what it always did.
 fn operator_work_pending(
     request: &super::super::prompt_queue_jobs::QueueSelectRequest,
     queue: &dyn cas_store::PromptQueueStore,
@@ -549,7 +548,7 @@ fn operator_work_pending(
         .map_or(true, |pending| !pending.is_empty())
 }
 
-/// cas-20ac: collapse task-free duplicate worker deaths. Runs on the writer.
+/// Collapse task-free duplicate worker deaths. Runs on the writer.
 fn coalesce_worker_deaths(
     cas_dir: &std::path::Path,
     queue: &dyn cas_store::PromptQueueStore,

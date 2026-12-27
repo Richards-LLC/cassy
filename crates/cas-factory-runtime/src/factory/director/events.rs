@@ -28,7 +28,7 @@ use chrono::{DateTime, Utc};
 /// idled 11–12 h overnight while the page re-fired into a pane nobody read.
 pub const SUPERVISOR_IDLE_OPERATOR_PAGE_SECS: i64 = 2 * 60 * 60;
 
-/// cas-979c: prefix of the wake-once key an idle factory's ready-task set gets.
+/// Prefix of the wake-once key an idle factory's ready-task set gets.
 const IDLE_READY_WORK_KEY_PREFIX: &str = "idle-ready-work:";
 
 /// Concrete next action the supervisor owns while a focused epic is stalled.
@@ -584,12 +584,11 @@ pub fn supervisor_actionable_state_with_classifiers(
         .or_else(|| idle_factory_ready_work_state(data, supervisor_name))
 }
 
-/// cas-47d4: no agent but the supervisor is live and a task `task action=start`
-/// would accept waits unassigned, focused epic or not. The wake is the
-/// supervisor's cue to staff it. cas-bff7: like every stall state it stays
-/// silent while the operator holds the next move (open ask, standby, project
-/// hold) or a supervisor reminder falls due within the stall interval; a full
-/// worker pool is checked at delivery.
+/// No agent but the supervisor is live and a task `task action=start` would accept waits
+/// unassigned, focused epic or not. The wake is the supervisor's cue to staff it. Like every stall
+/// state it stays silent while the operator holds the next move (open ask, standby, project hold)
+/// or a supervisor reminder falls due within the stall interval; a full worker pool is checked at
+/// delivery.
 fn idle_factory_ready_work_state(
     data: &DirectorData,
     supervisor_name: &str,
@@ -751,12 +750,6 @@ pub const RECENT_ACTIVITY_SECS: i64 = 120;
 /// worker finishes one task and immediately claims the next) without
 /// emitting a spurious "worker idle" prompt to the supervisor, and short
 /// enough that genuinely idle workers are still surfaced quickly.
-///
-/// Before this threshold existed, a single refresh landing inside the
-/// sub-second gap between a worker closing task X and starting task Y would
-/// emit `WorkerIdle` immediately, producing apparent out-of-order delivery
-/// ("idle notification arrived before the claim") even though the worker
-/// was already working. See task cas-f9e8.
 const IDLE_CONSECUTIVE_TICKS: u32 = 2;
 
 /// A newly registered worker is expected to be taskless while the supervisor
@@ -968,10 +961,9 @@ pub fn run_worker_health_probe(
     }
 }
 
-/// cas-9bf6: the stall verdict and the activity it saw, from the transcript
-/// signals plus `worker_status` execution evidence `(executing, scoped edit/commit
-/// age)`. A worker executing, editing or committing inside the window is active,
-/// not stalled.
+/// The stall verdict and the activity it saw, from the transcript signals plus `worker_status`
+/// execution evidence `(executing, scoped edit/commit age)`. A worker executing, editing or
+/// committing inside the window is active, not stalled.
 fn stall_verdict(
     transcript_confirms: bool,
     age: Option<Duration>,
@@ -1265,11 +1257,10 @@ impl DirectorEventDetector {
         }
     }
 
-    /// (cas-73b89) A released worker that has an in-progress task, has done
-    /// nothing since its release for the stall threshold, and has no pending
-    /// reminder or message to wake it will not resume on its own. Returns the
-    /// seconds since release once, when that becomes true; any activity after
-    /// the release ends the watch.
+    /// A released worker that has an in-progress task, has done nothing since its release for the
+    /// stall threshold, and has no pending reminder or message to wake it will not resume on its
+    /// own. Returns the seconds since release once, when that becomes true; any activity after the
+    /// release ends the watch.
     fn released_worker_unwoken(
         &mut self,
         data: &DirectorData,
@@ -1663,16 +1654,6 @@ impl DirectorEventDetector {
             .collect();
 
         // Detect task assignments (task now has assignee that it didn't before).
-        //
-        // Terminal-status guard (cas-177f): only emit `TaskAssigned` when the
-        // new status is actionable. Closed and Blocked tasks must never
-        // generate dispatch prompts, even if they somehow leak into
-        // `new_state.tasks` via a data-loading bug or future refactor. This
-        // also supersedes the older
-        // `bugfix_director_dispatches_blocked_tasks` memory — the `ready_tasks`
-        // bucket in `crates/cas-factory/src/director.rs` still conflates
-        // `Open | Blocked`, so without this guard blocked assignments would
-        // still be dispatched.
         for (task_id, (new_status, new_assignee)) in &new_state.tasks {
             if let Some(assignee) = new_assignee {
                 let dispatchable = matches!(new_status, TaskStatus::Open | TaskStatus::InProgress);
@@ -1887,16 +1868,6 @@ impl DirectorEventDetector {
                 self.idle_transition_at.remove(&resolved_name);
                 self.idle_handled_by_supervisor.remove(&resolved_name);
 
-                // Stall detection (cas-9829): heartbeat alone cannot tell a
-                // healthy in-progress worker from one that printed a plan and
-                // stopped — a worker can heartbeat every tick while producing
-                // zero tool calls/file edits/commits for the task it holds.
-                // Require BOTH signals to diverge: a fresh heartbeat (the
-                // worker process is alive) AND a `latest_activity` timestamp
-                // older than `stall_threshold_secs` (it has genuinely gone
-                // quiet, not just mid-turn). When either signal is absent
-                // (no heartbeat data, no activity ever recorded) the gate
-                // stays inactive rather than guessing.
                 let has_fresh_heartbeat = agent
                     .last_heartbeat
                     .map(|hb| {
@@ -1955,22 +1926,17 @@ impl DirectorEventDetector {
                 }
                 if has_fresh_heartbeat {
                     if let Some(elapsed) = stalled_elapsed_secs {
-                        // cas-728b / cas-ab80: confirm against transcript
-                        // mtime — the same liveness signal `cas factory
-                        // is-wedged` reads, using the same harness-specific
-                        // activity_fresh_window — before firing/escalating.
-                        // A transcript written within that window means the
-                        // worker is actively producing output (reading,
-                        // reasoning, tool calls) even though no
-                        // checkpoint-class event has landed; the
-                        // checkpoint-age signal alone can't tell that apart
-                        // from a genuine stall. Re-consulted every tick a
-                        // candidate is seen, so it also debounces repeat
-                        // alerts for a worker that's confirmed alive —
-                        // it never re-enters the `stalled_elapsed_secs`
-                        // branch while its transcript stays fresh.
-                        // cas-223f: `None` is a probe still running off the
-                        // loop; leave the streak as it is until it lands.
+                        // Confirm against transcript mtime — the same liveness signal `cas factory
+                        // is-wedged` reads, using the same harness-specific activity_fresh_window
+                        // — before firing/escalating. A transcript written within that window
+                        // means the worker is actively producing output (reading, reasoning, tool
+                        // calls) even though no checkpoint-class event has landed; the
+                        // checkpoint-age signal alone can't tell that apart from a genuine stall.
+                        // Re-consulted every tick a candidate is seen, so it also debounces repeat
+                        // alerts for a worker that's confirmed alive — it never re-enters the
+                        // `stalled_elapsed_secs` branch while its transcript stays fresh. `None`
+                        // is a probe still running off the loop; leave the streak as it is until
+                        // it lands.
                         let confirmed = self.transcript_confirms_stall(&resolved_name, task_id, now_utc, effective_threshold);
                         if confirmed == Some(false) {
                             self.stall_nudged.remove(&agent.id);
@@ -1986,10 +1952,6 @@ impl DirectorEventDetector {
                             )
                         {
                             // gate[W-05 watchdog]: WorkerStalled nudge to the worker
-                            // First detection in this streak: auto-nudge the
-                            // worker (re-inject the task prompt) before
-                            // paging the supervisor — a single re-poke often
-                            // unsticks these (see bug report cas-9829).
                             self.stall_episode_start.insert(resolved_name.clone(), effective_activity_ts.unwrap());
                             events.push(DirectorEvent::WorkerStalled {
                                 worker: resolved_name.clone(),
@@ -2080,18 +2042,10 @@ impl DirectorEventDetector {
             }
 
             if agent.pending_messages > 0 {
-                // Worker has unread messages in the prompt queue — don't count
-                // this tick as idle. A freshly spawned worker appears task-less
-                // before it has polled its first assignment; firing `WorkerIdle`
-                // here would cause the supervisor to re-assign on top of the
-                // queued message (spawn race, cas-afb7). Reset the streak so the
-                // counter only starts accumulating after the queue is drained.
                 self.consecutive_idle_ticks.remove(&agent.id);
                 continue;
             }
 
-            // Fresh-heartbeat + recent-activity gate (cas-4038).
-            //
             // A CC agent sends heartbeats on every tool call. Between turns the
             // agent has `current_task = None` (no active lease) but is still
             // alive and may have uncommitted work. If the worker's heartbeat is
@@ -2245,10 +2199,6 @@ impl DirectorEventDetector {
                     &data.in_progress_tasks,
                     &data.ready_tasks,
                 ) {
-                    // A tracked epic that has since been closed/deleted is
-                    // treated as vacant so a legitimate new Open-with-branch
-                    // epic can take over instead of the UI freezing on a
-                    // ghost id (cas-4181 adversarial finding).
                     let cur_still_exists = current_epic_id
                         .map(|cur| data.epic_tasks.iter().any(|e| e.id == cur))
                         .unwrap_or(false);
@@ -2405,11 +2355,9 @@ impl DirectorEventDetector {
 
     /// Check if an agent name is a **worker** in this factory session.
     ///
-    /// Unlike `is_factory_agent_name`, this explicitly excludes the supervisor /
-    /// primary agent. Use this wherever the intent is "this is one of MY workers"
-    /// and the supervisor receiving the event would be wrong — e.g. the WorkerIdle
-    /// path (cas-b67d / cas-c790).
-    ///
+    /// Unlike `is_factory_agent_name`, this explicitly excludes the supervisor / primary agent.
+    /// Use this wherever the intent is "this is one of MY workers" and the supervisor receiving
+    /// the event would be wrong — e.g. The WorkerIdle path.
     /// The explicit `!= supervisor_name` guard is defense-in-depth: even if the
     /// supervisor's name ends up in `worker_names` via a resume/reconnect path that
     /// doesn't go through `add_worker`, this check prevents a spurious WorkerIdle
@@ -2427,25 +2375,17 @@ impl DirectorEventDetector {
     }
 }
 
-/// (cas-728b / cas-de95) Pure decision given an already-resolved transcript path
-/// and the worker's harness: `false` means do **not** fire a stalled nudge
-/// (worker still producing output, **or** transcript telemetry is unavailable
-/// so absence is not evidence); `true` means a **resolved, cold** transcript
+/// Pure decision given an already-resolved transcript path and the worker's harness: `false` means
+/// do **not** fire a stalled nudge (worker still producing output, **or** transcript telemetry is
+/// unavailable so absence is not evidence); `true` means a **resolved, cold** transcript
 /// corroborates the checkpoint-age stall candidate.
-///
-/// cas-de95: missing/unresolvable path returns `false` — treating telemetry
-/// absence as a stall confirmation was the live false-nudge failure mode for
-/// Codex/Claude workers with unresolved rollouts/transcripts.
-///
-/// cas-ab80: freshness window is harness-specific via
-/// [`activity_fresh_window`],
-/// matching `is-wedged`.
-///
-/// cas-7e85: also consults
-/// [`transcript_has_in_flight_tool_call`]
-/// — the SAME function `cas factory is-wedged` uses — so an outstanding
-/// tool call (e.g. a worker sleeping on a backgrounded `cargo test`) never
-/// confirms a stall here while is-wedged would call the worker Alive.
+/// Missing/unresolvable path returns `false` — treating telemetry absence as a stall confirmation
+/// was the live false-nudge failure mode for Codex/Claude workers with unresolved
+/// rollouts/transcripts.
+/// Freshness window is harness-specific via [`activity_fresh_window`], matching `is-wedged`.
+/// Also consults [`transcript_has_in_flight_tool_call`] — the SAME function `cas factory
+/// is-wedged` uses — so an outstanding tool call (e.g. A worker sleeping on a backgrounded `cargo
+/// test`) never confirms a stall here while is-wedged would call the worker Alive.
 fn transcript_confirms_stall_for_path(
     transcript_path: Option<&std::path::Path>,
     cli: cas_mux::SupervisorCli,
@@ -2475,19 +2415,6 @@ fn transcript_confirms_stall_for_path_with_background(
     )
 }
 
-/// (cas-09d0 / cas-de95 / cas-ab80 / cas-7e85) Pure core of the confirmation
-/// decision.
-///
-/// - `in_flight_tool_call == true` → **never** confirm (AC1: an outstanding
-///   call proves the worker is actively waiting on real work, regardless of
-///   transcript age — checked first, short-circuiting the age comparison).
-/// - `Some(age < fresh_window)` → not stalled (fresh transcript)
-/// - `Some(age ≥ fresh_window)` → confirm stall (cold transcript is positive evidence)
-/// - `None` → **do not confirm** (unresolved/missing telemetry is not starvation)
-///
-/// `fresh_window` must come from
-/// [`activity_fresh_window`]
-/// (or the same constants) so director and is-wedged agree.
 #[cfg(any(test, feature = "test-support"))]
 fn transcript_confirms_stall_for_age(
     age: Option<Duration>,

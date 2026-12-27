@@ -31,8 +31,7 @@ fn factory_session_for_mux() -> Option<String> {
     std::env::var("CAS_FACTORY_SESSION").ok()
 }
 
-/// cas-dc08 (N1): fallback names skip registry overlaps and a supplied
-/// supervisor's name.
+/// Fallback names skip registry overlaps and a supplied supervisor's name.
 fn fallback_reject<'a>(
     supervisor: Option<&'a str>,
     registry: Option<&'a crate::factory_isolation::WorkerNameRegistry>,
@@ -40,9 +39,9 @@ fn fallback_reject<'a>(
     move |name| supervisor == Some(name) || registry.is_some_and(|names| names.overlap(name).is_some())
 }
 
-/// cas-dc08 (N1): the daemon's names for a fleet whose launcher supplied
-/// none. Generated names skip any that would share a registered worker's or a
-/// factory branch's namespace, and an unreadable registry stops the launch.
+/// The daemon's names for a fleet whose launcher supplied none. Generated names skip any that
+/// would share a registered worker's or a factory branch's namespace, and an unreadable registry
+/// stops the launch.
 fn fallback_names(
     cas_dir: &std::path::Path,
     cwd: &std::path::Path,
@@ -199,9 +198,6 @@ impl FactoryApp {
             crate::theme::register_agent_color(name, &tc.agent_color);
         }
 
-        // If a resolved supervisor spec is present (from the cascade resolver),
-        // override the scalar supervisor fields so Mux::factory uses the right
-        // CLI/model/effort for the supervisor pane (cas-1948).
         let (supervisor_cli, supervisor_model, supervisor_effort) =
             if let Some(ref sup_spec) = config.resolved_supervisor_spec {
                 let effort_str = sup_spec

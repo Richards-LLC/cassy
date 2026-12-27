@@ -33,8 +33,8 @@ impl WriteMode {
     }
 }
 
-/// The paths of a project that no agent may write (GH #1182): the operator
-/// policy directory and the config files that hold the write roots.
+/// The paths of a project that no agent may write : the operator policy directory and the config
+/// files that hold the write roots.
 pub(crate) fn protected_policy_paths(cas_root: &Path) -> Vec<PathBuf> {
     vec![
         cas_root.join("operator"),

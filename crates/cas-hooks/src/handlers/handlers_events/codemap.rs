@@ -40,7 +40,6 @@ pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
         None => return,
     };
 
-    // Check if this is a git commit command
     let command = match tool_input.get("command").and_then(|v| v.as_str()) {
         Some(cmd) => cmd,
         None => return,
@@ -65,7 +64,6 @@ pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
         CommitOutcome::NotCreated | CommitOutcome::Unreported => return,
     };
 
-    // Run git diff-tree to find structural changes (A/D/R only)
     let changes = match get_structural_changes(&input.cwd, &commit_hash) {
         Some(c) if !c.is_empty() => c,
         _ => return, // No structural changes or error
@@ -539,11 +537,10 @@ fn query_structural_history(
 
 /// Map NUL-delimited `git log --name-status -z` output onto codemap changes.
 ///
-/// The wire-format parsing lives in [`crate::git_log::parse_name_status_z`],
-/// shared with the structural git-history walker (cas-7a21) so there is exactly
-/// one NUL-safe parser in the tree. What stays here is codemap-specific policy:
-/// keep only A/D/R, and deduplicate across commits because the caller wants a
-/// set of drifted paths, not a per-commit log.
+/// The wire-format parsing lives in [`crate::git_log::parse_name_status_z`], shared with the
+/// structural git-history walker so there is exactly one NUL-safe parser in the tree. What stays
+/// here is codemap-specific policy: keep only A/D/R, and deduplicate across commits because the
+/// caller wants a set of drifted paths, not a per-commit log.
 fn parse_git_log_nul_output(raw: &str) -> Option<Vec<CodemapChange>> {
     let mut changes = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -780,9 +777,9 @@ mod tests {
         assert!(msg.contains("Run `/codemap`"));
     }
 
-    /// cas-b114: the compact rendering must be size-stable (no file list) and
-    /// still carry the count and the remediation command, so the SessionStart
-    /// budget can degrade it instead of the harness truncating the payload.
+    /// The compact rendering must be size-stable (no file list) and still carry the count and the
+    /// remediation command, so the SessionStart budget can degrade it instead of the harness
+    /// truncating the payload.
     #[test]
     fn compact_injection_drops_the_file_list_and_keeps_the_remediation() {
         let staleness = CodemapStaleness::SignificantlyStale {

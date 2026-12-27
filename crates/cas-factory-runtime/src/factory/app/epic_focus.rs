@@ -116,10 +116,9 @@ impl FactoryApp {
         self.write_epic_focus(None);
     }
 
-    /// Persist the session's epic focus (`None` clears it). With deferred
-    /// writes (the daemon, cas-5e72) this only records the write, replacing
-    /// any earlier one not yet handed off; the daemon runs it on its store
-    /// worker, in order, so the last focus change wins.
+    /// Persist the session's epic focus (`None` clears it). With deferred writes (the daemon) this
+    /// only records the write, replacing any earlier one not yet handed off; the daemon runs it on
+    /// its store worker, in order, so the last focus change wins.
     fn write_epic_focus(&mut self, epic_id: Option<String>) {
         let Some(session_name) = self.factory_session.as_deref() else {
             return;
@@ -153,8 +152,7 @@ impl FactoryApp {
         self.apply_epic_focus(focus);
     }
 
-    /// Adopt the session's epic focus (cas-4491f: as read by the snapshot
-    /// job, never on the loop).
+    /// Adopt the session's epic focus (as read by the snapshot job, never on the loop).
     pub(in crate::factory) fn apply_epic_focus(&mut self, focus: SessionEpicFocus) {
         self.session_focus = Some(focus.clone());
 
@@ -220,12 +218,6 @@ pub fn detect_epic_state(data: &DirectorData, preferred_epic_id: Option<&str>) -
         }
     }
 
-    // Fall back to open epics that have a branch set (auto-created branch).
-    // Prefer epics with active subtasks (in-progress > ready) over stale ones.
-    // This prevents stale cross-project epics from shadowing the active epic.
-    // The picker is shared with the runtime EpicStarted event detector so the
-    // two paths cannot disagree on which Open-with-branch epic is "best" —
-    // divergence there caused a mid-session hijack bug (see task cas-4181).
     if let Some(best) = crate::factory::director::pick_best_open_branch_epic(
         &data.epic_tasks,
         &data.in_progress_tasks,

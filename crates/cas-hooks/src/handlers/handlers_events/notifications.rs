@@ -10,8 +10,6 @@ pub fn handle_permission_request(
         None => return Ok(HookOutput::empty()),
     };
 
-    // FACTORY PERMISSION-REQUEST AUTO-APPROVE — belt #3 (cas-7f33)
-    //
     // In some Claude Code 2.1.x builds, PreToolUse `permissionDecision:"allow"`
     // does not pre-empt team-mode leader-escalation cleanly, and the decision
     // flow falls through to a PermissionRequest notification. The UG9 self-
@@ -22,11 +20,7 @@ pub fn handle_permission_request(
     //   - The PreToolUse hoist is gated on `cas_root.is_none()` because a
     //     second copy exists below the protection block to handle the
     //     `cas_root=Some` case after `.env`/credential denies have run.
-    //   - This handler has NO protection gates today (pre-cas-7f33 code
-    //     only did task-context/lease-based auto-approve). There is no
-    //     deny-first invariant to preserve, so the belt fires
-    //     unconditionally for factory agents — both `cas_root=None` and
-    //     `cas_root=Some` need the deadlock bypass whenever the
+    //   - Both `cas_root=None` and `cas_root=Some` need the deadlock bypass whenever the
     //     PermissionRequest path is reached.
     //   - Trade-off: the prior lease/task-context auto-approve (below)
     //     is short-circuited for factory agents on the 7 allowlisted
@@ -36,10 +30,6 @@ pub fn handle_permission_request(
     //     deny) to this handler, it MUST be hoisted above this belt or
     //     factory agents will bypass it. See FACTORY_AUTO_APPROVE_TOOLS
     //     doc comment in pre_tool.rs for the full consumer list.
-    //
-    // Runs BEFORE the cas_root check because the role needs no store access.
-    // Only a known role is approved: a blank or unrecognised CAS_AGENT_ROLE
-    // must leave the question with the operator (cas-9f8e).
     let is_factory_agent =
         crate::harness_policy::is_worker(input) || crate::harness_policy::is_supervisor(input);
     if is_factory_agent && FACTORY_AUTO_APPROVE_TOOLS.contains(&tool_name) {
@@ -167,7 +157,6 @@ pub fn handle_notification(
         _ => format!("Claude Code: {notification_type}"),
     };
 
-    // Send desktop notification (macOS)
     #[cfg(target_os = "macos")]
     {
         let _ = crate::bounded_process::Command::new("osascript")
@@ -424,8 +413,7 @@ pub fn handle_pre_compact(
 /// Compaction never waits longer than this for a supervisor's handoff.
 const HANDOFF_SAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// cas-36ded6aa: a failed or slow save is logged to the factory session log and
-/// compaction goes ahead.
+/// A failed or slow save is logged to the factory session log and compaction goes ahead.
 fn save_supervisor_handoff(input: &HookInput, cas_root: &Path) {
     let (done, saved) = std::sync::mpsc::channel();
     let (root, session) = (cas_root.to_path_buf(), input.session_id.clone());

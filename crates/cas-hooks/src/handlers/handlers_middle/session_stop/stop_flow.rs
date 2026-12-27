@@ -36,15 +36,12 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         None => return Ok(HookOutput::empty()),
     };
 
-    // cas-f3e3: Claude Code sets `stop_hook_active: true` when the session is
-    // ALREADY continuing because a previous Stop hook returned
-    // decision: "block". The harness's documented loop-prevention contract is
-    // that a Stop hook must not block again in that state — a blocker the model
-    // cannot clear by continuing (e.g. draft rules it will not review) would
-    // otherwise re-block on every stop, forever. Cassy blocks Stop in five places
-    // below and, until this change, declared and read the field nowhere, so it
-    // had no brake at all.
-    //
+    // Claude Code sets `stop_hook_active: true` when the session is ALREADY continuing because a
+    // previous Stop hook returned decision: "block". The harness's documented loop-prevention
+    // contract is that a Stop hook must not block again in that state — a blocker the model cannot
+    // clear by continuing (e.g. Draft rules it will not review) would otherwise re-block on every
+    // stop, forever. Cassy blocks Stop in five places below and, until this change, declared and
+    // read the field nowhere, so it had no brake at all.
     // Honest scope note: no live loop was ever reproduced. This wires the
     // documented brake; it is not a fix for a measured incident.
     let stop_is_reentrant = input.stop_hook_is_reentrant();
@@ -258,7 +255,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
     if obs_count > 0 {
         let session_short = &input.session_id[..8.min(input.session_id.len())];
 
-        // Check if this session already has summaries to avoid duplicates
         // session_entries already contains only this session's entries
         let has_activity_summary = session_entries
             .iter()
@@ -382,10 +378,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
             }
         }
 
-        // session-learn: 7-signal memory classifier (cas-6156 / EPIC cas-ebea)
-        // Gated on [memory] session_learn_auto = true in .cas/config.toml.
-        // The obs_count >= 5 guard mirrors the SKILL.md "< 5 tool calls = skip"
-        // floor so we never pay a model call on a trivial session.
         let session_learn_auto = config.memory.as_ref().is_some_and(|m| m.session_learn_auto);
 
         if session_learn_auto && obs_count >= 5 {

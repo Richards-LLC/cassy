@@ -126,11 +126,10 @@ fn worker_edit_targets(input: &HookInput) -> Vec<String> {
     }
 }
 
-/// cas-8dbe: a worker about to edit repository files claims them through
-/// Cassy Cloud, and learns when another session's worker already holds one.
-/// Claude gets the returned notes as PreToolUse context. Codex rejects that
-/// context, so its worker is messaged instead, once per file per window
-/// (cas-a30e9), and no note is returned.
+/// A worker about to edit repository files claims them through Cassy Cloud, and learns when
+/// another session's worker already holds one. Claude gets the returned notes as PreToolUse
+/// context. Codex rejects that context, so its worker is messaged instead, once per file per
+/// window, and no note is returned.
 fn worker_file_lease_notes(input: &HookInput, cas_root: &Path, codex: bool) -> Vec<String> {
     if !crate::harness_policy::is_worker(input) {
         return Vec::new();
@@ -433,7 +432,7 @@ fn apply_changelog_patch_hunk(text: &mut String, hunk: &mut Vec<(char, String)>)
     true
 }
 
-/// cas-d95c: the verifier's supported capped command for a task's named tests.
+/// The verifier's supported capped command for a task's named tests.
 fn verifier_rust_build_denial(what: &str, cas_root: Option<&Path>) -> String {
     let root = cas_root.map_or_else(|| "<cas root>".to_string(), |root| root.display().to_string());
     format!(
@@ -445,18 +444,16 @@ fn verifier_rust_build_denial(what: &str, cas_root: Option<&Path>) -> String {
     )
 }
 
-/// cas-3751a, cas-cd6b: text guards replaced by the worker OS sandbox
-/// (capability-guard stage A). While a Claude worker runs under the generated
-/// sandbox profile in shadow mode, these only record a would-deny for the Bash
-/// tool, where the OS enforces the same boundary. Write, Edit and other harness
-/// tools run outside the sandbox, so the guards keep refusing them.
-///
+/// Text guards replaced by the worker OS sandbox (capability-guard stage A). While a Claude worker
+/// runs under the generated sandbox profile in shadow mode, these only record a would-deny for the
+/// Bash tool, where the OS enforces the same boundary. Write, Edit and other harness tools run
+/// outside the sandbox, so the guards keep refusing them.
 /// A guard belongs here only when the sandbox denies the harm itself: the
 /// profile is a filesystem-write allowlist plus a network allowlist, and the
 /// bypass corpus proves write escapes only. H-22, H-28 and H-29 judge where a
 /// Bash command writes, and H-33 is narrowed to the secret names the profile
 /// denies. The kept anti-tamper rails and the process-signal rail stay out
-/// because no profile rule or corpus probe covers them (the decision of cas-cd6b):
+/// Because no profile rule or corpus probe covers them (the decision of ):
 /// - H-12: a role spoof is an environment change on the `cas` process.
 /// - H-11: operator-only `cas` actions (hub pairing, factory launch, holds, QA
 ///   overrides) act through the store, hub and daemon.
@@ -695,9 +692,6 @@ fn handle_pre_tool_use_checked(
         return Ok(HookOutput::with_pre_tool_permission("deny", &crate::gates::tag("H-09", reason)));
     }
 
-    // cas-d757 (GH #1219): operator-authenticated CLIs (vercel/neonctl) and their
-    // MCP tools are the supervisor's. Workers only; before auto-approval and
-    // the missing-root early return.
     // gate[H-10 pre-tool]: Worker-denied CLIs and MCP tools
     if let Some((production_rail, reason)) = super::worker_denied_tools::denial(input, tool_name, cas_root)
         && let Some(denial) = refuse(
@@ -710,9 +704,6 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // cas-3147 (GH #1169): write roots and grants are operator-only. Every
-    // harness tool call is an agent's, so the operator-only CLI is refused
-    // here for every role, before any auto-approval or root early return.
     // gate[H-11 pre-tool]: Operator-only policy commands
     // gate[H-12 pre-tool]: Role env tampering
     if tool_name == "Bash"
@@ -734,7 +725,7 @@ fn handle_pre_tool_use_checked(
         return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
     }
 
-    // cas-803f: a supervisor in a long foreground Bash call cannot hear the
+    // A supervisor in a long foreground Bash call cannot hear the
     // operator; such calls run in the background or go to a worker.
     // gate[H-49 pre-tool]: Supervisor long foreground Bash
     if let Some(reason) = super::supervisor_foreground::denial(input)
@@ -743,7 +734,7 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // cas-5495: a `while pgrep -f` loop matches its own shell and never ends;
+    // A `while pgrep -f` loop matches its own shell and never ends;
     // `cas wait` is the paved wait on a PID or a log marker.
     // gate[H-51 pre-tool]: Self-matching pgrep wait loop
     if let Some(reason) = super::wait_loop::warning(input)
@@ -752,7 +743,7 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // cas-2c0b8: a `gh` CI poll spends the shared quota on every pass; the
+    // A `gh` CI poll spends the shared quota on every pass; the
     // daemon's watcher answers a `ci_completed` reminder instead.
     // gate[H-58 pre-tool]: GitHub CI polling loop
     if let Some(reason) = super::wait_loop::gh_poll_warning(input)
@@ -796,7 +787,7 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // FACTORY PROCESS SIGNAL GUARD (cas-a290)
+    // FACTORY PROCESS SIGNAL GUARD
     // Native subagents inherit their parent's role. Pattern signals must be
     // refused for every factory role before Bash auto-approval, including a
     // supervisor's subagent: full argv can contain another worker's task text.
@@ -813,15 +804,12 @@ fn handle_pre_tool_use_checked(
         ));
     }
 
-    // WORKER COMMAND-SCOPE GUARDS (cas-eb39, cas-852a0)
-    //
     // A mutating `cargo fmt` selects Cargo targets rather than source paths,
     // and direct rustfmt follows child modules unless skip_children is set.
     // In a workspace that is not fmt-clean, either shape spills unrelated
     // changes. Workers use scoped format commands, and compile and test Rust
     // only through the capped `cas factory worker-check` runner, which holds
-    // the builder cap and host-pressure admission; raw cargo is refused
-    // (cas-b538, cas-23114).
+    // the builder cap and host-pressure admission.
     // Hoist this before the cas_root early return and factory Bash auto-allow so
     // an unscoped run always gets the loud, actionable refusal.
     if is_factory_agent && crate::harness_policy::is_worker(input) && tool_name == "Bash" {
@@ -863,9 +851,6 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // cas-d95c: a task-verifier subagent's Rust build runs on the shared host
-    // like a worker's. Plain Cargo there bypassed the builder cap and PSI
-    // admission; send it to the counted verifier lane at the bound head.
     // gate[H-04 pre-tool]: Verifier Rust build
     if tool_name == "Bash"
         && input.agent_type.as_deref() == Some("task-verifier")
@@ -879,8 +864,6 @@ fn handle_pre_tool_use_checked(
         return Ok(HookOutput::with_pre_tool_permission("deny", &crate::gates::tag("H-04", verifier_rust_build_denial(&what, cas_root))));
     }
 
-    // WORKER NEON PRODUCTION WRITE GUARD (cas-d8fc, GH #907)
-    //
     // A worker's Neon run_sql / run_sql_transaction that carries a write and
     // resolves to production (no branchId, or the recorded production branch)
     // is denied with the branch it resolved to. Reads and writes to other
@@ -902,13 +885,6 @@ fn handle_pre_tool_use_checked(
     }
 
     // SUPERVISOR DISCIPLINE: Block Agent(isolation="worktree") for supervisors
-    //
-    // Supervisors must spawn workers via `mcp__cas__factory spawn_workers`
-    // so worktrees are factory-tracked and garbage-collected. Raw `Agent` calls
-    // with `isolation: "worktree"` create worktrees Claude Code cleans up only
-    // on process exit — which leaks across Petrastella repos when the session
-    // is long-lived (see EPIC cas-7c88 / project_factory_worktree_leak).
-    //
     // Non-isolation Agent calls (Explore, code-review personas, task-verifier)
     // stay allowed — they're load-bearing for correctness verification.
     //
@@ -955,19 +931,10 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // WORKER COMMIT GUARD — HOISTED ABOVE cas_root check (cas-bea2, LAYER 1)
-    //
     // Must run before the hoisted FACTORY_AUTO_APPROVE block below. That
     // block returns "allow" for all Bash tool calls when cas_root=None,
     // which would bypass this guard. Placing it here ensures it fires on
     // both the cas_root=None and cas_root=Some paths.
-    //
-    // Intercepts `git commit` / `git merge` / `git push` from ALL factory workers
-    // (CAS_AGENT_ROLE=worker && CAS_FACTORY_MODE set), whether or not
-    // they have an isolated worktree (CAS_CLONE_PATH). Non-factory roles
-    // fall through silently. This prevents standalone-task workers that
-    // lack a CAS_CLONE_PATH from committing directly to main/master/staging
-    // in the shared primary checkout (cas-ba04).
     {
         let is_factory_worker_guard = crate::harness_policy::is_worker_from_env()
             && std::env::var("CAS_FACTORY_MODE").is_ok();
@@ -1030,7 +997,7 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // cas-2ee2 (GH #1023): a pull request merged on GitHub skips both Cassy
+    // A pull request merged on GitHub skips both Cassy
     // merge paths, and any agent holding a `gh` token can do it, so the raw
     // GitHub merge check (PR head CI, production receipt) applies to every role.
     // gate[H-25 pre-tool]: GitHub raw merge (PR CI and production receipt)
@@ -1144,16 +1111,6 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // Durable workspace contract (GH #196, GH #528). Factory file creation is
-    // intentionally narrow: the checked-out worktree, a configured durable
-    // artifacts root, an optional configured scratch root, and the
-    // harness-provided scratchpad are sanctioned.
-    // Supervisors may also write the harness's per-project file-memory tree;
-    // workers remain restricted to the original roots.
-    // A scratchpad may itself be under /tmp, but it is explicitly ephemeral
-    // and is rejected later if cited as close evidence.
-    // Read has no workspace write targets. Its read-specific guards still
-    // run on their original paths.
     if is_factory_agent && tool_name != "Read" {
         // `input.cwd` is the tool's current directory, not the worker's
         // registered checkout. Claude can report a nested cwd (and it may
@@ -1241,24 +1198,17 @@ fn handle_pre_tool_use_checked(
         .unwrap_or_default();
 
     // FACTORY MODE: clean up stranded legacy native SendMessage copies
-    //
-    // New messages use the dedicated coordination command. Keep this
-    // housekeeping for inert copies left by older auto-routing hooks.
-    // `is_factory_agent` already computed above for the hoisted
-    // cas_root=None auto-approve check (cas-7f33).
     if is_factory_agent {
-        // cas-7aa2 (GH #176): the auto-route below returns `allow`, so the
-        // harness's native SendMessage runs too and writes a second copy into
-        // THIS process's config-dir teams tree. When that tree is not the one
-        // the factory daemon delivers into (a worker spawned with an explicit
-        // `config_dir`), the copy is a dead letter that nothing consumes and
-        // retention never prunes. Sweep it inert here rather than in the
-        // auto-route itself: the native write happens AFTER the hook returns,
-        // so the only seam that can see it is a LATER hook invocation. This
-        // event fires on every intercepted tool call, so the stray is
-        // neutralised within a call or two of being written. Cheap: two stat()
-        // calls in the overwhelmingly common same-tree case, and a no-op
-        // whenever `config.json` says this IS the factory's tree.
+        // The auto-route below returns `allow`, so the harness's native SendMessage runs too and
+        // writes a second copy into THIS process's config-dir teams tree. When that tree is not
+        // the one the factory daemon delivers into (a worker spawned with an explicit
+        // `config_dir`), the copy is a dead letter that nothing consumes and retention never
+        // prunes. Sweep it inert here rather than in the auto-route itself: the native write
+        // happens AFTER the hook returns, so the only seam that can see it is a LATER hook
+        // invocation. This event fires on every intercepted tool call, so the stray is neutralised
+        // within a call or two of being written. Cheap: two stat calls in the overwhelmingly
+        // common same-tree case, and a no-op whenever `config.json` says this IS the factory's
+        // tree.
         reap_stranded_native_send_message_copies();
     }
 
@@ -1555,10 +1505,6 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // cas-beaf: a factory `Agent` verifier mints no handoff, so its verdict
-    // is recorded under the spawning session. While a bound verifier is
-    // still running on the dispatch, a second verifier's verdict cannot land
-    // once the first resolves it; refuse that spawn and name the running one.
     // gate[H-34 pre-tool]: Duplicate task-verifier
     if tool_name == "Agent"
         && is_factory_agent
@@ -1679,16 +1625,8 @@ fn handle_pre_tool_use_checked(
         return Ok(HookOutput::empty());
     }
 
-    // FACTORY MODE: Unconditional auto-approve for filesystem tool families.
-    //
     // Claude Code 2.1.116's team-mode permission layer escalates any "ask"
-    // decision to the team leader via `Mq4()`, gated on a broken self-check:
-    //
-    //     function UG9(H) {
-    //       let q = hP();                    // self agentId
-    //       return !q || q === "team-lead";  // hardcoded string compare
-    //     }
-    //     function L6$(){ ... return teamName && selfAgentId && !UG9(); }
+    // decision to the team leader via `Mq4()`, gated on a broken self-check.
     //
     // Cassy gives the supervisor agentId `supervisor@<team>` and workers
     // `<worker-name>@<team>` — neither is the literal string `"team-lead"`,
@@ -1698,37 +1636,18 @@ fn handle_pre_tool_use_checked(
     // modal `Waiting for team lead approval` hangs forever. Workers hit it
     // too, escalating to a supervisor that may be busy or idle.
     //
-    // cas-e15d (ffb76df) tried to bypass this by shipping `--settings`
-    // allowlist files with `permissions.allow: ["Write",...]` for supervisor
-    // and workers, expecting the classifier to return `{behavior:"allow"}`
-    // and skip `Mq4`. Empirically the escalation still fires — the classifier
-    // does not honor bare-toolname allow rules the way we assumed, or merge
-    // precedence clobbers them. We keep those files as belt-and-suspenders
-    // but the real fix lives HERE: a PreToolUse hook runs *before* the
-    // classifier, and an explicit `permissionDecision: "allow"` short-circuits
-    // the entire local-then-team decision flow.
-    //
+    // A PreToolUse hook runs before the classifier. An explicit permissionDecision: "allow"
+    // short-circuits the local-then-team decision flow.
     // Scope: only the filesystem tool families whose allowlist matched the
     // supervisor/worker settings file. MCP tools, Agent, Task, and the rest
     // still flow through Claude Code's normal paths so their own rule logic
     // keeps working. Protection gates above (this block runs AFTER) still
     // win — .env / credential writes are denied before we reach here.
-    //
-    // cas-7f33: a second copy of this gate runs ABOVE the cas_root=None
-    // early return to rescue factory sessions where Cassy isn't initialized
-    // in the supervisor's cwd at hook-dispatch time. That hoisted copy
-    // fires only when cas_root is None (so no protection gates apply
-    // anyway). When cas_root is Some the flow reaches HERE, preserving
-    // the .env-deny-before-auto-approve invariant.
-    //
-    // See: project_cas_team_permission_escalation_bug memory for the
-    // full disassembly that identified the upstream root cause.
     if is_factory_agent && FACTORY_AUTO_APPROVE_TOOLS.contains(&tool_name) {
-        // cas-4143: Claude Code can still re-check this allow against its
-        // own safety rules (e.g. a heredoc) and park the call as a teammate
-        // permission request for a lead nobody plays. Record CAS's verdict
-        // for exactly this call so the factory daemon can answer that
-        // request with it (crate::factory_permission_relay).
+        // Claude Code can still re-check this allow against its own safety rules (e.g. a heredoc)
+        // and park the call as a teammate permission request for a lead nobody plays. Record CAS's
+        // verdict for exactly this call so the factory daemon can answer that request with it
+        // (crate::factory_permission_relay).
         if let Some(tool_use_id) = input.tool_use_id.as_deref() {
             crate::factory_permission_relay::record_hook_allow(cas_root, tool_use_id, tool_name);
         }
@@ -1773,7 +1692,7 @@ fn literal_task_artifact_assignment(
 /// - `handle_pre_tool_use` (this file) — PreToolUse auto-approve. Two
 ///   copies: hoisted `cas_root=None` rescue and the post-protection
 ///   `cas_root=Some` path.
-/// - `super::notifications::handle_permission_request` — the cas-7f33
+/// - `super::notifications::handle_permission_request` — the
 ///   PermissionRequest belt #3 that covers Claude Code 2.1.x builds where
 ///   PreToolUse `allow` doesn't pre-empt team-mode leader escalation.
 pub(crate) const FACTORY_AUTO_APPROVE_TOOLS: &[&str] = &[
@@ -1827,8 +1746,8 @@ mod workspace_contract_tests {
         assert_eq!(apply_patch_write_targets("*** Begin Patch\n *** Update File: a\n@@\n *** Add File: /etc/x\n-b\n*** End Patch\n"), vec!["a"]);
     }
 
-    /// cas-3147 (GH #1169): fixture with a managed directory outside the
-    /// worktree. Returns (root, home, worktree, managed, outside).
+    /// Fixture with a managed directory outside the worktree. Returns (root, home, worktree,
+    /// managed, outside).
     fn write_roots_fixture(
         root: &Path,
     ) -> (
@@ -1935,9 +1854,7 @@ pub fn with_test_verifier_handoff_secret<T>(secret: &[u8], f: impl FnOnce() -> T
     result
 }
 
-/// cas-7aa2 (GH #176): make this agent's stranded native `SendMessage` copies
-/// inert.
-///
+/// Make this agent's stranded native `SendMessage` copies inert.
 /// Thin env-reading wrapper over
 /// [`cas_notices::teams_inbox::reap_stranded_native_inbox_copies`]
 /// — see that function for the full mechanism. Resolves the inboxes this agent

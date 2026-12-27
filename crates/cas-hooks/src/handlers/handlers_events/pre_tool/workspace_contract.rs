@@ -4,13 +4,11 @@
 use super::*;
 use crate::integration;
 
-/// cas-a673: the command position a `)` returns to. A `$(…)` substitution
-/// closes back into the position its `$` word started in: inside an argument
-/// (`echo $(cat f) touch x`) the following words are still arguments, while
-/// at command position (`$(true) touch x`, which runs `touch` when the
-/// substitution expands to nothing) they may be the command. A bare group or
-/// subshell, and an unmatched `)` such as a `case` pattern, return to command
-/// position as before.
+/// The command position a `)` returns to. A `$(…)` substitution closes back into the position its
+/// `$` word started in: inside an argument (`echo $(cat f) touch x`) the following words are still
+/// arguments, while at command position (`$(true) touch x`, which runs `touch` when the
+/// substitution expands to nothing) they may be the command. A bare group or subshell, and an
+/// unmatched `)` such as a `case` pattern, return to command position as before.
 #[derive(Default)]
 pub(super) struct ParenPositions {
     pub(super) open: Vec<bool>,
@@ -78,8 +76,8 @@ pub(super) fn bash_write_targets(command: &str) -> Vec<String> {
     write_targets(command, true)
 }
 
-/// The targets as spelled, expanding no assignment word in `command`
-/// (cas-9bae): the effect collector substitutes literal bindings itself.
+/// The targets as spelled, expanding no assignment word in `command` : the effect collector
+/// substitutes literal bindings itself.
 pub(super) fn bash_write_target_words(command: &str) -> Vec<String> {
     write_targets(command, false)
 }
@@ -264,12 +262,12 @@ fn hook_harness_is(name: &str) -> bool {
     cas_core::env_overlay::var("CAS_HOOK_HARNESS").is_ok_and(|harness| harness.eq_ignore_ascii_case(name))
 }
 
-/// cas-cbb4: Codex's private scratch tree under the Cassy home, one directory
-/// per session. Never a Cassy runtime leftover.
+/// Codex's private scratch tree under the Cassy home, one directory per session. Never a Cassy
+/// runtime leftover.
 const CODEX_SCRATCH_DIR: &str = "codex-scratch";
 
-/// cas-cbb4: the per-session scratch a hook call may use, chosen once for both
-/// its grant and the refusal guidance.
+/// The per-session scratch a hook call may use, chosen once for both its grant and the refusal
+/// guidance.
 enum SessionScratch {
     /// Claude Code and harnesses without their own scratch: Claude's pattern.
     ClaudePattern,
@@ -290,8 +288,8 @@ fn session_scratch(input: &HookInput) -> SessionScratch {
     native.map_or(SessionScratch::Unavailable, SessionScratch::Native)
 }
 
-/// cas-cbb4: `path` is a real directory (never followed through a link) owned
-/// by this user, whose permission bits pass `mode_ok`.
+/// `path` is a real directory (never followed through a link) owned by this user, whose permission
+/// bits pass `mode_ok`.
 fn owned_directory(path: &std::path::Path, mode_ok: fn(u32) -> bool) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid has no preconditions.
@@ -310,10 +308,9 @@ fn single_component(path: &std::path::Path) -> Option<&std::ffi::OsStr> {
     }
 }
 
-/// cas-cbb4: agy's own `brain/<conversation>/scratch`, the conversation named by
-/// the hook's transcript path. The brain directory is canonicalized; the
-/// conversation and scratch levels must each be an owned directory with owner
-/// read, write and search.
+/// Agy's own `brain/<conversation>/scratch`, the conversation named by the hook's transcript path.
+/// The brain directory is canonicalized; the conversation and scratch levels must each be an owned
+/// directory with owner read, write and search.
 fn agy_session_scratch(input: &HookInput) -> Option<std::path::PathBuf> {
     let brain = cas_pty::agy_state_dir()?.join("brain");
     let relative = std::path::Path::new(input.transcript_path.as_deref()?).strip_prefix(&brain).ok()?;
@@ -328,10 +325,9 @@ fn agy_session_scratch(input: &HookInput) -> Option<std::path::PathBuf> {
     Some(root)
 }
 
-/// cas-cbb4: a Codex session's private scratch, `~/.cas/codex-scratch/<session>`
-/// under the canonical Cassy home. Each level must be an owned directory with
-/// mode exactly 0700. `create` (SessionStart only) first makes each missing
-/// level on its own, so nothing is ever created through a link.
+/// A Codex session's private scratch, `~/.cas/codex-scratch/<session>` under the canonical Cassy
+/// home. Each level must be an owned directory with mode exactly 0700. `create` (SessionStart
+/// only) first makes each missing level on its own, so nothing is ever created through a link.
 fn codex_session_scratch(session_id: &str, create: bool) -> Option<std::path::PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     let session = single_component(std::path::Path::new(session_id))?;
@@ -352,8 +348,8 @@ fn codex_session_scratch(session_id: &str, create: bool) -> Option<std::path::Pa
     Some(root)
 }
 
-/// cas-cbb4: provision a Codex session's private scratch at SessionStart, so
-/// its first direct write there needs no `mkdir`. agy creates its own.
+/// Provision a Codex session's private scratch at SessionStart, so its first direct write there
+/// needs no `mkdir`. Agy creates its own.
 pub(crate) fn ensure_codex_session_scratch(input: &HookInput) {
     if hook_harness_is("codex") && codex_session_scratch(&input.session_id, true).is_none() {
         tracing::warn!(session = %input.session_id, "no private Codex session scratch: provisioning or validation failed");
@@ -377,14 +373,14 @@ pub(super) fn factory_unsanctioned_write_path(
     .map(|violation| violation.resolved_path)
 }
 
-/// cas-cf4f: the operands of `rm`, `rmdir` and `unlink` in command position,
-/// each with whether its command was recursive (`-r`, `-R`, `--recursive`).
-/// Mirrors the small command recognizer in [`bash_write_targets`].
+/// The operands of `rm`, `rmdir` and `unlink` in command position, each with whether its command
+/// was recursive (`-r`, `-R`, `--recursive`). Mirrors the small command recognizer in
+/// [`bash_write_targets`].
 pub(super) fn bash_delete_targets(command: &str) -> Vec<(String, bool)> {
     delete_targets(command, true)
 }
 
-/// The operands as spelled, as [`bash_write_target_words`] (cas-9bae).
+/// The operands as spelled, as [`bash_write_target_words`].
 pub(super) fn bash_delete_target_words(command: &str) -> Vec<(String, bool)> {
     delete_targets(command, false)
 }
@@ -479,7 +475,7 @@ fn delete_targets(command: &str, expand: bool) -> Vec<(String, bool)> {
     targets
 }
 
-/// cas-7d68: one link a shell command creates, with its operands as written.
+/// One link a shell command creates, with its operands as written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ShellLink {
     /// Where the link is created.
@@ -492,10 +488,9 @@ pub(super) struct ShellLink {
     pub(super) destination_from_cwd: bool,
 }
 
-/// cas-7d68: every link `ln`, `link` (and `cp -s`/`cp -l`) creates in a shell
-/// command, however wrapped (see [`shell_invocations`]). A link does not
-/// exist when the hook runs, so the caller judges its destination and the
-/// writes made through it, instead of resolving the link on disk.
+/// Every link `ln`, `link` (and `cp -s`/`cp -l`) creates in a shell command, however wrapped (see
+/// [`shell_invocations`]). A link does not exist when the hook runs, so the caller judges its
+/// destination and the writes made through it, instead of resolving the link on disk.
 pub(super) fn bash_link_creations(command: &str, cwd: &Path) -> Vec<ShellLink> {
     let mut links = Vec::new();
     for (name, args) in shell_invocations(command) {
@@ -601,12 +596,11 @@ pub(super) fn bash_link_creations(command: &str, cwd: &Path) -> Vec<ShellLink> {
     links
 }
 
-/// cas-7d68: `path` (absolute, not yet normalized) as the filesystem will
-/// resolve it, given the links `aliases` that the same command creates first
-/// (link path, already-resolved destination). A `..` after a symlink leaves
-/// the symlink's real destination, not its lexical parent, so an existing
-/// symlink is resolved before `..` pops it. `None` when such a symlink cannot
-/// be resolved (dangling): the write is not attributable to any root.
+/// `path` (absolute, not yet normalized) as the filesystem will resolve it, given the links
+/// `aliases` that the same command creates first (link path, already-resolved destination). A `..`
+/// after a symlink leaves the symlink's real destination, not its lexical parent, so an existing
+/// symlink is resolved before `..` pops it. `None` when such a symlink cannot be resolved
+/// (dangling): the write is not attributable to any root.
 pub(super) fn resolve_through_links(path: &Path, aliases: &[(std::path::PathBuf, std::path::PathBuf)]) -> Option<std::path::PathBuf> {
     use std::path::Component;
     let mut current = std::path::PathBuf::new();
@@ -633,11 +627,10 @@ pub(super) fn resolve_through_links(path: &Path, aliases: &[(std::path::PathBuf,
     Some(current)
 }
 
-/// cas-cf4f / cas-aa4e: a Cassy runtime file under `~/.cas` (a socket, lock
-/// or pid file, or a session record under `~/.cas/sessions`) left behind by
-/// a throwaway factory. Files only. Any agent may delete one once it is
-/// stale; a live one is refused with the reason.
-/// cas-aa4e: what a delete target under `~/.cas` is.
+/// A Cassy runtime file under `~/.cas` (a socket, lock or pid file, or a session record under
+/// `~/.cas/sessions`) left behind by a throwaway factory. Files only. Any agent may delete one
+/// once it is stale; a live one is refused with the reason. What a delete target under `~/.cas`
+/// is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RuntimeLeftover {
     /// Not a Cassy runtime file (other path, a directory, another name).
@@ -648,9 +641,9 @@ pub(super) enum RuntimeLeftover {
     Live(&'static str),
 }
 
-/// cas-aa4e: classify a `~/.cas` socket, lock, pid file or session record by
-/// whether something still uses it. Unknown state counts as live: a delete
-/// can always wait, a deleted live socket or lock cannot be undone.
+/// Classify a `~/.cas` socket, lock, pid file or session record by whether something still uses
+/// it. Unknown state counts as live: a delete can always wait, a deleted live socket or lock
+/// cannot be undone.
 pub(super) fn cas_runtime_leftover(path: &std::path::Path, home: Option<&std::path::Path>) -> RuntimeLeftover {
     let Some(cas_home) = home.and_then(|home| canonicalize_for_containment(&home.join(".cas")))
     else {
@@ -762,11 +755,10 @@ pub(super) fn recorded_pid(path: &std::path::Path) -> Option<u32> {
     })
 }
 
-/// cas-cf4f: judge one deletion target. Never `/`, `$HOME` or an ancestor of
-/// it, `/tmp` itself, or the worktree root or any ancestor of it (which
-/// includes the main checkout). Otherwise allowed inside the sanctioned write
-/// roots, for stale Cassy runtime files under `~/.cas`, and, for the
-/// supervisor, below `/tmp` (cache cleanup, cas-a3af).
+/// Judge one deletion target. Never `/`, `$HOME` or an ancestor of it, `/tmp` itself, or the
+/// worktree root or any ancestor of it (which includes the main checkout). Otherwise allowed
+/// inside the sanctioned write roots, for stale Cassy runtime files under `~/.cas`, and, for the
+/// supervisor, below `/tmp` (cache cleanup).
 pub(super) fn factory_delete_violation(
     input: &HookInput,
     configured_artifacts_root: &Option<String>,
@@ -799,8 +791,8 @@ pub(super) fn factory_delete_violation(
     } else {
         lexically_normalize_path(std::path::PathBuf::from(&input.cwd).join(expanded))
     };
-    // Removing a symlink unlinks its directory entry and leaves the target
-    // alone; a trailing slash names the target instead (GH #2528).
+    // Removing a symlink unlinks its directory entry and leaves the target alone; a trailing slash
+    // names the target instead.
     let link_parent = (!raw_path.ends_with('/') && !raw_path.ends_with("/."))
         .then(|| path.symlink_metadata().ok().filter(|meta| meta.file_type().is_symlink()))
         .flatten()
@@ -845,8 +837,7 @@ pub(super) fn factory_delete_violation(
     {
         return None;
     }
-    // cas-39f3: a worker's own gitdir index.lock, when a killed git left it
-    // empty and nothing holds it open.
+    // A worker's own gitdir index.lock, when a killed git left it empty and nothing holds it open.
     match own_gitdir_index_lock(&resolved, &own_worktree_root) {
         OwnGitdirLock::Stale => return None,
         OwnGitdirLock::Live(rule) => return Some(violation(resolved, rule)),
@@ -869,8 +860,8 @@ pub(super) fn factory_delete_violation(
     Some(violation(resolved, "deletion outside sanctioned roots"))
 }
 
-/// cas-39f3: classification of a deletion target against the caller's own
-/// linked-worktree gitdir (`<repo>/.git/worktrees/<name>/`).
+/// Classification of a deletion target against the caller's own linked-worktree gitdir
+/// (`<repo>/.git/worktrees/<name>/`).
 pub(super) enum OwnGitdirLock {
     /// Not `index.lock` in the caller's own gitdir: other rules decide.
     NotOwnLock,
@@ -960,7 +951,7 @@ pub(super) fn git_lock_open_by_a_process(lock: &Path, metadata: &std::fs::Metada
     }
 }
 
-/// cas-aa4e: the static refusal rule for a live runtime file's reason.
+/// The static refusal rule for a live runtime file's reason.
 pub(super) fn live_runtime_rule(reason: &'static str) -> &'static str {
     match reason {
         "the socket has a listener" => "deletion of a live Cassy runtime file: the socket has a listener",
@@ -976,8 +967,7 @@ pub(super) fn live_runtime_rule(reason: &'static str) -> &'static str {
     }
 }
 
-/// cas-3147: one out-of-tree change admitted by an operator write root or
-/// task grant. Every one is audited.
+/// One out-of-tree change admitted by an operator write root or task grant. Every one is audited.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WriteRootUse {
     pub(super) path: std::path::PathBuf,
@@ -986,7 +976,7 @@ pub(super) struct WriteRootUse {
     pub(super) task_id: Option<String>,
 }
 
-/// cas-3147: the workspace contract's verdict for one tool call.
+/// The workspace contract's verdict for one tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FactoryWriteDecision {
     /// Every target is inside the default sanctioned set.
@@ -996,9 +986,8 @@ pub(super) enum FactoryWriteDecision {
     Denied(FactoryWriteViolation),
 }
 
-/// cas-3147: [`factory_write_violation`] with the operator's write roots and
-/// the current agent's task grants. An empty policy decides exactly as the
-/// default contract does.
+/// [`factory_write_violation`] with the operator's write roots and the current agent's task
+/// grants. An empty policy decides exactly as the default contract does.
 pub(super) fn factory_write_decision(
     input: &HookInput,
     configured_artifacts_root: &Option<String>,
@@ -1177,9 +1166,8 @@ pub(super) fn factory_write_decision(
             }
         }
     }
-    // GH #1182: NotebookEdit names its file `notebook_path`; the protected
-    // policy files are refused for it too. (The default contract judges only
-    // `file_path`/`path`, unchanged here.)
+    // NotebookEdit names its file `notebook_path`; the protected policy files are refused for it
+    // too. (The default contract judges only `file_path`/`path`, unchanged here.)
     if tool == "NotebookEdit"
         && let Some(path) = tool_input.get("notebook_path").and_then(|value| value.as_str())
     {
@@ -1220,8 +1208,7 @@ pub(super) fn factory_write_decision(
                 .chain(in_place.into_iter().map(|path| (path, Some(WriteMode::Edit), None)))
                 .collect()
         }
-        // cas-49c0: Codex file edits arrive as `apply_patch`, with the patch
-        // text in `tool_input.command`.
+        // Codex file edits arrive as `apply_patch`, with the patch text in `tool_input.command`.
         "apply_patch" => {
             let Some(patch) = tool_input.get("command").and_then(|value| value.as_str()) else {
                 return FactoryWriteDecision::Allowed;
@@ -1310,9 +1297,8 @@ pub(super) fn factory_write_decision(
 /// guard by it.
 pub const WORKSPACE_CONTRACT_DENIAL: &str = "🚫 FACTORY WORKSPACE CONTRACT";
 
-/// cas-3147: files a Bash command edits in place without naming them as a
-/// write destination: `sed -i` / `perl -i` operands and `mv` sources (a
-/// rename changes the source's directory entry).
+/// Files a Bash command edits in place without naming them as a write destination: `sed -i` /
+/// `perl -i` operands and `mv` sources (a rename changes the source's directory entry).
 pub(super) fn bash_in_place_edit_targets(command: &str) -> Vec<String> {
     let mut targets = Vec::new();
     for words in shell_statement_words(command) {
@@ -1376,9 +1362,8 @@ pub(super) fn bash_in_place_edit_targets(command: &str) -> Vec<String> {
     targets
 }
 
-/// cas-3147: [`apply_patch_write_targets`] with the change each header makes.
-/// Codex and OpenCode trim a header line, except inside an `Update File` body,
-/// where a leading space marks context.
+/// [`apply_patch_write_targets`] with the change each header makes. Codex and OpenCode trim a
+/// header line, except inside an `Update File` body, where a leading space marks context.
 pub(super) fn apply_patch_write_targets_with_modes(
     patch: &str,
 ) -> Vec<(String, super::super::write_roots::WriteMode)> {
@@ -1405,16 +1390,14 @@ pub(super) fn apply_patch_write_targets_with_modes(
         .collect()
 }
 
-/// cas-3147, GH #1182: the operator write policy in effect for this hook
-/// call, and the task IDs whose grants apply. Project roots come from the
-/// project's `.cas/config.toml` `[factory] write_roots` (this `cas_root` is
-/// the owning project's, also for a worker in an isolated worktree), unioned
-/// with the user-level `~/.cas/config.toml` roots, the built-in Downloads
-/// folder (cas-f0ea0) and roots still left in the cas-3147 operator policy file. A grant applies
-/// while its task is open: to the worker holding the task's lease, and to the
-/// supervisor. An unreadable policy file fails closed to "no legacy roots or
-/// grants". The project's config files and the policy directory stay
-/// protected whatever is configured.
+/// The operator write policy in effect for this hook call, and the task IDs whose grants apply.
+/// Project roots come from the project's `.cas/config.toml` `[factory] write_roots` (this
+/// `cas_root` is the owning project's, also for a worker in an isolated worktree), unioned with
+/// the user-level `~/.cas/config.toml` roots, the built-in Downloads folder and roots still left
+/// in the operator policy file. A grant applies while its task is open: to the worker holding the
+/// task's lease, and to the supervisor. An unreadable policy file fails closed to "no legacy roots
+/// or grants". The project's config files and the policy directory stay protected whatever is
+/// configured.
 pub(super) fn operator_write_policy_for(
     cas_root: &Path,
     stores: &mut ToolHookStores<'_>,
@@ -1499,9 +1482,8 @@ pub(super) fn operator_write_policy_for(
     (policy, task_ids)
 }
 
-/// An operator's exact-file edit grant for an existing environment template or
-/// disposable test fixture (GH #2044). `.env`, `.env.local` and every other
-/// env name keep H-33 whatever a grant says.
+/// An operator's exact-file edit grant for an existing environment template or disposable test
+/// fixture. `.env`, `.env.local` and every other env name keep H-33 whatever a grant says.
 pub(super) fn has_env_exact_edit_grant(
     cas_root: &Path,
     stores: &mut ToolHookStores<'_>,
@@ -1534,8 +1516,7 @@ pub(super) fn has_env_exact_edit_grant(
     })
 }
 
-/// cas-3147 (GH #1169 item 3): audit every out-of-tree change a write root or
-/// grant admitted.
+/// Audit every out-of-tree change a write root or grant admitted.
 pub(super) fn log_write_root_uses(cas_root: &Path, input: &HookInput, uses: &[WriteRootUse]) {
     let tool = input.tool_name.as_deref().unwrap_or("unknown");
     let agent = current_agent_id(input);
@@ -1684,8 +1665,7 @@ pub(super) fn factory_write_violation(
     }
 }
 
-/// cas-49c0: every file a Codex `apply_patch` call adds, updates, deletes or
-/// moves to, in patch order.
+/// Every file a Codex `apply_patch` call adds, updates, deletes or moves to, in patch order.
 pub(super) fn apply_patch_write_targets(patch: &str) -> Vec<String> {
     apply_patch_write_targets_with_modes(patch).into_iter().map(|(path, _)| path).collect()
 }

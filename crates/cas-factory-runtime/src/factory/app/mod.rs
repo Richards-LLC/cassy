@@ -118,13 +118,6 @@ use branch_visibility::{
 // Re-export from cas-factory for backward compatibility
 pub use cas_factory::{AutoPromptConfig, EpicState, FactoryConfig};
 
-// Re-export scroll / click dispatch types so callers can use them without
-// reaching into the private `sidecar_and_selection` submodule. Constants
-// (SCROLL_*_ARROWS / SCROLL_*_SGR / SCROLL_LINES) and
-// `alt_screen_wheel_bytes` / `sgr_left_click_bytes` remain reachable via this
-// module's children for tests; production daemon code uses
-// `FactoryApp::alt_screen_scroll_payload` and `ClickAction` +
-// `sgr_left_click_bytes` for cas-7f6f Stop-click forwarding.
 pub use sidecar_and_selection::{
     ClickAction, ClientGeometryMode, GrokEscAction, ScrollAction, sgr_left_click_bytes,
 };
@@ -605,11 +598,10 @@ impl FactoryApp {
         }
     }
 
-    /// cas-a9a7: director summaries are already filtered by
-    /// `CAS_FACTORY_SESSION`, but `agent_id_to_name` has no session field.
-    /// Only trust cached IDs when that load scope still matches this app's
-    /// session, and read the scoped agent rows rather than matching the map by
-    /// name across sessions.
+    /// Director summaries are already filtered by `CAS_FACTORY_SESSION`, but `agent_id_to_name`
+    /// has no session field. Only trust cached IDs when that load scope still matches this app's
+    /// session, and read the scoped agent rows rather than matching the map by name across
+    /// sessions.
     fn snapshot_agent_ids(&self, session_name: &str, workers: &[String]) -> Vec<String> {
         if self.factory_session.as_deref() != Some(session_name)
             || std::env::var("CAS_FACTORY_SESSION").ok().as_deref() != Some(session_name)
@@ -965,9 +957,9 @@ impl FactoryApp {
             );
             return;
         };
-        // cas-99f5 (GH #86): contain first, record second — the durable record
-        // must name the scope that already holds the worker, so a teardown by a
-        // later process (or after a daemon crash) can find and kill it.
+        // Contain first, record second — the durable record must name the scope that already holds
+        // the worker, so a teardown by a later process (or after a daemon crash) can find and kill
+        // it.
         let cgroup =
             crate::factory::process_groups::contain_worker(worker_name, factory_session, pgid);
         if let Err(error) = crate::factory::process_groups::track_contained(
@@ -998,10 +990,9 @@ impl FactoryApp {
         let Some(record) = record else {
             return;
         };
-        // cas-99f5 (GH #86): `shutdown_workers` and session end reach this
-        // after killpg has already run. killpg cannot touch descendants that
-        // left the process group (Node's `detached: true` dev servers), so the
-        // cgroup scope is torn down here too — and it reports what it reaped.
+        // `shutdown_workers` and session end reach this after killpg has already run. Killpg
+        // cannot touch descendants that left the process group (Node's `detached: true` dev
+        // servers), so the cgroup scope is torn down here too — and it reports what it reaped.
         crate::factory::process_groups::reap_cgroup_scope(&record);
         for _ in 0..20 {
             if !crate::factory::process_groups::is_live(&record) {

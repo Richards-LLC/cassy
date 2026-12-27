@@ -1,10 +1,9 @@
 use crate::factory::daemon::imports::*;
 
 impl FactoryDaemon {
-    /// A lost last TUI is an ended factory unless that client explicitly
-    /// detached. Never infer ownership from a global process-name search.
-    /// Only the input pass retires a client, once it has read and taken
-    /// every complete input the client sent (cas-1837).
+    /// A lost last TUI is an ended factory unless that client explicitly detached. Never infer
+    /// ownership from a global process-name search. Only the input pass retires a client, once it
+    /// has read and taken every complete input the client sent.
     pub(super) fn disconnect_tui_clients(&mut self, disconnected: &[usize]) {
         let mut unexpected = false;
         for id in disconnected {
@@ -120,12 +119,6 @@ impl FactoryDaemon {
             .values()
             .any(|c| c.view_mode == ClientViewMode::Full);
         if !has_full {
-            // The dashboard that owned pane geometry is gone (cas-37f8), so the
-            // attached viewers now decide. Without this the last dashboard
-            // layout would keep a remote-only session pinned to a size no
-            // viewer asked for. Its terminal goes with it: one that left at
-            // 80x24 kept every later layout at 80x24, and the next spawn put
-            // the supervisor beside one worker in 22 columns (cas-47995).
             let (cols, rows) = crate::factory::app::HEADLESS_TERMINAL;
             if (self.cols, self.rows) != (cols, rows) {
                 self.cols = cols;
@@ -169,9 +162,8 @@ impl FactoryDaemon {
         }
     }
 
-    /// Applies the latest resize once 100ms pass without another. Only an attached dashboard
-    /// sizes the dashboard: a departed one's last resize would undo the headless terminal
-    /// (cas-47995).
+    /// Applies the latest resize once 100ms pass without another. Only an attached dashboard sizes
+    /// the dashboard: a departed one's last resize would undo the headless terminal.
     pub(super) fn apply_debounced_resize(&mut self) -> anyhow::Result<bool> {
         let Some((cols, rows)) = self.pending_resize else { return Ok(false) };
         if self.pending_resize_at.elapsed() < Duration::from_millis(100) {

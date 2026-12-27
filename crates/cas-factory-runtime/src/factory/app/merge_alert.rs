@@ -128,9 +128,8 @@ fn fingerprint(event: &DirectorEvent, data: &DirectorData, repo: &Path) -> Optio
     Some((task.id, tip.unwrap_or_default(), refs, marked_ready, branch))
 }
 
-/// Missing CI is not an actionable merge decision for a no-code or
-/// documentation-only delivery, or for a branch no workflow at its tip runs
-/// on push (cas-0c47, GH #2273): that state can never resolve. Unknown Git
+/// Missing CI is not an actionable merge decision for a no-code or documentation-only delivery, or
+/// for a branch no workflow at its tip runs on push : that state can never resolve. Unknown Git
 /// evidence stays eligible so a failed read cannot silently hide a code delivery.
 fn suppress_unknown_ci(repo: &Path, data: &DirectorData, task_id: &str, branch: &str, tip: &str) -> bool {
     let Some(task) = crate::store::open_task_store_local(&repo.join(".cas"))
@@ -333,8 +332,8 @@ fn idle_signal_path(cas_dir: &Path, worker: &str) -> std::path::PathBuf {
     cas_dir.join("receipts/idle-signal").join(format!("{:x}.json", Sha256::digest(worker.as_bytes())))
 }
 
-/// cas-d49a: the admitted episode outlives a daemon restart. A failed write
-/// keeps the in-memory episode; it never withholds the relay.
+/// The admitted episode outlives a daemon restart. A failed write keeps the in-memory episode; it
+/// never withholds the relay.
 fn save_idle_signal(cas_dir: &Path, worker: &str, signal: &IdleSignal) {
     use std::io::Write;
     let path = idle_signal_path(cas_dir, worker);
@@ -526,8 +525,8 @@ pub(super) struct Ready {
 }
 
 impl Ready {
-    /// cas-33fb: an unread CI answer because GitHub or this machine's backoff
-    /// refused the lookup. That is temporary, unlike a missing workflow.
+    /// An unread CI answer because GitHub or this machine's backoff refused the lookup. That is
+    /// temporary, unlike a missing workflow.
     pub(super) fn lookup_throttled(&self) -> bool {
         self.ci == "unknown" && crate::gh_budget::names_rate_limit(&self.ci_source)
     }

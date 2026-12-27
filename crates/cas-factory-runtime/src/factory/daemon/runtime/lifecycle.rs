@@ -68,8 +68,8 @@ impl FactoryDaemon {
         #[cfg(unix)]
         let _signals = super::super::process::shutdown_on_signals(Arc::clone(&self.shutdown))?;
         crate::factory_build_memory::protect_interactive_memory();
-        // Backstop for every entry path: a gone client must not kill the
-        // daemon (cas-5918). The process entry points set it earlier.
+        // Backstop for every entry path: a gone client must not kill the daemon. The process entry
+        // points set it earlier.
         crate::server_signals::ignore_sigpipe_for_server();
         self.run_loop().await
     }
@@ -162,11 +162,10 @@ fn page_operator_for_idle_supervisor(
     );
 }
 
-/// One durable, deduped blocker turn to the operator (Commander and the
-/// operator route), stamped by the daemon. Shared by the supervisor-idle page
-/// (cas-7456) and the progress watchdog (cas-ddae); `dedupe_key` names the
-/// episode, so a repeat for the same episode records nothing. Returns whether
-/// the turn is recorded (a duplicate counts).
+/// One durable, deduped blocker turn to the operator (Commander and the operator route), stamped
+/// by the daemon. Shared by the supervisor-idle page and the progress watchdog; `dedupe_key` names
+/// the episode, so a repeat for the same episode records nothing. Returns whether the turn is
+/// recorded (a duplicate counts).
 pub(super) fn record_operator_page(
     cas_dir: &std::path::Path,
     source: &str,
@@ -872,7 +871,6 @@ pub mod worker_attention_tests {
         assert_eq!(rows.len(), 2, "one wake per expired dispatch, including a task absent locally: {rows:?}");
         assert!(rows.iter().any(|row| row.prompt.contains("cas-missing")));
         assert!(rows[0].prompt.contains(&expired.id) && rows[0].prompt.contains("cas-b4d8"), "{}", rows[0].prompt);
-        // pin: the lifecycle-wake source makes the row a supervisor wake and puts it under the GH #894 operator watchdog
         assert!(rows[0].source.starts_with("lifecycle-wake:worker-attention:"), "{}", rows[0].source);
         for row in &rows {
             let sender = FactoryDaemon::wake_sender_from_origin(row.origin.as_ref(), None);
@@ -1485,7 +1483,6 @@ pub mod worker_attention_tests {
         assert!(daemon.relay_jobs.death_sweep_given_up.contains(&id), "the give-up is reported");
         assert_eq!(daemon.relay_jobs.death_sweep_given_up.len(), 1, "reported once");
         let prompts = crate::store::open_prompt_queue_store(&cas_dir).unwrap().peek_all(10).unwrap();
-        // pin: cas-ff42 L3: giving up means no late per-worker alarm.
         assert!(prompts.is_empty(), "an aged-out death is not sent late: {prompts:?}");
     }
 
@@ -1517,7 +1514,6 @@ pub mod worker_attention_tests {
         );
         // pin: review L2 contract: a persisted fold reports prompt_enqueued=true.
         assert!(attempt.prompt_enqueued, "a persisted fold reports its prompt enqueued");
-        // pin: cas-ff42 L1: a persisted fold reports its row committed.
         assert!(attempt.recorded, "a persisted fold reports its row recorded");
     }
 
@@ -1607,8 +1603,6 @@ pub mod worker_attention_tests {
             cas_observe::orphan_recovery::DeathRelay::Deferred,
             Some(exit_at),
         );
-        // A live same-name successor means no death is reported (GH #924);
-        // whatever is reported, it is never the respawn's.
         assert!(death.is_none_or(|death| death.agent.id == "old-id"));
         assert_eq!(agents.get("respawn-id").unwrap().status, AgentStatus::Active, "the respawn is untouched");
         assert_ne!(agents.get("old-id").unwrap().status, AgentStatus::Active, "the dead row is stale");
@@ -1960,9 +1954,7 @@ pub mod worker_attention_tests {
         let rows = queue.peek_all(10).unwrap();
         assert_eq!(rows.len(), 2, "each contained delivery gets one notice, even as the queue changes");
         for row in rows {
-            // pin: the supervisor's delivered instruction must request close, not another merge (GH #1225).
             assert!(row.prompt.contains("awaiting worker close"));
-            // pin: a contained delivery must never receive the executable merge-now instruction (GH #1225).
             assert!(!row.prompt.contains("merge the ready delivery branch(es)"));
         }
     }

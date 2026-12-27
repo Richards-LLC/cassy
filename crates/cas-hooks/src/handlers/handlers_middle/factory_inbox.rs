@@ -77,11 +77,10 @@ fn assignment_is_stale_for_recipient(
     .is_some()
 }
 
-/// cas-0660: a Director merge alert is withdrawn once its task is neither
-/// parked nor active, because `request_changes` reopened it or a merge closed
-/// it. The daemon revalidates the alert before it types it into a pane; this
-/// is the same decision for the hook, which would otherwise render the queued
-/// text under its original heading. Anything it cannot read stays surfaced.
+/// A Director merge alert is withdrawn once its task is neither parked nor active, because
+/// `request_changes` reopened it or a merge closed it. The daemon revalidates the alert before it
+/// types it into a pane; this is the same decision for the hook, which would otherwise render the
+/// queued text under its original heading. Anything it cannot read stays surfaced.
 fn director_merge_alert_is_withdrawn(task_store: &dyn crate::store::TaskStore, row: &QueuedPrompt) -> bool {
     if row.origin != Some(cas_store::QueueOrigin::Daemon)
         || row.source != cas_notices::teams_inbox::DIRECTOR_AGENT_NAME
@@ -200,20 +199,19 @@ fn compact_mail_body(row: &QueuedPrompt, budget: usize) -> String {
     body
 }
 
-/// cas-bf890 (GH #1215 §3): digest notices one turn may fold into its single
-/// digest row. They cost one line, not a body, so the bound is generous;
-/// anything past it folds into the next turn's row.
+/// Digest notices one turn may fold into its single digest row. They cost one line, not a body, so
+/// the bound is generous; anything past it folds into the next turn's row.
 const DIGEST_LIMIT: usize = 50;
 
-/// cas-bf890: notices the digest row names one by one before `+N more`.
+/// Notices the digest row names one by one before `+N more`.
 const DIGEST_DAEMON_NAMED: usize = 6;
 
 /// What one digest entry spends beyond its summary: `#`, a ten-digit id, a
 /// space and the `; ` joint.
 const DIGEST_ENTRY_FRAME_CHARS: usize = 14;
 
-/// cas-bf890: registry id to name for every supervisor among the senders of
-/// `rows`; empty when no row came from a registered agent.
+/// Registry id to name for every supervisor among the senders of `rows`; empty when no row came
+/// from a registered agent.
 fn supervisor_senders(
     cas_root: &Path,
     rows: &[QueuedPrompt],
@@ -313,8 +311,8 @@ pub fn owns_factory_inbox(input: &HookInput) -> bool {
     crate::harness_policy::is_factory_agent(input) && !is_child_hook(input)
 }
 
-/// Whether this hook comes from a subagent rather than the session's own
-/// main thread (shared with the supervisor foreground guard, cas-4acdf).
+/// Whether this hook comes from a subagent rather than the session's own main thread (shared with
+/// the supervisor foreground guard).
 pub(crate) fn is_child_hook(input: &HookInput) -> bool {
     // A child always arrives with its own `agent_id` (a hex id, alongside its
     // `agent_type`). An `agent_type` on its own is the main thread's type:
@@ -348,9 +346,8 @@ fn is_own_teammate_id(input: &HookInput, agent_id: &str) -> bool {
             && local.eq_ignore_ascii_case(crate::harness_policy::SUPERVISOR_ALIAS))
 }
 
-/// cas-b5e4 (GH #989): the newest inbox stamp (epoch milliseconds) across
-/// every recipient name this agent answers to, read without opening a store.
-/// `None` when nothing was ever enqueued for it.
+/// The newest inbox stamp (epoch milliseconds) across every recipient name this agent answers to,
+/// read without opening a store. `None` when nothing was ever enqueued for it.
 pub(crate) fn inbox_signal_stamp(cas_root: &Path, input: &HookInput) -> Option<i64> {
     if !owns_factory_inbox(input) {
         return None;
@@ -420,20 +417,18 @@ pub fn surface_factory_inbox_after_tool_result(
     )
 }
 
-/// cas-1f0c: what one hook's additional context may hold in total. Claude
-/// Code keeps hook context whole only up to about 10,000 characters and shows
-/// a short preview past that. Mail is bounded by
-/// [`cas_store::HOOK_SURFACE_BUDGET_CHARS`] plus its frames and notes; the
-/// rest (supervisor reminder) must fit what is left.
+/// What one hook's additional context may hold in total. Claude Code keeps hook context whole only
+/// up to about 10,000 characters and shows a short preview past that. Mail is bounded by
+/// [`cas_store::HOOK_SURFACE_BUDGET_CHARS`] plus its frames and notes; the rest (supervisor
+/// reminder) must fit what is left.
 pub(crate) const HOOK_CONTEXT_CAP_CHARS: usize = 9_500;
 
 /// cas-1f0c: what a hook's mail block may spend beyond its bodies: the
 /// header and the notes (already shown, withdrawn, not shown, sent in full).
 pub const HOOK_MAIL_NOTES_RESERVE_CHARS: usize = 1_500;
 
-/// cas-1f0c: the body budget for a hook whose output already carries
-/// `reserved` characters of other context (PostToolUse lessons and
-/// guardrail warnings), so bodies, notes and that context stay within
+/// The body budget for a hook whose output already carries `reserved` characters of other context
+/// (PostToolUse lessons and guardrail warnings), so bodies, notes and that context stay within
 /// [`HOOK_CONTEXT_CAP_CHARS`] together.
 pub(crate) fn hook_body_budget(reserved: usize) -> usize {
     cas_store::HOOK_SURFACE_BUDGET_CHARS.min(
@@ -493,7 +488,7 @@ pub fn surface_turn_prompt_rows(
     )
 }
 
-/// cas-1f0c: whether `prompt` names any row by a pointer wake. Reads no store.
+/// Whether `prompt` names any row by a pointer wake. Reads no store.
 pub(crate) fn names_wake_pointer(prompt: &str) -> bool {
     !wake_named_ids(prompt).is_empty()
 }
@@ -579,11 +574,10 @@ fn surface_factory_inbox_with_transport_delivery(
     let mut drain_failed = false;
     for alias in &aliases {
         let drains = match &surfacing {
-            // cas-ad92: a pointer wake names the row whose body the harness
-            // holds back until the next turn boundary; surface it into the
-            // wake turn first, over the daemon's transport claim.
-            // cas-6ccb (GH #1215): a row read with inbox_poll in an earlier
-            // turn and never acknowledged is shown once more.
+            // A pointer wake names the row whose body the harness holds back until the next turn
+            // boundary; surface it into the wake turn first, over the daemon's transport claim. A
+            // row read with inbox_poll in an earlier turn and never acknowledged is shown once
+            // more.
             Surfacing::TurnStart => vec![
                 cas_store::HookDrain::WakeNamed(&wake_ids),
                 cas_store::HookDrain::Unseen,
@@ -898,8 +892,8 @@ fn operator_sent_first_note(ids: &[i64]) -> Option<String> {
     ))
 }
 
-/// cas-6ccb (GH #1215): rows shown again because they were read with
-/// `inbox_poll` in an earlier turn and never acknowledged.
+/// Rows shown again because they were read with `inbox_poll` in an earlier turn and never
+/// acknowledged.
 fn polled_unacked_note(ids: &[i64]) -> Option<String> {
     if ids.is_empty() {
         return None;
@@ -1065,11 +1059,10 @@ pub fn record_turn_prompt_envelopes(
     recorded
 }
 
-/// Whether the turn `prompt` delivered queue row `id` to one of `aliases`:
-/// a row addressed to them, directly or as a broadcast, for which one of
-/// them holds a transport receipt, and whose body text is in the prompt
-/// (cas-7bfa). cas-1f0c: the receipt is read per alias, so a broadcast's
-/// full-body Teams copy is recorded too.
+/// Whether the turn `prompt` delivered queue row `id` to one of `aliases`: a row addressed to
+/// them, directly or as a broadcast, for which one of them holds a transport receipt, and whose
+/// body text is in the prompt. The receipt is read per alias, so a broadcast's full-body Teams
+/// copy is recorded too.
 fn turn_prompt_carries_row(
     queue: &dyn cas_store::PromptQueueStore,
     prompt: &str,
@@ -1098,15 +1091,12 @@ fn turn_prompt_carries_row(
     })
 }
 
-/// cas-7ce4: messages this turn's prompt names that were already put in front
-/// of this agent before this turn: by a hook (turn start or tool boundary) or
-/// by its own `inbox_poll`. The prompt names a message by its `[cas #N …]`
-/// envelope or by a `CAS wake: message N` pointer.
-///
-/// cas-1f0c: since a Claude Teams inbox carries only a pointer, the teammate
-/// block Claude Code renders after the body was shown holds no second body;
-/// this note tells the agent the pointer is to something it already has. The
-/// receipt is read per alias, so a broadcast (`target = all_workers`, read
+/// Messages this turn's prompt names that were already put in front of this agent before this
+/// turn: by a hook (turn start or tool boundary) or by its own `inbox_poll`. The prompt names a
+/// message by its `[cas #N …]` envelope or by a `CAS wake: message N` pointer.
+/// Since a Claude Teams inbox carries only a pointer, the teammate block Claude Code renders after
+/// the body was shown holds no second body; this note tells the agent the pointer is to something
+/// it already has. The receipt is read per alias, so a broadcast (`target = all_workers`, read
 /// state per recipient) is covered too.
 fn already_surfaced_envelopes(
     queue: &dyn cas_store::PromptQueueStore,
@@ -1219,8 +1209,6 @@ mod tests {
     use chrono::Utc;
     use tempfile::TempDir;
 
-    /// cas-1f0c round 3: PostToolUse lessons and guardrail warnings share
-    /// the hook output with the mail, so they are reserved inside the cap.
     #[test]
     fn reserved_context_shrinks_the_body_budget() {
         assert_eq!(hook_body_budget(0), cas_store::HOOK_SURFACE_BUDGET_CHARS);
@@ -1301,8 +1289,6 @@ mod tests {
         );
     }
 
-    /// cas-78d3 (GH #165) — the regression this whole task exists for.
-    ///
     /// The payload literal below is the CONTRACT: it is the shape Claude Code
     /// actually sends on `UserPromptSubmit`, submitted text under the key
     /// **`prompt`**. Cassy's `HookInput` matched only `user_prompt`/`userPrompt`,
@@ -1349,8 +1335,6 @@ mod tests {
             "skipped nudges must not acquire false delivery receipts");
     }
 
-    /// AC2/AC3 core: a row surfaced once is receipted at injection time, so a
-    /// second turn start never re-injects it. This is the GH #124 storm guard.
     #[test]
     fn a_surfaced_row_is_never_surfaced_twice() {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

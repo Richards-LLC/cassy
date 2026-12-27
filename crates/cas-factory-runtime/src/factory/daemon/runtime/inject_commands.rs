@@ -11,8 +11,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-/// Operator urgent injects queued behind one settling on the same pane
-/// (cas-786a6 review M4), at most this many.
+/// Operator urgent injects queued behind one settling on the same pane, at most this many.
 const OPERATOR_BACKLOG_CAP: usize = 16;
 
 use super::delivery::NudgeReport;

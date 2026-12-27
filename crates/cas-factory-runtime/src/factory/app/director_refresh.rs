@@ -878,11 +878,6 @@ impl FactoryApp {
                     self.refresh_branch_visibility_cache()
                 });
                 self.last_refresh = Instant::now();
-                // Worker holds live in session metadata rather than cas.db.
-                // They must be reconciled even on the unchanged-DB path;
-                // otherwise a just-written hold leaks one more WorkerIdle
-                // event before unrelated database activity occurs.
-                // cas-3b16: read with the snapshot, off the loop.
                 timed("worker holds", || self.apply_snapshot_worker_holds());
                 let mut events: Vec<_> = timed("supervisor stall", || self.detect_supervisor_stall())
                     .into_iter().collect();
@@ -910,8 +905,6 @@ impl FactoryApp {
             timed("phantom panes", || self.reconcile_phantom_worker_panes_from(phantoms));
         }
 
-        // Detect state changes against the UNFILTERED snapshot (cas-dbbe), and
-        // gate `EpicStarted` on the tracked epic (cas-4181).
         let mut events = timed("change detection", || {
             self.event_detector
                 .detect_changes(&self.unfiltered_director_data, self.epic_state.epic_id())

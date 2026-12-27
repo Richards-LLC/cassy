@@ -443,8 +443,8 @@ impl CiStatusRequest {
         }
     }
 
-    /// cas-207e: a parked delivery whose lane CI is still running is not a
-    /// ready merge. Read through a cache so repeated checks stay cheap.
+    /// A parked delivery whose lane CI is still running is not a ready merge. Read through a cache
+    /// so repeated checks stay cheap.
     fn delivery_ci_pending(&self, facts: &ParkedFacts, delivery: &(String, Option<String>)) -> bool {
         let (branch, Some(tip)) = delivery else {
             return false;

@@ -4,7 +4,7 @@ use crate::factory::daemon::{hooks, imports::*, runtime};
 use std::future::poll_fn;
 use std::task::Poll;
 
-/// How often the loop runs while an urgent inject is settling (cas-786a6).
+/// How often the loop runs while an urgent inject is settling.
 const URGENT_INJECT_POLL_MS: u64 = 25;
 /// Periodic control work with attached viewers and no terminal activity.
 const ATTACHED_IDLE_POLL_MS: u64 = 80;
@@ -34,7 +34,6 @@ impl FactoryDaemon {
         )?;
         #[cfg(not(target_os = "linux"))]
         crate::factory::daemon::reexec::pin_startup_image(&config.session_name)?;
-        // Get initial terminal size (default for daemon without terminal)
         let (cols, rows) = (120, 40);
 
         let project_dir = config.factory_config.cwd.to_string_lossy().to_string();
@@ -47,7 +46,6 @@ impl FactoryDaemon {
         // SAFETY: called before spawning any threads or async tasks in this process.
         unsafe { std::env::set_var("CAS_FACTORY_SESSION", &config.session_name) };
 
-        // Create the factory app (this spawns Claude instances)
         let supervisor_name = config.factory_config.supervisor_name.clone().unwrap_or_else(|| "supervisor".into());
         let mut app = match FactoryApp::new(config.factory_config) {
             Ok(app) => app,
@@ -76,10 +74,8 @@ impl FactoryDaemon {
             ],
         );
 
-        // Create socket
         let sock_path = socket_path(&config.session_name);
 
-        // Ensure parent directory exists
         if let Some(parent) = sock_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -87,7 +83,6 @@ impl FactoryDaemon {
         let listener = bind_factory_socket(&sock_path)?;
         listener.set_nonblocking(true)?;
 
-        // Create GUI socket (for desktop GUI clients using JSON protocol)
         let gui_sock_path = gui_socket_path(&config.session_name);
         let gui_listener = bind_factory_socket(&gui_sock_path)?;
         gui_listener.set_nonblocking(true)?;
@@ -119,7 +114,6 @@ impl FactoryDaemon {
 
         runtime::teams::TeamsManager::cleanup_orphans();
 
-        // Initialize native Agent Teams for inter-agent messaging (Claude CLI only).
         let teams = {
             let tm = runtime::teams::TeamsManager::new(&config.session_name);
             let worker_cwds: std::collections::HashMap<String, std::path::PathBuf> = app
@@ -254,8 +248,6 @@ impl FactoryDaemon {
     }
 
     pub(super) async fn run_loop(&mut self) -> anyhow::Result<()> {
-        // GH #1363: daemon.log otherwise holds only stderr, so a healthy
-        // session that spawned no worker left it empty.
         crate::factory::record_daemon_lifecycle(
             &self.session_name,
             "started",
@@ -319,7 +311,6 @@ impl FactoryDaemon {
         );
         let mut terminal = Terminal::new(backend)?;
 
-        // Set initial terminal title
         set_terminal_title(self.app.project_path(), self.app.epic_state().epic_title());
 
         if self.app.record_enabled() {
@@ -427,12 +418,11 @@ impl FactoryDaemon {
         );
 
         while !self.shutdown.load(Ordering::Relaxed) {
-            // GH #1165: every store wait left on this thread (SQLite busy
-            // handler and retries, the connection mutex, the task-sync flock)
-            // shares one per-pass budget and fails fast past it. The loop
-            // retries on a later pass and panels keep their last snapshot.
-            // `run` is driven by `Runtime::block_on`, so this thread-local
-            // scope stays on this thread across the awaits below.
+            // Every store wait left on this thread (SQLite busy handler and retries, the
+            // connection mutex, the task-sync flock) shares one per-pass budget and fails fast
+            // past it. The loop retries on a later pass and panels keep their last snapshot. `run`
+            // is driven by `Runtime::block_on`, so this thread-local scope stays on this thread
+            // across the awaits below.
             loop_progress.begin_pass();
             let pass_store_budget = cas_store::wait_budget::bound_waits_for(
                 runtime::store_worker::PASS_STORE_WAIT_BUDGET,
@@ -440,9 +430,6 @@ impl FactoryDaemon {
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::ClientInput);
             // Input forwarding and PTY exchange must not touch the store.
             let store_free_input = cas_store::wait_budget::forbid_store_access();
-            // C6 (cas-9db0b): input forwarding and the PTY exchange are proven
-            // clean, so this lane enforces here. Outside tests a blocking call
-            // is recorded and logged once as an error; it never panics.
             let enforced_input = cas_store::lane_guard::enforce_here();
             // Error timeout must run in daemon mode too (not only local event loop path).
             let had_error = self.app.error_message.is_some();
@@ -517,7 +504,6 @@ impl FactoryDaemon {
                     }
                 }
                 let _ = self.process_prompt_queue().await;
-                // The pass's sub-steps end here (cas-6931).
                 loop_progress.enter(runtime::loop_watchdog::LoopPhase::PromptQueue);
                 let cas_dir = self.app.cas_dir().to_path_buf();
                 store_worker.submit_unique("lifecycle outbox drain", move || {
@@ -862,8 +848,6 @@ impl FactoryDaemon {
                 || needs_compact_redraw
                 || resize_applied
                 || error_cleared_by_timeout;
-            // Spawn completion, crash banners and pane-set changes used to
-            // ride on pane output (cas-77f39 review).
             let render_fingerprint = self.app.render_fingerprint();
             let state_changed = render_fingerprint != last_render_fingerprint;
             last_render_fingerprint = render_fingerprint;

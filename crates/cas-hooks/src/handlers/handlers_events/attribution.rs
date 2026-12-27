@@ -164,7 +164,6 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
         None => return,
     };
 
-    // Check if this is a git commit command
     let command = match tool_input.get("command").and_then(|v| v.as_str()) {
         Some(cmd) => cmd,
         None => return,
@@ -178,8 +177,6 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
     // active task lease below.
     let outcome = commit_outcome(input);
     let codex_response = outcome == CommitOutcome::Unreported;
-    // Claude records no task anchor, on purpose: close, spawn and transfer rules
-    // read one as a delivery and would refuse work they accept today (cas-02fd1144).
     let records_anchor = !matches!(outcome, CommitOutcome::Created(_));
     let commit_hash = match outcome {
         CommitOutcome::NotCreated => return,

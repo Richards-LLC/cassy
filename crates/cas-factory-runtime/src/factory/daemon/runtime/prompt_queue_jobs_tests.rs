@@ -253,8 +253,6 @@ pub fn flv2_queue_stamps_on_writer() {
     let writer = TestWriter::start(false);
     let mut jobs = jobs_on(&writer);
 
-    // QueueSelect reads on the select lane, writes on the writer, and
-    // returns the batch (cas-b355).
     let select_threads = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&select_threads);
     jobs.submit_select(request(&cas_dir), move |request, generation| {

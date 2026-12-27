@@ -49,12 +49,11 @@ fn extend_progressing_verification_dispatches(
         .count()
 }
 
-/// cas-5f88: the requesting MCP process retries a verifier launch on its own
-/// thread, so a requester that exits leaves its dispatch Pending. The daemon
-/// is the durable owner: each sweep launches this session's dispatches that
-/// were never launched and are past the requester's own first attempt. The
-/// claim inside the launch admits one verifier per dispatch, so a requester
-/// still retrying cannot double it. Returns how many reviews were started.
+/// The requesting MCP process retries a verifier launch on its own thread, so a requester that
+/// exits leaves its dispatch Pending. The daemon is the durable owner: each sweep launches this
+/// session's dispatches that were never launched and are past the requester's own first attempt.
+/// The claim inside the launch admits one verifier per dispatch, so a requester still retrying
+/// cannot double it. Returns how many reviews were started.
 pub(in super::super) fn launch_unlaunched_verification_dispatches(
     cas_dir: &std::path::Path,
     session: &str,

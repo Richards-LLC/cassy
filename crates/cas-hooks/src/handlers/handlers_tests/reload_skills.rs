@@ -63,7 +63,6 @@ fn skill_drift_independent_per_session_cas_0efb() {
     assert!(!detect_and_mark_skill_drift(&cas_root, "sess-drift-e2"));
 }
 
-// reloadSkills JSON serialization tests (cas-f9ad)
 
 /// `with_reload_skills(true)` on an existing SessionStart output adds
 /// `"reloadSkills":true` to the JSON wire shape.

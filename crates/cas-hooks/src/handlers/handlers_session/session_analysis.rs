@@ -75,7 +75,6 @@ Respond with JSON only, no markdown:
 
     let response_text = result.text();
 
-    // Parse JSON response
     let json_str = response_text
         .find('{')
         .and_then(|start| {
@@ -285,7 +284,6 @@ If no clear learnings found, respond with: []"#
 
     let response_text = result.text();
 
-    // Parse JSON response
     let json_str = response_text
         .find('[')
         .and_then(|start| {

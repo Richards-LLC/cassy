@@ -43,9 +43,6 @@ pub fn denial_with_overrides(tool: &str, input: Option<&Value>, cas_root: Option
     let cas_root = cas_root?;
     let gated = with_artifact_tasks(gated, cas_root);
     let store = crate::store::open_task_store(cas_root).ok()?;
-    // A focused epic describes session activity, not ownership of every file.
-    // Resolve each post independently so an unrelated/verified report cannot
-    // adopt the focus or hide a later post belonging to a held epic (GH #2263).
     for post in gated {
         let Some(epic_id) = explicit_epic(&post, store.as_ref()) else { continue; };
         let Ok(epic) = store.get(&epic_id) else { continue; };
@@ -178,11 +175,10 @@ fn collect_dispatch(code: &Value, posts: &mut Vec<Value>) {
     }
 }
 
-/// `kind: "file"` and `kind: "file_external"` always share an artifact, as
-/// does a `kind: "thread"` whose `replies[]` carry `files` (cas-1206, GH
-/// #1154: the 2026-10-09 contract added both routes); any other post shares
-/// one when it is marked `deliverable: true`. Publication still needs an
-/// epic/task/artifact attribution before its verification can bind the post.
+/// `kind: "file"` and `kind: "file_external"` always share an artifact, as does a `kind: "thread"`
+/// whose `replies[]` carry `files` (the 2026-10-09 contract added both routes); any other post
+/// shares one when it is marked `deliverable: true`. Publication still needs an epic/task/artifact
+/// attribution before its verification can bind the post.
 fn is_deliverable_post(post: &Value) -> bool {
     if post.is_null() {
         return true;

@@ -45,8 +45,7 @@ impl FactoryApp {
         self.apply_worker_holds(&held_workers);
     }
 
-    /// The holds the latest snapshot job read (cas-3b16); unavailable
-    /// metadata keeps the current holds.
+    /// The holds the latest snapshot job read; unavailable metadata keeps the current holds.
     pub(in crate::factory) fn apply_snapshot_worker_holds(&mut self) {
         if self.factory_session.is_none() {
             return;

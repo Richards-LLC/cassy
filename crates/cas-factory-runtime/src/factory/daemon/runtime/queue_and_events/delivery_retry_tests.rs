@@ -199,29 +199,6 @@ pub fn a_relay_whose_supervisor_never_returns_ends_as_a_failure_not_a_zombie() {
 }
 
 
-/// The measured incident, replayed on the real predicates.
-///
-/// Message 7953 (source=director, target=clever-owl-55) wrote 16,604
-/// `stage="inbox_drain_unsurfaced"` lines between 22:24:15Z and 22:54:20Z
-/// on 2026-08-07 — a flat ~550/min (~9.2/s, i.e. the 100ms poll tick) that
-/// never decayed and was ended only by the daemon shutting down 83ms after
-/// the last line. It was 12.5% of every line the daemon wrote that day.
-///
-/// The cause was ORDERING, not policy: the `DrainedAwaitingWake` arm
-/// emitted its `tracing::info!` before the cas-d732/cas-ceae re-nudge
-/// cadence gate ran, so the gate correctly declined the re-nudge and the
-/// line was printed anyway. This asserts the two counts the fix separates:
-/// the arm is still entered every tick (that is the daemon's job), but an
-/// announcement now costs an actual re-offer.
-/// Replay a row that is drained-but-unsurfaced on every poll and count the
-/// `stage="inbox_drain_unsurfaced"` lines it would emit.
-///
-/// `defer_to_cadence` switches the fix, following the `cas_ceae_guards`
-/// idiom already used by [`replay_pending_inbox_row`]: `false` places the
-/// announcement where the `DrainedAwaitingWake` arm used to emit it
-/// (before the gate), `true` places it on the gate's `Deliver` arm. Both
-/// arms of the same simulation, so the fix cannot be proven by a test that
-/// would have passed anyway.
 fn replay_drain_unsurfaced_announcements(
     minutes: u64,
     poll_ms: u64,
@@ -443,7 +420,6 @@ pub fn distinct_transitions_do_not_share_a_cooldown() {
     );
 }
 
-// cas-ceae (GH #124 + #123): an inbox write the harness took IS delivery
 
 
 #[test]
@@ -470,10 +446,9 @@ struct InboxStorm {
     consumed_after_ms: Option<u64>,
 }
 
-/// Replay the live incident shape (task note 18:02) as the daemon's own
-/// decisions, with the two cas-ceae guards switchable so the same simulation
-/// reproduces both the pre-fix flood and the post-fix contract.
-///
+/// Replay the live incident shape (task note 18:02) as the daemon's own decisions, with the two
+/// guards switchable so the same simulation reproduces both the pre-fix flood and the post-fix
+/// contract.
 /// Model of the transport, taken from the observed evidence:
 /// - the daemon polls the queue every `poll_ms` (~100ms in production);
 /// - the recipient's row stays pending because the wake is deferred (a busy
@@ -482,12 +457,10 @@ struct InboxStorm {
 /// - the harness DRAINS the file every `drain_every_ms`, removing our copy —
 ///   which silently re-arms the append.
 ///
-/// cas-ef14 (GH #139) adds `pane_speaks_after_drain`: whether the
-/// recipient's pane produces output once the harness has taken the copy.
-/// `true` models a recipient that actually surfaced the message as a turn
-/// (the busy worker of the original incident); `false` models the GH #139
-/// shape where the harness filed the message into its own pending-message
-/// store and the recipient stayed parked at its prompt.
+/// Adds `pane_speaks_after_drain`: whether the recipient's pane produces output once the harness
+/// has taken the copy. `true` models a recipient that actually surfaced the message as a turn (the
+/// busy worker of the original incident); `false` models the shape where the harness filed the
+/// message into its own pending-message store and the recipient stayed parked at its prompt.
 fn replay_pending_inbox_row(
     poll_ms: u64,
     window_ms: u64,
@@ -512,8 +485,8 @@ fn replay_pending_inbox_row(
             copy_in_inbox = false;
         }
 
-        // Guard 1: an inbox write the harness took AND then surfaced as a
-        // turn is delivery (cas-ceae + cas-ef14). Drain alone is not.
+        // Guard 1: an inbox write the harness took AND then surfaced as a turn is delivery. Drain
+        // alone is not.
         let pane_turn = if copy_in_inbox {
             UrgentWakeOutcome::Pending
         } else if pane_speaks_after_drain {
@@ -539,7 +512,6 @@ fn replay_pending_inbox_row(
             }
         }
 
-        // Guard 2: the cas-d732 cadence, generalized past supervisor rows.
         let cadence_applies = if cas_ceae_guards {
             row_needs_renudge_cadence(is_supervisor_wake, written_earlier, false)
         } else {

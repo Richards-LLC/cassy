@@ -440,9 +440,9 @@ fn launch_context(prompt: &str) -> bool {
             && prompt.ends_with("</environment_context>"))
 }
 
-/// CAS's own fixed texts: the spawn briefs, the delivery watchdog's nudge, the
-/// context checkpoint and the candidate runner's results. They name the daemon
-/// whether the input has no queue row or an unstamped one (cas-08a5).
+/// CAS's own fixed texts: the spawn briefs, the delivery watchdog's nudge, the context checkpoint
+/// and the candidate runner's results. They name the daemon whether the input has no queue row or
+/// an unstamped one.
 fn daemon_text(prompt: &str) -> Option<&'static str> {
     let prompt = prompt.trim_start();
     if prompt.starts_with(cas_pty::WORKER_STARTUP_BRIEF_PREFIX)
@@ -460,10 +460,9 @@ fn daemon_text(prompt: &str) -> Option<&'static str> {
     }
 }
 
-/// cas-d511: a turn with no authenticated queue row. A harness background-task
-/// notification is the agent's own work resuming, and CAS's fixed texts are the
-/// daemon's. Anything else arrived as pane input. None of these makes a reply
-/// an answer.
+/// A turn with no authenticated queue row. A harness background-task notification is the agent's
+/// own work resuming, and CAS's fixed texts are the daemon's. Anything else arrived as pane input.
+/// None of these makes a reply an answer.
 fn unqueued_wake(prompt: &str, origin: Option<&str>, agent: &Agent) -> (WakeChannel, &'static str) {
     if origin == Some("task-notification") {
         return match agent.role {
@@ -678,9 +677,9 @@ fn candidate(name: &str, input: &Value) -> Option<(TurnAction, bool)> {
     None
 }
 
-/// cas-461f: agy logs each tool argument JSON-encoded, and runs every MCP tool
-/// as `call_mcp_tool{ServerName, ToolName, Arguments}`: the call is the
-/// `mcp__<server>__<tool>` call it dispatches, with its own arguments.
+/// Agy logs each tool argument JSON-encoded, and runs every MCP tool as `call_mcp_tool{ServerName,
+/// ToolName, Arguments}`: the call is the `mcp__<server>__<tool>` call it dispatches, with its own
+/// arguments.
 fn agy_call(call: &Value) -> (String, Value) {
     let args = call["args"].as_object().into_iter().flatten().map(|(key, value)| {
         let decoded = value.as_str().and_then(|raw| serde_json::from_str(raw).ok());
@@ -711,8 +710,8 @@ fn shell_action(command: &str) -> Option<TurnAction> {
     }
 }
 
-/// cas-d511: Codex code mode wraps its tools in one JavaScript `exec` call.
-/// Its patches and commands are the same actions as their direct forms.
+/// Codex code mode wraps its tools in one JavaScript `exec` call. Its patches and commands are the
+/// same actions as their direct forms.
 fn code_mode_action(script: &str) -> Option<TurnAction> {
     if script.contains("tools.apply_patch(") {
         return Some(TurnAction::FileEdit);
@@ -1187,8 +1186,8 @@ impl Cursor {
         if agent.role == AgentRole::Supervisor
             && let Some(mut usage) = cas_observe::context_usage::context_usage(value, self.source.cli)
         {
-            // GH #2922: agy declares each row's window from its own model, so
-            // a previous model's window must not survive a switch to an unknown one.
+            // Agy declares each row's window from its own model, so a previous model's window must
+            // not survive a switch to an unknown one.
             let carried = self.context_usage
                 .filter(|_| self.source.cli != cas_mux::SupervisorCli::Agy)
                 .and_then(|previous| previous.model_context_window);
@@ -1357,8 +1356,8 @@ impl Cursor {
                     if let Some(turn) = &mut self.pending
                         && payload["turn_id"].as_str().is_none_or(|id| id == turn.id)
                     {
-                        // cas-2589: the provider's refusal ends the turn with
-                        // its message in place of the model's reply.
+                        // The provider's refusal ends the turn with its message in place of the
+                        // model's reply.
                         turn.refusal = payload["error"]["message"].as_str()
                             .filter(|message| is_provider_policy_refusal(message))
                             .map(str::to_owned);
@@ -1405,10 +1404,9 @@ impl Cursor {
         }
     }
 
-    /// cas-461f: an agy turn runs from a prompt step to the planner response
-    /// that makes no tool call. Each planner response reports its own usage.
-    /// A tool call has no id, but the result of a response's `n`th call is
-    /// the step `n + 1` after it, so that step index is its id.
+    /// An agy turn runs from a prompt step to the planner response that makes no tool call. Each
+    /// planner response reports its own usage. A tool call has no id, but the result of a
+    /// response's `n`th call is the step `n + 1` after it, so that step index is its id.
     #[allow(clippy::too_many_arguments)]
     fn agy(
         &mut self,
@@ -1739,8 +1737,8 @@ impl Cursor {
     }
 }
 
-/// cas-5f67: a recorded supervisor turn may start the automatic handoff and
-/// clear; a queued clear is confirmed from the new transcript.
+/// A recorded supervisor turn may start the automatic handoff and clear; a queued clear is
+/// confirmed from the new transcript.
 fn auto_clear(root: &Path, session: &str, queue: &dyn PromptQueueStore, agent: &Agent, cursor: &mut Cursor) {
     use crate::supervisor_auto_clear as auto;
     if !cursor.caught_up { return; }
@@ -1962,14 +1960,12 @@ impl Scanner {
     }
 }
 
-/// How long before its worker registers a Codex launch writes the rollout's
-/// `session_meta`: 0.15-0.32 s across the five launches of cas-6a7a.
+/// Codex can write a rollout's `session_meta` before the worker registers.
 const ROLLOUT_REGISTRATION_SKEW: chrono::Duration = chrono::Duration::seconds(10);
 
-/// cas-6a7a: every respawn of a worker keeps the name its envelopes address
-/// and has no startup envelope of its own, so envelope ownership cannot tell
-/// incarnations apart. A rollout belongs to the latest registration of the
-/// worker made no more than the skew after the rollout started.
+/// Every respawn of a worker keeps the name its envelopes address and has no startup envelope of
+/// its own, so envelope ownership cannot tell incarnations apart. A rollout belongs to the latest
+/// registration of the worker made no more than the skew after the rollout started.
 fn launched_by_registration(path: &Path, agent: &Agent, agents: &[Agent]) -> bool {
     let Some(started) = rollout_started_at(path) else { return false };
     let launch = |registered: DateTime<Utc>| registered - ROLLOUT_REGISTRATION_SKEW;
@@ -1993,10 +1989,9 @@ fn rollout_started_at(path: &Path) -> Option<DateTime<Utc>> {
         .or_else(|| std::fs::metadata(path).ok()?.created().ok().map(DateTime::<Utc>::from))
 }
 
-/// cas-59c2: a Codex worker's first non-context input is its startup turn,
-/// which names the launch's Cassy session; its assignment arrives later
-/// through the gated queue. A worker refused on that startup turn has had no
-/// queued envelope, so the turn is the only proof the rollout is its own.
+/// A Codex worker's first non-context input is its startup turn, which names the launch's Cassy
+/// session; its assignment arrives later through the gated queue. A worker refused on that startup
+/// turn has had no queued envelope, so the turn is the only proof the rollout is its own.
 fn codex_rollout_launched_as(path: &Path, harness_session: &str) -> bool {
     let Ok(file) = std::fs::File::open(path) else { return false };
     for line in BufReader::new(file).lines().take(64) {

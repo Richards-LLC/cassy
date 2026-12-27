@@ -1,9 +1,8 @@
 use super::*;
 
-/// Resolve the branch a dynamically-spawned worker should be cut from: the
-/// active epic branch when pinned, else the configured epic base
-/// (`.cas/config.toml` `[factory] epic_base_branch`, cas-b082), else the
-/// repo's detected default branch.
+/// Resolve the branch a dynamically-spawned worker should be cut from: the active epic branch when
+/// pinned, else the configured epic base (`.cas/config.toml` `[factory] epic_base_branch`), else
+/// the repo's detected default branch.
 pub(super) fn worker_base_for_spawn(
     epic_branch: Option<&str>,
     manager: &WorktreeManager,
@@ -590,10 +589,8 @@ pub(super) fn full_sha(repo_root: &std::path::Path, reference: &str) -> Option<S
         .filter(|sha| !sha.is_empty())
 }
 
-/// cas-ecf7 (GH #118): warn — loudly — when the branch a fresh worker worktree
-/// is about to be cut from is itself behind the history it is supposed to build
-/// on.
-///
+/// Warn — loudly — when the branch a fresh worker worktree is about to be cut from is itself
+/// behind the history it is supposed to build on.
 /// ROOT CAUSE this catches: `git worktree add <path> <worker_base>` always
 /// resolves `worker_base` live, so the base is never "cached" — but the base
 /// *branch* can be stale. In the reported incident three worktrees were created
@@ -810,30 +807,6 @@ fn spawn_base_divergence_refusal(
     ))
 }
 
-/// cas-d897 (GH #146): resolve the *fresher* of a base branch's local ref and
-/// its `origin/` counterpart, and say which one won.
-///
-/// ROOT CAUSE this fixes: `resolve_spawn_base` returns a bare branch name and
-/// `git worktree add … <name>` resolves it against the local ref only. In the
-/// reported incident the local copy of the chosen branch sat at fb6ac595 (71
-/// commits behind trunk) while `origin/`'s copy of that same branch was already
-/// at b4f87100 — the fetch had landed, the local ref had simply never been
-/// updated. The worker was cut from the past with no warning.
-///
-/// Successful selection returns `(checkout_ref_override, notice)`:
-/// - no `origin/<base>` (or identical tips) → `(None, None)`: cut from the
-///   local branch exactly as before;
-/// - local strictly behind origin (fast-forwardable) → the override is
-///   origin's **commit id**, plus a notice naming both SHAs and the gap;
-/// - configured origin fetch fails or the two diverge → refuse before creating
-///   a worker, naming the observed refs and counts (cas-02ae);
-/// - managed epic observations retain their existing unpublished/local policy;
-/// - local ahead → `(None, None)`.
-///
-/// The override is a raw commit id, not `origin/<base>`: the branch name the
-/// worktree records as its parent must stay a *local* branch (it is the
-/// merge-back target), and cutting from a commit id avoids silently setting the
-/// worker branch's upstream to someone else's branch.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn prefer_fresher_base_ref(
     repo_root: &std::path::Path,
@@ -842,8 +815,8 @@ pub(super) fn prefer_fresher_base_ref(
     prefer_fresher_base_ref_observed(repo_root, base, true).expect("verified spawn base")
 }
 
-/// What the operator should do after a refused spawn-base fetch. A timeout is
-/// a slow answer, not proof origin is down (GH #1724).
+/// What the operator should do after a refused spawn-base fetch. A timeout is a slow answer, not
+/// proof origin is down.
 fn fetch_failure_recovery(error: &crate::worktree::GitError) -> &'static str {
     if matches!(error, crate::worktree::GitError::FetchTimedOut { .. }) {
         "origin answered too slowly (idle disks or a sleeping host?); retry the spawn, or raise CAS_SPAWN_FETCH_TIMEOUT_SECS"
@@ -1013,11 +986,6 @@ pub(super) fn ensure_local_spawn_parent(
     )))
 }
 
-/// Resolve the immutable commit a worker will be checked out from, preserving
-/// the logical parent branch used for merge-back. A declared WorkTarget is
-/// fetched before selection: configured-origin fetch failures and divergence
-/// refuse before worker creation. Managed epics retain a local-only tip when
-/// an epic-base refresh could not be published (GH #450).
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn checkout_ref_for_spawn_base(
     repo_root: &std::path::Path,
@@ -1038,12 +1006,6 @@ pub(super) fn checkout_ref_for_spawn_base_observed(
             full_sha(repo_root, parent_branch),
             full_sha(repo_root, &remote),
         ) {
-            // `prefer_fresher_base_ref` selected the remote only when it is
-            // strictly ahead of local. Pin the equal case to the fetched
-            // object; local-only ahead or managed divergent histories retain
-            // the local object. An unpublished
-            // fast-forward leaves local ahead while origin is necessarily
-            // stale (GH #450).
             if local_sha == remote_sha || base_ref.as_deref() == Some(remote_sha.as_str()) {
                 base_ref = Some(remote_sha);
                 checkout_ref = remote;

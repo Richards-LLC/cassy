@@ -880,9 +880,6 @@ pub fn a_worker_mid_turn_or_awaiting_approval_is_never_typed_into() {
     }
 }
 
-// cas-9e81 (GH #177): unreadable transcript evidence must not be a
-// permanent veto.
-//
 // Live specimens: 34 of 35 post-restart rows recorded
 // `nudge_not_attempted` / "idle gate declined the wake for this pass"
 // across five different recipients, and the one wake that fired was a
@@ -1112,9 +1109,7 @@ pub fn the_taskless_worker_path_keeps_its_original_bar() {
         },
         now,
     ));
-    // ...but an outstanding tool call vetoes even the registry-idle path:
-    // a worker blocked on an approval dialog is silent too, and the submit
-    // CR would answer it (cas-45c4 tightening of cas-893c).
+    // A worker blocked on an approval dialog can be silent. A submit CR would answer that dialog.
     assert!(!FactoryDaemon::delivery_should_nudge_pane(
         &data,
         "swift-fox",

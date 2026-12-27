@@ -835,8 +835,6 @@ pub(super) fn prepare_recorded_lane(
     let mut epic = cas_types::Task::new("cas-legacy-lane".into(), "Recorded lane".into());
     epic.task_type = cas_types::TaskType::Epic;
     epic.branch = Some(branch.into());
-    // This legacy lane fixture represents retained task work. Planning-only
-    // lanes are exercised by with_fixture and the GH #1317 regression.
     epic.deliverables.commit_hash = Some(git(repo, &["rev-parse", branch]));
     epic.deliverables.work_target = Some(cas_types::WorkTarget {
         repo_selector: "project:legacy-spawn-test".into(),
@@ -1044,9 +1042,6 @@ pub fn cas_bfa1_round4_quarantined_epic_cannot_authorize_publication() {
                 .iter()
                 .all(|task| task.id != "cas-round2-epic")
         );
-        // Hidden authority leaves an unmanaged base. Since cas-02ae an
-        // unmanaged base must be verified on origin, so spawn refuses with the
-        // cas-cd99 publication guidance instead of pushing it.
         let error = f
             .prepare()
             .err()

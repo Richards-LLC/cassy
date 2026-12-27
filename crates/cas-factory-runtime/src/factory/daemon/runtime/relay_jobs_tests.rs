@@ -1478,7 +1478,7 @@ pub async fn cas_58a3_a_cleanup_that_keeps_failing_is_given_up_and_releases_the_
     settle_relays(&mut daemon).await;
 }
 
-/// A git repo with `worker`'s worktree tracked by a manager (cas-58a3 M2).
+/// A git repo with `worker`'s worktree tracked by a manager ( M2).
 fn worktree_fixture(worker: &str) -> (tempfile::TempDir, crate::worktree::WorktreeManager) {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");

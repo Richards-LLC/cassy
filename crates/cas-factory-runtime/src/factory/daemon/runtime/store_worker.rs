@@ -57,9 +57,8 @@ pub const TASK_SYNC_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
-/// A job that holds the store worker longer than this is logged with its
-/// label (cas-7678): every later job, write-lane jobs included, waits behind
-/// it, and the watchdog names only the waiter.
+/// A job that holds the store worker longer than this is logged with its label : every later job,
+/// write-lane jobs included, waits behind it, and the watchdog names only the waiter.
 const SLOW_JOB: Duration = Duration::from_secs(1);
 
 /// One ordered background thread for daemon store writes. Jobs queued with

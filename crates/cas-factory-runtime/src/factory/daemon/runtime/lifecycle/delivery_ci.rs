@@ -223,9 +223,8 @@ pub fn enqueue_merge_queue_ejection_relay(
     WorkerAttentionRelayOutcome::Persisted { notification_id }
 }
 
-/// cas-1909: a returned task's prompt reaches only a live owner. A dead or
-/// retired one is relaunched under its own name, so the finding starts work
-/// without the supervisor.
+/// A returned task's prompt reaches only a live owner. A dead or retired one is relaunched under
+/// its own name, so the finding starts work without the supervisor.
 fn relaunch_returned_task_owner(cas_dir: &std::path::Path, task: &cas_types::Task) {
     match mcp().relaunch_dead_task_owner(cas_dir, task) {
         Ok(true) => tracing::warn!(task_id = %task.id, "queued relaunch of the dead owner of a returned task"),
@@ -243,15 +242,13 @@ pub struct MergeQueueExit<'a> {
     pub group_mate_failed: bool,
 }
 
-/// cas-25ce: rule-176(5) gives a queue-ejected delivery one repair cycle.
-/// A cycle is one failed merge_group run of the task's current delivery tip,
-/// recorded on the task as `merge-queue-repair run=<id> head=<sha>`. The first
-/// returns the parked task Open to its own worker through request_changes,
-/// with the failing job and tests as the change request; a second pages the
-/// operator and leaves the task parked. A run already recorded or older than
-/// the last recorded one, a run of an older head, a failure a group-mate
-/// ahead also had, a dequeue without a failed run and a task no longer parked
-/// with this worker change nothing.
+/// Rule-176(5) gives a queue-ejected delivery one repair cycle. A cycle is one failed merge_group
+/// run of the task's current delivery tip, recorded on the task as `merge-queue-repair run=<id>
+/// head=<sha>`. The first returns the parked task Open to its own worker through request_changes,
+/// with the failing job and tests as the change request; a second pages the operator and leaves
+/// the task parked. A run already recorded or older than the last recorded one, a run of an older
+/// head, a failure a group-mate ahead also had, a dequeue without a failed run and a task no
+/// longer parked with this worker change nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum MergeQueueRepair {
     None,
@@ -300,8 +297,8 @@ impl MergeQueueRepair {
             .collect()
     }
 
-    /// cas-f2ea: runs named by earlier ejection notes (another occurrence),
-    /// including ones repaired by hand before any repair marker existed.
+    /// Runs named by earlier ejection notes (another occurrence), including ones repaired by hand
+    /// before any repair marker existed.
     fn noted_runs(notes: &str, occurrence: &str) -> Vec<u64> {
         const RUN: &str = "after failed merge_group run ";
         let this = format!("(merge-queue-ejection occurrence={occurrence})");
@@ -412,12 +409,11 @@ enum PrLaneReturn {
     Pending,
 }
 
-/// cas-1909: a red required lane on a parked delivery returns the task Open to
-/// its own worker, which is woken with the failing run (a dead owner is
-/// relaunched first). Once per failed head, so a corrected delivery that goes
-/// red returns again; a repeat of a returned head, a repeat-review hold or a
-/// stale head stays with the supervisor. A replay after the return only
-/// repeats the idempotent worker wake.
+/// A red required lane on a parked delivery returns the task Open to its own worker, which is
+/// woken with the failing run (a dead owner is relaunched first). Once per failed head, so a
+/// corrected delivery that goes red returns again; a repeat of a returned head, a repeat-review
+/// hold or a stale head stays with the supervisor. A replay after the return only repeats the
+/// idempotent worker wake.
 fn return_pr_lane_failure_to_worker(
     cas_dir: &std::path::Path,
     failure: &ci_watch::PrLaneFailure,
@@ -623,9 +619,8 @@ pub fn enqueue_delivery_pr_merged_wake(
     Ok(())
 }
 
-/// Persist one completed CI-watch poll: PR observations, merge timeouts,
-/// merge-queue ejections, PR-lane failures and red-run wakes. Runs on the
-/// daemon's store worker, never on the UI loop (GH #1165).
+/// Persist one completed CI-watch poll: PR observations, merge timeouts, merge-queue ejections,
+/// PR-lane failures and red-run wakes. Runs on the daemon's store worker, never on the UI loop.
 pub(in super::super) fn persist_ci_watch_results(
     cas_dir: &std::path::Path,
     session_name: &str,

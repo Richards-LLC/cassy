@@ -26,7 +26,6 @@ pub(super) async fn await_ready_fixture_pane(daemon: &mut FactoryDaemon, name: &
         .get_mut(name)
         .unwrap()
         .backdate_spawn_for_test(Duration::from_secs(6));
-    // A ready fixture worker has also listed its Cassy tools (GH #2128).
     crate::factory_tools_ready::record_tools_listed(daemon.app.cas_dir(), &daemon.session_name, name, std::process::id()).unwrap();
     daemon.app.mux.pane_bytes_received(name).unwrap()
 }
@@ -438,8 +437,6 @@ pub fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d
         .unwrap();
     let reason = "Worker 'clever-panther-60': worktree exists but git reports branch \
                   'factory/clever-panther-60-cas-9db0b'";
-    // The daemon reports inside a loop pass whose store budget is often
-    // spent while another writer holds the database (GH #1165).
     let db = cas_dir.join("cas.db");
     let (held_tx, held_rx) = std::sync::mpsc::channel();
     let blocker = std::thread::spawn(move || {

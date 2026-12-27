@@ -48,8 +48,6 @@ const CONTEXT_SESSION_START_RETRIEVAL_POLICY: &str = "context-session-start-v1";
 /// the harness critical path, so a telemetry database error must never hide a
 /// successfully built context prompt.
 fn record_context_session_start_query(cas_root: &Path, input: &HookInput, memory_ids: &[String]) {
-    // A pull-only SessionStart lists no memories; an empty query row would
-    // still read as a session_context sample in the friction ledger (cas-71b2).
     if memory_ids.is_empty() {
         return;
     }
@@ -233,9 +231,6 @@ pub fn build_context_with_scope(
     let task_store: Option<Arc<dyn TaskStore>> = open_task_store(cas_root).ok();
     let agent_store: Option<Arc<dyn AgentStore>> = open_agent_store(cas_root).ok();
     let project_skill_store: Option<Arc<dyn SkillStore>> = open_skill_store(cas_root).ok();
-    // Distilled project knowledge (EPIC cas-7d31). An absent store just means
-    // no knowledge section: SessionStart must still build on a repo that has
-    // never been distilled.
     let knowledge_store: Option<Arc<dyn KnowledgeStore>> = SqliteKnowledgeStore::open(cas_root)
         .ok()
         .map(|s| Arc::new(s) as Arc<dyn KnowledgeStore>);
@@ -248,10 +243,6 @@ pub fn build_context_with_scope(
             .token_budget = token_budget;
     }
 
-    // Try to initialize hybrid context scorer for semantic relevance
-    // Falls back to basic scoring if search infrastructure isn't available.
-    // A pull-only SessionStart ranks no memories, so it skips opening the
-    // search index and entity graph (cas-71b2).
     let lists_memories = input.hook_event_name != "SessionStart"
         || cas_core::hooks::HooksConfig::session_start_memories(&config);
     let hybrid_scorer = lists_memories
@@ -271,11 +262,6 @@ pub fn build_context_with_scope(
     };
     let rule_cache = RuleMatchCache::build(&all_rules, &input.cwd);
 
-    // What this session knows about itself: recent files (this session's, else
-    // the previous one's), the last prompt the project saw, the checked-out
-    // branch and the reading agent. Without these a SessionStart's
-    // ContextQuery is empty and the Helpful-Memories ranking is the same list
-    // for every session (cas-3b80).
     let session = crate::handlers::session_query::session_query_context(cas_root, input);
 
     let stores = ContextStores {
@@ -721,10 +707,6 @@ pub fn build_context_ai(
 
     if !context_parts.is_empty() {
         context_parts.push(String::new());
-        // EPIC cas-8888 (cas-fd9f): was a 2-way `input.source == "codex"`
-        // guess (always wrong for Grok, and fragile even for Codex — see
-        // `harness_policy::own_tool_prefix`'s doc comment). This process's
-        // own env always correctly describes the actual reader.
         let prefix = crate::harness_policy::own_tool_prefix();
         let hints = format!("Fetch details: `{prefix}memory` | Search: `{prefix}search`");
         context_parts.push(format!(
@@ -751,9 +733,6 @@ pub fn build_plan_context(
     let project_rule_store: Option<Arc<dyn RuleStore>> = open_rule_store(cas_root).ok();
     let task_store: Option<Arc<dyn TaskStore>> = open_task_store(cas_root).ok();
     let project_skill_store: Option<Arc<dyn SkillStore>> = open_skill_store(cas_root).ok();
-    // Distilled project knowledge (EPIC cas-7d31). An absent store just means
-    // no knowledge section: SessionStart must still build on a repo that has
-    // never been distilled.
     let knowledge_store: Option<Arc<dyn KnowledgeStore>> = SqliteKnowledgeStore::open(cas_root)
         .ok()
         .map(|s| Arc::new(s) as Arc<dyn KnowledgeStore>);
@@ -776,7 +755,6 @@ pub fn build_plan_context(
     };
     let rule_cache = RuleMatchCache::build(&all_rules, &input.cwd);
 
-    // Same session facts the SessionStart path uses (cas-3b80).
     let session = crate::handlers::session_query::session_query_context(cas_root, input);
 
     let pinned_entries = crate::memory_recall::MemoryRecall::open(cas_root, None)
@@ -1101,11 +1079,6 @@ fn fetch_personal_patterns_for_context(cas_root: &Path) -> Result<String, MemErr
     }
 
     if patterns.len() > 20 {
-        // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — this section is
-        // appended in the cas-cli wrapper AFTER cas-core's
-        // build_context_with_stores returns, so it falls outside that
-        // function's centralized end-of-function remap and needs its own
-        // fix.
         let prefix = crate::harness_policy::own_tool_prefix();
         section.push_str(&format!(
             "\n... and {} more patterns (use `{prefix}pattern action=list` to see all)\n",
@@ -1165,9 +1138,6 @@ fn fetch_team_suggestions_for_context(cas_root: &Path) -> Result<String, MemErro
     };
 
     let team_name = cloud_config.team_slug.as_deref().unwrap_or("your team");
-    // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — see the note on the
-    // patterns-section fix above; this section is likewise appended after
-    // cas-core's centralized remap has already run.
     let prefix = crate::harness_policy::own_tool_prefix();
 
     let mut section = format!(
@@ -1263,9 +1233,6 @@ pub fn build_mcp_tools_section(cas_root: &Path) -> String {
         total_tools
     ));
     parts.push(String::new());
-    // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — appended after
-    // cas-core's centralized remap has already run, same as the two
-    // cloud-pattern sections above.
     let prefix = crate::harness_policy::own_tool_prefix();
     parts.push(format!(
         "Use `{prefix}mcp_search` to discover tools, `{prefix}mcp_execute` to call them."

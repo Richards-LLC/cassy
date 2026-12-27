@@ -81,17 +81,15 @@ pub(super) fn enqueue_spawn_cancelled_notice(
         "Factory spawn for worker '{worker_name}' was cancelled by a shutdown that arrived \
          while it was still building. No worker pane was registered. {cleanup_status}"
     );
-    // The supervisor asked for the shutdown; this receipt is state (cas-7a05).
     let id = crate::factory::app::enqueue_state_notice(
         queue.as_ref(), "director", supervisor_name, Some(factory_session), Some(&summary), &message,
     )?;
     Ok(id)
 }
 
-/// cas-00d5: close out a shutdown request. The row gets a terminal
-/// `stopped` or `failed` state (deferred to the store worker when this pass's
-/// store budget is spent, never dropped), and a failure is queued to the
-/// supervisor, who otherwise only saw "Queued shutdown request".
+/// Close out a shutdown request. The row gets a terminal `stopped` or `failed` state (deferred to
+/// the store worker when this pass's store budget is spent, never dropped), and a failure is
+/// queued to the supervisor, who otherwise only saw "Queued shutdown request".
 pub(super) fn record_shutdown_outcome(
     cas_dir: &std::path::Path,
     factory_session: &str,
@@ -154,9 +152,8 @@ pub(super) fn record_shutdown_outcome(
     notify_supervisor_or_defer(cas_dir, supervisor_name, factory_session, summary, body, false);
 }
 
-/// Open, in-progress and blocked tasks still assigned to `worker`, by name or
-/// by one of its `agent_ids`: the bindings a shutdown releases (cas-7a94).
-/// AwaitingMerge stays bound.
+/// Open, in-progress and blocked tasks still assigned to `worker`, by name or by one of its
+/// `agent_ids`: the bindings a shutdown releases. AwaitingMerge stays bound.
 pub(super) fn releasable_task_ids(cas_dir: &std::path::Path, worker: &str, agent_ids: &[String]) -> Vec<String> {
     let Ok(store) = crate::store::open_task_store_cached(cas_dir) else {
         return Vec::new();
@@ -178,7 +175,7 @@ pub(super) fn releasable_task_ids(cas_dir: &std::path::Path, worker: &str, agent
         .collect()
 }
 
-/// One line per worker for the shutdown receipt (cas-b06f, cas-5bb2).
+/// One line per worker for the shutdown receipt.
 fn shutdown_receipt_lines(
     report: &crate::factory::app::render_and_ops::epic_workers::ShutdownReport,
 ) -> Vec<String> {

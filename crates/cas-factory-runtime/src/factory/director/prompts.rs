@@ -33,10 +33,9 @@ pub use templates::generate_prompt_at;
 /// Count tasks that are actually dispatchable to an idle worker.
 ///
 /// `DirectorData::ready_tasks` conflates `Open` and `Blocked` (see
-/// `crates/cas-factory/src/director.rs`). `director_refresh` populates
-/// `data.start_gated_task_ids` from `cas_delivery::ready_tasks::list_ready_tasks`
-/// and `decision_wait::gate_awaiting_decision` so this count agrees with
-/// `task action=ready`. See cas-177f and S2 (cas-19d6).
+/// `crates/cas-factory/src/director.rs`). `director_refresh` populates `data.start_gated_task_ids`
+/// from `cas_delivery::ready_tasks::list_ready_tasks` and `decision_wait::gate_awaiting_decision`
+/// so this count agrees with `task action=ready`. And S2.
 fn dispatchable_ready_count(data: &DirectorData, gated_task_ids: &HashSet<String>) -> usize {
     data.ready_tasks
         .iter()

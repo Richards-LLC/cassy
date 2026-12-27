@@ -633,7 +633,6 @@ pub fn reminder_session_scope_blocks_foreign_factory_session() {
 
 #[test]
 pub fn reminder_session_scope_legacy_none_matches_any_session() {
-    // Single-session / pre-cas-fcd4 rows keep working.
     assert!(reminder_matches_factory_session(None, false, "session-a"));
     assert!(reminder_matches_factory_session(None, false, "session-b"));
     assert!(reminder_matches_factory_session(

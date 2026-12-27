@@ -379,8 +379,6 @@ pub fn spawn_audit_persists_queryable_lifecycle_state() {
     assert_eq!(row.state, SpawnLifecycleState::Launched);
     assert_eq!(row.worker_name.as_deref(), Some("brave-otter-9"));
 
-    // Registration timeout is the silence GH #60 reported — it must land
-    // as FAILED with a reason, not leave the row at `launched` forever.
     append_spawn_audit(
         &cas_dir,
         "session-a",
@@ -1381,14 +1379,14 @@ pub fn spawn_verification_carries_the_task_id_to_registration() {
 #[tokio::test]
 pub async fn first_prompt_timeout_is_task_bound_and_preserves_live_progress_cas_3b23() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    // The last case is GH #2338: a long first turn still running, whose
-    // turn-start record has scrolled out of the transcript's tail window.
+    // The last case is a long first turn still running, whose turn-start record has scrolled out
+    // of the transcript's tail window.
     for (has_pane, takes_prompt, long_turn) in
         [(true, false, false), (false, false, false), (true, true, false), (true, true, true)]
     {
-        // GH #2343: Claude stores a `petra_stella_tools` checkout in a
-        // `petra-stella-tools` folder. The fixture below spells that rule
-        // out itself; it is not derived from the resolver under test.
+        // Claude stores a `petra_stella_tools` checkout in a `petra-stella-tools` folder. The
+        // fixture below spells that rule out itself; it is not derived from the resolver under
+        // test.
         let temp = tempfile::Builder::new().prefix("a_b").tempdir().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);

@@ -159,8 +159,8 @@ pub mod tests {
         let worktree = cas_root.join("worktrees/worker-a");
         std::fs::create_dir_all(&worktree).unwrap();
 
-        // A wrapper sharing the runner's group must lose its child without
-        // signalling that shared group (the npm-exec/node shape from GH #1248).
+        // A wrapper sharing the runner's group must lose its child without signalling that shared
+        // group (the npm-exec/node shape).
         let pid = plant_orphan_command(
             &worktree,
             "sh -c 'sleep 120 & echo $! > gc-child.pid; wait' >/dev/null 2>&1 </dev/null & echo $!",
@@ -319,7 +319,7 @@ pub mod tests {
         let fake_rustc = temp.path().join("rustc");
         std::fs::copy("/bin/bash", &fake_rustc).expect("copy bash -> rustc");
 
-        // GH #113 (cas-d9a9): on a loaded host the decoy can be gone before the
+        // On a loaded host the decoy can be gone before the
         // test ever stats it — the run that filed the bug panicked at
         // `read_proc_stat(pid).expect("stat")`. A plant that never came up is a
         // property of the host, not evidence about the GC, so re-plant instead

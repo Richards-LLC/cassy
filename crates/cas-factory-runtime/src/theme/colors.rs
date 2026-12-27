@@ -108,13 +108,6 @@ impl ColorPalette {
             primary_400: Color::Rgb(40, 180, 170),
             primary_500: Color::Rgb(30, 140, 135),
 
-            // Meaning colours for a light background (cas-4df0). Each sits in
-            // the narrow luminance band that reads as a mark (≥ 3:1) on white
-            // and on Solarized light (#fdf6e3) while still carrying the
-            // near-black chip foreground at ≥ 4.5:1 (the contrast guard in
-            // palette.rs). Text never uses them: a verdict word is bold in the
-            // terminal's own foreground. The previous warning measured 2.8:1
-            // on white.
             success: Color::Rgb(30, 150, 75),
             success_dim: Color::Rgb(200, 240, 210),
             warning: Color::Rgb(176, 112, 16),

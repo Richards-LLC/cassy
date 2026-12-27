@@ -97,9 +97,6 @@ const DEGRADABLE_BASE_SECTIONS: &[(&str, &str, DegradationPriority)] = &[
         "skill action=show id=cas-supervisor",
         DegradationPriority::Static,
     ),
-    // WP2 (audit cas-1660 M30/M33): the knowledge index is a title list whose
-    // bodies are always one tool call away; left protected it cost ~2.4KB of
-    // every factory payload and pushed role guidance past the harness cap.
     (
         "## 📚 Project Knowledge",
         "knowledge action=search query=<topic>",
@@ -591,10 +588,9 @@ mod tests {
         assert!(a.render().starts_with("URGENT\nbase"));
     }
 
-    /// The regression this module exists for (cas-b114): assemble the payload
-    /// out of the REAL renderers, every variable section at its worst case, and
-    /// assert the total stays under the harness' inline cap.
-    ///
+    /// The regression this module exists for : assemble the payload out of the REAL renderers,
+    /// every variable section at its worst case, and assert the total stays under the harness'
+    /// inline cap.
     /// Worst case here means: real supervisor guidance (the largest protected
     /// component, budgeted at ≤8000B by `test_supervisor_guidance_under_8kb`),
     /// a 198-change codemap staleness with long paths, a 240-file prior-factory
@@ -817,8 +813,6 @@ mod tests {
         assert!(payload.contains("header"), "protected header survives");
     }
 
-    /// WP2 (audit cas-1660 M30): Knowledge and Handoff are degradable, and the
-    /// handoff's compact form keeps its id and title so it can be pulled back.
     #[test]
     fn knowledge_and_handoff_compact_to_pull_stubs() {
         let base = format!(

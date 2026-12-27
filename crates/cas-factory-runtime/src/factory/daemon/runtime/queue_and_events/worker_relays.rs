@@ -491,14 +491,13 @@ impl FactoryDaemon {
         }
     }
 
-    /// cas-4143: Claude Code re-checks a PreToolUse `allow` against its own
-    /// safety rules and, for shapes such as a heredoc, parks the call as a
-    /// teammate permission request in `team-lead.json`, a mailbox nobody
-    /// reads. Answer a request CAS already allowed for that exact call with
-    /// the approval the worker is waiting for. Surface anything else still
-    /// pending after [`crate::factory_permission_relay::APPROVAL_WAKE_AFTER_SECS`]
-    /// as one supervisor wake per request. The in-flight tool call that hides
-    /// this wait from the stall detectors does not suppress it here.
+    /// Claude Code re-checks a PreToolUse `allow` against its own safety rules and, for shapes
+    /// such as a heredoc, parks the call as a teammate permission request in `team-lead.json`, a
+    /// mailbox nobody reads. Answer a request CAS already allowed for that exact call with the
+    /// approval the worker is waiting for. Surface anything else still pending after
+    /// [`crate::factory_permission_relay::APPROVAL_WAKE_AFTER_SECS`] as one supervisor wake per
+    /// request. The in-flight tool call that hides this wait from the stall detectors does not
+    /// suppress it here.
     pub(in super::super) fn relay_worker_permission_requests(&mut self) {
         use crate::factory_permission_relay as relay;
         use super::super::relay_jobs::{PermissionCandidate, Relay, RelayOutput};
@@ -627,9 +626,8 @@ impl FactoryDaemon {
         }
     }
 
-    /// Report a worker whose harness refused a turn because of its account,
-    /// and give its task back (cas-8a55).
-    ///
+    /// Report a worker whose harness refused a turn because of its account, and give its task
+    /// back.
     /// This failure is worse than a crash because it looks like health: the
     /// harness process stays up and keeps heartbeating, the MCP child stays
     /// registered, and the only evidence is one line in a transcript. In the

@@ -515,10 +515,6 @@ pub fn test_worker_idle_with_ready_tasks() {
     assert_eq!(prompt.target, "supervisor");
     assert!(prompt.text.contains("swift-fox"));
 
-    // D-3 (cas-405f): the specific count is intentionally NOT included — the
-    // snapshot count diverges from the live global `task action=ready` result
-    // because the director filters tasks to the current epic scope. We verify
-    // that the prompt directs the supervisor to the live command instead.
 
     assert_eq!(
         prompt.retract_worker.as_deref(),

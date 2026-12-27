@@ -69,9 +69,8 @@ pub fn failing_job_names_the_job_and_its_failed_step() {
         failing_job(&with_step, Some(38647056637)).as_deref(),
         Some("Fast Validation — CI tiers › Test release publication guards")
     );
-    // cas-25ce: the log's failing tests ride along, each once, for the
-    // worker's one batched repair. cas-d5f6: the log is real `gh run view
-    // --log-failed` output (run 44882742591), whose lines carry a
+    // The log's failing tests ride along, each once, for the worker's one batched repair. The log
+    // is real `gh run view --log-failed` output (run 44882742591), whose lines carry a
     // job/step/timestamp prefix and colour codes.
     const LOG: &str = include_str!("fixtures/gh-log-failed-44882742591.txt");
     let red = [

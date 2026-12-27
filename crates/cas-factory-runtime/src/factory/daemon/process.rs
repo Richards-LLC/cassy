@@ -178,7 +178,6 @@ pub fn fork_into_daemon(app: FactoryApp, session_name: String) -> anyhow::Result
     // Create socket BEFORE fork so both processes know the path
     let sock_path = socket_path(&session_name);
 
-    // Ensure parent directory exists
     if let Some(parent) = sock_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -200,9 +199,9 @@ pub fn fork_into_daemon(app: FactoryApp, session_name: String) -> anyhow::Result
     );
     session_manager.save_daemon_metadata(metadata, app.cas_dir())?;
 
-    // cas-65cce: close idle pooled SQLite connections before fork(). A child
-    // that inherits an open connection shares its file descriptors and locks
-    // with the parent, which SQLite does not support across fork.
+    // Close idle pooled SQLite connections before fork. A child that inherits an open connection
+    // shares its file descriptors and locks with the parent, which SQLite does not support across
+    // fork.
     cas_store::shared_db::close_idle_connections();
     // Fork!
     match unsafe { fork() } {
@@ -222,7 +221,7 @@ pub fn fork_into_daemon(app: FactoryApp, session_name: String) -> anyhow::Result
             // Child process - becomes daemon
             // Detach from terminal
             let _ = nix::unistd::setsid();
-            // The daemon outlives the clients it writes to (cas-5918).
+            // The daemon outlives the clients it writes to.
             crate::server_signals::ignore_sigpipe_for_server();
 
             // Redirect stdin/stdout/stderr to /dev/null
@@ -310,7 +309,6 @@ pub(super) fn from_app_after_fork(
         .finish();
     tracing::subscriber::set_global_default(subscriber).ok();
     install_panic_hook(panic_log_path(&session_name));
-    // Get terminal size from boot or use reasonable default
     // The client will send resize on connect to sync dimensions
     let (cols, rows) = handoff.map(|h| (h.app.mux.cols, h.app.mux.rows))
         .unwrap_or_else(crate::factory::app::boot_terminal_size);
@@ -321,7 +319,6 @@ pub(super) fn from_app_after_fork(
     let session_manager = SessionManager::new();
 
 
-    // Create GUI socket for desktop clients
     let gui_sock_path = gui_socket_path(&session_name);
     let gui_listener = match handoff {
         Some(h) => unsafe { std::os::unix::net::UnixListener::from_raw_fd(super::reexec::duplicate(h.gui_listener)?) },
@@ -495,7 +492,7 @@ pub async fn run_daemon(config: DaemonConfig) -> anyhow::Result<()> {
         &config.session_name,
         &config.factory_config.cwd,
     )?;
-    // A client that vanishes mid-write must not kill the daemon (cas-5918).
+    // A client that vanishes mid-write must not kill the daemon.
     crate::server_signals::ignore_sigpipe_for_server();
     let trace_path = daemon_trace_log_path(&config.session_name);
     let log_file = open_log_file_truncate(&trace_path)?;
@@ -521,7 +518,7 @@ pub async fn run_daemon_with_boot_progress(
         &config.session_name,
         &config.factory_config.cwd,
     )?;
-    // Boot progress goes to a parent that may exit first (cas-5918).
+    // Boot progress goes to a parent that may exit first.
     crate::server_signals::ignore_sigpipe_for_server();
     let trace_path = daemon_trace_log_path(&config.session_name);
     let log_file = open_log_file_truncate(&trace_path)?;
@@ -557,11 +554,10 @@ pub(super) fn open_log_file_truncate(path: &std::path::Path) -> std::io::Result<
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // One-time truncate, then hand back an O_APPEND descriptor. These must be
-    // two separate opens: std rejects `append(true) + truncate(true)` with
-    // EINVAL ("creating or truncating a file requires write or append access")
-    // on every platform, which silently killed every daemon-entry path (cas-7fd9).
-    //
+    // One-time truncate, then hand back an O_APPEND descriptor. These must be two separate opens:
+    // std rejects `append(true) + truncate(true)` with EINVAL ("creating or truncating a file
+    // requires write or append access") on every platform, which silently killed every
+    // daemon-entry path.
     // O_APPEND on the returned descriptor is load-bearing: the spawn lifecycle
     // audit holds an independent append descriptor to this same file, and a
     // plain write descriptor would start at offset 0 and overwrite its records.

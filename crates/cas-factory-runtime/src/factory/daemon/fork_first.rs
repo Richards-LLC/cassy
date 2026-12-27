@@ -94,14 +94,13 @@ pub fn fork_first_daemon(
     // Create socket path (before fork so both know it)
     let sock_path = socket_path(&session_name);
 
-    // Ensure parent directory exists
     if let Some(parent) = sock_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
 
-    // cas-65cce: close idle pooled SQLite connections before fork(). A child
-    // that inherits an open connection shares its file descriptors and locks
-    // with the parent, which SQLite does not support across fork.
+    // Close idle pooled SQLite connections before fork. A child that inherits an open connection
+    // shares its file descriptors and locks with the parent, which SQLite does not support across
+    // fork.
     cas_store::shared_db::close_idle_connections();
     // Fork!
     match unsafe { fork() } {
@@ -117,8 +116,8 @@ pub fn fork_first_daemon(
         Ok(NixForkResult::Child) => {
             // Child: daemonize first
             let _ = nix::unistd::setsid();
-            // The boot client and later TUI/GUI clients can vanish while the
-            // daemon writes to them; that must not kill it (cas-5918).
+            // The boot client and later TUI/GUI clients can vanish while the daemon writes to
+            // them; that must not kill it.
             crate::server_signals::ignore_sigpipe_for_server();
 
             // Redirect stdio to log files
@@ -146,7 +145,6 @@ pub fn fork_first_daemon(
             tracing::subscriber::set_global_default(subscriber).ok();
             super::process::install_panic_hook(panic_log_path(&session_name));
 
-            // Create socket listener
             let listener = bind_factory_socket(&sock_path)?;
             // Blocking initially for accepting first client during init
             listener.set_nonblocking(false)?;
@@ -323,7 +321,6 @@ impl DaemonInitPhase {
                     if agent.status == cas_types::AgentStatus::Active
                         || agent.status == cas_types::AgentStatus::Idle
                     {
-                        // Check if the Claude Code process is still running
                         if let Some(ppid) = agent.ppid {
                             if !cas_runtime::process_liveness::pid_alive(ppid) {
                                 // Process dead - clean up this stale agent
@@ -348,12 +345,10 @@ impl DaemonInitPhase {
         }
         self.send_progress("Cleaning up stale agents", 5, 6, true)?;
 
-        // Step 6: Spawning agents (this creates PTY reader threads IN the daemon)
         self.send_progress("Spawning agents", 6, 6, false)?;
 
         let (cols, rows) = (120, 40);
 
-        // If a resolved supervisor spec is present, override scalar supervisor fields (cas-1948).
         let (supervisor_cli, supervisor_model, supervisor_effort) =
             if let Some(ref sup_spec) = self.factory_config.resolved_supervisor_spec {
                 let effort_str = sup_spec
@@ -432,7 +427,6 @@ impl DaemonInitPhase {
         app.queue_initial_supervisor_intro();
         app.set_factory_session(self.session_name.clone());
 
-        // Create GUI socket for desktop clients
         let gui_sock_path = gui_socket_path(&self.session_name);
         let gui_listener = bind_factory_socket(&gui_sock_path)?;
         gui_listener.set_nonblocking(true)?;
@@ -469,10 +463,6 @@ impl DaemonInitPhase {
             }
         };
 
-        // cas-cef2 (GH #1242): pin this daemon's own executable before the
-        // metadata names its build, so a later `cas update` cannot change the
-        // build workers are provisioned with. Without a pin, spawn falls back
-        // to the installed binary and its build check.
         if let Err(error) = crate::factory::pin_daemon_provisioner(&self.session_name) {
             tracing::warn!(error = %format!("{error:#}"), "factory provisioner pin unavailable");
         }
@@ -517,8 +507,6 @@ impl DaemonInitPhase {
         };
         let ai_enrichment = self.factory_config.ai_enrichment.clone();
 
-        // Return a FactoryDaemon for the main event loop
-        // cas-d2a2: the prompt queue's store work runs on its own job lanes.
         let queue_jobs = crate::factory::daemon::runtime::prompt_queue_jobs::QueueJobs::start(app.cas_dir().to_path_buf(), app.project_scope());
         Ok(FactoryDaemon {
             session_name: self.session_name,

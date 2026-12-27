@@ -59,9 +59,7 @@ struct GraphQlIssues {
 /// disabled/failure case. A displayed cache is at most five minutes old;
 /// once stale, a failed refresh is not replaced with older data.
 ///
-/// Returns full + compact renderings for the SessionStart size budget
-/// (cas-b114).
-///
+/// Returns full + compact renderings for the SessionStart size budget.
 /// The compact form keeps the repo and open-issue count and drops the
 /// per-issue list, which is the only part that grows.
 pub(crate) fn build_session_start_banner_sized(

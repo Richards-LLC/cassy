@@ -392,8 +392,8 @@ pub enum AheadEntry {
     Unknown,
 }
 
-/// cas-f2ea: every run of the entry ahead, whatever its status, so a red
-/// entry ahead still running is not mistaken for this PR's own failure.
+/// Every run of the entry ahead, whatever its status, so a red entry ahead still running is not
+/// mistaken for this PR's own failure.
 fn ahead_entry(transport: &dyn CiTransport, failed: &CiRun, pr_number: u64) -> AheadEntry {
     let Some(base) = failed
         .head_branch
@@ -482,8 +482,8 @@ struct Artifacts {
     artifacts: Vec<Artifact>,
 }
 
-/// A job conclusion that makes a run red. `cancelled` and `skipped` do not:
-/// a run whose jobs were all cancelled failed nothing (cas-c188).
+/// A job conclusion that makes a run red. `cancelled` and `skipped` do not: a run whose jobs were
+/// all cancelled failed nothing.
 fn job_conclusion_is_failure(conclusion: Option<&str>) -> bool {
     matches!(conclusion, Some("failure" | "timed_out"))
 }
@@ -633,8 +633,8 @@ impl GhCiTransport {
         )
     }
 
-    /// cas-2c0b8: a read that names the stored answer's ETag, so an unchanged
-    /// resource answers 304 and costs no quota.
+    /// A read that names the stored answer's ETag, so an unchanged resource answers 304 and costs
+    /// no quota.
     #[track_caller]
     fn gh_conditional(&self, args: &[String], etag: Option<&str>) -> Result<crate::gh_budget::Conditional, CiWatchError> {
         let mut args = args.to_vec();
@@ -796,17 +796,17 @@ fn listing_covers(recent: &[CiRun], sha: &str) -> bool {
             .is_some_and(|first| matches!(first.event.as_str(), "push" | "merge_group"))
 }
 
-/// How long every daemon on the machine shares one repo's newest runs
-/// (cas-2c0b8): under the 30 s wake cadence, so each poll reads fresh runs and
-/// several daemons watching one repo read GitHub once between them.
+/// How long every daemon on the machine shares one repo's newest runs : under the 30 s wake
+/// cadence, so each poll reads fresh runs and several daemons watching one repo read GitHub once
+/// between them.
 const RECENT_RUNS_TTL: Duration = Duration::from_secs(25);
 
 pub fn recent_runs_key(repo: &str) -> String {
     ci_cache_key(&format!("recent-runs {repo}"))
 }
 
-/// How long a failed run's jobs, log and artifact list are shared (cas-0bc1):
-/// they change only by a rerun, and a red run was re-read on every poll.
+/// How long a failed run's jobs, log and artifact list are shared : they change only by a rerun,
+/// and a red run was re-read on every poll.
 const RUN_EVIDENCE_TTL: Duration = Duration::from_secs(600);
 
 fn active_status(status: &str) -> bool {
@@ -989,8 +989,6 @@ impl CiTransport for GhCiTransport {
     }
 
     fn branch_tip(&self, branch: &str) -> Result<Option<String>, CiWatchError> {
-        // An unreadable tip (a deleted branch, a transient API error) keeps
-        // the pre-cas-c188 behaviour rather than silencing a real red run.
         Ok(crate::gh_budget::conditional_read_by(
             &ci_cache_key(&format!("branch-tip {} {branch}", self.repo)),
             |_| Duration::from_secs(60),
@@ -1070,8 +1068,8 @@ impl CiTransport for GhCiTransport {
             Some(job) => annotations(job)?,
             None => Vec::new(),
         };
-        // cas-e722: GitHub ends a timed-out job `cancelled`, like the siblings
-        // a fail-fast cancel stopped; only its annotation tells them apart.
+        // GitHub ends a timed-out job `cancelled`, like the siblings a fail-fast cancel stopped;
+        // only its annotation tells them apart.
         for job in jobs.iter().filter(|job| job.conclusion.as_deref() == Some("cancelled") && job.id != 0) {
             messages.extend(annotations(job)?.into_iter().filter(|message| message.contains(JOB_TIMEOUT)));
         }
@@ -1206,8 +1204,8 @@ impl CiTransport for GhCiTransport {
 /// another.
 const DELIVERY_PR_BATCH: usize = 150;
 
-/// cas-e722: a queue run whose entry failed. A fail-fast job cancels the
-/// rest of a red queue run, so the run ends `cancelled`, not `failure`.
+/// A queue run whose entry failed. A fail-fast job cancels the rest of a red queue run, so the run
+/// ends `cancelled`, not `failure`.
 fn queue_run_failed(run: &CiRun) -> bool {
     matches!(run.conclusion.as_deref(), Some("failure" | "cancelled"))
 }
@@ -1230,8 +1228,8 @@ fn pending_queue_run(runs: &[CiRun], pr_number: u64) -> Option<u64> {
 /// GitHub's annotation on a job stopped by its `timeout-minutes`.
 pub const JOB_TIMEOUT: &str = "exceeded the maximum execution time";
 
-/// cas-e722: the Rust test and observed run ids in a flake issue body's
-/// `<!-- cas-queue-flake: {json} -->` line (scripts/ci-queue-flakes.py).
+/// The Rust test and observed run ids in a flake issue body's `<!-- cas-queue-flake: {json} -->`
+/// line (scripts/ci-queue-flakes.py).
 fn queue_flake(body: &str) -> Option<(String, Vec<u64>)> {
     let state = body.lines().find_map(|line| line.strip_prefix("<!-- cas-queue-flake: ")?.strip_suffix(" -->"))?;
     let state: serde_json::Value = serde_json::from_str(state).ok()?;
@@ -1466,8 +1464,6 @@ pub fn collect_tracked_merge_queue_ejections(
     previously_armed: &BTreeSet<u64>,
     previously_held: &BTreeSet<u64>,
 ) -> Result<MergeQueuePoll, CiWatchError> {
-    // cas-c24e: a held exit's confirming poll reads GitHub itself; a shared
-    // snapshot from before the PR merged would report a false ejection.
     let pulls = if previously_held.is_empty() {
         transport.merge_queue_pull_requests()?
     } else {
@@ -1540,10 +1536,9 @@ pub fn collect_tracked_merge_queue_ejections(
             poll.queued_prs.insert(pr.number);
             continue;
         }
-        // cas-73fa: a PR GitHub is merging can look dequeued for one poll, and
-        // its failed run can be listed a poll after the exit. Hold a run-less
-        // exit for one confirming poll, and key the episode by the exit alone
-        // so a run listed later is the same notice.
+        // A PR GitHub is merging can look dequeued for one poll, and its failed run can be listed
+        // a poll after the exit. Hold a run-less exit for one confirming poll, and key the episode
+        // by the exit alone so a run listed later is the same notice.
         if !disarmed && failed_run_id.is_none() && !previously_held.contains(&pr.number) {
             poll.held_exits.insert(pr.number);
             poll.queued_prs.insert(pr.number);
@@ -1764,9 +1759,8 @@ pub fn failing_tests(log: &str) -> impl Iterator<Item = String> + '_ {
         .filter(move |name| !flaky.contains(name) && seen.insert(name.clone()))
 }
 
-/// The test a libtest `test <name> ... FAILED` line or a nextest
-/// `FAIL [time] (n/m) <binary> <name>` line names; after a retry, nextest's
-/// final failure reads `TRY 2 FAIL [time] ...` (cas-503b).
+/// The test a libtest `test <name>... FAILED` line or a nextest `FAIL [time] (n/m) <binary>
+/// <name>` line names; after a retry, nextest's final failure reads `TRY 2 FAIL [time]...`.
 fn failing_test(text: &str) -> Option<String> {
     let text = text.trim();
     if let Some(test) = text.strip_prefix("test ") {
@@ -1780,8 +1774,8 @@ fn failing_test(text: &str) -> Option<String> {
     text.strip_prefix("FAIL [")?.split_whitespace().last().map(str::to_string)
 }
 
-/// cas-503b: the test a nextest line reports passing on a retry: `TRY 2
-/// PASS [time] ...` as it runs, `FLAKY 2/2 [time] ...` in the summary.
+/// The test a nextest line reports passing on a retry: `TRY 2 PASS [time]...` as it runs, `FLAKY
+/// 2/2 [time]...` in the summary.
 fn passed_on_retry(text: &str) -> Option<String> {
     let text = text.trim();
     let rest = match text.strip_prefix("FLAKY ") {

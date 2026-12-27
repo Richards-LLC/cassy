@@ -207,10 +207,8 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
     let mut stream = UnixStream::connect(&sock_path)
         .map_err(|e| anyhow::anyhow!("Failed to connect to daemon socket: {e}"))?;
 
-    // Set socket to non-blocking for the read loop
     stream.set_nonblocking(true)?;
 
-    // Check if stdin is a TTY
     let stdin_fd = std::os::unix::io::AsRawFd::as_raw_fd(&io::stdin());
     let is_tty = unsafe { libc::isatty(stdin_fd) } == 1;
     if !is_tty {
@@ -227,7 +225,6 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
     let mut outbox = Outbox::default();
     outbox.push(b"\x1b]777;recover-supervisor\x07");
 
-    // Send initial terminal size as control sequence
     if let Ok((cols, rows)) = terminal::size() {
         let resize_cmd = format!("resize;{cols};{rows}");
         let mut msg = Vec::new();
@@ -262,10 +259,8 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
         if outbox.flush(&mut stream).is_err() {
             break;
         }
-        // Read from socket (non-blocking)
         match stream.read(&mut read_buf) {
             Ok(0) => {
-                // Connection closed
                 break;
             }
             Ok(n) => {
@@ -355,13 +350,11 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
                 }
                 Event::Paste(text) => {
                     if !contains_dropped_image_path(&text) {
-                        // Forward the paste as a framed control event rather than
-                        // raw bytes. crossterm already stripped the terminal's
-                        // \x1b[200~/\x1b[201~ markers, so raw passthrough lets the
-                        // daemon's byte parser treat embedded newlines as Enter and
-                        // submit the prompt mid-paste. The daemon re-wraps this
-                        // payload as a bracketed paste before injecting it into the
-                        // focused pane (cas-5702).
+                        // Forward the paste as a framed control event rather than raw bytes.
+                        // Crossterm already stripped the terminal's \x1b[200~/\x1b[201~ markers,
+                        // so raw passthrough lets the daemon's byte parser treat embedded newlines
+                        // as Enter and submit the prompt mid-paste. The daemon re-wraps this
+                        // payload as a bracketed paste before injecting it into the focused pane.
                         outbox.push(&encode_paste_control(&text));
                     } else {
                         // Preserve the original drop payload and route it as a drop event.
@@ -405,7 +398,7 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
 
 /// Bytes for the daemon in the order they were produced. The socket is nonblocking, so a write may
 /// take only part of them; the rest waits here and goes first. Dropping it cut a paste frame short
-/// and left later keys inside it (cas-1837).
+/// and left later keys inside it.
 #[derive(Default)]
 struct Outbox(Vec<u8>);
 
@@ -431,10 +424,10 @@ impl Outbox {
     }
 }
 
-/// Frame a paste payload as a `paste;<base64>` control event for the daemon.
-/// base64 keeps newlines, `;`, and the BEL control suffix from corrupting the
-/// CONTROL_PREFIX..CONTROL_SUFFIX framing; the daemon decodes it and re-wraps it
-/// as a bracketed paste before injecting it into the focused pane (cas-5702).
+/// Frame a paste payload as a `paste;<base64>` control event for the daemon. Base64 keeps
+/// newlines, `;`, and the BEL control suffix from corrupting the CONTROL_PREFIX..CONTROL_SUFFIX
+/// framing; the daemon decodes it and re-wraps it as a bracketed paste before injecting it into
+/// the focused pane.
 fn encode_paste_control(text: &str) -> Vec<u8> {
     let encoded_payload = URL_SAFE_NO_PAD.encode(text.as_bytes());
     let cmd = format!("paste;{encoded_payload}");
@@ -739,8 +732,8 @@ pub mod tests {
         assert_eq!(key_to_bytes(&key), vec![0x04]);
     }
 
-    // cas-1837: a nonblocking socket with SO_SNDBUF=4096 took 8,064 bytes of an 85,347-byte paste
-    // frame and the rest was dropped, so OK typed next was read inside the frame.
+    // A nonblocking socket with SO_SNDBUF=4096 took 8,064 bytes of an 85,347-byte paste frame and
+    // the rest was dropped, so OK typed next was read inside the frame.
     #[test]
     pub fn a_paste_cut_short_by_a_full_socket_finishes_before_the_next_key() {
         use std::os::fd::AsRawFd;
@@ -774,10 +767,10 @@ pub mod tests {
         assert_eq!(received, [paste.as_slice(), b"OK"].concat(), "the whole frame, then the key");
     }
 
-    // cas-5702: a multi-line paste must be carried as a base64 control event so
-    // the daemon can re-wrap it as a single bracketed paste. The wire bytes must
-    // NOT contain a bare newline/carriage-return (which the inner CLI would treat
-    // as Enter and submit the prompt mid-paste), and must round-trip exactly.
+    // A multi-line paste must be carried as a base64 control event so the daemon can re-wrap it as
+    // a single bracketed paste. The wire bytes must NOT contain a bare newline/carriage-return
+    // (which the inner CLI would treat as Enter and submit the prompt mid-paste), and must
+    // round-trip exactly.
     #[test]
     pub fn encode_paste_control_frames_multiline_without_bare_newlines() {
         let text = "\nfirst line\nsecond line\r\nthird; with semicolon";

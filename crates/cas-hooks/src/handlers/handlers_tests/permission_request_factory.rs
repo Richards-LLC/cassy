@@ -100,8 +100,6 @@ fn supervisor_write_permission_request_is_auto_approved_with_cas_root() {
 }
 
 
-/// The approval follows the shared role rule: a blank or unknown role is not a
-/// factory agent, and letter case does not matter (cas-9f8e).
 #[test]
 fn only_a_known_role_is_auto_approved_whatever_its_case() {
     let mut env = TestEnvGuard::new();

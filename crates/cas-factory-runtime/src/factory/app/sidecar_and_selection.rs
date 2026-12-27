@@ -238,10 +238,9 @@ impl FactoryApp {
             .insert(session_id.to_string(), pane_name.to_string());
     }
 
-    /// Sync session_id → pane_name mappings from the registered agents, as
-    /// the director snapshot job read them (cas-4491f: never on the loop).
+    /// Sync session_id → pane_name mappings from the registered agents, as the director snapshot
+    /// job read them (never on the loop).
     pub(super) fn sync_session_mappings_from(&mut self, agents: &[cas_types::Agent]) {
-        // Build mapping from agent session_id (agent.id) to agent.name
         // Agent IDs in Cassy are typically the Claude session ID
         for agent in agents {
             if !self.session_to_pane.contains_key(&agent.id) {
@@ -362,12 +361,10 @@ impl FactoryApp {
                 }
             }
 
-            // cas-7f6f: forward click into an already-focused Grok alt-screen
-            // so Stop (and other in-TUI controls) receive the event.
-            // cas-4cd6: the same applies to any alt-screen child that asked
-            // for SGR mouse reports. Claude Code's fullscreen TUI does
-            // (?1000/1002/1003/1006h), and its auto-opened diff sidebar ✕ is
-            // only closable by click.
+            // Forward click into an already-focused Grok alt-screen so Stop (and other in-TUI
+            // controls) receive the event. The same applies to any alt-screen child that asked for
+            // SGR mouse reports. Claude Code's fullscreen TUI does (?1000/1002/1003/1006h), and
+            // its auto-opened diff sidebar ✕ is only closable by click.
             if already_focused
                 && self.mux.get(&pane_name).is_some_and(|p| {
                     p.is_in_alt_screen()
@@ -1408,7 +1405,7 @@ pub mod tests {
             "Grok payload must not contain PgUp"
         );
 
-        // Claude/Codex: single PgUp/PgDn (cas-f93a regression pin).
+        // Claude/Codex: single PgUp/PgDn.
         assert_eq!(
             alt_screen_wheel_bytes(cas_mux::SupervisorCli::Claude, true),
             SCROLL_UP_ARROWS
@@ -2123,13 +2120,6 @@ while True:
         );
     }
 
-    /// AC #3 (cas-72c3, point 3): table-driven mirror of the daemon's
-    /// `ControlEvent::MouseScrollUp` decision tree in client_input.rs.
-    /// Each row pins the FactoryApp state shape that drives one of the
-    /// daemon's three terminal actions:
-    ///   - "diff" — `show_changes_dialog == true` ⇒ call `diff_scroll_up()`
-    ///   - "alt" — alt-screen + no dialog/MC/sidecar/help ⇒ send arrow bytes
-    ///   - "noop" — `handle_scroll_up` already absorbed the event internally
     fn daemon_mouse_scroll_up_label(app: &mut FactoryApp) -> &'static str {
         if app.show_changes_dialog {
             "diff"

@@ -97,19 +97,19 @@ pub fn read_operator_replies(
     Ok(reads)
 }
 
-/// Project the same durable send shape for history pages and live broadcasts.
-/// Whether an operator-lane row was raised by the daemon about the session's
-/// own plumbing rather than written by its supervisor (cas-e829). Supervisor
-/// replies and mirrored supervisor turns use the `supervisor` source.
+/// Project the same durable send shape for history pages and live broadcasts. Whether an
+/// operator-lane row was raised by the daemon about the session's own plumbing rather than written
+/// by its supervisor. Supervisor replies and mirrored supervisor turns use the `supervisor`
+/// source.
 fn is_operator_notice(row: &cas_store::QueuedPrompt) -> bool {
     row.target.eq_ignore_ascii_case("operator")
         && row.source != "supervisor"
         && matches!(row.origin, Some(cas_store::QueueOrigin::Daemon))
 }
 
-/// The notice fields for the daemon-raised rows among `rows` (cas-e829): its
-/// source, and for a relay-watchdog alert the relay it is about and whether
-/// that relay has since reached the supervisor.
+/// The notice fields for the daemon-raised rows among `rows` : its source, and for a
+/// relay-watchdog alert the relay it is about and whether that relay has since reached the
+/// supervisor.
 pub(super) fn operator_notices(
     queue: &dyn cas_store::PromptQueueStore,
     factory_session: &str,

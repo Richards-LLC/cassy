@@ -383,8 +383,8 @@ pub fn codex_replay_recovers_a_predecessors_notice_only_for_the_same_route_cas_0
     assert_eq!(super::super::backfill_quality_turns(&f.root, replay_since()).unwrap(), 0);
 }
 
-/// cas-418f: a registered worker whose ledger holds one old turn, while its
-/// transcript also holds a later turn of `calls` separate one-second tool calls.
+/// A registered worker whose ledger holds one old turn, while its transcript also holds a later
+/// turn of `calls` separate one-second tool calls.
 fn replay_fixture(calls: i64) -> TurnFixture {
     let f = TurnFixture::new(cas_mux::SupervisorCli::Claude);
     crate::store::open_event_store(&f.root).unwrap();
@@ -2006,9 +2006,8 @@ pub fn harness_prompts_never_become_operator_questions_cas_5c89() {
     assert_eq!(replies[0].reply_to, None);
 }
 
-/// cas-2589: how Codex ends a turn its provider's safety filter refused, as
-/// in the Dec 15 rollouts: the provider's sentence and no reply. Spans
-/// `at` + 0..4 s, like `codex_turn_at`.
+/// How Codex ends a turn its provider's safety filter refused, as in the Dec 15 rollouts: the
+/// provider's sentence and no reply. Spans `at` + 0..4 s, like `codex_turn_at`.
 fn refused_codex_turn(id: &str, at: DateTime<Utc>) -> Vec<Value> {
     let mut turn = codex_turn_at(id, "Continue the task.", "", at);
     turn.remove(2); // the reply the provider never let the model write
@@ -2026,9 +2025,9 @@ fn wake_class(row: &cas_store::QueuedPrompt) -> Option<SupervisorWakeClass> {
         &row.target, &row.source, &row.prompt)
 }
 
-/// cas-2589: `cas ledger backfill` records the fixture's transcript before
-/// the live scan reads it, as it does for an actor whose ledger already holds
-/// a turn in the window. Returns the turns it recorded.
+/// `cas ledger backfill` records the fixture's transcript before the live scan reads it, as it
+/// does for an actor whose ledger already holds a turn in the window. Returns the turns it
+/// recorded.
 fn backfill_first(f: &TurnFixture, now: DateTime<Utc>) -> usize {
     crate::store::open_event_store(&f.root).unwrap();
     crate::store::open_agent_store(&f.root).unwrap().register(&f.agents[0]).unwrap();
@@ -2528,7 +2527,6 @@ pub fn mirrored_supervisor_replies_bind_only_verified_inline_images_cas_678b3620
     ];
 
     let (temp, root, queue) = terminal_session(turns);
-    // Second registration of the same pane sharing the same Codex transcript (cas-bfe3).
     let agents_store = SqliteAgentStore::open(&root).unwrap();
     let mut duplicate_pane = agents_store.get("supervisor-id").unwrap();
     duplicate_pane.id = "supervisor-reconnected".into();

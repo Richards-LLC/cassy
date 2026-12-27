@@ -255,9 +255,8 @@ pub struct EnvelopeMentions {
 }
 
 impl EnvelopeMessage {
-    /// GH #1146 handoff: the people a message is addressed to when it mentions
-    /// people and not Violet. Empty otherwise, including when the hub sent no
-    /// mention summary.
+    /// Handoff: the people a message is addressed to when it mentions people and not Violet. Empty
+    /// otherwise, including when the hub sent no mention summary.
     fn human_mentions(&self) -> Vec<String> {
         match &self.mentions {
             Some(mentions) if !mentions.violet => mentions.user_ids.clone(),
@@ -914,7 +913,7 @@ impl VioletWake {
         report
     }
 
-    /// cas-a897: keep the tick's result where status readers can see it.
+    /// Keep the tick's result where status readers can see it.
     fn record_relay_health(&mut self, report: &PollReport, now: DateTime<Utc>) {
         let _lock = match self.reload_locked(now) {
             Ok(lock) => lock,
@@ -1464,7 +1463,6 @@ enum Admission {
     Reject(String),
 }
 
-// Status (cas-a897): `cas factory status` and `cas doctor`
 
 /// Recent stops listed by status.
 const STOPPED_LISTED: usize = 3;
@@ -1653,8 +1651,8 @@ impl VioletWatchStatus {
                 ),
             );
         }
-        // cas-2dfa: a watch that stopped because Slack could not be read (a
-        // missing or rejected Violet credential) is a finding, not history.
+        // A watch that stopped because Slack could not be read (a missing or rejected Violet
+        // credential) is a finding, not history.
         if let Some(stop) = self.stopped_recent.first().filter(|stop| {
             stop.reason == "read_error" && stop.stopped_secs_ago < READ_ERROR_DOCTOR_SECS
         }) {
@@ -1758,8 +1756,7 @@ fn violet_activity_envelope_with_age(
     }
     let channel_name = attr(channel_name);
     let thread = first.map(|i| attr(&i.thread_ts)).unwrap_or_default();
-    // cas-a897 (violet_ps#39): a wake whose every message mentions people and
-    // not Violet is a human handoff (GH #1146).
+    // A wake whose every message mentions people and not Violet is a human handoff.
     let all_handoffs = !items.is_empty() && items.iter().all(|item| !item.human_mentions.is_empty());
     let any_handoff = items.iter().any(|item| !item.human_mentions.is_empty());
     let addressed = if all_handoffs {

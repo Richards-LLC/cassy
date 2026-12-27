@@ -377,12 +377,11 @@ fn render_task_item(
 
 /// Build the ListItems shown when the panel has nothing to render.
 ///
-/// cas-6945: previously this always rendered a flat "No tasks" line, which
-/// looked identical whether the session genuinely had no work OR the panel
-/// was simply unfocused with live epics sitting undisplayed (the reported
-/// "active task went invisible" regression). When unfocused and at least one
-/// epic still has live subtasks, surface them plus the `focus_epic` pin hint
-/// instead of a silent empty panel.
+/// Previously this always rendered a flat "No tasks" line, which looked identical whether the
+/// session genuinely had no work OR the panel was simply unfocused with live epics sitting
+/// undisplayed (the reported "active task went invisible" regression). When unfocused and at least
+/// one epic still has live subtasks, surface them plus the `focus_epic` pin hint instead of a
+/// silent empty panel.
 fn empty_state_items(
     agent_filter: Option<&str>,
     focused_epic_id: Option<&str>,

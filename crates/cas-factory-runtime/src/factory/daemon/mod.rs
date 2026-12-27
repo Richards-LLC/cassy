@@ -77,7 +77,7 @@ struct ClientConnection {
     pending: Option<PendingInput>,
 }
 
-/// A TUI client's partly read key or factory frame (cas-1837).
+/// A TUI client's partly read key or factory frame.
 struct PendingInput {
     /// When it began; see [`PENDING_INPUT_LIMIT`].
     began: Instant,

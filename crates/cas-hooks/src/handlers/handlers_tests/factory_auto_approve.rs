@@ -275,9 +275,6 @@ fn harness_file_memory_is_writable_for_default_and_account_configs() {
     }
 }
 
-/// cas-2d9a: a worker may write its own project's memory under its active
-/// config (see above), but not another project's memory in a config dir that
-/// is not its own.
 #[test]
 fn worker_write_under_foreign_harness_file_memory_remains_denied() {
     let mut env = TestEnvGuard::temp_home();
@@ -314,11 +311,10 @@ fn harness_session_scratchpad_accepts_macos_private_tmp_alias() {
     ));
 }
 
-/// cas-cbb4: an agy session writes its own conversation's native
-/// `brain/<conversation>/scratch` (named by the hook's transcript path), and
-/// its refusals name that root; another conversation's stays refused. A
-/// scratch without owner access or replaced by a link grants nothing and is
-/// not advertised, and nor is Claude's pattern.
+/// An agy session writes its own conversation's native `brain/<conversation>/scratch` (named by
+/// the hook's transcript path), and its refusals name that root; another conversation's stays
+/// refused. A scratch without owner access or replaced by a link grants nothing and is not
+/// advertised, and nor is Claude's pattern.
 #[test]
 fn agy_session_writes_its_own_brain_scratch_and_refusals_name_it() {
     use std::os::unix::fs::PermissionsExt;
@@ -364,12 +360,6 @@ fn agy_session_writes_its_own_brain_scratch_and_refusals_name_it() {
 }
 
 // cas_root=None path — the case the deadlock reporter was hitting.
-//
-// When Cassy is not initialized in the supervisor's cwd at hook-dispatch time,
-// `handle_pre_tool_use(&input, None)` is invoked. Prior to cas-7f33 this
-// returned `HookOutput::empty()` immediately, causing Claude Code's classifier
-// to fall through to team-mode leader-escalation (UG9 bug) and self-deadlock.
-// The factory auto-approve must fire even without a Cassy root.
 
 #[test]
 fn supervisor_write_is_auto_approved_without_cas_root() {
@@ -710,10 +700,6 @@ fn factory_agent_unknown_tool_without_cas_root_is_not_auto_approved() {
 }
 
 // Structural invariants documented — not exercised directly in unit tests.
-//
-// The factory auto-approve gate appears TWICE in `handle_pre_tool_use`
-// after cas-7f33:
-//
 //   1. A HOISTED copy above the `cas_root` early return. Fires only when
 //      `cas_root is None` (i.e. Cassy not initialized in cwd). This rescues
 //      the deadlock case the bug reporter hit, where the supervisor

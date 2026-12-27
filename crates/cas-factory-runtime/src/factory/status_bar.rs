@@ -738,7 +738,7 @@ impl StatusBar {
     /// director panes intentionally have no Claude account badge.
     fn focused_claude_profile(app: &FactoryApp) -> Option<(&'static str, String)> {
         let pane = app.mux.focused()?;
-        // cas-e1f4: a Codex pane shows its account too, from its CODEX_HOME.
+        // A Codex pane shows its account too, from its CODEX_HOME.
         if pane.harness() == SupervisorCli::Codex {
             let home = match pane.kind() {
                 PaneKind::Worker => {
@@ -877,9 +877,9 @@ impl StatusBar {
         )
     }
 
-    /// The daemon renders this bar, so `running` is its own compiled version.
-    /// A newer installed binary is loaded only by restarting the factory
-    /// (cas-d786); otherwise offer a release beyond what is installed.
+    /// The daemon renders this bar, so `running` is its own compiled version. A newer installed
+    /// binary is loaded only by restarting the factory; otherwise offer a release beyond what is
+    /// installed.
     fn version_badge(
         running: &str,
         installed: Option<&str>,
@@ -1287,7 +1287,6 @@ pub mod tests {
         for (name, expected) in [
             ("inherited-worker", Some("CLAUDE requester")),
             ("main-supervisor", Some("CLAUDE main")),
-            // cas-e1f4: a Codex pane names its own account, never Claude's.
             ("codex-worker", Some("CODEX ")),
         ] {
             assert!(app.mux.focus(name));

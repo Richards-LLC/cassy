@@ -69,9 +69,9 @@ impl FactoryShape {
     }
 }
 
-/// Full 3×3 supervisor×worker matrix (Claude, Codex, Grok). Indices 0–5 keep
-/// their historical positions so named tests that pin `SHAPES[n]` stay stable;
-/// cas-4484 appends the three previously missing cells at indices 6–8.
+/// Full 3×3 supervisor×worker matrix (Claude, Codex, Grok). Indices 0–5 keep their historical
+/// positions so named tests that pin `SHAPES[n]` stay stable; appends the three previously missing
+/// cells at indices 6–8.
 const SHAPES: [FactoryShape; 9] = [
     // 0. claude-sup → codex-worker: the original bug (codex worker unreachable).
     FactoryShape {
@@ -97,10 +97,8 @@ const SHAPES: [FactoryShape; 9] = [
         worker: Claude,
         label: "claude-sup / claude-worker",
     },
-    // 4. claude-sup → grok-worker: Grok has no CC Agent-Teams membership
-    //    (EPIC cas-8888 delta #4), so it must be PTY-delivered even though
-    //    the supervisor is in teams mode — the same shape of bug cas-b68a
-    //    fixed for Codex, now proven for Grok too.
+    // Grok has no Claude Agent-Teams membership, so it must be PTY-delivered even when the
+    // supervisor is in teams mode.
     FactoryShape {
         supervisor: Claude,
         worker: Grok,
@@ -113,21 +111,16 @@ const SHAPES: [FactoryShape; 9] = [
         worker: Grok,
         label: "grok-sup / grok-worker",
     },
-    // 6. codex-sup → grok-worker: non-teams factory; both ends PTY (cas-4484).
     FactoryShape {
         supervisor: Codex,
         worker: Grok,
         label: "codex-sup / grok-worker",
     },
-    // 7. grok-sup → codex-worker: previously STATIC in cas-474b — Grok
-    //    supervisor, Codex worker; teams never active; Codex always framed PTY.
     FactoryShape {
         supervisor: Grok,
         worker: Codex,
         label: "grok-sup / codex-worker",
     },
-    // 8. grok-sup → claude-worker: previously STATIC in cas-474b — Grok
-    //    supervisor, Claude worker; Claude uses PTY fallback (no teams).
     FactoryShape {
         supervisor: Grok,
         worker: Claude,
@@ -135,17 +128,15 @@ const SHAPES: [FactoryShape; 9] = [
     },
 ];
 
-/// Expected routing for one cell, derived from the contract (NOT from the
-/// implementation): Codex recipients are always PTY + gated + framed
-/// (`CODEX_WORKER_INSTRUCTIONS`/`CODEX_SUPERVISOR_INSTRUCTIONS` explicitly
-/// key on the literal "Message from <sender>: " prefix — see
-/// `pty_payload_needs_framing`'s doc comment). Grok recipients are always
-/// PTY + gated (EPIC cas-8888: no team-transport) but NOT framed — no such
-/// prompt convention has been authored for Grok, and its design otherwise
-/// mirrors Claude's (native hooks, real TUI textbox), so it behaves like
-/// Claude's PTY-fallback case for framing purposes. Claude recipients use
-/// the team inbox iff teams are active (no gate, no framing), else fall
-/// back to bare PTY (gated, unframed).
+/// Expected routing for one cell, derived from the contract (NOT from the implementation): Codex
+/// recipients are always PTY + gated + framed
+/// (`CODEX_WORKER_INSTRUCTIONS`/`CODEX_SUPERVISOR_INSTRUCTIONS` explicitly key on the literal
+/// "Message from <sender>: " prefix — see `pty_payload_needs_framing`'s doc comment). Grok
+/// recipients are always PTY + gated (no team-transport) but NOT framed — no such prompt
+/// convention has been authored for Grok, and its design otherwise mirrors Claude's (native hooks,
+/// real TUI textbox), so it behaves like Claude's PTY-fallback case for framing purposes. Claude
+/// recipients use the team inbox iff teams are active (no gate, no framing), else fall back to
+/// bare PTY (gated, unframed).
 fn expected(recipient: SupervisorCli, teams_active: bool) -> (DeliveryChannel, bool, bool) {
     match recipient {
         Codex => (DeliveryChannel::Pty, true, true),
@@ -235,8 +226,6 @@ pub fn delivery_matrix_all_combos_both_directions() {
         "expected 9 pairings × 2 directions = 18 direction-specific contracts"
     );
 
-    // Explicitly pin the two cas-474b STATIC rows so a future SHAPES trim that
-    // keeps len==9 via other cells still fails if these drop out.
     let grok_codex = SHAPES
         .iter()
         .find(|s| s.supervisor == Grok && s.worker == Codex)
@@ -553,18 +542,16 @@ pub mod supervisor_claude_delivery {
     /// Like [`with_team_session`], but pins which Claude config dir (relative to
     /// the temp `HOME`) owns the teams tree for the duration of the closure.
     ///
-    /// HERMETICITY (cas-9534 / GH #129): the inbox turn surface is resolved from
-    /// the process environment — `teams_root_dir()` (teams.rs) joins `teams` onto
-    /// `claude_config_dir_from(dirs::home_dir(), $CLAUDE_CONFIG_DIR)`, and an
-    /// ABSOLUTE `CLAUDE_CONFIG_DIR` wins over `HOME` entirely (correct production
-    /// behavior, cas-3585). Isolating only `HOME` therefore left these tests
-    /// reading `<temp home>/.claude/...` while the real `TeamsManager` wrote to
-    /// the invoking user's live config dir (e.g. `~/.claude-alt`) — a missing
-    /// parent dir there made every `write_to_inbox` fail, so the whole module
-    /// failed whenever the ambient `CLAUDE_CONFIG_DIR` was set, and would have
-    /// polluted the user's real config dir had that tree existed. Setting the
-    /// variable explicitly makes the run independent of the invoking env in BOTH
-    /// directions: never inherited, never leaked.
+    /// HERMETICITY : the inbox turn surface is resolved from the process environment —
+    /// `teams_root_dir` (teams.rs) joins `teams` onto `claude_config_dir_from(dirs::home_dir,
+    /// $CLAUDE_CONFIG_DIR)`, and an ABSOLUTE `CLAUDE_CONFIG_DIR` wins over `HOME` entirely
+    /// (correct production behavior). Isolating only `HOME` therefore left these tests reading
+    /// `<temp home>/.claude/...` while the real `TeamsManager` wrote to the invoking user's live
+    /// config dir (e.g. `~/.claude-alt`) — a missing parent dir there made every `write_to_inbox`
+    /// fail, so the whole module failed whenever the ambient `CLAUDE_CONFIG_DIR` was set, and
+    /// would have polluted the user's real config dir had that tree existed. Setting the variable
+    /// explicitly makes the run independent of the invoking env in BOTH directions: never
+    /// inherited, never leaked.
     fn with_team_session_in(
         label: &str,
         config_dir_name: &str,
@@ -601,12 +588,11 @@ pub mod supervisor_claude_delivery {
         serde_json::from_str(&content).expect("parse inbox")
     }
 
-    /// Faithful reproduction of the **pre-`cas-2bcb` single-lane** selection query
-    /// (see git `88db49d^`): one query mixing legacy NULL-session rows and the
-    /// live session's rows, ordered by `(priority, id)` under a single `LIMIT`.
-    /// Opens an independent connection to the same `cas.db` so it observes the
-    /// exact rows the store enqueued. Returns the selected ids in window order.
-    ///
+    /// Faithful reproduction of the **pre-`` single-lane** selection query (see git `88db49d^`):
+    /// one query mixing legacy NULL-session rows and the live session's rows, ordered by
+    /// `(priority, id)` under a single `LIMIT`. Opens an independent connection to the same
+    /// `cas.db` so it observes the exact rows the store enqueued. Returns the selected ids in
+    /// window order.
     /// This is the historical baseline control — the thing the HOL fix replaced —
     /// used only to prove the regression's fail-before half; production code never
     /// calls it again.
@@ -671,10 +657,6 @@ pub mod supervisor_claude_delivery {
             // Retry (never MarkProcessed / never falsely advance processed_at).
             match classify_queued_delivery(delivered.is_ok(), true, true) {
                 QueuedDeliveryOutcome::MarkProcessed => {
-                    // Real success bookkeeping (cas-2c5f): stamp the authoritative
-                    // transport-delivered outcome, which also advances processed_at
-                    // so the row is not re-peeked — exactly what the daemon does on
-                    // a successful single-target handoff.
                     queue
                         .mark_transport_delivered(q.id)
                         .expect("mark transport delivered");
@@ -745,10 +727,6 @@ pub mod supervisor_claude_delivery {
         let queue = open_queue(qdir.path());
 
         with_team_session("hol", true, |teams, inboxes, session| {
-            // 12 legacy NULL-session rows (lower ids), all normal priority,
-            // targeted at agents in the daemon's target universe — the ~45-row
-            // legacy backlog from the live cas-e76b evidence, scaled down past
-            // the LIMIT-10 window.
             for i in 0..12 {
                 let tgt = if i % 2 == 0 {
                     "supervisor"

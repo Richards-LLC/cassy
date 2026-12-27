@@ -218,8 +218,6 @@ pub async fn cas_91bab_non_green_direct_delivery_fallbacks() {
             tokio::time::timeout(Duration::from_secs(2), async {
                 loop {
                     let written = std::fs::read_to_string(&capture).unwrap();
-                    // pin: delayed request_changes must render the informational superseded label.
-                    // cas-7aca: re-rendered there, it stays whole; an unchanged body is its one-line wake.
                     let wake = format!("(msg {})", row.id);
                     if written.contains(&wake) && written.ends_with('\r') {
                         assert_eq!(written.matches('\r').count(), 1, "one submitted wake");

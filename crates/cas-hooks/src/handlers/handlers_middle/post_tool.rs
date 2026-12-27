@@ -13,14 +13,12 @@ pub fn handle_post_tool_use(
         handle_post_tool_use_with_guardrail(input, cas_root, |cas_root, input, stores| {
             maybe_tmpfs_guardrail_warning(cas_root, input, stores.config())
         })?;
-    // cas-9734: a tool call that starts a tagged operation (release cut,
-    // spawn, report, epic close, merge) surfaces that operation's lessons.
     // gate[N-93 notice]: Operation lessons
     let lessons =cas_root.and_then(|root| {
         crate::operation_lessons::context_for_tool(root, &normalize_post_tool_input(input))
     });
-    // cas-1f0c: the lessons and the guardrail warning share this output with
-    // the mail, so they are reserved inside Claude Code's hook cap.
+    // The lessons and the guardrail warning share this output with the mail, so they are reserved
+    // inside Claude Code's hook cap.
     let reserved = lessons.as_deref().map_or(0, |lessons| lessons.chars().count() + 1)
         + post_tool_context(&output).map_or(0, |warning| warning.chars().count() + 1);
     // agy renders no PostToolUse context, so its mail waits for the turn-start hook.
@@ -77,7 +75,6 @@ fn handle_post_tool_use_with_guardrail(
 
     let mut stores = ToolHookStores::new(cas_root);
 
-    // Send activity events for significant tools to the daemon
     if let Some((event_type, description)) = detect_significant_activity(tool_name, input) {
         let event = integration::DaemonEvent::WorkerActivity {
             session_id: input.session_id.clone(),
@@ -169,12 +166,11 @@ fn handle_post_tool_use_with_guardrail(
         // one on every Bash. A worker commits in its own worktree, so the commit
         // Claude made is passed along; the main checkout's HEAD is not it.
         //
-        // Advisory flock on a sentinel file serializes concurrent hook processes
-        // so the JSONL append in detect_structural_changes cannot interleave
-        // bytes past PIPE_BUF — addresses the P1 append-race carry-forward from
-        // cas-dcba review. Best-effort: if the lock fails (FS without lock
-        // support, e.g. NTFS3 — see MEMORY.md), we fall through and accept the
-        // pre-existing race rather than dropping the pending write entirely.
+        // Advisory flock on a sentinel file serializes concurrent hook processes so the JSONL
+        // append in detect_structural_changes cannot interleave bytes past PIPE_BUF — addresses
+        // the P1 append-race carry-forward review. Best-effort: if the lock fails (FS without lock
+        // support, e.g. NTFS3 — see MEMORY.md), we fall through and accept the pre-existing race
+        // rather than dropping the pending write entirely.
         if let Some(commit) = new_git_commit(input) {
             if let Some(repo_root) = cas_root.parent() {
                 with_pending_file_lock(cas_root, || {
@@ -225,7 +221,6 @@ fn handle_post_tool_use_with_guardrail(
         .as_ref()
         .and_then(|ti| ti.get("file_path").and_then(|v| v.as_str()));
 
-    // Track file for session-aware context boosting
     // This enables "streaming observations" - context adapts to files being worked on
     if let Some(fp) = file_path {
         track_session_file(cas_root, fp);
@@ -836,7 +831,6 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
                     trace.new_content = Some(new.chars().take(1000).collect());
                     trace.new_content_hash = Some(ToolTrace::hash_content(new));
                 }
-                // Compute line changes
                 if let (Some(old), Some(new)) = (
                     tool_input.get("old_string").and_then(|v| v.as_str()),
                     tool_input.get("new_string").and_then(|v| v.as_str()),

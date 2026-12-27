@@ -190,8 +190,8 @@ mod tests {
     use crate::scorer::*;
     use cas_types::EntryType;
 
-    /// Regression for cas-bc42: the daemon's pending-entry writer and every
-    /// query reader must resolve the same on-disk Tantivy index.
+    /// Regression for the daemon's pending-entry writer and every query reader must resolve the
+    /// same on-disk Tantivy index.
     #[test]
     fn background_only_entry_is_visible_to_hybrid_search() {
         use crate::hybrid_search::{BackgroundIndexer, DocType, IndexingConfig};
@@ -325,15 +325,6 @@ mod tests {
         assert_eq!(contextual_overlap_bonus(&generic_memory, query), 0.0);
     }
 
-    /// cas-3b80 acceptance criterion 1, on the production wiring.
-    ///
-    /// `hooks/context.rs` builds `ContextStores` and hands it to
-    /// `build_context_with_stores` with `HybridContextScorer` as the
-    /// `entry_scorer`; this drives exactly that call. Before this task the
-    /// assertion below was impossible to satisfy for a fresh session: with no
-    /// in-progress task and no prompt of its own, `ContextQuery::has_content()`
-    /// was false, the scorer early-returned onto `BasicContextScorer`, and
-    /// every session in a project received byte-identical Helpful Memories.
     #[test]
     fn two_different_sessions_get_different_helpful_memories() {
         use cas_core::hooks::context::{ContextStores, SurfacedItemCallback};
@@ -384,7 +375,6 @@ mod tests {
         }
 
         let scorer = HybridContextScorer::open_with_graph(cas_dir).expect("open scorer");
-        // The ranked listing is opt-in at SessionStart (cas-71b2).
         let mut config = crate::config::Config::default();
         config
             .hooks

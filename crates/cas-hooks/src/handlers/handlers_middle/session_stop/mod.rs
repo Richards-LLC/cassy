@@ -167,7 +167,6 @@ pub fn build_learning_review_context(store: &dyn Store, config: &Config) -> Opti
         return Some(error_context);
     }
 
-    // Get unreviewed learnings
     // Fail explicitly if store query fails (no silent skip)
     let unreviewed = match store.list_unreviewed_learnings(LEARNING_REVIEW_LIMIT) {
         Ok(entries) => entries,
@@ -261,7 +260,6 @@ pub fn build_rule_review_context(rule_store: &dyn RuleStore, config: &Config) ->
         return Some(error_context);
     }
 
-    // Get draft rules
     // Fail explicitly if store query fails (no silent skip)
     let all_rules = match rule_store.list() {
         Ok(rules) => rules,
@@ -425,7 +423,6 @@ pub fn build_session_summary_context(
         return None;
     }
 
-    // Check if a summary already exists for this session
     // Fail explicitly if store query fails (no silent skip)
     let session_entries = match store.list_by_session(session_id) {
         Ok(entries) => entries,
@@ -469,7 +466,6 @@ pub fn build_session_summary_context(
     Some(context)
 }
 
-// B3 (cas-5c0a): Worker-stop hook — emit final git-state event
 
 /// Emit a `WorkerGitCommit` daemon event carrying the worker's final git state
 /// when a factory worker session ends.
@@ -493,11 +489,6 @@ pub fn emit_worker_final_git_state(
 
     let gs = collect_worker_git_status(cwd);
 
-    // Build a compact one-line summary for the activity feed.
-    // cas-86c5: use "checkpoint" not "session-stop" — these are routine
-    // per-turn Stop-hook snapshots, not terminal events. "session-stop"
-    // implied the worker died; supervisors were incorrectly using it as a
-    // liveness signal and resetting tasks on active workers.
     let dirty_tag = match gs.dirty {
         Some(true) => "dirty",
         Some(false) => "clean",
@@ -515,8 +506,8 @@ pub fn emit_worker_final_git_state(
         gs.pr_url,
     );
 
-    // Shell-form emission: echo to stderr so it appears in the session JSONL
-    // (Claude Code captures stderr in the hook output stream, cas-5c0a AC3).
+    // Shell-form emission: echo to stderr so it appears in the session JSONL (Claude Code captures
+    // stderr in the hook output stream, AC3).
     eprintln!("cas: worker {} turn-checkpoint: {summary}", worker_name);
 
     // Structured metadata for machine-readable consumption.

@@ -181,12 +181,11 @@ fn parse_colorfgbg_value(val: &str) -> Option<bool> {
     let bg_str = parts.last()?;
     let bg: u8 = bg_str.parse().ok()?;
 
-    // ANSI color indices: 0=black … 7=white, 8-15 the bright variants.
-    // Vim's rule, which the terminals that set this variable were written
-    // against: 0–6 and 8 (black, the dark hues, bright black) are dark; 7 and
-    // 9–15 (white, the bright hues, bright white) are light. Konsole and rxvt
-    // report a white background as `0;15`, which the old `bg >= 8` test
-    // classified as dark and so painted near-white text on white (cas-4df0).
+    // ANSI color indices: 0=black … 7=white, 8-15 the bright variants. Vim's rule, which the
+    // terminals that set this variable were written against: 0–6 and 8 (black, the dark hues,
+    // bright black) are dark; 7 and 9–15 (white, the bright hues, bright white) are light. Konsole
+    // and rxvt report a white background as `0;15`, which the old `bg >= 8` test classified as
+    // dark and so painted near-white text on white.
     Some(bg <= 6 || bg == 8)
 }
 

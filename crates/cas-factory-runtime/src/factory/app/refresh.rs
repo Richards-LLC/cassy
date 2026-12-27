@@ -111,15 +111,6 @@ impl FactoryApp {
         // there's a read race between task list and dependency list queries where a newly
         // created task may not yet have its parent-child dependency visible, causing its
         // `epic` field to be `None`. Dropping those tasks causes the panel to flash empty.
-        //
-        // cas-889d: `agent_id_to_name` (already filtered to current-session agents above)
-        // maps session-ID → name. Task `assignee` fields are always session IDs (the
-        // canonical DB key). Checking `allowed.contains(a)` only accepted display-name
-        // assignees (which are never stored in the DB), so tasks with session-ID assignees
-        // were dropped even when the worker was actively working, causing the event
-        // detector to see them "disappear" from the snapshot and fire fabricated
-        // TaskCompleted notices. Collect the current-session session IDs from the already-
-        // filtered map and accept them as well.
         if let Some(epic_id) = self.epic_state.epic_id() {
             let epic_id = epic_id.to_string();
             // Collect session IDs of current-session agents (agent_id_to_name is already
@@ -638,10 +629,9 @@ impl FactoryApp {
             .is_some_and(|fresh| fresh.same_step(next_step))
     }
 
-    /// The supervisor's next action over `data`, classifying parked
-    /// deliveries from precomputed evidence (cas-223f). No IO. Delivery
-    /// evidence carries its own holds, so an unreadable hold set still lets
-    /// merge and close prompts through (cas-f497).
+    /// The supervisor's next action over `data`, classifying parked deliveries from precomputed
+    /// evidence. No IO. Delivery evidence carries its own holds, so an unreadable hold set still
+    /// lets merge and close prompts through.
     fn supervisor_actionable_from_evidence(
         &self,
         data: &DirectorData,
@@ -699,12 +689,11 @@ impl FactoryApp {
 
     /// Route worker panes whose registry rows are all non-live through the normal shutdown path.
     ///
-    /// Uses the shared [`cas_runtime::agent_liveness`] classifier
-    /// so pane grid, worker_status, and agent_list cannot disagree about dead
-    /// workers. Names with **no** registry row yet are kept (spawn race).
-    /// The snapshot job classified `phantoms` (cas-4491f: the liveness check
-    /// reads `/proc`, so not here). Their teardown requests are queued off
-    /// the loop ([`Self::take_phantom_teardowns`]).
+    /// Uses the shared [`cas_runtime::agent_liveness`] classifier so pane grid, worker_status, and
+    /// agent_list cannot disagree about dead workers. Names with **no** registry row yet are kept
+    /// (spawn race). The snapshot job classified `phantoms` (the liveness check reads `/proc`, so
+    /// not here). Their teardown requests are queued off the loop
+    /// ([`Self::take_phantom_teardowns`]).
     pub(in crate::factory) fn reconcile_phantom_worker_panes_from(
         &mut self,
         phantoms: Vec<PhantomWorkerTarget>,

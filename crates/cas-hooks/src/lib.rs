@@ -320,13 +320,11 @@ fn hook_harness_pid() -> u32 {
     agent_id::get_cc_pid_for_hook()
 }
 
-/// cas-d0fe: a Codex factory pane's native hook `session_id` is its thread
-/// UUID, and an agy pane's is the conversation id it mints, while Cassy
-/// registered the pane under `CAS_SESSION_ID` (Claude panes are launched with
-/// `--session-id`, so for them the two coincide). Using the registered id for
-/// every event keeps a SessionStart from minting a second agent row under the
-/// same name, and keeps Stop/SessionEnd acting on the identity the factory
-/// knows.
+/// A Codex factory pane's native hook `session_id` is its thread UUID, and an agy pane's is the
+/// conversation id it mints, while Cassy registered the pane under `CAS_SESSION_ID` (Claude panes
+/// are launched with `--session-id`, so for them the two coincide). Using the registered id for
+/// every event keeps a SessionStart from minting a second agent row under the same name, and keeps
+/// Stop/SessionEnd acting on the identity the factory knows.
 fn normalize_native_factory_session(input: &mut HookInput) {
     let var = |key: &str| cas_core::env_overlay::var(key).ok();
     if var("CAS_HOOK_HARNESS")

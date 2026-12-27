@@ -41,7 +41,6 @@ pub fn run_boot_screen_client(
 
     let mut screen = BootScreen::new_themed(boot_config.skip_animation, boot_config.minions_theme)?;
 
-    // Draw logo and get starting row
     let box_start = screen.draw_logo()?;
     screen.steps_row = box_start;
 

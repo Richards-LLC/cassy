@@ -46,7 +46,7 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
         "cargo nextest run -p cas -E test(one)",
         "cargo nextest run -p cas -E \"test($NAME)\"",
         "env -u X cargo nextest run -p cas --test integration_cli -E 'test(x)'",
-        // cas-cfd6: env/sudo options that take a value must not hide cargo.
+        // Env/sudo options that take a value must not hide cargo.
         "env -u CAS_AGENT_NAME -u CLAUDE_X cargo nextest run -p cas --lib -E 'test(x)'",
         "env --unset CAS_AGENT_NAME cargo check -p cas --lib",
         "env -C cas-cli cargo nextest run -p cas -E 'test(one)'",
@@ -140,7 +140,7 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
     }
 }
 
-/// GH #2597: a worker that needs a binary is refused Cargo and told the one
+/// A worker that needs a binary is refused Cargo and told the one
 /// admitted route (the `candidate_request` action); test and lint runs are not.
 #[test]
 fn binary_producing_cargo_refusal_names_the_candidate_route_gh_2597() {
@@ -201,8 +201,7 @@ fn supervisor_retains_full_suite_authority() {
     assert!(deny_reason(&out).is_none());
 }
 
-/// cas-cf70 fixture: a Makefile with one script-only target and the shapes
-/// that must stay refused.
+/// Fixture: a Makefile with one script-only target and the shapes that must stay refused.
 fn cf70_makefile_dir() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("cas-cli")).unwrap();
@@ -239,9 +238,6 @@ fn cf70_makefile_dir() -> tempfile::TempDir {
     dir
 }
 
-/// cas-cf70: `make -C cas-cli test-ci-tiers` runs only Python and Bash CI
-/// fixtures, which the Makefile shows; the build guard admits it, read from
-/// the target's own recipe.
 #[test]
 fn script_only_make_target_is_admitted_cas_cf70() {
     let _env = crate::test_env_guard::TestEnvGuard::new();
@@ -259,9 +255,6 @@ fn script_only_make_target_is_admitted_cas_cf70() {
     assert!(deny_reason(&out).is_none(), "{out:?}");
 }
 
-/// cas-cf70: the admission comes from the target, not from `make`: Rust
-/// recipes, Rust prerequisites, sub-makes, unexpanded variables, unknown
-/// targets, a mixed target list and an unreadable Makefile stay refused.
 #[test]
 fn rust_or_unprovable_make_targets_stay_refused_cas_cf70() {
     let dir = cf70_makefile_dir();

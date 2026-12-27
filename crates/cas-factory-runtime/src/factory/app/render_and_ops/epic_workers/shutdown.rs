@@ -23,8 +23,8 @@ pub(super) fn worker_registry_rows_for_shutdown<'a>(
 /// worktree. The daemon reaper (Unit 3) reads this to drive TTL-based salvage.
 const DIRTY_ON_SHUTDOWN_KEY: &str = "dirty_on_shutdown";
 
-/// Longest a worker's kill-and-drop may hold a shutdown (GH #1363): the
-/// 3 s TERM grace, SIGKILL and reap, with margin.
+/// Longest a worker's kill-and-drop may hold a shutdown : the 3 s TERM grace, SIGKILL and reap,
+/// with margin.
 const WORKER_TEARDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// cas-58a3: what a crashed worker's off-loop cleanup needs.
@@ -451,10 +451,10 @@ impl FactoryApp {
         let agent_id = agent.id.clone();
         let has_open_tasks = worker_has_open_tasks(&cas_dir, name, &matching_agent_ids);
 
-        // Kill the worker's PTY process tree and remove from mux (cas-8c5a).
-        // kill_worker signals the entire process group (SIGKILL when force=true,
-        // SIGTERM when false), ensuring the full node→codex tree is terminated,
-        // not just the direct PTY child that SIGHUP-on-drop would reach.
+        // Kill the worker's PTY process tree and remove from mux. Kill_worker signals the entire
+        // process group (SIGKILL when force=true, SIGTERM when false), ensuring the full
+        // node→codex tree is terminated, not just the direct PTY child that SIGHUP-on-drop would
+        // reach.
         let process_group = self.mux.pane_process_group_id(name);
         let teardown = self
             .mux
@@ -477,13 +477,11 @@ impl FactoryApp {
             self.untrack_worker_process_group_if_gone(pgid).await;
         }
 
-        // cas-625c: release leases after teardown. An in-flight task start
-        // can still claim while the old process is handling SIGTERM. Retiring
-        // before the kill leaves that later lease blocking its replacement.
-        // Retire every captured same-name row, including nested sessions.
+        // Release leases after teardown. An in-flight task start can still claim while the old
+        // process is handling SIGTERM. Retiring before the kill leaves that later lease blocking
+        // its replacement. Retire every captured same-name row, including nested sessions.
         let release_claims = !preserve_worktree && teardown == cas_mux::WorkerTeardown::Completed;
         if release_claims {
-            // A recycle keeps the name and so the port range (cas-1163).
             cas_mux::port_slots::release(&cas_dir, name);
         }
         let (retirement_detail, retired_claims) =
@@ -501,8 +499,6 @@ impl FactoryApp {
             crate::factory_target_cache::retirement::snapshot_worker_tasks(&cas_dir, agent)
         } else { Ok(Vec::new()) };
 
-        // Only after the process is actually gone: a shutdown parks and
-        // releases what the worker held; a recycle keeps it (cas-a622).
         let settlement = settle_retired_worker_bindings_reporting(
             &cas_dir,
             agent_store.as_ref(),
@@ -901,9 +897,9 @@ impl FactoryApp {
         self.release_crash_cleanup(name);
     }
 
-    /// cas-58a3 review L-a: one cleanup of `name` finished. The name stays
-    /// reserved while another crash cleanup of the same worker is pending
-    /// (a second exit of a respawn that raced the first cleanup).
+    /// review L-a: one cleanup of `name` finished. The name stays reserved while another crash
+    /// cleanup of the same worker is pending (a second exit of a respawn that raced the first
+    /// cleanup).
     fn release_crash_cleanup(&mut self, name: &str) {
         if let Some(count) = self.crash_cleanups_pending.get_mut(name) {
             *count = count.saturating_sub(1);
@@ -955,11 +951,10 @@ impl FactoryApp {
                 ));
             }
             Some(Ok(RemoveOutcome::ExternalSymlinksBlocked(warning))) => {
-                // cas-df97: live external symlinks (e.g. dotfiles a
-                // stow/install step pointed at this worktree by mistake)
-                // resolve into it — removing the directory would leave every
-                // one dangling. Preserve the worktree and name every
-                // offending link so it's fixable without spelunking.
+                // Live external symlinks (e.g. Dotfiles a stow/install step pointed at this
+                // worktree by mistake) resolve into it — removing the directory would leave every
+                // one dangling. Preserve the worktree and name every offending link so it's
+                // fixable without spelunking.
                 let links_desc = warning
                     .links
                     .iter()

@@ -153,7 +153,7 @@ fn environment_names() -> HashSet<String> {
 
 pub(super) const ENVIRONMENT_DIRECTORIES: [&str; 3] = ["HOME", "CDPATH", "CAS_CLONE_PATH"];
 
-/// What a script may trust from the shells around it (cas-9bae).
+/// What a script may trust from the shells around it.
 #[derive(Clone, Copy)]
 struct Trust<'a> {
     /// Literal bindings: every enclosing script proved its own, and none
@@ -243,7 +243,6 @@ fn rooted(raw: &str, cwd: Option<&Path>, original: &Path) -> Result<String, &'st
     if raw.contains("$(") || raw.contains('`') || raw == "$" {
         return Err("an unresolved shell write target");
     }
-    // An unresolved leading `$` stays unresolved from any directory (cas-9bae).
     if Path::new(raw).is_absolute() || raw.starts_with(['~', '$']) {
         return Ok(raw.to_string());
     }
@@ -276,9 +275,9 @@ fn numeric_arithmetic(expression: &str) -> Result<(), &'static str> {
     }
 }
 
-/// Names whose every assignment in this script is numeric source: a number,
-/// `$?` or inert arithmetic (GH #1866). A name any builtin can rebind, or a
-/// script that can rebind names indirectly, keeps every name unknown.
+/// Names whose every assignment in this script is numeric source: a number, `$?` or inert
+/// arithmetic. A name any builtin can rebind, or a script that can rebind names indirectly, keeps
+/// every name unknown.
 fn numeric_names(tokens: &[ShellToken], loops: &[LoopBinding]) -> HashSet<String> {
     let counters = loops.iter()
         .filter(|binding| binding.values.iter().all(|value| value.bytes().all(|byte| byte.is_ascii_digit())))
@@ -1051,9 +1050,9 @@ fn bind_alternatives(values: &mut HashMap<String, Vec<String>>, name: &str, expa
     }
 }
 
-/// cas-9bae: identifiers the raw script names other than as a `$NAME` or
-/// `${NAME}` reference, including quoted, comment and heredoc text. A
-/// `${NAME=...}` or `${NAME:=...}` default assigns, so it names its name.
+/// Identifiers the raw script names other than as a `$NAME` or `${NAME}` reference, including
+/// quoted, comment and heredoc text. A `${NAME=...}` or `${NAME:=...}` default assigns, so it
+/// names its name.
 fn mentioned_names(script: &str) -> HashSet<&str> {
     let bytes = script.as_bytes();
     let identifier = |at: usize| bytes.get(at).is_some_and(|byte| *byte == b'_' || byte.is_ascii_alphanumeric());
@@ -1123,10 +1122,9 @@ fn substitute(word: &str, references: &[&ShellReference], bindings: &Bindings, a
     (!references.is_empty() && !resolved.contains(['$', '`'])).then_some(resolved)
 }
 
-/// cas-9bae: names bash sets, reads or treats specially: the clean
-/// `env -i bash --noprofile --norc -c 'compgen -v'` sets of Bash 5.3 and 3.2,
-/// [`ENVIRONMENT_DIRECTORIES`] and the variables bash reads. Assigning any of
-/// them anywhere leaves the script without literal bindings.
+/// Names bash sets, reads or treats specially: the clean `env -i bash --noprofile --norc -c
+/// 'compgen -v'` sets of Bash 5.3 and 3.2, [`ENVIRONMENT_DIRECTORIES`] and the variables bash
+/// reads. Assigning any of them anywhere leaves the script without literal bindings.
 pub(super) const PROTECTED_NAMES: &[&str] = &[
     "BASH", "BASHOPTS", "BASHPID", "BASH_ALIASES", "BASH_ARGC", "BASH_ARGV", "BASH_ARGV0", "BASH_CMDS",
     "BASH_COMMAND", "BASH_ENV", "BASH_EXECUTION_STRING", "BASH_LINENO", "BASH_LOADABLES_PATH",
@@ -1217,19 +1215,16 @@ fn ansi_quoted(source: &str) -> bool {
     false
 }
 
-/// The one binding source for write, delete, link, executable and directory
-/// decisions (cas-9bae, cas-7639). A statement made only of `NAME=value` words
-/// binds when it runs unconditionally in this shell: outside every block,
-/// subshell and pipeline, and first in its `&&` list or after only such
-/// assignments. The binding holds from the end of that statement. A value is
-/// raw safe text or one whole quoted literal, which may reference names already
-/// bound, and the script defines each bound name nowhere else. Every statement
-/// is then checked on its resolved words: a builtin that may assign a bound name
-/// drops it, and one whose names are not spelled, a command word that does not
-/// resolve to a path or a protected name leaves no binding. With a background
-/// job only `;` or newline joins assignments, so none is itself backgrounded. An
-/// unmodified safe `HOME` stays bound without a background job; the initial
-/// `PWD` binds only before the first other statement.
+/// The one binding source for write, delete, link, executable and directory decisions. A statement
+/// made only of `NAME=value` words binds when it runs unconditionally in this shell: outside every
+/// block, subshell and pipeline, and first in its `&&` list or after only such assignments. The
+/// binding holds from the end of that statement. A value is raw safe text or one whole quoted
+/// literal, which may reference names already bound, and the script defines each bound name
+/// nowhere else. Every statement is then checked on its resolved words: a builtin that may assign
+/// a bound name drops it, and one whose names are not spelled, a command word that does not
+/// resolve to a path or a protected name leaves no binding. With a background job only `;` or
+/// newline joins assignments, so none is itself backgrounded. An unmodified safe `HOME` stays
+/// bound without a background job; the initial `PWD` binds only before the first other statement.
 fn literal_bindings(script: &str, source: &str, lexed: &ShellLexed, home: Option<String>, pwd: Option<String>)
     -> ScriptBindings
 {

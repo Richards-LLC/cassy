@@ -47,7 +47,7 @@ pub const DIRECTOR_AGENT_COLOR: &str = "white";
 /// marker so the text is no longer identical. Retention pruning eventually
 /// drops old entries and allows a fresh identical send after cleanup.
 
-/// Retention window for messages in the inbox file (task cas-7f57).
+/// Retention window for messages in the inbox file (task ).
 ///
 /// Inbox files are append-only today and `read: false` is never flipped to
 /// true (see history comment on the field). Without pruning, every session
@@ -510,12 +510,10 @@ impl TeamsManager {
         let mut configs = std::collections::HashMap::new();
         let lead_session_id = uuid::Uuid::new_v4().to_string();
 
-        // Supervisor settings path — auto-allow the filesystem tool families
-        // so the supervisor's tool calls don't get forwarded to itself via
-        // team permission routing (self-leadership deadlock). Workers get
-        // the same treatment below via per-worker settings files (cas-e15d)
-        // to avoid the symmetric phantom `team-lead` hang.
-        //
+        // Supervisor settings path — auto-allow the filesystem tool families so the supervisor's
+        // tool calls don't get forwarded to itself via team permission routing (self-leadership
+        // deadlock). Workers get the same treatment below via per-worker settings files to avoid
+        // the symmetric phantom `team-lead` hang.
         // The file is written *here*, eagerly, because the factory spawns the
         // supervisor PTY during `FactoryApp::new` — which runs *before*
         // `init_team_config` in the daemon boot sequence. If we deferred the
@@ -741,11 +739,9 @@ impl TeamsManager {
     /// what actually short-circuits the team-mode leader-escalation deadlock
     /// on Claude Code 2.1.x — the `permissions.allow` list alone does not.
     ///
-    /// Emits shell-form `"command"` to match `cli/hook/config_gen.rs`
-    /// (cas-c17b). The earlier exec-form emit (cas-9a60) was malformed
-    /// (`"args": ["cas", ...]` with no `command` field) and tripped
-    /// /doctor on every CC version, regardless of #58441 state.
-    ///
+    /// Emits shell-form `"command"` to match `cli/hook/config_gen.rs`. The earlier exec-form emit
+    /// was malformed (`"args": ["cas",...]` with no `command` field) and tripped /doctor on every
+    /// CC version, regardless of state.
     /// Defaults mirror `cli/hook/config_gen.rs`: 2000ms timeout for every
     /// command hook in this compact factory set, except the PreToolUse guard,
     /// which fails closed (`pre_tool_guard_handler`).
@@ -781,13 +777,10 @@ impl TeamsManager {
                     ]
                 }
             ],
-            // cas-bd5c (GH #239): this is the context-injection seam. Team
-            // members are launched with this per-team `--settings` file, not
-            // the normal generated project settings. Omitting SessionStart
-            // therefore made a team-spawned supervisor start without the
-            // ambient memory/context bundle even though direct launches ran
-            // `cas hook SessionStart` normally.
-            //
+            // This is the context-injection seam. Team members are launched with this per-team
+            // `--settings` file, not the normal generated project settings. Omitting SessionStart
+            // therefore made a team-spawned supervisor start without the ambient memory/context
+            // bundle even though direct launches ran `cas hook SessionStart` normally.
             // Keep this deliberately narrow: factory settings still do not
             // mirror all of config_gen's hooks, only the hooks needed for
             // factory safety/delivery plus the session-start bundle.
@@ -802,13 +795,11 @@ impl TeamsManager {
                     ]
                 }
             ],
-            // cas-7a01 (GH #155): the turn-start seam. Without this event a
-            // factory agent fires only PreToolUse and PermissionRequest, so
-            // the inbox-surfacing handler in
-            // `hooks::handlers::handle_user_prompt_submit` could be written
-            // and still never run for the exact population that needed it —
-            // the workers whose messages were being silently stranded.
-            //
+            // The turn-start seam. Without this event a factory agent fires only PreToolUse and
+            // PermissionRequest, so the inbox-surfacing handler in
+            // `hooks::handlers::handle_user_prompt_submit` could be written and still never run
+            // for the exact population that needed it — the workers whose messages were being
+            // silently stranded.
             // Native child events supply and retire the positive ownership
             // evidence used by worker SendMessage. They grant no CAS identity.
             "SubagentStart": [{"hooks": [{"type": "command", "command": "cas hook SubagentStart", "timeout": 2000}]}],
@@ -873,15 +864,8 @@ impl TeamsManager {
         // Director is the daemon's identity for system/auto-prompt messages.
         // Registered as a team member so Claude Code accepts messages from it.
         //
-        // `backend_type` is `None` (not "tmux") because the director has no real
-        // process or PTY — it is an automated coordinator, not a live peer. Setting
-        // "tmux" here (cas-405f D-2) caused CC to render director messages as coming
-        // from a live teammate rather than an automated system source. A missing/None
-        // backend_type signals to CC that this is a non-interactive sender.
-        //
-        // `color` must stay "white" and must match `DIRECTOR_AGENT_COLOR` — the two
-        // constants are intentionally kept in sync so inbox writes and the config
-        // entry advertise the same color (cas-405f D-4).
+        // A missing backend_type signals to Claude Code that the director is a non-interactive
+        // sender.
         members.push(TeamMember {
             agent_id: self.agent_id_for(DIRECTOR_AGENT_NAME),
             name: DIRECTOR_AGENT_NAME.to_string(),
@@ -1146,9 +1130,8 @@ impl TeamsManager {
         operation()
     }
 
-    /// Does this inbox row carry exactly the `(from, text)` pair we wrote?
-    /// Single definition shared by the write-time dedup guard and
-    /// [`Self::inbox_has_unread_copy`] (cas-ceae).
+    /// Does this inbox row carry exactly the `(from, text)` pair we wrote? Single definition
+    /// shared by the write-time dedup guard and [`Self::inbox_has_unread_copy`].
     fn row_matches(row: &InboxMessage, from: &str, message: &str) -> bool {
         row.from == from && row.text == message
     }
@@ -1211,10 +1194,6 @@ impl TeamsManager {
             // Fall back to the message text when no explicit summary is provided.
             let resolved_summary = summary.unwrap_or(message).to_string();
 
-            // Prune messages older than INBOX_RETENTION so the file cannot grow
-            // unbounded across sessions — see cas-7f57 and the comment on
-            // INBOX_RETENTION above.
-            //
             // Unread messages (`read: false`) are preserved regardless of age
             // so a supervisor's recovery/unblock prompt to a wedged worker
             // cannot silently evaporate after the 2h window. See
@@ -1237,17 +1216,11 @@ impl TeamsManager {
             });
             let retention_pruned = messages.len() != messages_before_retain;
 
-            // Dedup guard (cas-7f57 / cas-73c8): if an identical (from, text)
-            // message is still present in the inbox, skip the append — no
-            // time window. Prevents director/prompt_queue/outbox replay and
-            // post-handle redelivery without an intentional redelivery marker.
-            //
-            // cas-ceae (GH #124): this guard can only see copies the harness
-            // has NOT yet taken — it drains rows out of this file when it
-            // injects them. `Self::inbox_has_unread_copy` is the deliberate
-            // complement used by the delivery path to notice that drain and
-            // consume the queue row instead of re-appending forever; the two
-            // predicates must stay in sync, so both go through `row_matches`.
+            // This guard can only see copies the harness has NOT yet taken — it drains rows out of
+            // this file when it injects them. `Self::inbox_has_unread_copy` is the deliberate
+            // complement used by the delivery path to notice that drain and consume the queue row
+            // instead of re-appending forever; the two predicates must stay in sync, so both go
+            // through `row_matches`.
             let is_content_duplicate = messages
                 .iter()
                 .rev()

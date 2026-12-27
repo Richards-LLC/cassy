@@ -519,9 +519,6 @@ pub async fn flv2_inject_path_claims_in_two_phases_with_no_lane_violation() {
     ready_claude_worker(&mut daemon).await;
     let id = enqueue_urgent(&cas_dir, "urgent redirect C4A-LANES");
 
-    // C6 (cas-9db0b, review M2): the lane is held as `run` holds it for the
-    // inject and queue pass: the loop's report-mode attachment with its
-    // `enforce_here` scope, enforced violations set to panic.
     let progress = super::loop_watchdog::LoopProgress::new();
     let lane = super::loop_watchdog::enforced_daemon_step(
         &progress,

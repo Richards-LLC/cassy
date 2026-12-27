@@ -883,8 +883,8 @@ pub fn failed_completed_live_lane_emits_a_relay_with_job_and_test() {
     assert_eq!(transport.calls.get(), 1);
 }
 
-/// cas-c188: a transport that knows the branch tip and the run's failed
-/// job (or that the run only had cancelled jobs).
+/// A transport that knows the branch tip and the run's failed job (or that the run only had
+/// cancelled jobs).
 struct TipTransport {
     runs: Vec<CiRun>,
     tip: Option<&'static str>,

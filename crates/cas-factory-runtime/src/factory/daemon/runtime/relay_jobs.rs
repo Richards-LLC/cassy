@@ -41,10 +41,10 @@ pub fn is_relay_kind(kind: &str) -> bool {
 /// store-worker write.
 const RELAY_READ_BUDGET: Duration = Duration::from_millis(100);
 const RELAY_WRITE_BUDGET: Duration = Duration::from_millis(100);
-/// cas-58a3: a crashed worker's reap (up to 0.5 s) and worktree check (git).
+/// A crashed worker's reap (up to 0.5 s) and worktree check (git).
 const CRASH_CLEANUP_BUDGET: Duration = Duration::from_secs(2);
 const EXTERNAL_WORK_RECONCILE_KEY: &str = "RelayRead:external-work-reconcile";
-/// cas-e37f: a busy factory's progress-watchdog scan measured up to 8 s.
+/// A busy factory's progress-watchdog scan measured up to 8 s.
 const PROGRESS_WATCHDOG_READ_BUDGET: Duration = Duration::from_secs(10);
 
 /// One relay's read.

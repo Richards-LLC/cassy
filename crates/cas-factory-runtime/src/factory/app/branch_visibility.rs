@@ -437,10 +437,6 @@ pub mod tests {
 
         cache.refresh(Path::new("/nonexistent-repo-path"), &[], &[], Instant::now());
 
-        // A short-circuited call must leave the flag exactly as it found
-        // it — clearing it here would be the pre-cas-eb7f bug class (a
-        // future refresh could then run concurrently with the "in-flight"
-        // one it thought it was guarding against).
         assert!(
             cache.refresh_in_flight.load(Ordering::Acquire),
             "short-circuited refresh must not touch the in-flight flag"

@@ -7,11 +7,9 @@ use crate::handlers::*;
 // CC 2.1.152+ fires MessageDisplay before assistant text reaches the terminal
 // renderer. Cassy uses this to:
 //
-//   1. Detect and defuse React-Ink Box-in-Text crash triggers (nested fenced
-//      code blocks) — see CLAUDE.md "Output hygiene" / cas-97ba.
-//   2. Redact secret-shaped tokens from assistant text (API keys, bearer
-//      tokens, etc.) when the guard is enabled.
-//
+//   1. Detect and defuse React-Ink Box-in-Text crash triggers (nested fenced code blocks) — see
+//   CLAUDE.md "Output hygiene" /. 2. Redact secret-shaped tokens from assistant text (API keys,
+//   bearer tokens, etc.) when the guard is enabled.
 // RISK: this hook rewrites assistant text. Fence/secret transforms are
 // DEFAULT OFF behind `[hooks] message_display_guard = true`.
 //
@@ -35,13 +33,12 @@ pub fn handle_message_display(
 ) -> Result<HookOutput, MemError> {
     // Fast-path: no message text to inspect.
     //
-    // cas-f3e3: this reads `display_text()`, not `input.message` directly.
-    // Claude Code sends the assistant text under the wire key `delta` (now
-    // aliased onto `message`), so the previous direct read was `None` on every
-    // real MessageDisplay event and this handler returned here, unconditionally
-    // — the whole guard below was unreachable in production. `display_text`
-    // also declines non-final chunks, since a fence or a secret split across a
-    // streaming boundary cannot be judged from one chunk.
+    // This reads `display_text`, not `input.message` directly. Claude Code sends the assistant
+    // text under the wire key `delta` (now aliased onto `message`), so the previous direct read
+    // was `None` on every real MessageDisplay event and this handler returned here,
+    // unconditionally — the whole guard below was unreachable in production. `display_text` also
+    // declines non-final chunks, since a fence or a secret split across a streaming boundary
+    // cannot be judged from one chunk.
     let message = match input.display_text() {
         Some(m) => m,
         None => return Ok(HookOutput::empty()),

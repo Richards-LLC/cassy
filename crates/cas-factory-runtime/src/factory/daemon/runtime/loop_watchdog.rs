@@ -58,9 +58,8 @@ pub const CONTROL_STEP_BUDGET_MS: u64 = 10;
 /// An over-budget step is logged at most this often per step name; the ring
 /// still records every event.
 const SLOW_LOG_INTERVAL: Duration = Duration::from_secs(1);
-/// The status-line badge changes at most this often (cas-6931 review): a
-/// redraw can itself be a slow io step, so a badge that followed every event
-/// would feed itself.
+/// The status-line badge changes at most this often : a redraw can itself be a slow io step, so a
+/// badge that followed every event would feed itself.
 const BADGE_MIN_INTERVAL: Duration = Duration::from_secs(1);
 
 /// A lane of the daemon (factory loop v2 §3). Today one loop thread runs the
@@ -373,7 +372,7 @@ struct Badge {
 /// Most frame sizes one window keeps for its median.
 const FRAME_BYTES_CAP: usize = 4096;
 
-/// TUI frames sent since the last status window (cas-77f39).
+/// TUI frames sent since the last status window.
 #[derive(Debug)]
 struct FrameWindow {
     started: Instant,
@@ -1684,8 +1683,6 @@ pub mod tests {
         shutdown.store(true, Ordering::Relaxed);
         handle.join().unwrap();
 
-        // A job running past its budget and the 1 s wedge names the jobs
-        // lane, read from the job framework (cas-1240), the one registry.
         let clock = FakeClock::new();
         let progress = LoopProgress::with_clock(LoopClock::Fake(Arc::clone(&clock)));
         let lanes = Arc::new(FakeJobLanes::default());

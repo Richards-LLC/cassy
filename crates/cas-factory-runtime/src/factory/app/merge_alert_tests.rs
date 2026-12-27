@@ -1656,7 +1656,6 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         assert!(!has_gh_pr_op(text, "create") && !has_gh_pr_op(text, "merge"), "{text}");
     }
 
-    // 2. Parked delivery whose verifier already rejected the dispatch (cas-89f0).
     {
         let mut f = setup_main_fixture();
         let dispatch = cas_store::create_verification_dispatch_bound(

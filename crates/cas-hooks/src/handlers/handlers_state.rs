@@ -109,10 +109,9 @@ pub(crate) fn current_agent_id(input: &HookInput) -> String {
 
 /// Clear session files (called on Stop and session end)
 ///
-/// The list is archived first. Stop fires after every assistant turn, so
-/// without the archive `get_session_files` was empty at essentially every
-/// SessionStart, and the file signal in the context query never existed
-/// (cas-3b80).
+/// The list is archived first. Stop fires after every assistant turn, so without the archive
+/// `get_session_files` was empty at essentially every SessionStart, and the file signal in the
+/// context query never existed.
 pub(crate) fn clear_session_files(cas_root: &std::path::Path) {
     super::session_query::archive_session_files(cas_root);
     let session_files_path = cas_root.join("session_files.json");
@@ -158,9 +157,8 @@ pub fn cleanup_agent_leases(
     cleanup_agent_leases_for_end(cas_root, session_id, None)
 }
 
-/// Whether a harness SessionEnd only replaced the conversation: Claude Code
-/// reports `reason: "clear"` for `/clear`, after which the same process
-/// starts a new session and keeps running (cas-e9fc).
+/// Whether a harness SessionEnd only replaced the conversation: Claude Code reports `reason:
+/// "clear"` for `/clear`, after which the same process starts a new session and keeps running.
 fn conversation_reset(end_reason: Option<&str>) -> bool {
     end_reason.is_some_and(|reason| reason.trim().eq_ignore_ascii_case("clear"))
 }
@@ -229,10 +227,9 @@ pub fn cleanup_observed_agent_leases(
         return Some(Vec::new());
     }
     crate::quality_ledger::session_ended(cas_root, session_id, Some(&agent.name));
-    // cas-ec5f (GH #1215): a supervisor's `/clear` keeps its identity too. Its
-    // MCP server outlives the conversation and still caches this row's id;
-    // tearing the row down made that server resurrect it as
-    // "Primary (re-registered)" beside the SessionStart's fresh row.
+    // A supervisor's `/clear` keeps its identity too. Its MCP server outlives the conversation and
+    // still caches this row's id; tearing the row down made that server resurrect it as "Primary
+    // (re-registered)" beside the SessionStart's fresh row.
     if conversation_reset(end_reason)
         && matches!(
             agent.role,
@@ -514,8 +511,6 @@ impl ExitBlockers {
             lines.push("To exit, complete all remaining tasks:".to_string());
 
             if open_count > 0 {
-                // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — reminder
-                // text describing what THIS agent should call.
                 let prefix = crate::harness_policy::own_tool_prefix();
                 lines.push(format!("  {open_count} open task(s): Start with {prefix}task action: start, implement, then close"));
             }
@@ -533,8 +528,7 @@ impl ExitBlockers {
     }
 }
 
-/// Whether `text` names task `id` as a whole token (`cas-ab12` is not named
-/// by `cas-ab123`).
+/// Whether `text` names task `id` as a whole token (`` is not named by ``).
 fn names_task_id(text: &str, id: &str) -> bool {
     let is_id_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     !id.is_empty()
@@ -855,8 +849,6 @@ mod cas_85d9_lease_renewal_tests {
         CasDir { _tmp: tmp, root }
     }
 
-    /// A pulled InProgress task has no lease on this machine. SessionStart
-    /// must not turn that replica into a new Open write (GH #1896).
     #[test]
     fn session_start_preserves_peer_tasks_without_local_ownership_cas_0ff3() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -891,13 +883,6 @@ mod cas_85d9_lease_renewal_tests {
         }
     }
 
-    /// cas-85d9 AC3: a task held by a live, heartbeating worker past the
-    /// lease duration must still be observable as in-progress — proven at
-    /// the level that actually bit us (docs/requests wave-2 report):
-    /// `cleanup_orphaned_tasks`, which used to treat "no active lease" as
-    /// unconditional proof of a crashed session and silently reopen the
-    /// task to `Open`, corrupting ownership for a worker that was still
-    /// actively working it.
     #[test]
     fn heartbeating_worker_past_original_lease_duration_is_not_reopened() {
         let cas = setup_cas();
@@ -922,10 +907,6 @@ mod cas_85d9_lease_renewal_tests {
         // what production does every ~5-30s via the daemon tick.
         agent_store.heartbeat("agent-85d9").expect("heartbeat");
 
-        // Wait past the ORIGINAL 1s claim duration. Before cas-85d9, the
-        // lease would now be expired and `cleanup_orphaned_tasks` would
-        // reopen the task on the next SessionStart despite the worker
-        // being alive and having just heartbeated.
         std::thread::sleep(std::time::Duration::from_secs(2));
 
         // Model the same production reclaim-sweep timing as the sibling

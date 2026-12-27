@@ -477,8 +477,8 @@ pub fn write_into_a_known_unready_pane_is_not_a_landed_delivery() {
 
 #[test]
 pub fn pty_framing_keys_on_codex_recipient_not_teams_mode() {
-    // Codex recipient → framed in EVERY factory (incl. codex-only / teams=None),
-    // because the codex prompt (cas-83c8) keys on the literal prefix.
+    // Codex recipient → framed in EVERY factory (incl. Codex-only / teams=None), because the codex
+    // prompt keys on the literal prefix.
     assert!(pty_payload_needs_framing(SupervisorCli::Codex));
     // Claude recipient via PTY fallback (codex-supervised, teams=None) → bare.
     assert!(!pty_payload_needs_framing(SupervisorCli::Claude));

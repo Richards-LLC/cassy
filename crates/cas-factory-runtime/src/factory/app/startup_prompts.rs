@@ -234,23 +234,17 @@ Inside functions.exec, use only the callable names listed in ALL_TOOLS; Cassy di
 Current workers: {worker_list}",
             worker_names.len()
         ),
-        // cas-0263: Claude has no --rules/developer_instructions launch flag, so
-        // the canonical supervisor role contract is delivered as this launch-time
-        // intro prompt (the surface a Claude supervisor consumes). Previously
-        // Claude got nothing here, leaving it without any launch role contract.
+        // Claude has no --rules/developer_instructions launch flag, so the canonical supervisor
+        // role contract is delivered as this launch-time intro prompt (the surface a Claude
+        // supervisor consumes). Previously Claude got nothing here, leaving it without any launch
+        // role contract.
         cas_mux::SupervisorCli::Claude => cas_mux::claude_supervisor_contract(&worker_list),
         // agy has no rules flag either; like Claude its role contract is the
         // launch intro prompt, with its own `mcp_cas_` prefix.
         cas_mux::SupervisorCli::Agy => cas_mux::agy_supervisor_contract(&worker_list),
-        // EPIC cas-8888 (cas-9a31, Phase 1): Grok's SessionStart hook fires
-        // but its stdout is ignored, so the SessionStart-additionalContext
-        // bundle injection Claude relies on does NOT reach a Grok
-        // supervisor (see EPIC cas-8888 delta #2) — the real fix (injecting
-        // the Cassy context bundle at launch via --agents/--rules/
-        // --system-prompt-override) is Phase 2's job (PtyConfig::grok).
-        // Until then, queue an explicit startup prompt the same shape as
-        // Codex's (no-hooks-context-injection posture) but naming Grok's
-        // OWN cas__ tool prefix rather than Codex's mcp__cs__.
+        // Grok's SessionStart hook fires but its stdout is ignored, so the
+        // SessionStart-additionalContext bundle injection Claude relies on does not reach a Grok
+        // supervisor.
         cas_mux::SupervisorCli::Grok => format!(
             "Grok supervisor startup:\n\
 - Use skills: cas-supervisor, cas-supervisor-checklist, cas-codebase-design (Grok ignores \
@@ -291,12 +285,11 @@ fn queue_supervisor_startup_prompt(
 ) {
     let mut prompt = render_supervisor_intro(supervisor_cli, worker_names);
 
-    // cas-2085 / GH #290: Claude 2.1.231 can skip SessionStart entirely for
-    // a native-team supervisor launched under a non-default config dir, even
-    // when both the project settings and the per-team `--settings` file carry
-    // `cas hook SessionStart`. The launch intro is a guaranteed delivery seam,
-    // so attach the same core context bundle here for that launch shape. Keep
-    // direct/default-profile sessions on the ordinary hook path.
+    // Claude 2.1.231 can skip SessionStart entirely for a native-team supervisor launched under a
+    // non-default config dir, even when both the project settings and the per-team `--settings`
+    // file carry `cas hook SessionStart`. The launch intro is a guaranteed delivery seam, so
+    // attach the same core context bundle here for that launch shape. Keep direct/default-profile
+    // sessions on the ordinary hook path.
     if supervisor_cli == cas_mux::SupervisorCli::Claude {
         if let Some(context) =
             claude_custom_config_context_fallback(cas_dir, session_id.unwrap_or(supervisor_name))
@@ -409,22 +402,13 @@ pub fn queue_codex_worker_intro_prompt(
             // Avoid queue injection here to prevent duplicate or draft-only startup prompts.
         }
         cas_mux::SupervisorCli::Claude => {
-            // cas-0263: deliver the full canonical worker role contract (not just
-            // a skill pointer) via the launch-time intro prompt Claude consumes.
+            // Deliver the full canonical worker role contract (not just a skill pointer) via the
+            // launch-time intro prompt Claude consumes.
             let prompt = cas_mux::claude_worker_contract(worker_name);
             if let Ok(queue) = open_prompt_queue_store(cas_dir) {
                 let _ = queue.enqueue("cas", worker_name, &prompt);
             }
         }
-        // EPIC cas-8888 (cas-9a31, Phase 1): placeholder arm — the real
-        // decision (initial-prompt-at-spawn like Codex, vs. queued like
-        // Claude, vs. something new given the passive-SessionStart-hook
-        // caveat) belongs with Phase 2's PtyConfig::grok, which controls
-        // how Grok is actually launched. Queuing here (Claude-shaped, with
-        // Grok's own tool prefix) is a safe default in the meantime: it
-        // degrades to "one extra queued prompt" rather than "worker never
-        // told its task", not a correctness bug — cli=grok isn't
-        // spawnable yet.
         cas_mux::SupervisorCli::Grok => {
             let prompt = format!(
                 "You are a Cassy factory worker ({worker_name}).\n\

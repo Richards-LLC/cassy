@@ -235,11 +235,10 @@ pub fn team_paths_follow_non_default_config_dir() {
         assert!(path.is_file(), "{name} settings file was not pre-written");
     }
 
-    // GH #239: the director-message/team-spawn shape launches the
-    // supervisor with this alt-profile `--settings` file. It must retain
-    // the same SessionStart hook that a directly launched session gets,
-    // or `handle_session_start` (and thus session context) has no
-    // chance to run at all.
+    // The director-message/team-spawn shape launches the supervisor with this alt-profile
+    // `--settings` file. It must retain the same SessionStart hook that a directly launched
+    // session gets, or `handle_session_start` (and thus session context) has no chance to run at
+    // all.
     let supervisor_settings = std::fs::read_to_string(
         alt_team_dir.join("supervisor-settings.json"),
     )
@@ -285,7 +284,6 @@ pub fn team_paths_default_to_dot_claude_without_override() {
     );
 }
 
-//
 // Live specimen (2026-08-08, v2.52.0): spawn_queue id=605 spawned
 // zen-merlin-47 with `config_dir: "~/.claude"` while the daemon ran under
 // `~/.claude-alt`. Its inbox rows were written to the alt tree; its harness
@@ -369,9 +367,6 @@ pub fn normal_delivery_reaches_a_config_dir_workers_own_inbox_cas_c73d() {
             .exists(),
         "nothing may be written into the daemon's tree for a worker that never reads it"
     );
-    // The presence check the deferred-consume path runs (cas-ceae) must
-    // agree with the write, or a row the recipient has not seen is
-    // consumed as delivered.
     assert!(
         view.inbox_has_unread_copy(worker, DIRECTOR_AGENT_NAME, "start cas-aecf"),
         "the receipt check must read the same tree the delivery wrote"
@@ -1032,10 +1027,6 @@ pub fn init_team_config_writes_supervisor_settings_file() {
         .expect("permissions.allow array present");
 
     let names: Vec<&str> = allow.iter().filter_map(|v| v.as_str()).collect();
-    // Every filesystem tool family the routing deadlock is observed on.
-    // The list was expanded from the original 4 (Write/Edit/Bash/
-    // NotebookEdit) after cas-e15d: Read/Glob/Grep were also hanging
-    // when the supervisor audited `.claude/settings.json`.
     for tool in ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "NotebookEdit"] {
         assert!(
             names.contains(&tool),

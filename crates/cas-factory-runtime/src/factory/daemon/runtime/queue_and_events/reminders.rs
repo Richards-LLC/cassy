@@ -504,7 +504,6 @@ pub fn fire_reminder(
         return;
     };
 
-    // Build event JSON for persistence
     let event_json = triggering_event.map(ReminderTriggerContext::to_json);
 
     match reminder_store.mark_fired(reminder.id, event_json.as_ref()) {
@@ -546,11 +545,6 @@ pub fn fire_reminder(
     if let Some(queue) = prompt_queue {
 
         // Include triggering event context for event-based reminders.
-        //
-        // cas-f08d (GH #147): the wire format is owned by cas_store so that
-        // `worker_status`, which must tell a reminder delivery apart from real
-        // mail to avoid accusing a healthy waiting worker of being wedged,
-        // parses exactly what is written here.
         let event_context = triggering_event.map(|event| event.description.clone());
         let task_record = reminder.task_id.as_deref().and_then(|task_id| {
             crate::store::open_task_store_cached(cas_dir)
@@ -711,10 +705,9 @@ fn reminder_is_state_only(
     }
 }
 
-/// cas-835e: the reminder owner's agent name. Reminders record the owner's
-/// agent id (a harness session id for workers, e.g. `codex-steady-swan-22-…`);
-/// mail elsewhere names its sender. Falls back to the id when the owner no
-/// longer resolves.
+/// The reminder owner's agent name. Reminders record the owner's agent id (a harness session id
+/// for workers, e.g. `codex-steady-swan-22-…`); mail elsewhere names its sender. Falls back to the
+/// id when the owner no longer resolves.
 fn reminder_owner_name(
     reminder: &cas_store::Reminder,
     agent_id_to_name: &std::collections::HashMap<String, String>,
@@ -800,11 +793,6 @@ impl FactoryDaemon {
         &mut self,
         events: &[crate::factory::director::DirectorEvent],
     ) {
-        // External conditions are polled less often than the two-second
-        // refresh, and never on this loop (GH #1208): the scanner fetches
-        // origin on its own thread and hands back the conditions it observed
-        // true. The reminder row remains pending until then, so a daemon
-        // restart cannot lose the edge.
         let external_ready: Vec<_> = self
             .external_wake
             .poll(self.app.cas_dir(), self.app.project_path(), &self.session_name)
@@ -816,11 +804,6 @@ impl FactoryDaemon {
             .collect();
         let ci_wakes = std::mem::take(&mut self.pending_ci_wakes);
 
-        // Factory loop v2 (cas-223f): the reminder store work (expiry, the
-        // due read, firing) is a `ReminderScan` job on the write lane, which
-        // runs on the StoreWorker. This loop only hands it the inputs. A pass
-        // carrying events, external observations or CI wakes is critical:
-        // those are edges, consumed once.
         let carries_edges =
             !events.is_empty() || !external_ready.is_empty() || !ci_wakes.is_empty();
         let scan = ReminderScanInput {

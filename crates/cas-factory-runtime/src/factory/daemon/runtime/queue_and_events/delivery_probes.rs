@@ -12,8 +12,8 @@ use crate::factory::daemon::FactoryDaemon;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-/// cas-d1659: dedupe key prefix for the one supervisor notice about a
-/// wake-starved row; the suffix is the row's `prompt_queue.id`.
+/// Dedupe key prefix for the one supervisor notice about a wake-starved row; the suffix is the
+/// row's `prompt_queue.id`.
 const WAKE_STARVED_DEDUPE_PREFIX: &str = "wake-starved:";
 
 /// cas-d511: the delivery watchdog's pane nudge has no queue row of its own;
@@ -35,9 +35,8 @@ pub enum RecipientActivity {
     Unknown,
 }
 
-/// cas-ac7e (GH #130): how long the daemon waits for a pane to show ANY output
-/// after an urgent interrupt-and-inject before declaring the wake unobserved.
-///
+/// How long the daemon waits for a pane to show ANY output after an urgent interrupt-and-inject
+/// before declaring the wake unobserved.
 /// A harness that actually took the turn starts rendering within a few hundred
 /// milliseconds (banner, spinner, echoed prompt). Notification 7206's target
 /// emitted its next output — an unrelated idle notification — 15s after the
@@ -45,10 +44,9 @@ pub enum RecipientActivity {
 /// short enough to conclude "unobserved" long before the operator does.
 pub(super) const URGENT_WAKE_OBSERVE_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How long a normal, transport-delivered message may remain unsurfaced before
-/// the daemon retries a *normal* nudge.  This deliberately does not borrow the
-/// urgent interrupt path: ordinary traffic must never escalate itself.
-/// cas-badb (GH #1302): a recipient should start its turn within 30 seconds.
+/// How long a normal, transport-delivered message may remain unsurfaced before the daemon retries
+/// a *normal* nudge. This deliberately does not borrow the urgent interrupt path: ordinary traffic
+/// must never escalate itself. A recipient should start its turn within 30 seconds.
 pub(super) const NORMAL_DELIVERY_OBSERVE_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A startup receipt is final after this bounded native-turn observation.
@@ -62,17 +60,15 @@ pub(in super::super) const CLAUDE_STARTUP_TURN_TIMEOUT: Duration = Duration::fro
 /// unchanged repeat is inbox state.
 pub const NORMAL_DELIVERY_MAX_NUDGES: u32 = 5;
 
-/// cas-30db (Prowl #597289): a busy pane or a held draft defers the
-/// supervisor restart that follows those checks. The row stays watched and is
-/// checked again every [`LIFECYCLE_RENUDGE_INTERVAL`], this many restart
+/// A busy pane or a held draft defers the supervisor restart that follows those checks. The row
+/// stays watched and is checked again every [`LIFECYCLE_RENUDGE_INTERVAL`], this many restart
 /// requests in all; a replacement pane or a settled row ends it sooner.
 pub(in super::super) const SUPERVISOR_RESTART_REQUESTS: u32 = 5;
 
-/// cas-ac97 (GH #1153): how often a due probe re-reads the recipient's
-/// transcript while that recipient is still inside a turn that began before
-/// the delivery. The message is queued behind that turn, so the watchdog waits
-/// for the boundary instead of typing a nudge into a working pane, but it must
-/// not rescan a large rollout on every ~100ms poll.
+/// How often a due probe re-reads the recipient's transcript while that recipient is still inside
+/// a turn that began before the delivery. The message is queued behind that turn, so the watchdog
+/// waits for the boundary instead of typing a nudge into a working pane, but it must not rescan a
+/// large rollout on every ~100ms poll.
 pub(super) const NORMAL_DELIVERY_BUSY_RECHECK: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// A normal write that has not yet produced evidence of a harness turn.
@@ -206,7 +202,7 @@ pub(in super::super) fn normal_delivery_probe_action(
     }
 }
 
-/// Classify transcript observations for a normal delivery (cas-ac97).
+/// Classify transcript observations for a normal delivery.
 ///
 /// `message_wake` is the per-message match; `latest_start`/`latest_end` are
 /// the recipient's newest turn boundaries. Any turn start at or after delivery
@@ -228,7 +224,7 @@ pub(in super::super) fn classify_normal_delivery_turn(
     }
 }
 
-/// cas-ac97: plain-language evidence for logs, row details and the flag.
+/// Plain-language evidence for logs, row details and the flag.
 pub(in super::super) fn normal_delivery_evidence_phrase(evidence: NormalDeliveryTurnEvidence) -> &'static str {
     match evidence {
         NormalDeliveryTurnEvidence::TurnStarted => "the transcript records a turn since delivery",
@@ -247,7 +243,7 @@ pub(in super::super) fn normal_delivery_evidence_phrase(evidence: NormalDelivery
     }
 }
 
-/// cas-ac97: the wake record for the watchdog's single normal nudge.
+/// The wake record for the watchdog's single normal nudge.
 pub(in super::super) fn normal_delivery_watchdog_nudge_record(
     nudge: &cas_mux::Result<cas_mux::InjectOutcome>,
     evidence: NormalDeliveryTurnEvidence,
@@ -318,7 +314,7 @@ pub struct UrgentWakeProbe {
     pub injected_at: std::time::Instant,
 }
 
-/// cas-ac7e (GH #130): verdict on an urgent wake probe.
+/// Verdict on an urgent wake probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum UrgentWakeOutcome {
     /// The pane produced output after the inject — the harness took the turn.
@@ -332,20 +328,16 @@ pub(in super::super) enum UrgentWakeOutcome {
     Pending,
 }
 
-/// cas-ac7e (GH #130): resolve an urgent wake probe.
+/// Resolve an urgent wake probe.
 ///
 /// Pure so the 7206 shape is testable without a PTY or a clock: an interrupt
 /// whose pane never emits a byte must resolve to `Unobserved`, and `Unobserved`
 /// is what keeps the row out of `mark_transport_delivered`.
 ///
-/// Byte-count growth is deliberately the weakest possible evidence of a wake —
-/// it says the harness reacted to the keystrokes at all. That is still strictly
-/// more than the previous rule, which was "we called write() and it returned
-/// Ok". A pane whose count is frozen for the whole window did not react by any
-/// definition.
-/// cas-ac7e (GH #130): what `resolve_urgent_wake_probes` must DO with a
-/// verdict.
-///
+/// Byte-count growth is deliberately the weakest possible evidence of a wake — it says the harness
+/// reacted to the keystrokes at all. That is still strictly more than the previous rule, which was
+/// "we called write and it returned Ok". A pane whose count is frozen for the whole window did not
+/// react by any definition. What `resolve_urgent_wake_probes` must DO with a verdict.
 /// Split from [`UrgentWakeOutcome`] so the arm mapping — the part that decides
 /// whether a row is consumed or held — is a value a test can assert on. The
 /// verdict alone being right is worthless if the branch that consumes it is
@@ -361,7 +353,7 @@ pub(in super::super) enum UrgentProbeAction {
     KeepProbing,
 }
 
-/// cas-ac7e (GH #130): the only mapping from verdict to action.
+/// The only mapping from verdict to action.
 pub(in super::super) fn urgent_probe_action(outcome: UrgentWakeOutcome) -> UrgentProbeAction {
     match outcome {
         UrgentWakeOutcome::Observed => UrgentProbeAction::ConsumeRow,
@@ -370,9 +362,7 @@ pub(in super::super) fn urgent_probe_action(outcome: UrgentWakeOutcome) -> Urgen
     }
 }
 
-/// cas-ac7e (GH #130): is this row under the cadence contract because its
-/// urgent wake is still unresolved?
-///
+/// Is this row under the cadence contract because its urgent wake is still unresolved?
 /// Named rather than inlined at the call site so the storm guard's actual
 /// condition is a thing a test can call. Inline, it was three tokens inside a
 /// three-`bool` argument list — the one shape where a transposition compiles
@@ -397,9 +387,8 @@ pub(in super::super) fn classify_urgent_wake(
     }
 }
 
-/// cas-ceae (GH #124/#123): what to do with a queue row whose payload this
-/// daemon already wrote into the recipient's Agent-Teams inbox on an earlier
-/// poll and then deliberately left pending (`wake_deferred`).
+/// What to do with a queue row whose payload this daemon already wrote into the recipient's
+/// Agent-Teams inbox on an earlier poll and then deliberately left pending (`wake_deferred`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum DeferredInboxOutcome {
     /// Nothing was written for this row yet (or the recipient is not an inbox
@@ -426,35 +415,28 @@ pub(in super::super) enum DeferredInboxOutcome {
     DrainedAwaitingWake,
 }
 
-/// cas-ceae (GH #124): decide the fate of a wake-deferred Agent-Teams inbox row.
+/// Decide the fate of a wake-deferred Agent-Teams inbox row.
 ///
-/// Root cause this encodes (worker-side 385x storm, and the supervisor-side
-/// 2x-per-batch duplicate that is the same defect under a 60s throttle): a
-/// wake-eligible row is intentionally not consumed until it wakes the pane
-/// (cas-f02b/cas-45c4), and the only guard against duplicate copies was
-/// `TeamsManager`'s content dedup — "is an identical (from, text) row STILL
-/// PRESENT in the inbox file?". That file is owned by the harness, which
-/// *removes* rows when it takes them into context. Once drained, the dedup
-/// check misses and the next ~100ms poll appends a brand-new copy: one fresh
-/// injected copy per harness drain, forever.
-///
-/// The drain is the right signal for the WRITE half — once our copy is gone,
-/// writing again manufactures a duplicate, so the write must stop. cas-ceae
-/// also used it for the CONSUME half, and that is the cas-ef14 (GH #139) bug:
-/// Claude Code's teammate layer drains the inbox FILE into its own
-/// pending-message store within ~a second of the write, on a file watcher,
-/// independently of any turn. Draining therefore proves the harness INGESTED
-/// the message, never that the recipient SURFACED it. Every row that reaches
-/// here is by construction one whose wake was deferred (`inbox_deferred_writes`
-/// is populated only on the `wake_deferred` arm), so consuming on the drain
-/// cancelled the cas-f02b/cas-45c4 retry-until-woken contract for exactly the
-/// rows that depend on it — the four overnight incidents where a message sat
-/// unread for hours and only an urgent interrupt woke the recipient.
-///
+/// Root cause this encodes (worker-side 385x storm, and the supervisor-side 2x-per-batch duplicate
+/// that is the same defect under a 60s throttle): a wake-eligible row is intentionally not
+/// consumed until it wakes the pane, and the only guard against duplicate copies was
+/// `TeamsManager`'s content dedup — "is an identical (from, text) row STILL PRESENT in the inbox
+/// file?". That file is owned by the harness, which *removes* rows when it takes them into
+/// context. Once drained, the dedup check misses and the next ~100ms poll appends a brand-new
+/// copy: one fresh injected copy per harness drain, forever.
+/// The drain is the right signal for the WRITE half — once our copy is gone, writing again
+/// manufactures a duplicate, so the write must stop. Also used it for the CONSUME half, and that
+/// is the bug: Claude Code's teammate layer drains the inbox FILE into its own pending-message
+/// store within ~a second of the write, on a file watcher, independently of any turn. Draining
+/// therefore proves the harness INGESTED the message, never that the recipient SURFACED it. Every
+/// row that reaches here is by construction one whose wake was deferred (`inbox_deferred_writes`
+/// is populated only on the `wake_deferred` arm), so consuming on the drain cancelled the
+/// retry-until-woken contract for exactly the rows that depend on it — the four overnight
+/// incidents where a message sat unread for hours and only an urgent interrupt woke the recipient.
 /// So the two facts are now decided by two different signals:
 /// - `copy_still_unread` governs whether to write again (never, once drained);
 /// - `pane_turn` — pane output observed after our write, the same corroboration
-///   cas-ac7e's urgent probe uses — governs whether to consume.
+///   's urgent probe uses — governs whether to consume.
 ///
 /// `pane_turn` is [`UrgentWakeOutcome`] so both wake probes share one
 /// classifier: `Observed` = the pane spoke after our write (a turn happened),
@@ -480,12 +462,11 @@ pub(in super::super) fn deferred_inbox_outcome(
     }
 }
 
-/// cas-913c: the drain phase of a wake-deferred inbox row, deliberately blind
-/// to pane output. The row was written because its wake was declined, mostly
-/// for a pane still rendering its current turn, so output after the write is
-/// that turn's, not evidence the message surfaced. Never `Observed`: the row
-/// is held inside the window, then handed to the nudge path, whose wake gate
-/// waits for the turn to end. A vanished pane is `Unobserved` at once.
+/// The drain phase of a wake-deferred inbox row, deliberately blind to pane output. The row was
+/// written because its wake was declined, mostly for a pane still rendering its current turn, so
+/// output after the write is that turn's, not evidence the message surfaced. Never `Observed`: the
+/// row is held inside the window, then handed to the nudge path, whose wake gate waits for the
+/// turn to end. A vanished pane is `Unobserved` at once.
 pub(in super::super) fn deferred_inbox_drain_phase(
     pane_present: bool,
     elapsed: std::time::Duration,
@@ -498,9 +479,9 @@ pub(in super::super) fn deferred_inbox_drain_phase(
     }
 }
 
-/// A transcript reaction is a message-specific consumption signal. Keep the
-/// predicate separate from inbox-file and pane-byte heuristics so the GH #751
-/// path cannot accidentally consume on transport alone.
+/// A transcript reaction is a message-specific consumption signal. Keep the predicate separate
+/// from inbox-file and pane-byte heuristics so the path cannot accidentally consume on transport
+/// alone.
 pub(in super::super) fn deferred_inbox_reaction_consumes(
     written_earlier: bool,
     reaction_observed: bool,
@@ -508,10 +489,8 @@ pub(in super::super) fn deferred_inbox_reaction_consumes(
     written_earlier && reaction_observed
 }
 
-/// cas-ef14 (GH #139): how long the daemon waits for a recipient's pane to show
-/// ANY output after its inbox copy was drained before concluding the harness
-/// ingested the message without surfacing it as a turn.
-///
+/// How long the daemon waits for a recipient's pane to show ANY output after its inbox copy was
+/// drained before concluding the harness ingested the message without surfacing it as a turn.
 /// Deliberately longer than [`URGENT_WAKE_OBSERVE_WINDOW`]: an urgent inject
 /// breaks the turn itself and must render immediately, whereas a teammate inbox
 /// drain may legitimately be followed by the harness finishing a render it had
@@ -540,11 +519,10 @@ pub struct InboxDeferredWrite {
 }
 
 impl FactoryDaemon {
-    /// cas-ceae: drop every per-row delivery clock/marker for a row that is no
-    /// longer pending. Both maps are keyed by `prompt_queue.id`, so leaving an
-    /// entry behind leaks one record per terminalized row.
-    /// Start a row's re-nudge interval at a real (re)delivery. cas-7787:
-    /// only that burns budget; a cooldown tick is policy, not an attempt.
+    /// Drop every per-row delivery clock/marker for a row that is no longer pending. Both maps are
+    /// keyed by `prompt_queue.id`, so leaving an entry behind leaks one record per terminalized
+    /// row. Start a row's re-nudge interval at a real (re)delivery. Only that burns budget; a
+    /// cooldown tick is policy, not an attempt.
     pub(super) fn reserve_renudge_attempt(&mut self, row_id: i64) {
         self.lifecycle_redelivery_attempts
             .insert(row_id, std::time::Instant::now());
@@ -802,9 +780,7 @@ impl FactoryDaemon {
         self.drain_relay_jobs();
     }
 
-    /// cas-ac7e (GH #130): settle every outstanding urgent wake probe against
-    /// the pane's current output counter.
-    ///
+    /// Settle every outstanding urgent wake probe against the pane's current output counter.
     /// Runs at the top of each queue poll, before any delivery decision, so a
     /// row whose wake has now been corroborated is consumed rather than
     /// re-interrupted, and a row whose pane never reacted stays pending with a
@@ -884,8 +860,8 @@ impl FactoryDaemon {
         }
     }
 
-    /// cas-ceae: resolve the queue `source` to the team member name the inbox
-    /// write will actually use, so a presence check compares like with like.
+    /// Resolve the queue `source` to the team member name the inbox write will actually use, so a
+    /// presence check compares like with like.
     pub(super) fn inbox_source_name(
         &self,
         source: &str,
@@ -907,9 +883,8 @@ impl FactoryDaemon {
         }
     }
 
-    /// cas-ceae (GH #124): has the harness taken the inbox copy this daemon
-    /// wrote for `row_id`? See [`deferred_inbox_outcome`] for the reasoning.
-    ///
+    /// Has the harness taken the inbox copy this daemon wrote for `row_id`? See
+    /// [`deferred_inbox_outcome`] for the reasoning.
     /// Only rows this daemon has actually written-and-left-pending are checked,
     /// so the common path costs nothing.
     pub(super) fn deferred_inbox_outcome_for(
@@ -938,10 +913,6 @@ impl FactoryDaemon {
         let written = if let Some(written) = self.inbox_deferred_writes.get(&row_id) {
             written.clone()
         } else {
-            // GH #751: reconstruct the daemon-local probe from the durable
-            // handoff marker. Without this branch a restarted daemon sees a
-            // drained row as a first delivery and appends another Claude
-            // inbox copy.
             let Some((delivered_at, bytes_at_write)) = durable else {
                 return DeferredInboxOutcome::Deliver;
             };
@@ -957,10 +928,9 @@ impl FactoryDaemon {
                 delivered_at,
             }
         };
-        // A Claude assistant record after the exact queued message is the
-        // harness reaction. It is stronger than inbox-file state or pane byte
-        // growth, and consumes the row even when the worker never calls
-        // message_ack (the GH #751 failure mode).
+        // A Claude assistant record after the exact queued message is the harness reaction. It is
+        // stronger than inbox-file state or pane byte growth, and consumes the row even when the
+        // worker never calls message_ack (the failure mode).
         if deferred_inbox_reaction_consumes(
             true,
             self.claude_reaction_observed(pane_target, written.delivered_at, text),
@@ -1020,8 +990,6 @@ impl FactoryDaemon {
         observed.reaction.is_some() || observed.wake.is_some()
     }
 
-    /// The daemon transport-handoff receipt (tests; the delivery path uses
-    /// `QueueStamp::TransportReceipt`, cas-786a6).
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn record_transport_receipt(
         queue: &dyn cas_store::PromptQueueStore,
@@ -1037,8 +1005,6 @@ impl FactoryDaemon {
         );
     }
 
-    /// With `cas_dir`, a failed write is deferred to the store worker so a
-    /// busy store never drops the receipt (GH #1165).
     #[cfg(any(test, feature = "test-support"))]
     fn record_surfacing_receipt(
         cas_dir: Option<&std::path::Path>,
@@ -1080,16 +1046,14 @@ impl FactoryDaemon {
         }
     }
 
-    /// Tell the supervisor when a Claude inbox row exhausted its bounded
-    /// wake/redelivery budget. Keep the notice short: forwarding the original
-    /// dispatch is exactly how a prompt-overflow failure becomes another
-    /// prompt-overflow failure (GH #751).
-    /// cas-d1659: the wake budget for `queued` is spent. Stop offering wakes
-    /// but keep the row pending and surfaceable, so the recipient's next turn
-    /// start or tool call injects it instead of the row being abandoned. The
-    /// supervisor is told only when `escalate` is set and the recipient's
-    /// transcript has been silent for [`CLAUDE_ACTIVE_TRANSCRIPT_WINDOW`].
-    /// Returns whether the supervisor was (or already had been) told.
+    /// Tell the supervisor when a Claude inbox row exhausted its bounded wake/redelivery budget.
+    /// Keep the notice short: forwarding the original dispatch is exactly how a prompt-overflow
+    /// failure becomes another prompt-overflow failure. The wake budget for `queued` is spent.
+    /// Stop offering wakes but keep the row pending and surfaceable, so the recipient's next turn
+    /// start or tool call injects it instead of the row being abandoned. The supervisor is told
+    /// only when `escalate` is set and the recipient's transcript has been silent for
+    /// [`CLAUDE_ACTIVE_TRANSCRIPT_WINDOW`]. Returns whether the supervisor was (or already had
+    /// been) told.
     pub(super) fn park_wake_starved_row(
         &mut self,
         queued: &cas_store::QueuedPrompt,
@@ -1128,8 +1092,8 @@ impl FactoryDaemon {
                  start or tool call"
             )
         };
-        // cas-02e81c1a: a directed Claude worker row has no Teams copy to open
-        // a turn, so it keeps the short recheck for the turn end.
+        // A directed Claude worker row has no Teams copy to open a turn, so it keeps the short
+        // recheck for the turn end.
         let interval = if escalate && !supervisor_recipient && !queued.urgent {
             DECLINED_WAKE_RECHECK_MAX
         } else {
@@ -1230,21 +1194,6 @@ impl FactoryDaemon {
         });
     }
 
-    /// cas-1a54: terminalize an urgent row whose wake the pane corroborated —
-    /// strong observed-wake receipt first, then the transport stamp.
-    ///
-    /// This is the whole pairing the `ConsumeRow` arm of
-    /// [`Self::resolve_urgent_wake_probes`] performs, extracted so a test can
-    /// drive the ACTUAL code path instead of a hand-rolled copy of it. That
-    /// distinction matters here: the defect was a success arm that stamped
-    /// `mark_transport_delivered` and nothing else, and a test that re-writes
-    /// the intended pair itself cannot catch that — it would pass while the
-    /// arm stayed broken (exactly how this survived cas-b8ce).
-    ///
-    /// `recipient` must be the ROW's target, the name the recipient polls
-    /// under; see [`UrgentWakeProbe::target`]. The receipt is best-effort and
-    /// never propagates; only the stamp's failure is returned, preserving the
-    /// arm's original error behaviour.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn consume_urgent_wake_row(
         queue: &dyn cas_store::PromptQueueStore,
@@ -1257,9 +1206,9 @@ impl FactoryDaemon {
         Ok(())
     }
 
-    /// cas-1a54: the stamps that consume an urgent row whose wake the pane
-    /// corroborated, in order: the strong observed-wake receipt, then the
-    /// transport stamp. cas-786a6: the ConsumeRow arm queues exactly these.
+    /// The stamps that consume an urgent row whose wake the pane corroborated, in order: the
+    /// strong observed-wake receipt, then the transport stamp. The ConsumeRow arm queues exactly
+    /// these.
     fn urgent_wake_consumed_stamps() -> [super::super::prompt_queue_jobs::QueueStamp; 2] {
         [
             super::super::prompt_queue_jobs::QueueStamp::ObservedWakeReceipt,

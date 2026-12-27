@@ -142,9 +142,7 @@ pub(super) fn boot_hook_review_detail(
     })
 }
 
-/// cas-28a4 (GH #84): bind `task_id` to the worker that just registered, and
-/// prove it stuck.
-///
+/// Bind `task_id` to the worker that just registered, and prove it stuck.
 /// The prepare-time bind is optimistic — it runs before the worker process
 /// exists, so anything that touches the task in between (a competing claim, a
 /// failed write, a store that was never reachable) leaves the promise in the
@@ -393,10 +391,9 @@ fn prescribed_path_is_outside_contract(
     !worktree.is_some_and(|root| path.starts_with(root)) && !path.starts_with(artifacts_root)
 }
 
-/// cas-2702: verify a spawn-time `task_id` pre-assignment actually landed on
-/// the worker that was launched. Returns `Some(reason)` when it did not, so the
-/// daemon can surface it instead of leaving a booted worker with no task and a
-/// supervisor that believes the task was handed over.
+/// Verify a spawn-time `task_id` pre-assignment actually landed on the worker that was launched.
+/// Returns `Some(reason)` when it did not, so the daemon can surface it instead of leaving a
+/// booted worker with no task and a supervisor that believes the task was handed over.
 pub(super) fn preassign_failure_reason(
     cas_dir: &std::path::Path,
     task_id: &str,
@@ -621,7 +618,6 @@ pub fn enqueue_spawn_warning_notice(
             cas_store::EnqueueIdempotentResult::AlreadyExists(id) => return Ok(id),
         }
     } else {
-        // An unkeyed spawn warning is informational state (cas-7a05).
         crate::factory::app::enqueue_state_notice(
             queue.as_ref(), "director", supervisor_name, Some(factory_session), Some(&summary), &message,
         )?
@@ -664,7 +660,7 @@ pub(super) fn report_spawn_warnings(
     }
 }
 
-/// cas-73fa: spawn warnings that only report what happened and ask nothing.
+/// Spawn warnings that only report what happened and ask nothing.
 const SPAWN_BASE_INFORMATIONAL: &[&str] = &[
     "SPAWN BASE: ",
     "SPAWN BASE REFRESHED",
@@ -674,11 +670,10 @@ const SPAWN_BASE_INFORMATIONAL: &[&str] = &[
     "EPIC BRANCH PRESERVED",
 ];
 
-/// Record a terminal lifecycle state on a queue row. Tried on the loop
-/// thread, then deferred to the store worker when this pass's store budget is
-/// spent, so a processed request never stays at `provisioning` (cas-00d5,
-/// cas-981e). A failed request refuses each routed task it carried back to
-/// its requester, whose daemon re-routes or staffs it.
+/// Record a terminal lifecycle state on a queue row. Tried on the loop thread, then deferred to
+/// the store worker when this pass's store budget is spent, so a processed request never stays at
+/// `provisioning`. A failed request refuses each routed task it carried back to its requester,
+/// whose daemon re-routes or staffs it.
 pub(super) fn record_terminal_spawn_state(
     cas_dir: &std::path::Path,
     request_id: i64,
@@ -752,8 +747,8 @@ pub fn report_provision_failure(
     });
 }
 
-/// cas-1b4d: turn each closed rapid-response window's ledger into one
-/// back-fill task under its epic and tell the supervisor.
+/// Turn each closed rapid-response window's ledger into one back-fill task under its epic and tell
+/// the supervisor.
 pub(in super::super) fn backfill_closed_rapid_response_windows(
     cas_dir: &std::path::Path,
     supervisor_name: &str,
@@ -770,7 +765,6 @@ pub(in super::super) fn backfill_closed_rapid_response_windows(
         }
     };
     for item in done {
-        // A window that closed with nothing skipped asks nothing (cas-7a05).
         let quiet = item.task.is_none();
         let (summary, message) = match &item.task {
             Some(task) => (
@@ -792,10 +786,9 @@ pub(in super::super) fn backfill_closed_rapid_response_windows(
     }
 }
 
-/// Queue a director notice to the supervisor that must not be lost to a spent
-/// store budget: tried now, deferred to the store worker otherwise
-/// (cas-00d5, cas-981e). A failed enqueue inserts nothing, so a retry cannot
-/// duplicate it. A `quiet` receipt is state: readable, never a wake.
+/// Queue a director notice to the supervisor that must not be lost to a spent store budget: tried
+/// now, deferred to the store worker otherwise. A failed enqueue inserts nothing, so a retry
+/// cannot duplicate it. A `quiet` receipt is state: readable, never a wake.
 pub(super) fn notify_supervisor_or_defer(
     cas_dir: &std::path::Path,
     supervisor_name: &str,
@@ -905,9 +898,9 @@ pub(super) fn enqueue_spawn_outcome_notice(
     Ok(Some(id))
 }
 
-/// cas-2327 (GH #170): a booted worker whose promised task did not bind is a
-/// factory lifecycle failure, not ordinary spawn chatter. Mark this prompt as
-/// a corroborated wake envelope so cas-7787 retry/undelivered reporting applies.
+/// A booted worker whose promised task did not bind is a factory lifecycle failure, not ordinary
+/// spawn chatter. Mark this prompt as a corroborated wake envelope so retry/undelivered reporting
+/// applies.
 pub(super) fn enqueue_preassign_failure_lifecycle_relay(
     cas_dir: &std::path::Path,
     supervisor_name: &str,
@@ -992,11 +985,10 @@ impl FactoryDaemon {
         })
     }
 
-    /// cas-0f5b: hold a respawned or recycled worker to the same boot
-    /// verification as a fresh spawn, so its hook canary is checked.
-    ///
+    /// Hold a respawned or recycled worker to the same boot verification as a fresh spawn, so its
+    /// hook canary is checked.
     /// `launch_floor` must be captured before the PTY was started; see
-    /// [`crate::factory_hook_canary::launch_floor`] (cas-2a49).
+    /// [`crate::factory_hook_canary::launch_floor`].
     pub(super) fn verify_respawned_worker(
         &mut self,
         name: &str,
@@ -1016,9 +1008,9 @@ impl FactoryDaemon {
         );
     }
 
-    /// cas-83b8: why a recycle request for `name` has nothing left to do,
-    /// because a different request already took the worker's old process down
-    /// and is relaunching it, or its replacement is still booting.
+    /// Why a recycle request for `name` has nothing left to do, because a different request
+    /// already took the worker's old process down and is relaunching it, or its replacement is
+    /// still booting.
     pub(super) fn recycle_already_underway(&self, name: &str, request_id: i64) -> Option<String> {
         let sibling_relaunching = self.pending_spawns.iter().any(|pending| {
             matches!(pending, PendingSpawn::Recycle { name: other, request_id: id, stopped: true, .. }
@@ -1083,9 +1075,8 @@ impl FactoryDaemon {
                     return Some((worker.clone(), VerificationAction::Failed(detail)));
                 }
 
-                // cas-0f5b: a Claude worker must prove its hooks run (the
-                // SessionStart canary) before it is confirmed; without them it
-                // has no CAS guard, so it is refused, never confirmed.
+                // A Claude worker must prove its hooks run (the SessionStart canary) before it is
+                // confirmed; without them it has no CAS guard, so it is refused, never confirmed.
                 let canary = crate::factory_hook_canary::canary_verdict(
                     self.app.harness_for(worker) == cas_mux::SupervisorCli::Claude,
                     crate::factory_hook_canary::fired_since(

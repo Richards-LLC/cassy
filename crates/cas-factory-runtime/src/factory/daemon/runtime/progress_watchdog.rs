@@ -179,8 +179,6 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
             fingerprint.push(format!("child {} {}", agent.id, at.to_rfc3339()));
         }
     }
-    // Worker lane tips; a repo git cannot read contributes nothing.
-    // cas-e239: a release commit pushed to a train is progress too.
     let mut lanes: Vec<String> = agents.iter().filter(|agent| agent.role == AgentRole::Worker)
         .flat_map(|agent| [format!("refs/heads/factory/{}", agent.name), format!("refs/heads/factory/{}-*", agent.name)])
         .collect();
@@ -239,7 +237,7 @@ fn is_held(notes: &str) -> bool {
     held
 }
 
-/// GH #2278: a supervisor's structured hold for an external review.
+/// A supervisor's structured hold for an external review.
 fn merge_held(store: &dyn cas_store::TaskStore, task: &cas_types::Task, now: DateTime<Utc>) -> bool {
     store.get_execution_state(&task.id).ok().flatten()
         .and_then(|state| cas_types::TaskMergeHold::recorded(&state))

@@ -109,22 +109,13 @@ impl ToolCallEvidence {
 }
 
 impl PaneWakeState {
-    /// Safe to type into for a recipient the registry already judged idle.
-    ///
-    /// The registry has already supplied the "not working" half, so the pane
-    /// only has to corroborate it: a brief settle, no operator draft, and no
-    /// outstanding tool call. That last check is new for this path (cas-45c4)
-    /// and is a deliberate tightening of cas-893c: an idle-looking worker
-    /// blocked on an approval dialog is silent too, and the injected payload
-    /// ends in a submit CR that would answer it.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn is_safe_to_type_into(self) -> bool {
         self.veto_for_idle_recipient().is_none()
     }
 
-    /// Why an idle-looking recipient's pane may not be typed into right now,
-    /// or `None` when it may (cas-9e81).
-    ///
+    /// Why an idle-looking recipient's pane may not be typed into right now, or `None` when it
+    /// may.
     /// Returning the reason instead of a bare `false` is the point: every
     /// specimen on this task recorded the same contentless
     /// "idle gate declined the wake for this pass", which named neither the
@@ -166,9 +157,8 @@ impl PaneWakeState {
         }
     }
 
-    /// cas-45c4 (GH #102): safe to type into the pane of a recipient the
-    /// REGISTRY calls active, where that judgement is not trustworthy.
-    ///
+    /// Safe to type into the pane of a recipient the REGISTRY calls active, where that judgement
+    /// is not trustworthy.
     /// Requires two independent things, because pane silence alone is not
     /// evidence of being parked:
     /// - sustained wall-clock silence (a harness rendering a turn emits
@@ -182,9 +172,7 @@ impl PaneWakeState {
         self.veto_for_active_looking_recipient().is_none()
     }
 
-    /// Reasoned form of [`Self::is_safe_to_wake_an_active_looking_recipient`]
-    /// (cas-9e81).
-    ///
+    /// Reasoned form of [`Self::is_safe_to_wake_an_active_looking_recipient`].
     /// `Unknown` transcript evidence is NOT a veto here: this path already
     /// demands 45s of unbroken PTY silence, which is the same bar the unknown
     /// case is demoted to on the idle path. Only a transcript that positively
@@ -412,31 +400,25 @@ pub enum WakeSender {
 /// of a second — no evidence at all about turn boundaries.
 pub const SILENCE_FOR_ACTIVE_RECIPIENT_WAKE: std::time::Duration = std::time::Duration::from_secs(45);
 
-/// Wall-clock PTY silence required before waking a recipient the registry
-/// already judged idle (cas-45c4). Short: this is corroboration that the pane
-/// has settled, not the primary evidence.
+/// Wall-clock PTY silence required before waking a recipient the registry already judged idle.
+/// Short: this is corroboration that the pane has settled, not the primary evidence.
 pub(super) const SILENCE_FOR_IDLE_RECIPIENT_WAKE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// cas-d732 (GH #119): minimum wall-clock gap between two deliveries of the
-/// SAME still-pending lifecycle row.
-///
-/// A wake-eligible lifecycle row is intentionally left pending until it wakes
-/// the pane (cas-f02b), and `process_prompt_queue` polls every ~100ms, so
-/// "still pending" previously meant "delivered ten times a second". One
-/// transition then reached the supervisor as dozens of byte-identical blocks
-/// in a single turn. The transition is still retried while it goes
-/// unanswered — this only makes the retry a *nudge interval* instead of a
-/// poll interval.
+/// Minimum wall-clock gap between two deliveries of the SAME still-pending lifecycle row.
+/// A wake-eligible lifecycle row is intentionally left pending until it wakes the pane, and
+/// `process_prompt_queue` polls every ~100ms, so "still pending" previously meant "delivered ten
+/// times a second". One transition then reached the supervisor as dozens of byte-identical blocks
+/// in a single turn. The transition is still retried while it goes unanswered — this only makes
+/// the retry a *nudge interval* instead of a poll interval.
 pub(super) const LIFECYCLE_RENUDGE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// cas-dcf2 (GH #390): a normal message must not wait indefinitely for a
-/// continuously-busy recipient to produce a silent pane. Three independently
-/// observed gate declines are enough to surface the failure; this is separate
-/// from the longer lifecycle re-nudge budget, which protects supervisor
-/// lifecycle traffic from transient absence.
+/// A normal message must not wait indefinitely for a continuously-busy recipient to produce a
+/// silent pane. Three independently observed gate declines are enough to surface the failure; this
+/// is separate from the longer lifecycle re-nudge budget, which protects supervisor lifecycle
+/// traffic from transient absence.
 pub(super) const MAX_CONSECUTIVE_WAKE_GATE_DECLINES: u32 = 3;
 
-/// cas-d732: what to do with a lifecycle row that is up for (re)delivery.
+/// What to do with a lifecycle row that is up for (re)delivery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum LifecycleRedelivery {
     /// Deliver now and stamp the attempt.
@@ -452,10 +434,8 @@ pub(in super::super) enum LifecycleRedelivery {
     StopUndelivered,
 }
 
-/// cas-7787 (GH #160): how many re-nudge intervals a supervisor lifecycle
-/// wake relay may burn before the daemon concludes the supervisor is not
-/// coming back for it.
-///
+/// How many re-nudge intervals a supervisor lifecycle wake relay may burn before the daemon
+/// concludes the supervisor is not coming back for it.
 /// At [`LIFECYCLE_RENUDGE_INTERVAL`] (60s) this is a 20-minute window — far
 /// longer than any real turn boundary, so a merely-busy supervisor always wins
 /// the race, while a supervisor that restarted, crashed or was shut down stops
@@ -469,24 +449,19 @@ pub(in super::super) enum LifecycleRedelivery {
 /// premise stays readable for the next hook or inbox poll.
 pub(in super::super) const LIFECYCLE_MAX_RENUDGE_ATTEMPTS: u32 = 20;
 
-/// cas-d732 (GH #119): decide whether a pending lifecycle row may be
-/// (re)delivered on this pass.
-///
+/// Decide whether a pending lifecycle row may be (re)delivered on this pass.
 /// Pure so the storm shape is testable without a daemon, a PTY or a clock:
 /// feed it the same row across many simulated poll ticks and assert exactly
 /// one `Deliver` per interval.
 ///
-/// `acked` is authoritative and checked first — an acknowledged transition has
-/// been seen by definition, so continuing to re-nudge it is pure noise. That
-/// is the half of the reported bug where the storm outlived an explicit
-/// `message_ack`. The complementary half — the task leaving the state that
-/// triggered the push — is handled upstream by the cas-bc8c staleness
-/// revalidation, which suppresses the row outright.
-/// cas-7787 (GH #160): `attempts` is how many times this row has already been
-/// (re)delivered without arriving. Once it exceeds
-/// [`LIFECYCLE_MAX_RENUDGE_ATTEMPTS`] the row stops retrying and is reported
-/// as a failure. The body remains readable unless a separate premise check
-/// proves it obsolete.
+/// `acked` is authoritative and checked first — an acknowledged transition has been seen by
+/// definition, so continuing to re-nudge it is pure noise. That is the half of the reported bug
+/// where the storm outlived an explicit `message_ack`. The complementary half — the task leaving
+/// the state that triggered the push — is handled upstream by the staleness revalidation, which
+/// suppresses the row outright. `attempts` is how many times this row has already been
+/// (re)delivered without arriving. Once it exceeds [`LIFECYCLE_MAX_RENUDGE_ATTEMPTS`] the row
+/// stops retrying and is reported as a failure. The body remains readable unless a separate
+/// premise check proves it obsolete.
 pub(in super::super) fn lifecycle_redelivery_decision(
     acked: bool,
     last_attempt: Option<std::time::Instant>,
@@ -509,10 +484,9 @@ pub(in super::super) fn lifecycle_redelivery_decision(
     }
 }
 
-/// GH #751: Claude's Agent-Teams inbox path must not redeliver a pending row
-/// on the daemon poll cadence. The budget is deliberately small because the
-/// fallback after three unsuccessful wake attempts is supervisor escalation,
-/// not an ever-growing Claude prompt.
+/// Claude's Agent-Teams inbox path must not redeliver a pending row on the daemon poll cadence.
+/// The budget is deliberately small because the fallback after three unsuccessful wake attempts is
+/// supervisor escalation, not an ever-growing Claude prompt.
 pub(in super::super) const CLAUDE_REDELIVERY_MAX_ATTEMPTS: u32 = 3;
 
 pub(in super::super) const CLAUDE_REDELIVERY_BASE_INTERVAL: std::time::Duration =
@@ -589,14 +563,13 @@ pub(in super::super) fn claude_redelivery_decision_after_turn(
     }
 }
 
-/// cas-913c: the longest a declined Claude wake waits for the recipient's turn
-/// to end before falling back to the bounded redelivery cadence (and, if that
-/// is refused too, the wake-starved escalation). A turn this long is treated
-/// as possibly wedged.
+/// The longest a declined Claude wake waits for the recipient's turn to end before falling back to
+/// the bounded redelivery cadence (and, if that is refused too, the wake-starved escalation). A
+/// turn this long is treated as possibly wedged.
 pub(in super::super) const CLAUDE_TURN_END_WAIT_MAX: std::time::Duration =
     std::time::Duration::from_secs(15 * 60);
 
-/// cas-913c: how a declined Claude inbox wake is re-offered.
+/// How a declined Claude inbox wake is re-offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum TurnAwareRetry {
     /// The recipient is still in the turn that caused the decline, or its
@@ -610,10 +583,9 @@ pub(in super::super) enum TurnAwareRetry {
     UseCadence,
 }
 
-/// cas-913c: turn-aware retry for a declined Claude inbox wake. Before this,
-/// re-offers ran on a 30s/60s cadence regardless of the recipient's turn, so
-/// a worker in a long turn refused three of them and the message was marked
-/// undelivered; one that went idle had to wait out the cadence.
+/// Turn-aware retry for a declined Claude inbox wake. Before this, re-offers ran on a 30s/60s
+/// cadence regardless of the recipient's turn, so a worker in a long turn refused three of them
+/// and the message was marked undelivered; one that went idle had to wait out the cadence.
 /// `recipient_mid_turn` is `None` when no transcript can be read.
 pub(in super::super) fn claude_turn_aware_retry(
     attempts: u32,
@@ -639,15 +611,14 @@ pub(in super::super) fn claude_turn_aware_retry(
     }
 }
 
-/// cas-5129: how long a transcript write still counts as the recipient
-/// working. A Claude turn writes on every tool call and result, so a turn
-/// that is moving writes far more often than this; one long tool call is
-/// covered by the in-flight-call evidence instead.
+/// How long a transcript write still counts as the recipient working. A Claude turn writes on
+/// every tool call and result, so a turn that is moving writes far more often than this; one long
+/// tool call is covered by the in-flight-call evidence instead.
 pub(in super::super) const CLAUDE_ACTIVE_TRANSCRIPT_WINDOW: std::time::Duration =
     std::time::Duration::from_secs(10 * 60);
 
-/// cas-5129 (GH #1054): how long a freshly registered Claude worker with no
-/// transcript yet is treated as still booting its TUI rather than unreachable.
+/// How long a freshly registered Claude worker with no transcript yet is treated as still booting
+/// its TUI rather than unreachable.
 pub(in super::super) const CLAUDE_FIRST_PROMPT_GRACE: std::time::Duration =
     std::time::Duration::from_secs(5 * 60);
 
@@ -678,8 +649,8 @@ pub(in super::super) enum UrgentToolCallHold {
 pub(in super::super) const URGENT_TOOL_CALL_NOTICE: &str =
     "Cassy interrupted your in-flight tool call to deliver this; this was not the operator.\n\n";
 
-/// cas-73f7: first recheck of a declined supervisor wake. Doubles per
-/// consecutive decline, capped at [`DECLINED_WAKE_RECHECK_MAX`] (cas-922d).
+/// First recheck of a declined supervisor wake. Doubles per consecutive decline, capped at
+/// [`DECLINED_WAKE_RECHECK_MAX`].
 pub(in super::super) const DECLINED_WAKE_RECHECK_BASE: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub(in super::super) const DECLINED_WAKE_RECHECK_MAX: std::time::Duration = std::time::Duration::from_secs(30);
@@ -690,15 +661,14 @@ pub(in super::super) fn declined_wake_recheck(prior_declines: u32) -> std::time:
         .min(DECLINED_WAKE_RECHECK_MAX)
 }
 
-/// cas-d1659: whether a wake-starved row is escalated to the supervisor. A
-/// recipient still writing its transcript (or holding a tool call open, or
-/// still booting) is busy, not failed: its next turn start or tool call
-/// surfaces the row, so "reassign or recycle" would be false advice.
+/// Whether a wake-starved row is escalated to the supervisor. A recipient still writing its
+/// transcript (or holding a tool call open, or still booting) is busy, not failed: its next turn
+/// start or tool call surfaces the row, so "reassign or recycle" would be false advice.
 pub(in super::super) fn wake_starved_needs_supervisor(evidence: RecipientWakeEvidence) -> bool {
     !evidence.recently_active && !evidence.awaiting_first_prompt
 }
 
-/// cas-5129: evidence about a Claude recipient beyond its turn boundary.
+/// Evidence about a Claude recipient beyond its turn boundary.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(in super::super) struct RecipientWakeEvidence {
     /// The transcript was written within [`CLAUDE_ACTIVE_TRANSCRIPT_WINDOW`],
@@ -711,16 +681,15 @@ pub(in super::super) struct RecipientWakeEvidence {
     pub awaiting_first_prompt: bool,
 }
 
-/// cas-5129: [`claude_turn_aware_retry`] that also refuses to spend the wake
-/// budget on a recipient that is evidently busy or still booting.
-///
+/// [`claude_turn_aware_retry`] that also refuses to spend the wake budget on a recipient that is
+/// evidently busy or still booting.
 /// - A turn that is still progressing (recent transcript writes or an
 ///   in-flight tool call) keeps waiting for its end past
 ///   [`CLAUDE_TURN_END_WAIT_MAX`]. Long builds and test runs are normal; only
 ///   a long *and silent* turn falls back to the cadence and its escalation.
 /// - A worker that has not received its first prompt yet waits out
 ///   [`CLAUDE_FIRST_PROMPT_GRACE`] after the first offer instead of burning
-///   the remaining attempts while its TUI starts (GH #1054).
+///   The remaining attempts while its TUI starts.
 ///
 /// The first offer (`attempts == 0`) is never held back, and an idle,
 /// settled recipient is offered at once as before.
@@ -758,23 +727,11 @@ pub(in super::super) fn wake_retry_due_to_turn_end(
         .is_some_and(|(attempt, completed)| completed > attempt)
 }
 
-/// cas-ceae (GH #124): which pending rows are governed by the cas-d732
-/// re-nudge cadence (one delivery per [`LIFECYCLE_RENUDGE_INTERVAL`], ack and
-/// consume terminal).
-///
-/// cas-d732 gated this on "is this a supervisor lifecycle wake row?" alone.
-/// That is precisely why the two reported storms differ by two orders of
-/// magnitude: the supervisor's lifecycle pair was re-delivered once per 60s
-/// (mild duplicate, GH #123) while a worker row — never covered — was eligible
-/// on every ~100ms poll (385 injected copies, GH #124). Any row this daemon has
-/// already written into a recipient's inbox and left pending carries the same
-/// contract now, whoever the recipient is.
-///
-/// cas-ac7e (GH #130): an urgent row left pending by an unresolved/unobserved
-/// wake probe joins the same contract. It is the storm shape the two previous
-/// tasks fixed, aimed at the loudest transport there is — a re-interrupt
-/// discards whatever the recipient is doing — so it must never be eligible on
-/// every 100ms poll.
+/// Which pending rows are governed by the re-nudge cadence (one delivery per
+/// [`LIFECYCLE_RENUDGE_INTERVAL`], ack and consume terminal).
+/// The interval also covers a row already written to the recipient's inbox
+/// or held by an unresolved wake probe. A repeated PTY interrupt can discard
+/// the recipient's current input.
 pub(in super::super) fn row_needs_renudge_cadence(
     is_supervisor_wake: bool,
     already_written_to_inbox: bool,
@@ -793,15 +750,13 @@ impl FactoryDaemon {
     /// Returns true only for sources that were known factory workers but have
     /// since been removed. External sources (openclaw, bridge, etc.) pass through.
     ///
-    /// Worker names are reusable: `dead_workers` is insert-only (a name enters it
-    /// on shutdown/crash and is never cleared), but a *new, live* worker can be
-    /// spawned into a retired worker's name — most commonly a Codex worker
-    /// respawned into the name a Claude worker vacated (cas-5a5c). If we keyed the
-    /// drop on the name alone, every message from that live worker would be
-    /// silently discarded (marked processed with no delivery), which is exactly
-    /// the bug that made Codex workers appear to "not communicate": the supervisor
-    /// never saw their completion/blocker messages.
-    ///
+    /// Worker names are reusable: `dead_workers` is insert-only (a name enters it on
+    /// shutdown/crash and is never cleared), but a *new, live* worker can be spawned into a
+    /// retired worker's name — most commonly a Codex worker respawned into the name a Claude
+    /// worker vacated. If we keyed the drop on the name alone, every message from that live worker
+    /// would be silently discarded (marked processed with no delivery), which is exactly the bug
+    /// that made Codex workers appear to "not communicate": the supervisor never saw their
+    /// completion/blocker messages.
     /// So a source counts as dead only when its name is in `dead_workers` AND no
     /// currently-live worker owns that name. If a live worker holds the name, its
     /// messages must flow.
@@ -809,9 +764,8 @@ impl FactoryDaemon {
         Self::source_is_dead(&self.dead_workers, self.app.worker_names(), source)
     }
 
-    /// Pure liveness rule behind [`Self::is_dead_worker_source`], split out so it
-    /// is exhaustively unit-testable without constructing a full daemon (cas-5a5c).
-    ///
+    /// Pure liveness rule behind [`Self::is_dead_worker_source`], split out so it is exhaustively
+    /// unit-testable without constructing a full daemon.
     /// A source is dead iff its name is in the insert-only `dead` set AND no
     /// currently-`live` worker owns that name (name reuse — e.g. a Codex worker
     /// respawned into a retired Claude worker's name — must NOT be treated as dead).
@@ -839,9 +793,9 @@ impl FactoryDaemon {
     ///      detector emits …" — both of which contain the literal word
     ///      "idle" but are clearly not idle heartbeats.
     ///
-    /// Previously this used unanchored substring matches including a bare
-    /// `"idle"` and the phrase `"mcp tools unavailable"`, which produced
-    /// false positives on legitimate status/debug messages. See cas-f9e8.
+    /// Previously this used unanchored substring matches including a bare `"idle"` and the phrase
+    /// `"mcp tools unavailable"`, which produced false positives on legitimate status/debug
+    /// messages..
     pub(super) fn is_idle_message(text: &str) -> bool {
         const MAX_IDLE_LEN: usize = 300;
 
@@ -867,22 +821,17 @@ impl FactoryDaemon {
         IDLE_PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
     }
 
-    /// cas-893c: whether `target` looks idle enough that a plain (non-
-    /// cancelling) PTY nudge is safe right now.
-    ///
-    /// Deliberately independent of the director's `consecutive_idle_ticks`
-    /// debounce (`director/events.rs`) — that machinery exists to avoid
-    /// flooding the *supervisor* with repeated `WorkerIdle` notifications,
-    /// and once a supervisor message lands during an idle streak it sets
-    /// `idle_handled_by_supervisor`, which permanently short-circuits that
-    /// debounce for the rest of the streak (see task notes on cas-893c).
-    /// This is a different question — "is it safe to type into this pane
-    /// right now" — answered fresh on every delivery attempt, using the same
-    /// fresh-heartbeat + recent-activity signals the director uses
-    /// (`FRESH_HEARTBEAT_SECS` / `RECENT_ACTIVITY_SECS`) so the two notions
-    /// of "idle" in this codebase stay consistent without sharing mutable
-    /// state.
-    ///
+    /// Whether `target` looks idle enough that a plain (non- cancelling) PTY nudge is safe right
+    /// now.
+    /// Deliberately independent of the director's `consecutive_idle_ticks` debounce
+    /// (`director/events.rs`) — that machinery exists to avoid flooding the *supervisor* with
+    /// repeated `WorkerIdle` notifications, and once a supervisor message lands during an idle
+    /// streak it sets `idle_handled_by_supervisor`, which permanently short-circuits that debounce
+    /// for the rest of the streak (see task notes on ). This is a different question — "is it safe
+    /// to type into this pane right now" — answered fresh on every delivery attempt, using the
+    /// same fresh-heartbeat + recent-activity signals the director uses (`FRESH_HEARTBEAT_SECS` /
+    /// `RECENT_ACTIVITY_SECS`) so the two notions of "idle" in this codebase stay consistent
+    /// without sharing mutable state.
     /// Conservative on missing data: an unknown agent (e.g. mid-spawn) is
     /// treated as NOT idle so delivery falls back to the plain inbox write
     /// rather than guessing.
@@ -900,9 +849,8 @@ impl FactoryDaemon {
         Self::agent_signals_look_quiet(agent, now)
     }
 
-    /// The freshness half of [`Self::worker_looks_idle`] (cas-f02b): heartbeat
-    /// and activity signals only, with no task-ownership gate.
-    ///
+    /// The freshness half of [`Self::worker_looks_idle`] : heartbeat and activity signals only,
+    /// with no task-ownership gate.
     /// Split out because task ownership means different things for the two
     /// roles. A WORKER holding an `InProgress` task is strong evidence it is
     /// mid-work, so `worker_looks_idle` keeps that gate. A SUPERVISOR normally
@@ -912,8 +860,8 @@ impl FactoryDaemon {
     /// it for every session where the supervisor started its epic, which is the
     /// usual case.
     ///
-    /// Takes the registry row itself (cas-1125): a recipient with no row has
-    /// no signals to judge, and each caller says what that absence means.
+    /// Takes the registry row itself : a recipient with no row has no signals to judge, and each
+    /// caller says what that absence means.
     fn agent_signals_look_quiet(agent: &AgentSummary, now: chrono::DateTime<chrono::Utc>) -> bool {
         use crate::factory::director::{FRESH_HEARTBEAT_SECS, RECENT_ACTIVITY_SECS};
 
@@ -1073,9 +1021,7 @@ impl FactoryDaemon {
         }
     }
 
-    /// Resolve a row's stamped origin into the value the wake gate reasons
-    /// about (cas-d9a8).
-    ///
+    /// Resolve a row's stamped origin into the value the wake gate reasons about.
     /// The registry lookup is by AGENT ID, not by name: the id is what CAS
     /// stamped, and resolving a name would reintroduce exactly the
     /// spoof-by-naming the stamp exists to remove.
@@ -1165,12 +1111,6 @@ impl FactoryDaemon {
         if pane_target != supervisor_name {
             return WakeDecision::not_applicable("not the supervisor pane");
         }
-        // cas-d9a8: WHO wrote the row (server-stamped) and WHAT it carries (a
-        // CAS-emitted envelope). `prompt_queue.source` is not consulted; it is
-        // caller-settable via `cas factory message --from …` and bridge
-        // POST /message, and turning a PTY write on it is what let a row that
-        // merely NAMED a registered supervisor walk past cas-3dcb's
-        // corroboration entirely.
         let Some(class) = Self::supervisor_wake_class(sender, supervisor_name, source, prompt)
         else {
             return WakeDecision::not_applicable(match sender {
@@ -1309,9 +1249,6 @@ impl FactoryDaemon {
                 now,
             );
         }
-        // cas-45c4 (GH #102): the registry's idle judgement is not a turn
-        // signal, so failing it must not end the enquiry.
-        //
         // Traced from the live incident (prompt_queue row 6744): the recipient
         // had NO in-progress task — its own task had been parked
         // `awaiting_merge` almost three minutes earlier — and it was doing
@@ -1334,9 +1271,8 @@ impl FactoryDaemon {
         Self::active_looking_recipient_decision(data, pane_target, supervisor_name, pane)
     }
 
-    /// cas-45c4: a recipient the agent registry currently calls active, but
-    /// which the pane and its transcript agree is parked at its prompt.
-    ///
+    /// A recipient the agent registry currently calls active, but which the pane and its
+    /// transcript agree is parked at its prompt.
     /// Applies to any known worker — NOT only to one holding a task. The
     /// registry's "active" verdict comes from heartbeat freshness (daemon
     /// process liveness) and a global recent-activity window that automated
@@ -1351,7 +1287,7 @@ impl FactoryDaemon {
         Self::active_looking_recipient_decision(data, pane_target, supervisor_name, pane).allowed
     }
 
-    /// Reasoned form of [`Self::active_looking_recipient_is_parked`] (cas-9e81).
+    /// Reasoned form of [`Self::active_looking_recipient_is_parked`].
     fn active_looking_recipient_decision(
         data: &crate::factory::director::DirectorData,
         pane_target: &str,
@@ -1471,12 +1407,11 @@ impl FactoryDaemon {
         }))
     }
 
-    /// cas-cd3f: the startup brief begins a supervisor's first turn. A
-    /// just-launched harness has a fresh heartbeat and repaints while it
-    /// loads, so the quiet-pane bar would hold the brief until the operator
-    /// typed. Until a transcript exists there is no turn to protect; after the
-    /// operator has taken one, the brief waits for the ordinary short settle.
-    /// The typing, readiness and tool-call vetoes stay.
+    /// The startup brief begins a supervisor's first turn. A just-launched harness has a fresh
+    /// heartbeat and repaints while it loads, so the quiet-pane bar would hold the brief until the
+    /// operator typed. Until a transcript exists there is no turn to protect; after the operator
+    /// has taken one, the brief waits for the ordinary short settle. The typing, readiness and
+    /// tool-call vetoes stay.
     fn startup_brief_wake(pane: PaneWakeState) -> WakeDecision {
         if let Some(veto) = Self::parked_worker_veto(pane) {
             return veto;
@@ -1490,11 +1425,10 @@ impl FactoryDaemon {
         }
     }
 
-    /// cas-02e81c1a: a directed row whose one input is typed into a Claude
-    /// Teams worker's pane. No Stop hook shows inbox rows and there is no
-    /// Teams copy to open a turn, so once the transcript shows the turn ended
-    /// the row wakes the worker, whoever sent it. A parked harness repaints,
-    /// so pane silence is not required. `None` keeps the ordinary policy.
+    /// A directed row whose one input is typed into a Claude Teams worker's pane. No Stop hook
+    /// shows inbox rows and there is no Teams copy to open a turn, so once the transcript shows
+    /// the turn ended the row wakes the worker, whoever sent it. A parked harness repaints, so
+    /// pane silence is not required. `None` keeps the ordinary policy.
     pub(super) fn turn_ended_wake(&self, pane_target: &str, pane: PaneWakeState) -> Option<WakeDecision> {
         self.prepared_turn_completed(pane_target).then(|| {
             Self::parked_worker_veto(pane).unwrap_or_else(|| {
@@ -1533,28 +1467,21 @@ impl FactoryDaemon {
             .map(|inputs| inputs.wait)
     }
 
-    /// Minimum settle floor between an urgent turn-break (Esc) and the
-    /// follow-up inject (cas-c931 / cas-4208).
-    ///
-    /// This used to be treated as the *entire* wait — this function snapshot-
-    /// logged `bytes_received` and then returned a flat constant that ignored
-    /// it, so nothing ever detected whether the child had actually finished
-    /// cancelling the turn before the daemon typed into it. A live repro
-    /// against a real `codex` binary (task cas-4208 notes) proved that gap is
-    /// real: Codex's TUI shows a transitional "Conversation interrupted"
-    /// banner after Esc, and typing (especially the trailing submit CR) while
-    /// that transition is still in flight gets silently swallowed, leaving
-    /// the correction stuck as an unsent draft — every later message just
-    /// types more text into the same stuck draft instead of delivering,
-    /// matching the reported "turn_aborted then permanent silence" symptom.
-    ///
-    /// The real fix — actively polling `Mux::pane_bytes_received` for
-    /// genuine output quiescence instead of guessing a constant — now lives
-    /// in `Mux::interrupt_and_inject` (Codex only; Claude/Grok keep this flat
-    /// floor verbatim per the cas-4208 control-group evidence that a flat
-    /// sleep already works fine for them). This function's job has therefore
-    /// narrowed to just returning that floor.
-    ///
+    /// Minimum settle floor between an urgent turn-break (Esc) and the follow-up inject.
+    /// This used to be treated as the *entire* wait — this function snapshot- logged
+    /// `bytes_received` and then returned a flat constant that ignored it, so nothing ever
+    /// detected whether the child had actually finished cancelling the turn before the daemon
+    /// typed into it. A live repro against a real `codex` binary (task notes) proved that gap is
+    /// real: Codex's TUI shows a transitional "Conversation interrupted" banner after Esc, and
+    /// typing (especially the trailing submit CR) while that transition is still in flight gets
+    /// silently swallowed, leaving the correction stuck as an unsent draft — every later message
+    /// just types more text into the same stuck draft instead of delivering, matching the reported
+    /// "turn_aborted then permanent silence" symptom.
+    /// The real fix — actively polling `Mux::pane_bytes_received` for genuine output quiescence
+    /// instead of guessing a constant — now lives in `Mux::interrupt_and_inject` (Codex only;
+    /// Claude/Grok keep this flat floor verbatim per the control-group evidence that a flat sleep
+    /// already works fine for them). This function's job has therefore narrowed to just returning
+    /// that floor.
     /// 1200ms remains the starting value for CC's turn-cancel latency. We do
     /// NOT vary it per CLI here: `Pane::inject_prompt`'s Codex-vs-Claude split
     /// is an *input-buffer* settle, a different quantity from *turn-cancel*
@@ -1575,17 +1502,14 @@ impl FactoryDaemon {
         std::time::Duration::from_millis(1200)
     }
 
-    /// Sample the supervisor pane's safety state for a wake decision (cas-f02b).
+    /// Sample the supervisor pane's safety state for a wake decision.
     ///
-    /// Output quiescence is judged against the previous sample: if the pane has
-    /// emitted no bytes since the last time a wake was evaluated, it is not
-    /// mid-render. The first evaluation for a pane has no baseline and is
-    /// treated as NOT quiescent — the row stays pending and the next tick,
-    /// which does have a baseline, decides. Skipping is cheap now that a
-    /// skipped wake is retried instead of dropped.
-    /// Advance every pane's quiet-tick streak exactly once per queue poll
-    /// (cas-45c4 / GH #102).
-    ///
+    /// Output quiescence is judged against the previous sample: if the pane has emitted no bytes
+    /// since the last time a wake was evaluated, it is not mid-render. The first evaluation for a
+    /// pane has no baseline and is treated as NOT quiescent — the row stays pending and the next
+    /// tick, which does have a baseline, decides. Skipping is cheap now that a skipped wake is
+    /// retried instead of dropped. Advance every pane's quiet-tick streak exactly once per queue
+    /// poll.
     /// Sampling must be driven by the CLOCK, not by traffic. Sampling inside
     /// the delivery decision would make `quiet_ticks` count "consecutive
     /// messages to this pane", so a pane parked silently for an hour would
@@ -1634,9 +1558,9 @@ impl FactoryDaemon {
             .map(|row| pane.dump_live_row(row).unwrap_or_default())
             .collect();
         if cli != cas_mux::SupervisorCli::Claude {
-            // cas-aa152: verified operator input can steer a running Codex
-            // turn. Native confirmation footers below still protect approvals;
-            // harnesses without that mid-tool input contract keep the veto.
+            // Verified operator input can steer a running Codex turn. Native confirmation footers
+            // below still protect approvals; harnesses without that mid-tool input contract keep
+            // the veto.
             if cli != cas_mux::SupervisorCli::Codex
                 && self.prepared_tool_call_evidence(pane_id) == ToolCallEvidence::InFlight {
                 return false;
@@ -1658,8 +1582,8 @@ impl FactoryDaemon {
             && rows[input + 1].trim_start().starts_with("───")
     }
 
-    /// cas-73f7 / cas-922d: the one in-flight hold check for urgent rows,
-    /// single-target and broadcast alike. `None`: no call in flight.
+    /// The one in-flight hold check for urgent rows, single-target and broadcast alike. `None`: no
+    /// call in flight.
     pub(super) fn urgent_tool_call_hold(
         &self,
         queued: &cas_store::QueuedPrompt,
@@ -1676,8 +1600,8 @@ impl FactoryDaemon {
         })
     }
 
-    /// A Codex, agy or OpenCode worker whose Cassy MCP server has not listed its tools yet
-    /// (GH #2128, cas-6527). The supervisor and other harnesses are unaffected.
+    /// A Codex, agy or OpenCode worker whose Cassy MCP server has not listed its tools yet. The
+    /// supervisor and other harnesses are unaffected.
     pub(super) fn worker_awaits_cassy_tools(&self, pane: &str) -> bool {
         self.app.mux.get(pane).is_some_and(|pane| {
             matches!(pane.kind(), cas_mux::PaneKind::Worker)

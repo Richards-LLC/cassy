@@ -15,12 +15,10 @@ use crate::handlers::handlers_events::handle_message_display;
 
 /// Build a MessageDisplay `HookInput` by **parsing the real wire payload**.
 ///
-/// cas-f3e3: this helper used to build the struct by hand with
-/// `message: Some(...)`. That is why all four tests below stayed green while
-/// the handler was unreachable in production — Claude Code sends the assistant
-/// text under `delta`, never `message`, so `input.message` was `None` on every
-/// real event and `handle_message_display` returned on its first line.
-///
+/// This helper used to build the struct by hand with `message: Some(...)`. That is why all four
+/// tests below stayed green while the handler was unreachable in production — Claude Code sends
+/// the assistant text under `delta`, never `message`, so `input.message` was `None` on every real
+/// event and `handle_message_display` returned on its first line.
 /// The envelope below is a verbatim capture from Claude Code 2.1.224. Keeping
 /// these tests on the parse path is the point: a struct literal cannot catch a
 /// deserialization-contract bug, and this file is the proof.

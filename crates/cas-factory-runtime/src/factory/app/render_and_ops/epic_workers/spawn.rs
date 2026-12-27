@@ -247,10 +247,6 @@ impl WorkerSpawnContext {
                         .join(&worker_name)
                 };
                 let branch_name = format!("factory/{worker_name}");
-                // Dynamic spawns must match startup spawns: never the
-                // supervisor's incidental HEAD. cas-7587 (GH #122): precedence
-                // is the pre-assigned task's epic branch first, pinned epic
-                // focus second, trunk last.
                 let configured_trunk = Config::configured_epic_base_branch(&repo_root)
                     .map_or_else(|| spawn_git.default_branch(), Ok)?;
                 // An epic's declared delivery target is authoritative for both
@@ -497,10 +493,9 @@ impl FactoryApp {
     /// Re-read the live `LlmConfig` from disk and update the mux's worker CLI,
     /// model, and effort before a dynamic spawn.
     ///
-    /// This ensures that `cas config set llm.worker.harness codex` is picked up
-    /// on the **next** `spawn_workers` call without restarting the daemon
-    /// (cas-9bc6 fix: the harness was previously cached at daemon boot).
-    ///
+    /// This ensures that `cas config set llm.worker.harness codex` is picked up on the **next**
+    /// `spawn_workers` call without restarting the daemon (the harness was previously cached at
+    /// daemon boot).
     /// Also updates `self.worker_cli` on `FactoryApp` so the per-worker intro
     /// prompt (`queue_codex_worker_intro_prompt`) uses the correct harness.
     ///
@@ -747,7 +742,6 @@ impl FactoryApp {
         cas_factory::validate_for_role(&effective_spec, cas_mux::gateway::WORKER_MODEL_SETTING)
         .map_err(|error| anyhow::anyhow!("Failed to validate worker routing spec: {error}"))?;
 
-        // STEP 3 (cas-5232): Capture expected branch before worktree is consumed.
         let mut expected_branch: Option<String> = result.worktree.as_ref().map(|wt| wt.branch.clone());
 
         if let Some(ref expected) = expected_branch {
@@ -857,8 +851,8 @@ impl FactoryApp {
         self.remove_exited_worker_pane(&worker_name)?;
         let reset_tools = self.worker_readiness_reset(&worker_name, effective_cli);
         let handoff = startup_handoff(effective_cli);
-        // A Codex or agy worker launches without the actionable prompt; its assignment is
-        // enqueued below and the readiness-gated queue delivers it (GH #2128).
+        // A Codex or agy worker launches without the actionable prompt; its assignment is enqueued
+        // below and the readiness-gated queue delivers it.
         self.mux.set_worker_startup_prompt(&worker_name, startup.clone().filter(|_| handoff == StartupHandoff::LaunchArgument));
 
         if let Err(e) = self.mux.add_worker_with_pre_spawn(
@@ -885,12 +879,6 @@ impl FactoryApp {
         self.track_worker_process_group(&worker_name);
         self.release_predecessor_assignment_keys(&worker_name);
 
-        // STEP 3 (cas-5232): Post-spawn branch assertion — now the SECOND belt.
-        // The cas-30c6 gate above already refused a misbound spawn before the
-        // PTY existed; this remains to catch drift between that gate and the
-        // running process (concurrent FS changes, git state drift). It still
-        // only logs: the process is live by this point, and unwinding here
-        // would orphan it.
         if let Some(ref expected) = expected_branch {
             if let Err(e) =
                 crate::factory::app::verify_isolated_worker_branch(&worker_name, &cwd, expected)
@@ -1062,8 +1050,8 @@ impl FactoryApp {
         self.respawn_worker_with_spec(name, teams, None)
     }
 
-    /// A launching worker has listed no tools yet; its predecessor's record (a recycle's
-    /// old server may still be alive) must not release its first wake (GH #2128).
+    /// A launching worker has listed no tools yet; its predecessor's record (a recycle's old
+    /// server may still be alive) must not release its first wake.
     fn worker_readiness_reset<'worker>(&self, worker: &'worker str, cli: cas_mux::SupervisorCli)
         -> impl FnOnce(Option<&str>) -> std::io::Result<()> + use<'worker>
     {
@@ -1127,7 +1115,6 @@ impl FactoryApp {
 
         let cwd = self.worker_respawn_cwd(name)?;
 
-        // Add pane to mux (spawns new Claude process)
         self.remove_exited_worker_pane(name)?;
         let reset_tools = self.worker_readiness_reset(name, effective_spec.cli);
         let resume_brief = requested_spec

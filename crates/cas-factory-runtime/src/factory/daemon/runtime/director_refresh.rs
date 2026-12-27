@@ -48,10 +48,9 @@ use crate::factory::director::{
     DirectorEvent, DirectorStores, Prompt, WorkerHealthReport, WorkerHealthRequest,
 };
 
-/// How many times a delivery read that came back without fresh data is
-/// retried before its events are delivered as detected (review round 2, M3).
-/// A batch gets one read plus this many retries: four reads in all
-/// (cas-3b16, review round 3, L-c).
+/// How many times a delivery read that came back without fresh data is retried before its events
+/// are delivered as detected (review round 2, M3). A batch gets one read plus this many retries:
+/// four reads in all.
 const MAX_DELIVERY_READ_RETRIES: u32 = 3;
 
 /// A gate a test holds every background read on, so a "slow" read finishes
@@ -641,7 +640,6 @@ impl DirectorRefresh {
             .filter(|(_, pending)| pending.since.elapsed() >= deliverability_timeout)
             .map(|(generation, _)| *generation)
             .collect();
-        // Oldest first, so prompts keep their order (cas-3b16, L7).
         expired.sort_unstable();
         for generation in expired {
             if let Some(pending) = self.deliverability_pending.remove(&generation) {

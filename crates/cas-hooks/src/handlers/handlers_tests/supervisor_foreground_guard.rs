@@ -99,8 +99,6 @@ fn cas_5495_self_matching_pgrep_wait_loop_is_flagged() {
     }
 }
 
-// cas-2c0b8: agents' own `gh` CI polls helped spend the shared quota to 0 on
-// Dec 8. A poll warns and points at the watcher; a one-off read does not.
 #[test]
 fn cas_2c0b8_gh_ci_poll_warns_and_one_off_reads_do_not() {
     let _env = TestEnvGuard::temp_home();

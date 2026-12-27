@@ -375,7 +375,6 @@ impl FactoryLayout {
             };
         }
 
-        // Check if we should auto-switch to tabbed mode due to space constraints
         // Workers get ~50% of content area width. Calculate if they fit at minimum width.
         let workers_area_width = (content_area.width as u32 * 50 / 100) as u16;
         let num_workers = worker_names.len();

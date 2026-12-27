@@ -2,22 +2,9 @@
 
 use super::*;
 
-//
 // Detects history-changing Git commands from factory workers and denies them
 // when HEAD is on a protected branch OR the effective cwd/git-dir/work-tree
 // is outside the assigned worktree (CAS_CLONE_PATH).
-//
-// Fires for ALL factory workers (CAS_AGENT_ROLE=worker && CAS_FACTORY_MODE),
-// whether or not they have an isolated worktree (CAS_CLONE_PATH). This
-// prevents standalone-task workers without a CAS_CLONE_PATH from committing
-// to protected branches (main/master/staging) in the shared primary checkout
-// (cas-ba04 regression fix).
-//
-// cas-7e7b: branch policy changed from allowlist (only factory/*) to
-// denylist (block main/master/staging + detached HEAD; everything else is
-// allowed). Workers on feature/, fix/, epic/, or arbitrary branches can now
-// commit without supervisor intervention.
-//
 // Escape-hatch note: `--no-verify` does NOT bypass this guard. That flag
 // only skips git's own commit-msg/pre-commit hooks, not the Claude Code
 // PreToolUse harness. The only way to commit is to be on a non-protected
@@ -25,15 +12,10 @@ use super::*;
 
 /// Return true if `branch` is a branch a factory worker is allowed to commit on.
 ///
-/// Policy (cas-7e7b, denylist semantics — previously allowlist):
+/// Policy:
 /// - DENIED: `main`, `master`, `staging`, or empty string (detached HEAD).
 /// - ALLOWED: everything else — `factory/<name>`, `feature/*`, `fix/*`,
 ///   `epic/*`, arbitrary named branches.
-///
-/// This was changed from allowlist (only `factory/*`) because workers
-/// legitimately work on feature branches (e.g. spawned outside the
-/// isolated-worktree flow, or on a project-level branch), and blocking them
-/// causes hard stalls that require supervisor intervention.
 pub(crate) fn is_worker_commit_allowed_branch(branch: &str) -> bool {
     let b = branch.trim();
     !matches!(b, "main" | "master" | "staging" | "")
@@ -400,11 +382,10 @@ pub(crate) fn worker_delivery_mode() -> cas_types::DeliveryMode {
         .unwrap_or_default()
 }
 
-/// cas-6db4: the delivery mode a factory worker's `git push origin` is judged
-/// by. A worker with a task in progress follows that task's `delivery_mode`,
-/// which is what the close gate enforces: push_branch tasks must reach origin
-/// for their merge check, so the hook may not refuse their push. Only a worker
-/// with no task in progress falls back to the session's mode.
+/// The delivery mode a factory worker's `git push origin` is judged by. A worker with a task in
+/// progress follows that task's `delivery_mode`, which is what the close gate enforces:
+/// push_branch tasks must reach origin for their merge check, so the hook may not refuse their
+/// push. Only a worker with no task in progress falls back to the session's mode.
 pub(crate) fn effective_worker_delivery_mode(
     session_mode: cas_types::DeliveryMode,
     active_task_modes: &[cas_types::DeliveryMode],
@@ -437,9 +418,8 @@ pub(super) fn agent_active_tasks(stores: &mut ToolHookStores<'_>, input: &HookIn
         .collect()
 }
 
-/// Delivery modes of the in-progress tasks assigned to this worker. Unreadable
-/// task state yields none, which leaves the session's mode in charge (the
-/// pre-cas-6db4 behaviour).
+/// Delivery modes of the in-progress tasks assigned to this worker. Unreadable task state yields
+/// none, which leaves the session's mode in charge (the behaviour).
 pub(super) fn worker_active_task_delivery_modes(
     stores: &mut ToolHookStores<'_>,
     input: &HookInput,
@@ -1015,11 +995,9 @@ pub(super) fn git_target_is_head_navigation(target: &GitCommandTarget) -> bool {
 ///
 /// Returns `None` to allow when HEAD is on the worker's own factory branch.
 ///
-/// This guard fires for BOTH isolated workers (CAS_CLONE_PATH set) and
-/// non-isolated workers (no CAS_CLONE_PATH). Non-isolated (standalone-task)
-/// workers that run in the shared primary checkout must not commit to
-/// main/master/staging either (cas-ba04).
-///
+/// This guard fires for BOTH isolated workers (CAS_CLONE_PATH set) and non-isolated workers (no
+/// CAS_CLONE_PATH). Non-isolated (standalone-task) workers that run in the shared primary checkout
+/// must not commit to main/master/staging either.
 /// Note: `--no-verify` does NOT bypass this guard — it only skips git's own
 /// commit-msg/pre-commit hooks, not the Claude Code PreToolUse harness.
 /// Switching to a non-protected branch is the only way to unblock.
@@ -1143,8 +1121,8 @@ pub(super) fn check_worker_git_commit_scope_at_target(
         .or_else(|| get_branch_at_rebase_git_target(target))
     {
         None => {
-            // A failed lookup is not proof of detachment (cas-84ea). Missing
-            // directories, non-repositories and unreadable Git state stay unknown.
+            // A failed lookup is not proof of detachment. Missing directories, non-repositories
+            // and unreadable Git state stay unknown.
             if !git_command_at_target(target).args(["rev-parse", "--verify", "HEAD"])
                 .output().is_ok_and(|output| output.status.success())
             {
@@ -1229,21 +1207,6 @@ pub(super) fn check_worker_git_commit_scope_at_target(
         Some(branch) => branch,
     };
 
-    // DENY: a shared, non-isolated checkout is not on the exact branch this
-    // worker owns (cas-0efb). The earlier sibling-only comparison still
-    // allowed a worker to push `HEAD:refs/heads/factory/<mine>` while the
-    // shared checkout sat on a feature/epic branch. Isolated worktrees keep
-    // the established denylist semantics: feature/epic branches are valid
-    // because CAS_CLONE_PATH already proves checkout ownership, while a
-    // sibling factory branch remains an identity mismatch (cas-30c6).
-    //
-    // The denylist above only protects the trunk, and `factory/*` is an
-    // allowed prefix (cas-7e7b), so a worker whose harness was bound to a
-    // sibling's worktree passed every check and could commit onto that
-    // sibling's branch — respawn 1034. Resolve the canonical binding from the
-    // worker's own registered identity instead; `my_context` reports the same
-    // classification from the same module, so the two never disagree.
-    //
     // Only fires when the worker's identity is actually known: without
     // CAS_AGENT_NAME there is no canonical branch to compare against, and
     // guessing would deny every legitimate `factory/*` commit.

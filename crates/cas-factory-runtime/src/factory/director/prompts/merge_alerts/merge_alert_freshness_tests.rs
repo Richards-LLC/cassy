@@ -620,8 +620,6 @@ pub fn ac3_dedup_suppresses_identical_repeat_but_allows_changed_evidence() {
     );
 }
 
-// counterpart keyed on task_id, re-checked against the live epic tip
-// at sweep time rather than an event snapshot from generation time.
 
 /// AC1: the alert's merge has since landed — retract.
 #[test]

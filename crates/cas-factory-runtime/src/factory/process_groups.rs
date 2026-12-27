@@ -181,9 +181,7 @@ const REAP_POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// Kill the cgroup and signal the group. `Some` when the reap is already
 /// decided without waiting.
 fn reap_signal(cas_root: &Path, record: &TrackedProcessGroup) -> io::Result<Option<ReapOutcome>> {
-    // cas-99f5 (GH #86): kill the cgroup FIRST, before any process-group
-    // identity check can short-circuit.
-    //
+    // Kill the cgroup FIRST, before any process-group identity check can short-circuit.
     // Ordering is load-bearing. A worker whose CLI has already exited reads as
     // `Gone` below and returns early — but that is precisely the state in which
     // an escaped `npm run dev` is still holding port 5173. The cgroup contains
@@ -268,8 +266,7 @@ pub mod tests {
         assert!(list(temp.path()).unwrap().is_empty());
     }
 
-    // cas-99f5 (GH #86): containment must survive a descendant that leaves the
-    // process group, on every teardown path.
+    // Containment must survive a descendant that leaves the process group, on every teardown path.
 
     /// Records written before cgroup containment existed must still load and
     /// tear down — the field is optional, and its absence means PGID-only.
@@ -291,13 +288,12 @@ pub mod tests {
         let _ = temp;
     }
 
-    /// The crash path's exact shape: the worker CLI is already dead, so the
-    /// process group reads as `Gone` — but a dev server it detached is still
-    /// alive and holding a port. Teardown must reap it anyway.
-    /// cas-f9d5: a factory-session label unique to this test process and
-    /// call, for tests that create a real scope in the host's shared delegated
-    /// cgroup tree. Concurrent suites run in separate processes, so the pid
-    /// separates them; the counter separates calls within one process.
+    /// The crash path's exact shape: the worker CLI is already dead, so the process group reads as
+    /// `Gone` — but a dev server it detached is still alive and holding a port. Teardown must reap
+    /// it anyway. A factory-session label unique to this test process and call, for tests that
+    /// create a real scope in the host's shared delegated cgroup tree. Concurrent suites run in
+    /// separate processes, so the pid separates them; the counter separates calls within one
+    /// process.
     fn hermetic_scope_session(label: &str) -> String {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);

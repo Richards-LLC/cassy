@@ -176,10 +176,9 @@ impl AttentionInputs {
                     }
                     let cli =
                         cas_factory_ops::worker_cli::worker_cli_from_agent(&recipient);
-                    // cas-c1598: an eagerly registered Codex supervisor has a
-                    // synthetic id until its rollout binds. Find that rollout
-                    // the way the Commander mirror does, so a natively answered
-                    // message is not reported as never read.
+                    // An eagerly registered Codex supervisor has a synthetic id until its rollout
+                    // binds. Find that rollout the way the Commander mirror does, so a natively
+                    // answered message is not reported as never read.
                     let session_id = recipient.cc_session_id.as_deref().unwrap_or(&recipient.id);
                     if recipient.role == cas_types::AgentRole::Supervisor
                         && cli == cas_mux::SupervisorCli::Codex

@@ -132,7 +132,6 @@ pub fn test_a91b_closed_prerequisite_epic_is_not_start_gated() {
     );
 }
 
-//
 // Locks in the invariant that ultimately gates the director's "has
 // closed task" broadcast: an in-progress task must never be dropped
 // from the director's visible set (and thus mistaken for a completion)
@@ -444,9 +443,6 @@ pub fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
         "sanity: filter should drop the other-epic task"
     );
 
-    // next tick (simulating db_changed=false, git_due=true leaving
-    // director_data un-reloaded) fires a false TaskCompleted for the
-    // other-epic task, which never actually closed.
     let mut buggy_detector = DirectorEventDetector::new(
         vec!["jolly-koala-50".to_string(), "strong-jaguar-64".to_string()],
         "supervisor".to_string(),
@@ -1295,16 +1291,13 @@ pub fn c4491f_applying_a_snapshot_reads_no_store_on_the_loop() {
     assert_eq!((queued_for.as_str(), workers.into_iter().map(|target| target.name).collect::<Vec<_>>()), (session, vec!["gone-worker".to_string()]));
 }
 
-/// cas-728b simplify pass: hoisted from two near-identical PTY scaffolds
-/// (one per test below). `cas_mux::Pane` has no non-PTY Worker
-/// constructor, so these tests spawn a trivial real `cat` process to get
-/// one — mirrors the environment-tolerant pattern in
-/// `crates/cas-pty/src/pty.rs`'s own tests. `pty_id` and `pane_id` are
-/// separate because production panes use a display id distinct from the
-/// underlying PTY's spawn id. Returns `None` on either spawn or
-/// pane-construction failure; callers print their own skip message and
-/// return early (a shared helper can't `return` out of the caller's
-/// test fn).
+/// Simplify pass: hoisted from two near-identical PTY scaffolds (one per test below).
+/// `cas_mux::Pane` has no non-PTY Worker constructor, so these tests spawn a trivial real `cat`
+/// process to get one — mirrors the environment-tolerant pattern in `crates/cas-pty/src/pty.rs`'s
+/// own tests. `pty_id` and `pane_id` are separate because production panes use a display id
+/// distinct from the underlying PTY's spawn id. Returns `None` on either spawn or
+/// pane-construction failure; callers print their own skip message and return early (a shared
+/// helper can't `return` out of the caller's test fn).
 fn spawn_cat_worker_pane(pty_id: &str, pane_id: &str) -> Option<cas_mux::Pane> {
     let pty_config = cas_mux::PtyConfig {
         command: "cat".to_string(),

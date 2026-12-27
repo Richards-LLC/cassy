@@ -22,7 +22,6 @@ fn ordinary_messages_and_verified_epics_are_allowed_cas_f6ad() {
     // A status message that shares no deliverable is not gated.
     let message = json!({"channel":"client-internal","kind":"message","text":"Working on it","epic_id":"cas-pub-epic"});
     assert!(flagged(handle_pre_tool_use(&input("mcp__violet__violet_post", message, dir.path()), Some(&cas)).unwrap()).is_none());
-    // A text-only ordered thread (cas-1206) shares no file either.
     let thread = json!({"channel":"client-internal","kind":"thread","text":"Status","idempotency_key":"k",
         "epic_id":"cas-pub-epic","replies":[{"text":"Was → Now"}]});
     assert!(flagged(handle_pre_tool_use(&input("mcp__violet__violet_post", thread, dir.path()), Some(&cas)).unwrap()).is_none());

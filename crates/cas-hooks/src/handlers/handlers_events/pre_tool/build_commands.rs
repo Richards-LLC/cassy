@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The Rust build a worker command would start, if any (cas-4cbb): a cargo
+/// The Rust build a worker command would start, if any: a cargo
 /// subcommand that compiles, `cargo-nextest`, `rustc`/`rustdoc`, the scoped
 /// test wrapper, or a `make test*` target. Read-only cargo (fmt checks,
 /// metadata, tree, version) is not a build. Commands passed to `sh -c` /
@@ -13,9 +13,8 @@ pub(in super::super) fn worker_command_rust_build(command: &str, cwd: &Path) -> 
 }
 
 pub(super) fn worker_command_rust_build_at_depth(command: &str, cwd: &Path, depth: usize) -> Option<String> {
-    // The shared scan also reaches substitution bodies, `eval` and `env -S`
-    // payloads (cas-cfd6, cas-cd6b). A payload nested too deep to read could
-    // be a build, so it is refused as one.
+    // The shared scan also reaches substitution bodies, `eval` and `env -S` payloads. A payload
+    // nested too deep to read could be a build, so it is refused as one.
     let scan = scan_shell_invocations(command);
     if !scan.unread.is_empty() {
         return Some(NESTED_TOO_DEEP.to_string());
@@ -199,11 +198,10 @@ pub(super) fn rust_build_invocation(words: &[String], cwd: &Path) -> Option<Stri
     }
 }
 
-/// cas-cf70: whether `target`'s rule in the Makefile under `dir` (or `-f`
-/// `makefile`) runs only scripts. Every recipe line of the target and of its
-/// prerequisite rules must be free of Rust builds and sub-makes and expand no
-/// variable; a prerequisite without a rule must be an existing file. A missing
-/// Makefile, an unknown target, or a cycle beyond four levels is not proof.
+/// Whether `target`'s rule in the Makefile under `dir` (or `-f` `makefile`) runs only scripts.
+/// Every recipe line of the target and of its prerequisite rules must be free of Rust builds and
+/// sub-makes and expand no variable; a prerequisite without a rule must be an existing file. A
+/// missing Makefile, an unknown target, or a cycle beyond four levels is not proof.
 pub(super) fn make_target_is_script_only(dir: &Path, makefile: Option<&str>, target: &str) -> bool {
     let path = match makefile {
         Some(makefile) => dir.join(makefile),

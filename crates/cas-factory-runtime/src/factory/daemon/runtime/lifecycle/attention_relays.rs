@@ -1,19 +1,15 @@
 use super::super::{delivery, queue_and_events};
 use super::{attention_episode_key, page_operator_for_idle_supervisor};
 
-/// cas-47d4: an idle-factory wake asks the supervisor to spawn workers, so it
-/// waits for a free machine and project slot. A census that cannot be read
-/// wakes anyway: a refused spawn names the limit, a missed wake names nothing.
+/// An idle-factory wake asks the supervisor to spawn workers, so it waits for a free machine and
+/// project slot. A census that cannot be read wakes anyway: a refused spawn names the limit, a
+/// missed wake names nothing.
 fn worker_slot_free(cas_dir: &std::path::Path) -> bool {
     let config = crate::config::Config::load(cas_dir).unwrap_or_default();
     crate::factory_build_routing::live_workers(cas_dir)
         .map_or(true, |live| live.remaining(&config) > 0)
 }
 
-/// cas-244b8b12: the tasks that can start now, named by the two wakes that
-/// used to leave them out. Idle with ready work said "read the ready list";
-/// a finished focused epic said "assemble it" while other work could start
-/// (2026-12-22, three times). Either keeps its own text when nothing can.
 fn startable_now(
     cas_dir: &std::path::Path,
     next_step: &crate::factory::director::SupervisorActionableState,
@@ -207,11 +203,10 @@ pub fn enqueue_worker_attention_relay_for_episode(
 }
 
 
-/// Persist one confirmed worker stoppage through the same durable supervisor
-/// relay used by director-detected idle and stall events.  This is deliberately
-/// narrower than a normal-message delivery failure: callers invoke it only
-/// after a bounded wake retry has also started no harness turn (cas-ac97).
-/// GH #1163: one durable incident per worker per fixed five-minute UTC window.
+/// Persist one confirmed worker stoppage through the same durable supervisor relay used by
+/// director-detected idle and stall events. This is deliberately narrower than a normal-message
+/// delivery failure: callers invoke it only after a bounded wake retry has also started no harness
+/// turn. One durable incident per worker per fixed five-minute UTC window.
 pub(in super::super) fn enqueue_worker_delivery_stalled_relay(
     cas_dir: &std::path::Path,
     worker: &str,
@@ -241,8 +236,8 @@ pub(in super::super) fn enqueue_usage_limit_relay(
         |_| detail.to_owned(), occurrence, None, &[], true).0
 }
 
-/// cas-2589: occurrences of a worker turn the provider refused. The worker
-/// sits idle until its supervisor acts, so the wake carries a blocker.
+/// Occurrences of a worker turn the provider refused. The worker sits idle until its supervisor
+/// acts, so the wake carries a blocker.
 const TURN_REFUSED_OCCURRENCE: &str = "turn-refused:";
 
 pub(in super::super) fn enqueue_worker_turn_refused_relay(
@@ -267,9 +262,6 @@ pub(in super::super) fn enqueue_worker_mcp_disconnect_relay(
 }
 
 
-/// cas-2ffe (GH #915): several workers' harnesses exited within the
-/// correlation window. One wake names every worker and its exit status, keyed
-/// on the first exit so a retry or daemon restart cannot repeat it.
 #[cfg(any(test, feature = "test-support"))]
 pub(in super::super) fn enqueue_correlated_worker_deaths_relay(
     cas_dir: &std::path::Path,
@@ -278,9 +270,8 @@ pub(in super::super) fn enqueue_correlated_worker_deaths_relay(
     enqueue_folded_worker_deaths_relay(cas_dir, group).outcome
 }
 
-/// cas-26c8: [`enqueue_correlated_worker_deaths_relay`] plus whether the
-/// fold's durable row is recorded and its prompt enqueued, which decide what
-/// happens to the held per-worker relays.
+/// [`enqueue_correlated_worker_deaths_relay`] plus whether the fold's durable row is recorded and
+/// its prompt enqueued, which decide what happens to the held per-worker relays.
 pub(in super::super) fn enqueue_folded_worker_deaths_relay(
     cas_dir: &std::path::Path,
     group: &[queue_and_events::ObservedWorkerExit],
@@ -371,9 +362,9 @@ pub(in super::super) fn enqueue_folded_worker_deaths_relay(
     }
 }
 
-/// cas-ff42 L2: inject the prompt of a fold's per-recipient copy (a live
-/// Director's, say) to that recipient, as the per-worker prompts the fold
-/// replaced would have been. The row is re-read on the write lane first.
+/// Inject the prompt of a fold's per-recipient copy (a live Director's, say) to that recipient, as
+/// the per-worker prompts the fold replaced would have been. The row is re-read on the write lane
+/// first.
 pub(in super::super) fn inject_fold_copy_prompt(
     cas_dir: &std::path::Path,
     notification_id: i64,
@@ -426,10 +417,9 @@ pub(in super::super) fn inject_fold_copy_prompt(
     WorkerAttentionRelayOutcome::Persisted { notification_id }
 }
 
-/// cas-26c8 review M1: re-drive a folded relay whose durable row (with its
-/// members already stamped) exists but whose prompt never reached the queue,
-/// e.g. the daemon stopped between the two. The stored detail and occurrence
-/// replay the same idempotent key.
+/// Re-drive a folded relay whose durable row (with its members already stamped) exists but whose
+/// prompt never reached the queue, e.g. The daemon stopped between the two. The stored detail and
+/// occurrence replay the same idempotent key.
 pub(in super::super) fn redrive_folded_worker_deaths_relay(
     cas_dir: &std::path::Path,
     notification_id: i64,
@@ -473,9 +463,9 @@ pub(in super::super) fn redrive_folded_worker_deaths_relay(
     .0
 }
 
-/// cas-4143: a teammate permission request CAS did not pre-approve has waited
-/// past the threshold. Name the worker, tool, command and age, and give the
-/// supervisor the approve/deny commands. One wake per request id.
+/// A teammate permission request CAS did not pre-approve has waited past the threshold. Name the
+/// worker, tool, command and age, and give the supervisor the approve/deny commands. One wake per
+/// request id.
 pub(in super::super) fn enqueue_worker_approval_pending_relay(
     cas_dir: &std::path::Path,
     request: &crate::factory_permission_relay::WorkerPermissionRequest,
@@ -640,7 +630,7 @@ pub(in super::super) fn enqueue_worker_attention_relay_detail_with_key(
     .0
 }
 
-/// cas-26c8 / cas-ff42: one folded-relay attempt.
+/// One folded-relay attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in super::super) struct FoldedRelayAttempt {
     pub outcome: WorkerAttentionRelayOutcome,
@@ -653,9 +643,8 @@ pub(in super::super) struct FoldedRelayAttempt {
     pub recipient: Option<String>,
 }
 
-/// The durable dedupe key of one worker-attention episode (its
-/// `supervisor_queue.transition_key`), shared by the relay writer and the
-/// sweeps that ask whether an episode was already relayed (cas-b080).
+/// The durable dedupe key of one worker-attention episode (its `supervisor_queue.transition_key`),
+/// shared by the relay writer and the sweeps that ask whether an episode was already relayed.
 pub(super) fn worker_attention_relay_key(
     factory_session: Option<&str>,
     kind: &str,
@@ -668,11 +657,10 @@ pub(super) fn worker_attention_relay_key(
     )
 }
 
-/// The relay, whether its supervisor prompt is enqueued, and whether its
-/// durable row is recorded. A `Pending` outcome whose prompt is enqueued
-/// failed only to stamp the durable row: the supervisor will still hear it
-/// (cas-26c8 L2). A recorded row the prompt never reached is re-driven by the
-/// death sweep (cas-ff42 L1).
+/// The relay, whether its supervisor prompt is enqueued, and whether its durable row is recorded.
+/// A `Pending` outcome whose prompt is enqueued failed only to stamp the durable row: the
+/// supervisor will still hear it. A recorded row the prompt never reached is re-driven by the
+/// death sweep.
 #[allow(clippy::too_many_arguments)]
 fn enqueue_worker_attention_relay_inner(
     cas_dir: &std::path::Path,

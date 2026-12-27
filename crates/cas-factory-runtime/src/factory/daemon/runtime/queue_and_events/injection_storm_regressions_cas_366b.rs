@@ -15,10 +15,9 @@ struct Replay {
     stopped_by_ack: bool,
 }
 
-/// Replay one Claude teams-inbox row at `poll_ms` for `window_s` while the
-/// recipient stays busy: its copy stays unread, the wake gate declines
-/// every nudge, and the decline is a policy veto that does not spend the
-/// redelivery budget (cas-5129). The row is acknowledged at `ack_at_s`.
+/// Replay one Claude teams-inbox row at `poll_ms` for `window_s` while the recipient stays busy:
+/// its copy stays unread, the wake gate declines every nudge, and the decline is a policy veto
+/// that does not spend the redelivery budget. The row is acknowledged at `ack_at_s`.
 fn replay_busy_claude_recipient(poll_ms: i64, window_s: i64, ack_at_s: i64) -> Replay {
     let start = chrono::DateTime::parse_from_rfc3339("2026-10-05T20:01:21Z")
         .unwrap()

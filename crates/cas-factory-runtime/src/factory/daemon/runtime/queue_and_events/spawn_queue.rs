@@ -19,22 +19,22 @@ use crate::factory::daemon::{FactoryDaemon, PendingSpawn, SpawnVerification};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// cas-2702: hard ceiling on background worktree provisioning. Generous enough
-/// for a cold `git worktree add` on a large repo, short enough that a hung git
-/// process cannot wedge the spawn queue for a whole session.
+/// Hard ceiling on background worktree provisioning. Generous enough for a cold `git worktree add`
+/// on a large repo, short enough that a hung git process cannot wedge the spawn queue for a whole
+/// session.
 const SPAWN_PROVISION_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// cas-8a12: how long a recycle waits for the close or detached build that
-/// refused it before the supervisor hears about the stuck owner.
+/// How long a recycle waits for the close or detached build that refused it before the supervisor
+/// hears about the stuck owner.
 const RECYCLE_OWNER_HOLD: Duration = Duration::from_secs(600);
 
-/// cas-dc08 (N1): the worker-name registry read has a 5 s Git budget plus the stores.
+/// The worker-name registry read has a 5 s Git budget plus the stores.
 const SPAWN_NAME_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// cas-2702: how often the daemon inspects the queue for rows it never drained.
+/// How often the daemon inspects the queue for rows it never drained.
 const SPAWN_QUEUE_STALL_SCAN_INTERVAL: Duration = Duration::from_secs(30);
 
-/// cas-2702: age at which an undrained queue row is reported as stalled.
+/// Age at which an undrained queue row is reported as stalled.
 pub(in super::super) const SPAWN_QUEUE_STALL_AGE_SECS: i64 = 60;
 
 /// Age at which an undrained row for an ended factory session is dropped.
@@ -59,18 +59,17 @@ pub(super) fn take_next_pending_spawn(
     pending.remove(shutdown_index)
 }
 
-/// cas-2702 (GH #59): a background provisioning task that never returns keeps
-/// `spawn_task` occupied, and `take_next_pending_spawn` refuses to pop while a
-/// spawn is in flight — so every later request accumulates silently for the
-/// rest of the session. Provisioning is bounded so the consumer always
-/// recovers and the supervisor always learns why.
+/// A background provisioning task that never returns keeps `spawn_task` occupied, and
+/// `take_next_pending_spawn` refuses to pop while a spawn is in flight — so every later request
+/// accumulates silently for the rest of the session. Provisioning is bounded so the consumer
+/// always recovers and the supervisor always learns why.
 pub(super) fn spawn_provisioning_timed_out(started_at: Instant, now: Instant, timeout: Duration) -> bool {
     now.saturating_duration_since(started_at) >= timeout
 }
 
-/// cas-73b5: how a dequeued-but-unrun action reads when a spawn-queue restart
-/// drops it: (description, originating queue request, whether it holds one
-/// of the `spawning_count` slots taken at dequeue).
+/// How a dequeued-but-unrun action reads when a spawn-queue restart drops it: (description,
+/// originating queue request, whether it holds one of the `spawning_count` slots taken at
+/// dequeue).
 pub(super) fn describe_pending_spawn(pending: &PendingSpawn) -> (String, Option<i64>, bool) {
     match pending {
         PendingSpawn::Anonymous { request_id, .. } => {
@@ -109,8 +108,8 @@ pub(super) fn describe_pending_spawn(pending: &PendingSpawn) -> (String, Option<
     }
 }
 
-/// cas-73b5: the loop-status outcome and the supervisor message for a
-/// spawn-queue restart that dropped `dropped`.
+/// The loop-status outcome and the supervisor message for a spawn-queue restart that dropped
+/// `dropped`.
 pub(super) fn spawn_queue_reset_report(
     at: chrono::DateTime<chrono::Utc>,
     requester: &str,
@@ -138,11 +137,9 @@ pub(super) fn spawn_queue_reset_report(
     }
 }
 
-/// cas-2702 (GH #58): pending queue rows this daemon has not drained. A healthy
-/// row lives for at most one poll interval, so anything older than `min_age` is
-/// an anomaly worth reporting — most often a request enqueued against a
-/// different factory session than the one the daemon is running.
-///
+/// Pending queue rows this daemon has not drained. A healthy row lives for at most one poll
+/// interval, so anything older than `min_age` is an anomaly worth reporting — most often a request
+/// enqueued against a different factory session than the one the daemon is running.
 /// Not deduplicated: a row reported at 60 s still has to reach the 24 h orphan
 /// check, so the caller suppresses repeat notices and not the row.
 pub(in super::super) fn stalled_spawn_requests<'a>(
@@ -174,7 +171,7 @@ pub(in super::super) fn spawn_request_orphaned(
 }
 
 impl FactoryDaemon {
-    /// Apply a supervisor's `restart_spawn_queue` request (cas-73b5, GH #970).
+    /// Apply a supervisor's `restart_spawn_queue` request.
     ///
     /// Restarts the daemon's spawn pipeline in place, without touching any
     /// pane. The in-flight provisioning is abandoned, and actions already
@@ -212,8 +209,6 @@ impl FactoryDaemon {
                 &[],
             );
             self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
-            // The pending boot pane left the layout: resize the remaining PTYs to
-            // their new slots (cas-06a2). A no-op when a worker pane replaced it.
             let _ = self.app.sync_pane_sizes();
             append_spawn_audit(
                 self.app.cas_dir(),
@@ -552,9 +547,9 @@ impl FactoryDaemon {
         }
     }
 
-    /// cas-3766: a dequeued request whose task-queue binding failed has no
-    /// worker and will never register. End it FAILED, tell the supervisor which
-    /// request it was, and free the slot it holds so the queue keeps draining.
+    /// A dequeued request whose task-queue binding failed has no worker and will never register.
+    /// End it FAILED, tell the supervisor which request it was, and free the slot it holds so the
+    /// queue keeps draining.
     fn fail_unbound_spawn(
         &mut self,
         request_id: i64,
@@ -576,9 +571,8 @@ impl FactoryDaemon {
         self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
     }
 
-    /// cas-dc08 (N1): read the worker and branch registry on a blocking
-    /// thread (Git and both stores), bounded so a stuck read cannot hold the
-    /// spawn queue. The loop thread does none of that work.
+    /// Read the worker and branch registry on a blocking thread (Git and both stores), bounded so
+    /// a stuck read cannot hold the spawn queue. The loop thread does none of that work.
     async fn load_spawn_names(
         &self,
         task_id: Option<&str>,
@@ -678,8 +672,6 @@ impl FactoryDaemon {
                 );
             }
             self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
-            // The pending boot pane left the layout: resize the remaining PTYs to
-            // their new slots (cas-06a2). A no-op when a worker pane replaced it.
             let _ = self.app.sync_pane_sizes();
             return;
         }
@@ -787,7 +779,6 @@ impl FactoryDaemon {
                     }
                 }
                 Ok(Ok(result)) => {
-                    // Build per-worker Teams config before finish_worker_spawn adds to worker list
                     let worker_name_for_teams = result.worker_name.clone();
                     let color_idx = self.app.worker_names().len();
                     let teams_config = self.teams.as_ref().map(|t| {
@@ -869,10 +860,6 @@ impl FactoryDaemon {
                                     launched_wall: launch_floor,
                                 },
                             );
-                            // A worker may reuse a retired name (e.g. a Codex worker
-                            // spawned into a Claude worker's old name). Clear it from
-                            // the insert-only dead set so its messages aren't dropped
-                            // as "from a dead worker" (cas-5a5c).
                             self.dead_workers.remove(&name);
                             // Register new worker with native Agent Teams
                             if let Some(ref teams) = self.teams {
@@ -884,13 +871,11 @@ impl FactoryDaemon {
                                     );
                                 }
                             }
-                            // cas-c73d: a worker spawned with its own
-                            // `config_dir` reads the roster and its inbox from
-                            // THAT config dir. Provision the mirrored tree now,
-                            // at spawn, so the harness has a real team config
-                            // from its first turn (with none it invents a
-                            // phantom `team-lead` mailbox) instead of only when
-                            // the first message happens to arrive.
+                            // A worker spawned with its own `config_dir` reads the roster and its
+                            // inbox from THAT config dir. Provision the mirrored tree now, at
+                            // spawn, so the harness has a real team config from its first turn
+                            // (with none it invents a phantom `team-lead` mailbox) instead of only
+                            // when the first message happens to arrive.
                             let _ = self.recipient_teams_view(&name);
                             if self.app.record_enabled() {
                                 if let Err(e) = self.app.start_recording_for_pane(&name).await {
@@ -1033,8 +1018,6 @@ impl FactoryDaemon {
                 }
             }
             self.app.spawning_count = self.app.spawning_count.saturating_sub(1);
-            // The pending boot pane left the layout: resize the remaining PTYs to
-            // their new slots (cas-06a2). A no-op when a worker pane replaced it.
             let _ = self.app.sync_pane_sizes();
             return; // One completion per tick
         }
@@ -1725,11 +1708,10 @@ impl FactoryDaemon {
                             "completed",
                             "Worker recycled in place with its existing worktree and recipe.",
                         );
-                        // cas-a622: the fresh conversation knows nothing; tell
-                        // it what it still holds and how to resume. cas-83b8:
-                        // Codex and agy have no Cassy tools at launch, so they
-                        // get it through the gated queue; every other harness
-                        // already took that brief as its launch prompt.
+                        // The fresh conversation knows nothing; tell it what it still holds and
+                        // how to resume. Codex and agy have no Cassy tools at launch, so they get
+                        // it through the gated queue; every other harness already took that brief
+                        // as its launch prompt.
                         use crate::factory::app::render_and_ops::epic_workers::{
                             enqueue_recycle_resume_brief, startup_handoff, StartupHandoff,
                         };

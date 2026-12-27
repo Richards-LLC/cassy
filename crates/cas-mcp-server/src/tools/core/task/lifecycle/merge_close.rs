@@ -280,7 +280,7 @@ pub fn return_merged_delivery_for_source_fix(
         // correction, so recovery cannot re-park the already declined tip.
         let (_, reason) = super::super::repeat_review::repair_transition(cas_root, &task.id, &reason, |reason, reviewed| {
             cas_store::request_changes_for_observed_delivery(cas_root, &task.id, actor, reason, (branch, target, anchor), reviewed)
-                .map_err(|error| super::super::repeat_review::transition_error(cas_root, &task.id, error))
+                .map_err(|error| super::super::repeat_review::transition_error(error))
         }).map_err(|error| error.message.into_owned())?;
         let _ = crate::store::publish_direct_task_write(cas_root, &task.id);
         let returned = store.get(&task.id).map_err(|error| error.to_string())?;

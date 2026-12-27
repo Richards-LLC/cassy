@@ -1414,6 +1414,7 @@ fn create_verification_dispatch_bound_in_transaction(
         )));
     }
 
+    crate::repair_limit::admit_round_with_conn(conn, task_id, "")?;
     // Guard every mint, including receipt-path closes. Exact pending replays
     // above remain idempotent; a synthetic candidate head is never a source.
     let has_tasks: bool = conn.query_row(
@@ -3125,8 +3126,6 @@ pub fn auto_return_premerge_rejection(
     )
 }
 
-pub const REPEAT_REVIEW_REQUIRED: &str = "repeat_review_admission_required";
-
 pub(crate) fn latest_repeated_rejection_with_conn(conn: &Connection, task_id: &str) -> Result<Option<(String, DateTime<Utc>, u64)>> {
     let mut query = conn.prepare_cached(
         "SELECT id, created_at, COUNT(*) OVER () FROM verifications WHERE task_id = ?1 AND status = 'rejected'
@@ -3174,6 +3173,7 @@ fn request_changes_for_parked_delivery_impl(
     crate::shared_db::lock_connection(&store.conn)?
         .execute_batch(crate::delivery_store::DELIVERY_SCHEMA)?;
     let tx = crate::shared_db::begin_immediate_pooled(&store.conn)?;
+    crate::repair_limit::admit_round_with_conn(&tx, task_id, reason)?;
 
     let dispatch = get_latest_verification_dispatch_with_conn(&tx, task_id)?
         .filter(|dispatch| dispatch.task_id == task_id);

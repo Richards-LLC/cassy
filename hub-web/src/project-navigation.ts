@@ -76,6 +76,13 @@ export class ProjectNavigation {
     this.repaint();
   }
 
+  /** A waiting conversation's Needs you shortcut, when it is on the page. A machine filter that hides it gives way. */
+  waitingShortcut(key: string): HTMLButtonElement | undefined {
+    const shown = (): HTMLButtonElement | undefined => { const shortcut = this.shortcuts.get(key); return shortcut?.isConnected ? shortcut : undefined; };
+    if (!shown() && this.filter.startsWith("machine:") && this.latest?.rows.some(row => row.key === key && needsYou(row) && !row.ended)) this.setFilter("all");
+    return shown();
+  }
+
   private repaint(): void {
     const latest = this.latest;
     if (latest) this.render(latest.container, latest.rows, latest.open, latest.end, latest.options);
@@ -202,7 +209,11 @@ export class ProjectNavigation {
         if (section.children[index + 1] !== button) section.insertBefore(button, section.children[index + 1] ?? null);
       });
       ordered.push(section);
-    } else this.pinned?.remove();
+    } else {
+      this.pinned?.remove();
+      for (const node of this.shortcuts.values()) node.remove();
+      this.shortcuts.clear();
+    }
 
     for (const [key, members] of [...groups].sort(([, a], [, b]) => compareProjectCards(a, b))) {
       const visible = members.filter((row) => matches(row));

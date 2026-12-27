@@ -54,6 +54,7 @@ import { syncContextRail, waitingOnOperator } from "./context-rail";
 import { applyScheme, colourwayPreference, COLOURWAYS, markAppearanceCommands, schemePreference, setScheme, type Colourway, type SchemePreference } from "./scheme";
 import { ThemeController } from "./theme";
 import { paintThemeChip } from "./theme-chip";
+import { enterTankMode, initTankMode, setTankWaiting, tankKeydown } from "./tank-mode";
 import { applyAttentionEnrichment, attentionUrl, coalesceAttention, createAttentionItem, dismissableInfoItems, groupAttention, machineEventAttention, machineEventRaisesAttention, mergeAttentionItem, type AttentionAction, type AttentionContent, type AttentionEnrichment } from "./attention";
 import { renderAttentionPanel } from "./attention-view";
 import { AuthenticationError, HubConnectionSupervisor, HubRequestError, type ConnectionState, type HubMachineInfo } from "./connection";
@@ -5503,6 +5504,7 @@ function renderConversationList(): void {
   syncCassyBadge();
   const container = document.querySelector<HTMLElement>("#conversation-list");
   if (!container) return;
+  const waitingAsks = new Map<string, string>();
   const rows: ConversationRow[] = [...machines.values()].flatMap((machine) => visibleSessions(machine.id).filter((session) => supervisorTarget(session)).map((session) => {
     const key = sessionKey(machine.id, session.name);
     const selected = machine.id === selectedMachineId && session.name === selectedSession;
@@ -5522,7 +5524,10 @@ function renderConversationList(): void {
     const unreadCount = mark === undefined ? Math.max(0, replies - (readReplies.get(key) ?? 0)) : replyIds.filter((id) => id > mark).length;
     // Waiting (ochre dot, hot time) is driven by asks and blockers the
     // operator has not answered, never by attention events (cas-0546).
-    const waiting = waitingOnOperator(conversationHistories.get(key));
+    const asks = conversationHistories.get(key)?.waiting() ?? [];
+    const waiting = asks.length;
+    // An ended session is not in Needs you, so it has no shortcut to wake onto.
+    if (!session.ended) for (const ask of asks) waitingAsks.set(`${key}\u0000${ask.notification_id}`, key);
     // cas-55a4: each row's time is its own session's last activity (its
     // newest turn here, its newest queue row, or its panes' output), so
     // several sessions of one project never show one shared catalog time.
@@ -5581,6 +5586,8 @@ function renderConversationList(): void {
     renderConversationRows(container, rows);
   }
   themes.setSceneNeedsYou(rows.filter(row => row.needsYou).length);
+  // After the rows are drawn: a request that was not waiting before wakes Tank Mode onto its conversation.
+  setTankWaiting(waitingAsks);
   // A fresh reply or wait changes what Enter picks in an open palette.
   refreshPaletteEnterTarget?.();
   const state = document.querySelector<HTMLElement>("#conversation-connection");
@@ -6609,6 +6616,8 @@ function openCommandPalette(event?: MouseEvent): void {
 }
 
 function globalShortcut(event: KeyboardEvent): void {
+  // Ctrl/Cmd+Alt+A starts Tank Mode; while it is on, the key that wakes Commander is spent on waking it.
+  if (tankKeydown(event)) return;
   const command = event.metaKey || event.ctrlKey;
   // Ctrl/Cmd+Alt+0: the default look at once, whatever a theme did and whether or not a machine answers.
   if (command && event.altKey && event.code === "Digit0") {
@@ -6637,7 +6646,7 @@ function renderThemeChip(): void {
   const chip = document.querySelector<HTMLElement>("#theme-chip");
   if (!chip) return;
   const { look, canRevert, scenePaused } = themes.snapshot();
-  paintThemeChip(chip, look, { open: openAppearance, ...(canRevert ? { revert: () => { void themes.revertPrevious(); } } : {}) }, scenePaused ? "scene paused" : undefined);
+  paintThemeChip(chip, look, { open: openAppearance, tank: () => { enterTankMode(); }, ...(canRevert ? { revert: () => { void themes.revertPrevious(); } } : {}) }, scenePaused ? "scene paused" : undefined);
 }
 
 function bindEvents(): void {
@@ -7217,6 +7226,39 @@ function visualPageView(machineId: string, session: string, artifactId: string):
 
 
 window.addEventListener("keydown", globalShortcut, true);
+/**
+ * Where focus lands for the request that woke Tank Mode, once the request is
+ * on screen. A phone with a conversation open shows no list: the asking
+ * conversation's thread takes focus when it is the one open and in view (Team
+ * hides it), and otherwise the phone goes back to the list as Back does. There
+ * the request's Needs you shortcut takes focus; a machine filter hiding it
+ * gives way, and so does a search, only when it hides it. Nothing is opened,
+ * answered or sent here.
+ */
+function revealWaiting(key: string): FocusTarget {
+  if (phoneLayout() && selectedMachineId && selectedSession) {
+    if (sessionKey(selectedMachineId, selectedSession) === key && focusTargets.thread()?.getClientRects().length) return focusTargets.thread;
+    attentionSheetOpen = false;
+    commitSelection({ machineId: selectedMachineId });
+    render();
+  }
+  if (conversationSearchQuery && !conversationList.waitingShortcut(key)) clearConversationSearch();
+  return () => conversationList.waitingShortcut(key);
+}
+
+initTankMode({
+  restored: (_reason, previous, conversation) => {
+    // A request wakes Tank Mode from inside the list's render: reveal it once that render is done. Focus goes to
+    // the request or nowhere, never back to a control that could send or answer on the next key.
+    if (conversation !== undefined) { queueMicrotask(() => landFocus([revealWaiting(conversation)])); return; }
+    // The operator's own wake: focus returns to where it was, or to the nearest control still on the page.
+    landFocus([
+      () => previous instanceof HTMLElement && previous !== document.body ? previous : null,
+      () => document.querySelector<HTMLElement>(".theme-chip-tank"), focusTargets.composer, focusTargets.thread,
+      () => document.querySelector<HTMLElement>("#command-palette-toggle"),
+    ]);
+  },
+});
 // The conversation header's machine · codename line is fitted to its room
 // (cas-71af): a width change can make the machine name step aside or return.
 window.addEventListener("resize", () => scheduleConversationLayout(), { passive: true });

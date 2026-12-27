@@ -65,7 +65,7 @@ it("holds the scene in an inert script-only frame and tells it when to stand sti
 
   loaded();
   expect(frame.contentWindow!.postMessage).toHaveBeenCalledExactlyOnceWith({ scene: "hello", version: 1 }, "https://hub.test", [channels[0]!.port2]);
-  expect(lastState()).toEqual({ scene: "state", still: false, lite: false, paused: false, dark: false });
+  expect(lastState()).toEqual({ scene: "state", still: false, lite: false, paused: false, dark: false, ambient: false });
   const change = () => listeners.forEach(listener => listener());
   media.reduced = true; change();
   expect(lastState()).toMatchObject({ still: true });
@@ -76,6 +76,13 @@ it("holds the scene in an inert script-only frame and tells it when to stand sti
   root.dataset.scheme = "dark";
   await vi.advanceTimersByTimeAsync(0);
   expect(lastState()).toMatchObject({ dark: true });
+  // Tank Mode hides the panels: the scene is told it has the whole page, and told again when they return.
+  root.toggleAttribute("data-ambient", true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(lastState()).toMatchObject({ ambient: true });
+  root.removeAttribute("data-ambient");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(lastState()).toMatchObject({ ambient: false });
 
   layer!.remove();
   expect(document.querySelector("iframe.scene-frame")).toBeNull();

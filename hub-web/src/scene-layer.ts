@@ -8,7 +8,8 @@
  *
  * The trusted wrapper relays a document-owned MessagePort with { scene: "hello", version: 1 }.
  * Commander <-> scene, only through that port (never through the frame's WindowProxy):
- *   Commander: { scene: "state", still, lite, paused, dark } on load and on any change
+ *   Commander: { scene: "state", still, lite, paused, dark, ambient } on load and on any change;
+ *              ambient is Tank Mode (tank-mode.ts): the panels are hidden and the scene has the whole page
  *   Commander: { scene: "ping" } every second while the tab is visible
  *   Commander: the three fixed v1 SceneSignal shapes below, with no application identifiers or text
  *   scene:     { scene: "pong", frames, work } frames drawn and ms of draw work since the last pong
@@ -70,7 +71,7 @@ export function mountScene(url: string, { still, bundled, onSuspend, needsYou = 
   const phone = matchMedia(PHONE_MEDIA_QUERY);
   let port: MessagePort | undefined;
   const send = (message: object) => port?.postMessage(message);
-  const sendState = () => send({ scene: "state", still: still || motion.matches, lite: phone.matches, paused: document.hidden, dark: root.dataset.scheme === "dark" });
+  const sendState = () => send({ scene: "state", still: still || motion.matches, lite: phone.matches, paused: document.hidden, dark: root.dataset.scheme === "dark", ambient: root.hasAttribute("data-ambient") });
   const signal = (message: SceneSignal) => { if (!removed && loads === 1) send(message); };
   let bucket: SceneSignal & { type: "time-of-day" } | undefined;
   const sendTime = () => {
@@ -128,7 +129,7 @@ export function mountScene(url: string, { still, bundled, onSuspend, needsYou = 
     send({ scene: "ping" });
   }, PING_MS);
   const scheme = new MutationObserver(sendState);
-  scheme.observe(root, { attributes: true, attributeFilter: ["data-scheme"] });
+  scheme.observe(root, { attributes: true, attributeFilter: ["data-scheme", "data-ambient"] });
 
   document.addEventListener("visibilitychange", onVisibility);
   motion.addEventListener("change", sendState);

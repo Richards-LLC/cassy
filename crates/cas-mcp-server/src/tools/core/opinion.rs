@@ -21,7 +21,6 @@ impl CasCore {
         let old_confidence = entry.confidence;
         let old_type = entry.belief_type;
 
-        // Reinforce the confidence
         entry.reinforce_confidence(0.5);
         entry.helpful_count += 1;
 
@@ -38,7 +37,6 @@ impl CasCore {
             entry.confidence * 100.0
         );
 
-        // Note if belief type was promoted
         if entry.belief_type != old_type {
             msg.push_str(&format!(" (promoted to {:?})", entry.belief_type));
         }
@@ -113,7 +111,6 @@ impl CasCore {
         entry.contradict_confidence(0.5);
         entry.harmful_count += 2; // Strong contradiction counts more
 
-        // Archive if confidence is very low
         let archived = entry.confidence < 0.1;
         if archived {
             entry.archived = true;
@@ -194,7 +191,6 @@ impl CasCore {
                 })?
         };
 
-        // Apply tags/scope filter (entities mentioned in entries matching the filter)
         if has_tags_filter || has_scope_filter {
             let store = self.open_store()?;
             let entries = store.list().map_err(|e| McpError {
@@ -220,7 +216,6 @@ impl CasCore {
             let entry_scan_limit = entity_limit.saturating_mul(20).max(entity_limit);
             let mut filtered_entry_ids: Vec<String> = Vec::new();
             for entry in entries {
-                // Scope filter
                 let scope_match = match scope_filter {
                     ScopeFilter::Global => entry.scope == crate::types::Scope::Global,
                     ScopeFilter::Project => entry.scope == crate::types::Scope::Project,
@@ -230,7 +225,6 @@ impl CasCore {
                     continue;
                 }
 
-                // Tags filter (entry must have all specified tags)
                 if !tag_filter.is_empty() {
                     let entry_tags: Vec<String> =
                         entry.tags.iter().map(|t| t.to_lowercase()).collect();
@@ -257,7 +251,6 @@ impl CasCore {
             entities.retain(|e| allowed_entity_ids.contains(&e.id));
         }
 
-        // Apply query filter (case-insensitive substring match on name or description)
         if has_tags_filter || has_scope_filter {
             if let Some(query) = query {
                 let query_lower = query.to_lowercase();
@@ -285,7 +278,6 @@ impl CasCore {
             });
         }
 
-        // Apply sorting
         let sort_field = req.sort.as_deref().unwrap_or("updated");
         let sort_desc = req.sort_order.as_deref().unwrap_or("desc") == "desc";
 
@@ -309,7 +301,6 @@ impl CasCore {
                 });
             }
             _ => {
-                // Default: sort by updated
                 entities.sort_by(|a, b| {
                     let cmp = a.updated.cmp(&b.updated);
                     if sort_desc { cmp.reverse() } else { cmp }
@@ -342,7 +333,6 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let entity_store = self.open_entity_store()?;
 
-        // Try by ID first, then by name
         let entity = match entity_store.get_entity(&req.id) {
             Ok(e) => e,
             Err(_) => entity_store
@@ -427,7 +417,6 @@ impl CasCore {
         let limit = req.limit.unwrap_or(100);
         let mut entries_to_process = Vec::new();
         for entry in entries {
-            // Scope filter
             let scope_match = match scope_filter {
                 ScopeFilter::Global => entry.scope == crate::types::Scope::Global,
                 ScopeFilter::Project => entry.scope == crate::types::Scope::Project,
@@ -437,7 +426,6 @@ impl CasCore {
                 continue;
             }
 
-            // Tags filter (entry must have all specified tags)
             if !tag_filter.is_empty() {
                 let entry_tags: Vec<String> = entry.tags.iter().map(|t| t.to_lowercase()).collect();
                 if !tag_filter.iter().all(|t| entry_tags.contains(t)) {
@@ -445,7 +433,6 @@ impl CasCore {
                 }
             }
 
-            // Query filter (content or title contains query)
             if let Some(ref query) = query_filter {
                 let content_match = entry.content.to_lowercase().contains(query);
                 let title_match = entry
@@ -468,7 +455,6 @@ impl CasCore {
         let mut processed_entries = 0;
 
         for entry in &entries_to_process {
-            // Skip if entry already has mentions
             if let Ok(existing) = entity_store.get_entry_mentions(&entry.id) {
                 if !existing.is_empty() {
                     continue;
@@ -483,7 +469,6 @@ impl CasCore {
             processed_entries += 1;
 
             for extracted in &result.entities {
-                // Skip entities that don't match the type filter
                 if let Some(ref type_filter) = entity_type_filter {
                     if extracted.entity_type != *type_filter {
                         continue;
@@ -535,7 +520,6 @@ impl CasCore {
         output.push_str("  Engine: BM25 full-text search (Tantivy)\n");
         output.push_str("  Type: Keyword/lexical matching\n");
 
-        // Search index info
         output.push_str("\nSearch Index:\n");
         if let Ok(search) = self.open_search_index() {
             output.push_str(&format!("  Fields: {}\n", search.field_names().join(", ")));

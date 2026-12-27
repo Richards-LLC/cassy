@@ -178,7 +178,6 @@ fn cas_7f60_dead_owner_is_adoptable_with_evidence() {
         "nopid-sup" => OwnerProcess::Unknown,
         _ => OwnerProcess::Alive,
     };
-    // By id, name and session: shut down, or its process is gone.
     let why = dead_owner_adoption("id-dead", &agents, now, probe).expect("shut down owner");
     assert!(why.contains("old-sup") && why.contains("shut down") && why.contains("2h"), "{why}");
     let why = dead_owner_adoption("crashed-sup", &agents, now, probe).expect("dead process");
@@ -188,7 +187,6 @@ fn cas_7f60_dead_owner_is_adoptable_with_evidence() {
     // stale with no process recorded, keeps its epic.
     assert_eq!(dead_owner_adoption("idle-sup", &agents, now, probe), None);
     assert_eq!(dead_owner_adoption("nopid-sup", &agents, now, probe), None);
-    // Live, unknown and empty owners are never adopted.
     assert_eq!(dead_owner_adoption("live-sup", &agents, now, probe), None);
     assert_eq!(dead_owner_adoption("someone-elsewhere", &agents, now, probe), None);
     assert_eq!(dead_owner_adoption("  ", &agents, now, probe), None);
@@ -596,7 +594,6 @@ async fn tracking_only_epic_closes_without_receipt_and_pins_ci_to_child_landing_
         git(p, &["remote", "add", "origin", bare.path().to_str().unwrap()]);
         git(p, &["push", "-q", "origin", "main"]);
 
-        // First delivered code child lands on origin/main.
         git(p, &["checkout", "-q", "-b", "factory/alpha"]);
         commit_file(p, "alpha.rs");
         let alpha_anchor = resolve_branch_sha(p, "HEAD").unwrap();
@@ -623,7 +620,6 @@ async fn tracking_only_epic_closes_without_receipt_and_pins_ci_to_child_landing_
             assert_ne!(landing_first, landing);
         }
 
-        // Advance origin/main with an unrelated commit after the last child landing.
         commit_file(p, "unrelated_later.rs");
         git(p, &["push", "-q", "origin", "main"]);
         let moved_tip = resolve_branch_sha(p, "refs/remotes/origin/main").unwrap();

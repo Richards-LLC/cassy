@@ -971,7 +971,6 @@ fn case1_docs_only_commits_proceeds() {
     git(dir.path(), &["add", "NOTES.md"]);
     git(dir.path(), &["commit", "-q", "-m", "docs: add notes"]);
 
-    // count_worker_branch_commits == 1 → case 1, not case 3
     let outcome = check_zero_commit_close(
         dir.path(),
         "main",

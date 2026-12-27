@@ -4,7 +4,6 @@ impl CasCore {
 
     /// Get maintenance daemon status
     pub async fn cas_maintenance_status(&self) -> Result<CallToolResult, McpError> {
-        // Record activity
         self.touch();
 
         if let Some(status) = self.daemon_status().await {
@@ -58,7 +57,6 @@ impl CasCore {
         &self,
         Parameters(_req): Parameters<MaintenanceRunRequest>,
     ) -> Result<CallToolResult, McpError> {
-        // Record activity
         self.touch();
 
         match self.trigger_maintenance().await {

@@ -227,7 +227,6 @@ impl MutationResponseReceipt {
                             status["mutation_outcome"] = "UNKNOWN".into();
                             persist_json(&path, &status)?;
                             let _ = std::fs::remove_file(&dispatch);
-                            // Fall through to replace `.active` with the new receipt and start cleanly in one call.
                         }
                         crate::factory_ci_retry::DeadMergeDisposition::Unknown => {
                             status["state"] = "interrupted".into();

@@ -1856,7 +1856,6 @@ impl CasCore {
                         ) {
                             return Ok(Self::tool_error(format!("PARK REFUSED: {error}")));
                         }
-                        // The advanced anchor keeps this machine's fresh receipts.
                         keep_fresh_test_receipts(task_store.as_ref(), &task.id, portable);
                         // A fully checked same-tip retry confirms the existing
                         // durable park without writing another anchor or cycle.
@@ -2080,8 +2079,6 @@ impl CasCore {
             accepted_override_codes.push("G-68");
         }
 
-        // Also allow supervisor to skip verification jail when they are the
-        // task assignee for a non-epic task (fixes supervisor self-close deadlock).
         let supervisor_is_assignee = is_supervisor_from_env()
             && task.task_type != TaskType::Epic
             && self.caller_is_task_assignee(&task);

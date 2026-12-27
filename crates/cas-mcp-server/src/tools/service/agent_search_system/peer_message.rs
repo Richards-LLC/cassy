@@ -76,7 +76,6 @@ impl CasService {
         if !target.contains('@') && crate::cloud::CloudConfig::load_from_cas_dir(&root)
             .is_ok_and(|config| !config.is_logged_in())
         { return Ok(None); }
-        // Existing local messaging owns local names and its session policy.
         if !target.contains('@') && crate::store::open_agent_store(&root).ok()
             .and_then(|store| store.list(None).ok()).is_some_and(|agents| agents.iter()
                 .any(|agent| agent.name.eq_ignore_ascii_case(target)))
@@ -162,7 +161,6 @@ impl CasService {
             )
         };
 
-        // A reply to a delivered peer message goes back to its sender.
         if let Some(row_id) = in_reply_to {
             let queue = crate::store::open_prompt_queue_store(&cas_root).map_err(|error| {
                 Self::error(
@@ -355,7 +353,6 @@ impl CasService {
                 .await;
         }
 
-        // A target naming a local agent stays local.
         if !qualified {
             let local = crate::store::open_agent_store(&cas_root)
                 .ok()

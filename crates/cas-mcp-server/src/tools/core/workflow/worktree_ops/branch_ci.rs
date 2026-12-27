@@ -390,7 +390,6 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
         }
     };
     let binary = crate::github_repo::gh_binary();
-    // Resolve once per merge lookup, shared by tip and latest-code requests.
     let repo = match crate::github_repo::resolve_origin(cwd, &binary, BRANCH_CI_LOOKUP_TIMEOUT) {
         Ok(repo) => repo.canonical,
         Err(reason) => {

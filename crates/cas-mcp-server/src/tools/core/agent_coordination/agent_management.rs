@@ -207,7 +207,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Unregister (releases all leases and removes agent)
         store.unregister(&req.id).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to unregister agent: {e}")),
@@ -265,7 +264,6 @@ impl CasCore {
             .map(|l| (l.task_id, l.agent_id))
             .collect();
 
-        // Reclaim expired leases
         let reclaimed = store.reclaim_expired_leases().map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to reclaim leases: {e}")),

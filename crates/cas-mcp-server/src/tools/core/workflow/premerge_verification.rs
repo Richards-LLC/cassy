@@ -1148,7 +1148,6 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
     }
     ids.into_iter().map(|id| {
         let unavailable = |error: anyhow::Error| format!("Parent plan {} artifact {id} unavailable: {error:#}", parent.id);
-        // Which task owns the ID, if any in scope: an unresolvable mention is context, not a defect.
         let owned = crate::artifacts::proof::lookup_metadata(root, None, &id)
             .map_err(|error| format!("{error:#}"))
             .and_then(|artifact| match tasks.get(&artifact.task_id) {
@@ -1178,7 +1177,6 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
 
 pub fn materialize_parent_plan_artifacts(root: &Path, task: &Task) -> Result<Vec<serde_json::Value>, String> {
     referenced_parent_artifacts(root, task)?.into_iter().map(|artifact| match artifact {
-        // A resolved artifact still proves its bytes before the verifier reads them.
         ParentArtifact::Found { record, local_path } => {
             let (record, path) = match local_path {
                 Some(path) => (record, path),

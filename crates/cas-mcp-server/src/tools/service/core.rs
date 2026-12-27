@@ -21,7 +21,6 @@ impl CasService {
         )
     }
 
-    // Memory implementations
     pub(super) async fn memory_remember(
         &self,
         req: MemoryRequest,
@@ -234,7 +233,6 @@ impl CasService {
             .await
     }
 
-    // Task implementations
     pub(super) async fn task_create(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
         use crate::tools::TaskCreateRequest;
         let target_repo = req.target_repo.clone();
@@ -904,7 +902,6 @@ impl CasService {
         self.inner.cas_tasks_mine(Parameters(inner_req)).await
     }
 
-    // Rule implementations
     pub(super) async fn rule_create(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
         if req.scope.as_deref() == Some("global") {
             return self.create_personal_rule(req).await;
@@ -1086,7 +1083,6 @@ impl CasService {
         })?;
         let threshold = req.threshold.unwrap_or(0.75);
 
-        // Open search index and search for similar rules
         let search = self.inner.open_search_index()?;
 
         let opts = SearchOptions {
@@ -1134,7 +1130,6 @@ impl CasService {
             )));
         }
 
-        // Open rule store to fetch actual rule content
         let rule_store = open_rule_store(&self.inner.cas_root).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -1173,7 +1168,6 @@ impl CasService {
         Ok(Self::success(output))
     }
 
-    // Skill implementations
     pub(super) async fn skill_create(&self, req: SkillRequest) -> Result<CallToolResult, McpError> {
         use crate::tools::SkillCreateRequest;
         let inner_req = SkillCreateRequest {
@@ -1326,7 +1320,6 @@ impl CasService {
         self.inner.cas_skill_use(Parameters(inner_req)).await
     }
 
-    // Agent implementations
 }
 
 #[cfg(test)]

@@ -13,7 +13,6 @@ fn init_squash_landed_repo(lane_extra: Option<(&str, &str)>) -> TempDir {
     git(p, &["add", "seed.txt"]);
     git(p, &["commit", "-q", "-m", "seed"]);
 
-    // The lane delivers feature.rs v1.
     git(p, &["checkout", "-q", "-b", "factory/lane"]);
     std::fs::write(p.join("feature.rs"), "fn feature() { v1 }\n").unwrap();
     git(p, &["add", "feature.rs"]);
@@ -165,7 +164,6 @@ fn epic_retarget_checks_child_squash_against_its_delivered_target_gh1038() {
     let dir = init_squash_landed_repo(None);
     let p = dir.path();
     let anchor = epic_git_stdout(p, &["rev-parse", "factory/lane"]);
-    // A later child deliberately removes the shipped route on main.
     git(p, &["rm", "feature.rs"]);
     git(p, &["commit", "-q", "-m", "remove superseded feature route"]);
     // The epic is then retargeted to a follow-up branch from before the
@@ -236,7 +234,6 @@ fn init_stale_local_main_repo() -> TempDir {
     git(w, &["commit", "-q", "-m", "seed"]);
     git(w, &["push", "-q", "origin", "main"]);
 
-    // The lane delivers a file.
     git(w, &["checkout", "-q", "-b", "factory/lane"]);
     std::fs::write(w.join("delivered.rs"), "fn delivered() {}\n").unwrap();
     git(w, &["add", "delivered.rs"]);
@@ -474,7 +471,6 @@ fn merged_per_task_lanes_ignore_shared_worker_history_cas_6d70() {
 
         let shared = format!("factory/{worker}");
         git(p, &["checkout", "-q", "-b", &shared, "main"]);
-        // Unlabelled unrelated history defeats the old attribution heuristic.
         commit_returning_sha(p, &format!("{worker}.rs"), "fn unrelated() {}\n");
         git(p, &["checkout", "-q", "main"]);
         assert_eq!(count_unmerged_factory_commits(p, &shared, "main"), 1);
@@ -697,7 +693,6 @@ fn epic_close_rejects_unmerged_child_without_recorded_evidence() {
 
 #[test]
 fn epic_close_rejects_when_any_child_factory_unmerged() {
-    // 3 children, 1 has stranded commits → gate Rejects with detail.
     let dir = init_epic_repo(&[("alpha", 0), ("bravo", 3)]);
     let subtasks = vec![
         child("cas-c1", TaskStatus::Closed, Some("alpha")),
@@ -1288,7 +1283,6 @@ Epic close will be hard-blocked until they are merged.\n";
 
 #[test]
 fn format_unix_timestamp_is_iso_utc() {
-    // 1735689600 = 2025-01-01T00:00:00Z
     assert_eq!(format_unix_timestamp(1735689600), "2025-01-01 00:00 UTC");
 }
 

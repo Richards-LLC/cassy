@@ -211,7 +211,6 @@ fn a_json_array_target_list_resolves_to_bare_identifiers() {
         ])
     );
 
-    // The documented form keeps working unchanged.
     assert_eq!(
         parse_worker_name_filter(Some(&"quick-dolphin-15, fast-lynx-22".to_string())),
         std::collections::HashSet::from([

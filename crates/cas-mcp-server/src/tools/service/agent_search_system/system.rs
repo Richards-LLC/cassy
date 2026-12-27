@@ -1239,7 +1239,6 @@ pub mod bug_filing_fakes {
             Ok(self.issue_url.clone())
         }
 
-        // Every issue this fake filed is open, as on GitHub.
         fn open_issues(&self, _repo: &str) -> Result<Vec<(String, String)>, String> {
             Ok(self
                 .reports_seen

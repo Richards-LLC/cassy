@@ -793,7 +793,6 @@ pub(super) mod tests {
             (complete_except("shard 2/3", Some("cancelled")), Jobs::Cancelled { job: shard(2), url: url.clone() }),
             (complete().into_iter().filter(|(name, _)| !name.ends_with("shard 3/3")).collect(),
              Jobs::Partial { family: "Fast Validation — suite shard *".into(), ran: 2, total: Some(3) }),
-            // No receipt at all.
             (Vec::new(), Jobs::NoRuns),
             (vec![("Vercel Preview Comments", Some("success"))], Jobs::Absent { job: "Fast Validation".into() }),
             (complete_except("shard 1/3", Some("failure")), Jobs::Red { job: shard(1), url: url.clone() }),
@@ -847,7 +846,6 @@ pub(super) mod tests {
         fixture.git(&["reset", "-q", "--hard", &stale]);
         let receipt = fixture.admit_onto(&fetched).expect("the delivery contains the fetched tip");
         assert_eq!(receipt.base, fetched);
-        // Publication reconciles main to the fetched tip, then merges.
         fixture.git(&["reset", "-q", "--hard", &fetched]);
         fixture.git(&["merge", "-q", "--no-ff", "-m", "land", "factory/fixture"]);
         let head = fixture.git(&["rev-parse", "HEAD"]);

@@ -102,7 +102,6 @@ fn squash_merged_awaiting_merge_with_live_ref_aligned_to_integration_proceeds() 
     let dir = init_factory_repo("worker");
     let p = dir.path();
 
-    // Task work as commit A on factory/worker.
     std::fs::write(p.join("a.rs"), "// a\n").unwrap();
     git(p, &["add", "a.rs"]);
     git(p, &["commit", "-q", "-m", "feat: task A"]);
@@ -214,7 +213,6 @@ fn squash_then_serial_second_task_does_not_restrand_first_close() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
 
-    // Task A tip.
     std::fs::write(p.join("a.rs"), "// a\n").unwrap();
     git(p, &["add", "a.rs"]);
     git(p, &["commit", "-q", "-m", "feat: task A"]);
@@ -425,7 +423,6 @@ fn live_ref_fallback_rejects_when_merge_base_unknowable() {
 fn known_unmerged_count_distinguishes_known_zero_from_unknown() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
-    // factory tip == main tip after init (no extra commits) → KnownZero.
     assert!(
         matches!(
             known_unmerged_factory_commits(p, "factory/worker", "main"),
@@ -463,7 +460,6 @@ fn rebased_awaiting_merge_anchor_proceeds_after_post_rebase_tip_integrated() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
 
-    // Task work as commit A on factory/worker.
     std::fs::write(p.join("a.rs"), "// a\n").unwrap();
     git(p, &["add", "a.rs"]);
     git(p, &["commit", "-q", "-m", "feat: task A"]);
@@ -475,7 +471,6 @@ fn rebased_awaiting_merge_anchor_proceeds_after_post_rebase_tip_integrated() {
     git(p, &["add", "other.rs"]);
     git(p, &["commit", "-q", "-m", "feat: other worker"]);
 
-    // Rebase factory/worker onto advanced main → A' (new SHA).
     git(p, &["checkout", "-q", "factory/worker"]);
     git(p, &["rebase", "-q", "main"]);
     let tip_a_prime = rev_parse_local(p, "HEAD");
@@ -493,7 +488,6 @@ fn rebased_awaiting_merge_anchor_proceeds_after_post_rebase_tip_integrated() {
         "precondition: pre-rebase A must not be an ancestor of main yet"
     );
 
-    // Integrate post-rebase tip A' into main.
     git(p, &["checkout", "-q", "main"]);
     git(
         p,
@@ -962,7 +956,6 @@ fn origin_parent_unknown_merge_base_rejects_cas_f522() {
         .args(["rm", "-rf", "--cached", "."])
         .current_dir(p)
         .output();
-    // Clear the worktree so the orphan commit is pure.
     for entry in std::fs::read_dir(p).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name();

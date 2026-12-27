@@ -119,7 +119,6 @@ pub fn format_recently_died_while_leased(
     let cutoff = Utc::now() - chrono::Duration::seconds(window_secs);
     let mut lines: Vec<String> = Vec::new();
 
-    // Prefer structured WorkerDied events.
     if let Ok(event_store) = open_event_store(cas_root) {
         if let Ok(events) = event_store.list_since(cutoff, 100) {
             for ev in events {
@@ -149,7 +148,6 @@ pub fn format_recently_died_while_leased(
                     })
                     .unwrap_or_default();
                 if held.is_empty() {
-                    // AC: died-while-leased — skip pure idle deaths.
                     continue;
                 }
                 let recovered = meta
@@ -195,8 +193,6 @@ pub fn format_recently_died_while_leased(
         }
     }
 
-    // Also surface currently-stale workers that still hold InProgress assignee
-    // (recovery not yet run) — defensive second signal.
     if let Ok(stale) = agent_store.list(Some(AgentStatus::Stale)) {
         if let Ok(task_store) = open_task_store(cas_root) {
             for agent in stale {
@@ -209,7 +205,6 @@ pub fn format_recently_died_while_leased(
                 if live_worker_names.contains(&agent.name) {
                     continue;
                 }
-                // Skip if already listed via WorkerDied event for this agent.
                 if lines.iter().any(|l| l.contains(&agent.name)) {
                     continue;
                 }
@@ -237,7 +232,6 @@ pub fn format_recently_died_while_leased(
     if lines.is_empty() {
         return String::new();
     }
-    // Dedupe by worker name line prefix.
     lines.sort();
     lines.dedup();
     format!(
@@ -703,7 +697,6 @@ mod cas_3dcb_death_relay_tests {
         assert_eq!(lease.agent_id, live_row.id);
         assert!(fixture.prompt_relays().is_empty(), "no death relay for a live worker");
 
-        // Without a live row the same expiry still parks the task (control).
         let lone = fixture.dead_worker("lone-worker", 900);
         let mut lone_task = Task::new("cas-lone-work".to_string(), "lone work".to_string());
         lone_task.status = TaskStatus::InProgress;

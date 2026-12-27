@@ -1062,8 +1062,6 @@ impl CasCore {
                 }
             } else {
                 let replacement: Vec<_> = labels.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
-                // Replace user labels without erasing finding provenance or
-                // omitted triage axes used to derive the finding's priority.
                 triaged_labels.retain(|label| label == "from-finding"
                     || ["severity:", "reach:", "journey:"].iter().any(|axis| label.starts_with(axis)));
                 for axis in ["severity:", "reach:", "journey:"] {
@@ -1375,7 +1373,6 @@ impl CasCore {
             changes.push("work_target");
         }
 
-        // Track warnings to include in response
         let mut warnings: Vec<String> = Vec::new();
         if changes.contains(&"risk") || changes.contains(&"title") {
             warnings.extend(crate::factory_build_routing::platform_prefix_warning(&task.title, &task.risk));

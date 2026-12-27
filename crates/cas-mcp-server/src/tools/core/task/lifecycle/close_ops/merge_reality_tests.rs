@@ -42,7 +42,6 @@ fn init_repo_worker_branch_empty() -> TempDir {
     git(p, &["add", "seed.txt"]);
     git(p, &["commit", "-q", "-m", "seed"]);
     git(p, &["checkout", "-q", "-b", "factory/test-worker"]);
-    // switch back to main so factory/test-worker has 0 commits beyond main
     git(p, &["checkout", "-q", "main"]);
     dir
 }
@@ -198,7 +197,6 @@ fn merged_per_task_delivery_closes_while_the_base_branch_is_unpushed_cas_8606() 
         "a merged, pushed per-task delivery must not be judged by the unpushed base branch"
     );
 
-    // Only the pushed copy remains (local per-task branch pruned).
     git(p, &["branch", "-D", "factory/test-worker-cas-8606"]);
     let pruned = check_factory_branch_merge_reality_with_delivery_mode(
         p,
@@ -268,7 +266,6 @@ fn ac3a_branch_with_unmerged_commit_proceeds() {
 #[test]
 fn ac3b_remote_ref_present_proceeds() {
     let dir = init_repo_worker_branch_empty();
-    // Manually create origin/factory/test-worker pointing to HEAD of main
     let head_sha = git_output(dir.path(), &["rev-parse", "main"]);
     git(
         dir.path(),
@@ -326,7 +323,6 @@ fn ac4_branch_absent_locally_proceeds() {
     std::fs::write(p.join("seed.txt"), "seed\n").unwrap();
     git(p, &["add", "seed.txt"]);
     git(p, &["commit", "-q", "-m", "seed"]);
-    // No factory/test-worker branch at all
     let outcome = check_factory_branch_merge_reality(p, "test-worker", "main");
     assert!(
         matches!(outcome, MergeRealityOutcome::Proceed),

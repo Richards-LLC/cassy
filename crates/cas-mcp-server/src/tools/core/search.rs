@@ -204,7 +204,6 @@ impl CasCore {
             })
             .unwrap_or_default();
 
-        // Helper to check if item tags match the filter (all filter tags must be present)
         let matches_tags = |item_tags: &[String]| -> bool {
             if tags_filter.is_empty() {
                 return true;
@@ -307,7 +306,6 @@ impl CasCore {
         let mut count = 0;
         let mut provenance_hits = Vec::new();
 
-        // Track seen qualified_names for code symbol deduplication
         let mut seen_qualified_names = std::collections::HashSet::new();
 
         for result in results.iter() {
@@ -555,7 +553,6 @@ impl CasCore {
                     let tags_ok = tags_filter.is_empty();
                     if let Some(ref code_store) = code_store {
                         if let Ok(sym) = code_store.get_symbol(&result.id) {
-                            // Deduplicate by qualified_name (same symbol indexed from different paths)
                             if !seen_qualified_names.insert(sym.qualified_name.clone()) {
                                 continue; // Skip duplicate
                             }
@@ -609,7 +606,6 @@ impl CasCore {
                     )
                 }
                 DocType::Spec => {
-                    // Specs are project-scoped
                     let scope_ok = scope_filter != ScopeFilter::Global;
                     let tags_ok = tags_filter.is_empty();
                     (

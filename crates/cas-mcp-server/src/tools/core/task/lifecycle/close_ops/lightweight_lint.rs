@@ -240,7 +240,6 @@ pub(super) fn comment_run_is_commented_out_code(comment_lines: &[String]) -> boo
         {
             return true;
         }
-        // Operators and path/call syntax.
         for token in ["=>", "->", "::", "()", "&&", "||", "==", "!=", "+=", "let "] {
             if body.contains(token) {
                 return true;
@@ -279,7 +278,6 @@ pub(super) fn comment_run_is_commented_out_code(comment_lines: &[String]) -> boo
             prose += 1;
         }
     }
-    // No signal at all → banner/box art → prose.
     if code == 0 {
         return false;
     }
@@ -338,7 +336,6 @@ pub(super) fn run_lightweight_structural_lint_at_tip(
         };
     }
 
-    //
     // `--unified=0` keeps context lines out of the consecutive-comment check.
     let diff_text = if let Some(parent) = committed_range_parent {
         if !is_safe_git_refname(parent) {
@@ -471,9 +468,6 @@ pub(super) fn run_lightweight_structural_lint_at_tip(
         }
     }
 
-    // Check 3: commented-out code blocks > 5 consecutive comment lines.
-    // Heuristic: 6 or more consecutive lines that (a) start with '//',
-    // (b) are not doc comments ('///' / '//!') or copyright headers, and
     {
         fn flush_comment_run(
             violations: &mut Vec<String>,

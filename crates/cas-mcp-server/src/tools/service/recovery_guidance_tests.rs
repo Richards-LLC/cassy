@@ -151,7 +151,6 @@ async fn recovery_guidance_named_recipient_is_not_the_callers_harness() {
         None
     );
     assert_eq!(service.inner.recipient_guidance_prefix("absent"), None);
-    // The caller still receives its own executable recovery action.
     let error = service
         .task(Parameters(
             serde_json::from_value(serde_json::json!({"action":"show"})).unwrap(),

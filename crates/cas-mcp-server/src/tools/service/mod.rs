@@ -53,7 +53,6 @@ fn service_ui_host() -> &'static dyn ServiceUiHooks {
         .expect("Cassy MCP service UI host is not installed")
 }
 
-// Re-export types from cas-mcp for MCP tool parameters
 pub use cas_mcp::{
     AgentRequest, ArtifactRequest, CoordinationRequest, ExecuteRequest, FactoryRequest,
     KnowledgeRequest, MemoryRequest, PatternRequest, RuleRequest, SearchContextRequest,
@@ -670,7 +669,6 @@ impl CasService {
         Parameters(req): Parameters<CoordinationRequest>,
     ) -> Result<CallToolResult, McpError> {
         let action = canonical_coordination_action(&req.action).to_string();
-        // Only agent actions dispatch here; retired factory routes fail before mutation.
         let result = match action.as_str() {
             agent if cas_mcp::actions::COORDINATION_ACTIONS.contains(&agent) => {
                 self.coordination_dispatch(req).await
@@ -1387,7 +1385,6 @@ impl CasService {
                 | "lease_history" | "queue_notify" | "queue_poll" | "queue_peek"
                 | "queue_ack" | "inbox_poll" | "message" | "interrupt" | "message_ack"
                 | "message_status" => {
-                    // `interrupt` is sugar for `message` with urgent=true.
                     let agent_req = if action == "interrupt" {
                         let mut r = req.to_agent_request("message");
                         r.urgent = Some(true);
@@ -1623,7 +1620,6 @@ impl CasService {
                 );
             }
 
-            // Track with domain-specific tool name for backwards-compatible telemetry
             let domain = if action.starts_with("worktree_") {
                 "worktree"
             } else if matches!(

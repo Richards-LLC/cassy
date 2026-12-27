@@ -895,7 +895,6 @@ impl CasService {
                         String::new()
                     } else {
                         opencode_observation.as_ref().map_or_else(
-                            // The status line below gives the reason.
                             || "\n    OpenCode export: no recorded session".to_string(),
                             |observation| {
                                 crate::tools::service::opencode_liveness::export_session(
@@ -1671,7 +1670,6 @@ impl CasService {
 
         let mut output = String::from("My Factory Context\n==================\n\n");
 
-        // Agent info
         let role_str = match agent.role {
             AgentRole::Worker => "Worker",
             AgentRole::Supervisor => "Supervisor",
@@ -1692,7 +1690,6 @@ impl CasService {
             bound_path.as_deref(),
         ));
 
-        // Current task(s)
         let leases = agent_store.list_agent_leases(&agent_id).unwrap_or_default();
         if leases.is_empty() {
             output.push_str("\n**Current Task**: None (idle)\n");

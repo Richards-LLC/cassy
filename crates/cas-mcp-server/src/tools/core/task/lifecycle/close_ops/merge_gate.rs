@@ -411,17 +411,8 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         return MergeStateGateOutcome::Proceed;
     }
 
-    // A local branch ref can lag the remote-tracking ref after a merge in another clone.
-    //
-    // Best-effort `git fetch` first (refreshes `origin/<parent_branch>`
-    // if a remote is configured and reachable); any failure — no
-    // `origin` remote, offline, auth prompt suppressed via
-    // `GIT_TERMINAL_PROMPT=0` — is swallowed and we fall back to
-    // whatever `origin/<parent_branch>` already resolves to locally (or
-    // nothing, if it never existed). This mirrors the graceful-
-    // degradation posture of every other gate in this file: an
-    // unreachable/unconfigured origin is not treated as evidence of
-    // non-integration, just as "nothing extra to check."
+    // A local branch ref can lag a merge made in another clone.
+    // A successful Git fetch can refresh the tracking ref without advancing the local branch.
     if !local_merge {
         refresh(&mut origin_fetch_attempted);
     }

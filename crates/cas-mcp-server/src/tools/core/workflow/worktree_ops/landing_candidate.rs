@@ -865,7 +865,6 @@ impl Engine<'_> {
             && self.runs(&red.head).is_some_and(|runs| {
                 matches!(landing_receipt::judge(self.policy, &runs), Jobs::Pending { .. } | Jobs::Complete { .. })
             })));
-        // The members, `reproof` and `republished` of a candidate this pass owes.
         let mut next = None;
         if let Some(candidate) = state.candidate.take() {
             let head = candidate.head().to_string();
@@ -1173,7 +1172,6 @@ impl Engine<'_> {
         }
         if let Some(unbuilt) = state.unbuilt.iter().find(|unbuilt| own(&unbuilt.member)) {
             let code = match unbuilt.cause {
-                // Only the delivery's own worker can resolve it.
                 Cause::Conflict => return Err(refused(code::CONFLICT, format!(
                     "{} No merge was attempted. Fix that, then retry worktree_merge, which builds the candidate again.",
                     unbuilt.explain(self.target),
@@ -1640,7 +1638,6 @@ mod tests {
             fixture.base = fixture.commit("base.rs", "// base\n");
             fixture.git(&["push", "-q", "origin", "main"]);
             fixture.git(&["switch", "-q", "--detach"]);
-            // The queue's notices go to a live supervisor.
             let lead = cas_types::Agent::new_with_role("lead".into(), "lead".into(), cas_types::AgentRole::Supervisor);
             crate::store::open_agent_store(&fixture.root).unwrap().register(&lead).unwrap();
             fixture
@@ -1867,7 +1864,6 @@ mod tests {
             proof(&policy, &runs, now - chrono::Duration::minutes(13))
         };
         let (seconds, past_grace) = (chrono::Duration::seconds(4), chrono::Duration::minutes(11));
-        // The fan-in job is listed last.
         let mut absent = complete();
         absent.pop();
         assert!(matches!(judged(&absent, seconds), Proof::Running { .. }));

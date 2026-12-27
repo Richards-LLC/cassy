@@ -1587,7 +1587,6 @@ impl CasService {
             )
         })?;
 
-        // Validate target is an owned worker when supervisor scoping applies
         if target != "all_workers" && target != "supervisor" {
             if let Some(owned) = supervisor_owned_workers() {
                 if !owned.contains(&target) {
@@ -2267,7 +2266,6 @@ mod tests {
             "test summary",
         )
         .with_session(session_id);
-        // Back-date `created_at` by `age_secs` seconds to simulate historical events.
         e.created_at = chrono::Utc::now() - chrono::Duration::seconds(age_secs);
         e
     }
@@ -2281,7 +2279,6 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let dir = tmp.path();
 
-        // Init
         Command::new("git")
             .args(["init", "-b", "main"])
             .current_dir(dir)
@@ -2298,7 +2295,6 @@ mod tests {
             .output()
             .unwrap();
 
-        // Initial commit on main
         std::fs::write(dir.join("README"), "init").unwrap();
         Command::new("git")
             .args(["add", "README"])

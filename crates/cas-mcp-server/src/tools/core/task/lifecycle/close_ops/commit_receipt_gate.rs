@@ -3,9 +3,6 @@ use super::*;
 
 pub use cas_landing::landed_commit::{commit_is_merged_into_parent, find_squash_tree_match};
 
-/// One row in the epic_status diagnostic / epic-close gate report.
-///
-
 /// Outcome of the cas-ee2b zero-commit ambiguity gate (case 3).
 #[derive(Debug)]
 pub enum ZeroCommitCloseOutcome {
@@ -1139,14 +1136,12 @@ pub fn check_zero_commit_close(
     commit_receipt_window: Option<&TaskCommitReceiptWindow>,
 ) -> ZeroCommitCloseOutcome {
     // gate[G-82 park integrity]: Zero-commit / no-diff ambiguity on a code task
-    // Not a code-expecting task type → no ambiguity.
     if !matches!(
         task_type,
         TaskType::Bug | TaskType::Feature | TaskType::Task
     ) {
         return ZeroCommitCloseOutcome::Proceed;
     }
-    // execution_note is set → worker explicitly signalled the no-code intent.
     if execution_note.is_some() {
         return ZeroCommitCloseOutcome::Proceed;
     }
@@ -1159,8 +1154,6 @@ pub fn check_zero_commit_close(
         if has_diff {
             return ZeroCommitCloseOutcome::Proceed;
         }
-        // Case 3b: commit(s) exist but the diff vs parent is empty — a
-        // sync/merge-only close.
         if let Some(outcome) = resolve_merge_evidence(
             worker_worktree_path,
             task_id,
@@ -1224,7 +1217,6 @@ pub fn check_zero_commit_close(
     ) {
         return outcome;
     }
-    // Case 3: ambiguous zero-commit close.
     let task_type_str = format!("{task_type:?}").to_lowercase();
     let wt_display = worker_worktree_path.display();
     ZeroCommitCloseOutcome::AmbiguousCodeTask(crate::gates::tag("G-82", format!(

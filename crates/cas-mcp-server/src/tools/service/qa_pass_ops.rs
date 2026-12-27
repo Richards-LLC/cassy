@@ -541,7 +541,6 @@ impl CasService {
                 },
             };
             if let Some(existing) = existing {
-                // A matched GitHub issue is named, not linked: it is no task.
                 if store.get(&existing).is_ok() {
                     let related =
                         Dependency::new(existing.clone(), delivery.id.clone(), DependencyType::Related);

@@ -866,7 +866,6 @@ fn last_worker_activity_returns_freshest_event() {
 #[test]
 fn last_worker_activity_with_transcript_codex_no_events_uses_transcript_mtime() {
     let tmp = tempfile::NamedTempFile::new().expect("tempfile");
-    // Freshly created/touched -> mtime age ~0s.
     let got = last_worker_activity_secs_with_transcript(
         &[],
         "agent-codex",
@@ -1043,7 +1042,6 @@ fn last_worker_activity_with_transcript_grok_prefers_fresher_signals_json_siblin
     let updates = tmp.path().join("updates.jsonl");
     let signals = tmp.path().join("signals.json");
     std::fs::write(&updates, b"{}").unwrap();
-    // Stale updates.jsonl...
     let old_mtime = filetime::FileTime::from_system_time(
         std::time::SystemTime::now() - std::time::Duration::from_secs(20 * 60),
     );
@@ -1190,7 +1188,6 @@ fn has_recent_worker_io_activity_no_session_id_does_not_match() {
         "ses-abc-123", // entity_id carries the name, but session_id is None
         "edited foo.rs",
     );
-    // session_id is None by default from Event::new
     assert!(
         !has_recent_worker_io_activity(&[e], "ses-abc-123"),
         "event without session_id must not match (matching is by session_id, not entity_id)"

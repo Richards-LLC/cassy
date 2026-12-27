@@ -367,8 +367,6 @@ impl CasCore {
                         ))));
                     }
                     Ok(None) | Ok(Some(_)) => {
-                        //
-                        // No worker-supplied review envelope is accepted; use the standard verification jail.
                         // Capture the repository boundary before mutating the task
                         // or its lease. If Git inspection fails, the close remains
                         // failure-atomic instead of leaving a pending task without a
@@ -936,14 +934,11 @@ impl CasCore {
             }
         }
 
-        // Check for worktree that needs merging (only for epics or tasks with worktrees)
-        // This check happens AFTER verification passes
         if close_disposition.requires_delivery_gates()
             && let Some(worktree_id) = &task.worktree_id
         {
             let config = self.load_config();
 
-            // Only trigger jail if worktrees are enabled and require_merge_on_epic_close is true
             let should_check_worktree = config
                 .worktrees
                 .as_ref()
@@ -953,8 +948,6 @@ impl CasCore {
             if should_check_worktree {
                 if let Ok(wt_store) = self.open_worktree_store() {
                     if let Ok(worktree) = wt_store.get(worktree_id) {
-                        // Check if worktree still exists, is active, and hasn't been merged
-                        // Skip jail if: removed, merged status, or has merged_at timestamp
                         let needs_merge = worktree.removed_at.is_none()
                             && worktree.status == WorktreeStatus::Active
                             && worktree.merged_at.is_none();
@@ -998,16 +991,6 @@ impl CasCore {
             }
         }
 
-        //
-        // `resolve_worker_worktree_path` returns `None` for non-isolated
-        // tasks, and both gates below key off that Option to decide
-        // whether to fire at all. For non-isolated tasks the close
-        // path relies on structural lint and verification (task-verifier) as
-        // the quality bar — those gates operate on commits and repository
-        // state, not on an envelope supplied by the worker.
-        // Supervisor overrides affect only the explicitly documented
-        // verification and tmpfs-proof exceptions. Delivery-state gates
-        // remain mandatory for every delivered close.
         let bypass_close_gates = !close_disposition.requires_delivery_gates();
         // Explicit work targets opt into a fail-closed executable gate on
         // every close path, independent of review owner/depth/bypass. This
@@ -1044,22 +1027,7 @@ impl CasCore {
             None
         };
 
-        //
-        // The gate runs `git status --porcelain` scoped to the worker's
-        // own worktree. Any non-`??` status line counts as uncommitted
-        // tracked work — untracked files (`??`) are ignored because
-        // they never belonged to the task in the first place.
-        //
-        // Scope: tasks with a resolved worker worktree only. Non-
-        // isolated tasks skip this gate entirely per the comment above.
-        //
-        // Supervisors can explicitly override this gate with
-        // `supervisor_override=true`, while non-supervisors get a hard reject
-        // pointing them at the dirty files.
-        //
-        // Graceful degradation: if the worktree path is not a git repo
-        // or git fails, the check silently no-ops. The gate is advisory
-        // when git state is unknowable.
+        // Git porcelain marks untracked paths with `??`. Only tracked dirt blocks here.
         if !bypass_close_gates {
             if let Some(worker_wt) = worker_worktree_path.as_ref() {
                 let receipt = clean_tree_receipt(worker_wt);
@@ -1124,9 +1092,6 @@ impl CasCore {
             }
         }
 
-        // Resolve the effective committed-change signal used by the remaining
-        // structural and delivery checks. The multi-persona review envelope is
-        // no longer part of the close request or close gate.
         let receipt_has_reviewable = delivery_receipt.is_some_and(|receipt| {
             commit_receipt_window.as_ref().is_some_and(|window| {
                 task_attribution::paths(
@@ -1522,15 +1487,6 @@ impl CasCore {
             }
         }
 
-        //
-        // Skip conditions mirror the ordinary close gate:
-        //   * Epic tasks — not a per-worker task.
-        //   * `execution_note = "additive-only"` — no commit expected by spec.
-        //   * `bypass_close_gates` — this close disposition has no delivery.
-        //   * `!effective_has_reviewable` — zero diff; no commits needed.
-        //   * `task.assignee.is_none()` — orphaned task; nothing to check.
-        //   * Non-factory caller (`!is_factory_worker`) — supervisors are
-        //     exempt because they may close on behalf of a worker.
         if is_factory_worker
             && task.task_type != TaskType::Epic
             && task.execution_note.as_deref() != Some("additive-only")
@@ -1649,7 +1605,6 @@ impl CasCore {
             crate::cloud::peer_mailbox::train_parks::authorize(&self.cas_root,&task,&actor).map_err(|e| Self::error(ErrorCode::INVALID_REQUEST,e))?;
             crate::cloud::peer_mailbox::train_parks::require_admitted(&self.cas_root,&task).map_err(|e| Self::error(ErrorCode::INVALID_REQUEST,e))?;
         }
-        // Proceed with close
         let now = chrono::Utc::now();
         let old_status_for_lifecycle = task.status;
         task.status = TaskStatus::Closed;
@@ -1681,7 +1636,6 @@ impl CasCore {
                 ))
                 .chain(task.deliverables.parked_branch.take())
                 .collect();
-            // Nothing of the task's own is parked, so no conflict is either.
             task.deliverables.merge_conflicted = false;
             if !retired.is_empty() {
                 let note = format!(
@@ -2193,7 +2147,6 @@ impl CasCore {
             }
         }
 
-        // Track epic completion with subtask count and duration
         if task.task_type == TaskType::Epic {
             let subtasks = task_store.get_subtasks(&req.id).unwrap_or_default();
             let duration_mins = task
@@ -2204,7 +2157,6 @@ impl CasCore {
             crate::telemetry::track_epic_completed(subtasks.len(), duration_mins);
         }
 
-        // Release any lease on this task (regardless of who owns it)
         let lease_msg = if let Ok(agent_store) = self.open_agent_store() {
             match agent_store.release_lease_for_task(&req.id, "Task closed") {
                 Ok(true) => " (lease released)",
@@ -2239,7 +2191,6 @@ impl CasCore {
         };
         let verification_note = format!("{verification_note}{}", assignee_state.assignee_suffix());
 
-        // Note about worktree status (merge already handled by worktree-merger agent)
         let worktree_msg = if let Some(worktree_id) = &task.worktree_id {
             if let Ok(wt_store) = self.open_worktree_store() {
                 if let Ok(worktree) = wt_store.get(worktree_id) {
@@ -2276,7 +2227,6 @@ impl CasCore {
                         let all_closed = subtasks.iter().all(Task::is_terminal);
 
                         if all_closed && !subtasks.is_empty() {
-                            // In factory mode, workers shouldn't close epics - supervisor handles that
                             let is_factory_worker = crate::harness_policy::is_worker_from_env();
 
                             if is_factory_worker && !crate::release_reconcile::active() {

@@ -1360,7 +1360,6 @@ impl CasService {
             use crate::store::{open_agent_store, open_task_store};
             use cas_types::{AgentRole, TaskStatus};
 
-            // Prefer typed role from agent store when available.
             let source_role_for_halt = agent_from_store
                 .as_ref()
                 .map(|a| a.role.to_string())
@@ -1528,7 +1527,6 @@ impl CasService {
                             );
                         }
                         if let Err(e) = agent_store.update_if_current(&read, &agent) {
-                            // Compensate any prior successful writes.
                             for prev in halt_compensation.drain(..) {
                                 let _ = agent_store.update_if_current(&prev, &prev);
                             }
@@ -1930,7 +1928,6 @@ impl CasService {
             "prompt_queue enqueue resolved"
         );
 
-        // Notify daemon that prompt queue has new data (best-effort)
         if !duplicate_suppressed {
             let notify_started = std::time::Instant::now();
             let notify_outcome = cas_factory::notify_daemon(&self.inner.cas_root);
@@ -2082,7 +2079,6 @@ impl CasService {
                     "queued #{message_id} → {resolved_target}: no wake requested; read at its next turn. \
                      If the supervisor must act, send that step with kind=ask{supervisor_copy_suffix}"
                 ),
-                // Review L6: the settle window ended before the daemon decided.
                 _ if no_decision_yet => format!(
                     "queued #{message_id} → {resolved_target} (no decision yet)\
                      {supervisor_copy_suffix}"

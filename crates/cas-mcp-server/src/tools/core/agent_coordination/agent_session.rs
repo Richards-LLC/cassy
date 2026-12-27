@@ -95,7 +95,6 @@ impl CasCore {
             public_registration_hints(Some(&req.agent_type))?;
         let agent_name = req.name.clone();
 
-        // Use explicit type/role hints when provided.
         let id = self.register_agent_with_hints(
             session_id,
             req.name,
@@ -191,7 +190,6 @@ impl CasCore {
             duration_ms: None,
         };
 
-        // Use hook handler for session start side effects
         let output = handle_session_start(&input, Some(&self.cas_root)).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to start session: {e}")),

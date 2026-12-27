@@ -516,7 +516,6 @@ impl CasCore {
             handoff::tag_new_handoff(&mut tags, session_role.as_deref())
         });
 
-        // Auto-detect branch for worktree scoping
         let branch = self.current_worktree_branch();
 
         let valid_from = req.valid_from.and_then(|s| {
@@ -723,7 +722,6 @@ impl CasCore {
                         }
                         tags.push(format!("related:{}", link.slug));
                         linked_slugs.push(link.slug.clone());
-                        // Add the reverse link to the existing memory.
                         let marker = format!("related:{id}");
                         if !other.tags.contains(&marker) {
                             other.tags.push(marker);
@@ -769,7 +767,6 @@ impl CasCore {
             harmful_count: 0,
             last_accessed: None,
             archived: false,
-            // Preserve author session provenance for the entry audit trail.
             session_id: self.get_agent_id().ok(),
             source_tool: Some("mcp".to_string()),
             pending_extraction: false,
@@ -1037,7 +1034,6 @@ impl CasCore {
             .filter(|(_, entry)| recall.legacy_visible(entry))
             .filter(|(_, e)| {
                 match (&current_branch, &e.branch) {
-                    // In a worktree: show entries from this branch or unscoped entries
                     (Some(cb), Some(eb)) => cb == eb,
                     (Some(_), None) => true, // Unscoped entries visible in all worktrees
                     // Not in a worktree: show all entries
@@ -1141,7 +1137,6 @@ impl CasCore {
             .into_iter()
             .filter(|e| {
                 match (&current_branch, &e.branch) {
-                    // In a worktree: show entries from this branch or unscoped entries
                     (Some(cb), Some(eb)) => cb == eb,
                     (Some(_), None) => true, // Unscoped entries visible in all worktrees
                     // Not in a worktree: show all entries
@@ -1176,7 +1171,6 @@ impl CasCore {
             entries.retain(|e| e.team_id.as_ref() == Some(team_id));
         }
 
-        // Apply sorting
         let sort_opts =
             EntrySortOptions::from_params(req.sort.as_deref(), req.sort_order.as_deref());
 
@@ -1188,7 +1182,6 @@ impl CasCore {
                 });
             }
             EntrySortField::Updated => {
-                // Use last_accessed as "updated" time, falling back to created
                 entries.sort_by(|a, b| {
                     let a_time = a.last_accessed.or_else(|| a.known_creation());
                     let b_time = b.last_accessed.or_else(|| b.known_creation());
@@ -1265,8 +1258,6 @@ impl CasCore {
             })?;
         }
 
-        // Also clean up an already-archived entry: an older failed post-write
-        // read could have left its live search document behind.
         if let Ok(search) = self.open_search_index() {
             let _ = search.delete(&req.id);
         }
@@ -1297,7 +1288,6 @@ impl CasCore {
         })?;
         entry.archived = false;
 
-        // Re-add to search index
         if let Ok(search) = self.open_search_index() {
             let _ = search.index_entry(&entry);
         }

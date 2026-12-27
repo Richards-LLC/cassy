@@ -1969,7 +1969,6 @@ mod tests {
         let error = resolve_mcp_serve_root().unwrap_err();
     }
 
-    /// A QA sandbox refuses an inherited live CAS_ROOT and serves its own store.
     #[test]
     fn qa_sandbox_refuses_a_store_outside_its_scratch_directory() {
         let live = TempDir::new().unwrap();

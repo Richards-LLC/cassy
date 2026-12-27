@@ -78,7 +78,6 @@ impl CasService {
         self.inner.worktree_status().await
     }
 
-    // Verification implementations
     pub(super) async fn verification_add(
         &self,
         req: VerificationRequest,
@@ -162,7 +161,6 @@ impl CasService {
             .await
     }
 
-    // Team implementations
     pub(super) async fn team_list(&self, _req: TeamRequest) -> Result<CallToolResult, McpError> {
         {
             use crate::cloud::CloudConfig;
@@ -184,7 +182,6 @@ impl CasService {
                 ));
             }
 
-            // Shows the currently configured team from local config
             let mut output = String::from("Configured Team:\n\n");
 
             if let (Some(team_id), Some(team_slug)) =
@@ -395,7 +392,6 @@ impl CasService {
                 .or(cloud_config.team_id.clone())
                 .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, "team_id required"))?;
 
-            // Open stores
             let store = open_store(&self.inner.cas_root).map_err(|e| {
                 Self::error(
                     ErrorCode::INTERNAL_ERROR,
@@ -438,7 +434,6 @@ impl CasService {
                 &self.inner.cas_root,
             );
 
-            // Push first, then pull
             let mut output = format!("Team sync for {team_id}\n\n");
 
             output.push_str("Pushing local changes...\n");

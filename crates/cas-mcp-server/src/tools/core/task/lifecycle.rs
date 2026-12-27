@@ -799,7 +799,6 @@ impl CasCore {
                                 let _ = task_store.update(&updated_task);
                             }
 
-                            // Push to origin only when explicitly enabled
                             let push_enabled = std::env::var("CAS_PUSH_EPIC_BRANCH")
                                 .map(|v| {
                                     let v = v.to_ascii_lowercase();
@@ -858,7 +857,6 @@ impl CasCore {
                             ))
                         }
                         Err(e) => {
-                            // The epic stands without a branch; say so.
                             Some(format!("\n\n⚠️ No epic branch was created: {e}"))
                         }
                     }
@@ -1966,7 +1964,6 @@ impl CasCore {
         if let Ok(deps) = task_store.get_dependencies(&req.id) {
             for dep in deps {
                 if dep.dep_type == crate::types::DependencyType::ParentChild {
-                    // This task is a subtask - dep.to_id is the parent epic
                     if let Ok(parent) = task_store.get(&dep.to_id) {
                         if parent.task_type == crate::types::TaskType::Epic {
                             let _ = agent_store.add_working_epic(&agent_id, &parent.id);
@@ -1992,7 +1989,6 @@ impl CasCore {
                             // Epic ownership logic - only for supervisors, not workers
                             // Workers just execute their assigned tasks; supervisors own the epic
                             if !is_worker {
-                                // Auto-start epic if not already in progress
                                 let epic_was_started = if parent.status != TaskStatus::InProgress {
                                     let mut parent_mut = parent.clone();
                                     parent_mut.status = TaskStatus::InProgress;
@@ -2002,7 +1998,6 @@ impl CasCore {
                                     false
                                 };
 
-                                // Claim epic for this agent (they now own the entire epic)
                                 let epic_claim_status = match agent_store.try_claim(
                                     &parent.id,
                                     &agent_id,
@@ -2054,7 +2049,6 @@ impl CasCore {
                                 }
                             }
 
-                            // Look up the parent epic's worktree
                             if let Some(ref worktree_id) = parent.worktree_id {
                                 if let Ok(wt_store) = self.open_worktree_store() {
                                     if let Ok(worktree) = wt_store.get(worktree_id) {
@@ -2102,7 +2096,6 @@ impl CasCore {
                         ))
                     }
                     Err(e) => {
-                        // Log but continue - worktree is optional enhancement
                         serve_stderr!("Warning: Failed to create worktree: {e}");
                         None
                     }
@@ -2278,7 +2271,6 @@ impl CasCore {
             .map(|a| a.name)
             .unwrap_or_else(|_| agent_id.clone());
 
-        // For subtasks, show parent epic's worktree; for epics, show newly created worktree
         let wt_info = parent_worktree_info.or(worktree_info).unwrap_or_default();
 
         let _ = crate::config::operator_policy::append_factory_session_event(

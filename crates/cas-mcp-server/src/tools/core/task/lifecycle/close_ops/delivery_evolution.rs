@@ -545,7 +545,6 @@ fn lexemes(line: &str) -> Vec<&str> {
 }
 
 fn lexical_edits(base: &[&str], changed: &[&str]) -> Option<Vec<LexicalEdit>> {
-    // Bound memory and reject ambiguous/oversized evidence conservatively.
     if (base.len() + 1).checked_mul(changed.len() + 1)? > 1_000_000 {
         return None;
     }

@@ -514,7 +514,6 @@ mod cas_20ac_ack_tests {
             cas_store::ConfirmationSource::ExplicitAck
         );
 
-        // Shared helper is idempotent, matching both public ACK actions.
         let repeated = acknowledge_linked_lifecycle_notification(temp.path(), durable_id)
             .expect("repeat ack")
             .expect("lifecycle row");

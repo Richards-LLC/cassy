@@ -534,14 +534,12 @@ fn collect_git_status_degrades_on_non_git_dir() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     // Plain dir with no git repo — all fields must be sentinels, no panic.
     let status = collect_worker_git_status(tmp.path());
-    // branch and head_sha degrade to "?" (not empty, not a real branch name)
     assert!(
         status.branch == "?" || !status.branch.contains("fatal"),
         "non-git dir must not propagate git error messages: '{}'",
         status.branch
     );
     assert_eq!(status.pr_url, WorkerPrUrl::Unknown("branch unknown"));
-    // No panics is the primary assertion — the above implicitly proves it.
 }
 
 /// AC1 (format): dirty/not-pushed state is conveyed clearly.

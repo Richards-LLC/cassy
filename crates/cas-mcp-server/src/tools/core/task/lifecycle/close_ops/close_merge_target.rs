@@ -145,8 +145,6 @@ pub(crate) fn check_factory_branch_merge_reality_with_delivery_mode(
         return MergeRealityOutcome::Proceed;
     }
 
-    // Branch exists + 0 commits beyond parent + no remote push evidence.
-    // The worker's commits almost certainly landed on the wrong branch.
     let tool_prefix = crate::tools::core::guidance::caller_prefix();
     let task_id = task_id.unwrap_or("<task-id>");
     let local_merge = delivery_mode == cas_types::DeliveryMode::LocalMerge;

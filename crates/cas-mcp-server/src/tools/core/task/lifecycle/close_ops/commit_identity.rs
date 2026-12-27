@@ -383,11 +383,9 @@ pub(crate) fn classify_commit_receipt(
     else {
         return ReceiptProvenance::Unknown;
     };
-    // 1. Does the receipt actually carry this worker's work?
     if !git_commit_is_ancestor(worker_worktree, head, &resolved) {
         return ReceiptProvenance::Unknown;
     }
-    // 2. Is it integrated? Prefer naming the target ref it landed on.
     let target = target_branch.trim();
     let candidates = [target.to_string(), format!("origin/{target}")];
     for candidate in candidates.iter().filter(|c| !c.trim().is_empty()) {

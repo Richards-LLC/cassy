@@ -249,7 +249,6 @@ pub(super) fn format_undelivered_relay_detail_at(
         }
     }
     if !stale.is_empty() {
-        // Review M2: at most a handful of commands on one status line.
         const STALE_ACK_HINTS: usize = 5;
         let ack_ids = stale
             .iter()

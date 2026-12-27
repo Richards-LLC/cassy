@@ -51,7 +51,6 @@ impl CasService {
         new_spec.version = old_spec.version + 1;
         new_spec.updated_at = Utc::now();
 
-        // Mark old spec as superseded
         old_spec.status = SpecStatus::Superseded;
         old_spec.updated_at = Utc::now();
 
@@ -249,7 +248,6 @@ impl CasService {
         let mut sorted_specs = specs;
         sorted_specs.sort_by(|a, b| {
             use cas_types::SpecStatus;
-            // Approved specs first
             let a_approved = matches!(a.status, SpecStatus::Approved);
             let b_approved = matches!(b.status, SpecStatus::Approved);
             match (a_approved, b_approved) {
@@ -274,7 +272,6 @@ impl CasService {
             }
         }
 
-        // Include full details of the first (recommended) spec
         if let Some(spec) = sorted_specs.first() {
             output.push_str(&format!(
                 "\n## Recommended Spec: {} (v{})\n\n",
@@ -346,7 +343,6 @@ impl CasService {
                             .collect();
                     }
                 }
-                // Fall back to comma-separated
                 trimmed
                     .split(',')
                     .map(|item| item.trim().to_string())

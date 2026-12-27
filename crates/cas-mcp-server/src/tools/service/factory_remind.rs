@@ -289,12 +289,10 @@ impl CasService {
             return Ok((supervisor.agent_id, supervisor.name));
         }
 
-        // Try exact ID match first
         if let Ok(agent) = store.get(target) {
             return Ok((agent.id, agent.name));
         }
 
-        // Look up by name among active/idle agents
         let agents = store.list(None).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -696,7 +694,6 @@ impl CasService {
             )
         })?;
 
-        // Also get reminders targeting me (set by other agents)
         let targeting_me = store.list_pending_for_target(&my_id).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,

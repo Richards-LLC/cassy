@@ -1298,12 +1298,6 @@ pub fn collect_epic_branch_statuses_with_options(
         {
             unmerged_count = unmerged_count.max(1);
         }
-        // So fall back to the same question one level down: does the branch
-        // still deliver anything the target does not already have? Only a
-        // positive CONTENT-PRESENT answer clears the child. BehindTarget
-        // and Unknown deliberately keep blocking — being behind is not
-        // proof that nothing was lost, and this guard must stay fail-closed
-        // even while it stops issuing destructive advice.
         if unmerged_count > 0
             && dropped_paths.is_empty()
             && content_check_error.is_none()

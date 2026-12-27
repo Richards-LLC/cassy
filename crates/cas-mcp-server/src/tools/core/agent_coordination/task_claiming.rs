@@ -100,7 +100,6 @@ impl CasCore {
                     .map(|a| !cas_runtime::agent_liveness::holds_its_work(&a))
                     .unwrap_or(true) // assignee not found → treat as inactive
             } else {
-                // No assignee at all → treat as orphaned
                 true
             };
 
@@ -122,7 +121,6 @@ impl CasCore {
             }
         }
 
-        // Auto-assign to supervisor if task is unassigned (epics or orphaned tasks)
         let mut task = task;
         if task.assignee.is_none() && is_supervisor {
             super::super::task::repeat_review::require_review(&self.cas_root, &task.id)?;
@@ -166,7 +164,6 @@ impl CasCore {
 
                 if can_reclaim {
                     super::super::task::repeat_review::require_review(&self.cas_root, &task.id)?;
-                    // Re-assign orphaned task to supervisor
                     task.assignee = Some(agent_name.clone());
                     task.updated_at = chrono::Utc::now();
                     let timestamp = task.updated_at.format("%Y-%m-%d %H:%M");
@@ -180,7 +177,6 @@ impl CasCore {
                     }
                     save(&task)?;
 
-                    // Release stale lease held by dead worker
                     let lease_owner = super::super::task::resolve_agent_identity(
                         agent_store.as_ref(),
                         &prev_assignee,
@@ -370,12 +366,10 @@ impl CasCore {
                                         }
                                     }
 
-                                    // Look up the parent epic's worktree and claim exclusive lock
                                     if let Some(ref worktree_id) = parent.worktree_id {
                                         if let Ok(wt_store) = self.open_worktree_store() {
                                             if let Ok(worktree) = wt_store.get(worktree_id) {
                                                 if worktree.path.exists() {
-                                                    // Try to claim the worktree lease for exclusive access
                                                     let wt_claim_result = agent_store
                                                         .try_claim_worktree(
                                                             worktree_id,
@@ -495,7 +489,6 @@ impl CasCore {
         let agent_store = self.open_agent_store()?;
         let task_store = self.open_task_store()?;
 
-        // Get the registered agent ID (matches how claim works)
         let agent_id = self.get_agent_id()?;
 
         let caller = agent_store.get(&agent_id).ok();
@@ -995,7 +988,6 @@ impl CasCore {
         let agent_store = self.open_agent_store()?;
         let task_store = self.open_task_store()?;
 
-        // Use registered agent ID (fail if not registered)
         let agent_id = self
             .agent_id
             .get()
@@ -1136,10 +1128,8 @@ impl CasCore {
         } else {
             format!("{} (given as {})", target_agent.name, req.to_agent.trim())
         };
-        // Add handoff note (plus supervisor-override audit entry when applicable) to task
         let timestamp = chrono::Utc::now().format("%Y-%m-%d %H:%M");
         let handoff_note = if let Some(prior_holder) = &prior_lease_holder {
-            // Supervisor force-transfer: include audit information.
             let note_suffix = req
                 .note
                 .as_deref()
@@ -1308,7 +1298,6 @@ impl CasCore {
         let agent_store = self.open_agent_store()?;
         let task_store = self.open_task_store()?;
 
-        // Use the current Cassy agent identity (session-based in factory/Codex mode).
         let agent_id = self.get_agent_id()?;
         let agent_name = agent_store
             .get(&agent_id)
@@ -1351,7 +1340,6 @@ impl CasCore {
             })
             .collect();
 
-        // Show highest-priority tasks first.
         assigned.sort_by(|a, b| a.priority.0.cmp(&b.priority.0));
         let limit = req.limit.unwrap_or(20);
 

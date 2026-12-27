@@ -118,7 +118,6 @@ fn lifecycle_prompt_source_encodes_wake_eligibility() {
     let fyi = lifecycle_prompt_source(LifecycleTransition::Closed, 7);
     assert_eq!(fyi, "lifecycle:7");
     assert!(!is_lifecycle_wake_source(&fyi));
-    // The non-waking form must not be a prefix-match false positive.
     assert!(!is_lifecycle_wake_source("lifecycle:70"));
 }
 
@@ -487,7 +486,6 @@ fn missing_prompt_queue_leaves_durable_unmarked() {
     );
     assert_eq!(pq.pending_count().unwrap(), 1);
 
-    // Second drain: no duplicate prompt.
     let report2 = drain_lifecycle_outbox(&sq, &pq, 10).unwrap();
     assert_eq!(report2.attempted, 0);
     assert_eq!(pq.pending_count().unwrap(), 1);
@@ -1364,7 +1362,6 @@ fn durable_without_prompt_recovers_exactly_once_on_replay() {
     );
     assert_eq!(pq.pending_count().unwrap(), 1);
 
-    // Third call: fully complete — no additional prompt row.
     let r3 = emit_task_lifecycle_transition(
         &sq,
         Some(&pq as &dyn PromptQueueStore),

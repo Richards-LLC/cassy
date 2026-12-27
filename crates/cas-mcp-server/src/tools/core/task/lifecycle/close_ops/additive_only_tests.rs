@@ -186,7 +186,6 @@ fn clean_tree_receipt_names_head_claim_mismatch() {
     let receipt = clean_tree_receipt(repo.path());
     let head = receipt.head.clone().expect("HEAD must resolve");
 
-    // A full-length SHA that is not HEAD.
     let bogus = "0".repeat(head.len());
     let note = receipt
         .discrepancy_note(Some(&bogus))
@@ -194,7 +193,6 @@ fn clean_tree_receipt_names_head_claim_mismatch() {
     assert!(note.contains(&head), "note must name the real HEAD: {note}");
     assert!(note.contains(&bogus), "note must name the claim: {note}");
 
-    // The exact SHA, and an abbreviation of it, both match.
     assert_eq!(receipt.discrepancy_note(Some(&head)), None);
     assert_eq!(receipt.discrepancy_note(Some(&head[..8])), None);
 }
@@ -262,7 +260,6 @@ fn merge_receipt_carrying_worker_tip_is_evidence_not_discrepancy() {
         "the merge-then-close cycle must not stamp a discrepancy note"
     );
 
-    // The positive fact is recorded instead of silence.
     let note = provenance
         .merge_evidence_note(&merge_sha)
         .expect("merge evidence must be named");
@@ -270,7 +267,6 @@ fn merge_receipt_carrying_worker_tip_is_evidence_not_discrepancy() {
     assert!(note.contains("cas-8aba"), "{note}");
     assert!(note.contains(&worker_tip), "note must name the tip: {note}");
 
-    // An abbreviated receipt is the same fact.
     let abbrev =
         classify_commit_receipt(repo.path(), Some(&worker_tip), &merge_sha[..8], "main");
     assert!(abbrev.is_merge_of_worker_tip(), "{abbrev:?}");
@@ -298,7 +294,6 @@ fn receipt_not_carrying_worker_tip_still_reports_discrepancy() {
         .expect("a receipt that drops the worker's work must still be named");
     assert!(note.contains("CLEAN-TREE RECEIPT DISCREPANCY"), "{note}");
 
-    // A SHA that does not resolve at all cannot be upgraded to evidence.
     let bogus = "0".repeat(worker_tip.len());
     let bogus_provenance =
         classify_commit_receipt(repo.path(), Some(&worker_tip), &bogus, "main");
@@ -328,7 +323,6 @@ fn receipt_behind_worker_head_keeps_firing() {
     git(p, &["commit", "-q", "-m", "delivered work"]);
     let delivered = resolve_branch_sha(p, "HEAD").expect("delivered tip");
 
-    // The worker keeps going after the receipt was earned.
     std::fs::write(p.join("correction.txt"), "later fix\n").unwrap();
     git(p, &["add", "correction.txt"]);
     git(p, &["commit", "-q", "-m", "correction after delivery"]);

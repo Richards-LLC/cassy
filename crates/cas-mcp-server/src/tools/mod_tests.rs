@@ -144,13 +144,11 @@ mod tests {
         git(p, &["add", "seed.txt"]);
         git(p, &["commit", "-q", "-m", "seed"]);
 
-        // epic/a: one extra commit (worker will be behind this)
         git(p, &["checkout", "-q", "-b", "epic/a"]);
         std::fs::write(p.join("a.txt"), "a\n").unwrap();
         git(p, &["add", "a.txt"]);
         git(p, &["commit", "-q", "-m", "epic a"]);
 
-        // epic/z: two extra commits off main (would be wrong multi-epic pick if .last())
         git(p, &["checkout", "-q", "main"]);
         git(p, &["checkout", "-q", "-b", "epic/z"]);
         std::fs::write(p.join("z1.txt"), "z1\n").unwrap();
@@ -160,7 +158,6 @@ mod tests {
         git(p, &["add", "z2.txt"]);
         git(p, &["commit", "-q", "-m", "epic z2"]);
 
-        // factory worker branched from main (behind both epics)
         git(p, &["checkout", "-q", "main"]);
         git(p, &["checkout", "-q", "-b", "factory/worker"]);
 
@@ -215,7 +212,6 @@ mod tests {
         );
         git(&p, &["checkout", "-q", "factory/worker"]);
 
-        // Precondition: the naive measure is what produced the deadlock.
         let naive = String::from_utf8_lossy(
             &Command::new("git")
                 .args(["rev-list", "--count", "HEAD..epic/a"])
@@ -309,7 +305,6 @@ mod tests {
         git(&p, &["commit", "-q", "-m", "Squashed worker lane"]);
         git(&p, &["checkout", "-q", "factory/worker"]);
 
-        // Precondition: the commit-level measure alone would still deadlock.
         let by_commits = String::from_utf8_lossy(
             &Command::new("git")
                 .args([

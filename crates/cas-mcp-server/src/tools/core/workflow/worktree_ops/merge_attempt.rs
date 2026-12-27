@@ -1455,7 +1455,6 @@ impl CasCore {
                     if confirmed {
                         Ok(published)
                     } else {
-                        // The early return below reports the recovery.
                         Err(crate::worktree::GitError::CommandFailed(push_state.into()))
                     }
                 };
@@ -1822,7 +1821,6 @@ impl CasCore {
         let push_note = match (task_id, merge_commit.as_deref()) {
             (Some(task_id), Some(merge_sha))
                 if push_outcome.is_published() => {
-                // Close the published delivery using its existing park receipt.
                 if let Some(head) = fast_lane_head.as_deref()
                     && ci_admission == cas_types::MergeCiAdmission::Green
                 {
@@ -1900,7 +1898,6 @@ impl CasCore {
         }
 
 
-        // Promote entries if configured.
         let promoted = if wt_config.promote_entries_on_merge {
             self.promote_branch_entries(&worktree.branch).unwrap_or(0)
         } else {

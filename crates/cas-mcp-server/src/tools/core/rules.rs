@@ -746,7 +746,6 @@ impl CasCore {
 
         let rule_store = self.open_rule_store()?;
 
-        // Validate auto_approve_tools if provided
         if let Some(ref tools) = req.auto_approve_tools {
             let tool_list: Vec<&str> = tools.split(',').map(|t| t.trim()).collect();
             for tool in &tool_list {
@@ -1183,7 +1182,6 @@ impl CasCore {
         }
 
         if let Some(ref tools) = req.auto_approve_tools {
-            // Validate tools before setting
             let tool_list: Vec<&str> = tools.split(',').map(|t| t.trim()).collect();
             for tool in &tool_list {
                 if Rule::DANGEROUS_TOOLS
@@ -1301,7 +1299,6 @@ impl CasCore {
                 data: None,
             })?;
 
-        // Re-sync if proven, or if the rule is or was an operator hard rule.
         if rule.status == RuleStatus::Proven || was_hard_rule || rule.is_operator_hard_rule() {
             let _ = self.sync_rules();
         }

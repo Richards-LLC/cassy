@@ -256,7 +256,6 @@ mod tests {
             );
         }
 
-        // Runtime must still be usable after 10 panics.
         let ok = dispatch_with_catch("ok_after_panics", async {
             Ok(CallToolResult::success(vec![ContentBlock::text("alive")]))
         })

@@ -112,7 +112,6 @@ impl CasCore {
                 data: None,
             })?;
 
-        // Store the worktree record
         let worktree_store = open_worktree_store(&cas_root).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to open worktree store: {e}")),
@@ -486,7 +485,6 @@ impl CasCore {
                     }
                 }
             }
-            // Just mark in store if physical cleanup failed
             wt.mark_abandoned();
             wt.mark_removed();
             if worktree_store.update(&wt).is_ok() {
@@ -709,7 +707,6 @@ impl CasCore {
 
         let mut output = String::from("WORKTREE STATUS\n\n");
 
-        // Current git context (caller's working directory)
         if let Some(ctx) = git_context {
             output.push_str(&format!("In worktree: {}\n", ctx.is_worktree));
             if let Some(branch) = ctx.branch {
@@ -730,7 +727,6 @@ impl CasCore {
             wt_config.cleanup_on_close
         ));
 
-        // Query worktree store for active worktrees
         let mut stored_branches: HashSet<String> = HashSet::new();
         let mut stored_paths: HashSet<PathBuf> = HashSet::new();
         let mut active_count = 0usize;
@@ -786,7 +782,6 @@ impl CasCore {
             }
         }
 
-        // System A active worktrees (if any)
         if active_count > 0 {
             output.push_str(&format!(
                 "\nSystem A tracked worktrees: {} ({})\n",

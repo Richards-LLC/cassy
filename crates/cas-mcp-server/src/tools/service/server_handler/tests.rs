@@ -473,7 +473,6 @@ fn every_surface_names_the_same_role_tool_lists() {
     assert_eq!(listed(worker), WORKER_TOOLS, "{instructions}");
     assert_eq!([listed(worker), listed(added)].concat(), SUPERVISOR_TOOLS, "{instructions}");
 
-    // No published tool description sends agents to a Grep tool they lack.
     let grep_tool = regex::Regex::new(r"\bGrep\b").unwrap();
     for tool in crate::tools::service::CasService::tool_definitions_for_build() {
         let description = tool.description.as_deref().unwrap_or_default();

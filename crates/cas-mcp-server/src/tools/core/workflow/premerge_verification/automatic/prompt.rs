@@ -228,7 +228,6 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
             "close_reason":task.close_reason, "deliverables":task.deliverables});
         parent_input = serde_json::Value::Null;
     }
-    // The measured tier, so the verifier never guesses which deliveries owe adversarial evidence.
     let verification_tier = match &candidate {
         Some(candidate) => review_paths(&candidate.repository, &candidate.source_sha, &candidate.target_sha)
             .and_then(|paths| review_tier::tier_for_tip(task, &candidate.source_sha, &paths)),

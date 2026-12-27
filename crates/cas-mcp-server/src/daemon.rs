@@ -1737,7 +1737,7 @@ impl EmbeddedDaemon {
                     self.kick_cloud_presence(None).await;
                     return;
                 }
-                // The MCP server can outlive its client harness. Check the harness process before refreshing its heartbeat.
+                // The MCP server can outlive its client harness.
                 {
                     let ended = supervisor_session_ended(&self.config.cas_root, &agent);
                     if !matches!(ended, Ok(false)) {

@@ -549,7 +549,6 @@ mod tests {
             assert_eq!(worker_kind_refusal(published), None, "worker offered refused kind {published}");
         }
         assert_eq!(operator, OPERATOR_MESSAGE_KINDS);
-        // Negative control: the operator-only kind is refused to a worker.
         assert!(worker_kind_refusal("secret").is_some());
         assert!(!worker.iter().any(|kind| kind == "secret"));
 

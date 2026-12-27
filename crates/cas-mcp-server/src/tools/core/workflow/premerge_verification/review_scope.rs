@@ -480,7 +480,6 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
         previous.files.iter().chain(&current.files).map(String::as_str).collect();
     let files: Vec<String> = changed_paths(repo, &previous.head, &current.head)?.into_iter().flatten()
         .filter(|file| owned.contains(file.as_str())).collect();
-    // Lines of the current candidate written by a repair commit.
     let mut repaired = std::collections::BTreeMap::<&str, std::collections::BTreeSet<usize>>::new();
     if !repairs.is_empty() && !files.is_empty() {
         let mut args = vec!["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", now, "--"];

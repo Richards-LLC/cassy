@@ -412,7 +412,6 @@ fn every_request_renders_its_own_worker_and_id() {
             "request {id} must name {worker}, got: {line}"
         );
     }
-    // And no line may name a worker belonging to a different request.
     let line_414 = out.lines().find(|l| l.contains("request 414")).unwrap();
     assert!(
         !line_414.contains("worker-d"),

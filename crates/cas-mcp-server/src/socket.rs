@@ -559,8 +559,7 @@ mod tests {
     async fn create_listener_reclaims_a_stale_socket_file() {
         let dir = crate::test_paths::short_socket_tempdir();
         let owner = create_listener(dir.path()).unwrap();
-        // Owner "dies" without cleanup: the socket file survives but nothing
-        // is listening on it.
+        // Closing a Unix listener does not unlink its filesystem socket.
         drop(owner);
         assert!(socket_path(dir.path()).exists());
 

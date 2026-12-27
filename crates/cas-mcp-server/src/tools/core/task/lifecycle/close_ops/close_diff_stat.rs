@@ -185,7 +185,6 @@ pub fn render_close_diff_stat(
                 .iter()
                 .chain(&window.identity.superseded_commits)
                 .filter(|known| {
-                    // Keep if it's the receipt itself or an ancestor of the receipt.
                     known.trim().eq_ignore_ascii_case(full_sha.trim())
                         || git_commit_is_ancestor(repo_path, known, &full_sha)
                 })
@@ -214,7 +213,6 @@ pub fn render_close_diff_stat(
             });
             augmented_window.as_ref()
         } else {
-            // Receipt resolution failed — use original window.
             Some(window)
         }
     } else {

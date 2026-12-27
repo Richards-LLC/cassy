@@ -1434,7 +1434,6 @@ fn merge_receipt_names_origin_as_ahead_and_gives_a_remedy_that_can_work() {
         !note.contains("is BEHIND"),
         "the old inverted claim must be gone: {note}"
     );
-    // Both tips must be named so the operator can see the divergence.
     assert!(note.contains("42d81bd9"), "{note}");
     assert!(note.contains("c2698df2"), "{note}");
     // The remedy must reconcile first, and must not be a bare push.
@@ -1471,7 +1470,6 @@ fn merge_receipt_shouts_when_the_merge_is_local_only() {
         note.contains("Permission denied (publickey)"),
         "the real git reason must survive: {note}"
     );
-    // Short SHAs on both sides so the two tips are visibly different.
     assert!(note.contains("42d81bd9aaaa"), "{note}");
     assert!(note.contains("c2698df216cd"), "{note}");
 }
@@ -1496,9 +1494,7 @@ fn a_truly_diverged_target_still_refuses_before_merging() {
 
     assert!(error.starts_with("TARGET_DIVERGED_FROM_ORIGIN"), "{error}");
 
-    // Here the fetch/merge/retry recipe is the recovery that works.
 
-    // A refused divergence never reaches a merge receipt.
     assert!(
         describe_target_reconcile(
             "main",
@@ -1664,7 +1660,6 @@ fn is_git_worktree_true_for_real_repo_and_false_for_pruned_worktree() {
     run_git(&repo, &["commit", "-q", "-m", "seed"]);
     assert!(is_git_worktree(&repo), "initialized repository must be recognized");
 
-    // A non-worktree subdirectory inside the repository must NOT match.
     let subdir = repo.join("subdir");
     std::fs::create_dir_all(&subdir).unwrap();
     assert!(!is_git_worktree(&subdir), "plain subdirectory must not count as a worktree root");
@@ -1680,7 +1675,6 @@ fn is_git_worktree_true_for_real_repo_and_false_for_pruned_worktree() {
     assert!(wt.join(".git").exists(), "stale .git pointer file still exists");
     assert!(!is_git_worktree(&wt), "pruned linked worktree with broken .git pointer must return false");
 
-    // An empty decoy `.git` directory must also return false.
     let decoy = temp.path().join("decoy");
     std::fs::create_dir_all(decoy.join(".git")).unwrap();
     assert!(!is_git_worktree(&decoy), "empty decoy .git dir must return false");

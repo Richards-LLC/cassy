@@ -895,7 +895,6 @@ impl CasCore {
             }
         }
 
-        // Show deliverables for closed tasks
         if !task.deliverables.is_empty() {
             output.push_str("\n\nDeliverables:");
             if !task.deliverables.files_changed.is_empty() {
@@ -1004,7 +1003,6 @@ impl CasCore {
                     }
                 }
 
-                // Show parent epic (for non-epic tasks)
                 if task.task_type != TaskType::Epic {
                     for epic_id in &parent_epics {
                         if let Ok(epic) = task_store.get(epic_id) {
@@ -1014,7 +1012,6 @@ impl CasCore {
                 }
             }
 
-            // Show subtasks (for epics)
             if task.task_type == TaskType::Epic {
                 if let Ok(subtasks) = task_store.get_subtasks(&req.id) {
                     if !subtasks.is_empty() {
@@ -1058,9 +1055,7 @@ impl CasCore {
             }
         }
 
-        // Show worktree info if this task has one or belongs to an epic with one
         if let Some(ref worktree_id) = task.worktree_id {
-            // This task (epic) has its own worktree
             if let Ok(wt_store) = self.open_worktree_store() {
                 if let Ok(worktree) = wt_store.get(worktree_id) {
                     let status = if worktree.path.exists() {
@@ -1194,7 +1189,6 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let task_store = self.open_task_store()?;
 
-        // If epic filter specified, get subtasks and filter to blocked ones
         let mut blocked: Vec<(cas_types::Task, Vec<cas_types::Task>)> = if let Some(ref epic_id) =
             req.epic
         {

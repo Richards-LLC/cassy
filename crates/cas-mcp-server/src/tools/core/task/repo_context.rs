@@ -1428,7 +1428,6 @@ mod task_anchor_tests {
         );
     }
 
-    // ── AC2: each zero-friction shape stays silent, pinned individually ──
 
     #[test]
     fn epic_child_task_never_warns_cas_156b() {
@@ -1461,7 +1460,6 @@ mod task_anchor_tests {
 
     #[test]
     fn cloud_unconfigured_project_never_warns_cas_156b() {
-        // A database that never syncs cannot have received a replica.
         assert!(!task_has_no_local_anchor(&TaskAnchorEvidence {
             cloud_sync_configured: false,
             ..foreign_replica()
@@ -1494,7 +1492,6 @@ mod task_anchor_tests {
         );
     }
 
-    // ── The warning text itself ──
 
     #[test]
     fn warning_names_task_project_and_both_remedies_cas_156b() {

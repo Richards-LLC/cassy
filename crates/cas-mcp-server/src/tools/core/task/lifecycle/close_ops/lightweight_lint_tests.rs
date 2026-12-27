@@ -39,7 +39,6 @@ fn init_repo_with_diff_for_file(filename: &str, added_lines: &str) -> TempDir {
 
 fn init_repo_with_diffs(files: &[(&str, &str)]) -> TempDir {
     let dir = TempDir::new().unwrap();
-    // init git
     Command::new("git")
         .args(["init", "-b", "main"])
         .current_dir(dir.path())
@@ -55,7 +54,6 @@ fn init_repo_with_diffs(files: &[(&str, &str)]) -> TempDir {
         .current_dir(dir.path())
         .output()
         .unwrap();
-    // initial commit so HEAD exists
     std::fs::write(dir.path().join("base.rs"), "fn main() {}\n").unwrap();
     Command::new("git")
         .args(["add", "."])
@@ -67,7 +65,6 @@ fn init_repo_with_diffs(files: &[(&str, &str)]) -> TempDir {
         .current_dir(dir.path())
         .output()
         .unwrap();
-    // write changed files using the requested filename/extension
     for (filename, added_lines) in files {
         let changed_path = dir.path().join(filename);
         if let Some(parent) = changed_path.parent() {
@@ -919,7 +916,6 @@ fn lint_merge_of_released_main_passes_when_authored_delta_is_clean() {
     git_dc5d(origin, &["add", "other_lane.rs"]);
     git_dc5d(origin, &["commit", "-q", "-m", "other lane"]);
 
-    // Worker branches from the clone's original base and does clean work.
     git_dc5d(&repo, &["checkout", "-q", "-b", "factory/worker"]);
     std::fs::write(repo.join("feature.rs"), "pub fn feature() -> u32 { 1 }\n").unwrap();
     git_dc5d(&repo, &["add", "feature.rs"]);
@@ -1010,7 +1006,6 @@ fn lint_scopes_against_remote_parent_when_local_branch_is_absent() {
     );
     git_dc5d(&repo, &["config", "user.email", "t@t.com"]);
     git_dc5d(&repo, &["config", "user.name", "T"]);
-    // Move off main and delete the local branch, leaving only origin/main.
     git_dc5d(&repo, &["checkout", "-q", "-b", "factory/worker"]);
     git_dc5d(&repo, &["branch", "-q", "-D", "main"]);
     std::fs::write(repo.join("dead.rs"), COMMENTED_OUT_CODE_6).unwrap();
@@ -1148,7 +1143,6 @@ fn lint_scoped_fails_closed_on_merge_base_failure() {
     git_dc5d(p, &["add", "seed.txt"]);
     git_dc5d(p, &["commit", "-q", "-m", "seed"]);
 
-    // Orphan factory tip — no merge-base with main.
     git_dc5d(p, &["checkout", "-q", "--orphan", "factory/worker"]);
     let _ = Command::new("git")
         .args(["rm", "-rf", "--cached", "."])

@@ -226,9 +226,7 @@ fn codex_spawn_picks_most_binding_headroom_by_default_cas_2820() {
     let mut specs = build_spawn_specs_with_project_config(1, Some("codex"), None, None, None, None, None).unwrap();
     let receipt = recommend_spawn_accounts(&mut specs, false, &Default::default(), &Default::default(), now, |provider| {
         let row = crate::account_selection::tests::row;
-        // Fullest, but its weekly window resets first.
         let support = row(provider, "support", 2, 85.0, 0.0);
-        // Lowest weekly, but its 5h window binds.
         let daniel = row(provider, "daniel", 150, 3.0, 40.0);
         let pippenz = row(provider, "pippenz", 120, 6.0, 0.0);
         Ok(vec![support, daniel, pippenz])

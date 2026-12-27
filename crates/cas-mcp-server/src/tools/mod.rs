@@ -20,11 +20,9 @@ use crate::types::{
 
 pub use cas_review_facts::epic_branch::epic_branch_name;
 
-// Include all request types
 pub mod types;
 pub use types::*;
 
-// CAS MCP service (7 meta-tools)
 pub mod service;
 pub use service::CasService;
 

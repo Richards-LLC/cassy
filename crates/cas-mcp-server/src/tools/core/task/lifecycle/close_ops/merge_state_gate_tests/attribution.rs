@@ -319,7 +319,6 @@ fn zero_task_attributable_commits_proceeds_despite_lane_residue() {
 
     let task = worker_task("worker");
     let req = base_req(&task.id);
-    // Work cycle started long after those commits were made.
     let window = window_at(1_700_000_000, "latest task lease claim/transfer");
 
     let out = run_factory_branch_merge_gate_with_attribution(
@@ -463,10 +462,6 @@ fn commit_file_with_message_at(dir: &std::path::Path, name: &str, message: &str,
     git_at(dir, &["commit", "-q", "-m", message], date);
 }
 
-/// cas-2664: after cas-b412 merged, its worker started cas-f0a6 on the
-/// same lane. Closing cas-b412 then counted cas-f0a6's commits as its own
-/// stranded delivery. A commit naming another task is that task's work;
-/// an unlabelled commit inside the window still counts (fail closed).
 #[test]
 fn next_task_commits_on_the_same_lane_are_not_attributed_cas_2664() {
     let dir = init_factory_repo("worker");
@@ -489,8 +484,6 @@ fn next_task_commits_on_the_same_lane_are_not_attributed_cas_2664() {
         count_task_attributable_unmerged_commits(p, "factory/worker", "main", &window, None),
         Some(0)
     );
-    // Also with a supervisor override and no receipt: the merged anchor
-    // identifies the delivery, so the remainder is not pre-task work.
     window.supervisor_override_reason = Some("supervisor close of merged delivery".into());
     match run_factory_branch_merge_gate_with_attribution(
         &task,
@@ -576,7 +569,6 @@ fn message_claims_other_task_matches_only_foreign_task_ids_cas_2664() {
 fn merge_recovery_rebase_before_restart_is_still_this_tasks_delivery_cas_08f9() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
-    // Someone else's residue on the reused lane.
     commit_file_at(p, "other-1.rs", "// 1\n", "2020-01-01T00:00:00Z");
     // The rebased delivery: made before the restart, message names the task.
     commit_file_with_message_at(
@@ -924,7 +916,6 @@ fn merged_work_is_zero_ahead_once_origin_is_consulted_even_with_a_stale_local_re
     std::fs::write(p.join("mine.rs"), "// mine\n").unwrap();
     git(p, &["add", "mine.rs"]);
     git(p, &["commit", "-q", "-m", "feat: mine"]);
-    // Someone else advanced origin/main 8 times and merged this branch.
     advance_origin_main(p, 8, Some("factory/worker"));
 
     assert!(
@@ -1035,7 +1026,6 @@ fn count_returns_zero_for_non_git_dir() {
 #[test]
 fn count_matches_committed_delta() {
     let dir = init_factory_repo("worker");
-    // 3 commits on factory/worker beyond main.
     for (i, name) in ["x.rs", "y.rs", "z.rs"].iter().enumerate() {
         std::fs::write(dir.path().join(name), format!("// {i}\n")).unwrap();
         git(dir.path(), &["add", name]);
@@ -1105,7 +1095,6 @@ fn merge_gate_rejects_unsafe_assignee_or_parent_branch_with_clear_message() {
         other => panic!("unsafe parent_branch must Reject, got {other:?}"),
     }
 
-    // Unsafe assignee.
     let mut task = worker_task("-oProxyCommand=evil");
     task.assignee = Some("-oProxyCommand=evil".to_string());
     let req = base_req(&task.id);
@@ -1130,7 +1119,6 @@ fn serial_second_task_on_same_branch_does_not_restrand_first_tasks_close() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
 
-    // Task A's commit.
     std::fs::write(p.join("a.rs"), "// a\n").unwrap();
     git(p, &["add", "a.rs"]);
     git(p, &["commit", "-q", "-m", "feat: task A"]);
@@ -1146,7 +1134,6 @@ fn serial_second_task_on_same_branch_does_not_restrand_first_tasks_close() {
     .trim()
     .to_string();
 
-    // Supervisor merges factory/worker (task A's tip) into main.
     git(p, &["checkout", "-q", "main"]);
     git(p, &["merge", "-q", "--no-ff", "factory/worker"]);
     git(p, &["checkout", "-q", "factory/worker"]);

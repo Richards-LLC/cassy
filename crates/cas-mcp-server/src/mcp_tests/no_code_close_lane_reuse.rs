@@ -134,7 +134,6 @@ async fn ops_only_epic_on_root_commit_closes_by_ordinary_path_gh2384() {
     child.deliverables.integration_batch = None;
     f.put(&child);
 
-    // The GitHub fixture has no merge queue or declared required checks.
     let gh = env.home().join("gh");
     crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
 case "$1 $2" in

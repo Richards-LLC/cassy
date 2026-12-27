@@ -987,7 +987,6 @@ fn epic_verdict_cache_invalidates_on_moved_refs_and_skips_active_children_cas_b4
 
 #[test]
 fn factory_epic_status_returns_clean_report_when_all_merged() {
-    // All workers fully merged → all children show 0 unmerged.
     let dir = init_epic_repo(&[("alpha", 0), ("bravo", 0)]);
     let subtasks = vec![
         child("cas-c1", TaskStatus::Closed, Some("alpha")),
@@ -1016,7 +1015,6 @@ fn factory_epic_status_returns_clean_report_when_all_merged() {
 
 #[test]
 fn factory_epic_status_reports_unmerged_per_worker() {
-    // Two of three workers carry stranded commits; alpha is clean.
     let dir = init_epic_repo(&[("alpha", 0), ("bravo", 2), ("charlie", 5)]);
     let subtasks = vec![
         child("cas-c1", TaskStatus::Closed, Some("alpha")),
@@ -1607,7 +1605,6 @@ fn epic_status_shows_the_stack_even_with_no_child_tasks() {
 
 #[test]
 fn factory_epic_status_handles_no_subtasks() {
-    // Epic with zero children produces a "no child tasks" report.
     let dir = init_epic_repo(&[]);
     let statuses = collect_epic_branch_statuses(&[], "main", dir.path());
     assert!(statuses.is_empty());

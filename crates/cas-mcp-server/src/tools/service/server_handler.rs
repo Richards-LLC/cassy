@@ -1161,7 +1161,6 @@ impl CasService {
                 }.map_err(|error| error.to_string())
             }).await;
             if matches!(&recorded, Ok(Ok(()))) {
-                // The durable notice now answers message_status for this id.
                 live_sends().remove(&recorded_id);
             } else {
                 warn!(?recorded, "MCP late mutation outcome could not be queued");
@@ -1515,7 +1514,6 @@ pub fn potentially_mutating_call(tool_name: &str, action: &str) -> bool {
                 | "worktree_status"
                 | "db_branch_show"
         ),
-        // A preview writes captures, never the theme.
         "theme" => !matches!(action, "read" | "preview" | "list"),
         "coordination" => !matches!(action, "show" | "list" | "status" | "members" | "peers"),
         "rule" | "skill" | "spec" | "verification" | "system" | "team" | "pattern"

@@ -625,15 +625,12 @@ mod tests {
             scoped,
             vec!["staging-sync".to_string(), "other-worker".to_string()]
         );
-        // all_workers only session-a workers
         let targets = halt_targets_for_urgent("all_workers", &scoped);
         assert_eq!(targets.len(), 2);
         assert!(targets.contains(&"staging-sync".to_string()));
         assert!(targets.contains(&"other-worker".to_string()));
-        // direct target: only session-scoped list (one staging-sync)
         let direct = halt_targets_for_urgent("staging-sync", &scoped);
         assert_eq!(direct, vec!["staging-sync".to_string()]);
-        // session-b scoped list would not include session-a other-worker
         let scoped_b = session_scoped_worker_names(&workers, Some("session-b"));
         assert_eq!(scoped_b, vec!["staging-sync".to_string()]);
     }
@@ -806,9 +803,7 @@ mod tests {
             true,
             "MERGE DONE — task action=close id=cas-5c02 reason=merged"
         ));
-        // Ordinary urgent stop from supervisor → DO halt.
         assert!(net_halt(true, "STOP and stand by for re-scope"));
-        // Non-urgent never halts regardless of text.
         assert!(!net_halt(false, "STOP and stand by for re-scope"));
     }
 

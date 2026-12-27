@@ -1553,7 +1553,6 @@ fn transferred_merged_delivery_resolves_parked_branch_gh1180() {
 fn parked_squash_delivery_outranks_reassigned_lane_cas_0876() {
     let (dir, mut task, anchor) = transferred_delivery_gh1180();
     let p = dir.path();
-    // Remove the merge's ancestry while retaining the delivered content.
     git(p, &["reset", "--hard", "HEAD^1"]);
     git(p, &["merge", "--squash", "factory/original"]);
     git(p, &["commit", "-q", "-m", "squash delivery (cas-test1)"]);

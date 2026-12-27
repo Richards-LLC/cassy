@@ -42,8 +42,6 @@ pub(super) fn identity_belongs_to_worker(
     if let Ok(agent) = agent_store.get(token) {
         return worker_name_token_matches(&agent.name, worker) || agent.id == worker;
     }
-    // Or a name that maps to a registered agent whose id equals worker
-    // (rare; worker is almost always a display name).
     if let Ok(agents) = agent_store.list(None) {
         return agents.iter().any(|a| {
             cas_types::task_assignee_matches(Some(token), &a.id, &a.name)
@@ -638,7 +636,6 @@ pub fn resolve_system_b_merge_target(
         });
     }
 
-    // Dedup by branch name for uniqueness checks.
     let unique_branches: Vec<String> = {
         let mut seen = std::collections::BTreeSet::new();
         assignee_epic_branches

@@ -484,11 +484,9 @@ pub(super) fn resume_brief_sender(
     live_agents: &[cas_types::Agent],
     factory_session: Option<&str>,
 ) -> String {
-    // The caller's own name when it has an agent record.
     if let Some(agent) = caller {
         return agent.name.clone();
     }
-    // Otherwise the factory session's supervisor, the identity it acts for.
     let Some(session) = factory_session else {
         return "supervisor".to_string();
     };

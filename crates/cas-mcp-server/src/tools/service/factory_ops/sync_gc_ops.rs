@@ -260,7 +260,6 @@ impl CasService {
                 continue;
             }
             let WorkerClonePathResolve::Ready(path) = resolve else {
-                // Exhaustive: skip helper already covered NotOnDisk.
                 continue;
             };
 
@@ -779,7 +778,6 @@ impl CasService {
             {
                 continue;
             }
-            // Don't let workers prune supervisors/directors
             if agent.role == AgentRole::Supervisor || agent.role == AgentRole::Director {
                 continue;
             }
@@ -843,7 +841,6 @@ impl CasService {
             }
         }
 
-        // Prompt-queue remediation only when explicitly forced.
         let mut cleared_prompts = 0usize;
         let mut expired_prompts = 0usize;
         let mut prompt_episode_rows_retained = 0usize;

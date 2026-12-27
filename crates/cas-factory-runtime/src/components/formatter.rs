@@ -184,9 +184,6 @@ impl<'w> Formatter<'w> {
         }
     }
 
-    // ========================================================================
-    // Accessors
-    // ========================================================================
 
     /// Current output mode.
     pub fn mode(&self) -> OutputMode {
@@ -208,9 +205,6 @@ impl<'w> Formatter<'w> {
         &self.theme
     }
 
-    // ========================================================================
-    // Primitive write helpers
-    // ========================================================================
 
     /// Write text with a specific ratatui color.
     pub fn write_colored(&mut self, text: &str, color: RatatuiColor) -> io::Result<()> {
@@ -291,9 +285,6 @@ impl<'w> Formatter<'w> {
         self.writer.flush()
     }
 
-    // ========================================================================
-    // Semantic convenience methods
-    // ========================================================================
 
     /// Print a section heading with accent color and bold.
     ///
@@ -455,9 +446,7 @@ impl<'w> Formatter<'w> {
         self.newline()
     }
 
-    // ========================================================================
     // Command grammar (cas-cli-craft): verdict → rows → remedies → receipts
-    // ========================================================================
 
     /// Whether marks render as glyphs (`✓`) rather than bracketed words
     /// (`[OK]`): styled output on a UTF-8 locale. Piped output keeps the
@@ -613,9 +602,6 @@ impl<'w> Formatter<'w> {
     }
 }
 
-// ============================================================================
-// Utility functions
-// ============================================================================
 
 /// Convert a ratatui Color to a crossterm Color.
 ///

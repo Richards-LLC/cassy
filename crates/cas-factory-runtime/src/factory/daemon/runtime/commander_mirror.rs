@@ -26,8 +26,8 @@ const MAX_REPLY_CHARS: usize = 4_000;
 const UNBOUND_CODEX_RETRY: Duration = Duration::from_secs(1);
 const MAX_UNBOUND_CODEX_RETRY: Duration = Duration::from_secs(30);
 const FINALIZED_RECEIPT_POLL: Duration = Duration::from_secs(30);
-/// How far from a turn's start a recorded terminal question may be and still
-/// be the question that turn answers (cas-5c89).
+/// How far from a turn's start a recorded terminal question may be and still be the question that
+/// turn answers.
 const TERMINAL_TURN_MATCH_SECS: i64 = 120;
 
 fn bounded_reply(text: &str) -> String {
@@ -113,9 +113,6 @@ fn resume_floor(
     }
     if disabled.exists() {
         let disabled_at = DateTime::<Utc>::from(std::fs::metadata(&disabled)?.modified()?);
-        // A CLI resume already opened the window. Don't move it forward to
-        // this poll and discard replies completed since that config save.
-        // A later raw-file opt-out still needs the observed-poll fallback.
         let floor = policy_floor
             .filter(|at| *at >= disabled_at)
             .unwrap_or_else(Utc::now);
@@ -243,8 +240,8 @@ pub(super) fn codex_rollout_owns_recipient(
     })
 }
 
-/// cas-c1598: the rollout an eagerly registered (unbound) Codex supervisor is
-/// writing, chosen by the same cwd and envelope-ownership rule the mirror uses.
+/// The rollout an eagerly registered (unbound) Codex supervisor is writing, chosen by the same cwd
+/// and envelope-ownership rule the mirror uses.
 pub(super) fn unbound_codex_supervisor_rollout(
     project_path: &Path,
     queue: &dyn PromptQueueStore,
@@ -350,10 +347,6 @@ fn scan_transcripts(
                 && agent.factory_session.as_deref() == Some(session)
         })
         .collect::<Vec<_>>();
-    // cas-bfe3: two registrations of one pane share a transcript. The oldest
-    // registration owns its turns, so each answer reaches Commander once, while
-    // any registration sharing that transcript may authorize inline images
-    // published from that pane.
     supervisors.sort_by(|a, b| (a.registered_at, &a.id).cmp(&(b.registered_at, &b.id)));
     if supervisors.is_empty() {
         return None;
@@ -439,8 +432,8 @@ fn scan_transcripts(
                 if miss_held { return None; }
                 #[cfg(any(test, feature = "test-support"))]
                 { state.resolution_scans += 1; }
-                // cas-4735: eagerly registered factory Codex ids are synthetic.
-                // Never cache a same-cwd guess before this pane's rollout exists.
+                // Eagerly registered factory Codex ids are synthetic. Never cache a same-cwd guess
+                // before this pane's rollout exists.
                 if unbound_codex {
                     return cas_observe::transcripts::resolve_codex_mirror_transcript(
                         Some(project_path.to_str()?), account.as_deref(),
@@ -457,9 +450,6 @@ fn scan_transcripts(
             });
         let Some(path) = path else {
             state.cursors.remove(&agent.id);
-            // cas-ce9d: name an unreadable supervisor once per source rather
-            // than leaving its pane answers silently unmirrored. An unbound
-            // Codex rollout is expected while the pane boots.
             if !unbound_codex && state.unresolved_warned.get(&agent.id) != Some(&source) {
                 tracing::warn!(
                     supervisor = %agent.name,
@@ -631,9 +621,6 @@ fn scan_transcripts(
             } else {
                 Vec::new()
             };
-            // cas-5c89 / cas-8069: the answer to a question the operator typed
-            // in the terminal threads under that question, including open
-            // terminal asks inherited from a claimed predecessor handoff.
             let mut inherited_terminal_session = None;
             let terminal_question = match turn.prompt.as_deref()
                 .filter(|prompt| !cas_workflow::mail_text::is_harness_prompt(prompt))
@@ -711,9 +698,6 @@ fn scan_transcripts(
                 || (prior.is_none() && terminal_question.is_none() && no_action_reply(&text)) {
                 continue;
             }
-            // cas-8069: a successor's ordinary pane reply (no explicit reply_to
-            // and not answering a different operator prompt) closes inherited
-            // open asks it substantively answers.
             let mut inherited_reply_to = None;
             let mut inherited_reply_session = None;
             let mut inherited_device = None;

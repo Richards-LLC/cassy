@@ -71,8 +71,6 @@ pub fn commander_history_turns_keep_each_rows_own_session() {
     queue
         .enqueue_with_session("supervisor", "operator", &reply("old"), "acct-wise-lion-31")
         .unwrap();
-    // A legacy row written before the store required a session
-    // (cas-e829 refuses new ones), seeded directly.
     rusqlite::Connection::open(temp.path().join("cas.db"))
         .unwrap()
         .execute(

@@ -453,4 +453,3 @@ fn worker_grep_of_operator_config_parent_is_refused_cas_da9a() {
         assert_operator_credential_refusal(output, tool);
     }
 }
-

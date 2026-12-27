@@ -27,12 +27,8 @@ impl FactoryApp {
             .map_or_else(|| git_ops.default_branch(), Ok)?;
         let resolved = git_ops.resolve_fresh_base(&trunk)?;
 
-        // cas-a85e (GH #99): a checkout on the previous epic branch must not
-        // silently strand it; base from it, or state what was left out.
         let base_choice = git_ops.resolve_epic_base(&resolved.branch_ref);
         if let Some(notice) = base_choice.notice.as_deref() {
-            // stack_depth is emitted as a structured field (cas-aae6) so ops
-            // tooling can alert on deep stacks without parsing prose.
             let stack_depth = base_choice.stacked_on.len();
             if base_choice.used_head {
                 tracing::info!(stack_depth, stacked_on = ?base_choice.stacked_on, "{}", notice);

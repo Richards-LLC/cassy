@@ -12,18 +12,13 @@ use std::fs;
 
 use crate::handlers::handlers_events::handle_message_display;
 
-// ============================================================================
-// Helpers
-// ============================================================================
 
 /// Build a MessageDisplay `HookInput` by **parsing the real wire payload**.
 ///
-/// cas-f3e3: this helper used to build the struct by hand with
-/// `message: Some(...)`. That is why all four tests below stayed green while
-/// the handler was unreachable in production — Claude Code sends the assistant
-/// text under `delta`, never `message`, so `input.message` was `None` on every
-/// real event and `handle_message_display` returned on its first line.
-///
+/// This helper used to build the struct by hand with `message: Some(...)`. That is why all four
+/// tests below stayed green while the handler was unreachable in production — Claude Code sends
+/// the assistant text under `delta`, never `message`, so `input.message` was `None` on every real
+/// event and `handle_message_display` returned on its first line.
 /// The envelope below is a verbatim capture from Claude Code 2.1.224. Keeping
 /// these tests on the parse path is the point: a struct literal cannot catch a
 /// deserialization-contract bug, and this file is the proof.
@@ -81,9 +76,6 @@ fn write_guard_config(dir: &std::path::Path) -> std::path::PathBuf {
     cas_dir
 }
 
-// ============================================================================
-// Test 1: opt-in + nested fenced code block → sanitized
-// ============================================================================
 
 #[test]
 fn optin_nested_fence_is_sanitized() {
@@ -156,9 +148,6 @@ fn has_nested_fence(text: &str) -> bool {
     false
 }
 
-// ============================================================================
-// Test 2: opt-in + secret pattern in message → redacted
-// ============================================================================
 
 #[test]
 fn optin_secret_in_message_is_redacted() {
@@ -194,9 +183,6 @@ fn optin_secret_in_message_is_redacted() {
     );
 }
 
-// ============================================================================
-// Test 3: default-off (no config) → byte-identical passthrough
-// ============================================================================
 
 #[test]
 fn default_off_is_byte_identical_passthrough() {
@@ -216,9 +202,6 @@ fn default_off_is_byte_identical_passthrough() {
     );
 }
 
-// ============================================================================
-// Test 4: opt-in + plain prose → untouched (no transform)
-// ============================================================================
 
 #[test]
 fn optin_plain_prose_is_untouched() {

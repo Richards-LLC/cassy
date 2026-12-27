@@ -528,7 +528,6 @@ pub fn flv2_no_blocking_call_on_lanes() {
                 .downcast_ref::<String>()
                 .cloned()
                 .unwrap_or_default();
-            // The call that tripped is this kind's own, on this lane.
             let (tripped_lane, tripped_kind, what) =
                 lane_guard::last_thread_violation().expect("the tripping call is recorded");
             assert_eq!((tripped_lane, tripped_kind), (lane, *kind), "{message}");

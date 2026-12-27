@@ -1,8 +1,5 @@
 use crate::handlers::*;
 
-// =========================================================================
-// detect_and_mark_skill_drift tests (cas-f9ad)
-// =========================================================================
 
 fn skill_project(body: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let tmp = tempfile::TempDir::new().expect("tempdir");
@@ -66,9 +63,6 @@ fn skill_drift_independent_per_session_cas_0efb() {
     assert!(!detect_and_mark_skill_drift(&cas_root, "sess-drift-e2"));
 }
 
-// =========================================================================
-// reloadSkills JSON serialization tests (cas-f9ad)
-// =========================================================================
 
 /// `with_reload_skills(true)` on an existing SessionStart output adds
 /// `"reloadSkills":true` to the JSON wire shape.

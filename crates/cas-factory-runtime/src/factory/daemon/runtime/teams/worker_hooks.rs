@@ -4,7 +4,6 @@
 use super::TeamsManager;
 
 impl TeamsManager {
-    // ── Worker pre-commit guard (cas-bea2, LAYER 2) ───────────────────────
 
     /// Shell-form pre-commit hook content that hard-refuses commits on protected
     /// branches (main/master/staging). Installed into each isolated worker's
@@ -306,9 +305,8 @@ exit 0
         Ok(())
     }
 
-    /// Detect and remove a legacy Cassy worker guard that a pre-cas-2491 build
-    /// wrote directly into the SHARED/common hooks directory.
-    ///
+    /// Detect and remove a legacy Cassy worker guard that a build wrote directly into the
+    /// SHARED/common hooks directory.
     /// Before the worktree-scoping fix, `install_worker_pre_commit_hook`
     /// wrote unconditionally into whatever `git rev-parse --git-path hooks`
     /// reported — which, for the primary checkout, is the repo's real,
@@ -357,7 +355,6 @@ exit 0
                 shared_hook_path
             );
         } else {
-            // Guard-only file (the unconditional pre-cas-2491 case) — remove outright.
             std::fs::remove_file(&shared_hook_path)?;
             tracing::info!(
                 "cas-2491 migration: removed legacy guard-only pre-commit hook at {:?}",
@@ -409,11 +406,6 @@ exit 0
     ) -> anyhow::Result<()> {
         use std::os::unix::fs::PermissionsExt;
 
-        // Migration (cas-2491): remove any guard a pre-fix build left behind
-        // directly in the shared/common hooks dir, BEFORE inspecting that
-        // location for a "pre-existing project hook" to preserve below —
-        // otherwise a legacy Cassy guard would be mistaken for one and chained
-        // into the new private hook instead of being cleaned up.
         Self::cleanup_legacy_shared_guard(worktree_path)?;
 
         // Private git-dir for this worktree: `.git` for a plain checkout, or
@@ -465,8 +457,6 @@ exit 0
         let push_hook_path = private_hooks_dir.join("pre-push");
         let installed_push_guard = std::fs::read_to_string(&push_hook_path).unwrap_or_default();
         if installed_push_guard.contains("Cassy factory worker push guard") {
-            // Refresh any installed guard in place, keeping its chain, so a
-            // guard from a cas-38e7 build regains the fast-rows delegation.
             let chained = private_hooks_dir.join("pre-push-project-hook");
             if chained.exists() {
                 let existing = std::fs::read_to_string(&chained)?;
@@ -495,10 +485,10 @@ exit 0
             }
         }
 
-        // Scope core.hooksPath to THIS worktree only, so the guard never
-        // leaks into the main checkout or sibling worktrees (cas-2491). An
-        // older build's extensions.worktreeConfig is retired once per repo at
-        // factory start, never here ([`Self::migrate_worktree_config_extension`]).
+        // Scope core.hooksPath to THIS worktree only, so the guard never leaks into the main
+        // checkout or sibling worktrees. An older build's extensions.worktreeConfig is retired
+        // once per repo at factory start, never here
+        // ([`Self::migrate_worktree_config_extension`]).
         Self::scope_hooks_path(worktree_path, &git_dir, &private_hooks_dir)?;
 
         // A later `[core]` or include in the shared config can shadow the
@@ -519,11 +509,10 @@ exit 0
     /// Point `core.hooksPath` at `hooks_dir` for the checkout whose private git
     /// dir is `git_dir`, and for no other.
     ///
-    /// The value lives in `$GIT_DIR/cas-guard.config`, pulled in by an
-    /// `[includeIf "gitdir:$GIT_DIR"]` entry in the shared config (cas-31d0).
-    /// `extensions.worktreeConfig` would scope it too, but go-git rejects that
-    /// extension at any `core.repositoryformatversion`, so Antigravity lost its
-    /// git event watcher in every Cassy repo. Includes Cassy wrote for a
+    /// The value lives in `$GIT_DIR/cas-guard.config`, pulled in by an `[includeIf
+    /// "gitdir:$GIT_DIR"]` entry in the shared config. `extensions.worktreeConfig` would scope it
+    /// too, but go-git rejects that extension at any `core.repositoryformatversion`, so
+    /// Antigravity lost its git event watcher in every Cassy repo. Includes Cassy wrote for a
     /// worktree that is gone are pruned here.
     fn scope_hooks_path(
         worktree_path: &std::path::Path,

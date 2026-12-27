@@ -110,10 +110,9 @@ fn option(args: &[String]) -> Option<(usize, &str, Option<&str>)> {
     }
 }
 
-/// `test --list` only collects: no browser, server or test runs (GH #1852).
-/// Every option must be understood, because an option value can itself be
-/// `--list` (`--grep-invert --list` runs the suite) and `--` turns later
-/// words into file filters. Positional words only narrow the listing.
+/// `test --list` only collects: no browser, server or test runs. Every option must be understood,
+/// because an option value can itself be `--list` (`--grep-invert --list` runs the suite) and `--`
+/// turns later words into file filters. Positional words only narrow the listing.
 fn collection_only(args: &[String]) -> bool {
     if args
         .iter()
@@ -377,7 +376,6 @@ pub(super) fn denial(input: &HookInput) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    /// GH #1876: a refusal carries the token it could not read.
     #[test]
     fn a_refused_run_reports_the_token_it_could_not_read() {
         let mut culprit = None;

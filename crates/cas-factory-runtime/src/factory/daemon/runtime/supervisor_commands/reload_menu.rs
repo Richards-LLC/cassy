@@ -14,7 +14,7 @@ const SETTLE: Duration = Duration::from_secs(3);
 const RESTART_DEADLINE: Duration = Duration::from_secs(30);
 /// A panel that did not close is asked again after this long.
 const CLOSE_RETRY: Duration = Duration::from_secs(2);
-/// A panel no walk owns and nobody types in is closed after this long (cas-1837).
+/// A panel no walk owns and nobody types in is closed after this long.
 pub(super) const STRAY_GRACE: Duration = Duration::from_secs(30);
 pub(super) const MENU_DEADLINE: Duration = Duration::from_secs(60);
 /// A restart the registry never shows is replaced by the supervisor restart after this long.
@@ -94,9 +94,9 @@ impl Menu {
     }
 }
 
-/// The harness's own MCP panel is on screen. agy's is its heading, a selected row, then its key
+/// The harness's own MCP panel is on screen. Agy's is its heading, a selected row, then its key
 /// footer ending with the Esc binding at any wrap, with only the status row below. Transcript text
-/// never matches, as no Escape removes it (cas-1837).
+/// never matches, as no Escape removes it.
 pub(super) fn panel_visible(cli: SupervisorCli, screen: &str) -> bool {
     match cli {
         Grok => { let lower = screen.to_lowercase(); lower.contains("mcp servers") && lower.contains("r refresh") }

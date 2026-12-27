@@ -110,7 +110,6 @@ pub use app::{
 pub fn session_metadata_path_named(session: &str) -> std::path::PathBuf {
     session::metadata_path(session)
 }
-// cas-bd9d: the parity conformance gate drives these launch intro-prompt paths.
 pub use app::{FactoryApp, FactoryConfig};
 #[cfg(any(test, feature = "test-support"))]
 pub use app::{queue_codex_worker_intro_prompt, queue_supervisor_intro_prompt};

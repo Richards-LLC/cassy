@@ -8,10 +8,9 @@ use crate::integration;
 /// Heading of every agent-config write refusal; tests name the guard by it.
 pub const CASSY_CONFIG_DENIAL: &str = "🚫 CASSY CONFIG";
 
-/// cas-0d4f0: refusal for an agent tool call that writes, edits, moves over
-/// or deletes a Cassy config file (`.cas/config.toml` or `config.yaml`, or
-/// the global `~/.config/cas/` one) directly. Agents change ordinary keys with
-/// `cas config set`; security-relevant keys are the operator's.
+/// Refusal for an agent tool call that writes, edits, moves over or deletes a Cassy config file
+/// (`.cas/config.toml` or `config.yaml`, or the global `~/.config/cas/` one) directly. Agents
+/// change ordinary keys with `cas config set`; security-relevant keys are the operator's.
 pub(super) fn cas_config_file_write_denial(input: &HookInput) -> Option<String> {
     let tool = input.tool_name.as_deref()?;
     let tool_input = input.tool_input.as_ref()?;
@@ -33,7 +32,6 @@ pub(super) fn cas_config_file_write_denial(input: &HookInput) -> Option<String> 
                 .chain(resolved.links.into_iter().map(|(link, base)| base.join(link.link).display().to_string()))
                 .chain(bash_in_place_edit_targets(command))
                 .chain(bash_delete_targets(command).into_iter().map(|(path, _)| path))
-                // cas-7d68: `ln -sf forged.toml .cas/config.toml` replaces it.
                 .chain(
                     bash_link_creations(command, Path::new(&input.cwd))
                         .into_iter()
@@ -84,14 +82,11 @@ pub(super) fn cas_config_file_write_denial(input: &HookInput) -> Option<String> 
     ))
 }
 
-/// The arguments of every `cas` invocation in a shell command, in order.
-/// Shared by the operator-only command checks (cas-3147, cas-0d4f0,
-/// cas-1b94, cas-3c26, GH #1182). Every statement is unwrapped through
-/// command wrappers (`timeout`, `nice`, `nohup`, `env`, `command`, `exec`,
-/// `stdbuf`, `setsid`, `xargs`, `time`, `chrt`, `ionice`, `sudo`, `flock`,
-/// leading `VAR=val`; see [`unwrapped_command_index`]), `$(which cas)` style
-/// substitutions count as `cas`, and `sh -c` / `eval` payloads are inspected
-/// recursively.
+/// The arguments of every `cas` invocation in a shell command, in order. Shared by the
+/// operator-only command checks. Every statement is unwrapped through command wrappers (`timeout`,
+/// `nice`, `nohup`, `env`, `command`, `exec`, `stdbuf`, `setsid`, `xargs`, `time`, `chrt`,
+/// `ionice`, `sudo`, `flock`, leading `VAR=val`; see [`unwrapped_command_index`]), `$(which cas)`
+/// style substitutions count as `cas`, and `sh -c` / `eval` payloads are inspected recursively.
 pub(super) fn cas_invocations(command: &str) -> Vec<Vec<String>> {
     shell_invocations(&normalize_cas_substitutions(command))
         .into_iter()
@@ -131,9 +126,6 @@ pub fn operator_policy_command_denial(command: &str) -> Option<String> {
         return Some("🚫 Cannot inspect an unresolved command substitution in an expanding heredoc.".into());
     }
     for (_, args) in scan.commands.into_iter().filter(|(name, _)| name == "cas") {
-        // cas-3c26, cas-b181: operator-only actions and config writes, judged
-        // by the CLI parser, so options and their values (`set --store here
-        // <key>`) cannot hide the key.
         match classify_cas_invocation(&args) {
             InvocationClass::OperatorAction(action) => {
                 return Some(format!(
@@ -161,7 +153,6 @@ pub fn operator_policy_command_denial(command: &str) -> Option<String> {
                 || (rest.first().is_some_and(|sub| sub == "set")
                     && rest.get(1).is_some_and(|key| key == "factory.write_roots"))
         });
-        // cas-0d4f0: security-relevant keys, set or reset.
         let guarded_key = config.and_then(|at| {
             let rest = &args[at + 1..];
             rest.first()
@@ -212,9 +203,6 @@ pub(super) fn wrapper_value_options(wrapper: &str) -> &'static [&'static str] {
     match wrapper {
         "timeout" => &["-s", "--signal", "-k", "--kill-after"],
         "nice" => &["-n", "--adjustment"],
-        // cas-b7b2: GNU `--eof`, `--max-lines` and `--replace` take an
-        // optional value that can only be attached (`--replace=X`); as bare
-        // words they are flags, and the next word is the command.
         "xargs" => &[
             "-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "--max-args", "--max-procs",
             "--delimiter", "--arg-file", "--max-chars", "--process-slot-var",
@@ -309,11 +297,10 @@ pub(super) fn is_duration_word(word: &str) -> bool {
     !digits.is_empty() && digits.parse::<f64>().is_ok()
 }
 
-/// The textual catch-all: the command names the write-roots key with a
-/// standalone `set` word, or a grant command, and runs anything that is not
-/// a read-only command. Any separator counts, so option values, escapes and
-/// a key held in a variable are still caught. Only `set` written as a call,
-/// such as Python's `set(text.split())`, is not a config verb (cas-b181).
+/// The textual catch-all: the command names the write-roots key with a standalone `set` word, or a
+/// grant command, and runs anything that is not a read-only command. Any separator counts, so
+/// option values, escapes and a key held in a variable are still caught. Only `set` written as a
+/// call, such as Python's `set(text.split)`, is not a config verb.
 pub(super) fn operator_policy_command_textual(command: &str) -> bool {
     static SET_WORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let set_word = SET_WORD.get_or_init(|| {
@@ -369,8 +356,8 @@ pub(super) fn operator_policy_command_textual(command: &str) -> bool {
             .all(|words| read_only_statement(words))
 }
 
-/// cas-b7b2: substitution markers in expanding text. Shell-word callers must
-/// retain quote provenance; heredoc bodies expand markers regardless of quotes.
+/// Substitution markers in expanding text. Shell-word callers must retain quote provenance;
+/// heredoc bodies expand markers regardless of quotes.
 pub(super) fn runs_substitution(words: &[String]) -> bool {
     words
         .iter()
@@ -409,16 +396,13 @@ pub(super) fn read_only_statement(words: &[String]) -> bool {
                                 && !key.starts_with('-')
                     ))
         }
-        // cas-b7b2: searches that cas-1768 QA found refused, judged by
-        // POSITIVE allowlists that fail closed. No environment assignment or
-        // env/sudo-style prefix may precede them: awk and find read
-        // environment that can load programs. gh is never admitted here: a
-        // configured pager, browser or alias can run a command from what
-        // looks like `gh <noun> view`, and that cannot be proved from the
-        // statement text.
-        // Security round 2: only as a direct invocation. Under xargs the
-        // hook cannot see the arguments stdin supplies (a find expression,
-        // or the awk program in replace mode).
+        // Searches that QA found refused, judged by POSITIVE allowlists that fail closed. No
+        // environment assignment or env/sudo-style prefix may precede them: awk and find read
+        // environment that can load programs. Gh is never admitted here: a configured pager,
+        // browser or alias can run a command from what looks like `gh <noun> view`, and that
+        // cannot be proved from the statement text. Security round 2: only as a direct invocation.
+        // Under xargs the hook cannot see the arguments stdin supplies (a find expression, or the
+        // awk program in replace mode).
         "awk" | "gawk" | "mawk" | "nawk" => index == 0 && read_only_awk(args),
         "find" => index == 0 && read_only_find(args),
         "jq" => index == 0 && read_only_jq(args),
@@ -825,9 +809,9 @@ pub(super) fn policy_git_commit_message(args: &[String]) -> bool {
     message
 }
 
-/// cas-b7b2: a jq run with only known flags (security round 2, L1). Module
-/// search paths, program and data files, and positional-argument modes fail
-/// closed. jq has no way to run a command or write a file itself.
+/// A jq run with only known flags (security round 2, L1). Module search paths, program and data
+/// files, and positional-argument modes fail closed. Jq has no way to run a command or write a
+/// file itself.
 pub(super) fn read_only_jq(args: &[String]) -> bool {
     const FLAGS: &[&str] = &[
         "-r", "-j", "-c", "-n", "-s", "-e", "-S", "-C", "-M", "-a", "-R", "--raw-output",
@@ -858,14 +842,12 @@ pub(super) fn read_only_jq(args: &[String]) -> bool {
     true
 }
 
-/// cas-b7b2: an awk run that only reads and prints, by a POSITIVE
-/// allowlist. Options: only `-F SEP` and `-v NAME=VALUE` (or their attached
-/// forms) before the program; any other option, long option or dialect flag
-/// (program files, includes, `-W`, `-e`, in-place) fails closed. Exactly one
-/// program, given inline, with no construct that can run a command, read or
-/// write outside the input, or load code: `system`, `|`, `<`, `>`,
-/// `getline`, `@` directives. Operands after it are input files; a dash
-/// operand other than `-` (stdin) fails closed.
+/// An awk run that only reads and prints, by a POSITIVE allowlist. Options: only `-F SEP` and `-v
+/// NAME=VALUE` (or their attached forms) before the program; any other option, long option or
+/// dialect flag (program files, includes, `-W`, `-e`, in-place) fails closed. Exactly one program,
+/// given inline, with no construct that can run a command, read or write outside the input, or
+/// load code: `system`, `|`, `<`, `>`, `getline`, `@` directives. Operands after it are input
+/// files; a dash operand other than `-` (stdin) fails closed.
 pub(super) fn read_only_awk(args: &[String]) -> bool {
     let mut index = 0;
     let program = loop {
@@ -895,11 +877,10 @@ pub(super) fn read_only_awk(args: &[String]) -> bool {
             .all(|operand| operand == "-" || !operand.starts_with('-'))
 }
 
-/// cas-b7b2: a find that only lists, by a POSITIVE allowlist of options,
-/// tests and output actions. Start paths come first; every later word must
-/// be a recognised expression token or the value of one. Anything else
-/// (actions that run, delete or write files, debug or file-list options)
-/// fails closed.
+/// A find that only lists, by a POSITIVE allowlist of options, tests and output actions. Start
+/// paths come first; every later word must be a recognised expression token or the value of one.
+/// Anything else (actions that run, delete or write files, debug or file-list options) fails
+/// closed.
 pub(super) fn read_only_find(args: &[String]) -> bool {
     const LEADING_OPTIONS: &[&str] = &["-L", "-H", "-P"];
     const BARE: &[&str] = &[
@@ -947,8 +928,8 @@ pub(super) fn read_only_find(args: &[String]) -> bool {
 }
 
 
-/// cas-3c26: the variables Cassy's role gates read. An agent that sets,
-/// unsets or clears them for a command it runs is impersonating another role.
+/// The variables Cassy's role gates read. An agent that sets, unsets or clears them for a command
+/// it runs is impersonating another role.
 pub(super) const ROLE_ENV_NAMES: &[&str] = &["CAS_AGENT_ROLE", "CAS_FACTORY_MODE"];
 
 // gate-audit[forward]: H-12 Returned denial is tagged by the environment-role spoof guard.
@@ -959,12 +940,10 @@ pub(super) fn role_env_denial(what: &str) -> String {
     )
 }
 
-/// cas-3c26: refuse an agent shell command that changes its own Cassy role
-/// environment: an assignment prefix, `env NAME=`, `env -u NAME`, `env -i`
-/// before `cas`, `export`/`declare -x NAME=` or `unset NAME`. Every statement
-/// the shared scan reaches is judged, so the same change inside a quoted
-/// `$(…)`, backticks, `eval`, `sh -c` or `env -S` payload is refused too
-/// (cas-cd6b).
+/// Refuse an agent shell command that changes its own Cassy role environment: an assignment
+/// prefix, `env NAME=`, `env -u NAME`, `env -i` before `cas`, `export`/`declare -x NAME=` or
+/// `unset NAME`. Every statement the shared scan reaches is judged, so the same change inside a
+/// quoted `$(…)`, backticks, `eval`, `sh -c` or `env -S` payload is refused too.
 pub(super) fn role_env_tampering_denial(command: &str) -> Option<String> {
     let role_name = |name: &str| ROLE_ENV_NAMES.contains(&name);
     let assigned_role = |word: &str| {

@@ -111,10 +111,6 @@ impl BranchVisibilityCache {
         }
     }
 
-    // cas-eb7f: widened to `pub` (matching the sibling
-    // `insert_epic_ahead_behind`) so cross-module render-level tests (e.g.
-    // status_bar.rs) can seed a known branch without spawning a real git
-    // subprocess + background thread via `refresh()`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn insert_path_branch(&self, path: PathBuf, branch: &str) {
         self.snapshot
@@ -441,10 +437,6 @@ pub mod tests {
 
         cache.refresh(Path::new("/nonexistent-repo-path"), &[], &[], Instant::now());
 
-        // A short-circuited call must leave the flag exactly as it found
-        // it — clearing it here would be the pre-cas-eb7f bug class (a
-        // future refresh could then run concurrently with the "in-flight"
-        // one it thought it was guarding against).
         assert!(
             cache.refresh_in_flight.load(Ordering::Acquire),
             "short-circuited refresh must not touch the in-flight flag"

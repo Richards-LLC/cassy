@@ -10,7 +10,6 @@
 
 use crate::handlers::is_file_within_project;
 
-// ── is_file_within_project unit tests ────────────────────────────────────────
 
 #[test]
 fn file_inside_project_root_is_within() {

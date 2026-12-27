@@ -46,10 +46,6 @@ fn init_repo(dir: &std::path::Path) {
         .expect("git commit");
 }
 
-// -----------------------------------------------------------------
-// cas-30c6: provisioning must bind the worker's OWN worktree, or fail
-// closed before any harness is started.
-// -----------------------------------------------------------------
 
 /// Spawn request 1031 class: the worker's harness stayed bound to the
 /// dirty SHARED checkout even though a factory worktree existed.
@@ -116,8 +112,8 @@ pub fn stale_directory_resolving_to_shared_checkout_is_rejected() {
     );
 }
 
-/// cas-d741: a repo plus a kept worktree for `clever-panther-60` left on
-/// its own task lane by `task start`, one commit ahead of `main`.
+/// A repo plus a kept worktree for `clever-panther-60` left on its own task lane by `task start`,
+/// one commit ahead of `main`.
 fn kept_task_lane_worktree() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -355,9 +351,6 @@ pub fn own_worktree_is_still_reused() {
     assert!(!result.worktree_created, "the existing worktree is reused");
 }
 
-// -----------------------------------------------------------------
-// verify_isolated_worker_branch tests
-// -----------------------------------------------------------------
 
 /// Happy path: cwd is a proper worktree on the expected branch → Ok.
 #[test]
@@ -404,9 +397,6 @@ pub fn post_spawn_assertion_fails_for_main_checkout() {
     let err = verify_isolated_worker_branch("worker-x", &repo, "factory/worker-x").unwrap_err();
 }
 
-// -----------------------------------------------------------------
-// WorkerSpawnPrep::run() tests
-// -----------------------------------------------------------------
 
 #[test]
 pub fn new_worker_worktree_with_package_json_gets_branch_local_node_setup_guidance() {
@@ -613,8 +603,6 @@ pub fn new_worker_target_is_hardlinked_from_published_baseline() {
         std::fs::metadata(seeded_dep_info).unwrap().ino(),
         "rebased dep-info must not mutate the immutable baseline hardlink"
     );
-    // A later check re-seeds pruned debug outputs while keeping proof
-    // paths and immutable snapshot inodes intact (cas-29b0).
     std::fs::write(result.cwd.join("target/worker-check.log"), b"durable proof").unwrap();
     std::fs::remove_dir_all(result.cwd.join("target/debug")).unwrap();
     let root = result.cwd.parent().unwrap().parent().unwrap();

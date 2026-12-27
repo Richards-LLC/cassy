@@ -214,9 +214,6 @@ impl QueueStamp {
                 session,
                 claim_token,
             } => queue.record_deferred_inbox(row, *pane_bytes).inspect_err(|_| {
-                // cas-1ba0: the Teams copy survives, but without this marker
-                // a tool boundary cannot take the claim. Report the degraded
-                // path durably, once per row, rather than only in logs.
                 let notice = format!(
                     "Warning: deferred inbox handoff not recorded: notification_id={row}; \
                      target={recipient}. tool-boundary surfacing unavailable; the Teams copy \
@@ -1155,10 +1152,6 @@ impl QueueJobs {
         if self.select_in_flight {
             return;
         }
-        // cas-9594c: selection never waits for outstanding stamps. Its writes
-        // run ahead of them on the writer, and delivery holds every row whose
-        // stamp has not landed (`row_settling`) or landed after this submit
-        // (`stamped_since`), so a slow writer cannot hold delivery.
         let now = Instant::now();
         self.select_submitted_at = now;
         let generation = self.generation();
@@ -1166,7 +1159,6 @@ impl QueueJobs {
         let spec = JobSpec {
             kind: "QueueSelect",
             key: QUEUE_SELECT_KEY.to_string(),
-            // cas-b355: reads on the select lane; writes hop to the writer.
             lane: Lane::Select,
             criticality: Criticality::Delivery,
             generation,
@@ -1226,8 +1218,6 @@ impl QueueJobs {
             budget: QUEUE_JOB_BUDGET,
         };
         if stamp != QueueStamp::Settled {
-            // Review L3: the row is held out of delivery until every queued
-            // stamp for it has landed.
             self.settling_rows.entry(row).or_insert((0, None)).0 += 1;
         }
         let refused = (stamp != QueueStamp::Settled)
@@ -1252,10 +1242,6 @@ impl QueueJobs {
                     defer_stamp(&cas_dir, row, &recipient, &stamp, error);
                 })
             };
-            // Publish a verified operator turn only after its transport stamp
-            // committed. This read stays on the store lane, never the loop.
-            // cas-062b: so does a park behind the operator's own pane draft,
-            // so Commander shows the hold instead of a silent queue.
             let held_by_draft = matches!(&stamp, QueueStamp::ParkBusy { detail, .. }
                 if detail == super::queue_and_events::COMPOSER_HOLD_DETAIL);
             let operator_message = if error.is_none()
@@ -1541,8 +1527,6 @@ impl QueueJobs {
                                 .and_then(|rest| rest.split_once(':'))
                                 && let Ok(row) = row.parse::<i64>()
                             {
-                                // Review L2: its write may not have landed;
-                                // hold the row for the deferral window.
                                 self.stamp_deferred(row);
                                 if result.generation != 0 {
                                     self.forget_generation(row, recipient, result.generation);
@@ -1659,8 +1643,6 @@ impl QueueJobs {
                         self.claims
                             .insert(key, ClaimState::Ready(done.outcome, Instant::now()));
                     } else if let ClaimOutcome::Claimed(claim_token) | ClaimOutcome::Rechecked(claim_token) = done.outcome {
-                        // Review M1: a superseded or expired job's claim is
-                        // never left holding the row.
                         tracing::debug!(
                             target: "cas::coordination",
                             message_id = key.0,
@@ -1682,8 +1664,6 @@ impl QueueJobs {
                     {
                         self.mirror_results_seen += 1;
                     }
-                    // cas-4272: only the scan in flight hands its cursors
-                    // back; a scan whose drop was already reported is stale.
                     if self.mirror_in_flight && result.generation == self.mirror_generation {
                         self.mirror_in_flight = false;
                         for id in state.finished_operator_receipts.drain(..) {
@@ -1734,7 +1714,6 @@ impl QueueJobs {
                 }),
             }
         }
-        // Review L2: forget rows with no stamp outstanding whose hold expired.
         let now = Instant::now();
         self.settling_rows
             .retain(|_, (count, until)| *count > 0 || until.is_some_and(|until| until > now));
@@ -1781,9 +1760,8 @@ impl QueueJobs {
         })
     }
 
-    /// Record a refresh job's owner and generation, and report every job a
-    /// submit dropped to that job's owner, with that job's own generation
-    /// (C2 review; cas-4272): the queued job a full lane displaced, or the
+    /// Record a refresh job's owner and generation, and report every job a submit dropped to that
+    /// job's owner, with that job's own generation : the queued job a full lane displaced, or the
     /// submitted one itself when the lane was full of critical work.
     fn track(&mut self, refresh: Option<SubmittedRefresh>, submitted: &Submitted) {
         let Some(refresh) = refresh else {
@@ -1942,11 +1920,6 @@ impl QueueJobs {
         let lanes = Lane::ALL;
         loop {
             self.apply_completions();
-            // Idle is decided per lane from one snapshot of its running job
-            // and its queue, so a job moving between them is never missed.
-            // cas-55e9: refresh and latest-only reads rerun after reexec, so
-            // only durable work holds it; a slow delivery read with a backlog
-            // behind it refused every reexec.
             let idle = match &self.exec {
                 Exec::Inline(done) => done.is_empty(),
                 Exec::Lanes(runtime) => lanes.iter().all(|lane| {
@@ -2294,12 +2267,6 @@ impl QueueJobs {
         // Rows whose claims are back join the batch (a claimed row is not
         // selectable again, spec §4.5 rule 1).
         let ready = self.take_claim_ready_rows();
-        // cas-20f6: QueueSelect's writes run ahead of queued claim jobs, so
-        // this selection may have read a carried row, or a carried batch's
-        // passenger, before its claim landed. The carry owns those rows: a
-        // fresh copy delivered separately splits one directed batch into
-        // two turns. A fresh batch naming an owned row waits for the next
-        // selection, after the carry has delivered or released it.
         let owned: HashSet<i64> = self.carried.values()
             .chain(ready.iter())
             .flat_map(|(row, facts)| std::iter::once(row.id).chain(facts.message_batch.iter().map(|member| member.id)))

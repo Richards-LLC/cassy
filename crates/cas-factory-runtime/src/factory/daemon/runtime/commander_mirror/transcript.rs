@@ -127,10 +127,9 @@ fn transcript_window(path: &Path, bytes: u64) -> std::io::Result<(Vec<Value>, u6
     ))
 }
 
-/// cas-594373e1: the Codex turn still open where the tail begins. Its start
-/// and inputs can precede the tail by any amount of tool output, and without
-/// them its answer has no turn or question. Each byte before the tail is read
-/// once, and tool output is neither parsed nor kept.
+/// The Codex turn still open where the tail begins. Its start and inputs can precede the tail by
+/// any amount of tool output, and without them its answer has no turn or question. Each byte
+/// before the tail is read once, and tool output is neither parsed nor kept.
 #[derive(Default)]
 pub(super) struct CodexTurnHead {
     path: PathBuf,
@@ -209,12 +208,11 @@ fn claude_turn_end(value: &Value) -> bool {
             && value.get("subtype").and_then(Value::as_str) == Some("turn_duration"))
 }
 
-/// cas-aa62: the Claude transcript tail, starting at a turn boundary. A turn
-/// is keyed by its first input; when the byte window cut that input off, the
-/// next visible input re-keyed the turn and it was mirrored twice. A cut turn
-/// with later turns behind it was mirrored whole earlier, so it is dropped.
-/// A cut turn that is the newest is read back, up to
-/// `TRANSCRIPT_TURN_CAP_BYTES`, until its first input is in the window.
+/// The Claude transcript tail, starting at a turn boundary. A turn is keyed by its first input;
+/// when the byte window cut that input off, the next visible input re-keyed the turn and it was
+/// mirrored twice. A cut turn with later turns behind it was mirrored whole earlier, so it is
+/// dropped. A cut turn that is the newest is read back, up to `TRANSCRIPT_TURN_CAP_BYTES`, until
+/// its first input is in the window.
 pub(super) fn claude_transcript_window(path: &Path) -> std::io::Result<Vec<Value>> {
     let mut bytes = TRANSCRIPT_TAIL_BYTES;
     loop {
@@ -502,11 +500,10 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
     let mut final_text: Option<String> = None;
     let mut claude_inputs: Vec<ClaudeInput> = Vec::new();
     let mut claude_status: Option<ClaudeInput> = None;
-    // cas-2a95 (GH #1938): Claude writes an end_turn answer before its Stop
-    // hooks run. A blocked draft was mirrored, and the Stop-hook feedback then
-    // opened a second status turn for the rewrite. Where this transcript
-    // records Stop verdicts, an answer waits for one: a block keeps the turn
-    // open for its rewrite; stop_hook_summary or turn_duration settles it.
+    // Claude writes an end_turn answer before its Stop hooks run. A blocked draft was mirrored,
+    // and the Stop-hook feedback then opened a second status turn for the rewrite. Where this
+    // transcript records Stop verdicts, an answer waits for one: a block keeps the turn open for
+    // its rewrite; stop_hook_summary or turn_duration settles it.
     let stop_verdicts = cli == cas_mux::SupervisorCli::Claude
         && values.iter().any(claude_stop_settled);
     // The held answer's record uuid: its Stop-hook feedback is its child.
@@ -523,7 +520,6 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                     }
                     if input.is_some() && !answer.is_empty()
                         && value.get("parentUuid").and_then(Value::as_str) == Some(answer.as_str()) {
-                        // Stop-hook feedback is machine input inside this turn.
                         continue;
                     }
                     // Any other input proves the turn ended, even when its
@@ -584,14 +580,12 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                         answered = true;
                     }
                 }
-                // cas-ce9d: Claude writes one end_turn response as a
-                // thinking-only line and then its text line, both marked
-                // end_turn. Ending on the thinking line mirrored the turn's
-                // earlier progress text and dropped the answer. Normal ends
-                // and API failures require text on this primary record; a
-                // turn_duration record can also settle the accumulated text.
-                // API errors can end with stop_sequence and no duration, and
-                // no Stop hook judges them.
+                // Claude writes one end_turn response as a thinking-only line and then its text
+                // line, both marked end_turn. Ending on the thinking line mirrored the turn's
+                // earlier progress text and dropped the answer. Normal ends and API failures
+                // require text on this primary record; a turn_duration record can also settle the
+                // accumulated text. API errors can end with stop_sequence and no duration, and no
+                // Stop hook judges them.
                 let api_error = value.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true);
                 // `answered` requires primary (non-sidechain) text on this
                 // record, so a thinking-only end_turn cannot flush progress.

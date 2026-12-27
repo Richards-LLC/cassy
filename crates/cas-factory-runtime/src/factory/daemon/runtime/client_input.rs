@@ -51,11 +51,8 @@ impl FactoryDaemon {
                     let client_id = self.next_client_id;
                     self.next_client_id += 1;
 
-                    // Send initial screen setup to new client (before inserting)
-                    // Temporarily switch to blocking for the init sequence write
-                    // The first rendered frame owns host cursor visibility and
-                    // position; do not hide a child cursor before that state is
-                    // available (GH #869).
+                    // The first rendered frame owns host cursor visibility and position. Do not
+                    // hide a child cursor before that state is available.
                     let init = b"\x1b[?1049h\x1b[2J\x1b[H";
                     let _ = stream.set_nonblocking(false);
                     let write_result = stream.write_all(init);
@@ -106,14 +103,13 @@ impl FactoryDaemon {
     /// [`Self::process_client_input`] for a pass that runs at `now`.
     pub(super) async fn process_client_input_at(&mut self, now: Instant) -> anyhow::Result<bool> {
         // A client whose parse stopped before a paste or drop is visited again, unread, so every
-        // complete input reaches the pane in wire order before a wake or its disconnect (cas-1837).
+        // complete input reaches the pane in wire order before a wake or its disconnect.
         let mut visits: Vec<(usize, bool)> = self.clients.keys().map(|&id| (id, true)).collect();
         let mut disconnected = Vec::new();
         let mut resize_event: Option<(u16, u16)> = None;
         let mut recover_supervisor = false;
         let mut had_activity = false;
 
-        // Read from all clients
         while let Some((client_id, read)) = visits.pop() {
             let prev_owner_mode = self
                 .owner_client_id
@@ -152,7 +148,6 @@ impl FactoryDaemon {
                     }
                 }
 
-                // Parse input buffer for control sequences
                 let waited = client.pending.as_ref().is_some_and(|pending| now.duration_since(pending.read_at) >= cas_mux::LONE_ESC_WAIT);
                 let flush = disconnected.contains(&client_id) || (!read_any && waited);
                 let unread = client.input_buf.len();
@@ -252,12 +247,10 @@ impl FactoryDaemon {
                                         self.app.diff_scroll_up();
                                     } else if self.app.handle_scroll_up() == ScrollAction::AltScreen
                                     {
-                                        // Focused pane is in alt-screen — forward a
-                                        // harness-aware scroll payload so the inner
-                                        // TUI can scroll its own transcript.
-                                        // Claude/Codex: PgUp (cas-f93a).
-                                        // Grok: SGR mouse wheel (cas-d3b5) — PgUp is a
-                                        // no-op while the prompt is focused.
+                                        // Focused pane is in alt-screen — forward a harness-aware
+                                        // scroll payload so the inner TUI can scroll its own
+                                        // transcript. Claude/Codex: PgUp. Grok: SGR mouse wheel —
+                                        // PgUp is a no-op while the prompt is focused.
                                         let payload = self.app.alt_screen_scroll_payload(true);
                                         tracing::debug!(
                                             harness = ?self.app.focused_harness(),
@@ -289,8 +282,6 @@ impl FactoryDaemon {
                                     use crate::factory::app::{
                                         ClickAction, ClientGeometryMode, sgr_left_click_bytes,
                                     };
-                                    // Use this client's view mode so full/compact
-                                    // geometry maps stay independent (cas-7f6f).
                                     let geometry = match self
                                         .clients
                                         .get(&client_id)
@@ -308,12 +299,11 @@ impl FactoryDaemon {
                                             col: pty_col,
                                             row: pty_row,
                                         } => {
-                                            // cas-7f6f: forward SGR so Grok's on-screen
-                                            // Stop can cancel inside the harness; cas-4cd6:
-                                            // also Claude fullscreen controls. Do NOT
-                                            // clear turn_in_flight here — generic clicks
-                                            // (non-Stop) must preserve active; Stop
-                                            // completion comes from Grok turn_ended.
+                                            // Forward SGR so Grok's on-screen Stop can cancel
+                                            // inside the harness; also Claude fullscreen controls.
+                                            // Do NOT clear turn_in_flight here — generic clicks
+                                            // (non-Stop) must preserve active; Stop completion
+                                            // comes from Grok turn_ended.
                                             let payload = sgr_left_click_bytes(pty_col, pty_row);
                                             tracing::debug!(
                                                 %pane,
@@ -331,8 +321,6 @@ impl FactoryDaemon {
                                     self.app.select_mode = on;
                                 }
                                 ControlEvent::DropImage { col, row, path } => {
-                                    // Mode-aware drop target (cas-7f6f): compact
-                                    // clients must not use full-layout hit tests.
                                     let geometry = match self
                                         .clients
                                         .get(&client_id)
@@ -376,13 +364,11 @@ impl FactoryDaemon {
                                     }
                                 }
                                 ControlEvent::Paste { payload } => {
-                                    // Re-wrap the literal payload as a bracketed
-                                    // paste and inject it into the focused pane in
-                                    // one shot. Delivering it as a single paste
-                                    // (not the raw byte stream that the input parser
-                                    // walks one byte at a time) keeps embedded
-                                    // newlines/control bytes literal, so the inner
-                                    // CLI stops submitting mid-paste (cas-5702).
+                                    // Re-wrap the literal payload as a bracketed paste and inject
+                                    // it into the focused pane in one shot. Delivering it as a
+                                    // single paste (not the raw byte stream that the input parser
+                                    // walks one byte at a time) keeps embedded newlines/control
+                                    // bytes literal, so the inner CLI stops submitting mid-paste.
                                     // StructuredPaste — never marks turn-in-flight.
                                     if self.app.focused_accepts_input() {
                                         let bytes = bracketed_paste_bytes(&payload);
@@ -421,7 +407,6 @@ impl FactoryDaemon {
             }
         }
 
-        // Remove disconnected clients and recalibrate if any left
         self.disconnect_tui_clients(&disconnected);
         let held: Vec<String> = self.clients.values().filter_map(|client| client.pending.as_ref()?.target.clone()).collect();
         for pane in self.app.mux.panes() {
@@ -442,19 +427,17 @@ impl FactoryDaemon {
 
     /// Parse client input, extracting control sequences. A control frame waits in `buf` for its
     /// BEL, and an unfinished key for the next read; `flush` delivers the key as it is. Keys read
-    /// before a frame are whole and returned first, and the frame stays in `buf` (cas-1837).
+    /// before a frame are whole and returned first, and the frame stays in `buf`.
     pub(super) fn parse_client_input(buf: &mut Vec<u8>, flush: bool) -> (Vec<u8>, Vec<ControlEvent>) {
         let mut input_data = Vec::new();
         let mut events = Vec::new();
         let mut i = 0;
 
         while i < buf.len() {
-            // Check for control sequence prefix
             if buf[i..].starts_with(CONTROL_PREFIX) {
                 if !input_data.is_empty() {
                     break;
                 }
-                // Find the end of the control sequence (BEL)
                 if let Some(end_offset) = buf[i + CONTROL_PREFIX.len()..]
                     .iter()
                     .position(|&b| b == CONTROL_SUFFIX)
@@ -463,7 +446,6 @@ impl FactoryDaemon {
                     let cmd_end = cmd_start + end_offset;
                     let cmd = &buf[cmd_start..cmd_end];
 
-                    // Parse command
                     if let Ok(cmd_str) = std::str::from_utf8(cmd) {
                         if cmd_str.starts_with("resize;") {
                             let parts: Vec<&str> = cmd_str.split(';').collect();
@@ -510,9 +492,9 @@ impl FactoryDaemon {
                                 }
                             }
                         } else if let Some(rest) = cmd_str.strip_prefix("paste;") {
-                            // Format: paste;base64_payload — the literal pasted
-                            // text, base64-encoded so newlines / ';' / the BEL
-                            // control suffix can't corrupt the framing (cas-5702).
+                            // Format: paste;base64_payload — the literal pasted text,
+                            // base64-encoded so newlines / ';' / the BEL control suffix can't
+                            // corrupt the framing.
                             if let Ok(decoded) = URL_SAFE_NO_PAD.decode(rest) {
                                 if let Ok(payload) = String::from_utf8(decoded) {
                                     events.push(ControlEvent::Paste { payload });
@@ -569,7 +551,6 @@ impl FactoryDaemon {
 
             // Modal dialog interception - when a dialog is open, capture all input
             if self.app.show_task_dialog || self.app.show_changes_dialog || self.app.show_help {
-                // Check for escape sequence (arrow keys: ESC [ A/B)
                 if byte == 0x1b && i + 2 < input.len() && input[i + 1] == b'[' {
                     if self.app.show_changes_dialog {
                         match input[i + 2] {
@@ -676,7 +657,6 @@ impl FactoryDaemon {
                     i += 1;
                     continue;
                 }
-                // Forward everything else to the shell PTY (preserving escape sequences)
                 if let Some(ref name) = self.app.terminal_pane_name {
                     let name = name.clone();
                     let chunk_len = if byte == 0x1b && i + 2 < input.len() && input[i + 1] == b'[' {
@@ -703,7 +683,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // Handle resize mode first - intercepts all input
             if self.app.input_mode.is_resize() {
                 // Arrow keys (ESC [ A/B/C/D)
                 if byte == 0x1b && i + 2 < input.len() && input[i + 1] == b'[' {
@@ -875,14 +854,12 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // Check for escape sequence (arrow keys: ESC [ A/B/C/D)
             if byte == 0x1b && i + 2 < input.len() && input[i + 1] == b'[' {
                 let arrow = input[i + 2];
                 let is_arrow = matches!(arrow, b'A' | b'B' | b'C' | b'D');
 
                 if is_arrow {
                     if self.app.sidecar_is_focused() {
-                        // Handle arrows in sidecar
                         match arrow {
                             b'A' => self.app.sidecar_scroll_up(),   // Up
                             b'B' => self.app.sidecar_scroll_down(), // Down
@@ -891,7 +868,6 @@ impl FactoryDaemon {
                         i += 3;
                         continue;
                     } else if self.app.focused_accepts_input() {
-                        // Forward arrow keys to focused pane
                         let _ = self.app.mux.send_input(&input[i..i + 3]).await;
                         i += 3;
                         continue;
@@ -899,9 +875,6 @@ impl FactoryDaemon {
                 }
             }
 
-            // cas-1837: any other complete CSI key (Shift+Up ESC[1;2A, Home ESC[H, Delete ESC[3~)
-            // or SS3 key (F1 ESC O P) goes to the pane whole and raw, like an arrow. Split into a
-            // lone Esc and typed bytes, it erased a real draft and left an empty composer dirty.
             if byte == 0x1b && !self.app.sidecar_is_focused() && self.app.focused_accepts_input() {
                 if let Some(len) = key_sequence_len(&input[i..]) {
                     let _ = self.app.mux.send_input(&input[i..i + len]).await;
@@ -920,13 +893,10 @@ impl FactoryDaemon {
                     i += 1;
                     continue;
                 } else if is_standalone_esc && self.app.focused_accepts_input() {
-                    // cas-7f6f: Grok mid-turn Esc is a no-op (0.2.93). Only
-                    // rewrite Esc→cancel when turn_in_flight is set (submit/
-                    // inject; cleared by break_turn or Grok turn_ended).
-                    // Idle keeps raw Esc for clear/rewind.
+                    // Grok mid-turn Esc is a no-op (0.2.93). Only rewrite Esc→cancel when
+                    // turn_in_flight is set (submit/ inject; cleared by break_turn or Grok
+                    // turn_ended). Idle keeps raw Esc for clear/rewind.
                     use crate::factory::app::GrokEscAction;
-                    // cas-1837: an Esc that ends the input is the Esc key, which the reader waited
-                    // out; one that more input follows begins a meta key or reply read with it.
                     let esc = if i + 1 >= input.len() { cas_mux::UserInputKind::Key } else { cas_mux::UserInputKind::KeyStream };
                     if self.app.focused_harness() == cas_mux::SupervisorCli::Grok {
                         match self.app.focused_grok_esc_action() {
@@ -985,9 +955,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // Ctrl+R (0x12) = refresh Cassy data (global). Factory loop v2
-            // §3.3 (cas-786a6): routed to control as a `DirectorSnapshot`
-            // job on the next pass, never a store read on the input path.
             if byte == 0x12 {
                 self.operator_refresh_requested = true;
                 i += 1;
@@ -1041,7 +1008,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // Check if sidecar is focused first - handle sidecar navigation
             if self.app.sidecar_is_focused() {
                 match byte {
                     // Tab or Ctrl+P = cycle sidecar panels, exit to supervisor on last panel
@@ -1057,7 +1023,6 @@ impl FactoryDaemon {
                             self.app.next_sidecar_panel();
                         }
                     }
-                    // j = scroll down
                     b'j' | b'J' => {
                         self.app.sidecar_scroll_down();
                     }
@@ -1083,7 +1048,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // If focused pane accepts input, forward most input
             if self.app.focused_accepts_input() {
                 // Ctrl+P (0x10) = toggle sidecar focus (use Ctrl+P instead of Tab
                 // so Tab flows through to the PTY for autocomplete acceptance)
@@ -1093,8 +1057,6 @@ impl FactoryDaemon {
                     continue;
                 }
 
-                // Unified submit API (cas-7f6f): KeyStream marks on true Enter;
-                // paste/drop use StructuredPaste elsewhere and never mark here.
                 let _ = self
                     .app
                     .mux
@@ -1104,7 +1066,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // When focused on a non-input pane, handle navigation keys
             match byte {
                 // Tab or Ctrl+P = go to sidecar (workers are view-only, not in tab cycle)
                 b'\t' | 0x10 => {
@@ -1186,7 +1147,7 @@ fn key_sequence_len(input: &[u8]) -> Option<usize> {
 }
 
 /// The length of the lone Esc, unfinished CSI (`ESC [` and parameter or intermediate bytes) or SS3
-/// (`ESC O`) that `input` ends with, which the next read may complete (cas-1837).
+/// (`ESC O`) that `input` ends with, which the next read may complete.
 fn unfinished_key_len(input: &[u8]) -> usize {
     let Some(start) = input.iter().rposition(|&byte| byte == 0x1b) else {
         return 0;

@@ -4,7 +4,7 @@ use crate::factory::daemon::{hooks, imports::*, runtime};
 use std::future::poll_fn;
 use std::task::Poll;
 
-/// How often the loop runs while an urgent inject is settling (cas-786a6).
+/// How often the loop runs while an urgent inject is settling.
 const URGENT_INJECT_POLL_MS: u64 = 25;
 /// Periodic control work with attached viewers and no terminal activity.
 const ATTACHED_IDLE_POLL_MS: u64 = 80;
@@ -34,10 +34,8 @@ impl FactoryDaemon {
         )?;
         #[cfg(not(target_os = "linux"))]
         crate::factory::daemon::reexec::pin_startup_image(&config.session_name)?;
-        // Get initial terminal size (default for daemon without terminal)
         let (cols, rows) = (120, 40);
 
-        // Extract fields before factory_config is moved
         let project_dir = config.factory_config.cwd.to_string_lossy().to_string();
         let lead_session_id = config.factory_config.lead_session_id.clone();
         let session_summarizer = runtime::session_summarizer::SessionSummarizer::new(
@@ -48,7 +46,6 @@ impl FactoryDaemon {
         // SAFETY: called before spawning any threads or async tasks in this process.
         unsafe { std::env::set_var("CAS_FACTORY_SESSION", &config.session_name) };
 
-        // Create the factory app (this spawns Claude instances)
         let supervisor_name = config.factory_config.supervisor_name.clone().unwrap_or_else(|| "supervisor".into());
         let mut app = match FactoryApp::new(config.factory_config) {
             Ok(app) => app,
@@ -59,7 +56,6 @@ impl FactoryDaemon {
         };
         app.set_factory_session(config.session_name.clone());
 
-        // Track factory session start
         crate::telemetry::track_factory_started("supervisor", app.worker_names().len());
         let initial_workers = app.worker_names().len().to_string();
         crate::telemetry::track(
@@ -78,19 +74,15 @@ impl FactoryDaemon {
             ],
         );
 
-        // Create socket
         let sock_path = socket_path(&config.session_name);
 
-        // Ensure parent directory exists
         if let Some(parent) = sock_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
 
-        // Create listener
         let listener = bind_factory_socket(&sock_path)?;
         listener.set_nonblocking(true)?;
 
-        // Create GUI socket (for desktop GUI clients using JSON protocol)
         let gui_sock_path = gui_socket_path(&config.session_name);
         let gui_listener = bind_factory_socket(&gui_sock_path)?;
         gui_listener.set_nonblocking(true)?;
@@ -120,10 +112,8 @@ impl FactoryDaemon {
 
         let session_manager = SessionManager::new();
 
-        // Remove orphaned team directories from previous crashed sessions
         runtime::teams::TeamsManager::cleanup_orphans();
 
-        // Initialize native Agent Teams for inter-agent messaging (Claude CLI only).
         let teams = {
             let tm = runtime::teams::TeamsManager::new(&config.session_name);
             let worker_cwds: std::collections::HashMap<String, std::path::PathBuf> = app
@@ -150,7 +140,6 @@ impl FactoryDaemon {
             }
         };
 
-        // Bind notification socket for instant prompt queue wakeup
         let notify_rx = match cas_factory::DaemonNotifier::bind(app.cas_dir()) {
             Ok(n) => Some(n),
             Err(e) => {
@@ -162,7 +151,6 @@ impl FactoryDaemon {
             }
         };
 
-        // Save session metadata (after teams init so team_name is included)
         let mut metadata = create_metadata(
             &config.session_name,
             std::process::id(),
@@ -175,7 +163,6 @@ impl FactoryDaemon {
         metadata.team_name = teams.as_ref().map(|t| t.team_name().to_string());
         session_manager.save_daemon_metadata(metadata, app.cas_dir())?;
 
-        // cas-d2a2: the prompt queue's store work runs on its own job lanes.
         let queue_jobs = crate::factory::daemon::runtime::prompt_queue_jobs::QueueJobs::start(app.cas_dir().to_path_buf(), app.project_scope());
         Ok(Self {
             session_name: config.session_name,
@@ -260,8 +247,6 @@ impl FactoryDaemon {
     }
 
     pub(super) async fn run_loop(&mut self) -> anyhow::Result<()> {
-        // GH #1363: daemon.log otherwise holds only stderr, so a healthy
-        // session that spawned no worker left it empty.
         crate::factory::record_daemon_lifecycle(
             &self.session_name,
             "started",
@@ -270,9 +255,6 @@ impl FactoryDaemon {
                 self.app.cas_dir().join("logs").display()
             ),
         );
-        // cas-ca22: mint this run's Commander relay token into the hub's
-        // private directory; only the hub relay presenting it may carry
-        // operator_verified. Without it every client is stored unverified.
         match hooks().hub_root().and_then(|root| {
             crate::factory::relay_token::mint(&root, &self.session_name)
         }) {
@@ -292,7 +274,6 @@ impl FactoryDaemon {
                         Ok(tl) => {
                             let port = tl.local_addr().ok().map(|a| a.port());
                             self.ws_listener = Some(tl);
-                            // Update session metadata with ws_port
                             if let Some(port) = port {
                                 let meta_path =
                                     crate::factory::session::metadata_path(&self.session_name);
@@ -322,7 +303,6 @@ impl FactoryDaemon {
 
         let session_started_at = Instant::now();
 
-        // Create buffer backend for rendering
         let backend = BufferBackend::with_hyperlinks(
             self.cols,
             self.rows,
@@ -330,17 +310,14 @@ impl FactoryDaemon {
         );
         let mut terminal = Terminal::new(backend)?;
 
-        // Set initial terminal title
         set_terminal_title(self.app.project_path(), self.app.epic_state().epic_title());
 
-        // Start recording if enabled
         if self.app.record_enabled() {
             if let Err(e) = self.app.start_recording().await {
                 tracing::error!("Failed to start recording: {}", e);
             }
         }
 
-        // Refresh intervals
         let mut last_refresh = std::time::Instant::now();
         let mut last_prompt_poll = std::time::Instant::now();
         // GitHub polling is intentionally decoupled from the two-second UI
@@ -369,7 +346,6 @@ impl FactoryDaemon {
         > = None;
         let mut ci_watch_unavailable_reported = false;
         let mut merge_line = runtime::merge_line::MergeLine::default();
-        // cas-0f05: poll faster while a `ci_completed` reminder is pending.
         let mut ci_wake_pending = false;
         // Queue membership is intentionally process-local: the durable relay
         // key is the recovery boundary. A failed merge_group run also lets the
@@ -379,13 +355,8 @@ impl FactoryDaemon {
         // lose both its auto-merge arm and queue entry without a merge-group
         // run, which still needs one supervisor wake.
         let mut last_auto_merge_membership = std::collections::BTreeSet::new();
-        // cas-73fa: run-less queue exits awaiting their confirming poll.
         let mut last_held_queue_exits = std::collections::BTreeSet::new();
-        // cas-f2ea: failed-run job and log lookups survive polls.
         let failed_run_lookups = runtime::merge_queue_ejection::FailedRunLookups::default();
-        // cas-e753 (GH #1145): Violet push-wake. Claims run on the blocking
-        // pool every 15 s; channel sweeps run as their own task so a slow
-        // Violet read never holds up the next claim.
         let violet_wake = runtime::violet_activity::VioletWakeRuntime::start(
             self.app.cas_dir(),
             &self.session_name,
@@ -396,9 +367,6 @@ impl FactoryDaemon {
             .checked_sub(runtime::violet_activity::POLL_INTERVAL)
             .unwrap_or_else(std::time::Instant::now);
         let mut violet_error_reported = false;
-        // cas-f9c7: messages from peer supervisors of this repo on other
-        // machines, claimed from the Cassy Cloud peer mailbox every 15 s on
-        // the blocking pool.
         let mut peer_mailbox = crate::cloud::peer_mailbox::PeerMailboxPoller::new(
             self.app.cas_dir(),
             &self.session_name,
@@ -408,11 +376,7 @@ impl FactoryDaemon {
 
         let mut prompt_notified = false;
 
-        // cas-73b5 (GH #970): the loop records its progress; an OS thread
-        // publishes it for `worker_status`, so a blocked pass is still seen.
         let loop_progress = runtime::loop_watchdog::LoopProgress::new();
-        // cas-d2a2: the prompt queue's job lanes go into `loop.json` and the
-        // wedge check.
         if let Some(lanes) = self.queue_jobs.job_lanes() {
             loop_progress.watch_jobs(lanes);
         }
@@ -422,7 +386,6 @@ impl FactoryDaemon {
             self.session_name.clone(),
             std::sync::Arc::clone(&self.shutdown),
         );
-        // A worker's candidate request builds here, with no supervisor turn.
         let _candidate_queue = crate::factory_candidate_queue::spawn_runner(
             self.app.cas_dir().to_path_buf(),
             std::sync::Arc::clone(&self.shutdown),
@@ -432,39 +395,19 @@ impl FactoryDaemon {
             self.session_name.clone(),
             std::sync::Arc::clone(&self.shutdown),
         );
-        // cas-77f39 (GH #1210, factory loop v2 §5): output frames are capped
-        // and coalesced; input echo is drawn at once. The caps are read once,
-        // before this thread becomes a lane.
-        // What the TUI draws besides pane contents, as of the last pass.
         let mut last_render_fingerprint = self.app.render_fingerprint();
         let mut render_scheduler = runtime::render_scheduler::RenderScheduler::new(
             runtime::render_scheduler::RenderCaps::from_config(
                 &crate::config::Config::load(self.app.cas_dir()).unwrap_or_default(),
             ),
         );
-        // cas-6931 (factory loop v2 §6): this thread is the daemon's io and
-        // control lane. Steps marked below and inside the prompt queue and
-        // the director apply reach the watchdog, and blocking calls made on
-        // this thread are reported (report mode).
-        // cas-786a6: the loop's prompt-queue handle is opened (schema init
-        // once) before this thread becomes a lane, and claims a previous
-        // daemon never handed off are released.
         self.app.resume_deferred_worker_cleanups();
         self.release_orphaned_claims_at_start();
         let _loop_lane = loop_progress.attach(runtime::loop_watchdog::Lane::Control);
         let mut last_reset_check = std::time::Instant::now();
-        // GH #1165: store writes whose result the loop does not need on the
-        // spot run on one ordered background thread, and the task-sync repair
-        // the cached task store skips on open runs on its own schedule.
         let store_worker = runtime::store_worker::global();
-        // cas-ee9ab / cas-223f: the refresh's store reads, health probes and
-        // re-checks run as jobs on the daemon's one job runtime (the queue's),
-        // never on this loop. Stall confirmation asks for probes instead of
-        // running them.
         let mut director_refresh = runtime::director_refresh::DirectorRefresh::new();
         self.app.set_deferred_worker_health_probes(true);
-        // cas-5e72: session-metadata writes (epic focus, worker holds) run on
-        // the store worker.
         self.app.set_deferred_session_metadata_writes(true);
         let _task_sync_reconcile = runtime::store_worker::spawn_task_sync_reconcile(
             self.app.cas_dir().to_path_buf(),
@@ -472,12 +415,11 @@ impl FactoryDaemon {
         );
 
         while !self.shutdown.load(Ordering::Relaxed) {
-            // GH #1165: every store wait left on this thread (SQLite busy
-            // handler and retries, the connection mutex, the task-sync flock)
-            // shares one per-pass budget and fails fast past it. The loop
-            // retries on a later pass and panels keep their last snapshot.
-            // `run` is driven by `Runtime::block_on`, so this thread-local
-            // scope stays on this thread across the awaits below.
+            // Every store wait left on this thread (SQLite busy handler and retries, the
+            // connection mutex, the task-sync flock) shares one per-pass budget and fails fast
+            // past it. The loop retries on a later pass and panels keep their last snapshot. `run`
+            // is driven by `Runtime::block_on`, so this thread-local scope stays on this thread
+            // across the awaits below.
             loop_progress.begin_pass();
             let pass_store_budget = cas_store::wait_budget::bound_waits_for(
                 runtime::store_worker::PASS_STORE_WAIT_BUDGET,
@@ -485,32 +427,23 @@ impl FactoryDaemon {
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::ClientInput);
             // Input forwarding and PTY exchange must not touch the store.
             let store_free_input = cas_store::wait_budget::forbid_store_access();
-            // C6 (cas-9db0b): input forwarding and the PTY exchange are proven
-            // clean, so this lane enforces here. Outside tests a blocking call
-            // is recorded and logged once as an error; it never panics.
             let enforced_input = cas_store::lane_guard::enforce_here();
             // Error timeout must run in daemon mode too (not only local event loop path).
             let had_error = self.app.error_message.is_some();
             self.app.check_error_timeout();
             let error_cleared_by_timeout = had_error && self.app.error_message.is_none();
 
-            // Accept new client connections (non-blocking)
             let new_clients = self.accept_clients()?;
 
-            // Accept new GUI client connections (non-blocking)
             let new_gui_clients = self.accept_gui_clients();
 
-            // Accept new WebSocket client connections (non-blocking)
             let new_ws_clients = self.accept_ws_clients().await;
 
-            // Read and process input from clients
             let input_activity = self.process_client_input().await?;
-            // cas-77f39: output from the pane that took input is its echo.
             let input_pane = input_activity
                 .then(|| self.app.mux.focused_id().map(str::to_string))
                 .flatten();
 
-            // Read and process input from GUI clients
             let gui_activity = self.process_gui_client_input().await;
 
             // Keyframe requests join the terminal exchange, which owns capture,
@@ -541,20 +474,10 @@ impl FactoryDaemon {
                 );
             }
 
-            // cas-1a4d: retry non-urgent PTY injects only after every attached
-            // client surface had a chance to submit or clear its composer.
-            // This stays outside process_prompt_queue so a deferred inject
-            // never blocks the input loop that can make its target clean.
-            // C6 (cas-9db0b): the C4a inject and C3 queue pass are proven
-            // clean; the lane enforces until the queue pass ends.
             let enforced_queue = cas_store::lane_guard::enforce_here();
             self.app.mux.flush_deferred_injections().await;
-            // cas-786a6 (factory loop v2 C4a): urgent injects whose pane has
-            // settled type their payload now. A settle is a per-pane state;
-            // no pass waits for one.
             self.advance_urgent_injects().await;
 
-            // Poll prompt queue (on notification or timer)
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::PromptQueue);
             if let Some(report) = peer_mailbox.poll(std::time::Instant::now())
                 && report.delivered > 0
@@ -568,8 +491,6 @@ impl FactoryDaemon {
             }
             let prompt_tick = prompt_notified || last_prompt_poll.elapsed() >= poll_interval;
             if !prompt_tick && self.queue_jobs.has_ready() {
-                // cas-d2a2: a QueueSelect finished between ticks; deliver it
-                // now rather than on the next tick.
                 let _ = self.process_prompt_queue().await;
             }
             if prompt_tick {
@@ -579,12 +500,7 @@ impl FactoryDaemon {
                     }
                 }
                 let _ = self.process_prompt_queue().await;
-                // The pass's sub-steps end here (cas-6931).
                 loop_progress.enter(runtime::loop_watchdog::LoopPhase::PromptQueue);
-                // cas-ecff: auto-drain pending lifecycle outbox (durable
-                // task_lifecycle rows with prompt_delivered_at unset) so
-                // partial failures recover without re-running task mutations.
-                // GH #1165: on the store worker, at most one drain at a time.
                 let cas_dir = self.app.cas_dir().to_path_buf();
                 store_worker.submit_unique("lifecycle outbox drain", move || {
                     drain_lifecycle_outbox_once(&cas_dir)
@@ -594,8 +510,6 @@ impl FactoryDaemon {
             }
             drop(enforced_queue);
 
-            // cas-73b5: a supervisor's `restart_spawn_queue` request is applied
-            // here, at most once a second.
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::SpawnQueue);
             if last_reset_check.elapsed() >= Duration::from_secs(1) {
                 last_reset_check = std::time::Instant::now();
@@ -619,14 +533,11 @@ impl FactoryDaemon {
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::PendingSpawns);
             self.process_worker_control_tick().await;
 
-            // Periodic Cassy data refresh
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::Refresh);
             let mut refreshed = false;
-            // cas-786a6: Ctrl+R asks for the next snapshot now.
             let refresh_due = last_refresh.elapsed() >= refresh_interval
                 || std::mem::take(&mut self.operator_refresh_requested);
             if refresh_due || director_refresh.has_finished(&mut self.queue_jobs) {
-                // Collect a completed GitHub Actions snapshot in the background.
                 let ci_interval = runtime::ci_watch::ci_watch_interval(
                     ci_wake_pending,
                     !last_merge_queue_membership.is_empty(),
@@ -640,8 +551,6 @@ impl FactoryDaemon {
                 {
                     let session_name = self.session_name.clone();
                     let project = self.app.project_path().to_path_buf();
-                    // GH #1165: the AwaitingMerge read runs with the GitHub
-                    // calls on the blocking pool, not on this loop.
                     let watch_cas_dir = self.app.cas_dir().to_path_buf();
                     let previously_queued = last_merge_queue_membership.clone();
                     let previously_armed = last_auto_merge_membership.clone();
@@ -662,8 +571,6 @@ impl FactoryDaemon {
                         watched_branches.insert(branch);
                     }
                     ci_watch_task = Some(tokio::task::spawn_blocking(move || {
-                        // cas-c24e: the poll's GitHub reads, shared with
-                        // `cas factory ci-watch-dry-run` so their cost is measurable.
                         let runtime::ci_watch::GithubPoll {
                             failures,
                             mut queue_poll,
@@ -683,7 +590,6 @@ impl FactoryDaemon {
                             &previously_held,
                             &failed_run_lookups,
                         )?;
-                        // cas-dab7: runner-caused queue exits go back in the queue.
                         let mut requeue_transport = None;
                         let ejections = runtime::merge_queue_ejection::requeue_infra_exits(&watch_cas_dir, ejections, |pr, head| {
                             if requeue_transport.is_none() {
@@ -692,7 +598,6 @@ impl FactoryDaemon {
                             requeue_transport.as_ref().expect("set above").requeue(pr, head)
                         });
                         runtime::merge_queue_ejection::file_retry_flakes(&watch_cas_dir, &retry_flakes);
-                        // cas-a047: the same red twice on a shared branch holds it.
                         if !completed_runs.is_empty() {
                             match runtime::ci_watch::GhCiTransport::from_project(&project) {
                                 Ok(transport) => crate::deterministic_red::observe(
@@ -701,7 +606,6 @@ impl FactoryDaemon {
                                 Err(error) => tracing::debug!(%error, "deterministic-red check skipped"),
                             }
                         }
-                        // cas-30c2: a green parked tip nobody has merged.
                         if !completed_runs.is_empty()
                             && let Err(error) = crate::factory_delivery_wake::wake_green_unmerged(
                                 &watch_cas_dir, &session_name, &completed_runs,
@@ -743,8 +647,6 @@ impl FactoryDaemon {
                             last_merge_queue_membership = queue_poll.queued_prs;
                             last_auto_merge_membership = queue_poll.auto_merge_prs;
                             last_held_queue_exits = queue_poll.held_exits;
-                            // GH #1165: persisting the results is store work;
-                            // it runs on the store worker, in order.
                             let cas_dir = self.app.cas_dir().to_path_buf();
                             let session_name = self.session_name.clone();
                             let lane_failures = queue_poll.pr_lane_failures;
@@ -773,8 +675,6 @@ impl FactoryDaemon {
 
                 self.binding_intake.reap_sweep().await;
                 if let Some(violet) = violet_wake.as_ref() {
-                    // cas-9021: each tick and sweep reads the durable intake
-                    // gate per channel; the v2 managed reader is never gated.
                     if self.binding_intake.tick.is_none()
                         && last_violet_poll.elapsed() >= runtime::violet_activity::POLL_INTERVAL
                     {
@@ -834,15 +734,9 @@ impl FactoryDaemon {
                 // timeout) on the existing two-second lifecycle cadence.
                 loop_progress.enter(runtime::loop_watchdog::LoopPhase::RefreshSpawnVerify);
                 self.reconcile_spawn_verifications().await;
-                // cas-f9e8 telemetry: the gap between the previous refresh
-                // and this one is Channel C's worst-case delivery latency
-                // for director-generated events. Logged at debug; enable
-                // via `RUST_LOG=cas::coordination=debug`.
                 let tick_interval_ms = last_refresh.elapsed().as_secs_f64() * 1000.0;
                 if refresh_due {
                     last_refresh = std::time::Instant::now();
-                    // cas-1b4d: a closed rapid-response window back-fills its
-                    // skipped checks; the store work runs off this loop.
                     let cas_dir = self.app.cas_dir().to_path_buf();
                     if cas_dir.join(crate::rapid_response::STATE_FILE).exists() {
                         let supervisor = self.app.supervisor_name().to_string();
@@ -854,9 +748,6 @@ impl FactoryDaemon {
                         });
                     }
                 }
-                // cas-ee9ab: the director reads run on a background thread.
-                // This pass starts one when due and applies whichever read
-                // has finished; panels are stale by at most one refresh.
                 refreshed = self
                     .director_refresh_pass_with(
                         &mut director_refresh,
@@ -868,17 +759,14 @@ impl FactoryDaemon {
                     .await;
             }
 
-            // Apply debounced resize after 100ms of no new resize events
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::Render);
             let resize_applied = self.apply_debounced_resize()?;
 
-            // Check if full-mode clients need a full redraw
             let needs_full_redraw = self
                 .clients
                 .values()
                 .any(|c| c.view_mode == ClientViewMode::Full && c.needs_full_redraw);
             if needs_full_redraw || resize_applied {
-                // Resize the backend to match current dimensions
                 terminal.backend_mut().resize(self.cols, self.rows);
                 terminal.autoresize()?;
                 // When a client needs a full redraw (new connection, buffer overflow),
@@ -896,7 +784,6 @@ impl FactoryDaemon {
                 }
             }
 
-            // Check if compact clients need a full redraw
             let needs_compact_redraw = self
                 .clients
                 .values()
@@ -922,20 +809,12 @@ impl FactoryDaemon {
             // produces visual garbage. Wait for the debounce to settle.
             let resize_pending = self.pending_resize.is_some();
 
-            // Send periodic state updates to GUI and WS clients on refresh
             if refreshed && (!self.gui_clients.is_empty() || !self.ws_clients.is_empty()) {
                 self.send_state_update();
             }
 
             let spawning = self.app.spawning_count > 0;
-            // cas-6931: the watchdog's badge (worst slow step, or a live job
-            // wedge). It changes at most once a second. This loop cannot show
-            // its own wedge: when it gets here, the wedge is over.
             let loop_health_changed = self.app.set_loop_health(loop_progress.status_line());
-            // cas-77f39 (GH #1210): a frame is drawn when the render scheduler
-            // says so. Input and its echo draw now; other changes coalesce
-            // within 16 ms; pane output is capped per focus and never draws
-            // for a pane that is not on screen.
             let frame_now = std::time::Instant::now();
             if input_activity {
                 render_scheduler.note_input(input_pane.as_deref(), frame_now);
@@ -961,15 +840,12 @@ impl FactoryDaemon {
                 || needs_compact_redraw
                 || resize_applied
                 || error_cleared_by_timeout;
-            // Spawn completion, crash banners and pane-set changes used to
-            // ride on pane output (cas-77f39 review).
             let render_fingerprint = self.app.render_fingerprint();
             let state_changed = render_fingerprint != last_render_fingerprint;
             last_render_fingerprint = render_fingerprint;
             if layout_changed || state_changed {
                 render_scheduler.note_layout();
             }
-            // The spawn spinner and a loading dialog animate at <= 10 fps.
             if spawning || self.app.task_dialog_load.is_loading() {
                 render_scheduler.note_animation();
             }
@@ -980,10 +856,8 @@ impl FactoryDaemon {
                 render_scheduler.take_frame(frame_now)
             };
             let mut frame_bytes = 0usize;
-            // GH #1165: drawing must not touch the store.
             let store_free_draw = cas_store::wait_budget::forbid_store_access();
             if frame.is_some() {
-                // Render full TUI for full-mode clients
                 let has_full_clients = self
                     .clients
                     .values()
@@ -1000,7 +874,6 @@ impl FactoryDaemon {
                     }
                 }
 
-                // Render compact TUI for compact-mode clients
                 let has_compact_clients = self
                     .clients
                     .values()
@@ -1019,7 +892,6 @@ impl FactoryDaemon {
                     }
                 }
             }
-            // An empty diff sends nothing and is not a frame.
             if let Some(frame) = frame
                 && frame_bytes > 0
             {
@@ -1030,18 +902,14 @@ impl FactoryDaemon {
                 self.flush_client_output();
             }
 
-            // Flush pending GUI client output
             if !self.gui_clients.is_empty()
                 && self.gui_clients.values().any(|c| !c.write_buf.is_empty())
             {
                 self.flush_gui_client_output();
             }
 
-            // Flush pending WebSocket client output
             self.serve_ws_clients().await;
 
-            // GH #1196: an operator send can tell from loop.json that no
-            // Commander client is connected.
             loop_progress.set_commander_clients(self.ws_clients.len());
             loop_progress.set_spawn_snapshot(
                 self.pending_spawns.len(),
@@ -1083,8 +951,6 @@ impl FactoryDaemon {
             } else {
                 ATTACHED_IDLE_POLL_MS
             };
-            // cas-786a6: a settling urgent inject is advanced promptly; its
-            // readiness is judged once per pass.
             let sleep_ms = if self.app.mux.has_pending_injects() || self.build_skew_probing() {
                 sleep_ms.min(URGENT_INJECT_POLL_MS)
             } else {
@@ -1148,13 +1014,8 @@ impl FactoryDaemon {
                 Err(error) => tracing::warn!(%error, "Violet session stop task failed"),
             }
         }
-        // cas-ef94: a cleanly stopped daemon leaves no consumer receipt.
         runtime::violet_consumer::retire(self.app.cas_dir(), &self.session_name);
 
-        // cas-223f review M4: prompts waiting for their fresh re-check are not
-        // dropped at shutdown. Finished re-checks are delivered as decided;
-        // ones that never reported are re-checked here, as the inject loop
-        // did before cas-223f.
         self.drain_director_deliveries_for_shutdown(
             &mut director_refresh, store_worker, Duration::from_secs(10),
         ).await;
@@ -1164,14 +1025,12 @@ impl FactoryDaemon {
         self.finish_worker_cleanup_jobs_for_exit(WORKER_CLEANUP_EXIT_BUDGET).await;
         self.finish_shutdown_writes(store_worker, Duration::from_secs(5));
 
-        // Stop recording if it was enabled
         if self.app.record_enabled() {
             if let Err(e) = self.app.stop_recording().await {
                 tracing::error!("Failed to stop recording: {}", e);
             }
         }
 
-        // Cleanup
         let cleanup_result = self.cleanup().await;
 
         // Shutdown is outside the control loop. Keep store I/O on Blocking;
@@ -1247,19 +1106,16 @@ impl FactoryDaemon {
         self.cancel_provisioning();
         self.build_skew = None;
 
-        // cas-ca22: retire this run's Commander relay token.
         if self.relay_token.take().is_some()
             && let Ok(root) = hooks().hub_root()
         {
             crate::factory::relay_token::remove(&root, &self.session_name);
         }
 
-        // Clean up notification socket
         if let Some(ref notify) = self.notify_rx {
             notify.cleanup();
         }
 
-        // Clean up native Agent Teams directory
         if let Some(ref teams) = self.teams {
             teams.cleanup();
         }
@@ -1363,9 +1219,7 @@ impl FactoryDaemon {
         // agents are unregistered.
         self.app.cancel_worker_reminders_at_shutdown(&self.session_name);
 
-        // Unregister all factory agents (supervisor + workers)
         if let Ok(agent_store) = open_agent_store(self.app.cas_dir()) {
-            // Collect all agent names to unregister
             let mut names_to_unregister = vec![self.app.supervisor_name().to_string()];
             names_to_unregister.extend(self.app.worker_names().iter().cloned());
 
@@ -1389,7 +1243,6 @@ impl FactoryDaemon {
             }
         }
 
-        // Remove session metadata
         self.session_manager.remove_metadata(&self.session_name)?;
 
         // Listener fields still hold both sockets until this daemon is dropped.
@@ -1397,7 +1250,6 @@ impl FactoryDaemon {
         // Drop WebSocket clients (connections will close on drop)
         self.ws_clients.clear();
 
-        // Send leave alternate screen to all clients
         let cleanup = b"\x1b[?25h\x1b[?1049l";
         for client in self.clients.values_mut() {
             let _ = client.stream.get_mut().write_all(cleanup);

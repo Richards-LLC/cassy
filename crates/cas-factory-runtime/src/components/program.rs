@@ -82,7 +82,6 @@ where
     let mut out = stdout();
     enable_raw_mode()?;
 
-    // Render initial view and count lines
     let mut prev_lines = render_view(component, &config.theme, &mut out)?;
 
     let result: io::Result<()> = loop {
@@ -111,7 +110,6 @@ where
                         Action::Quit => break Ok(()),
                     }
 
-                    // Clear previous output and re-render
                     clear_lines(&mut out, prev_lines)?;
                     prev_lines = render_view(component, &config.theme, &mut out)?;
                 }
@@ -180,7 +178,6 @@ fn render_view<C: Component>(
     out.write_all(&buf)?;
     out.flush()?;
 
-    // Count newlines to know how many lines to clear on re-render
     let line_count = buf.iter().filter(|&&b| b == b'\n').count() as u16;
     Ok(line_count)
 }

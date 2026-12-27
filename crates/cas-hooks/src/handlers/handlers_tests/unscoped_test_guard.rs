@@ -27,7 +27,6 @@ fn deny_reason(out: &HookOutput) -> Option<String> {
 #[test]
 fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
     for command in [
-        // cas-b538: the shapes once rewritten to the capped runner are refused too.
         "cargo check -p cas --lib",
         "cargo check -p cas --tests > target/worker-check.log 2>&1 &",
         "cargo nextest run -p cas --lib -E 'test(one)'",
@@ -47,7 +46,7 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
         "cargo nextest run -p cas -E test(one)",
         "cargo nextest run -p cas -E \"test($NAME)\"",
         "env -u X cargo nextest run -p cas --test integration_cli -E 'test(x)'",
-        // cas-cfd6: env/sudo options that take a value must not hide cargo.
+        // Env/sudo options that take a value must not hide cargo.
         "env -u CAS_AGENT_NAME -u CLAUDE_X cargo nextest run -p cas --lib -E 'test(x)'",
         "env --unset CAS_AGENT_NAME cargo check -p cas --lib",
         "env -C cas-cli cargo nextest run -p cas -E 'test(one)'",
@@ -105,7 +104,6 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
         "make test-release-panic",
         "bash -c 'cargo check -p cas'",
         "sh -lc \"cd cas-cli && cargo test\"",
-        // cas-cd6b: a build inside a quoted substitution, backticks, `eval` or a heredoc expansion.
         "echo \"$(cargo build)\"",
         "x=\"$(cargo test -p cas)\"",
         "echo `cargo build`",
@@ -120,7 +118,6 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
         let out = handle_pre_tool_use(&input(command, "worker"), None).expect("handler ok");
         let reason = deny_reason(&out).unwrap_or_else(|| panic!("expected deny for {command:?}"));
 
-        // cas-23114: the refusal routes to the capped runner the rule names.
         assert!(reason.contains("cas-4cbb") && reason.contains(cas_types::tool_contract::WORKER_TEST_RULE), "{reason}");
     }
     // The complete provider profile does not admit identity/build overrides.
@@ -143,7 +140,7 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
     }
 }
 
-/// GH #2597: a worker that needs a binary is refused Cargo and told the one
+/// A worker that needs a binary is refused Cargo and told the one
 /// admitted route (the `candidate_request` action); test and lint runs are not.
 #[test]
 fn binary_producing_cargo_refusal_names_the_candidate_route_gh_2597() {
@@ -197,7 +194,6 @@ fn worker_read_only_and_non_build_commands_are_not_denied() {
 
 #[test]
 fn supervisor_retains_full_suite_authority() {
-    // cas-803f: a supervisor's long run goes in the background (H-49).
     let mut request = input("cargo nextest run -p cas", "supervisor");
     request.tool_input = Some(serde_json::json!({"command": "cargo nextest run -p cas", "run_in_background": true}));
     let out = handle_pre_tool_use(&request, None)
@@ -205,8 +201,7 @@ fn supervisor_retains_full_suite_authority() {
     assert!(deny_reason(&out).is_none());
 }
 
-/// cas-cf70 fixture: a Makefile with one script-only target and the shapes
-/// that must stay refused.
+/// Fixture: a Makefile with one script-only target and the shapes that must stay refused.
 fn cf70_makefile_dir() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("cas-cli")).unwrap();
@@ -243,9 +238,6 @@ fn cf70_makefile_dir() -> tempfile::TempDir {
     dir
 }
 
-/// cas-cf70: `make -C cas-cli test-ci-tiers` runs only Python and Bash CI
-/// fixtures, which the Makefile shows; the build guard admits it, read from
-/// the target's own recipe.
 #[test]
 fn script_only_make_target_is_admitted_cas_cf70() {
     let _env = crate::test_env_guard::TestEnvGuard::new();
@@ -263,9 +255,6 @@ fn script_only_make_target_is_admitted_cas_cf70() {
     assert!(deny_reason(&out).is_none(), "{out:?}");
 }
 
-/// cas-cf70: the admission comes from the target, not from `make`: Rust
-/// recipes, Rust prerequisites, sub-makes, unexpanded variables, unknown
-/// targets, a mixed target list and an unreadable Makefile stay refused.
 #[test]
 fn rust_or_unprovable_make_targets_stay_refused_cas_cf70() {
     let dir = cf70_makefile_dir();

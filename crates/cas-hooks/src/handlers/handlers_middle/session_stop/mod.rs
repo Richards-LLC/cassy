@@ -34,12 +34,10 @@ pub fn handle_loop_iteration(
     loop_store: std::sync::Arc<dyn crate::store::LoopStore>,
     active_loop: &mut crate::types::Loop,
 ) -> Result<HookOutput, MemError> {
-    // Check for completion promise in transcript
     if let Some(ref promise) = active_loop.completion_promise {
         if let Some(ref transcript_path) = input.transcript_path {
             let path = std::path::Path::new(transcript_path);
             if check_promise_in_transcript(path, promise).unwrap_or(false) {
-                // Promise found - complete the loop
                 active_loop.complete(&format!("Promise '{promise}' detected"));
                 let _ = loop_store.update(active_loop);
                 eprintln!(
@@ -47,7 +45,6 @@ pub fn handle_loop_iteration(
                     active_loop.id, active_loop.iteration
                 );
 
-                // Add final task note if linked
                 if let Some(ref task_id) = active_loop.task_id {
                     add_loop_completion_note(cas_root, task_id, active_loop, "completed");
                 }
@@ -57,7 +54,6 @@ pub fn handle_loop_iteration(
         }
     }
 
-    // Check if max iterations reached
     if active_loop.is_max_reached() {
         active_loop.max_iterations_reached();
         let _ = loop_store.update(active_loop);
@@ -66,7 +62,6 @@ pub fn handle_loop_iteration(
             active_loop.id, active_loop.max_iterations
         );
 
-        // Add final task note if linked
         if let Some(ref task_id) = active_loop.task_id {
             add_loop_completion_note(cas_root, task_id, active_loop, "max iterations reached");
         }
@@ -78,7 +73,6 @@ pub fn handle_loop_iteration(
     active_loop.increment();
     let _ = loop_store.update(active_loop);
 
-    // Build the iteration message with honesty enforcement
     let promise_info = active_loop
         .completion_promise
         .as_ref()
@@ -109,7 +103,6 @@ pub fn handle_loop_iteration(
         active_loop.id, active_loop.iteration
     );
 
-    // If linked to a task, add a progress note
     if let Some(ref task_id) = active_loop.task_id {
         if let Ok(task_store) = crate::store::open_task_store(cas_root) {
             if let Ok(mut task) = task_store.get(task_id) {
@@ -143,7 +136,6 @@ const LEARNING_REVIEW_LIMIT: usize = 20;
 /// The context supplies work items to the independent learning-reviewer job.
 /// Returns error context if store operations fail (fail explicitly, no silent skip).
 pub fn build_learning_review_context(store: &dyn Store, config: &Config) -> Option<String> {
-    // Check if learning review is enabled via hooks.stop.learning_review_enabled
     let stop_config = config.hooks.as_ref().map(|h| &h.stop);
 
     let enabled = stop_config
@@ -158,7 +150,6 @@ pub fn build_learning_review_context(store: &dyn Store, config: &Config) -> Opti
         .map(|s| s.learning_review_threshold)
         .unwrap_or(5);
 
-    // Validate threshold > 0 when enabled
     if threshold == 0 {
         eprintln!(
             "cas: ERROR - learning_review_threshold must be > 0 when learning_review_enabled is true"
@@ -173,13 +164,11 @@ pub fn build_learning_review_context(store: &dyn Store, config: &Config) -> Opti
         return Some(error_context);
     }
 
-    // Get unreviewed learnings
     // Fail explicitly if store query fails (no silent skip)
     let unreviewed = match store.list_unreviewed_learnings(LEARNING_REVIEW_LIMIT) {
         Ok(entries) => entries,
         Err(e) => {
             eprintln!("cas: ERROR - Failed to get unreviewed learnings: {e}");
-            // Return error context to block stop and surface the error
             let mut error_context = String::new();
             error_context.push_str("<learning-review-error>\n");
             error_context.push_str("## Learning Review Error\n\n");
@@ -195,12 +184,10 @@ pub fn build_learning_review_context(store: &dyn Store, config: &Config) -> Opti
         }
     };
 
-    // Check threshold
     if unreviewed.len() < threshold {
         return None;
     }
 
-    // Build learning review context
     let mut context = String::new();
     context.push_str("<learning-review required=\"true\">\n");
     context.push_str(&format!(
@@ -244,7 +231,6 @@ pub fn build_learning_review_context(store: &dyn Store, config: &Config) -> Opti
 /// The context supplies work items to the independent rule-reviewer job.
 /// Returns error context if store operations fail (fail explicitly, no silent skip).
 pub fn build_rule_review_context(rule_store: &dyn RuleStore, config: &Config) -> Option<String> {
-    // Check if rule review is enabled
     let stop_config = config.hooks.as_ref().map(|h| &h.stop);
 
     // An omitted [hooks] section means default configuration, so preserve the
@@ -257,7 +243,6 @@ pub fn build_rule_review_context(rule_store: &dyn RuleStore, config: &Config) ->
 
     let threshold = stop_config.map(|s| s.rule_review_threshold).unwrap_or(5);
 
-    // Validate threshold > 0 when enabled
     if threshold == 0 {
         eprintln!(
             "cas: ERROR - rule_review_threshold must be > 0 when rule_review_enabled is true"
@@ -271,13 +256,11 @@ pub fn build_rule_review_context(rule_store: &dyn RuleStore, config: &Config) ->
         return Some(error_context);
     }
 
-    // Get draft rules
     // Fail explicitly if store query fails (no silent skip)
     let all_rules = match rule_store.list() {
         Ok(rules) => rules,
         Err(e) => {
             eprintln!("cas: ERROR - Failed to get rules: {e}");
-            // Return error context to block stop and surface the error
             let mut error_context = String::new();
             error_context.push_str("<rule-review-error>\n");
             error_context.push_str("## Rule Review Error\n\n");
@@ -300,7 +283,6 @@ pub fn build_rule_review_context(rule_store: &dyn RuleStore, config: &Config) ->
         return None;
     }
 
-    // Build rule review context
     let mut context = String::new();
     context.push_str("<rule-review required=\"true\">\n");
     context.push_str(&format!(
@@ -341,7 +323,6 @@ pub fn build_rule_review_context(rule_store: &dyn RuleStore, config: &Config) ->
 /// The context supplies work items to the independent duplicate-detector job.
 /// Returns error context if store operations fail (fail explicitly, no silent skip).
 pub fn build_duplicate_detection_context(store: &dyn Store, config: &Config) -> Option<String> {
-    // Check if duplicate detection is enabled
     let stop_config = config.hooks.as_ref().map(|h| &h.stop);
 
     let enabled = stop_config
@@ -356,7 +337,6 @@ pub fn build_duplicate_detection_context(store: &dyn Store, config: &Config) -> 
         .map(|s| s.duplicate_detection_threshold)
         .unwrap_or(20);
 
-    // Validate threshold > 0 when enabled
     if threshold == 0 {
         eprintln!(
             "cas: ERROR - duplicate_detection_threshold must be > 0 when duplicate_detection_enabled is true"
@@ -372,13 +352,11 @@ pub fn build_duplicate_detection_context(store: &dyn Store, config: &Config) -> 
         return Some(error_context);
     }
 
-    // Count recent entries
     // Fail explicitly if store query fails (no silent skip)
     let recent = match store.list() {
         Ok(entries) => entries,
         Err(e) => {
             eprintln!("cas: ERROR - Failed to get entries: {e}");
-            // Return error context to block stop and surface the error
             let mut error_context = String::new();
             error_context.push_str("<duplicate-detection-error>\n");
             error_context.push_str("## Duplicate Detection Error\n\n");
@@ -396,7 +374,6 @@ pub fn build_duplicate_detection_context(store: &dyn Store, config: &Config) -> 
         return None;
     }
 
-    // Build duplicate detection context
     let mut context = String::new();
     context.push_str("<duplicate-detection required=\"true\">\n");
     context.push_str(&format!(
@@ -432,7 +409,6 @@ pub fn build_session_summary_context(
     config: &Config,
     session_id: &str,
 ) -> Option<String> {
-    // Check if summary generation is enabled via hooks.stop.generate_summary
     let stop_config = config.hooks.as_ref().map(|h| &h.stop);
 
     let enabled = stop_config.map(|s| s.generate_summary).unwrap_or(false);
@@ -441,13 +417,11 @@ pub fn build_session_summary_context(
         return None;
     }
 
-    // Check if a summary already exists for this session
     // Fail explicitly if store query fails (no silent skip)
     let session_entries = match store.list_by_session(session_id) {
         Ok(entries) => entries,
         Err(e) => {
             eprintln!("cas: ERROR - Failed to check for existing summaries: {e}");
-            // Return error context to block stop and surface the error
             let mut error_context = String::new();
             error_context.push_str("<session-summary-error>\n");
             error_context.push_str("## Session Summary Error\n\n");
@@ -474,7 +448,6 @@ pub fn build_session_summary_context(
         return None;
     }
 
-    // Build session summary context
     let mut context = String::new();
     context.push_str("<session-summary required=\"true\">\n");
     context.push_str("## Session Summary Required\n\n");
@@ -487,9 +460,6 @@ pub fn build_session_summary_context(
     Some(context)
 }
 
-// =============================================================================
-// B3 (cas-5c0a): Worker-stop hook — emit final git-state event
-// =============================================================================
 
 /// Emit a `WorkerGitCommit` daemon event carrying the worker's final git state
 /// when a factory worker session ends.
@@ -513,17 +483,11 @@ pub fn emit_worker_final_git_state(
 
     let gs = collect_worker_git_status(cwd);
 
-    // Build a compact one-line summary for the activity feed.
-    // cas-86c5: use "checkpoint" not "session-stop" — these are routine
-    // per-turn Stop-hook snapshots, not terminal events. "session-stop"
-    // implied the worker died; supervisors were incorrectly using it as a
-    // liveness signal and resetting tasks on active workers.
     let dirty_tag = match gs.dirty {
         Some(true) => "dirty",
         Some(false) => "clean",
         None => "dirty-unknown",
     };
-    // cas-2879: "pushed" only when every HEAD commit is on the remote ref.
     let pushed_tag = &gs.push_state_label;
     let summary = format!(
         "checkpoint git-state: {} @ {} [{}] {} ahead:{} behind:{} PR: {}",
@@ -536,11 +500,10 @@ pub fn emit_worker_final_git_state(
         gs.pr_url,
     );
 
-    // Shell-form emission: echo to stderr so it appears in the session JSONL
-    // (Claude Code captures stderr in the hook output stream, cas-5c0a AC3).
+    // Shell-form emission: echo to stderr so it appears in the session JSONL (Claude Code captures
+    // stderr in the hook output stream, AC3).
     eprintln!("cas: worker {} turn-checkpoint: {summary}", worker_name);
 
-    // Structured metadata for machine-readable consumption.
     let metadata = serde_json::json!({
         "branch": gs.branch,
         "head_sha": gs.head_sha,
@@ -571,7 +534,6 @@ pub fn emit_worker_final_git_state(
     }
 }
 
-// =============================================================================
 
 /// Handle Stop hook - generate session summary when agent finishes
 ///
@@ -587,9 +549,6 @@ mod stop_flow;
 
 pub use stop_flow::handle_stop;
 
-// =============================================================================
-// B3 tests
-// =============================================================================
 
 #[cfg(test)]
 mod tests_b3 {

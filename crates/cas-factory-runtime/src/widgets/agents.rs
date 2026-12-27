@@ -158,7 +158,6 @@ fn build_agent_item(
 
     let mut lines = vec![];
 
-    // First line: status icon + type badge + name
     let mut first_line = vec![Span::raw(" "), status_icon, Span::raw(" ")];
 
     if config.show_type_badge {
@@ -231,7 +230,6 @@ pub fn render_compact_agent_list(
         .map(|agent| {
             let agent_color = get_agent_color(&agent.name);
 
-            // Compute heartbeat staleness for status icon coloring
             let heartbeat_secs = agent
                 .last_heartbeat
                 .map(|hb| chrono::Utc::now().signed_duration_since(hb).num_seconds())
@@ -267,14 +265,12 @@ pub fn render_compact_agent_list(
                 &agent.name
             };
 
-            // Build line with optional activity info
             let mut spans = vec![
                 status_icon,
                 Span::raw(" "),
                 Span::styled(name.to_string(), Style::default().fg(agent_color)),
             ];
 
-            // Add latest activity if available, otherwise show heartbeat age
             if let Some((description, timestamp)) = &agent.latest_activity {
                 let time_ago = format_relative(*timestamp);
                 // Truncate description to fit in available width

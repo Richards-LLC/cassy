@@ -21,23 +21,8 @@ use super::super::events::{self, DirectorEvent};
 #[cfg(test)]
 pub mod merge_alert_freshness_tests;
 
-/// True when a WorkerIdle active-task payload is the merge-gate park path
-/// (cas-c145): the task's CURRENT status is `AwaitingMerge`.
-///
-/// cas-6883: this used to also match when `close_rejected_reason` merely
-/// *named* MERGE REQUIRED, even if `task_status` had since moved off
-/// `AwaitingMerge`. Traced against `run_factory_branch_merge_gate` /
-/// `park_task_awaiting_merge` (close_ops.rs): a MERGE REQUIRED rejection
-/// ALWAYS parks the task to `AwaitingMerge` in the same call, so
-/// `task_status != AwaitingMerge` while `close_rejected_reason` still says
-/// MERGE REQUIRED can only mean the reason string is a stale echo of an
-/// older activity event (`close_rejections` in `director.rs` scans the last
-/// 50 activity rows and never expires an entry) — the task was reset or
-/// reopened since. Gating strictly on live `task_status` stops that stale
-/// echo from re-triggering the actionable merge-queue framing; the alert
-/// falls back to the honest, generic idle wording instead (which still
-/// surfaces `close_rejected_reason` for context — see
-/// `BUG-stale-merge-required-alerts-refire-after-merge.md`, AC1).
+/// True when a WorkerIdle active-task payload is the merge-gate park path : the task's CURRENT
+/// status is `AwaitingMerge`.
 pub(super) fn is_merge_required_idle(task: &ActiveLeaseSummary) -> bool {
     task.task_status == TaskStatus::AwaitingMerge
 }
@@ -277,7 +262,6 @@ pub fn refresh_ci_merge_signal(
                 .as_ref()
                 .is_some_and(|anchor| task.status == TaskStatus::AwaitingMerge && anchor != &original.factory_tip)
         {
-            // cas-3e412: a declined or replaced tip asks nothing; drop it.
             tracing::info!(target: "cas::coordination", status = "superseded",
                 task_id = %original.task_id, delivery_tip = %original.factory_tip,
                 "CI-completed merge signal superseded before release");
@@ -543,9 +527,6 @@ pub fn check_merge_alert_freshness(
     let factory_branch = merge_delivery_branch(repo_root, &task.task_id, worker);
     let (_, epic_branch, _) = resolve_merge_target_for_task(data, &task.task_id);
     let Some(epic_branch) = epic_branch else {
-        // No resolvable epic link in this snapshot — can't verify either
-        // way, so don't silently drop a possibly-valid alert over a
-        // data-linking gap unrelated to git state (pre-cas-6883 behavior).
         return MergeAlertFreshness::NotApplicable;
     };
     fresh_merge_alert_git_evidence(repo_root, &task.task_id, &factory_branch, &epic_branch)
@@ -667,8 +648,8 @@ fn detected_tool_prefix(text: &str) -> &'static str {
     ""
 }
 
-/// One-line description of the live verification dispatch / `worktree_merge`
-/// pipeline state for a task (cas-3d12).
+/// One-line description of the live verification dispatch / `worktree_merge` pipeline state for a
+/// task.
 fn merge_pipeline_state_summary(pipeline: &MergePipelineState) -> String {
     match pipeline {
         MergePipelineState::VerificationDispatchActive {
@@ -796,22 +777,18 @@ pub fn pr_publication_guidance(task: &str, source: &str, target: &str, head: &st
 }
 
 
-/// Actionable merge-queue prompt for MERGE REQUIRED / AwaitingMerge idle
-/// signals (cas-c145). Carries task, source factory branch, merge target,
-/// and next action. Explicitly push-based (no polling loop).
-///
+/// Actionable merge-queue prompt for MERGE REQUIRED / AwaitingMerge idle signals. Carries task,
+/// source factory branch, merge target, and next action. Explicitly push-based (no polling loop).
 /// `supervisor_prefix` is used for MCP commands the supervisor must run.
 /// The merge verdict owns completion; no second close command is relayed.
 ///
-/// Wording constraint: must not contain "assign" — the AwaitingMerge idle
-/// path is not "idle needing work" (cas-09d0 / cas-728b).
-///
-/// `evidence` (cas-6883) is the live git evidence this alert was validated
-/// against (see `check_merge_alert_freshness`) — `None` only when the
-/// caller skipped that check (e.g. no resolvable epic branch, or a caller
-/// that intentionally doesn't run it, such as most tests). When present, it
-/// is embedded inline (AC2) so the alert is dismissible at a glance without
-/// a supervisor having to run `epic_status` themselves.
+/// Wording constraint: must not contain "assign" — the AwaitingMerge idle path is not "idle
+/// needing work".
+/// `evidence` is the live git evidence this alert was validated against (see
+/// `check_merge_alert_freshness`) — `None` only when the caller skipped that check (e.g. No
+/// resolvable epic branch, or a caller that intentionally doesn't run it, such as most tests).
+/// When present, it is embedded inline so the alert is dismissible at a glance without a
+/// supervisor having to run `epic_status` themselves.
 pub(super) fn merge_required_idle_prompt_text(
     worker: &str,
     task: &ActiveLeaseSummary,
@@ -844,9 +821,6 @@ pub(super) fn merge_required_idle_prompt_text(
     let evidence_line = evidence
         .map(|e| merge_alert_evidence_line(e, target))
         .unwrap_or_default();
-    // cas-3d12: when a worktree_merge verification dispatch or merge pipeline
-    // state already exists for this task, report that live state and route
-    // through worktree_merge — never emit manual gh pr create/merge commands.
     if let Some(pipeline) = data.merge_pipeline_states.get(&task.task_id) {
         let pipeline_summary = merge_pipeline_state_summary(pipeline);
         let pipeline_action = merge_pipeline_action_guidance(

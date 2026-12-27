@@ -124,7 +124,6 @@ impl FactoryApp {
                 }
 
                 DirectorEvent::EpicCompleted { epic_id } => {
-                    // Check if this is our current epic
                     if self.epic_state.epic_id() == Some(epic_id) {
                         let title = self
                             .epic_state
@@ -132,7 +131,6 @@ impl FactoryApp {
                             .unwrap_or("Unknown")
                             .to_string();
 
-                        // Transition to Completing state
                         self.epic_state = EpicState::Completing {
                             epic_id: epic_id.clone(),
                             epic_title: title.clone(),

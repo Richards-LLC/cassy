@@ -35,13 +35,11 @@ const CODEMAP_PENDING_FILE: &str = "codemap-pending.json";
 /// Pattern follows `detect_and_link_git_commit` in attribution.rs: same trigger,
 /// same silent-failure error handling.
 pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
-    // Get tool input
     let tool_input = match &input.tool_input {
         Some(ti) => ti,
         None => return,
     };
 
-    // Check if this is a git commit command
     let command = match tool_input.get("command").and_then(|v| v.as_str()) {
         Some(cmd) => cmd,
         None => return,
@@ -66,13 +64,11 @@ pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
         CommitOutcome::NotCreated | CommitOutcome::Unreported => return,
     };
 
-    // Run git diff-tree to find structural changes (A/D/R only)
     let changes = match get_structural_changes(&input.cwd, &commit_hash) {
         Some(c) if !c.is_empty() => c,
         _ => return, // No structural changes or error
     };
 
-    // Write to codemap-pending.json (JSONL append)
     let pending = CodemapPending {
         changes,
         commit: commit_hash,
@@ -81,13 +77,11 @@ pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
 
     let pending_path = cas_root.join(CODEMAP_PENDING_FILE);
 
-    // Serialize as single-line JSON for JSONL format
     let line = match serde_json::to_string(&pending) {
         Ok(json) => format!("{json}\n"),
         Err(_) => return,
     };
 
-    // Append to file (create if doesn't exist)
     use std::io::Write;
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -115,7 +109,6 @@ fn get_structural_changes(cwd: &str, commit_hash: &str) -> Option<Vec<CodemapCha
         }
         command.output().ok()
     };
-    // Use the specific commit to diff against its parent
     let output = diff_tree(&[&format!("{commit_hash}~1"), commit_hash])?;
 
     if !output.status.success() {
@@ -540,11 +533,10 @@ fn query_structural_history(
 
 /// Map NUL-delimited `git log --name-status -z` output onto codemap changes.
 ///
-/// The wire-format parsing lives in [`crate::git_log::parse_name_status_z`],
-/// shared with the structural git-history walker (cas-7a21) so there is exactly
-/// one NUL-safe parser in the tree. What stays here is codemap-specific policy:
-/// keep only A/D/R, and deduplicate across commits because the caller wants a
-/// set of drifted paths, not a per-commit log.
+/// The wire-format parsing lives in [`crate::git_log::parse_name_status_z`], shared with the
+/// structural git-history walker so there is exactly one NUL-safe parser in the tree. What stays
+/// here is codemap-specific policy: keep only A/D/R, and deduplicate across commits because the
+/// caller wants a set of drifted paths, not a per-commit log.
 fn parse_git_log_nul_output(raw: &str) -> Option<Vec<CodemapChange>> {
     let mut changes = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -781,9 +773,9 @@ mod tests {
         assert!(msg.contains("Run `/codemap`"));
     }
 
-    /// cas-b114: the compact rendering must be size-stable (no file list) and
-    /// still carry the count and the remediation command, so the SessionStart
-    /// budget can degrade it instead of the harness truncating the payload.
+    /// The compact rendering must be size-stable (no file list) and still carry the count and the
+    /// remediation command, so the SessionStart budget can degrade it instead of the harness
+    /// truncating the payload.
     #[test]
     fn compact_injection_drops_the_file_list_and_keeps_the_remediation() {
         let staleness = CodemapStaleness::SignificantlyStale {
@@ -848,7 +840,6 @@ mod tests {
 
         fs::create_dir_all(&cas_root).unwrap();
 
-        // Create CODEMAP.md so freshness check doesn't short-circuit to Missing.
         let claude_dir = project_root.join(".claude");
         fs::create_dir_all(&claude_dir).unwrap();
         fs::write(claude_dir.join("CODEMAP.md"), "# Codemap\n").unwrap();

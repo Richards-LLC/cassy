@@ -33,10 +33,9 @@ pub use templates::generate_prompt_at;
 /// Count tasks that are actually dispatchable to an idle worker.
 ///
 /// `DirectorData::ready_tasks` conflates `Open` and `Blocked` (see
-/// `crates/cas-factory/src/director.rs`). `director_refresh` populates
-/// `data.start_gated_task_ids` from `cas_delivery::ready_tasks::list_ready_tasks`
-/// and `decision_wait::gate_awaiting_decision` so this count agrees with
-/// `task action=ready`. See cas-177f and S2 (cas-19d6).
+/// `crates/cas-factory/src/director.rs`). `director_refresh` populates `data.start_gated_task_ids`
+/// from `cas_delivery::ready_tasks::list_ready_tasks` and `decision_wait::gate_awaiting_decision`
+/// so this count agrees with `task action=ready`. And S2.
 fn dispatchable_ready_count(data: &DirectorData, gated_task_ids: &HashSet<String>) -> usize {
     data.ready_tasks
         .iter()
@@ -437,10 +436,6 @@ pub fn revalidate_event_for_delivery_with_context(
                             close_rejected_reason: None,
                         })
                 });
-            // GH #1731 §3: the worker's lease moved to a later assignment
-            // after detection. The idle premise was about the earlier task and
-            // cannot describe the new one; only a merge alert for a task that
-            // is still parked stays, and it stays about that task.
             if let (Some(enqueued), Some(live)) = (enqueued_active_task.as_ref(), active_task.as_ref())
                 && live.task_id != enqueued.task_id
             {
@@ -505,10 +500,6 @@ pub fn revalidate_event_for_delivery_with_context(
                         .iter()
                         .filter(|task| task.status == TaskStatus::Open),
                 )
-                // cas-ef0a3: `in_progress_tasks` is a visibility bucket that
-                // also contains AwaitingMerge.
-                // Neither state is worker-actionable, so a stale stall event
-                // must not survive a detect→park race and re-nudge the worker.
                 .filter(|task| matches!(task.status, TaskStatus::Open | TaskStatus::InProgress))
                 .any(|task| {
                     task.id == *task_id && task_assigned_to_worker(unfiltered_data, task, worker)
@@ -540,25 +531,6 @@ pub fn revalidate_event_for_delivery_with_context(
                 },
                 worker: worker.clone(),
             }),
-        // cas-2ca9: `TaskAssigned` used to fall through to the `_` catch-all
-        // below with NO revalidation — unlike WorkerIdle/WorkerStalled/
-        // TaskBlocked/AgentRegistered, which all re-check current task state
-        // against this delivery-time `unfiltered_data` snapshot before
-        // generating a prompt. `detect_changes_at` (events.rs) snapshots the
-        // task as dispatchable+newly-assigned at *detection* time, but
-        // `revalidate_and_prompt_for_delivery` (app/mod.rs) loads a SEPARATE,
-        // later snapshot specifically to catch state that changed in the gap
-        // between detection and delivery (see its doc comment). Without this
-        // arm, a task that closed (or was reassigned to someone else) in that
-        // gap still got the "You have been assigned a new task" prompt
-        // delivered — the dedup guard in `detect_changes_at` only prevents
-        // the SAME (task, assignee) pair from firing more than once; it does
-        // nothing to stop a single already-emitted, now-stale event from
-        // being delivered. This is the root cause of cas-2ca9 (director
-        // re-dispatching already-Closed tasks): the terminal-status guard
-        // added in cas-177f covers event *generation* but this delivery-time
-        // gate was never extended to cover `TaskAssigned` when it was added
-        // later (cas-627f).
         DirectorEvent::TaskAssigned {
             task_id,
             task_title,
@@ -572,10 +544,6 @@ pub fn revalidate_event_for_delivery_with_context(
                     .iter()
                     .filter(|task| task.status == TaskStatus::Open),
             )
-            // cas-ef0a3: this bucket also carries supervisor-owned
-            // AwaitingMerge tasks. Re-check the actual
-            // status so a stale assignment event cannot redispatch completed
-            // worker work after the merge gate parks it.
             .filter(|task| matches!(task.status, TaskStatus::Open | TaskStatus::InProgress))
             .find(|task| task.id == *task_id)
             .filter(|task| task_assigned_to_worker(unfiltered_data, task, worker))

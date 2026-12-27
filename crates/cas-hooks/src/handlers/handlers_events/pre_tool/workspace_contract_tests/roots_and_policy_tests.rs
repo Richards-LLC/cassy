@@ -32,8 +32,8 @@ fn harness_file_memory_canonicalizes_home_without_allowing_symlink_escape() {
     ));
 }
 
-/// cas-a30e9: Codex edits through apply_patch, so its leases cover every
-/// file the patch adds, updates, deletes or moves.
+/// Codex edits through apply_patch, so its leases cover every file the patch adds, updates,
+/// deletes or moves.
 #[test]
 fn codex_apply_patch_edits_claim_every_written_file_cas_a30e9() {
     let input = tool_input(
@@ -185,9 +185,6 @@ fn worker_file_lease_notes_checks_changelog_edit_before_claim() {
         "a rewrite-plus-add must not bypass the file-lease check");
 }
 
-/// cas-0d4f0: no agent tool call writes a Cassy config file directly,
-/// whatever its role; other files under `.cas/` and other config.toml
-/// files are untouched by this rule.
 #[test]
 fn cas_0d4f0_agents_cannot_write_cas_config_files() {
     let fixture = tempfile::tempdir().unwrap();
@@ -237,11 +234,6 @@ fn cas_0d4f0_agents_cannot_write_cas_config_files() {
     }
 }
 
-/// cas-b7a1: the shared statement splitter keeps an argument
-/// substitution's trailing words in the command that owns them, so data
-/// after `echo $(…)` is never an in-place edit. A substitution in command
-/// position, or after a wrapper whose command it may become, still ends
-/// the statement as before.
 #[test]
 fn cas_b7a1_statement_words_continue_after_an_argument_substitution() {
     let words = |command: &str| shell_statement_words(command);
@@ -269,11 +261,10 @@ fn cas_b7a1_statement_words_continue_after_an_argument_substitution() {
     }
 }
 
-/// cas-49c0: the worker write guard's decision table. A worker may write
-/// inside its own worktree and under the durable artifacts root; a write
-/// that resolves into the supervisor's main checkout (or any other repo)
-/// is refused with the path named, whichever tool makes it — including a
-/// Codex `apply_patch` with an absolute path.
+/// The worker write guard's decision table. A worker may write inside its own worktree and under
+/// the durable artifacts root; a write that resolves into the supervisor's main checkout (or any
+/// other repo) is refused with the path named, whichever tool makes it — including a Codex
+/// `apply_patch` with an absolute path.
 #[test]
 fn worker_write_guard_decision_table_cas_49c0() {
     let main = tempfile::tempdir().expect("main checkout");
@@ -317,7 +308,6 @@ fn worker_write_guard_decision_table_cas_49c0() {
                     && denial.contains(&worktree.display().to_string()),
                 "{case}: the refusal names the path and the worker's own worktree: {denial}"
             );
-            // cas-6eef: two short lines that name the allowed roots.
             assert!(
                 denial.lines().count() <= 2
                     && denial.len() <= 700
@@ -328,11 +318,6 @@ fn worker_write_guard_decision_table_cas_49c0() {
     }
 }
 
-/// cas-39f3: a worker may delete a zero-byte, unheld `index.lock` in its
-/// own worktree's gitdir (`<repo>/.git/worktrees/<self>/`), the leftover
-/// of a git process killed mid-write. A lock with content, a lock a
-/// process still holds open, another worktree's lock, the main
-/// repository's lock and any other file in the gitdir stay refused.
 #[cfg(target_os = "linux")]
 #[test]
 fn worker_may_remove_only_its_own_stale_gitdir_index_lock_cas_39f3() {
@@ -411,11 +396,10 @@ fn worker_may_remove_only_its_own_stale_gitdir_index_lock_cas_39f3() {
     refused("the whole own gitdir", format!("rm -rf {}", own_gitdir.display()));
 }
 
-/// cas-3147 (GH #1169): a write root admits its modes for create, edit,
-/// rename and in-place shell edits under it, audits each admitted path,
-/// refuses unpermitted modes and paths outside it (including `..` and
-/// symlink escapes), and names the roots in the refusal. An empty policy
-/// keeps the default contract.
+/// A write root admits its modes for create, edit, rename and in-place shell edits under it,
+/// audits each admitted path, refuses unpermitted modes and paths outside it (including `..` and
+/// symlink escapes), and names the roots in the refusal. An empty policy keeps the default
+/// contract.
 #[cfg(unix)]
 #[test]
 fn cas_3147_write_roots_admit_their_modes_and_deny_everything_else() {
@@ -483,8 +467,6 @@ fn cas_3147_write_roots_admit_their_modes_and_deny_everything_else() {
     );
 }
 
-/// cas-3147 (GH #1169): a one-off operator grant applies only while the
-/// agent works on the granted task.
 #[test]
 fn cas_3147_task_grant_admits_only_its_own_task() {
     use super::super::super::write_roots::WriteMode;
@@ -519,9 +501,6 @@ fn cas_3147_task_grant_admits_only_its_own_task() {
     ), "a supervisor with no granted task is refused too");
 }
 
-/// cas-3147: no agent (worker or supervisor) may write the operator
-/// policy through any tool, even when a write root or its own sanctioned
-/// checkout contains it.
 #[cfg(unix)]
 #[test]
 fn cas_3147_agents_cannot_write_the_operator_policy() {
@@ -575,12 +554,6 @@ fn cas_3147_agents_cannot_write_the_operator_policy() {
     }
 }
 
-/// cas-3147, updated for GH #1182: the hook unions project roots from
-/// config.toml `[factory] write_roots` (all modes) with roots left in the
-/// operator policy file, applies a grant to the supervisor and to the
-/// worker holding the task, drops it once the task closes, and always
-/// protects the policy directory and the project config files. (Before
-/// GH #1182 this asserted that config.toml roots were ignored.)
 #[test]
 fn cas_3147_hook_policy_comes_from_the_operator_file_and_ends_at_task_close() {
     use crate::config::operator_policy::{
@@ -650,10 +623,6 @@ fn cas_3147_hook_policy_comes_from_the_operator_file_and_ends_at_task_close() {
     assert_eq!(closed.protected, protected);
 }
 
-/// cas-3147 review: with no operator policy file, in-place edits and
-/// renames keep today's behaviour (not judged), so the default contract
-/// is unchanged; the consistent classification starts only once the
-/// operator configures a policy.
 #[cfg(unix)]
 #[test]
 fn cas_3147_unconfigured_contract_keeps_in_place_edits_and_renames_as_today() {
@@ -699,9 +668,6 @@ fn cas_3147_unconfigured_contract_keeps_in_place_edits_and_renames_as_today() {
     }
 }
 
-/// GH #1182 QA F02: a write root admits changes strictly beneath it;
-/// the root directory itself cannot be deleted, renamed away or
-/// overwritten through it, even with delete permitted.
 #[cfg(unix)]
 #[test]
 fn gh_1182_write_root_never_admits_the_root_itself() {
@@ -940,11 +906,6 @@ fn cas_3b2f_duration_words_belong_only_to_timeout() {
     }
 }
 
-/// cas-b7b2 security round 2: xargs supplies arguments the hook cannot
-/// see, so awk, find and jq are read-only only when invoked directly; the
-/// xargs unwrapper reads GNU optional-argument long options as flags; a
-/// bare assignment or an allexport `set` is not read-only; jq takes only
-/// known flags.
 #[test]
 fn cas_b7b2_xargs_cannot_supply_what_the_hook_cannot_see() {
     for allowed in [
@@ -984,7 +945,6 @@ fn cas_b7b2_xargs_cannot_supply_what_the_hook_cannot_see() {
         "jq --rawfile x /etc/shadow -n '$x' | grep grant-write",
         "jq -f prog.jq f | grep grant-write",
     ];
-    // Collect every leak so one run shows the whole gap.
     let admitted: Vec<&str> = commands
         .into_iter()
         .filter(|command| {
@@ -995,8 +955,6 @@ fn cas_b7b2_xargs_cannot_supply_what_the_hook_cannot_see() {
     assert!(admitted.is_empty(), "must be refused: {admitted:#?}");
 }
 
-/// cas-3c26: an agent cannot change the role environment its own commands
-/// run with, so `CAS_AGENT_ROLE` / `CAS_FACTORY_MODE` gates see the truth.
 #[test]
 fn cas_3c26_agent_shell_cannot_spoof_or_drop_its_cassy_role() {
     for command in [
@@ -1011,7 +969,6 @@ fn cas_3c26_agent_shell_cannot_spoof_or_drop_its_cassy_role() {
         "unset CAS_AGENT_ROLE; cas update",
         "cd /x && CAS_FACTORY_MODE= cas update",
         "bash -c 'CAS_AGENT_ROLE=supervisor cas serve'",
-        // cas-cd6b: quoted substitutions, eval and nested payloads.
         "echo \"$(CAS_AGENT_ROLE=supervisor cas task list)\"",
         "x=\"$(env -u CAS_AGENT_ROLE cas update)\"",
         "echo \"`CAS_FACTORY_MODE= cas update`\"",
@@ -1047,11 +1004,10 @@ fn cas_3c26_agent_shell_cannot_spoof_or_drop_its_cassy_role() {
     }
 }
 
-/// GH #1182 acceptance 4: with no write roots configured, no agent
-/// (worker or supervisor) can write the project's `.cas/config.toml` or
-/// `.cas/config.yaml` through any file tool or shell write, edit, rename
-/// or delete, so it cannot widen its own roots. Reading the file and
-/// `cas config set` for other keys stay allowed.
+/// Acceptance 4: with no write roots configured, no agent (worker or supervisor) can write the
+/// project's `.cas/config.toml` or `.cas/config.yaml` through any file tool or shell write, edit,
+/// rename or delete, so it cannot widen its own roots. Reading the file and `cas config set` for
+/// other keys stay allowed.
 #[cfg(unix)]
 #[test]
 fn gh_1182_agents_cannot_write_the_project_config() {
@@ -1141,8 +1097,6 @@ fn gh_1182_agents_cannot_write_the_project_config() {
     }
 }
 
-/// GH #1182: no write root ever admits a Cassy config or operator policy
-/// file, even another project's that lies under the root.
 #[cfg(unix)]
 #[test]
 fn gh_1182_write_roots_never_admit_any_projects_cas_policy_files() {
@@ -1180,4 +1134,3 @@ fn gh_1182_write_roots_never_admit_any_projects_cas_policy_files() {
         FactoryWriteDecision::AllowedByRoot(_)
     ));
 }
-

@@ -104,7 +104,6 @@ pub fn held_cleanup_logs_without_a_supervisor_prompt_cas_af63() {
     assert!(queue.peek_all(10).unwrap().is_empty());
     daemon.poll_worker_cleanup_jobs_at(started + WORKER_CLEANUP_WARN_AFTER);
     daemon.poll_worker_cleanup_jobs_at(started + WORKER_CLEANUP_WARN_AFTER * 2);
-    // cas-3e412 row 8: a slow cleanup is logged, never sent to the supervisor.
     assert!(queue.peek_all(10).unwrap().is_empty());
     drop(held);
     daemon.app.join_worker_worktree_cleanups();

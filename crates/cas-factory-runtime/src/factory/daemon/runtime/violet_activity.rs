@@ -87,9 +87,7 @@ const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const VIOLET_ACTIVITY_ENVELOPE_OPEN: &str = "<cas-violet-activity ";
 pub const VIOLET_ACTIVITY_ENVELOPE_CLOSE: &str = "</cas-violet-activity>";
 
-// ---------------------------------------------------------------------------
 // Cloud wire contract
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ClaimRequest {
@@ -257,9 +255,8 @@ pub struct EnvelopeMentions {
 }
 
 impl EnvelopeMessage {
-    /// GH #1146 handoff: the people a message is addressed to when it mentions
-    /// people and not Violet. Empty otherwise, including when the hub sent no
-    /// mention summary.
+    /// Handoff: the people a message is addressed to when it mentions people and not Violet. Empty
+    /// otherwise, including when the hub sent no mention summary.
     fn human_mentions(&self) -> Vec<String> {
         match &self.mentions {
             Some(mentions) if !mentions.violet => mentions.user_ids.clone(),
@@ -283,9 +280,6 @@ impl ActivityEnvelope {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Channel watches
-// ---------------------------------------------------------------------------
 
 /// One channel's five-minute watch. Keyed by channel: a second mention
 /// refreshes the hour and never starts a second loop.
@@ -691,9 +685,6 @@ fn sync_watch_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// The consumer
-// ---------------------------------------------------------------------------
 
 struct HeldEvent {
     envelope: ActivityEnvelope,
@@ -922,7 +913,7 @@ impl VioletWake {
         report
     }
 
-    /// cas-a897: keep the tick's result where status readers can see it.
+    /// Keep the tick's result where status readers can see it.
     fn record_relay_health(&mut self, report: &PollReport, now: DateTime<Utc>) {
         let _lock = match self.reload_locked(now) {
             Ok(lock) => lock,
@@ -982,8 +973,6 @@ impl VioletWake {
         acks: &mut Vec<Ack>,
         report: &mut PollReport,
     ) {
-        // cas-9021: an ineligible channel's entry stays held and unacknowledged
-        // through replay, no-supervisor expiry and admission alike.
         let eligible = |held: &HeldEvent| channel_allowed(&held.envelope.channel.id);
         // Redeliveries of already-admitted messages: acknowledge, no wake.
         let replayed: Vec<String> = self
@@ -1474,9 +1463,6 @@ enum Admission {
     Reject(String),
 }
 
-// ---------------------------------------------------------------------------
-// Status (cas-a897): `cas factory status` and `cas doctor`
-// ---------------------------------------------------------------------------
 
 /// Recent stops listed by status.
 const STOPPED_LISTED: usize = 3;
@@ -1665,8 +1651,8 @@ impl VioletWatchStatus {
                 ),
             );
         }
-        // cas-2dfa: a watch that stopped because Slack could not be read (a
-        // missing or rejected Violet credential) is a finding, not history.
+        // A watch that stopped because Slack could not be read (a missing or rejected Violet
+        // credential) is a finding, not history.
         if let Some(stop) = self.stopped_recent.first().filter(|stop| {
             stop.reason == "read_error" && stop.stopped_secs_ago < READ_ERROR_DOCTOR_SECS
         }) {
@@ -1693,9 +1679,6 @@ impl VioletWatchStatus {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Wake envelope
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WakeItem {
@@ -1773,8 +1756,7 @@ fn violet_activity_envelope_with_age(
     }
     let channel_name = attr(channel_name);
     let thread = first.map(|i| attr(&i.thread_ts)).unwrap_or_default();
-    // cas-a897 (violet_ps#39): a wake whose every message mentions people and
-    // not Violet is a human handoff (GH #1146).
+    // A wake whose every message mentions people and not Violet is a human handoff.
     let all_handoffs = !items.is_empty() && items.iter().all(|item| !item.human_mentions.is_empty());
     let any_handoff = items.iter().any(|item| !item.human_mentions.is_empty());
     let addressed = if all_handoffs {
@@ -1897,9 +1879,6 @@ fn enqueue_note(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Slack timestamps and violet_read receipts
-// ---------------------------------------------------------------------------
 
 /// `1791540000.000100` → its instant.
 pub fn slack_ts_instant(ts: &str) -> Option<DateTime<Utc>> {
@@ -2002,9 +1981,7 @@ pub fn merge_slices(slices: Vec<SweepRead>) -> SweepRead {
     merged
 }
 
-// ---------------------------------------------------------------------------
 // Sweep transport: violet_read through a Violet-only proxy engine
-// ---------------------------------------------------------------------------
 
 /// Continuation slices followed per sweep before giving up on completeness.
 #[cfg(feature = "mcp-proxy")]
@@ -2119,9 +2096,6 @@ impl ProxyChannelReader {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Daemon glue
-// ---------------------------------------------------------------------------
 
 /// The live supervisor's identity, when one is registered and live.
 #[derive(Debug, Clone)]
@@ -2171,7 +2145,6 @@ impl VioletWakeRuntime {
     pub fn start(cas_dir: &Path, factory_session: &str, supervisor_name: &str) -> Option<Self> {
         let config = crate::config::Config::load(cas_dir).unwrap_or_default();
         let slack = config.slack.clone().unwrap_or_default();
-        // cas-ef94: every start leaves this process's consumer receipt.
         let receipt = |consumer: Option<&str>, project: Option<&str>, skipped: Option<&str>| {
             if let Err(error) = super::violet_consumer::record(
                 cas_dir,
@@ -2233,9 +2206,6 @@ impl VioletWakeRuntime {
             }
             return (PollReport::default(), Vec::new(), None);
         }
-        // cas-9021: the durable intake gate decides legacy admission per
-        // channel. It never gates the v2 managed reader or idle stops below;
-        // an unreadable gate only closes the legacy path, conservatively.
         let intake = crate::coordination::binding_intake::IntakeJournal::new(&self.cas_dir).read();
         let legacy_claims = intake.as_ref().is_ok_and(|intake| intake.legacy_claims_allowed());
         let legacy_channel = |channel: &str| {
@@ -2259,8 +2229,6 @@ impl VioletWakeRuntime {
             let _ = state.end_session(now);
             return (PollReport::default(), Vec::new(), None);
         }
-        // cas-146e: a managed binding is read through v2 only; its legacy
-        // claim and channel sweep stay off.
         let managed = presence.as_ref().and_then(|supervisor| {
             super::violet_reader::read_managed(&self.reader, &cloud, &supervisor.agent_id, &self.cas_dir, &self.factory_session, queue.as_ref(), now)
         });

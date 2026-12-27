@@ -69,9 +69,8 @@ pub fn failing_job_names_the_job_and_its_failed_step() {
         failing_job(&with_step, Some(38647056637)).as_deref(),
         Some("Fast Validation — CI tiers › Test release publication guards")
     );
-    // cas-25ce: the log's failing tests ride along, each once, for the
-    // worker's one batched repair. cas-d5f6: the log is real `gh run view
-    // --log-failed` output (run 44882742591), whose lines carry a
+    // The log's failing tests ride along, each once, for the worker's one batched repair. The log
+    // is real `gh run view --log-failed` output (run 44882742591), whose lines carry a
     // job/step/timestamp prefix and colour codes.
     const LOG: &str = include_str!("fixtures/gh-log-failed-44882742591.txt");
     let red = [
@@ -84,8 +83,6 @@ pub fn failing_job_names_the_job_and_its_failed_step() {
         log: Some(LOG),
         ..Fake::default()
     };
-    // cas-f2ea: one watcher's lookups keep the named job across polls, so a
-    // repeat ejection never downloads its failed log again.
     let lookups = FailedRunLookups::default();
     for _ in 0..3 {
         assert_eq!(
@@ -231,7 +228,6 @@ pub fn deliveries_skip_a_parked_task_whose_pr_merge_is_recorded_cas_c24e() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let store = crate::store::open_task_store_cached(&cas_dir).unwrap();
-    // GH #2282: a PR into develop is observed like one into main.
     for (id, merged, target) in [("cas-develop-pr", false, "develop"), ("cas-open-pr", false, "main"), ("cas-merged-pr", true, "main")] {
         let mut task = cas_types::Task::new(id.to_string(), id.to_string());
         task.status = cas_types::TaskStatus::AwaitingMerge;
@@ -299,7 +295,6 @@ pub fn infra_only_queue_exit_requeues_once_per_head_cas_dab7() {
         let other = Fake { log: Some(&log), ..Fake::default() };
         assert_eq!(FailedRunLookups::default().infra_cause(&other, &download_failed), None);
     }
-    // cas-e722: unless every red test is a known flake seen failing elsewhere.
     const FLAKES: [&str; 2] = [
         "gates::registry_tests::every_registered_refusal_site_emits_its_code",
         "mcp::tools::core::task::lifecycle::close_ops::merge_state_gate_tests::retargeted_remote_only_epic_parks_unmerged_delivery_cas_1cc7",

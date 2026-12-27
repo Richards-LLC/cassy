@@ -189,8 +189,6 @@ fn pre_tool_allows_commit_when_hook_cwd_is_linked_factory_worktree() {
         ("TASK_WORKTREE_UNSET", None),
     ]);
 
-    // cas-84ea: the guard inspects the directory of the actual commit,
-    // including relative traversal and a prior literal variable binding.
     for (cwd, command, denied, unresolved) in [
         (&linked_path, "git commit -m work".to_string(), false, false),
         (&backend_path, "cd ../..; git commit -m work".into(), false, false),
@@ -283,9 +281,6 @@ fn pre_tool_denies_git_commit_on_protected_branch() {
 
 #[test]
 fn pre_tool_allows_git_commit_on_epic_branch() {
-    // cas-7e7b: epic/* branches are now allowed (denylist semantics).
-    // Previously these were denied; the over-broad allowlist caused worker
-    // stalls in gabber-studio (true-wolf-20, 2026-06-26).
     let tmp = make_git_repo();
     let p = tmp.path();
 
@@ -325,7 +320,6 @@ fn pre_tool_allows_git_commit_on_epic_branch() {
 
 #[test]
 fn pre_tool_allows_git_commit_on_feature_branch() {
-    // cas-7e7b: feature/* branches are allowed (denylist semantics).
     let tmp = make_git_repo();
     let p = tmp.path();
 
@@ -374,9 +368,6 @@ fn pre_tool_allows_git_commit_on_worker_branch() {
         .unwrap();
 
     let ps = p.to_string_lossy().to_string();
-    // cas-30c6: factory/guards is this worker's own branch — name it so the
-    // canonical binding check has an identity to compare against instead of
-    // whatever CAS_AGENT_NAME the test process inherited.
     let _env = TestEnvGuard::with_optional_vars(&[
         ("CAS_AGENT_ROLE", Some("worker")),
         ("CAS_FACTORY_MODE", Some("1")),

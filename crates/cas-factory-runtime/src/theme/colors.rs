@@ -52,10 +52,6 @@ impl ColorPalette {
             gray_100: Color::Rgb(228, 229, 235),
             gray_200: Color::Rgb(198, 200, 210),
             gray_300: Color::Rgb(160, 162, 175),
-            // cas-7bf4: lightened from (120,123,138) — text_muted/task_open/
-            // priority_low/status_neutral all read at <4.5:1 against
-            // bg_elevated (40,43,53); this hits ~4.6:1 while staying dimmer
-            // than gray_300.
             gray_400: Color::Rgb(144, 147, 159),
             gray_500: Color::Rgb(90, 93, 107),
             gray_600: Color::Rgb(60, 63, 75),
@@ -75,9 +71,6 @@ impl ColorPalette {
             success_dim: Color::Rgb(40, 100, 60),
             warning: Color::Rgb(240, 160, 60),
             warning_dim: Color::Rgb(120, 80, 30),
-            // cas-7bf4: lightened from (230,90,90) — status_error/text_error
-            // read at 4.02:1 against bg_elevated (40,43,53), just under the
-            // 4.5:1 floor; this hits ~4.6:1.
             error: Color::Rgb(233, 108, 108),
             error_dim: Color::Rgb(115, 45, 45),
             info: Color::Rgb(70, 170, 230),
@@ -101,12 +94,7 @@ impl ColorPalette {
             gray_100: Color::Rgb(28, 30, 38),
             gray_200: Color::Rgb(40, 43, 53),
             gray_300: Color::Rgb(60, 63, 75),
-            // cas-7bf4: darkened from (90,93,107) — status_neutral/task_open/
-            // rule_draft read at <3:1 against bg_elevated (198,200,210);
-            // this hits ~4.6:1.
             gray_400: Color::Rgb(80, 83, 95),
-            // cas-7bf4: darkened from (120,123,138) — text_muted read at
-            // 2.52:1 against bg_elevated (198,200,210); this hits ~4.7:1.
             gray_500: Color::Rgb(80, 82, 92),
             gray_600: Color::Rgb(160, 162, 175),
             gray_700: Color::Rgb(198, 200, 210),
@@ -120,13 +108,6 @@ impl ColorPalette {
             primary_400: Color::Rgb(40, 180, 170),
             primary_500: Color::Rgb(30, 140, 135),
 
-            // Meaning colours for a light background (cas-4df0). Each sits in
-            // the narrow luminance band that reads as a mark (≥ 3:1) on white
-            // and on Solarized light (#fdf6e3) while still carrying the
-            // near-black chip foreground at ≥ 4.5:1 (the contrast guard in
-            // palette.rs). Text never uses them: a verdict word is bold in the
-            // terminal's own foreground. The previous warning measured 2.8:1
-            // on white.
             success: Color::Rgb(30, 150, 75),
             success_dim: Color::Rgb(200, 240, 210),
             warning: Color::Rgb(176, 112, 16),
@@ -156,15 +137,12 @@ impl ColorPalette {
             primary_400: Color::Rgb(255, 193, 7),   // Amber accent
             primary_500: Color::Rgb(255, 160, 0),   // Deep amber
 
-            // Override info to denim blue (overalls)
             info: Color::Rgb(96, 140, 245),     // Bright denim blue (WCAG AA)
             info_dim: Color::Rgb(48, 70, 123),  // Dark denim
 
-            // Override cyan to goggle silver
             cyan: Color::Rgb(192, 200, 210),    // Goggle silver
             cyan_dim: Color::Rgb(96, 100, 105), // Dark goggle
 
-            // Keep everything else from the base
             ..base
         }
     }
@@ -272,7 +250,6 @@ mod tests {
     use super::*;
     use ratatui::style::Color;
 
-    // ── Tokyo Night tests ────────────────────────────────────────────────────
 
     #[test]
     fn tokyo_night_primary_is_blue_not_teal() {
@@ -380,7 +357,6 @@ mod tests {
         }
     }
 
-    // ── Minions tests ────────────────────────────────────────────────────────
 
     #[test]
     fn minions_palette_has_yellow_primary() {

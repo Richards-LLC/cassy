@@ -85,8 +85,6 @@ impl FactoryApp {
     }
 
     pub(super) fn source_for_detected_epic_started(&self, epic_id: &str) -> EpicFocusSource {
-        // cas-4491f: the focus the latest snapshot job read; a caller that
-        // never applied one (a direct test, say) reads the metadata itself.
         let focus = self
             .session_focus
             .clone()
@@ -118,10 +116,9 @@ impl FactoryApp {
         self.write_epic_focus(None);
     }
 
-    /// Persist the session's epic focus (`None` clears it). With deferred
-    /// writes (the daemon, cas-5e72) this only records the write, replacing
-    /// any earlier one not yet handed off; the daemon runs it on its store
-    /// worker, in order, so the last focus change wins.
+    /// Persist the session's epic focus (`None` clears it). With deferred writes (the daemon) this
+    /// only records the write, replacing any earlier one not yet handed off; the daemon runs it on
+    /// its store worker, in order, so the last focus change wins.
     fn write_epic_focus(&mut self, epic_id: Option<String>) {
         let Some(session_name) = self.factory_session.as_deref() else {
             return;
@@ -155,24 +152,10 @@ impl FactoryApp {
         self.apply_epic_focus(focus);
     }
 
-    /// Adopt the session's epic focus (cas-4491f: as read by the snapshot
-    /// job, never on the loop).
+    /// Adopt the session's epic focus (as read by the snapshot job, never on the loop).
     pub(in crate::factory) fn apply_epic_focus(&mut self, focus: SessionEpicFocus) {
         self.session_focus = Some(focus.clone());
 
-        // cas-6945: only short-circuit when something is already tracked.
-        // The event detector's `EpicStarted` is edge-triggered on the
-        // epic's Open+branch/InProgress transition (see
-        // events::test_no_duplicate_epic_started_for_existing_open_with_branch).
-        // In the normal supervisor sequence the epic branch is auto-created
-        // at `task create` time, before any worker exists — so that
-        // transition happens, `EpicStarted` fires once, gets rejected by
-        // `inferred_epic_is_displayable` (no subtask has an assignee yet),
-        // and never refires even after a worker later starts a subtask and
-        // picks up an assignee (the `task action=start` fix, also
-        // cas-6945). Without retrying resolution on every tick while
-        // nothing is tracked, the epic silently never adopts. Once
-        // something IS tracked, behavior is unchanged from before.
         let already_synced = self.current_epic_id.is_some()
             && self.current_epic_id.as_deref() == focus.epic_id.as_deref()
             && (focus.epic_id.is_none() || self.current_epic_source == focus.source);
@@ -214,7 +197,6 @@ pub enum EpicStateChange {
 pub fn detect_epic_state(data: &DirectorData, preferred_epic_id: Option<&str>) -> EpicState {
     use cas_types::TaskStatus;
 
-    // If we have an explicit epic ID, try to use it directly (skip scanning)
     if let Some(epic_id) = preferred_epic_id {
         if let Some(epic) = data.epic_tasks.iter().find(|e| e.id == epic_id) {
             if epic.status != TaskStatus::Closed {
@@ -226,7 +208,6 @@ pub fn detect_epic_state(data: &DirectorData, preferred_epic_id: Option<&str>) -
         }
     }
 
-    // Find an in-progress epic first (highest priority)
     for epic in &data.epic_tasks {
         if epic.status == TaskStatus::InProgress {
             return EpicState::Active {
@@ -236,12 +217,6 @@ pub fn detect_epic_state(data: &DirectorData, preferred_epic_id: Option<&str>) -
         }
     }
 
-    // Fall back to open epics that have a branch set (auto-created branch).
-    // Prefer epics with active subtasks (in-progress > ready) over stale ones.
-    // This prevents stale cross-project epics from shadowing the active epic.
-    // The picker is shared with the runtime EpicStarted event detector so the
-    // two paths cannot disagree on which Open-with-branch epic is "best" —
-    // divergence there caused a mid-session hijack bug (see task cas-4181).
     if let Some(best) = crate::factory::director::pick_best_open_branch_epic(
         &data.epic_tasks,
         &data.in_progress_tasks,

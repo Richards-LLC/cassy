@@ -132,7 +132,6 @@ impl PaneGrid {
             grid.insert((row, supervisor_col), supervisor_name.to_string());
             grid.insert((row, sidecar_col), PANE_SIDECAR.to_string());
         }
-        // Store canonical position as row 0
         positions.insert(supervisor_name.to_string(), (0, supervisor_col));
         positions.insert(PANE_SIDECAR.to_string(), (0, sidecar_col));
 
@@ -201,15 +200,12 @@ impl PaneGrid {
                 if col == 0 {
                     return None;
                 }
-                // Moving left from supervisor to workers
                 if col == self.supervisor_col && self.worker_cols > 0 {
-                    // Find the rightmost worker in this row
                     for c in (0..self.worker_cols).rev() {
                         if let Some(pane) = self.pane_at(row, c) {
                             return Some(pane);
                         }
                     }
-                    // Fallback: find any worker in rightmost col
                     for r in 0..self.dims.0 {
                         if let Some(pane) = self.pane_at(r, self.worker_cols - 1) {
                             return Some(pane);
@@ -225,11 +221,9 @@ impl PaneGrid {
                 }
                 // Moving right from workers - jump to supervisor if next cell is empty
                 if col < self.supervisor_col {
-                    // Check if next cell has a pane
                     if let Some(pane) = self.pane_at(row, col + 1) {
                         return Some(pane);
                     }
-                    // Skip empty cells and go to supervisor
                     return self.pane_at(0, self.supervisor_col);
                 }
                 self.pane_at(row, col + 1)
@@ -334,7 +328,6 @@ impl FactoryLayout {
         custom_sizes: Option<LayoutSizes>,
         header_rows: u16,
     ) -> Self {
-        // Get layout sizes (use custom if provided, otherwise defaults)
         let sizes = custom_sizes.unwrap_or_default();
         // Split into header, main content, and status bar
         let vertical = Layout::default()
@@ -380,7 +373,6 @@ impl FactoryLayout {
             };
         }
 
-        // Check if we should auto-switch to tabbed mode due to space constraints
         // Workers get ~50% of content area width. Calculate if they fit at minimum width.
         let workers_area_width = (content_area.width as u32 * 50 / 100) as u16;
         let num_workers = worker_names.len();
@@ -457,7 +449,6 @@ impl FactoryLayout {
 
             let workers_combined = horizontal[0];
 
-            // Calculate grid dimensions (max 3 per row)
             let num_workers = worker_names.len();
             let workers_per_row = num_workers.min(3);
             let num_rows = num_workers.div_ceil(workers_per_row); // ceiling division
@@ -612,11 +603,9 @@ pub mod tests {
         // Should have 2 columns: supervisor, sidecar
         assert_eq!(grid.dims(), (1, 2));
 
-        // Check positions
         assert_eq!(grid.position_of("supervisor"), Some((0, 0)));
         assert_eq!(grid.position_of(PANE_SIDECAR), Some((0, 1)));
 
-        // Check pane_at
         assert_eq!(grid.pane_at(0, 0), Some("supervisor"));
         assert_eq!(grid.pane_at(0, 1), Some(PANE_SIDECAR));
 
@@ -666,7 +655,6 @@ pub mod tests {
         // 3 workers + supervisor + sidecar = 5 columns, 1 row
         assert_eq!(grid.dims(), (1, 5));
 
-        // Check worker positions
         assert_eq!(grid.position_of("w1"), Some((0, 0)));
         assert_eq!(grid.position_of("w2"), Some((0, 1)));
         assert_eq!(grid.position_of("w3"), Some((0, 2)));
@@ -773,7 +761,6 @@ pub mod tests {
         let area = Rect::new(0, 0, 120, 40);
         let mc = MissionControlLayout::calculate(area, 3);
 
-        // Status strip: 1 row at top
         assert_eq!(mc.status_strip.height, 1);
         assert_eq!(mc.status_strip.y, 0);
         assert_eq!(mc.status_strip.width, 120);
@@ -782,7 +769,6 @@ pub mod tests {
         assert_eq!(mc.workers_area.height, 8);
         assert_eq!(mc.workers_area.y, 1);
 
-        // Status bar: 1 row at bottom
         assert_eq!(mc.status_bar.height, 1);
         assert_eq!(mc.status_bar.y, 39);
 
@@ -797,7 +783,6 @@ pub mod tests {
         let total_w = mc.tasks_area.width + mc.changes_area.width + mc.activity_area.width;
         assert_eq!(total_w, 120);
 
-        // Tasks ~40%, Changes ~25%, Activity ~35%
         assert!(mc.tasks_area.width >= 46 && mc.tasks_area.width <= 50);
         assert!(mc.changes_area.width >= 28 && mc.changes_area.width <= 32);
         assert!(mc.activity_area.width >= 40 && mc.activity_area.width <= 44);
@@ -815,7 +800,6 @@ pub mod tests {
             "Bottom panels need >= 6 rows, got {bottom_height}"
         );
 
-        // Status bar at the very bottom
         assert_eq!(mc.status_bar.y, 29);
         assert_eq!(mc.status_bar.height, 1);
     }
@@ -828,7 +812,6 @@ pub mod tests {
         // Workers table should get minimum 3 rows
         assert!(mc.workers_area.height >= 3);
 
-        // All areas should be non-zero width
         assert!(mc.tasks_area.width > 0);
         assert!(mc.changes_area.width > 0);
         assert!(mc.activity_area.width > 0);

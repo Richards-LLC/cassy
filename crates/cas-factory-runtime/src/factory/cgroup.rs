@@ -243,10 +243,9 @@ fn scope_name(factory_session: &str, worker_name: &str) -> String {
 
 /// Scope directory name for any containment kind.
 ///
-/// `kind` separates the namespaces: a worker scope (`cas-worker-…`, reaped at
-/// teardown) and a shared server's own scope (`cas-server-…`, deliberately not
-/// reaped — cas-7c93 / GH #87) must never collide, or teardown would take the
-/// server with it.
+/// `kind` separates the namespaces: a worker scope (`cas-worker-…`, reaped at teardown) and a
+/// shared server's own scope (`cas-server-…`, deliberately not reaped — ) must never collide, or
+/// teardown would take the server with it.
 fn prefixed_scope_name(kind: &str, factory_session: &str, name: &str) -> String {
     let sanitize = |value: &str| -> String {
         value

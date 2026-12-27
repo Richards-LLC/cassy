@@ -94,19 +94,16 @@ pub fn fork_first_daemon(
     // Create socket path (before fork so both know it)
     let sock_path = socket_path(&session_name);
 
-    // Ensure parent directory exists
     if let Some(parent) = sock_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
 
-    // cas-65cce: close idle pooled SQLite connections before fork(). A child
-    // that inherits an open connection shares its file descriptors and locks
-    // with the parent, which SQLite does not support across fork.
+    // Close idle pooled SQLite connections before fork. A child that inherits an open connection
+    // shares its file descriptors and locks with the parent, which SQLite does not support across
+    // fork.
     cas_store::shared_db::close_idle_connections();
-    // Fork!
     match unsafe { fork() } {
         Ok(NixForkResult::Parent { child }) => {
-            // Parent returns immediately
             tracing::info!("Forked daemon child with PID {}", child);
             Ok(ForkFirstResult::Parent {
                 session_name,
@@ -115,20 +112,17 @@ pub fn fork_first_daemon(
             })
         }
         Ok(NixForkResult::Child) => {
-            // Child: daemonize first
             let _ = nix::unistd::setsid();
-            // The boot client and later TUI/GUI clients can vanish while the
-            // daemon writes to them; that must not kill it (cas-5918).
+            // The boot client and later TUI/GUI clients can vanish while the daemon writes to
+            // them; that must not kill it.
             crate::server_signals::ignore_sigpipe_for_server();
 
-            // Redirect stdio to log files
             let devnull = std::fs::File::open("/dev/null")?;
             let devnull_fd = devnull.as_raw_fd();
             unsafe {
                 libc::dup2(devnull_fd, 0); // stdin
                 libc::dup2(devnull_fd, 1); // stdout
             }
-            // Redirect stderr to log file
             let log_path = daemon_log_path(&session_name);
             let log_file = super::process::open_log_file_append(&log_path)?;
             let log_fd = log_file.as_raw_fd();
@@ -136,7 +130,6 @@ pub fn fork_first_daemon(
                 libc::dup2(log_fd, 2); // stderr
             }
 
-            // Set up tracing
             let trace_path = daemon_trace_log_path(&session_name);
             let trace_file = super::process::open_log_file_truncate(&trace_path)?;
             let subscriber = tracing_subscriber::fmt()
@@ -147,7 +140,6 @@ pub fn fork_first_daemon(
             tracing::subscriber::set_global_default(subscriber).ok();
             super::process::install_panic_hook(panic_log_path(&session_name));
 
-            // Create socket listener
             let listener = bind_factory_socket(&sock_path)?;
             // Blocking initially for accepting first client during init
             listener.set_nonblocking(false)?;
@@ -221,22 +213,18 @@ impl DaemonInitPhase {
 
         tracing::info!("Parent connected, starting initialization");
 
-        // Step 1: Loading configuration
         self.send_progress("Loading configuration", 1, 6, false)?;
         let cas_dir = find_cas_root()?;
         // The worker route is fixed for this session now, not read live at each spawn.
         cas_mux::gateway::pin_at_start(&cas_dir);
         self.send_progress("Loading configuration", 1, 6, true)?;
 
-        // Step 2: Setting up worktree manager
         self.send_progress("Setting up worktree manager", 2, 6, false)?;
-        // Determine worktree root: CLI flag > config file > default
         let worktree_root = self
             .factory_config
             .worktree_root
             .clone()
             .unwrap_or_else(|| {
-                // Load config and use worktrees.base_path if set
                 let config = Config::load(&cas_dir).unwrap_or_default();
                 config
                     .worktrees()
@@ -260,7 +248,6 @@ impl DaemonInitPhase {
         };
         self.send_progress("Setting up worktree manager", 2, 6, true)?;
 
-        // Step 3: Loading Cassy data
         self.send_progress("Loading Cassy data", 3, 6, false)?;
         let director_data = DirectorData::load_for_project(
             &cas_dir,
@@ -309,7 +296,6 @@ impl DaemonInitPhase {
         };
         self.send_progress("Loading Cassy data", 3, 6, true)?;
 
-        // Step 4: Preparing worker directories
         self.send_progress("Preparing worker directories", 4, 6, false)?;
         let mut worker_cwds = HashMap::new();
         if let Some(ref mut manager) = worktree_manager {
@@ -322,19 +308,15 @@ impl DaemonInitPhase {
         }
         self.send_progress("Preparing worker directories", 4, 6, true)?;
 
-        // Step 5: Clean up stale agents from previous sessions
         self.send_progress("Cleaning up stale agents", 5, 6, false)?;
         if let Ok(agent_store) = open_agent_store(&cas_dir) {
             if let Ok(agents) = AgentStore::list(&*agent_store, None) {
                 for agent in agents {
-                    // Only check agents that appear active/idle
                     if agent.status == cas_types::AgentStatus::Active
                         || agent.status == cas_types::AgentStatus::Idle
                     {
-                        // Check if the Claude Code process is still running
                         if let Some(ppid) = agent.ppid {
                             if !cas_runtime::process_liveness::pid_alive(ppid) {
-                                // Process dead - clean up this stale agent
                                 if let Err(e) = agent_store.graceful_shutdown(&agent.id) {
                                     tracing::warn!(
                                         "Failed to cleanup stale agent {}: {}",
@@ -356,12 +338,10 @@ impl DaemonInitPhase {
         }
         self.send_progress("Cleaning up stale agents", 5, 6, true)?;
 
-        // Step 6: Spawning agents (this creates PTY reader threads IN the daemon)
         self.send_progress("Spawning agents", 6, 6, false)?;
 
         let (cols, rows) = (120, 40);
 
-        // If a resolved supervisor spec is present, override scalar supervisor fields (cas-1948).
         let (supervisor_cli, supervisor_model, supervisor_effort) =
             if let Some(ref sup_spec) = self.factory_config.resolved_supervisor_spec {
                 let effort_str = sup_spec
@@ -376,7 +356,6 @@ impl DaemonInitPhase {
                 )
             };
 
-        // Build mux config
         let mux_config = MuxConfig {
             cwd: self.factory_config.cwd.clone(),
             cas_root: Some(cas_dir.clone()),
@@ -398,17 +377,14 @@ impl DaemonInitPhase {
             resolved_worker_specs: self.factory_config.resolved_worker_specs.clone(),
         };
 
-        // Send supervisor progress (clone to avoid borrow conflicts)
         let supervisor_name = self.supervisor_name.clone();
         let worker_host = self.factory_config.worker_host.is_some();
         if !worker_host { self.send_agent_progress(&supervisor_name, true, 0.0, false)?; }
 
-        // Create mux - this spawns the selected agent PTYs.
         let mut mux = if worker_host { Mux::worker_host(mux_config)? } else { Mux::factory(mux_config)? };
         if !worker_host { mux.focus(&supervisor_name); }
         if !worker_host { crate::timings::launch_mark(&self.session_name, "harness_boot"); }
 
-        // Supervisor done
         if !worker_host { self.send_agent_progress(&supervisor_name, true, 1.0, true)?; }
 
         // Workers were spawned by Mux::factory, send their progress
@@ -420,7 +396,6 @@ impl DaemonInitPhase {
 
         self.send_progress("Spawning agents", 6, 6, true)?;
 
-        // Create the FactoryApp (clone configs that don't implement Copy)
         let mut app = FactoryApp::from_init_result(
             cas_dir,
             mux,
@@ -444,15 +419,12 @@ impl DaemonInitPhase {
         app.queue_initial_supervisor_intro();
         app.set_factory_session(self.session_name.clone());
 
-        // Create GUI socket for desktop clients
         let gui_sock_path = gui_socket_path(&self.session_name);
         let gui_listener = bind_factory_socket(&gui_sock_path)?;
         gui_listener.set_nonblocking(true)?;
 
-        // Remove orphaned team directories from previous crashed sessions
         super::runtime::teams::TeamsManager::cleanup_orphans();
 
-        // Initialize native Agent Teams for inter-agent messaging.
         let teams = if worker_host { None } else {
             let tm = super::runtime::teams::TeamsManager::new(&self.session_name);
             let worker_cwds: std::collections::HashMap<String, std::path::PathBuf> = app
@@ -483,15 +455,10 @@ impl DaemonInitPhase {
             }
         };
 
-        // cas-cef2 (GH #1242): pin this daemon's own executable before the
-        // metadata names its build, so a later `cas update` cannot change the
-        // build workers are provisioned with. Without a pin, spawn falls back
-        // to the installed binary and its build check.
         if let Err(error) = crate::factory::pin_daemon_provisioner(&self.session_name) {
             tracing::warn!(error = %format!("{error:#}"), "factory provisioner pin unavailable");
         }
 
-        // Save session metadata (after teams init so team_name is included)
         let session_manager = SessionManager::new();
         let project_dir = self.factory_config.cwd.to_string_lossy().to_string();
         let mut metadata = create_metadata(
@@ -515,12 +482,10 @@ impl DaemonInitPhase {
         // Give boot screen client time to receive InitComplete before we close the socket.
         std::thread::sleep(std::time::Duration::from_millis(100));
 
-        // Close the init client (boot screen connection).
         if let Some(stream) = self.init_client.take() {
             drop(stream);
         }
 
-        // Bind notification socket for instant prompt queue wakeup
         let notify_rx = match cas_factory::DaemonNotifier::bind(app.cas_dir()) {
             Ok(n) => Some(n),
             Err(e) => {
@@ -533,8 +498,6 @@ impl DaemonInitPhase {
         };
         let ai_enrichment = self.factory_config.ai_enrichment.clone();
 
-        // Return a FactoryDaemon for the main event loop
-        // cas-d2a2: the prompt queue's store work runs on its own job lanes.
         let queue_jobs = crate::factory::daemon::runtime::prompt_queue_jobs::QueueJobs::start(app.cas_dir().to_path_buf(), app.project_scope());
         Ok(FactoryDaemon {
             session_name: self.session_name,

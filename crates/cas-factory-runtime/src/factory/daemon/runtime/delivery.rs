@@ -203,7 +203,7 @@ fn queue_team_tree_incident(
 pub fn choose_channel(harness: SupervisorCli, teams_active: bool) -> DeliveryChannel {
     match harness {
         SupervisorCli::Codex | SupervisorCli::Grok => DeliveryChannel::Pty,
-        // cas-a5da owns OpenCode factory delivery; it has no Teams transport.
+        // OpenCode has no Teams transport.
         SupervisorCli::OpenCode => DeliveryChannel::Pty,
         // agy has no Claude Teams inbox either: PTY injection only.
         SupervisorCli::Agy => DeliveryChannel::Pty,
@@ -551,8 +551,7 @@ pub fn attribute_for_pty(source: &str, text: &str) -> String {
     format!("Message from {source}: {text}")
 }
 
-/// cas-8cbe: the widest card line, so an 80-column pane (Codex keeps two
-/// columns of gutter) never wraps one.
+/// The widest card line, so an 80-column pane (Codex keeps two columns of gutter) never wraps one.
 const ROUTINE_CARD_COLUMNS: usize = 76;
 
 /// cas-8cbe: a compact card replacing the body of a routine row typed into a
@@ -944,9 +943,8 @@ pub fn recipient_config_dir(spec: &cas_mux::WorkerSpec) -> Option<String> {
     Some(trimmed.to_string())
 }
 
-/// A send refused only because another thread held the store (cas-bcf50).
-/// Retrying it cannot queue it twice: nothing was written. A reply whose row
-/// is queued but whose ask is unconfirmed is not one.
+/// A send refused only because another thread held the store. Retrying it cannot queue it twice:
+/// nothing was written. A reply whose row is queued but whose ask is unconfirmed is not one.
 pub(super) fn lost_store_to_contention(error: &anyhow::Error) -> bool {
     !error.is::<ReplyQueuedAskUnconfirmed>()
         && error.chain().any(|cause| {
@@ -974,10 +972,9 @@ fn commander_reply_frame(
 }
 
 impl FactoryDaemon {
-    /// cas-bcf50: run a Commander control for `client`, answering with the
-    /// frame to send back. A send that lost the store to another thread
-    /// (the daemon's 2 s grant starved by other holders) waits, with the
-    /// client's later sends behind it, and is retried on later passes by
+    /// Run a Commander control for `client`, answering with the frame to send back. A send that
+    /// lost the store to another thread (the daemon's 2 s grant starved by other holders) waits,
+    /// with the client's later sends behind it, and is retried on later passes by
     /// [`Self::retry_deferred_commander_sends`] until it is enqueued.
     pub(super) async fn commander_control_for_client(
         &mut self,
@@ -1075,8 +1072,6 @@ impl FactoryDaemon {
                     fingerprint,
                     std::time::Instant::now(),
                     || {
-                        // cas-cd73: the send's own bounded grant, not the
-                        // pass's leftovers; it ends with this closure.
                         let _send_budget = cas_store::wait_budget::grant_waits_for(
                             super::store_worker::COMMANDER_SEND_STORE_WAIT_BUDGET,
                         );
@@ -1100,8 +1095,6 @@ impl FactoryDaemon {
                 let outcome = match outcome {
                     Ok(outcome) => outcome,
                     Err(error) => {
-                        // cas-2109: the sender gets an error frame ("Not
-                        // sent"); leave the reason in the daemon log too.
                         tracing::warn!(
                             target: "cas::commander",
                             client_ref = client_ref.as_deref().unwrap_or_default(),
@@ -1617,15 +1610,13 @@ impl FactoryDaemon {
                 {
                     self.alert_missing_team_tree(primary);
                 }
-                // cas-c73d: a `config_dir`-spawned worker polls a tree in ITS
-                // config dir, not the daemon's. Write where the reader looks.
                 let recipient_view = self.recipient_teams_view(pane_target);
                 let teams = recipient_view.as_ref().unwrap_or(primary);
                 if teams.team_tree_missing() {
                     self.alert_missing_team_tree(teams);
                 }
-                // cas-1f0c: a queued row's body reaches a Claude Teams
-                // recipient through the CAS hook only; its inbox gets a pointer.
+                // A queued row's body reaches a Claude Teams recipient through the CAS hook only;
+                // its inbox gets a pointer.
                 let delivery = if let Some((id, _)) = queued {
                     let queue = cas_store::SqlitePromptQueueStore::open_read_only(self.app.cas_dir())?;
                     Some(queue.recipient_delivery(id, target)?
@@ -1704,11 +1695,10 @@ impl FactoryDaemon {
                 }
             }
             DeliveryChannel::Pty => {
-                // Frame based on the RECIPIENT's harness, not teams mode: a Codex
-                // recipient always gets the literal `Message from <sender>: ` prefix
-                // its prompt keys on (even codex-only, teams=None); a Claude
-                // recipient reached via the PTY fallback stays byte-for-byte bare.
-                // Shared helper also used by urgent interrupt-and-inject (cas-ab80).
+                // Frame based on the RECIPIENT's harness, not teams mode: a Codex recipient always
+                // gets the literal `Message from <sender>: ` prefix its prompt keys on (even
+                // codex-only, teams=None); a Claude recipient reached via the PTY fallback stays
+                // byte-for-byte bare. Shared helper also used by urgent interrupt-and-inject.
                 let payload = prepare_pty_machine_delivery(
                     self.app.cas_dir(),
                     pane_target,
@@ -1801,21 +1791,12 @@ impl FactoryDaemon {
             ));
         }
         if channel == DeliveryChannel::Pty {
-            // cas-ac97 (GH #1153): the PTY write is the wake, but a write is
-            // not a turn. The old wording ("the delivery itself is the turn")
-            // asserted a turn nobody had observed; the delivery watchdog reads
-            // the recipient's transcript and records a nudge or failure on
-            // this row when no turn starts.
             return Ok(NudgeReport::pty_delivered(primary_outcome));
         }
         if !wake.allowed {
             return Ok(NudgeReport::not_attempted(
                 primary_outcome,
                 channel,
-                // cas-9e81: name the signal that decided. The old fixed
-                // string ("idle gate declined the wake for this pass") was on
-                // 34 of 35 rows during the reported incident and told an
-                // operator nothing about which of six conditions vetoed.
                 &wake.status_detail(),
             ));
         }
@@ -1940,14 +1921,6 @@ impl FactoryDaemon {
     /// type it into the pane. Best-effort — every failure mode is logged and the
     /// `InjectOutcome` half stays `Delivered`, because by construction the
     /// recipient already holds an inbox copy by the time this runs.
-    ///
-    /// cas-7a01 (GH #155): the `WakeAttempt` half is the part that used to be
-    /// thrown away. All three arms below returned a bare
-    /// `InjectOutcome::Delivered`, so a nudge that fired, a nudge the channel
-    /// vetoed and a nudge that errored were indistinguishable to every caller —
-    /// and `message_status` had nothing to report but the constant
-    /// `wake: unobserved`. The states were always computed here; they are now
-    /// carried out instead of discarded.
     async fn pty_nudge(
         &self,
         target: &str,
@@ -1982,9 +1955,6 @@ impl FactoryDaemon {
             ));
         }
 
-        // cas-cdf9: a WAKE, not a second copy of the message. The body was
-        // written to the inbox by the primary delivery and is rendered from
-        // there; retyping it here is what surfaced every factory message twice.
         let payload = prepare_pty_machine_delivery(
             self.app.cas_dir(),
             pane_target,
@@ -2057,7 +2027,7 @@ pub fn pointer_row_already_shown(cas_dir: &Path, id: i64, names: &[&str]) -> boo
     })
 }
 
-/// Shared cas-f9e8 delivery envelope for direct and external native writes.
+/// Shared delivery envelope for direct and external native writes.
 pub(super) fn log_director_delivery(
     prompt: &crate::factory::director::Prompt,
     inject_result: &anyhow::Result<InjectOutcome>,

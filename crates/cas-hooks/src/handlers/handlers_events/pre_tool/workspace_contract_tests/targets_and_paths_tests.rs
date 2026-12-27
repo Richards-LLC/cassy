@@ -12,12 +12,6 @@ fn quoted_read_only_regex_keeps_shell_boundaries_gh_1583() {
     assert!(effects.writes.iter().any(|(path, _)| path == "/outside/file"));
 }
 
-/// cas-cf4f: `rm` is deletion, not creation. A worker may delete inside
-/// its sanctioned roots and stale Cassy runtime files (sockets, locks,
-/// pid and session files) under ~/.cas; the supervisor may also clear
-/// caches under /tmp. `$HOME`, `/`, `/tmp`, the repository and the
-/// worktree root are never deletable, and every other delete is refused
-/// as a deletion with its reason, never as "file creation".
 #[test]
 fn rm_is_classified_as_deletion_decision_table_cas_cf4f() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -68,7 +62,7 @@ fn rm_is_classified_as_deletion_decision_table_cas_cf4f() {
         ("stale session file", "rm ~/.cas/sessions/qa4cd6.json".into(), false),
         ("stale pid file via $HOME", "rm -f $HOME/.cas/daemon.pid".into(), false),
         ("a file in the worktree", "rm -f src/stale.rs".into(), false),
-        // GH #2528: rm unlinks the worktree's symlink, not its target.
+        // Rm unlinks the worktree's symlink, not its target.
         ("a worktree symlink to a main-checkout directory", "rm -r node_modules".into(), false),
         ("task-scoped artifacts", format!("rm -rf {}", artifacts.join("cas-cf4f/old").display()), false),
         ("supervisor clears a /tmp cache", format!("rm -rf {tmp_cache_path}"), true),
@@ -111,10 +105,6 @@ fn rm_is_classified_as_deletion_decision_table_cas_cf4f() {
     assert_eq!(created.matched_rule, "none");
 }
 
-/// cas-aa4e: a ~/.cas runtime leftover may be deleted only when it is
-/// stale. A socket someone still listens on, a lock someone holds or
-/// whose recorded pid is alive, a pid file or session record whose pid is
-/// alive: all refused with the reason. Stale ones are allowed.
 #[cfg(unix)]
 #[test]
 fn runtime_leftover_delete_requires_staleness_decision_table_cas_aa4e() {
@@ -228,8 +218,8 @@ fn merged_parser_keeps_both_sides_fail_closed_write_forms() {
     }
 }
 
-/// `env` takes any `NAME=value` operand, not only shell identifiers, so such
-/// an operand is never the program (cas-d6ae). Commands are parsed, never run.
+/// `env` takes any `NAME=value` operand, not only shell identifiers, so such an operand is never
+/// the program. Commands are parsed, never run.
 #[test]
 fn env_operands_with_non_shell_names_are_not_the_program() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -322,8 +312,6 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     ).expect("unknown values remain guarded");
     assert_eq!(violation.matched_rule, "unresolved shell variable");
 
-    // cas-9bae: only a leading run of literal assignments binds, once for
-    // links, executables, directories and writes, with loops elsewhere.
     let decide = |command: &str| factory_write_violation(
         &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
     );
@@ -384,9 +372,6 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     }
 }
 
-/// cas-9bae repair 5: a binding is used only when the whole script is in the
-/// supported grammar. Each row would land outside the worktree, or could under
-/// a rebinding the guard cannot see, while a looser binding says it stays in.
 #[test]
 fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -450,7 +435,6 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         format!("env BASH_ENV={outside}/env.sh bash -c 'D={scratch}; printf y; printf x > \"$D/x\"'"),
         format!("X=1 bash -c 'D={scratch}; printf x > \"$D/x\"'"),
         format!("true & bash -c 'D={scratch}; printf x > \"$D/x\"'"),
-        // cas-6d0f: a prefix binds only the child it reaches, until the child redefines it.
         "X=.. bash -c 'printf x > \"$X/new.rs\"'".to_string(),
         "X=src bash -c 'true; X=..; printf x > \"$X/new.rs\"'".to_string(),
         "X=src bash -c 'true'; printf x > \"$X/new.rs\"".to_string(),
@@ -486,8 +470,6 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
-/// cas-9bae R4: every name a clean host bash sets is protected, so assigning
-/// any of them leaves a script without literal bindings.
 #[test]
 fn protected_names_cover_clean_host_bash_variables() {
     let output = std::process::Command::new("bash")
@@ -508,7 +490,6 @@ fn protected_names_cover_clean_host_bash_variables() {
 
 #[test]
 fn bash_rm_targets_expand_loop_variables() {
-    // cas-cf4f: rm operands are deletion targets, still expanded and guarded.
     let targets: Vec<String> = bash_delete_targets(
         "B=cas-cli/src/builtins; for h in codex grok; do for sk in cas-html-reports cas-dataviz; do rm -rf $B/$h/skills/$sk; done; done",
     )
@@ -662,11 +643,10 @@ fn script_write_targets_are_structural_and_outside_paths_remain_denied() {
     }
 }
 
-/// cas-becd (GH #922): the factory hook refused a heredoc'd Node script
-/// that wrote a temp file named `${file}.${process.pid}.tmp`: the JS
-/// template literal reached the shell expander and read as an unresolved
-/// shell variable outside the worktree. Replays that shape (heredoc and
-/// `-e`) and keeps literal-prefix escapes denied.
+/// The factory hook refused a heredoc'd Node script that wrote a temp file named
+/// `${file}.${process.pid}.tmp`: the JS template literal reached the shell expander and read as an
+/// unresolved shell variable outside the worktree. Replays that shape (heredoc and `-e`) and keeps
+/// literal-prefix escapes denied.
 #[test]
 fn template_literal_script_targets_resolve_as_javascript_cas_becd() {
     let cwd = tempfile::tempdir().expect("worktree");
@@ -825,8 +805,6 @@ fn sanctioned_static_prefix_allows_dynamic_creation_suffixes_cas_6ada() {
             assert_eq!(factory_write_violation(&bash_input(&command, &worktree), &artifacts_root,
                 Some(&scratch_root), true, Some(&worktree)), None, "sanctioned static prefix: {command}");
         }
-        // cas-9bae: only a literal value binds, so an assigned dynamic suffix
-        // stays unresolved. Writing the suffix inline keeps working.
         for command in [
             format!("S={}/violet-logs-$$; mkdir -p \"$S\"; printf proof > \"$S/all.jsonl\"", base.display()),
             format!("R={}; S=$R/violet-logs-$RUN_ID; mkdir -p $S; printf proof > $S/all.jsonl", base.display()),

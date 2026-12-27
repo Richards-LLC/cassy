@@ -515,12 +515,11 @@ pub(super) fn factory_shell_lex(command: &str, projection: ShellProjection, dept
 /// arguments remain one word, so a formatter name in a script string cannot be
 /// mistaken for the executable command.
 ///
-/// cas-b7a1: a `$(…)` that is an argument of a resolved command does not end
-/// that command. Its body is a statement of its own, and the words after its
-/// `)` stay in the enclosing statement (`echo $(cat f) sed -i x c` runs `echo`).
-/// A substitution that may become the command (first word, after an
-/// assignment or a wrapper such as `env` or `timeout`), a group or subshell,
-/// and an unmatched `)` (a `case` pattern) still end the statement as before.
+/// A `$(…)` that is an argument of a resolved command does not end that command. Its body is a
+/// statement of its own, and the words after its `)` stay in the enclosing statement (`echo $(cat
+/// f) sed -i x c` runs `echo`). A substitution that may become the command (first word, after an
+/// assignment or a wrapper such as `env` or `timeout`), a group or subshell, and an unmatched `)`
+/// (a `case` pattern) still end the statement as before.
 pub(in super::super) fn shell_statement_words(command: &str) -> Vec<Vec<String>> {
     let shell_command = shell_command_without_heredoc_bodies(command);
     shell_statements_from_tokens(factory_shell_tokens(&shell_command))
@@ -642,22 +641,21 @@ pub(in super::super) fn shell_word_basename(word: &str) -> &str {
         .unwrap_or(word)
 }
 
-/// Find the executable word after the small set of shell wrappers commonly
-/// used by worker commands. This is deliberately not a shell evaluator.
-/// `env` options whose value is the following word (cas-cfd6).
+/// Find the executable word after the small set of shell wrappers commonly used by worker
+/// commands. This is deliberately not a shell evaluator. `env` options whose value is the
+/// following word.
 pub(super) const ENV_VALUE_OPTIONS: &[&str] = &["-u", "--unset", "-C", "--chdir", "-S", "--split-string"];
 
-/// `sudo` options whose value is the following word (cas-cfd6).
+/// `sudo` options whose value is the following word.
 pub(super) const SUDO_VALUE_OPTIONS: &[&str] = &[
     "-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir", "-h", "--host",
     "-p", "--prompt", "-r", "--role", "-t", "--type", "-T", "--command-timeout", "-U",
     "--other-user", "-R", "--chroot",
 ];
 
-/// The command string an `env -S STRING` / `--split-string[=]STRING` runs,
-/// for statements whose executable position is `env` (cas-cfd6). It keeps an
-/// `env ` prefix: the string's words are `env` operands, so a leading
-/// `NAME=value` follows `env`'s rule, not the shell's (cas-d6ae).
+/// The command string an `env -S STRING` / `--split-string[=]STRING` runs, for statements whose
+/// executable position is `env`. It keeps an `env ` prefix: the string's words are `env` operands,
+/// so a leading `NAME=value` follows `env`'s rule, not the shell's.
 pub(super) fn env_split_string_payload(words: &[String]) -> Option<String> {
     // Only an `env` in command position: after leading assignments and the
     // wrappers the build guard already unwraps, never a quoted argument.
@@ -727,10 +725,9 @@ pub(super) fn executable_word_index_with_alternatives(
             }
             "function" => index += 2, // Skip the function name to inspect its body.
             "env" => {
-                // cas-cfd6: `-u NAME`, `-C DIR` and `-S STRING` take a separate
-                // value; skipping only the flag made `env -u X cargo …` name
-                // `X` as the executable and miss the worker Rust build guard.
-                // An `-S` payload is itself inspected by the build guard.
+                // `-u NAME`, `-C DIR` and `-S STRING` take a separate value; skipping only the
+                // flag made `env -u X cargo …` name `X` as the executable and miss the worker Rust
+                // build guard. An `-S` payload is itself inspected by the build guard.
                 index += 1;
                 while index < words.len() {
                     let word = words[index].as_str();
@@ -744,8 +741,7 @@ pub(super) fn executable_word_index_with_alternatives(
                     } else if ENV_VALUE_OPTIONS.contains(&word) {
                         index += 2;
                     } else if word.starts_with('-') || word.contains('=') {
-                        // `env` takes any `NAME=value`, not only shell
-                        // identifiers (cas-d6ae).
+                        // `env` takes any `NAME=value`, not only shell identifiers.
                         index += 1;
                     } else {
                         break;
@@ -935,9 +931,8 @@ pub(super) fn script_target_value(
     }
 }
 
-/// cas-becd (GH #922): the containment-checkable form of a template-literal
-/// write target such as `${file}.${process.pid}.tmp`.
-///
+/// The containment-checkable form of a template-literal write target such as
+/// `${file}.${process.pid}.tmp`.
 /// Interpolations naming a string the script assigned are substituted. A
 /// target whose location is decided by an unknown value (it starts with an
 /// unresolved interpolation) is as opaque as a bare unknown identifier and
@@ -1583,10 +1578,9 @@ pub(super) fn script_write_targets_from_command(command: &str) -> Vec<String> {
     targets
 }
 
-/// cas-d757: every command a shell command line runs, as `(basename, args)`,
-/// through the same unwrapping as [`cas_invocations`]: wrappers and leading
-/// `VAR=val`, and `sh -c` / `eval` payloads recursively. Shared with the
-/// worker-denied CLI guard (GH #1219).
+/// Every command a shell command line runs, as `(basename, args)`, through the same unwrapping as
+/// [`cas_invocations`]: wrappers and leading `VAR=val`, and `sh -c` / `eval` payloads recursively.
+/// Shared with the worker-denied CLI guard.
 pub(in super::super) fn shell_invocations(command: &str) -> Vec<(String, Vec<String>)> {
     scan_shell_invocations(command).commands
 }

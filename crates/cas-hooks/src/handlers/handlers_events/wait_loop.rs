@@ -24,8 +24,8 @@ pub(super) fn warning(input: &HookInput) -> Option<String> {
     })
 }
 
-/// cas-2c0b8: `gh run watch`, `gh pr checks --watch`, or a loop around a `gh`
-/// CI read, spends the account's shared GitHub quota on every pass.
+/// `gh run watch`, `gh pr checks --watch`, or a loop around a `gh` CI read, spends the account's
+/// shared GitHub quota on every pass.
 pub(super) fn gh_poll_warning(input: &HookInput) -> Option<String> {
     if input.tool_name.as_deref() != Some("Bash") {
         return None;

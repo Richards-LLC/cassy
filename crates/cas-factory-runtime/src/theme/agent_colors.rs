@@ -52,17 +52,14 @@ impl ColorRegistry {
     }
 
     fn get_color(&mut self, agent_name: &str) -> Color {
-        // Check explicit registrations first
         if let Some(color_name) = self.registered.get(agent_name) {
             return team_color_rgb(color_name);
         }
 
-        // Check previous auto-assignments
         if let Some(color_name) = self.auto_assigned.get(agent_name) {
             return team_color_rgb(color_name);
         }
 
-        // Auto-assign next color from the palette
         let color_name = AUTO_ASSIGN_ORDER[self.next_index % AUTO_ASSIGN_ORDER.len()];
         self.next_index += 1;
         self.auto_assigned
@@ -103,7 +100,6 @@ pub fn team_color_rgb(color_name: &str) -> Color {
             return Color::Rgb(r, g, b);
         }
     }
-    // Fallback for unknown color names
     Color::Rgb(160, 174, 192) // Gray
 }
 

@@ -1153,8 +1153,6 @@ pub async fn cas_58a3_worker_exit_writes_nothing_inside_the_enforced_step() {
             launched_wall: std::time::SystemTime::now(),
         },
     );
-    // cas-031e integration: worker-exit cleanup also cancels evidence owned
-    // by that pane, without restoring any inline crash I/O.
     let probe = super::queue_and_events::NormalDeliveryProbe {
         source: "supervisor".into(),
         pane: relay_worker().into(),
@@ -1299,7 +1297,6 @@ pub async fn cas_58a3_a_same_batch_record_is_not_mistaken_for_a_vanished_one() {
     assert!(daemon.relay_jobs.submit_write(&mut daemon.queue_jobs, "earlier-group", None, || {
         RelayOutput::DeathsRelayed { group: Vec::new(), done: true }
     }));
-    // Second: this exit's death record.
     let record_key = super::queue_and_events::worker_death_record_key(relay_worker(), at);
     let record_key_out = record_key.clone();
     assert!(daemon.relay_jobs.submit_write(&mut daemon.queue_jobs, &record_key, None, move || {
@@ -1310,8 +1307,6 @@ pub async fn cas_58a3_a_same_batch_record_is_not_mistaken_for_a_vanished_one() {
             record_key: record_key_out,
         }
     }));
-    // cas-58a3 review M3: both finish before one drain takes them as a
-    // single batch; wait for both, not for a fixed time.
     let deadline = Instant::now() + Duration::from_secs(30);
     while daemon.queue_jobs.external_completions_ready() < 2 {
         assert!(Instant::now() < deadline, "the two jobs never finished");
@@ -1482,7 +1477,6 @@ pub async fn cas_58a3_a_cleanup_that_keeps_failing_is_given_up_and_releases_the_
     settle_relays(&mut daemon).await;
 }
 
-/// A git repo with `worker`'s worktree tracked by a manager (cas-58a3 M2).
 fn worktree_fixture(worker: &str) -> (tempfile::TempDir, crate::worktree::WorktreeManager) {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");

@@ -48,7 +48,7 @@ import { clearTransientAttachmentNotes, installAttachmentSheet, isVisualPage, re
 import { inlineAttachment, retryAttachmentPreviews, stageItems } from "./rich-attachment";
 import { sentAttachments } from "./sent-attachments";
 import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, openArtifact, type ArtifactMachineReach } from "./artifact-open";
-import { focusConversationAction, applyActionAvailability, arrangeConversationShell, type ConversationShellModel, contextSheetWhere, ensureConversationStage, rawOutputDrawerMarkup, type ConversationRegions, bindKeyboardViewport, conversationAttentionBadge, loadedBadgeContent, keyboardViewportHeight, conversationListState, conversationNoMatchText, conversationSearchPlaceholder, conversationSkeletonMarkup, KEYBOARD_HINT_MEDIA_QUERY, fitConversationHost, applePlatform } from "./conversation-shell";
+import { focusConversationAction, applyActionAvailability, arrangeConversationShell, redrawAround, type ConversationShellModel, contextSheetWhere, ensureConversationStage, rawOutputDrawerMarkup, type ConversationRegions, bindKeyboardViewport, conversationAttentionBadge, loadedBadgeContent, keyboardViewportHeight, conversationListState, conversationNoMatchText, conversationSearchPlaceholder, conversationSkeletonMarkup, KEYBOARD_HINT_MEDIA_QUERY, fitConversationHost, applePlatform } from "./conversation-shell";
 import { clockLabel } from "./thread-model";
 import { syncContextRail, waitingOnOperator } from "./context-rail";
 import { applyScheme, colourwayPreference, COLOURWAYS, markAppearanceCommands, schemePreference, setScheme, type Colourway, type SchemePreference } from "./scheme";
@@ -5004,16 +5004,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
   if (captureDraft) capturePairingDraft();
   captureMessageDraft();
   const composerWasFocused = document.activeElement?.id === "message-text";
-  // A shell rebuild re-mounts the thread, which would drop focus a touch
-  // landed there to <body> (cas-7eaf).
   const threadWasFocused = document.activeElement?.matches(".conversation-reading.thread") === true;
-  // cas-d362: a control the thread owns (Load earlier, Jump to latest, a
-  // pinned question's choices) is the same node after the rebuild re-mounts
-  // the thread, but moving it dropped focus to <body>, so a reader who had
-  // just tabbed to Load earlier pressed Enter on nothing. It takes focus back.
-  const threadControl = document.activeElement instanceof HTMLElement && !threadWasFocused
-    && document.activeElement.closest(".conversation-reading.thread, .pinned-ask, .conversation-jump, .conversation-unsent")
-    ? document.activeElement : undefined;
   // A shell rebuild replaces every control. A keyboard user on one of them
   // (a header button, the list search's neighbours) would drop to <body> and
   // their next Enter would do nothing, so the rebuilt control with the same
@@ -5174,25 +5165,25 @@ function render(captureDraft = true, stoppedSelection = false): void {
   const pairPlace = pairDialogWasOpen && pairingView === lastPairingView ? pairDialogPlace() : undefined;
   const standingToast = document.querySelector<HTMLElement>("#toast");
   if (standingToast && app.contains(standingToast)) document.body.append(standingToast);
-  // The open conversation's grid (its thread, connection card and hidden pane
-  // host) survives a rebuild, so a heartbeat never remounts the thread.
   const preservedGrid = selectedThreadKey && currentGrid?.dataset.sessionKey === selectedThreadKey ? currentGrid : undefined;
-  if (preservedGrid) {
-    preservedGrid.remove();
-  } else {
-    for (const key of [...mountedThreads]) releaseThread(key);
-  }
+  if (!preservedGrid) for (const key of [...mountedThreads]) releaseThread(key);
   const paletteWasOpen = priorPalette?.open === true;
   preservedList?.remove();
   for (const prior of [priorPalette, priorPairDialog]) if (prior?.open) closeModal(prior, { restoreFocus: false });
-  app.innerHTML = `
+  const template = document.createElement("template");
+  template.innerHTML = `
     ${browserNotice ? `<p class="browser-unsupported" role="alert">${escapeHtml(browserNotice)}</p>` : ""}
     ${commandPaletteOpen ? currentCommandPaletteMarkup() : ""}
     ${pairDialogWasOpen ? pairDialogMarkup() : ""}`;
   // Only what the conversation shell shows is built (cas-0546): the thread's
   // grid, the composer, the session's status and its own attention.
-  const regions = selectedSession ? conversationRegions(preservedGrid, selectedThreadKey, supervisor) : {};
-  app.append(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, controls, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
+  const regions = selectedSession ? conversationRegions(selectedThreadKey, supervisor) : {};
+  template.content.append(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, controls, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
+  const composerSlot = document.querySelector("#conversation-composer-slot");
+  if (preservedGrid && composerSlot && regions.grid && regions.composer) {
+    redrawAround(app, template.content, new Map([[preservedGrid, regions.grid], [composerSlot, regions.composer.parentElement!]]));
+    composerSlot.querySelector(":scope > form.message")!.replaceWith(regions.composer);
+  } else app.replaceChildren(template.content);
   if (preservedList && selectedThreadKey) {
     const current = preservedList.querySelector('.conversation-row[aria-current="true"]');
     const next = preservedList.querySelector(`.conversation-row[data-thread-key="${CSS.escape(selectedThreadKey)}"]`);
@@ -5210,7 +5201,6 @@ function render(captureDraft = true, stoppedSelection = false): void {
   restoreMessageDraft();
   if (composerWasFocused) queueMicrotask(() => document.querySelector<HTMLTextAreaElement>("#message-text")?.focus());
   if (threadWasFocused && !composerWasFocused) landFocus([focusTargets.thread], { keep: true, waitMs: 500 });
-  if (threadControl && !composerWasFocused) landFocus([() => threadControl], { keep: true, waitMs: 500 });
   lastShellSignature = signature;
   lastPairingView = pairingView;
   if (slashCommands && !slashCommands.input.isConnected) {
@@ -5257,18 +5247,13 @@ function render(captureDraft = true, stoppedSelection = false): void {
   }
 }
 
-/**
- * The regions the conversation shell holds for an open thread: its grid (the
- * one already on screen, when it is this thread's), the composer, the
- * session's status and its attention. Each keeps the id its updater reads.
- */
-function conversationRegions(preservedGrid: HTMLElement | undefined, threadKey: string | undefined, supervisor: string | undefined): ConversationRegions {
+function conversationRegions(threadKey: string | undefined, supervisor: string | undefined): ConversationRegions {
   const build = (markup: string): HTMLElement => {
     const template = document.createElement("template");
     template.innerHTML = markup;
     return template.content.firstElementChild as HTMLElement;
   };
-  const grid = preservedGrid ?? build(`<section id="conversation-stage" class="conversation-stage" data-testid="conversation-stage"${threadKey ? ` data-session-key="${escapeHtml(threadKey)}"` : ""}><div class="empty"></div></section>`);
+  const grid = build(`<section id="conversation-stage" class="conversation-stage" data-testid="conversation-stage"${threadKey ? ` data-session-key="${escapeHtml(threadKey)}"` : ""}><div class="empty"></div></section>`);
   return {
     grid,
     composer: build(composerMarkup(supervisor)),

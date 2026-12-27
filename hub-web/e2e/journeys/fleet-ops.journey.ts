@@ -635,11 +635,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
           expect(before, "the sheet is scrolled down to the control").toBeGreaterThan(0);
           await page.evaluate(() => {
             document.querySelector("dialog.context-sheet")!.setAttribute("data-before-redraw", "");
-            document.querySelector(".conversation-shell")!.setAttribute("data-before-redraw", "");
+            document.querySelector(".conversation-heading")!.setAttribute("data-before-redraw", "");
           });
           hub.machine("atlas").sessions.push({ name: "Accounting-calm-wren-4", supervisor: "calm-wren-4", project_dir: "/projects/Payroll", workers: [], liveness: "live" });
           await hub.announceCatalog("atlas");
-          await expect(page.getByTestId("conversation-shell"), "the shell was rebuilt").not.toHaveAttribute("data-before-redraw");
+          await expect(page.locator(".conversation-heading"), "the shell was rebuilt").not.toHaveAttribute("data-before-redraw");
           await expect(sheet).toHaveAttribute("data-before-redraw", "");
           expect(await sheet.evaluate((node) => (node as HTMLDialogElement).open && node.matches(":modal")), "the same node is still a modal dialog").toBe(true);
           await expect(agent("swift-lark-3")).toBeVisible();

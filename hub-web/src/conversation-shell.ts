@@ -507,13 +507,13 @@ function watchConversationPane(root: ParentNode): void {
   const heading = root.querySelector<HTMLElement>(".conversation-heading");
   const pane = heading?.closest<HTMLElement>(".conversation-main") ?? heading?.parentElement;
   if (!heading || !pane) return;
-  const watched = fittedPaneWidths.has(heading);
-  fittedPaneWidths.set(heading, pane.getBoundingClientRect().width);
+  const watched = fittedPaneWidths.has(pane);
+  fittedPaneWidths.set(pane, pane.getBoundingClientRect().width);
   const view = heading.ownerDocument.defaultView as (Window & typeof globalThis) | null;
   if (watched || typeof view?.ResizeObserver !== "function") return;
   const observer = new view.ResizeObserver(() => {
-    if (!heading.isConnected) observer.disconnect();
-    else if (pane.getBoundingClientRect().width !== fittedPaneWidths.get(heading)) fitConversationHost(heading.ownerDocument);
+    if (!pane.isConnected) observer.disconnect();
+    else if (pane.getBoundingClientRect().width !== fittedPaneWidths.get(pane)) fitConversationHost(pane.ownerDocument);
   });
   observer.observe(pane);
 }
@@ -688,6 +688,17 @@ export function arrangeConversationShell(document: Document, model: Conversation
     if (regions.attention) { regions.attention.hidden = false; shell.querySelector("#conversation-attention-slot")!.append(regions.attention); }
   }
   return shell;
+}
+
+export function redrawAround(current: ParentNode, next: ParentNode, kept: ReadonlyMap<Element, Element>): void {
+  const olds = [...kept.keys()], slots = [...kept.values()];
+  const staying = [...current.children].filter((child) => olds.some((old) => child.contains(old)));
+  for (const node of [...current.childNodes]) if (!staying.includes(node as Element)) node.remove();
+  for (const node of [...next.childNodes]) {
+    if (!slots.some((slot) => node.contains(slot))) { current.insertBefore(node, staying[0] ?? null); continue; }
+    const path = staying.shift()!;
+    if (!kept.has(path)) redrawAround(path, node as Element, kept);
+  }
 }
 
 /* ---- Phone keyboard (cas-edc9) --------------------------------------------

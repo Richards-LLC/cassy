@@ -81,7 +81,8 @@ export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
   tasks?: readonly ProgressTask[];
   openTask?: (id: string) => void;
 }): void {
-  const buttons = nodes.flatMap(node => [...node.querySelectorAll<HTMLButtonElement>("button[data-reply-text]")]);
+  const own = <T extends HTMLElement>(selector: string): T[] => nodes.flatMap(node => [...node.querySelectorAll<T>(selector)]).filter(node => !node.closest(".reply-markdown-document"));
+  const buttons = own<HTMLButtonElement>("button[data-reply-text]");
   const update = () => {
     const answer = options.answer();
     const answered = answer !== undefined;
@@ -100,19 +101,22 @@ export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
     for (const option of buttons) option.disabled = true;
     try { await options.respond(button.dataset.replyText!); } finally { update(); }
   };
-  for (const node of nodes.flatMap(node => [...node.querySelectorAll<HTMLElement>("[data-reply-task]")])) {
+  for (const node of own("[data-reply-task]")) {
     const task = options.tasks?.find(task => task.id === node.dataset.replyTask);
-    if (!task) continue;
+    const drawn = node.querySelector<HTMLButtonElement>(":scope > .reply-task");
+    if (!task) { drawn?.replaceWith(node.dataset.label!); continue; }
+    const label = `· ${task.delivery_state === "merged" ? "Merged" : statusLabel(task.status)}`;
+    if (drawn) { drawn.querySelector(".reply-task-status")!.textContent = label; continue; }
     const button = node.ownerDocument.createElement("button");
     button.type = "button";
     button.className = "reply-task";
     const status = node.ownerDocument.createElement("span");
     status.className = "reply-task-status";
-    status.textContent = `· ${task.delivery_state === "merged" ? "Merged" : statusLabel(task.status)}`;
+    status.textContent = label;
     button.append(`${node.dataset.label} `, status);
     button.disabled = !options.openTask;
     button.onclick = () => options.openTask?.(task.id);
-    node.replaceChildren(button);
+    [...node.childNodes].find(child => child.textContent === node.dataset.label)?.replaceWith(button);
     // cas-239c: an opening bracket before the tag and closing punctuation after
     // it break with the tag, never onto a line of their own.
     node.classList.add("reply-task-ref");

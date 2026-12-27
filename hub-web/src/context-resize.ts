@@ -26,6 +26,7 @@ export function syncContextResize(shell: HTMLElement, options?: ResizeOptions): 
   const maximum = () => Math.max(240, Math.min(480, environment.width() - 374 - 400));
   const current = () => Math.min(maximum(), Math.max(240, preferred));
   const sync = () => {
+    if (grip.parentElement !== shell) shell.append(grip);
     grip.hidden = environment.phone();
     if (grip.hidden) return;
     const max = maximum();
@@ -52,6 +53,6 @@ export function syncContextResize(shell: HTMLElement, options?: ResizeOptions): 
     const width = event.key === "ArrowLeft" ? current() + step : event.key === "ArrowRight" ? current() - step : event.key === "Home" ? 240 : event.key === "End" ? maximum() : undefined;
     if (width !== undefined) { event.preventDefault(); save(width); }
   };
-  shell.append(grip); bindings.set(shell, sync); sync();
+  bindings.set(shell, sync); sync();
   if (win.ResizeObserver) new win.ResizeObserver(sync).observe(shell);
 }

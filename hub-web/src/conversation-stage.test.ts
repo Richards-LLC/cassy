@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ConversationHistory } from "./conversation-history";
 import { ConversationList, type ConversationRow } from "./conversation-list";
-import { arrangeConversationShell, conversationAttentionBadge, ensureConversationStage, rawOutputDrawerMarkup } from "./conversation-shell";
+import { arrangeConversationShell, conversationAttentionBadge, ensureConversationStage, redrawAround, rawOutputDrawerMarkup } from "./conversation-shell";
 import { ConversationView } from "./conversation-view";
 import { contextSections, syncContextRail, waitingOnOperator } from "./context-rail";
 import { createAttentionItem, machineEventAttention } from "./attention";
@@ -46,6 +46,28 @@ describe("the thread mounts straight into the stage (cas-f285)", () => {
     // A heartbeat re-run keeps the same node: the thread is never remounted.
     expect(ensureConversationStage(grid)).toBe(slot);
     expect(slot.contains(view.element)).toBe(true);
+  });
+
+  it("redraws the shell around the open thread without taking the thread off the page", () => {
+    const grid = openShell();
+    const frame = document.createElement("iframe");
+    ensureConversationStage(grid).append(frame);
+    const composer = document.querySelector<HTMLElement>("#conversation-composer-slot")!;
+    const jump = document.createElement("button"); composer.append(jump); jump.focus();
+    const oldHeader = document.querySelector(".conversation-heading")!;
+    const slot = document.createElement("section"), next = document.createDocumentFragment();
+    next.append(document.createElement("dialog"), arrangeConversationShell(document, { selected: true, supervisor: "calm-otter-4", projectDir: "/projects/other", loaded: true, paired: true }, { grid: slot }));
+    const order = (root: ParentNode) => [...root.querySelectorAll("*")].filter((node) => node !== grid && node !== slot && !grid.contains(node) && node !== jump).map((node) => node.tagName + node.id);
+    const expected = order(next);
+    const watch = new MutationObserver(() => {}); watch.observe(document.body, { childList: true, subtree: true });
+    redrawAround(document.body, next, new Map<Element, Element>([[grid, slot], [composer, next.querySelector("#conversation-composer-slot")!]]));
+    const removed = watch.takeRecords().flatMap((record) => [...record.removedNodes]);
+    watch.disconnect();
+    expect(removed).toContain(oldHeader);
+    expect(removed.filter((node) => node.contains(frame))).toEqual([]);
+    expect(frame.isConnected).toBe(true);
+    expect(document.activeElement).toBe(jump);
+    expect(order(document.body)).toEqual(expected);
   });
 
   it("keeps no stylesheet rule for a pane host", () => {

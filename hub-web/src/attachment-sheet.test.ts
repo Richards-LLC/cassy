@@ -161,15 +161,21 @@ describe("a framed page is told the scheme Commander shows (cas-56ad)", () => {
     } finally { delete document.documentElement.dataset.scheme; }
   });
 
-  it("keeps an open frame in step with a change of scheme", async () => {
+  it("keeps an open frame in step with a change of scheme, and leaves it alone when the same scheme is written again", async () => {
     document.documentElement.dataset.scheme = "light";
-    const figure = renderVisualPage(document, card, renderAttachmentSheet(document, card, "atlas-sup"), async () => "https://atlas.test/v1/pages/T/card");
+    const minted = vi.fn(async () => "https://atlas.test/v1/pages/T/card");
+    const figure = renderVisualPage(document, card, renderAttachmentSheet(document, card, "atlas-sup"), minted);
     document.body.append(figure);
     try {
       await Promise.resolve(); await Promise.resolve();
       const iframe = figure.querySelector("iframe")!;
       const shown = () => [new URL(iframe.src).pathname, new URL(iframe.src).searchParams.get("theme")];
       expect(shown()).toEqual(["/v1/pages/T/card", "light"]);
+      await new Promise((resolve) => setTimeout(resolve));
+      minted.mockClear();
+      document.documentElement.dataset.scheme = "light";
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(minted).not.toHaveBeenCalled();
       for (const scheme of ["dark", "light"]) {
         document.documentElement.dataset.scheme = scheme;
         await new Promise((resolve) => setTimeout(resolve));

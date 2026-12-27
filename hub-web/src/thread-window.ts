@@ -64,11 +64,22 @@ export class ThreadWindow {
   get hasLater(): boolean { return this.end < this.items.length; }
 }
 
+/**
+ * Put `node` in `parent` before `before`. Detaching an iframe reloads its page,
+ * so a node already on screen moves with moveBefore where the browser has it.
+ */
+export function placeBefore(parent: Element, node: Element, before: Element | null): void {
+  const move = (parent as Element & { moveBefore?: (node: Element, before: Element | null) => void }).moveBefore;
+  if (move && node.isConnected && parent.isConnected) move.call(parent, node, before);
+  else parent.insertBefore(node, before);
+}
+
 /** Reconcile in place: replacing a parent's children detaches focused links/media. */
 export function reconcileChildren(parent: HTMLElement, children: readonly HTMLElement[]): void {
+  const staying = new Set<Element>(children);
+  for (const child of [...parent.children]) if (!staying.has(child)) child.remove();
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
-    if (parent.children[index] !== child) parent.insertBefore(child, parent.children[index] ?? null);
+    if (parent.children[index] !== child) placeBefore(parent, child, parent.children[index] ?? null);
   }
-  while (parent.children.length > children.length) parent.lastElementChild!.remove();
 }

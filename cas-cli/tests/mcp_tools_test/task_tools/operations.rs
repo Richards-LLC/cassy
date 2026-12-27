@@ -6658,16 +6658,12 @@ async fn test_supervisor_force_transfer_live_worker_task() {
     let supervisor_core = CasCore::with_daemon(cas_dir.clone(), None, None);
     supervisor_core.set_agent_id_for_testing(supervisor_id.clone());
 
-    // Set the supervisor role env var.
-    let _role_guard = ScopedSupervisorRole::enter(&mut test_env);
-
-    // Supervisor force-transfers the task to the target worker.
     let transfer_req = TaskTransferRequest {
         adopt_branch: None,
         task_id: task_id.clone(),
         to_agent: "target-worker-id".to_string(),
         note: Some("Supervisor reassign — rebalancing workload".to_string()),
-        supervisor_override: Some(true),
+        supervisor_override: None,
     };
     let result = supervisor_core
         .cas_task_transfer(Parameters(transfer_req))
@@ -6691,10 +6687,11 @@ async fn test_supervisor_force_transfer_live_worker_task() {
         "response should mention the override: {text}"
     );
 
-    // Task notes must contain the audit entry.
     let task_after = task_store
         .get(&task_id)
         .expect("task should exist after transfer");
+    assert_eq!(agent_store.get_lease(&task_id).unwrap().unwrap().agent_id, target_worker.id);
+    assert!(task_after.notes.contains(&worker_session_id));
     assert!(
         task_after.notes.contains("SUPERVISOR FORCE-TRANSFER"),
         "audit entry must be appended to task notes: {}",
@@ -6773,32 +6770,17 @@ async fn test_non_supervisor_cannot_force_transfer() {
     target.heartbeat();
     agent_store.register(&target).expect("register target");
 
-    // Caller is a plain worker (no supervisor role) — must be rejected.
-    // Do NOT set CAS_AGENT_ROLE=supervisor.
-    let transfer_req = TaskTransferRequest {
-        adopt_branch: None,
-        task_id: task_id.clone(),
-        to_agent: "target-agent-id".to_string(),
-        note: None,
-        supervisor_override: Some(true),
-    };
-    let result = worker_core
-        .cas_task_transfer(Parameters(transfer_req))
-        .await;
-
-    // Must return an error (McpError) with a clear rejection message.
-    match result {
-        Err(e) => {
-            let msg = e.message.to_string();
-            assert!(
-                msg.contains("supervisor") || msg.contains("CAS_AGENT_ROLE"),
-                "rejection message should explain the supervisor requirement: {msg}"
-            );
-        }
-        Ok(ok) => {
-            let text = extract_text(ok);
-            panic!("expected rejection for non-supervisor override, but got success: {text}");
-        }
+    test_env.set("CAS_AGENT_ROLE", "supervisor");
+    for supervisor_override in [None, Some(true)] {
+        let request = TaskTransferRequest {
+            adopt_branch: None,
+            task_id: task_id.clone(),
+            to_agent: target.id.clone(),
+            note: None,
+            supervisor_override,
+        };
+        worker_core.cas_task_transfer(Parameters(request)).await.unwrap_err();
+        assert_eq!(agent_store.get_lease(&task_id).unwrap().unwrap().agent_id, other_worker.id);
     }
 }
 
@@ -6922,7 +6904,7 @@ async fn a_blocked_task_without_a_lease_transfers_from_its_assignee() {
 }
 
 #[tokio::test]
-async fn a_task_without_a_lease_needs_its_assignee_or_a_supervisor_override() {
+async fn a_task_without_a_lease_needs_its_assignee_or_a_supervisor() {
     let mut test_env = TestEnvGuard::temp_home();
     let (temp, worker_core) = setup_cas(&mut test_env);
     let cas_dir = temp.path().join(".cas");
@@ -6944,22 +6926,9 @@ async fn a_task_without_a_lease_needs_its_assignee_or_a_supervisor_override() {
         note: None,
         supervisor_override: None,
     };
-    let refused = worker_core
-        .cas_task_transfer(Parameters(request()))
-        .await
-        .expect_err("neither the assignee nor a supervisor");
-
-    let supervisor_core = CasCore::with_daemon(cas_dir.clone(), None, None);
-    supervisor_core.set_agent_id_for_testing("supervisor-session-id".to_string());
-    let _role_guard = ScopedSupervisorRole::enter(&mut test_env);
-    supervisor_core
-        .cas_task_transfer(Parameters(TaskTransferRequest {
-            adopt_branch: None,
-            supervisor_override: Some(true),
-            ..request()
-        }))
-        .await
-        .expect("a supervisor override transfers a Blocked task with no lease");
+    worker_core.cas_task_transfer(Parameters(request())).await.unwrap_err();
+    promote_default_test_agent(&cas_dir);
+    worker_core.cas_task_transfer(Parameters(request())).await.unwrap();
     let task = task_store.get(&task_id).expect("task after transfer");
     assert_eq!(task.assignee.as_deref(), Some("steady-wren-3"));
     assert_eq!(task.status, cas::types::TaskStatus::Blocked);

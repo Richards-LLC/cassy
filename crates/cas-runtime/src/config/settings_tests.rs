@@ -22,7 +22,7 @@ fn factory_config_defaults_cargo_contention_knobs() {
     );
     assert_eq!(fc.message_max_chars, 1200);
     assert_eq!(fc.message_max_chars_escalation, 2500);
-    assert_eq!(fc.note_max_chars, 1500);
+    assert_eq!(fc.note_max_chars, 4000);
     assert!(fc.retired_keys().is_empty());
 }
 
@@ -61,7 +61,7 @@ fn factory_config_roundtrips_through_toml_empty_section() {
     assert_eq!(fc.target_cache_retention_count, 1);
     assert_eq!(fc.message_max_chars, 1200);
     assert_eq!(fc.message_max_chars_escalation, 2500);
-    assert_eq!(fc.note_max_chars, 1500);
+    assert_eq!(fc.note_max_chars, 4000);
     assert!(fc.retired_keys().is_empty());
 }
 

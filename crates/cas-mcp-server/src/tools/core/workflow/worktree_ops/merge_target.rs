@@ -424,14 +424,12 @@ pub(super) fn effective_task_merge_target(
         });
     }
     let trunk = trunk();
-    if allow_trunk {
+    if epic.is_none() || allow_trunk {
+        let authority = if allow_trunk { "explicit allow_trunk=true" } else { "standalone task" };
         return Ok(ResolvedSystemBMergeTarget {
-            branch: trunk.clone(),
-            reason: format!(
-                "trunk {trunk} (explicit allow_trunk=true; task {task_id} has no declared target; \
-                 {source_authorization})"
-            ),
-            trunk_fallback: true,
+            reason: format!("trunk {trunk} ({authority}; task {task_id} has no declared target; {source_authorization})"),
+            branch: trunk,
+            trunk_fallback: allow_trunk,
             epic_lane: false,
         });
     }
@@ -758,7 +756,8 @@ pub fn resolve_system_b_merge_target(
         });
     }
 
-    if allow_trunk {
+    if !standalone_tasks.is_empty() || allow_trunk {
+        let authority = if allow_trunk { "explicit allow_trunk=true; " } else { "" };
         let task_context = standalone_tasks
             .first()
             .map(|task| format!("assignee {assignee}'s current standalone task {task}"))
@@ -766,10 +765,10 @@ pub fn resolve_system_b_merge_target(
         return Ok(ResolvedSystemBMergeTarget {
             branch: trunk.clone(),
             reason: format!(
-                "trunk {trunk} (explicit allow_trunk=true; {task_context}; no task_id and \
+                "trunk {trunk} ({authority}{task_context}; no task_id and \
                  no assignee epic binding; session focus is not merge authority)"
             ),
-            trunk_fallback: true,
+            trunk_fallback: allow_trunk,
             epic_lane: false,
         });
     }

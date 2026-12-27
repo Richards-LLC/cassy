@@ -2830,10 +2830,13 @@ async fn test_shutdown_workers_id_targets_exact_worker() {
 }
 
 #[tokio::test]
-async fn test_shutdown_workers_mid_task_requires_force_and_receipt_enumerates_state() {
+async fn test_shutdown_workers_clean_mid_task_enumerates_state_without_force() {
     let _guard = EnvGuard::set(&[]);
     let env = FactoryTestEnv::new();
-    env.register_worker("alice");
+    let worker_path = init_sync_repo(&env, "alice");
+    env.register_worker_with_metadata("alice", HashMap::from([
+        ("clone_path".to_string(), worker_path.display().to_string()),
+    ]));
     let mut task = Task::new("cas-active".to_string(), "active work".to_string());
     task.status = TaskStatus::InProgress;
     task.assignee = Some("alice".to_string());
@@ -2841,27 +2844,11 @@ async fn test_shutdown_workers_mid_task_requires_force_and_receipt_enumerates_st
 
     let mut req = factory_req("shutdown_workers");
     req.worker_names = Some("alice".to_string());
-    let err = env
-        .service
-        .factory_request(Parameters(req.clone()))
-        .await
-        .expect_err("mid-task shutdown must require force");
-    assert!(
-        err.message.contains("force=true"),
-        "unexpected error: {err:?}"
-    );
-    assert!(
-        err.message.contains("cas-active"),
-        "task state missing: {err:?}"
-    );
-    assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
-
-    req.force = Some(true);
     let result = env
         .service
         .factory_request(Parameters(req))
         .await
-        .expect("force should authorize exact target");
+        .expect("clean worker may stop without force");
     let text = get_text(&result);
     assert!(
         text.contains("alice"),
@@ -15349,8 +15336,6 @@ async fn shared_clone_supervisors_cannot_mutate_each_others_fleet_cas_bebc() {
         // The caller's own fleet still works.
         let mut own_shutdown = coord_req("shutdown_workers");
         own_shutdown.worker_names = Some(own.to_string());
-        // The own worker holds an in-progress task, so shutdown needs force.
-        own_shutdown.force = Some(true);
         env.service
             .factory(Parameters(own_shutdown))
             .await

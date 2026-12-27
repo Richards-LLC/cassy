@@ -1,5 +1,4 @@
 use crate::tools::core::task::audit;
-use crate::harness_policy::is_supervisor_from_env;
 use crate::tools::core::imports::*;
 
 impl CasCore {
@@ -1049,21 +1048,7 @@ impl CasCore {
         Ok(Self::success(output))
     }
 
-    /// Transfer a task to another agent.
-    ///
-    /// ### Supervisor force-transfer (cas-3ed5)
-    ///
-    /// Normally the caller must own the task's active lease to transfer it.
-    /// When `supervisor_override=true` and the caller is a supervisor
-    /// (`CAS_AGENT_ROLE=supervisor`), the handler force-releases the current
-    /// lease (regardless of who holds it) and reassigns the task to the target
-    /// agent. An audit-log entry is appended to `task.notes` identifying the
-    /// supervisor session ID and the prior lease holder so the override is
-    /// always traceable.
-    ///
-    /// Non-supervisor callers that set `supervisor_override=true` receive an
-    /// explicit rejection; the flag is not silently ignored.
-    // gate-audit[supervisor_override_requested]: bypass G-141 Transfer proceeds without the ordinary caller lease/assignee ownership.
+    // gate-audit[supervisor_override]: input Legacy flag requires supervisor authority and grants none.
     // gate-audit[adopt_branch]: selector Requests validated branch adoption as part of transfer; ownership and cleanliness remain enforced.
     pub async fn cas_task_transfer(
         &self,
@@ -1094,8 +1079,6 @@ impl CasCore {
                 data: None,
             })?;
 
-        let supervisor_override_requested = req.supervisor_override.unwrap_or(false);
-
         let mut task = task_store.get(&req.task_id).map_err(|e| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!("Task not found: {e}")),
@@ -1120,12 +1103,16 @@ impl CasCore {
 
         let source_admission = self.task_source_admission_for(&task, None).await?;
 
-        // Set when the task had no active lease at all (e.g. a Blocked task
-        // whose lease lapsed). The assignee, or a supervisor with
-        // supervisor_override, may still hand it on (cas-6cfe7, GH #987).
-        let mut transferred_without_lease = false;
+        let caller = agent_store.get(&agent_id).ok();
+        let supervisor = caller.as_ref().is_some_and(|agent| {
+            agent.role == cas_types::AgentRole::Supervisor && agent.is_alive()
+        });
+        if req.supervisor_override.unwrap_or(false) && !supervisor {
+            return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag(
+                "G-141", "supervisor_override=true requires a live registered supervisor.",
+            )));
+        }
 
-        // Verify current agent owns the lease — with supervisor force-transfer escape hatch.
         let lease = agent_store.get_lease(&req.task_id).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to get lease: {e}")),
@@ -1136,82 +1123,32 @@ impl CasCore {
         // Capture the source before the assignee is overwritten below.
         let previous_holder = lease.as_ref().map(|lease| lease.agent_id.clone())
             .or_else(|| task.assignee.clone()).unwrap_or_else(|| "<unassigned>".into());
-        // prior_lease_holder is Some(<agent_id>) when we force-released a live lease.
-        // Used below for the audit note.
         // gate[G-141 transfer]: Transfer lease / assignee ownership
-        let prior_lease_holder: Option<String> = match &lease {
-            Some(l) if l.agent_id == agent_id && l.status == LeaseStatus::Active => {
-                // Caller owns the lease — normal transfer path.
-                None
-            }
+        let (prior_lease_holder, transferred_without_lease) = match &lease {
+            Some(l) if l.agent_id == agent_id && l.status == LeaseStatus::Active => (None, false),
+            Some(l) if l.agent_id != agent_id && supervisor => (Some(&l.agent_id), false),
             Some(l) if l.agent_id != agent_id => {
-                // Lease is held by a different agent.
-                // Resolve UUID → friendly name so the supervisor can identify
-                // the holding worker without cross-referencing worker_status.
-                let holder_display = agent_store
+                let holder = agent_store
                     .get(&l.agent_id)
                     .map(|a| format!("{} ({})", a.name, l.agent_id))
                     .unwrap_or_else(|_| l.agent_id.clone());
-                if supervisor_override_requested {
-                    if !is_supervisor_from_env() {
-                        return Err(McpError {
-                            code: ErrorCode::INVALID_PARAMS,
-                            message: Cow::from(
-                                "supervisor_override=true is only honored when the caller is a \
-                                 supervisor (CAS_AGENT_ROLE=supervisor). Non-supervisor callers \
-                                 cannot force-transfer a task owned by another agent.",
-                            ),
-                            data: None,
-                        });
-                    }
-                    // Defer releasing the live lease until target/branch validation succeeds.
-                    let holder = l.agent_id.clone();
-                    Some(holder)
-                } else {
-                    return Err(McpError {
-                        code: ErrorCode::INVALID_PARAMS,
-                        message: Cow::from(crate::gates::tag("G-141", format!(
-                            "Task {} is owned by {}, not {}. \
-                             Supervisors can force-transfer with supervisor_override=true \
-                             (bypasses the lease check and logs an audit entry).",
-                            req.task_id, holder_display, agent_id
-                        ))),
-                        data: None,
-                    });
-                }
+                return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-141", format!(
+                    "Task {} is owned by {holder}, not {agent_id}. Only the owner or a live registered supervisor may transfer it.",
+                    req.task_id,
+                ))));
             }
             _ => {
-                let caller_is_assignee = agent_store.get(&agent_id).is_ok_and(|caller| {
+                if !supervisor && !caller.as_ref().is_some_and(|caller| {
                     super::super::task::task_assignee_matches_agent(
-                        agent_store.as_ref(),
-                        task.assignee.as_deref(),
-                        &caller,
+                        agent_store.as_ref(), task.assignee.as_deref(), caller,
                     )
-                });
-                let supervisor_forced = supervisor_override_requested && is_supervisor_from_env();
-                if supervisor_override_requested && !is_supervisor_from_env() {
-                    return Err(McpError {
-                        code: ErrorCode::INVALID_PARAMS,
-                        message: Cow::from(
-                            "supervisor_override=true is only honored when the caller is a \
-                             supervisor (CAS_AGENT_ROLE=supervisor).",
-                        ),
-                        data: None,
-                    });
+                }) {
+                    return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-141", format!(
+                        "No active lease found for task {} (status: {}). Only its assignee or a live registered supervisor may transfer it.",
+                        req.task_id, task.status,
+                    ))));
                 }
-                if !caller_is_assignee && !supervisor_forced {
-                    return Err(McpError {
-                        code: ErrorCode::INVALID_PARAMS,
-                        message: Cow::from(crate::gates::tag("G-141", format!(
-                            "No active lease found for task {} (status: {}). Its assignee, or a \
-                             supervisor with supervisor_override=true, can still transfer it.",
-                            req.task_id, task.status
-                        ))),
-                        data: None,
-                    });
-                }
-                transferred_without_lease = true;
-                None
+                (None, true)
             }
         };
 
@@ -1299,7 +1236,7 @@ impl CasCore {
                 .map(|n| format!(": {n}"))
                 .unwrap_or_default();
             format!(
-                "[{timestamp}] TRANSFER WITHOUT LEASE by {agent_id} (task status: {}), \
+                "[{timestamp}] TRANSFER WITHOUT LEASE by {agent_id} from '{previous_holder}' (task status: {}), \
                  reassigned to '{}'{}",
                 task.status, target_label, note_suffix
             )
@@ -1417,7 +1354,6 @@ impl CasCore {
             String::new()
         };
 
-        let forced_transfer = supervisor_override_requested && (prior_lease_holder.is_some() || transferred_without_lease);
         let response = format!(
             "Transferred task {} from {} to {}\n{}\nNote: {}{}{}{review_brief}{launch_refresh}",
             req.task_id,
@@ -1428,7 +1364,7 @@ impl CasCore {
             override_note,
             adoption_note
         );
-        Ok(Self::success(if forced_transfer {crate::gates::override_tag("G-141",response)} else {response}))
+        Ok(Self::success(response))
     }
 
     /// List tasks claimed by this agent

@@ -929,7 +929,7 @@ async fn shutdown_dead_session_worker_cancels_notifications_cas_c653() {
 }
 
 #[tokio::test]
-async fn shutdown_scope_and_force_guards_cas_c653() {
+async fn shutdown_limits_scope_and_retires_clean_worker_cas_c653() {
     use cas_types::{AgentStatus, Task, TaskStatus};
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "shutdown-guards");
@@ -964,22 +964,15 @@ async fn shutdown_scope_and_force_guards_cas_c653() {
     let service = CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
     let service = CasService::new(core);
-    for target in [
-        "foreign-worker",
-        "guard-supervisor",
-        "unknown-worker",
-        "dead-guard-id",
-    ] {
+    for target in ["foreign-worker", "guard-supervisor", "unknown-worker"] {
         let request = serde_json::from_value(serde_json::json!({
             "action": "shutdown_workers", "id": target
         }))
         .unwrap();
-        let error = service
+        service
             .factory_shutdown_workers(request)
             .await
             .expect_err("policy refusal");
-        if target == "dead-guard-id" {
-        }
         assert_eq!(
             queue
                 .message_delivery_report(message)
@@ -991,13 +984,13 @@ async fn shutdown_scope_and_force_guards_cas_c653() {
         assert_eq!(agents.get(&worker.id).unwrap().status, AgentStatus::Stale);
     }
     let request = serde_json::from_value(serde_json::json!({
-        "action": "shutdown_workers", "id": "dead-guard-id", "force": true
+        "action": "shutdown_workers", "id": "dead-guard-id"
     }))
     .unwrap();
     service
         .factory_shutdown_workers(request)
         .await
-        .expect("explicit force preserves prior override");
+        .expect("clean worker can stop while assigned");
     assert_eq!(
         queue
             .message_delivery_report(message)

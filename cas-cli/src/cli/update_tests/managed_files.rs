@@ -730,6 +730,7 @@ fn project_update_installs_agy_skills_and_ignore_entries_cas_f9c9() {
     let root = project.join(".cas");
     env.set("CAS_ROOT", &root);
     std::fs::create_dir_all(project.join(".agents")).unwrap();
+    std::fs::write(project.join("Cargo.toml"), "[workspace]\n").unwrap();
     let skill = project.join(".agents/skills/cas-worker/SKILL.md");
     let update = || {
         let (result, output) = capture_phase(true, || sync_claude_files_into(&update_test_cli(true), Some(&root), Some(&project)));
@@ -743,6 +744,7 @@ fn project_update_installs_agy_skills_and_ignore_entries_cas_f9c9() {
     std::fs::create_dir_all(env.home().join(".gemini")).unwrap();
     assert!(update()["agy_builtins_updated"].as_u64().unwrap() > 0);
     assert!(skill.is_file());
+    assert!(project.join(".agents/skills/fallow/SKILL.md").is_file());
     let ignore = std::fs::read_to_string(project.join(".gitignore")).unwrap();
     assert!(ignore.contains("/.agents/skills/cas-worker/SKILL.md"), "{ignore}");
     // agy reads the project's AGENTS.md natively, so that block is its instruction file.

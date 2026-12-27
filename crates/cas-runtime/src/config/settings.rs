@@ -1415,7 +1415,7 @@ pub const DEFAULT_MESSAGE_MAX_CHARS: usize = 1200;
 /// Default cap for blocker and merge-request message bodies.
 pub const DEFAULT_MESSAGE_MAX_CHARS_ESCALATION: usize = 2500;
 /// Default cap for one appended task note; the task schema publishes it.
-pub const DEFAULT_NOTE_MAX_CHARS: usize = 1500;
+pub const DEFAULT_NOTE_MAX_CHARS: usize = 4000;
 
 fn default_message_max_chars() -> usize {
     DEFAULT_MESSAGE_MAX_CHARS

@@ -6,6 +6,9 @@ rust-version = "1.88"
 description = "HPKE envelopes for the Commander operator inbox (cloud wire v1, cas-9b7d)"
 license = "MIT"
 
+[package.metadata.cargo-shear]
+ignored = ["aes"]
+
 [lints]
 workspace = true
 

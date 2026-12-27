@@ -379,7 +379,7 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
         name: "Task Note Character Cap",
         description: "Reject appended task notes longer than this many characters. Store detailed evidence under [factory] artifacts_root/<project-key>/<task-id>/ and send the path with a short summary.",
         value_type: ConfigType::Int,
-        default: "1500",
+        default: "4000",
         constraint: Constraint::Range(1, 1_000_000),
         advanced: false,
         requires_feature: None,

@@ -118,7 +118,7 @@ use start::{no_code_external_ref_guidance, peer_claim_refusal, shared_epic_note,
 // keys their caller-authority refusal sites by this path.
 impl CasCore {
     // gate-audit[supervisor_override]: selector Requests the G-133 source-claim approval for a registered supervisor.
-    // gate-audit[confirm_warning]: bypass G-147,G-148 Explicitly accepts a measured competing plan or duplicate create refusal.
+    // gate-audit[confirm_warning]: selector Suppresses advisory overlap checks on create.
     // gate-audit[override_grant]: selector Newly issued source-claim approval from G-133; final creation response retains its tag.
     pub async fn cas_task_create_with_delivery_mode(
         &self,
@@ -176,7 +176,6 @@ impl CasCore {
             data: None,
         })?;
 
-        let mut policy_override_tags = String::new();
         let status = TaskStatus::Open;
         let blocked_by_ids: Vec<String> = req
             .blocked_by
@@ -220,15 +219,8 @@ impl CasCore {
             data: None,
         })?;
 
-        // Set when the new task overlaps a sibling under its own epic; shown
-        // in the create receipt, never a reason to refuse the write.
-        let mut sibling_warning = String::new();
-
-        // A recent sibling plan is a strong signal that another supervisor is
-        // decomposing the same epic. Refuse the write until the caller makes a
-        // conscious override; no task row or dependency is created on this path.
+        let mut warnings = String::new();
         if !confirm_warning {
-            let mut blocking_warnings = Vec::new();
             if task_type == TaskType::Epic {
                 let warning = epic_overlap::warning(
                     self, task_store.as_ref(), &req.title,
@@ -238,7 +230,7 @@ impl CasCore {
                     message: Cow::from(message), data: None,
                 })?;
                 if let Some(message) = warning {
-                    blocking_warnings.push(message);
+                    warnings.push_str(&format!("\n\n{message}"));
                 }
             }
             if let (Some(epic), Some(creator)) =
@@ -255,20 +247,13 @@ impl CasCore {
                     message: Cow::from(format!("Failed to inspect recent epic planning: {error}")),
                     data: None,
                 })? {
-                    // gate[G-147 create]: Concurrent epic-planning admission
-                    return Err(McpError {
-                        code: ErrorCode::INVALID_PARAMS,
-                        message: Cow::from(crate::gates::tag("G-147",format!(
-                            "PLANNING RACE WARNING: supervisor {other_creator} created children under epic {epic} at {planned_at}. \
-                             Review that plan before adding another child; if this is intentional, retry with confirm_warning=true."
-                        ))),
-                        data: None,
-                    });
+                    warnings.push_str(&format!(
+                        "\n\nPLANNING RACE WARNING: supervisor {other_creator} created children under epic {epic} at {planned_at}. \
+                         Check that plan for overlapping work."
+                    ));
                 }
             }
 
-            // Epic admission owns epic-to-epic comparisons. Keep checking
-            // features, tasks and bugs for every create, including epics.
             let overlap = open_task_similarity(
                 task_store.as_ref(),
                 &req.title,
@@ -284,42 +269,21 @@ impl CasCore {
             if let Some(existing) = &overlap.sibling {
                 let (existing_id, existing_title, score, _) = existing;
                 let (identifier_note, overlap_subject) = overlap_description(existing);
-                sibling_warning = format!(
+                warnings.push_str(&format!(
                     "\n\n⚠️ SIBLING OVERLAP: {existing_id} ({existing_title:?}), under the same epic, \
-                     overlaps this {overlap_subject} at {:.0}%{identifier_note}. Created anyway; check \
-                     the two do not duplicate each other's scope.",
-                    score * 100.0,
-                );
-            }
-            if let Some(existing) = &overlap.blocking {
-                let (existing_id, existing_title, score, _) = existing;
-                let (identifier_note, overlap_subject) = overlap_description(existing);
-                blocking_warnings.push(format!(
-                    "DUPLICATE TASK WARNING: open task {existing_id} ({existing_title:?}) overlaps this {overlap_subject} \
-                     at {:.0}%{identifier_note}. Review or reuse it; if this is intentional, retry with confirm_warning=true.",
+                     overlaps this {overlap_subject} at {:.0}%{identifier_note}. Check the two tasks for duplicate scope.",
                     score * 100.0,
                 ));
             }
-            if !blocking_warnings.is_empty() {
-                return Err(McpError {
-                    code: ErrorCode::INVALID_PARAMS,
-                    // gate[G-148 create]: Duplicate task or epic admission
-                    message: Cow::from(crate::gates::tag("G-148",blocking_warnings.join("\n\n"))),
-                    data: None,
-                });
+            if let Some(existing) = &overlap.duplicate {
+                let (existing_id, existing_title, score, _) = existing;
+                let (identifier_note, overlap_subject) = overlap_description(existing);
+                warnings.push_str(&format!(
+                    "\n\nDUPLICATE TASK WARNING: open task {existing_id} ({existing_title:?}) overlaps this {overlap_subject} \
+                     at {:.0}%{identifier_note}. Review the two tasks before starting work.",
+                    score * 100.0,
+                ));
             }
-        }
-
-        // Measurement only: a confirmation never adds a new failure path.
-        if confirm_warning {
-            if let (Some(epic),Some(creator))=(epic_id.as_deref(),created_by.as_deref())
-                && matches!(recent_other_epic_planner(task_store.as_ref(),epic,creator,chrono::Utc::now()),Ok(Some(_)))
-            {policy_override_tags=crate::gates::override_tag("G-147",policy_override_tags);}
-            let epic_overlap=task_type==TaskType::Epic && matches!(epic_overlap::warning(self,task_store.as_ref(),&req.title,
-                req.description.as_deref().unwrap_or_default()).await,Ok(Some(_)));
-            let duplicate=matches!(open_task_similarity(task_store.as_ref(),&req.title,req.description.as_deref().unwrap_or_default(),
-                epic_id.as_deref(),task_type==TaskType::Epic),Ok(overlap) if overlap.blocking.is_some());
-            if epic_overlap||duplicate{policy_override_tags=crate::gates::override_tag("G-148",policy_override_tags);}
         }
 
         validate_parent_blockers(epic_id.as_deref(), &blocked_by_ids)?;
@@ -688,7 +652,7 @@ impl CasCore {
                 Some(epic_lane::cited_commit_warning(&repo, store.as_ref(), &epic, &text))
             })
             .unwrap_or_default();
-        let related_context = sibling_warning
+        let related_context = warnings
             + &cited_commit_warning
             + &self
                 .related_recall(&task_recall_query(
@@ -985,7 +949,7 @@ impl CasCore {
             task.created_at,
         );
         Ok(Self::success(format!(
-            "Created task: {} - {} (P{}){}{}{}{}{}{}",
+            "Created task: {} - {} (P{}){}{}{}{}{}",
             id,
             task.title,
             task.priority.0,
@@ -994,7 +958,6 @@ impl CasCore {
             branch_info.unwrap_or_default() + &related_context,
             no_code_external_ref_guidance(&task),
             assignment_warning,
-            policy_override_tags,
         ) + &crate::factory_build_routing::platform_prefix_warning(&task.title, &task.risk)
             .map(|warning| format!("\n\n{warning}"))
             .unwrap_or_default()))

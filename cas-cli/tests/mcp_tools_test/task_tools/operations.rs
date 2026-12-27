@@ -6458,18 +6458,6 @@ async fn transfer_adopt_branch_uses_isolated_receivers_managed_worktree_cas_2d20
     assert_eq!(commit(), "deny", "a foreign worker's branch is still a misbinding");
 }
 
-// cas-3ed5: supervisor force-transfer (bypass live-worker lease without shutdown)
-// =============================================================================
-
-/// RAII guard that sets CAS_AGENT_ROLE=supervisor for the duration of a test.
-struct ScopedSupervisorRole;
-
-impl ScopedSupervisorRole {
-    fn enter(env: &mut TestEnvGuard) -> ScopedFactoryEnv<'_> {
-        ScopedFactoryEnv::apply(env, &[("CAS_AGENT_ROLE", Some("supervisor"))])
-    }
-}
-
 pub(super) fn make_task_create_req(title: &str) -> TaskCreateRequest {
     TaskCreateRequest {
         depth: None,
@@ -6658,16 +6646,12 @@ async fn test_supervisor_force_transfer_live_worker_task() {
     let supervisor_core = CasCore::with_daemon(cas_dir.clone(), None, None);
     supervisor_core.set_agent_id_for_testing(supervisor_id.clone());
 
-    // Set the supervisor role env var.
-    let _role_guard = ScopedSupervisorRole::enter(&mut test_env);
-
-    // Supervisor force-transfers the task to the target worker.
     let transfer_req = TaskTransferRequest {
         adopt_branch: None,
         task_id: task_id.clone(),
         to_agent: "target-worker-id".to_string(),
         note: Some("Supervisor reassign — rebalancing workload".to_string()),
-        supervisor_override: Some(true),
+        supervisor_override: None,
     };
     let result = supervisor_core
         .cas_task_transfer(Parameters(transfer_req))
@@ -6691,10 +6675,11 @@ async fn test_supervisor_force_transfer_live_worker_task() {
         "response should mention the override: {text}"
     );
 
-    // Task notes must contain the audit entry.
     let task_after = task_store
         .get(&task_id)
         .expect("task should exist after transfer");
+    assert_eq!(agent_store.get_lease(&task_id).unwrap().unwrap().agent_id, target_worker.id);
+    assert!(task_after.notes.contains(&worker_session_id));
     assert!(
         task_after.notes.contains("SUPERVISOR FORCE-TRANSFER"),
         "audit entry must be appended to task notes: {}",
@@ -6773,32 +6758,17 @@ async fn test_non_supervisor_cannot_force_transfer() {
     target.heartbeat();
     agent_store.register(&target).expect("register target");
 
-    // Caller is a plain worker (no supervisor role) — must be rejected.
-    // Do NOT set CAS_AGENT_ROLE=supervisor.
-    let transfer_req = TaskTransferRequest {
-        adopt_branch: None,
-        task_id: task_id.clone(),
-        to_agent: "target-agent-id".to_string(),
-        note: None,
-        supervisor_override: Some(true),
-    };
-    let result = worker_core
-        .cas_task_transfer(Parameters(transfer_req))
-        .await;
-
-    // Must return an error (McpError) with a clear rejection message.
-    match result {
-        Err(e) => {
-            let msg = e.message.to_string();
-            assert!(
-                msg.contains("supervisor") || msg.contains("CAS_AGENT_ROLE"),
-                "rejection message should explain the supervisor requirement: {msg}"
-            );
-        }
-        Ok(ok) => {
-            let text = extract_text(ok);
-            panic!("expected rejection for non-supervisor override, but got success: {text}");
-        }
+    test_env.set("CAS_AGENT_ROLE", "supervisor");
+    for supervisor_override in [None, Some(true)] {
+        let request = TaskTransferRequest {
+            adopt_branch: None,
+            task_id: task_id.clone(),
+            to_agent: target.id.clone(),
+            note: None,
+            supervisor_override,
+        };
+        worker_core.cas_task_transfer(Parameters(request)).await.unwrap_err();
+        assert_eq!(agent_store.get_lease(&task_id).unwrap().unwrap().agent_id, other_worker.id);
     }
 }
 
@@ -6922,7 +6892,7 @@ async fn a_blocked_task_without_a_lease_transfers_from_its_assignee() {
 }
 
 #[tokio::test]
-async fn a_task_without_a_lease_needs_its_assignee_or_a_supervisor_override() {
+async fn a_task_without_a_lease_needs_its_assignee_or_a_supervisor() {
     let mut test_env = TestEnvGuard::temp_home();
     let (temp, worker_core) = setup_cas(&mut test_env);
     let cas_dir = temp.path().join(".cas");
@@ -6944,22 +6914,9 @@ async fn a_task_without_a_lease_needs_its_assignee_or_a_supervisor_override() {
         note: None,
         supervisor_override: None,
     };
-    let refused = worker_core
-        .cas_task_transfer(Parameters(request()))
-        .await
-        .expect_err("neither the assignee nor a supervisor");
-
-    let supervisor_core = CasCore::with_daemon(cas_dir.clone(), None, None);
-    supervisor_core.set_agent_id_for_testing("supervisor-session-id".to_string());
-    let _role_guard = ScopedSupervisorRole::enter(&mut test_env);
-    supervisor_core
-        .cas_task_transfer(Parameters(TaskTransferRequest {
-            adopt_branch: None,
-            supervisor_override: Some(true),
-            ..request()
-        }))
-        .await
-        .expect("a supervisor override transfers a Blocked task with no lease");
+    worker_core.cas_task_transfer(Parameters(request())).await.unwrap_err();
+    promote_default_test_agent(&cas_dir);
+    worker_core.cas_task_transfer(Parameters(request())).await.unwrap();
     let task = task_store.get(&task_id).expect("task after transfer");
     assert_eq!(task.assignee.as_deref(), Some("steady-wren-3"));
     assert_eq!(task.status, cas::types::TaskStatus::Blocked);
@@ -6975,7 +6932,7 @@ async fn a_task_without_a_lease_needs_its_assignee_or_a_supervisor_override() {
 #[tokio::test]
 async fn transfer_by_session_id_stores_the_worker_name_cas_1638() {
     let mut test_env = TestEnvGuard::temp_home();
-    let (temp, worker_core) = setup_cas(&mut test_env);
+    let (temp, supervisor_core) = setup_cas_as(&mut test_env, AgentRole::Supervisor);
     let cas_dir = temp.path().join(".cas");
     let agent_store = open_agent_store(&cas_dir).expect("open agent store");
     // The registration id is the session id (the observed case) ...
@@ -6988,16 +6945,13 @@ async fn transfer_by_session_id_stores_the_worker_name_cas_1638() {
     reset.heartbeat();
     agent_store.register(&reset).expect("register reset worker");
 
-    let supervisor_core = CasCore::with_daemon(cas_dir.clone(), None, None);
-    supervisor_core.set_agent_id_for_testing("supervisor-session-id".to_string());
-    let _role_guard = ScopedSupervisorRole::enter(&mut test_env);
     let task_store = cas::store::open_task_store(&cas_dir).expect("open task store");
 
     for (to_agent, name) in [
         ("60502d01-90f8-4b86-99be-e7ca2cf14bc6", "bold-lark-15"),
         ("11112222-3333-4444-5555-666677778888", "calm-heron-2"),
     ] {
-        let task_id = create_task_for_transfer(&worker_core, &format!("Transfer to {name}")).await;
+        let task_id = create_task_for_transfer(&supervisor_core, &format!("Transfer to {name}")).await;
         supervisor_core
             .cas_task_transfer(Parameters(TaskTransferRequest {
                 adopt_branch: None,
@@ -7028,7 +6982,7 @@ async fn transfer_then_close_parks_the_named_factory_branch_cas_1638() {
         ("reset-harness-session-id", true, true),
     ] {
         let mut env = TestEnvGuard::temp_home();
-        let (temp, supervisor) = setup_cas(&mut env);
+        let (temp, supervisor) = setup_cas_as(&mut env, AgentRole::Supervisor);
         let cas_dir = temp.path().join(".cas");
         std::fs::write(
             cas_dir.join("config.toml"),
@@ -7102,21 +7056,18 @@ async fn transfer_then_close_parks_the_named_factory_branch_cas_1638() {
         worker.heartbeat();
         let agents = open_agent_store(&cas_dir).unwrap();
         agents.register(&worker).unwrap();
-        let transfer = {
-            let _role = ScopedSupervisorRole::enter(&mut env);
-            extract_text(
-                supervisor
-                    .cas_task_transfer(Parameters(TaskTransferRequest {
-                        adopt_branch: None,
-                        task_id: task_id.clone(),
-                        to_agent: token.to_string(),
-                        note: None,
-                        supervisor_override: Some(true),
-                    }))
-                    .await
-                    .expect("transfer to registered id"),
-            )
-        };
+        let transfer = extract_text(
+            supervisor
+                .cas_task_transfer(Parameters(TaskTransferRequest {
+                    adopt_branch: None,
+                    task_id: task_id.clone(),
+                    to_agent: token.to_string(),
+                    note: None,
+                    supervisor_override: Some(true),
+                }))
+                .await
+                .expect("transfer to registered id"),
+        );
         assert!(
             transfer.contains(&format!("recipient-worker (given as {token})")),
             "{transfer}"

@@ -257,24 +257,12 @@ fn normalize_task_scope(text: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// The overlap checks for a new task, split by whether they may block it.
 #[derive(Debug, Default)]
 pub(super) struct OpenTaskOverlap {
-    /// The best-scoring overlap that requires confirmation, including exact
-    /// duplicates among siblings.
-    pub(super) blocking: Option<SimilarTask>,
-    /// The best-scoring overlap with a sibling under the same epic. Children
-    /// of one epic naturally share its identifiers, so this only warns.
+    pub(super) duplicate: Option<SimilarTask>,
     pub(super) sibling: Option<SimilarTask>,
 }
 
-/// Compare a new task with every open task (cas-60e3, GH #1006 item 2).
-///
-/// A child created with `epic=X` naturally repeats X's identifiers, so X is
-/// never a duplicate candidate for its own child. X's other children are still
-/// compared, but a match among them only warns.
-/// Epic creates exclude epic candidates here: the project-wide epic matcher
-/// already owns those, while feature/task/bug candidates still need this gate.
 pub(super) fn open_task_similarity(
     task_store: &dyn cas_store::TaskStore,
     title: &str,
@@ -346,7 +334,7 @@ pub(super) fn open_task_similarity(
         let slot = if siblings.contains(&task.id) && !identical_scope {
             &mut overlap.sibling
         } else {
-            &mut overlap.blocking
+            &mut overlap.duplicate
         };
         if slot.as_ref().is_none_or(|best| score > best.2) {
             *slot = Some((task.id, task.title, score, identifiers));

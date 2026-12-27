@@ -13,12 +13,13 @@ use serde_json::{Value, json};
 
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
 use super::library::{
-    LibrarySpec, LibraryTheme, MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, ThemeImage, ThemeLibrary,
+    LibraryDraft, LibrarySpec, LibraryTheme, MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES,
+    ThemeFile, ThemeFiles, ThemeLibrary,
 };
 use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
-    ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, Solved, SolvedTheme,
+    ContrastReport, PerScheme, Refusal, RefusalCode, Role, RoleOverrides, Seeds, Solved, SolvedTheme,
     ThemeSpec, colourways, contrast, default_colourway, solve, surface,
 };
 use crate::host::Application;
@@ -159,9 +160,12 @@ impl Themes {
     }
 
     pub fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
-        let mut themes = Self::for_user()?;
-        themes.store = themes.store.in_project(cas_root);
-        Ok(themes)
+        Ok(Self::for_user()?.in_project(cas_root))
+    }
+
+    pub fn in_project(mut self, cas_root: &Path) -> Self {
+        self.store = self.store.in_project(cas_root);
+        self
     }
 
     pub fn save_history(&self, ids: &[String], team: &str) -> Result<Vec<String>, Refusal> {
@@ -218,14 +222,15 @@ impl Themes {
     ) -> Result<Preview, Refusal> {
         let mut spec: ThemeSpec = serde_json::from_value(spec)
             .map_err(|error| out_of_bounds(format!("the theme spec is not valid: {error}")))?;
+        let assets = super::assets::read(&mut spec, self.store.project.as_deref())?;
         let mut solved = solve(&spec)?;
         let image = spec
             .background_image
             .take()
-            .map(|path| ThemeImage::read(Path::new(&path)))
+            .map(|paths| paths.try_map(|path| ThemeFile::read_image(Path::new(path))))
             .transpose()?;
-        solved.theme.background = image.as_ref().map(ThemeImage::background);
-        self.preview_solved(spec, solved, image, now, shoot)
+        solved.theme.background = image.as_ref().map(ThemeFile::backgrounds);
+        self.preview_solved(spec, solved, image, assets, now, shoot)
     }
 
     pub fn preview_library(
@@ -245,12 +250,8 @@ impl Themes {
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
         let solved = theme.solve()?;
-        let image = theme
-            .background_image
-            .as_ref()
-            .map(|image| library.download_image(image))
-            .transpose()?;
-        self.preview_solved(theme.spec, solved, image, now, shoot)
+        let (images, assets) = theme.download(library)?;
+        self.preview_solved(theme.spec, solved, images, assets, now, shoot)
     }
 
     /// [`Self::preview_library_with`], for `cas`'s theme tests, which run
@@ -269,23 +270,45 @@ impl Themes {
     fn preview_solved(
         &self,
         spec: ThemeSpec,
-        solved: Solved,
-        image: Option<ThemeImage>,
+        mut solved: Solved,
+        images: Option<PerScheme<ThemeFile>>,
+        assets: super::assets::Bundle,
         now: DateTime<Utc>,
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
+        for image in images.iter().flat_map(PerScheme::values) {
+            image.check_decodes()?;
+        }
         let previews = self.previews();
         std::fs::create_dir_all(&previews).map_err(unwritable)?;
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(previews.join(".lock")).map_err(unwritable)?;
         lock.lock_exclusive().map_err(unwritable)?;
 
-        if let Some(image) = image {
-            self.keep_image(image)?;
-        }
+        // Any write can fail after an earlier file was installed. Reconcile
+        // with the remaining reports and stored choices before unlocking.
+        let result = super::assets::keep(self.store.dir(), assets).and_then(|kept| {
+            solved.theme.scene_assets = kept;
+            for image in images.iter().flat_map(PerScheme::values) {
+                self.keep_image(image)?;
+            }
+            Self::capture_preview(&previews, spec, solved, now, shoot)
+        });
+        capture::prune(&previews);
+        self.prune_files();
+        result
+    }
+
+    fn capture_preview(
+        previews: &Path,
+        spec: ThemeSpec,
+        solved: Solved,
+        now: DateTime<Utc>,
+        shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
+    ) -> Result<Preview, Refusal> {
         let choice = ThemeChoice::Custom(solved.theme.clone());
         let preview_id = choice.id();
 
-        let shots = shoot(&previews, &choice);
+        let shots = shoot(previews, &choice);
         // A failed capture removes its folder; the report goes in after it,
         // so the folder is also the newest one when old previews are pruned.
         let folder = previews.join(&preview_id);
@@ -316,13 +339,11 @@ impl Themes {
         temporary.as_file().sync_all().map_err(unwritable)?;
         let report_path = folder.join("report.json");
         temporary.persist(&report_path).map_err(unwritable)?;
-        capture::prune(&previews);
-        self.prune_images();
 
         Ok(Preview { preview_id, theme: solved.theme, report: solved.report, report_path, captures })
     }
 
-    pub fn library_spec(&self, preview_id: Option<&str>) -> Result<ThemeSpec, Refusal> {
+    pub fn library_spec(&self, preview_id: Option<&str>) -> Result<LibraryDraft, Refusal> {
         let (theme, spec) = if let Some(id) = preview_id {
             let saved = self.read_preview(id)?;
             (saved.theme, saved.spec)
@@ -337,43 +358,25 @@ impl Themes {
         self.spec_from_theme(theme, spec)
     }
 
-    pub(super) fn spec_for_save(&self, id: &str, theme: SolvedTheme) -> Result<ThemeSpec, Refusal> {
+    pub(super) fn spec_for_save(&self, id: &str, theme: SolvedTheme) -> Result<LibraryDraft, Refusal> {
         self.spec_from_theme(theme, self.read_preview(id).ok().and_then(|saved| saved.spec))
     }
 
-    fn spec_from_theme(&self, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<ThemeSpec, Refusal> {
-        let background_image = theme
-            .background
-            .as_ref()
-            .map(|background| {
-                if background.id.len() != 16
-                    || !background.id.bytes().all(|byte| byte.is_ascii_hexdigit())
-                {
-                    return Err(Refusal::new(
-                        RefusalCode::ImageRefused,
-                        "invalid saved background image id",
-                    ));
-                }
-                capture::image_path(&self.previews(), &background.id)
-                    .into_os_string()
-                    .into_string()
-                    .map_err(|_| {
-                        Refusal::new(
-                            RefusalCode::ImageRefused,
-                            "the saved background location is not UTF-8",
-                        )
-                    })
-            })
-            .transpose()?;
+    fn spec_from_theme(&self, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<LibraryDraft, Refusal> {
+        // Read the verified hub copies. Original inputs may already have gone away.
+        let files = ThemeFiles::cached(self.store.dir(), &theme)?;
         if let Some(mut spec) = spec {
             spec.name = theme.name;
-            spec.background_image = background_image;
-            return Ok(spec);
+            spec.scene = theme.scene;
+            spec.scene_file = None;
+            spec.scene_assets.clear();
+            spec.background_image = None;
+            return Ok(LibraryDraft { spec, files });
         }
         // Older themes and pruned previews have only their solved palette.
         // Use every role as an override so the target previews that palette.
         let seed = |role| theme.light.get(&role).cloned().ok_or_else(|| out_of_bounds("the saved theme has an incomplete palette"));
-        Ok(ThemeSpec {
+        let spec = ThemeSpec {
             name: theme.name,
             seeds: Seeds { canvas: seed(Role::Canvas)?, accent: seed(Role::Action)? },
             roles: RoleOverrides { light: theme.light, dark: theme.dark },
@@ -381,11 +384,14 @@ impl Themes {
             shadow: theme.shadow,
             motion: theme.motion,
             css: theme.css,
-            background_image,
+            background_image: None,
             surface: theme.surface,
             parts: theme.parts,
             scene: theme.scene,
-        })
+            scene_file: None,
+            scene_assets: Default::default(),
+        };
+        Ok(LibraryDraft { spec, files })
     }
 
     pub fn set_from_library(
@@ -401,11 +407,8 @@ impl Themes {
         if choice.id() != preview_id {
             return Err(Refusal::new(RefusalCode::PreviewRequired, "preview this library theme locally and look at its captures before applying it"));
         }
-        if let (Some(expected), ThemeChoice::Custom(solved)) = (&theme.background_image, &choice)
-            && let Some(background) = &solved.background
-        {
-            let image = ThemeImage::read(&capture::image_path(&self.previews(), &background.id))?;
-            expected.verify(&image)?;
+        if let ThemeChoice::Custom(solved) = &choice {
+            ThemeFiles::cached(self.store.dir(), solved)?.verify(&theme)?;
         }
         self.set_with_library(author, SetRequest { preview_id: Some(preview_id), intent, ..SetRequest::default() }, library_id, now)
     }
@@ -532,9 +535,9 @@ impl Themes {
         Ok((ThemeChoice::Custom(saved.theme), saved.captured))
     }
 
-    fn keep_image(&self, image: ThemeImage) -> Result<(), Refusal> {
+    fn keep_image(&self, image: &ThemeFile) -> Result<(), Refusal> {
         let kept = capture::image_path(&self.previews(), &image.background().id);
-        if !ThemeImage::read(&kept).is_ok_and(|existing| existing.bytes == image.bytes) {
+        if !ThemeFile::read_image(&kept).is_ok_and(|existing| existing.bytes == image.bytes) {
             std::fs::create_dir_all(kept.parent().expect("an image has a folder")).map_err(unwritable)?;
             let temporary = tempfile::NamedTempFile::new_in(kept.parent().expect("an image has a folder")).map_err(unwritable)?;
             std::fs::write(temporary.path(), &image.bytes).map_err(unwritable)?;
@@ -543,18 +546,30 @@ impl Themes {
         Ok(())
     }
 
-    fn prune_images(&self) {
-        let Ok(images) = std::fs::read_dir(capture::image_path(&self.previews(), "")) else { return };
-        let Ok(mut shown) = self.store.held_images() else { return };
-        let mut show = |theme: &SolvedTheme| shown.extend(theme.background.iter().map(|background| background.id.clone()));
-        for preview in std::fs::read_dir(self.previews()).into_iter().flatten().flatten() {
-            if let Some(saved) = std::fs::read(preview.path().join("report.json")).ok().and_then(|bytes| serde_json::from_slice::<SavedPreview>(&bytes).ok()) {
-                show(&saved.theme);
-            }
+    fn prune_files(&self) {
+        let Ok(held) = self.store.held_themes() else { return };
+        let Ok(entries) = std::fs::read_dir(self.previews()) else { return };
+        let previews = entries.flatten().filter_map(|entry| {
+            let bytes = std::fs::read(entry.path().join("report.json")).ok()?;
+            Some(serde_json::from_slice::<SavedPreview>(&bytes).ok()?.theme)
+        });
+        let mut images = std::collections::BTreeSet::new();
+        let mut assets = std::collections::BTreeSet::new();
+        for theme in held.chain(previews) {
+            images.extend(theme.background.iter().flat_map(PerScheme::values).map(|image| image.id.clone()));
+            assets.extend(theme.scene_assets.into_values().map(|asset| asset.id));
         }
-        for image in images.flatten() {
-            if !shown.iter().any(|id| image.file_name().to_str() == Some(id.as_str())) {
-                let _ = std::fs::remove_file(image.path());
+        for (folder, kept) in [("images", images), ("assets", assets)] {
+            let path = self.store.dir().join(folder);
+            if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                continue;
+            }
+            for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+                if let Some(id) = entry.file_name().to_str()
+                    && id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) && !kept.contains(id)
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
             }
         }
     }
@@ -679,8 +694,10 @@ pub fn vocabulary() -> Value {
             "shadow": ["none", "soft", "standard", "firm"],
             "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle", "snappy", "springy", "linear"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
-            "scene": format!("optional, one self-contained HTML document of up to 100,000 bytes locally: inline script, CSS, SVG and canvas, with images and fonts only as data: URLs. To save to the team library, keep the scene at or below {} KiB including inline assets and the whole JSON spec at or below {} KiB. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
-            "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB; it needs css, which shows it as var(--theme-background-image)",
+            "scene": format!("optional, one offline HTML document of up to 100,000 bytes locally. To save to the team library, keep the UTF-8 HTML including inline assets within {} KiB and the rest of the JSON spec within {} KiB. Cassy transfers the HTML separately when needed. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
+            "scene_file": "An absolute path to a UTF-8 .html or .htm file within the project's write roots. Use instead of scene with the same size limit.",
+            "scene_assets": "For scene or scene_file, map up to 32 flat names (1–64 ASCII letters, digits, dots, underscores or dashes, no ..) to absolute paths in the project's write roots. Still PNG, JPEG, WebP, AVIF, KTX2, GLB, JSON, binary geometry (.bin) and WOFF2 files can total 16 MiB including headers. Start each .bin with hex 89 47 45 4F followed by the nonzero payload length as a little-endian u32 and exactly that many geometry bytes. The team library saves verified files by content and keeps local paths private. Before your first script runs, window.sceneAssets[name] holds {mediaType, bytes} with bytes as a Uint8Array. For .bin the array contains only the payload.",
+            "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB, or {light: path, dark: path} for a different still in each scheme; it needs css, which shows the right one as var(--theme-background-image)",
         },
         "surface": surface::vocabulary(),
         "css": {
@@ -699,8 +716,8 @@ pub fn vocabulary() -> Value {
         "scene": {
             "what": "A live picture behind the panels: people, things, weather. Commander frames the document at the size of the window, behind the page, where it takes no click or key and is hidden from screen readers. It shows only where the theme's css made a panel translucent, so write that css too.",
             "sandbox": "Scripts only: no network from the stored scene, no cookies or storage, no access to Commander, no popups or top navigation. Only data: images and fonts load. A static trusted hub wrapper blocks navigation outside the exact scene ticket route before relaying the port. The inner scene remains opaque with scripts only. Navigation violations and silence remove the scene.",
-            "messages": "Accept {scene: \"hello\", version: 1} only from parent with exactly one transferred MessagePort, then remove the window message listener. All further messages use that port: {scene: \"state\", still, lite, paused, dark}, {scene: \"ping\"} every second, and {scene: \"signal\", version: 1, type: \"time-of-day\", bucket} (morning, afternoon, evening or night), {scene: \"signal\", version: 1, type: \"merge-landed\"}, and {scene: \"signal\", version: 1, type: \"needs-you\", count} (nonnegative integer). Answer a ping with port.postMessage({scene: \"pong\", frames, work}): integral frames drawn and finite nonnegative milliseconds spent drawing since your last pong. Window replies are ignored.",
-            "rails": "still (the operator prefers reduced motion, or the theme's pace is still): draw one still frame and run nothing. lite (a phone): draw less. paused (the tab is hidden): stop. dark: the dark scheme is showing. Start as a still frame until the first state arrives. A scene that stops answering, or spends over a quarter of its time drawing for three beats in a row, is taken away and the header says \"scene paused\"; CSS transform and opacity animation costs no script.",
+            "messages": "Accept {scene: \"hello\", version: 1} only from parent with exactly one transferred MessagePort, then remove the window message listener. All further messages use that port: {scene: \"state\", still, lite, paused, dark, ambient}, {scene: \"ping\"} every second, and {scene: \"signal\", version: 1, type: \"time-of-day\", bucket} (morning, afternoon, evening or night), {scene: \"signal\", version: 1, type: \"merge-landed\"}, and {scene: \"signal\", version: 1, type: \"needs-you\", count} (nonnegative integer). Answer a ping with port.postMessage({scene: \"pong\", frames, work}): integral frames drawn and finite nonnegative milliseconds spent drawing since your last pong. Window replies are ignored.",
+            "rails": "still (the operator prefers reduced motion, or the theme's pace is still): draw one still frame and run nothing. lite (a phone): draw less. paused (the tab is hidden): stop. dark: the dark scheme is showing. ambient is true in Tank Mode when Commander hides the panels. The same motion and frame budgets apply. Start as a still frame until the first state arrives. A scene that stops answering, or spends over a quarter of its time drawing for three beats in a row, is taken away and the header says \"scene paused\"; CSS transform and opacity animation costs no script.",
             "checked": "The captures include the scene's still frame, and every line of text is measured with the scene present and again without it; text the scene leaves below its floor refuses the preview with render_unreadable. A theme with a scene can only be set from a preview that was captured.",
         },
         "contrast": {
@@ -785,7 +802,7 @@ mod tests {
     fn shots(unreadable: Vec<PairCheck>) -> Shots {
         let captures = capture::Viewport::ALL
             .into_iter()
-            .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")) }))
+            .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")), graphics: Default::default() }))
             .collect();
         Shots { captures, unreadable }
     }
@@ -812,6 +829,176 @@ mod tests {
         assert!(surface.contains("radius.pill") && surface.contains("badge.unread") && surface.contains("typewriter"), "{surface}");
     }
 
+    #[cfg(unix)]
+    fn geometry_file(payload: &[u8]) -> Vec<u8> {
+        [b"\x89GEO".as_slice(), &(payload.len() as u32).to_le_bytes(), payload].concat()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scene_preview_refuses_unsafe_files_before_capture() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let project = env.home().join("project");
+        let root = project.join(".cas");
+        std::fs::create_dir_all(&root).unwrap();
+        let themes = Themes::new(&env.home().join("hub")).in_project(&root);
+        let html = project.join("scene.html");
+        let bin = project.join("mesh.bin");
+        let file = |path: &Path| json!({"scene_file": path});
+        let asset = |name: &str, path: &Path| json!({"scene": "<canvas>", "scene_assets": { (name): path }});
+        let input = |patch: &Value| {
+            let mut spec = forest();
+            spec.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+            spec
+        };
+        let refuse = |patch: Value| {
+            let error = themes.preview_with(input(&patch), at(0), |_, _| panic!("captured refused {patch}")).unwrap_err();
+            assert_eq!(error.code, RefusalCode::OutOfBounds, "{patch}");
+            assert!(!error.message.contains(&*project.to_string_lossy()));
+        };
+        for bytes in [vec![0xff], vec![b'x'; crate::theme::MAX_SCENE_BYTES + 1]] {
+            std::fs::write(&html, bytes).unwrap();
+            refuse(file(&html));
+        }
+        std::fs::write(&html, "<canvas>").unwrap();
+        let triangle = geometry_file(&[32, 32, 96, 32, 32, 96]);
+        std::fs::write(&bin, &triangle).unwrap();
+        refuse(json!({"scene": "inline", "scene_file": html}));
+        refuse(json!({"scene_assets": {"mesh": bin}}));
+        refuse(file(&project.join("../project/scene.html")));
+        let outside = env.home().join("outside.bin");
+        std::fs::write(&outside, &triangle).unwrap();
+        let alias = project.join("alias.bin");
+        std::os::unix::fs::symlink(&outside, &alias).unwrap();
+        refuse(asset("mesh", &alias));
+        for name in ["", ".", "a..b", "a/b", "../x", "bad\\path", "a\"", &"x".repeat(65)] {
+            refuse(asset(name, &bin));
+        }
+        let many: serde_json::Map<_, _> = (0..33).map(|i| (i.to_string(), json!(bin))).collect();
+        refuse(json!({"scene": "<canvas>", "scene_assets": many}));
+        let big = project.join("big.bin");
+        let both = json!({"scene": "<canvas>", "scene_assets": {"a": bin, "b": big}});
+        let remaining = 16 * 1024 * 1024 - triangle.len() - 8;
+        std::fs::write(&big, geometry_file(&vec![0; remaining])).unwrap();
+        let exact = themes.preview_with(input(&both), at(0), |_, _| Ok(shots(vec![]))).unwrap();
+        let mut transferred = 0;
+        crate::theme::assets::verified(themes.store.dir(), &exact.theme, |name, mime, bytes| {
+            assert_eq!(mime, "application/octet-stream");
+            assert_eq!(bytes.len(), exact.theme.scene_assets[name].bytes);
+            if name == "a" {
+                assert_eq!(bytes, triangle);
+            }
+            transferred += bytes.len();
+        }).unwrap();
+        assert_eq!(transferred, 16 * 1024 * 1024);
+        std::fs::write(&big, geometry_file(&vec![0; remaining + 1])).unwrap();
+        refuse(both);
+        for (name, bytes) in [
+            ("bad.png", b"<script>".as_slice()),
+            ("short.jpg", b"\xff\xd8\xff\xe0"),
+            ("short.webp", b"RIFF\x0e\0\0\0WEBPVP8L\x02\0\0\0ab"),
+            ("motion.png", b"\x89PNG\r\n\x1a\n\0\0\0\0acTL\0\0\0\0\0\0\0\0IDAT"),
+            ("motion.webp", b"RIFF\x14\0\0\0WEBPANIM\x04\0\0\0abcdVP8L\0\0\0\0"),
+            ("motion.avif", b"\0\0\0\x14ftypavif\0\0\0\0avis"),
+            ("movie.avif", b"\0\0\0\x10ftypavif\0\0\0\0\0\0\0\x08moov"),
+            ("motion.bin", b"GIF89a\0"),
+            ("raw.bin", &triangle[8..]),
+            ("script.bin", b";alert(1)"),
+            ("page.bin", b"<html><body>reef</body></html>"),
+            ("style.bin", b"body { color: red }"),
+            ("magic.bin", b"\x89GE0\x01\0\0\0x"),
+            ("header.bin", b"\x89GEO\x01\0\0"),
+            ("empty.bin", b"\x89GEO\0\0\0\0"),
+            ("short.bin", b"\x89GEO\x02\0\0\0x"),
+            ("trailing.bin", b"\x89GEO\x01\0\0\0xy"),
+            ("script.svg", b"<svg><script>alert(1)</script></svg>"),
+            ("style.css", b"p{color:red}"),
+            ("script.js", b"alert(1)"),
+            ("bad.json", b"{broken}"),
+            ("fish.glb", b"glTF"),
+        ] {
+            let path = project.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            refuse(asset(name, &path));
+        }
+        for text in ["\u{feff}<!doctype html><title>reef</title>", "alert(1)", "a{color:red}"] {
+            for encode in [u16::to_le_bytes, u16::to_be_bytes] {
+                let encoded = project.join("utf16.bin");
+                std::fs::write(&encoded, text.encode_utf16().flat_map(encode).collect::<Vec<_>>()).unwrap();
+                refuse(asset("mesh", &encoded));
+            }
+        }
+
+        let mut files = json!({});
+        for (name, format) in [("sun.jpg", image::ImageFormat::Jpeg), ("sea.webp", image::ImageFormat::WebP)] {
+            let path = project.join(name);
+            image::RgbImage::new(1, 1).save_with_format(&path, format).unwrap();
+            files[name] = json!(path);
+        }
+        for (name, bytes) in [
+            ("triangle.bin", triangle.as_slice()),
+            ("arbitrary.bin", &geometry_file(b";alert(1)")),
+            ("sky.avif", b"\0\0\0\x14ftypmif1\0\0\0\0avif"),
+            ("reef.ktx2", b"\xabKTX 20\xbb\r\n\x1a\n"),
+            ("fin.glb", b"glTF\x02\0\0\0\x18\0\0\0\x04\0\0\0JSON{}  "),
+            ("rig.json", br#"{"bones":[]}"#),
+            ("type.woff2", b"wOF2"),
+        ] {
+            let path = project.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            files[name] = json!(path);
+        }
+        let spec = input(&json!({"scene": "<canvas>", "scene_assets": files}));
+        let preview = themes.preview_with(spec, at(0), |_, _| Ok(shots(vec![]))).unwrap();
+        assert_eq!(preview.theme.scene_assets.len(), 9);
+        assert_eq!(preview.theme.scene_assets["fin.glb"].media_type, "model/gltf-binary");
+
+        // The same valid paths are never meaningful in a library entry.
+        for patch in [file(&html), asset("mesh", &bin)] {
+            let spec = serde_json::from_value(input(&patch)).unwrap();
+            let remote = LibrarySpec { spec, background_image: None, scene_assets: Default::default(), scene_source: None };
+            assert!(remote.solve().is_err());
+            assert!(LibraryDraft::from(remote.spec).prepare(None).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_previews_release_only_unreferenced_files() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let project = env.home().join("project");
+        let root = project.join(".cas");
+        std::fs::create_dir_all(&root).unwrap();
+        let themes = Themes::new(&env.home().join("hub")).in_project(&root);
+        let path = project.join("mesh.bin");
+        let mut spec = forest();
+        spec["scene"] = json!("<canvas>");
+        spec["scene_assets"] = json!({"mesh": path});
+        let mesh = geometry_file(&[0, 1]);
+        std::fs::write(&path, &mesh).unwrap();
+        let seen = themes.preview_with(spec.clone(), at(0), |_, _| Ok(shots(vec![]))).unwrap();
+        let folder = themes.store.dir().join("assets");
+        let shared = folder.join(&seen.theme.scene_assets["mesh"].id);
+        let other = project.join("other.bin");
+        spec["scene_assets"]["extra"] = json!(other);
+        for i in [2, 3] {
+            std::fs::write(&other, geometry_file(&[0, i])).unwrap();
+            let failure = themes.preview_with(spec.clone(), at(i.into()), |previews, choice| {
+                if i == 2 {
+                    let mut pair = seen.report.pairs[0].clone();
+                    pair.pass = false;
+                    return Ok(shots(vec![pair]));
+                }
+                // A report write can also fail after all assets were copied.
+                std::fs::write(previews.join(choice.id()), b"occupied").unwrap();
+                Ok(shots(vec![]))
+            }).unwrap_err();
+            assert_eq!(failure.code, if i == 2 { RefusalCode::RenderUnreadable } else { RefusalCode::HubStateUnwritable });
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+            assert_eq!(std::fs::read(&shared).unwrap(), mesh);
+        }
+    }
+
     #[test]
     fn a_still_background_image_is_kept_by_the_hub() {
         let temp = tempfile::tempdir().unwrap();
@@ -828,12 +1015,16 @@ mod tests {
             themes.preview_with(spec, at(0), looked)
         };
 
-        let preview = with(b"\xff\xd8\xff\xe0 dusk", true).unwrap();
-        let background = preview.theme.background.expect("the image is part of the theme");
+        let mut dusk = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut dusk).encode(&[8, 24, 48], 1, 1, image::ExtendedColorType::Rgb8).unwrap();
+        let preview = with(&dusk, true).unwrap();
+        let Some(PerScheme::Both(background)) = preview.theme.background else { panic!("the image is part of the theme") };
         assert_eq!(background.media_type, "image/jpeg");
-        assert_eq!(std::fs::read(temp.path().join("hub/theme/images").join(&background.id)).unwrap(), b"\xff\xd8\xff\xe0 dusk");
+        assert_eq!(std::fs::read(temp.path().join("hub/theme/images").join(&background.id)).unwrap(), dusk);
 
-        assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
-        assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
+        for unusable in [b"GIF89a".as_slice(), b"\xff\xd8\xff\xe0"] {
+            assert_eq!(with(unusable, true).unwrap_err().code, RefusalCode::ImageRefused);
+        }
+        assert_eq!(with(&dusk, false).unwrap_err().code, RefusalCode::OutOfBounds);
     }
 }

@@ -19,16 +19,17 @@ export async function applyFixtureLook(root: HTMLElement, params: URLSearchParam
   const solved = parseSolvedTheme(served);
   const plain = params.get("look") === "plain";
   applyTheme(root, solved, plain);
-  if (!plain && served.background) paintThemeBackground(new URL("preview-background", window.location.href).href);
-  if (!plain && typeof served.scene === "string") await paintSceneStill();
+  if (!plain && served.background) paintThemeBackground({ light: new URL("preview-background-light", window.location.href).href, dark: new URL("preview-background-dark", window.location.href).href });
+  if (!plain && typeof served.scene === "string") await paintSceneStill(!!solved.hasSceneAssets);
   return solved;
 }
 
 /** The scene as Commander mounts it, told to hold still; the page waits for its first frame so the photograph has it. */
-async function paintSceneStill(): Promise<void> {
-  mountScene(new URL("preview-scene/wrapper", window.location.href).href, { still: true, onSuspend: () => undefined });
-  const frame = document.querySelector("iframe.scene-frame");
-  await new Promise<void>(resolve => { frame?.addEventListener("load", () => resolve(), { once: true }); window.setTimeout(resolve, 3000); });
+function paintSceneStill(bundled: boolean): Promise<void> {
+  return new Promise<void>(resolve => {
+    mountScene(new URL("preview-scene/wrapper", window.location.href).href, { still: true, bundled, onSuspend: resolve });
+    document.querySelector("iframe.scene-frame")?.addEventListener("load", () => resolve(), { once: true });
+  });
 }
 
 /**
@@ -39,7 +40,7 @@ async function paintSceneStill(): Promise<void> {
  * Query: `scheme=light|dark` (the capture sets the scheme here, so no media
  * emulation is needed), `calm=on` for the device's Calm switch, `colourway=<key>` for a built-in colourway, and
  * `theme=served` for the solved theme the capture serves beside this page as
- * `preview-theme.json` (its image as `preview-background`, its scene as `preview-scene`), re-checked by
+ * `preview-theme.json` (its images as `preview-background-light` and `-dark`, its scene as `preview-scene`), re-checked by
  * theme-apply before any property is written. A bad theme paints nothing: the
  * page says so and the capture fails loudly instead of showing Slate as if it
  * were the theme.
@@ -85,16 +86,23 @@ export async function markProbes(root: HTMLElement, params: URLSearchParams, sco
 }
 
 /**
- * The thread pins itself to its newest message a frame or two after it renders,
- * which moves every line. The capture's listener answers `preview-settle` after
- * a tenth of a second, and the browser's virtual clock waits for a request, so
- * each round lets real frames pass; the probes are the first two rounds that agree.
+ * A frame or two after it renders, the thread pins itself to its newest
+ * message, which moves every line, and a skin's entering card fades in from
+ * nothing. A heavy scene can hold those frames back until the photograph, so
+ * each read first puts the page where they leave it. The capture's listener
+ * answers `preview-settle` after a tenth of a second; the probes are the first
+ * two rounds that agree.
  */
 async function settledProbes(scope: Element): Promise<string> {
-  let probes = textProbes(scope);
+  const read = () => {
+    for (const animation of document.getAnimations()) if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish();
+    for (const thread of scope.querySelectorAll(".conversation-reading")) thread.scrollTop = thread.scrollHeight;
+    return textProbes(scope);
+  };
+  let probes = read();
   for (let rounds = 0; rounds < 20; rounds++) {
     await fetch("preview-settle", { cache: "no-store" }).catch(() => undefined);
-    const next = textProbes(scope);
+    const next = read();
     if (next === probes) break;
     probes = next;
   }

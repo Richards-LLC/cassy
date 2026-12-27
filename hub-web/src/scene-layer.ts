@@ -8,7 +8,8 @@
  *
  * The trusted wrapper relays a document-owned MessagePort with { scene: "hello", version: 1 }.
  * Commander <-> scene, only through that port (never through the frame's WindowProxy):
- *   Commander: { scene: "state", still, lite, paused, dark } on load and on any change
+ *   Commander: { scene: "state", still, lite, paused, dark, ambient } on load and on any change;
+ *              ambient is Tank Mode (tank-mode.ts): the panels are hidden and the scene has the whole page
  *   Commander: { scene: "ping" } every second while the tab is visible
  *   Commander: the three fixed v1 SceneSignal shapes below, with no application identifiers or text
  *   scene:     { scene: "pong", frames, work } frames drawn and ms of draw work since the last pong
@@ -18,6 +19,8 @@ import { PHONE_MEDIA_QUERY } from "./viewport";
 export interface SceneOptions {
   /** The theme's own pace is still: the scene draws one still frame. */
   still: boolean;
+  /** The wrapper must finish loading the embedded scene assets before it can pass the port. */
+  bundled?: boolean;
   /** The scene was taken away; the theme says "scene paused". */
   onSuspend: () => void;
   needsYou?: number;
@@ -34,6 +37,8 @@ export interface SceneLayer { remove(): void; setNeedsYou(count: number): void; 
 const PING_MS = 1000;
 /** A scene that has not answered for this long is stuck, not slow. */
 const SILENCE_MS = 3000;
+/** A full 16 MiB bundle occupies about 22 MiB on the wire, before the first ping. */
+const BUNDLE_LOAD_MS = 30_000;
 /** Consecutive heartbeats over budget before the scene is suspended. */
 const OVERRUNS = 3;
 /** A frame may spend this long drawing, and the scene this share of the time between heartbeats. */
@@ -48,7 +53,7 @@ function pong(data: unknown): { frames: number; work: number } | undefined {
   return scene === "pong" && counted(frames) && Number.isSafeInteger(frames) && counted(work) ? { frames, work } : undefined;
 }
 
-export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: SceneOptions): SceneLayer {
+export function mountScene(url: string, { still, bundled, onSuspend, needsYou = 0 }: SceneOptions): SceneLayer {
   const root = document.documentElement;
   const frame = document.createElement("iframe");
   frame.className = "scene-frame";
@@ -66,7 +71,7 @@ export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: Scen
   const phone = matchMedia(PHONE_MEDIA_QUERY);
   let port: MessagePort | undefined;
   const send = (message: object) => port?.postMessage(message);
-  const sendState = () => send({ scene: "state", still: still || motion.matches, lite: phone.matches, paused: document.hidden, dark: root.dataset.scheme === "dark" });
+  const sendState = () => send({ scene: "state", still: still || motion.matches, lite: phone.matches, paused: document.hidden, dark: root.dataset.scheme === "dark", ambient: root.hasAttribute("data-ambient") });
   const signal = (message: SceneSignal) => { if (!removed && loads === 1) send(message); };
   let bucket: SceneSignal & { type: "time-of-day" } | undefined;
   const sendTime = () => {
@@ -119,11 +124,12 @@ export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: Scen
   const timer = setInterval(() => {
     if (document.hidden) { heardAt = Date.now(); return; }
     sendTime();
-    if (Date.now() - heardAt >= SILENCE_MS) { suspend(); return; }
+    const limit = bundled && loads === 0 ? BUNDLE_LOAD_MS : SILENCE_MS;
+    if (Date.now() - heardAt >= limit) { suspend(); return; }
     send({ scene: "ping" });
   }, PING_MS);
   const scheme = new MutationObserver(sendState);
-  scheme.observe(root, { attributes: true, attributeFilter: ["data-scheme"] });
+  scheme.observe(root, { attributes: true, attributeFilter: ["data-scheme", "data-ambient"] });
 
   document.addEventListener("visibilitychange", onVisibility);
   motion.addEventListener("change", sendState);
@@ -133,6 +139,8 @@ export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: Scen
     if (removed) return;
     if (++loads > 1) { suspend(); return; }
     heardAt = Date.now();
+    // Only a loaded scene shows, so Tank Mode never hides Commander behind an empty frame.
+    root.setAttribute("data-scene", "");
     const channel = new MessageChannel();
     port = channel.port1;
     port.onmessage = onMessage;
@@ -142,7 +150,6 @@ export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: Scen
     sendTime();
     sendNeedsYou();
   });
-  root.setAttribute("data-scene", "");
   document.body.prepend(frame);
   return {
     remove,

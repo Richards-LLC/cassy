@@ -615,7 +615,7 @@ pub struct ThemeRequest {
 
     /// Theme spec for preview.
     #[schemars(
-        description = "preview: {name, seeds:{canvas,accent}, roles?, radius?, shadow?, motion?, surface?, parts?, css?, background_image?}; surface is {knob: value} for shape, type, density, depth, motion and icons, parts is {part: {knob: value}}; read lists the bounds, every surface knob and part"
+        description = "preview: {name, seeds:{canvas,accent}, roles?, radius?, shadow?, motion?, surface?, parts?, css?, background_image? (path or {light, dark} paths)}; surface is {knob: value} for shape, type, density, depth, motion and icons, parts is {part: {knob: value}}; read lists the bounds, every surface knob and part"
     )]
     #[serde(default)]
     pub spec: Option<serde_json::Value>,

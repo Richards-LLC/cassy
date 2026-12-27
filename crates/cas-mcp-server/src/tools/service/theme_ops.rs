@@ -115,7 +115,8 @@ impl CasService {
                 return Ok(refused(&missing));
             }
         };
-        Ok(match blocking(move || Themes::for_user()?.preview(spec, Utc::now())).await? {
+        let root = self.inner.cas_root.clone();
+        Ok(match blocking(move || Themes::for_project(&root)?.preview(spec, Utc::now())).await? {
             Ok(preview) => previewed(preview, None),
             Err(refusal) => refused(&refusal),
         })

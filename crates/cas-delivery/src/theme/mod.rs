@@ -9,6 +9,7 @@
 //! current choice, history and mood settings. The hub routes, the MCP `theme`
 //! tool and `cas theme` all call this module and nothing else.
 
+mod assets;
 pub mod capture;
 mod color;
 mod contrast;
@@ -47,6 +48,47 @@ pub enum Scheme {
 
 impl Scheme {
     pub const ALL: [Scheme; 2] = [Scheme::Light, Scheme::Dark];
+}
+
+/// One value for both schemes, or one for each: `x` or `{"light": x, "dark": x}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, expecting = "background_image is one path, or {\"light\": path, \"dark\": path} with both")]
+pub enum PerScheme<T> {
+    Both(T),
+    Each(SchemePair<T>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchemePair<T> {
+    pub light: T,
+    pub dark: T,
+}
+
+impl<T> PerScheme<T> {
+    pub fn get(&self, scheme: Scheme) -> &T {
+        match (self, scheme) {
+            (Self::Both(value), _) => value,
+            (Self::Each(pair), Scheme::Light) => &pair.light,
+            (Self::Each(pair), Scheme::Dark) => &pair.dark,
+        }
+    }
+
+    /// The one value, or the light one and then the dark one.
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        let (first, second) = match self {
+            Self::Both(value) => (value, None),
+            Self::Each(pair) => (&pair.light, Some(&pair.dark)),
+        };
+        std::iter::once(first).chain(second)
+    }
+
+    pub fn try_map<U, E>(&self, mut f: impl FnMut(&T) -> Result<U, E>) -> Result<PerScheme<U>, E> {
+        Ok(match self {
+            Self::Both(value) => PerScheme::Both(f(value)?),
+            Self::Each(pair) => PerScheme::Each(SchemePair { light: f(&pair.light)?, dark: f(&pair.dark)? }),
+        })
+    }
 }
 
 /// The fifteen colourway roles a theme sets, in each scheme.
@@ -219,9 +261,10 @@ pub struct ThemeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css: Option<String>,
     /// Absolute path on this machine of a still PNG, JPEG or WebP of up to
-    /// 16 MB, which the CSS shows as `var(--theme-background-image)`.
+    /// 16 MB, which the CSS shows as `var(--theme-background-image)`, or one
+    /// such path for each scheme.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub background_image: Option<String>,
+    pub background_image: Option<PerScheme<String>>,
     /// Shape, type, density, depth, motion and icon knobs by name, each held
     /// to the bounds in `hub-web/surface-tokens.json`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -230,11 +273,25 @@ pub struct ThemeSpec {
     /// `skin` that part's colours, fill, sprites and motion ([`skin`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parts: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
-    /// One self-contained HTML document of up to [`MAX_SCENE_BYTES`] bytes,
-    /// with inline script, SVG and canvas and `data:` assets only, which
-    /// Commander runs in a sandboxed frame behind its panels.
+    /// One offline HTML document of up to [`MAX_SCENE_BYTES`] bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<String>,
+    /// Local alternative to `scene`. Only the local preview reads this path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_file: Option<String>,
+    /// Flat names mapped to local paths, consumed by preview before solving.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scene_assets: BTreeMap<String, String>,
+}
+
+/// Verified content kept under `theme/assets/<id>` outside the scene source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneAsset {
+    /// The first 16 hex characters of the file's SHA-256.
+    pub id: String,
+    pub media_type: String,
+    pub bytes: usize,
 }
 
 /// A theme's background image, kept by the hub under `theme/images/<id>`.
@@ -262,7 +319,7 @@ pub struct SolvedTheme {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub background: Option<Background>,
+    pub background: Option<PerScheme<Background>>,
     /// The spec's surface knobs, as sent.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub surface: BTreeMap<String, serde_json::Value>,
@@ -271,6 +328,8 @@ pub struct SolvedTheme {
     pub parts: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scene_assets: BTreeMap<String, SceneAsset>,
 }
 
 impl SolvedTheme {

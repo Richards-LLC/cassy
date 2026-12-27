@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { phoneLayout, phoneDark } from "./responsive-goals";
 import { test, expect, journeyPart } from "./journey";
-import { ATLAS, PELICAN } from "./world";
+import { ATLAS, OTTER, PELICAN, STUDIO } from "./world";
 import { journeyNow } from "./clock";
 import { HubDouble } from "./hub-double";
 import { FOREST, SUPERVISOR, ThemeDouble } from "./theme-double";
@@ -279,7 +279,7 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
   });
   const newName = "🌹".repeat(40);
   const other = TEAM_THEMES[1]!.name;
-  const background = () => html(page).evaluate(node => (node as HTMLElement).style.getPropertyValue("--theme-background-image"));
+  const background = () => html(page).evaluate(node => getComputedStyle(node).getPropertyValue("--theme-background-image"));
   const captureLibrary = async (when: "before" | "after") => {
     for (const [layout, viewport] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 800 }]] as const) {
       await page.setViewportSize(viewport);
@@ -394,6 +394,30 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
         await expect(html(tab)).not.toHaveAttribute("data-theme");
         await expect(tab.getByTestId("theme-chip")).not.toContainText(SUPERVISOR.name);
       }
+    });
+
+    await journey.stage("A light and dark pair of stills follows the scheme, through a reload, until Revert", async () => {
+      const pair = { light: { id: "f46ca0905813b778", media_type: "image/png" }, dark: { id: "0a1b2c3d4e5f6071", media_type: "image/png" } };
+      theme.agentSets({ ...FOREST, css: ":root .conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }", background: pair }, SUPERVISOR);
+      const applied = theme.current;
+      const shown = () => page.locator(".conversation-shell").evaluate(async (shell) => {
+        const url = getComputedStyle(shell).backgroundImage.match(/^url\("(blob:.*)"\)$/)?.[1];
+        return url ? btoa(String.fromCharCode(...new Uint8Array(await (await fetch(url)).arrayBuffer()))) : "";
+      });
+      const still = (scheme: "light" | "dark") => theme.image(pair[scheme].id)!.toString("base64");
+      expect(still("light")).not.toBe(still("dark"));
+      for (const scheme of ["light", "dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await expect(html(page)).toHaveAttribute("data-scheme", scheme);
+        await expect.poll(shown).toBe(still(scheme));
+      }
+      await page.reload();
+      await expect.poll(shown).toBe(still("light"));
+      expect(theme.current, "no scheme change applied the theme again").toBe(applied);
+      await page.getByTestId("theme-chip").getByRole("button", { name: "Revert" }).click();
+      await expect(html(page)).not.toHaveAttribute("data-theme");
+      await expect.poll(shown).toBe("");
+      await eventsOpen(page);
     });
 
     await journey.stage("Choosing a colourway in one window repaints the other", async () => {
@@ -703,7 +727,7 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
     await expect(insideScene(page)).toHaveAttribute("data-time", "afternoon");
     await expect(insideScene(page)).toHaveAttribute("data-needs-you", "0");
     await expect(sceneFrame(page)).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
-    expect(scenePolicy).toBe(`sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${new URL(page.url()).origin} 'self'`);
+    expect(scenePolicy).toBe(`sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; worker-src blob:; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${new URL(page.url()).origin} 'self'`);
     await expect(insideScene(page)).not.toHaveClass(/\bwalking\b/);
     resting = await position();
     await testInfo.attach("scene-before-merge.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
@@ -842,6 +866,320 @@ test("HUB-J10 an agent's scene plays behind the panels, follows the screen and s
     await expect(html(page)).toHaveAttribute("data-colourway", "moss");
     await expect(sceneFrame(page)).toHaveCount(0);
     await expect(html(page)).not.toHaveAttribute("data-scene");
+  });
+});
+
+// cas-38fff165: Tank Mode hides Commander so the whole scene shows. The echo, beside the scene's own listener on the
+// same port, marks the document with what Commander told it and counts heartbeats, so the walk can step the clock.
+const SCENE_ECHO = `<script>addEventListener("message", event => {
+  const port = event.ports[0], root = document.documentElement;
+  if (event.source !== parent || !port) return;
+  port.addEventListener("message", ({ data }) => {
+    if (data?.scene === "state") root.classList.toggle("ambient", data.ambient === true);
+    else if (data?.scene === "ping") root.dataset.pings = String(Number(root.dataset.pings ?? 0) + 1);
+  });
+});</script>`;
+
+test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request or the scene going (cas-38fff165)", journeyPart, async ({ page, journey }) => {
+  if (await phoneLayout(page)) return;
+  const theme = new ThemeDouble("atlas");
+  // Bundled assets give the held response its longer load time.
+  theme.agentSets(Object.assign(sceneTheme("Blustery day", CLAW_CLIP + SCENE_ECHO), { scene_assets: { reef: { id: "1234567890abcdef", media_type: "application/octet-stream", bytes: 14 } } }), SUPERVISOR);
+  const hub = await journey.hub({ machines: [ATLAS, STUDIO], paired: ["atlas", "studio"], theme });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+  const app = page.locator("#app");
+  const rows = page.getByRole("navigation", { name: "Choose a supervisor" });
+  const needsYou = page.getByRole("region", { name: "Needs you" });
+  const shortcut = (project: string) => needsYou.getByRole("button", { name: new RegExp(`^${project}`) });
+  const otherRow = rows.getByRole("button", { name: /^gabber-studio on / });
+  const search = page.getByRole("searchbox", { name: "Search conversations" });
+  const thread = page.getByTestId("conversation-thread");
+  const exit = page.getByRole("button", { name: /Exit Tank Mode$/ });
+  const toggle = page.getByTestId("theme-chip").getByRole("button", { name: "Tank Mode" });
+  const draft = page.getByRole("textbox", { name: "Your message" });
+  const send = page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true });
+  const hidden = async () => {
+    await expect(html(page)).toHaveAttribute("data-ambient", "");
+    await expect(app).toHaveCSS("opacity", "0");
+    await expect(app).toHaveAttribute("inert", "");
+    await expect(insideScene(page)).toHaveClass(/\bambient\b/);
+    await expect(exit).toBeFocused();
+  };
+  const back = async (scene = true) => {
+    await expect(html(page)).not.toHaveAttribute("data-ambient");
+    await expect(app).toHaveCSS("opacity", "1");
+    await expect(app).not.toHaveAttribute("inert");
+    await expect(exit).toHaveCount(0);
+    if (scene) await expect(insideScene(page)).not.toHaveClass(/\bambient\b/);
+  };
+  // The scene's watchdog reads the same clock, so idle time passes a heartbeat at a time, each one heard.
+  let reef = 0;
+  const idleFor = async (seconds: number) => {
+    for (let second = 0; second < seconds; second++) {
+      const heard = await insideScene(page).getAttribute("data-pings");
+      await page.clock.fastForward(1000);
+      await expect(insideScene(page)).not.toHaveAttribute("data-pings", heard ?? "");
+    }
+  };
+
+  await journey.stage("Commander stays while the scene is still loading", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/v1/scenes/**/wrapper", async route => { await held; await route.fallback(); });
+    await journey.open();
+    await expect(sceneFrame(page)).toHaveCount(1);
+    await page.keyboard.press("Control+Alt+a");
+    await expect(html(page)).not.toHaveAttribute("data-ambient");
+    await expect(app).not.toHaveAttribute("inert");
+    await expect(toggle).toBeHidden();
+    release();
+    await expect(insideScene(page)).toHaveClass(/\bready\b/);
+  });
+
+  // Each stage ends on its screenshot: this one is the page before Tank Mode, the next one the page in it.
+  await journey.stage("The look control offers Tank Mode while a scene plays", async () => {
+    // Both conversations are visited, so each one's supervisor can ask from here on.
+    await otherRow.click();
+    await expect.poll(() => hub.hasSocket(OTTER), { timeout: 15_000, message: "Tank Mode second conversation socket never opened" }).toBe(true);
+    await conversationRow(page).click();
+    await expect.poll(() => hub.hasSocket(PELICAN), { timeout: 15_000, message: "Tank Mode conversation socket never opened" }).toBe(true);
+    await expect(insideScene(page)).toHaveClass(/\bready\b/);
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAccessibleDescription(/Ctrl\+Alt\+A/);
+    await draft.fill("Half a thought");
+  });
+
+  await journey.stage("Ctrl+Alt+A hides Commander and the scene has the whole page", async () => {
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    await expect(draft).toHaveValue("Half a thought");
+  });
+
+  await journey.stage("A held key wakes Commander once, with the draft and focus where they were", async () => {
+    await page.keyboard.down("Enter");
+    await back();
+    await expect(draft).toBeFocused();
+    // Another key goes down and up while Enter is still held: Enter stays spent until its own release.
+    await page.keyboard.down("ArrowLeft");
+    for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down("Enter");
+    await page.keyboard.up("ArrowLeft");
+    for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(draft, "the held key that woke Commander sent nothing").toHaveValue("Half a thought");
+    expect(hub.sends).toHaveLength(0);
+  });
+
+  await journey.stage("The look control starts it and a double-click wakes without pressing what is under it", async () => {
+    await toggle.click();
+    await hidden();
+    const box = (await send.boundingBox())!;
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    await back();
+    await expect(draft, "neither click reached Send").toHaveValue("Half a thought");
+    expect(hub.sends).toHaveLength(0);
+    await expect(toggle).toBeFocused();
+    // Over another conversation's row, which opens on its press alone when no click follows it.
+    await toggle.click();
+    await hidden();
+    const row = (await otherRow.boundingBox())!;
+    await page.mouse.dblclick(row.x + row.width / 2, row.y + row.height / 2);
+    await back();
+    await expect(toggle).toBeFocused();
+    await expect(send, "the second press opened no other conversation").toBeVisible();
+    await expect(draft).toHaveValue("Half a thought");
+    expect(hub.sends).toHaveLength(0);
+  });
+
+  await journey.stage("Idle time chosen in Appearance starts it", async () => {
+    await page.getByTestId("theme-chip").getByRole("button", { name: /^Theme: Blustery day/ }).click();
+    const sheet = page.getByRole("dialog", { name: "Appearance" });
+    const idle = sheet.getByRole("group", { name: "Tank Mode when idle" });
+    await expect(idle.getByRole("radio", { name: "Off" }), "idle Tank Mode is off until chosen").toBeChecked();
+    await idle.getByRole("radio", { name: "1 minute" }).check();
+    await sheet.getByRole("button", { name: "Close appearance" }).click();
+    await expect(sheet).toBeHidden();
+    await idleFor(30);
+    await back();
+    await idleFor(31);
+    await hidden();
+    await page.keyboard.press("Escape");
+    await back();
+  });
+
+  await journey.stage("A reply and a failure notice from behind the scene are both there on waking", async () => {
+    await page.route("**/chunk-launch-*.js", route => route.abort("failed"));
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    const notice = page.locator("#toast");
+    const dismiss = notice.getByRole("button", { name: "Dismiss notice" });
+    await expect(dismiss).toBeVisible();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(PELICAN, "The reef build is green.", { kind: "status" });
+    const unread = conversationRow(page).getByLabel("1 unread");
+    await expect(unread, "a reply behind the scene is not read").toHaveCount(1);
+    const box = (await dismiss.boundingBox())!;
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    await back();
+    await expect(thread).toContainText("The reef build is green.");
+    await expect(unread, "on screen again, it is read").toHaveCount(0);
+    await expect(notice).toContainText("Could not open New session.");
+    await dismiss.click();
+    await expect(notice).toBeHidden();
+  });
+
+  await journey.stage("A reply stays unread behind Team or in a hidden tab until its conversation is on screen", async () => {
+    const unread = conversationRow(page).getByLabel("1 unread");
+    await page.getByRole("tab", { name: "Team" }).click();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(PELICAN, "The kelp build is green.", { kind: "status" });
+    await expect(unread).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await back();
+    await expect(thread).toBeHidden();
+    await expect(unread, "Commander is back on Team, not on the conversation").toBeVisible();
+    await page.getByRole("tab", { name: "Conversation" }).click();
+    await expect(thread).toContainText("The kelp build is green.");
+    await expect(unread).toHaveCount(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    hub.supervisorSays(PELICAN, "The tide build is green.", { kind: "status" });
+    await expect(unread).toHaveCount(1);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(unread).toHaveCount(0);
+  });
+
+  await journey.stage("The shortcut and a modifier alone each wake Commander", async () => {
+    for (const key of ["Control+Alt+a", "Shift"]) {
+      await page.keyboard.press("Control+Alt+a");
+      await hidden();
+      await page.keyboard.press(key);
+      await back();
+    }
+  });
+
+  await journey.stage("A new request wakes Commander onto it", async () => {
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    reef = hub.supervisorSays(PELICAN, "Ship the reef tonight or hold it?", { kind: "ask", options: ["Ship it", "Hold it"] });
+    await back();
+    await expect(shortcut("cas-src")).toContainText("Ship the reef tonight or hold it?");
+    await expect(shortcut("cas-src")).toBeFocused();
+  });
+
+  await journey.stage("A request already waiting stays in sight and idle never hides it", async () => {
+    await idleFor(61);
+    await back();
+    // A search that leaves nobody waiting on screen takes the Needs you section away, not the request.
+    await search.fill("gabber");
+    await expect(needsYou).toHaveCount(0);
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    await expect(exit).toHaveAccessibleName("1 waiting on you · Exit Tank Mode");
+    // Past the moment the button shows itself for: the count holds it in sight.
+    await idleFor(3);
+    await expect(exit).toHaveCSS("opacity", "1");
+  });
+
+  await journey.stage("A request that takes another's place wakes Commander with the count unchanged", async () => {
+    // One history page, as the daemon sends it: the first request is settled and a second one is open.
+    const kelp = { notification_id: reef + 1, reply_to: null, message: "Plant the kelp now or after the tide?", summary: "", device_id: "journey-device", attachments: [], session: PELICAN, at: new Date(journeyNow()).toISOString(), kind: "ask", options: ["Now", "After the tide"] };
+    hub.send(PELICAN, { ConversationHistory: { request_id: "tank-mode-settled", messages: [], replies: [kelp], open_attention: [kelp], has_earlier: false } });
+    await back();
+    await expect(shortcut("cas-src")).toContainText("Plant the kelp now or after the tide?");
+    await expect(shortcut("cas-src").getByLabel("1 waiting")).toBeVisible();
+    await expect(shortcut("cas-src")).toBeFocused();
+    await expect(search, "the search that hid the request gave way").toHaveValue("");
+  });
+
+  await journey.stage("Another conversation's request wakes Commander onto its own shortcut", async () => {
+    // A search that hides the asking conversation gives way to its request.
+    await search.fill("cas-src");
+    await expect(otherRow).toBeHidden();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(OTTER, "Feed the otters before the demo?", { kind: "ask", options: ["Feed them", "After"] });
+    await back();
+    await expect(needsYou.getByRole("button")).toHaveCount(2);
+    await expect(shortcut("gabber-studio")).toContainText("Feed the otters before the demo?");
+    await expect(shortcut("gabber-studio"), "focus is on the conversation that asked, not the first one waiting").toBeFocused();
+    await expect(search).toHaveValue("");
+  });
+
+  await journey.stage("On a phone a request leaves another conversation's thread for its shortcut", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(send).toBeVisible();
+    await expect(rows).toBeHidden();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(OTTER, "Otters fed. Start the demo?", { kind: "ask", options: ["Start", "Wait"] });
+    await back();
+    await expect(send).toBeHidden();
+    await expect(shortcut("gabber-studio")).toBeVisible();
+    await expect(shortcut("gabber-studio")).toBeFocused();
+  });
+
+  await journey.stage("On a phone the open conversation's request lands on its thread, or on its shortcut when Team hides the thread", async () => {
+    await conversationRow(page).click();
+    await expect(send).toBeVisible();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(PELICAN, "Tide is in. Plant now?", { kind: "ask", options: ["Plant", "Wait"] });
+    await back();
+    await expect(thread).toContainText("Tide is in. Plant now?");
+    await expect(thread).toBeFocused();
+    await expect(send, "the conversation stays open").toBeVisible();
+    await page.getByRole("tab", { name: "Team" }).click();
+    await expect(thread).toBeHidden();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(PELICAN, "Kelp is planted. Open the gate?", { kind: "ask", options: ["Open", "Keep shut"] });
+    await back();
+    await expect(shortcut("cas-src")).toBeVisible();
+    await expect(shortcut("cas-src").getByLabel("3 waiting")).toBeVisible();
+    await expect(shortcut("cas-src")).toBeFocused();
+    await expect(rows, "the draft is kept").toContainText("Half a thought");
+    expect(hub.sends).toHaveLength(0);
+  });
+
+  await journey.stage("On a phone a tap wakes it and reduced motion drops the fade", async () => {
+    await expect(app).not.toHaveCSS("transition-duration", "0s");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(app).toHaveCSS("transition-duration", "0s");
+    await toggle.click();
+    await hidden();
+    await expect(insideScene(page)).toHaveClass(/\bstill\b/);
+    await page.mouse.click(195, 300);
+    await back();
+    await expect(toggle).toBeFocused();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  await journey.stage("Losing the scene wakes Commander and Tank Mode is no longer offered", async () => {
+    await toggle.click();
+    await hidden();
+    // Forced colours draws no scene: turned on mid-mode it is the scene going out of sight.
+    await page.emulateMedia({ forcedColors: "active" });
+    await back(false);
+    await expect(sceneFrame(page)).toBeHidden();
+    await expect(toggle).toBeHidden();
+    await page.emulateMedia({ forcedColors: "none" });
+    await toggle.click();
+    await hidden();
+    theme.agentSets({ ...FOREST, name: "Plain forest" }, SUPERVISOR);
+    await back(false);
+    await expect(sceneFrame(page)).toHaveCount(0);
+    await expect(toggle).toBeHidden();
+    await expect(page.locator("body"), "focus is on a control, not dropped on the page").not.toBeFocused();
+    await page.keyboard.press("Control+Alt+a");
+    await expect(html(page)).not.toHaveAttribute("data-ambient");
+    await expect(app).toHaveCSS("opacity", "1");
   });
 });
 

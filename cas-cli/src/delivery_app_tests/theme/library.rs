@@ -1,6 +1,8 @@
 //! The team theme library through the `cas` application: a library photo
 //! round trip through the real MCP `theme` tool, and autosave replay, whose
 //! applied themes are reported to Cloud with the hub's machine identity.
+mod scene;
+
 use std::path::Path;
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -19,7 +21,7 @@ use crate::theme::capture::Shots;
 use crate::theme::library::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, ThemeLibrary};
 use crate::theme::ops::Themes;
 use crate::theme::store::{Author, is_staging_name};
-use crate::theme::{Background, RefusalCode, ThemeSpec, css};
+use crate::theme::{Background, PerScheme, RefusalCode, Scheme, ThemeSpec, css};
 
 #[tokio::test]
 async fn theme_library_round_trips_team_entries_and_reports_cloud_refusals() {
@@ -31,11 +33,11 @@ async fn theme_library_round_trips_team_entries_and_reports_cloud_refusals() {
         "</svg>",
         r#"<image href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PHBhdGggZmlsbD0iI2Q4YjI2NCIgZD0iTTEgOFE4IDAgMTUgMVExNiAxMiAxIDhaIi8+PC9zdmc+" width="1" height="1"/></svg>"#,
     );
-    let boundary = format!(
+    let large_inline = format!(
         "{scene}{}",
-        " ".repeat(MAX_LIBRARY_SCENE_BYTES - scene.len())
+        " ".repeat(48 * 1024 - scene.len())
     );
-    for scene in [None, Some(scene), Some(boundary)] {
+    for scene in [None, Some(scene), Some(large_inline)] {
         round_trip(scene).await;
     }
     round_trip_photo().await;
@@ -223,7 +225,7 @@ async fn autosave_replays_offline_without_overwriting_a_competing_theme() {
         // A legacy history photo can remain applied after its cached file
         // is lost. Reapplying it must surface the save refusal.
         let mut photo = preview.theme;
-        photo.background = Some(Background { id: "0123456789abcdef".into(), media_type: "image/png".into() });
+        photo.background = Some(PerScheme::Both(Background { id: "0123456789abcdef".into(), media_type: "image/png".into() }));
         let history = store().set(ThemeChoice::Custom(photo), Author::operator(), Intent::Manual, now).unwrap();
         store().retry_library_saves().unwrap();
         let refusal = themes.read(now).unwrap()["current"].clone();
@@ -389,7 +391,7 @@ async fn round_trip_photo() {
     let server = MockServer::start().await;
     let endpoint = server.uri();
     let bytes = base64::engine::general_purpose::STANDARD.decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0l8AAAAASUVORK5CYII=",
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC",
     ).unwrap();
     let digest =
         json!({"size_bytes": bytes.len(), "sha256": format!("{:x}", Sha256::digest(&bytes))});
@@ -424,7 +426,7 @@ async fn round_trip_photo() {
         .and(path("/api/artifacts/begin"))
         .and(auth())
         .and(body_json(json!({
-            "purpose": "theme_image", "team_id": "team-a", "name": "Commander background",
+            "purpose": "theme_image", "team_id": "team-a", "name": "Commander background", "reuse": true,
             "mime": "image/png", "size_bytes": digest["size_bytes"], "sha256": digest["sha256"],
         })))
         .respond_with(reply(BEGIN_FORBIDDEN, ResponseTemplate::new(201).set_body_json(json!({
@@ -597,7 +599,8 @@ async fn round_trip_photo() {
         let get = || second.get("Photo").unwrap().content;
         let target_preview = |theme| target.preview_library_with_for_test(&second, theme, now, looked);
         let mut oversized = get();
-        oversized.background_image.as_mut().unwrap().size_bytes = css::MAX_IMAGE_BYTES + 1;
+        let Some(PerScheme::Both(photo)) = &mut oversized.background_image else { panic!("single photo") };
+        photo.size_bytes = css::MAX_IMAGE_BYTES + 1;
         assert_eq!(
             target_preview(oversized).unwrap_err().code,
             RefusalCode::ImageRefused
@@ -620,7 +623,7 @@ async fn round_trip_photo() {
         let restored = target_preview(get()).unwrap();
         assert_eq!(restored.preview_id, preview.preview_id);
         assert!(restored.report.pairs.iter().all(|pair| pair.pass));
-        let id = restored.theme.background.unwrap().id;
+        let id = restored.theme.background.unwrap().get(Scheme::Light).id.clone();
         let kept = target_root.join("theme/images").join(id);
         assert_eq!(std::fs::read(&kept).unwrap(), bytes);
         let competing = target.preview_with(json!({

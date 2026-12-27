@@ -51,6 +51,11 @@ impl Image {
         let at = y * self.line + x * self.samples;
         if self.samples >= 3 { [self.pixels[at], self.pixels[at + 1], self.pixels[at + 2]] } else { [self.pixels[at]; 3] }
     }
+
+    /// The page is opaque, so a see-through pixel is one the browser never painted.
+    fn painted(&self, x: usize, y: usize) -> bool {
+        self.samples % 2 == 1 || self.pixels[y * self.line + (x + 1) * self.samples - 1] == u8::MAX
+    }
 }
 
 pub(super) fn measure(ink: &[u8], ground: &[u8], probes: &str) -> Result<Vec<Line>, String> {
@@ -73,6 +78,9 @@ pub(super) fn measure(ink: &[u8], ground: &[u8], probes: &str) -> Result<Vec<Lin
             let mut glyphs: Vec<(f64, f64)> = Vec::new();
             for y in top..bottom {
                 for x in left..right {
+                    if !ink.painted(x, y) || !ground.painted(x, y) {
+                        return Err(format!("the browser left `{label}` unpainted"));
+                    }
                     let (seen, hidden) = (ink.pixel(x, y), ground.pixel(x, y));
                     if (0..3).any(|channel| seen[channel].abs_diff(hidden[channel]) > GLYPH_DIFFERENCE) {
                         glyphs.push((Hex(seen).luminance(), Hex(hidden).luminance()));

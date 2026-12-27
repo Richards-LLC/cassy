@@ -243,7 +243,7 @@ fn a_commander_routed_supervisor_goes_through_the_hub_or_refuses_cas_8604() {
             SupervisorCli::Agy => assert_eq!(env("AGY_LLM_GATEWAY_URL"), Some(endpoint.as_str())),
             SupervisorCli::Grok => {
                 assert_eq!(env("GROK_MODELS_BASE_URL"), Some(format!("{endpoint}/v1").as_str()));
-                assert!(env("GROK_AUTH_PROVIDER_COMMAND").is_some_and(|cmd| cmd.contains(&key.display().to_string())));
+                assert_eq!(env("GROK_MODELS_LIST_URL"), Some(format!("{endpoint}/v1/models").as_str()));
                 assert!(routed.env_remove.iter().any(|k| k == "XAI_API_KEY"));
             }
             _ => unreachable!(),
@@ -363,7 +363,7 @@ fn supervisors_route_via_global_or_project_gateway_for_all_four_clis_and_fail_cl
             }
             SupervisorCli::Grok => {
                 assert_eq!(get_env("GROK_MODELS_BASE_URL"), Some(format!("{endpoint}/v1").as_str()));
-                assert!(get_env("GROK_AUTH_PROVIDER_COMMAND").is_some_and(|cmd| cmd.starts_with("cat '")));
+                assert_eq!(get_env("GROK_MODELS_LIST_URL"), Some(format!("{endpoint}/v1/models").as_str()));
                 assert!(routed.env_remove.iter().any(|k| k == "XAI_API_KEY"));
                 assert!(routed.env_remove.iter().any(|k| k == "GROK_CODE_XAI_API_KEY"));
                 assert!(routed.args.windows(2).any(|p| p == ["--model", "grok-4.7"]));

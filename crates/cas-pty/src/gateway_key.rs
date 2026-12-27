@@ -32,3 +32,37 @@ pub fn read_gateway_key(path: &std::path::Path) -> Result<String, String> {
     }
     Ok(key.to_string())
 }
+
+/// Hold the returned directory until the Grok pane closes.
+pub(crate) fn set_grok_gateway_key(
+    cmd: &mut portable_pty::CommandBuilder,
+    key: String,
+) -> crate::Result<tempfile::TempDir> {
+    // Grok 1.0.116 uses XAI_API_KEY for the catalog but prefers
+    // a cached login for inference. Isolate just the login,
+    // leaving GROK_HOME (sessions, hooks and MCP) intact.
+    let home = dirs::home_dir()
+        .ok_or_else(|| crate::Error::pty("Grok gateway needs a home directory"))?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = builder
+        .prefix(".cas-grok-")
+        .tempdir_in(home)
+        .map_err(|e| crate::Error::pty(format!("Cannot isolate Grok gateway login: {e}")))?;
+    for name in [
+        "GROK_AUTH",
+        "GROK_AUTH_PROVIDER_COMMAND",
+        "GROK_CODE_XAI_API_KEY",
+        "GROK_DEPLOYMENT_KEY",
+        "CURSOR_AUTH_TOKEN",
+    ] {
+        cmd.env_remove(name);
+    }
+    cmd.env("GROK_AUTH_PATH", dir.path().join("auth.json"));
+    cmd.env("XAI_API_KEY", key);
+    Ok(dir)
+}

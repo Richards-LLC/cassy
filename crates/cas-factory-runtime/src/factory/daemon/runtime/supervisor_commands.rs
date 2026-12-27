@@ -709,6 +709,10 @@ fn record_supervisor_model(root: &std::path::Path, session: &str, supervisor: &s
     crate::agent_model::record(root, &agent.id, model, effort);
 }
 
+fn skill_name(command: Command) -> Option<&'static str> {
+    match command { Command::Finish => Some("finish"), Command::Standby => Some("standby"), _ => None }
+}
+
 /// How far the transcript shows one skill request got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SkillTurn { Unseen, Running, Completed }
@@ -735,8 +739,9 @@ fn row_since(row: &serde_json::Value, cli: cas_mux::SupervisorCli, after: DateTi
 
 /// A recorded request alone is still only submission. Observe its own native
 /// turn end; never interpret the model's prose as proof of a successful wrap-up.
+/// A wake steered into the turn is another prompt row, so only a turn boundary clears the request.
 fn skill_turn(rows: &[serde_json::Value], cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> SkillTurn {
-    use cas_observe::harness_observation::{AgyStep, agy_step, codex_turn_end_kind};
+    use cas_observe::harness_observation::{AgyStep, agy_step, claude_is_turn_end, codex_turn_end_kind};
     let typed = |text: &str| { let text = text.trim(); text.strip_prefix('/').unwrap_or(text) == skill };
     let mut requested = false;
     for row in rows {
@@ -744,43 +749,41 @@ fn skill_turn(rows: &[serde_json::Value], cli: cas_mux::SupervisorCli, after: Da
         match cli {
             cas_mux::SupervisorCli::Claude => {
                 if row["type"] == "user" && row["isMeta"] != true {
-                    if let Some(text) = row.pointer("/message/content").and_then(|v| v.as_str()) {
-                        requested = text.contains(&format!("<command-name>/{skill}</command-name>"));
-                    } else if row.pointer("/message/content/0/text").and_then(|v| v.as_str()).is_some_and(|text| text.starts_with("[Request interrupted by user")) {
-                        requested = false;
-                    }
+                    requested |= row.pointer("/message/content").and_then(|v| v.as_str())
+                        .is_some_and(|text| text.contains(&format!("<command-name>/{skill}</command-name>")));
                 }
                 if requested && row["type"] == "assistant" && row.pointer("/message/stop_reason").is_some_and(|v| v == "end_turn") { return SkillTurn::Completed; }
+                if claude_is_turn_end(row) { requested = false; }
             }
             cas_mux::SupervisorCli::Codex => {
                 if row["type"] == "response_item" && row["payload"]["type"] == "message" && row["payload"]["role"] == "user" {
                     let text = row["payload"]["content"].as_array().map(|blocks| blocks.iter()
                         .filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
-                    requested = text.trim() == skill || text.trim().strip_prefix('$') == Some(skill);
+                    requested |= text.trim() == skill || text.trim().strip_prefix('$') == Some(skill);
                 }
                 if requested && row["type"] == "event_msg" && row["payload"]["type"] == "task_complete" { return SkillTurn::Completed; }
-                if codex_turn_end_kind(row).is_some() { requested = false; }
+                // A turn killed without an end row must not lend its request to the next one.
+                let started = row["type"] == "event_msg" && matches!(row["payload"]["type"].as_str(), Some("task_started" | "turn_started"));
+                if started || codex_turn_end_kind(row).is_some() { requested = false; }
             }
             cas_mux::SupervisorCli::OpenCode => {
-                if row["type"] == "prompt" { requested = row["text"].as_str().is_some_and(|text| text.trim() == skill); }
+                if row["type"] == "prompt" { requested |= row["text"].as_str().is_some_and(|text| text.trim() == skill); }
                 if row["type"] == "turn_ended" {
                     if requested && row["outcome"] == "succeeded" { return SkillTurn::Completed; }
                     requested = false;
                 }
             }
             cas_mux::SupervisorCli::Agy => {
-                // Only a prompt changes what was asked: a system notice or tool result is mid-turn.
                 if row["type"] == "USER_INPUT" {
                     let text = row["content"].as_str().unwrap_or_default();
-                    requested = typed(text.split_once("<USER_REQUEST>").and_then(|(_, rest)| rest.split_once("</USER_REQUEST>")).map_or(text, |(body, _)| body));
+                    requested |= typed(text.split_once("<USER_REQUEST>").and_then(|(_, rest)| rest.split_once("</USER_REQUEST>")).map_or(text, |(body, _)| body));
                 }
                 if requested && agy_step(row) == AgyStep::TurnEnd { return SkillTurn::Completed; }
                 if row["type"] == "PLANNER_RESPONSE" && row["status"] == "CANCELED" { requested = false; }
             }
             cas_mux::SupervisorCli::Grok => {
                 let update = &row["params"]["update"];
-                // An attached image is its own chunk without text.
-                if update["sessionUpdate"] == "user_message_chunk" && let Some(text) = update["content"]["text"].as_str() { requested = typed(text); }
+                if update["sessionUpdate"] == "user_message_chunk" { requested |= update["content"]["text"].as_str().is_some_and(typed); }
                 if update["sessionUpdate"] == "turn_completed" {
                     // `error` is a turn the provider refused, such as an exhausted balance.
                     if requested && update["stop_reason"].as_str().is_some_and(|reason| !matches!(reason, "cancelled" | "error")) { return SkillTurn::Completed; }
@@ -1459,6 +1462,22 @@ impl FactoryDaemon {
         }
         result
     }
+    /// The page that sent Finish or Standby may be gone, so nothing polls its receipt: read the
+    /// turn itself before its last seen state decides whether another command is admitted.
+    async fn refresh_skill_turns(&mut self) {
+        let Some(cli) = self.app.mux.supervisor().map(|pane| pane.harness()) else { return };
+        let pending: Vec<_> = self.supervisor_commands.records.iter()
+            .filter(|(_, record)| record.receipt.phase == Phase::Submitted)
+            .filter_map(|(owner, record)| Some((owner.clone(), record.at, skill_name(record.receipt.command)?))).collect();
+        for (owner, after, skill) in pending {
+            let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
+            let seen = tokio::task::spawn_blocking(move || finish_observation(&root, &session, &supervisor, cli, after, skill)).await.ok().flatten();
+            let Some(record) = self.supervisor_commands.records.get_mut(&owner) else { continue };
+            record.hook = None;
+            record.turn_running = matches!(seen, Some((Phase::Submitted, _)));
+            if let Some((phase, detail)) = seen { record.receipt.phase = phase; record.receipt.detail = detail; }
+        }
+    }
     async fn dispatch_supervisor_command_inner(&mut self, request: Request, client_ref: String, attribution: MessageAttribution) -> anyhow::Result<DaemonMessage> {
         let device = attribution.device_id.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| anyhow::anyhow!("missing command owner"))?;
         anyhow::ensure!(!client_ref.is_empty() && client_ref.len() <= 128 && client_ref.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'), "Invalid command reference.");
@@ -1470,6 +1489,7 @@ impl FactoryDaemon {
             _ => None,
         };
         if let Some((command, confirmed)) = &run {
+            self.refresh_skill_turns().await;
             // A chooser may have been closed in the native pane after Commander
             // stopped polling its observed receipt. Refresh it before admission.
             let live = self.app.mux.supervisor().filter(|pane| !pane.has_exited()).map(screen);
@@ -1706,8 +1726,7 @@ impl FactoryDaemon {
                         let output = read(&rows, after, shell?.as_str())?;
                         return Some((Phase::Observed, shell_detail(&output, !opencode), super::work_events::redact(&output).chars().take(8 * 1024).collect::<String>()));
                     }
-                    if matches!(command, Command::Finish | Command::Standby) {
-                        let skill = if command == Command::Finish { "finish" } else { "standby" };
+                    if let Some(skill) = skill_name(command) {
                         return finish_observation(&root, &session, &supervisor, cli, after, skill).map(|(phase, detail)| (phase, detail, String::new()));
                     }
                     let detail = if command == Command::Compact && cli == cas_mux::SupervisorCli::OpenCode { opencode_compacted(&root, &session, &supervisor, after) }

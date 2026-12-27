@@ -1,11 +1,8 @@
-// spec: specs/hub-web-fixtures.md
-// seed: e2e/seed.spec.ts
 
 import { test, expect } from "@playwright/test";
 
 test.describe("Conversation question", () => {
   test("Ship with allowlist quick reply records the alternate answer", async ({ page }) => {
-    // 1. From a fresh page, navigate to /?fixture=conversation-ask and locate the pinned gate-run question.
     await page.goto("/?fixture=conversation-ask");
 
     const log = page.getByRole("log");
@@ -18,7 +15,6 @@ test.describe("Conversation question", () => {
     await expect(page.getByRole("button", { name: "Ship with allowlist" })).toBeVisible();
     await expect(log.locator('[aria-label^="You replied:"]')).toHaveCount(0);
 
-    // 2. Click Ship with allowlist once.
     await page.getByRole("button", { name: "Ship with allowlist" }).click();
 
     await expect(log.locator('[aria-label="You replied: Ship with allowlist"]')).toBeVisible();

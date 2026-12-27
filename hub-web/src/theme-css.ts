@@ -33,7 +33,6 @@ export function paintThemeCss(look: ThemeLook | undefined): void {
   else delete root.dataset.themePace;
 }
 
-/** Sets the image of each scheme; styles.css shows the page's own as `--theme-background-image`. */
 export function paintThemeBackground(urls: Record<Scheme, string> | undefined): void {
   const style = document.documentElement.style;
   for (const scheme of ["light", "dark"] as const) {

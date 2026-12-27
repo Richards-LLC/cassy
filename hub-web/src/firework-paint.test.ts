@@ -12,7 +12,6 @@ const shellOf = (more: Partial<Shell> = {}): Shell => ({
   gravity: 1, trail: 0.45, fade: 1500, colours: ["#f14b78", "#12aeb6"], ...more,
 });
 
-/** What a show's frame at `ms` was told to draw, in a 1280 by 800 window. */
 const frameOf = (shells: Shell[], ms = MID_BURST, look = dark): string =>
   framesOf(ctx => paint(ctx, prepare({ shells }, look, 1280, 800), ms));
 

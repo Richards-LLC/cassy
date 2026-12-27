@@ -3,15 +3,10 @@ import { SCOPES, type FleetWorld, type Machine } from "./hub-double";
 import { ATLAS, PELICAN } from "./world";
 import type { Page } from "@playwright/test";
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 const statusView = (page: Page) => page.getByTestId("status-view");
 const grantResult = (page: Page) => statusView(page).getByRole("status", { name: "Write access result", exact: true });
 
-// cas-ab04 (GH #1169 part 2): from a paired device the operator grants the
-// agents on one task write access to a folder outside their worktree, until
-// the task closes, and revokes it. The hub double answers like the hub's
-// device-authenticated POST /v1/sessions/<s>/write-grants.
 const fleet = (): FleetWorld => ({
   agents: [
     { name: "swift-lark-3", status: "active", current_task: "cas-1234", generation: 2 },
@@ -47,8 +42,6 @@ for (const [width, colorScheme, part] of [[1280, "light", false], [390, "dark", 
       await journey.stage("Open Write access on the current task", async () => {
         await rail.getByRole("button", { name: "Write access…" }).click();
         await expect(panel).toBeVisible();
-        // cas-4cf2: a visible title matching the accessible name, what the
-        // grant does, and on a phone where it acts and a close named for it.
         await expect(panel.getByRole("heading", { level: 3, name: "Write access outside the worktree" })).toBeVisible();
         await expect(page.getByRole("form", { name: "Write access outside the worktree" })).toHaveCount(width === 390 ? 0 : 1);
         await expect(panel.getByTestId("write-grant-lead")).toBeVisible();
@@ -88,8 +81,6 @@ for (const [width, colorScheme, part] of [[1280, "light", false], [390, "dark", 
         await reason.fill("INGEST request files");
         await reason.press("Enter");
         const confirm = rail.getByRole("alertdialog", { name: "Confirm write access" });
-        // cas-42c0: Escape backs out of the confirmation to the form, with
-        // focus on Review grant, and sends nothing.
         await expect(confirm).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(confirm).toHaveCount(0);
@@ -98,14 +89,11 @@ for (const [width, colorScheme, part] of [[1280, "light", false], [390, "dark", 
         await page.keyboard.press("Enter");
         await expect(confirm).toContainText(new RegExp("(?=[\\s\\S]*\\~/soundwave\\-config/docs/requests)(?=[\\s\\S]*cas\\-1234)"));
         await expect(confirm.getByRole("button")).toHaveText(["Cancel", "Grant"]);
-        // cas-5020: a keyboard Grant.
         await confirm.getByRole("button", { name: "Grant", exact: true }).focus();
         await page.keyboard.press("Enter");
         const receipt = "Write access granted for cas-1234: /home/operator/soundwave-config/docs/requests (create+edit) until the task closes.";
         await expect(grantResult(page)).toHaveText(receipt);
         await expect(announcer).toHaveText(receipt);
-        // cas-5020: focus lands on the receipt's next action (Revoke…), drawn
-        // with the token focus ring, never on the status line.
         const revoke = panel.getByRole("button", { name: "Revoke…" });
         await expect(revoke).toBeFocused();
         await expect(grantResult(page)).not.toBeFocused();
@@ -124,15 +112,11 @@ for (const [width, colorScheme, part] of [[1280, "light", false], [390, "dark", 
         expect(ring.color).toBe(ring.want.color);
         expect(ring.width).toBe(ring.want.width);
         expect(ring.offset).not.toBe("0px");
-        // cas-06e8: the sent grant leaves no primed form, and the task id in
-        // the receipt stays whole.
         await expect(panel.getByRole("textbox", { name: "Folder" })).toHaveValue("");
         await expect(panel.getByRole("textbox", { name: "Reason" })).toHaveValue("");
         await expect(panel.getByRole("combobox", { name: "Task" })).toHaveValue("cas-1234");
         await expect(grantResult(page).getByText("cas-1234", { exact: true })).toHaveText("cas-1234");
         await expect(grantResult(page).getByText("cas-1234", { exact: true })).toHaveCSS("white-space", "nowrap");
-        // cas-a8d9: compare the receipt with the fade's rendered top, including
-        // the sticky pseudo-element's negative margins inside the rail padding.
         if (width === 1280) {
           await expect.poll(() => grantResult(page).evaluate((line) => {
             const scroller = line.closest(".conversation-context")!;

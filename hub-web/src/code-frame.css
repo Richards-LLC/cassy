@@ -21,7 +21,6 @@
   color: var(--ink-mid);
   font: var(--weight-medium) var(--fs-xs)/var(--line-ui) var(--font-mono);
 }
-/* A frame with every control (a diff: Open in Stage, Wrap, Copy, Source, Expand) wraps them on a phone instead of widening the bubble. */
 .code-frame-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
 .code-frame-actions button {
   min-height: var(--button-height);
@@ -33,15 +32,11 @@
 .code-frame-actions button[aria-pressed="true"] { background: var(--bg-active); color: var(--color-action); }
 .code-frame-content { min-width: 0; max-width: 100%; max-height: 18rem; overflow: auto; }
 .code-frame[data-expanded="true"] > .code-frame-content { max-height: none; }
-/* The cap bounds long source. A rendered diagram is read whole, so none of it is
-   cut and there is nothing to expand or wrap; its source view keeps the cap and
-   both controls. */
 .code-frame-content:has(> :is(.rich-diagram, .rich-live, .rich-deck):not([hidden])) { max-height: none; }
 .code-frame:has(> .code-frame-content > :is(.rich-diagram, .rich-live, .rich-deck):not([hidden])) :is([data-action="wrap"], [data-action="expand"]) { display: none; }
 .code-frame-content > [hidden] { display: none; }
 .code-frame .rich-diagram { margin: 0; }
 .code-frame-actions button:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: calc(-1 * var(--focus-ring-width)); }
-/* Scoped specificity overrides the legacy thread, pinned ask and inbox pre. */
 .code-frame .code-frame-content pre.markdown-code {
   max-width: 100%;
   margin: 0;
@@ -78,13 +73,11 @@
 @media print {
   .code-frame-actions, .code-frame-status { display: none; }
   .code-frame-content { max-height: none; overflow: visible; }
-  /* Paper cannot open "Show diff": a collapsed diff prints its source instead. */
   .code-frame-content:has(> .rich-diff > details:not([open])) > .rich-diff { display: none; }
   .code-frame-content:has(> .rich-diff > details:not([open])) > pre.markdown-code { display: block; }
   .code-frame .code-frame-content pre.markdown-code { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
 }
 
-/* Syntax roles derive from the theme's text roles (link, action, ink, ink2), each measured on every field, and a mix of two of them lies between their contrasts, so every theme repaints the source and keeps it readable; see code-syntax.brief.md. */
 .code-frame {
   --syntax-keyword: var(--color-verdict);
   --syntax-string: color-mix(in oklab, var(--color-action) 60%, var(--ink));

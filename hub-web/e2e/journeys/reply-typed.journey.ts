@@ -2,12 +2,10 @@ import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
 import type { Page } from "@playwright/test";
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 const messageStatus = (page: Page) => page.getByTestId("message-status");
 const turns = (page: Page) => page.getByRole("log").getByTestId("conversation-turn");
 const turn = (page: Page, text: string) => turns(page).filter({ hasText: text });
-// A turn's delivery line (Delivered or Queued for supervisor).
 const deliveryLine = (page: Page, text: string) => turn(page, text).getByTestId("conversation-delivered");
 
 test("HUB-J5 recall sent messages with Up and Down and return to my empty draft (cas-a298)", journeyPart, async ({ page, journey }) => {
@@ -39,7 +37,6 @@ test("HUB-J5 message-only pairing sends without taking pane control (cas-d402)",
   const composer = page.getByRole("textbox", { name: "Your message" });
   const send = page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true });
   const status = messageStatus(page);
-  // A message-only pairing can send without acquiring a terminal input lease.
   let taken = false;
   await page.route(/\/v1\/sessions\/[^/]+\/lease$/, (route) => {
     if (route.request().method() === "POST") { taken = true; return route.fallback(); }
@@ -76,8 +73,6 @@ test("HUB-J5 a revoked send keeps its text and draft and points to re-pairing (c
     await page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true }).click();
     const sent = await outbound;
     await composer.fill("Keep my newer draft too.");
-    // The real handler/wire regression supplies this actionable pairing detail;
-    // here the daemon-error route proves the shared failed-send projection.
     hub.send(PELICAN, { Error: { client_ref: sent.client_ref, message: "This device's pairing is no longer accepted. Pair this device again, then retry." } });
     await expect(bubble).toHaveAttribute("data-state", "error");
     await expect(bubble).toContainText("Keep the refused message.");
@@ -88,7 +83,6 @@ test("HUB-J5 a revoked send keeps its text and draft and points to re-pairing (c
     await expect(composer).toHaveValue("Keep my newer draft too.");
     await expect(messageStatus(page)).toBeVisible();
 
-    // A file-only draft has its own recovery, without overwriting either draft.
     await composer.fill("");
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Attach files", exact: true }).click();
@@ -152,7 +146,6 @@ test("HUB-J5 Send again delivers without taking pane control (cas-d402)", journe
   });
   await journey.stage("The lease lapses; Send again delivers without taking control", async () => {
     lapsed = true;
-    // The next lease read finds this device no longer in control.
     await page.clock.fastForward(30_000);
     await expect.poll(() => taken || page.evaluate(() => document.querySelector(".conversation-send-again") !== null)).toBe(true);
     const resent = hub.nextSend();

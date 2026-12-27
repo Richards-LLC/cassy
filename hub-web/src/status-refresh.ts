@@ -1,4 +1,3 @@
-/** Publish completed session reads in order without waiting for newer flights. */
 export class StatusRefresh {
   private readonly sessions = new Map<string, { next: number; published: number; pending: number }>();
 
@@ -18,7 +17,6 @@ export class StatusRefresh {
     } catch {
       if (publish()) failed();
     } finally {
-      // Keep ordering until every overlapping read has settled, then release it.
       if (--state.pending === 0) this.sessions.delete(key);
     }
   }

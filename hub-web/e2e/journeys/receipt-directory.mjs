@@ -2,7 +2,6 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
-/** Chapter annotation for native pages with a restrictive style-src policy. */
 export async function showRecordingChapter(page, title, { duration = 1000 } = {}) {
   const id = `qa-chapter-${randomUUID()}`;
   await page.evaluate(({ id, title }) => {
@@ -39,8 +38,6 @@ export async function showRecordingChapter(page, title, { duration = 1000 } = {}
   }
 }
 
-// Describe blocks and projects may share a leaf title. Keep a readable prefix,
-// but key the directory by the complete test identity, including long titles.
 export function receiptPartName(title, identity) {
   const prefix = title.replace(/^[A-Z]+-J[0-9]+\s*/, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 79);
@@ -67,8 +64,6 @@ export function claimReceiptDirectory(directory, title, identity) {
   }
   let claimed;
   try { claimed = JSON.parse(readFileSync(owner, 'utf8')); } catch { claimed = undefined; }
-  // Also fence an accidental path collision: only this exact test can retry.
-  // The two-argument API retains title-only ownership for legacy callers.
   if (JSON.stringify(claimed) !== JSON.stringify(expected)) {
     throw new Error(`journey receipt directory already claimed: ${directory}; give extra tests journeyPart and run with a fresh JOURNEY_RECEIPTS directory`);
   }
@@ -77,8 +72,6 @@ export function claimReceiptDirectory(directory, title, identity) {
   }
 }
 
-// Unset is deliberately distinct from an explicitly empty mask list: ordinary
-// worker/CI runs keep their screenshot options, receipt schema and timing.
 export function captureMask(raw) {
   if (raw === undefined) return undefined;
   let value;
@@ -100,6 +93,5 @@ export async function captureStageScreenshot(page, path, masks, maxHtmlBytes) {
     if (!await locator.count()) throw new Error('cannot apply requested capture mask');
     locators.push(locator);
   }
-  // Never catch and fall back to an unmasked screenshot.
   return page.screenshot({ path, mask: locators });
 }

@@ -78,8 +78,6 @@ describe("Commander attention triage queue", () => {
       ticketId: undefined,
     })]);
 
-    // Hub event-stream records derive the ticket while the stored event itself
-    // stays unchanged. Rendering must therefore use card.content.ticketId.
     expect(card.latest.ticketId).toBeUndefined();
     expect(card.content.ticketId).toBe("cas-87e7");
   });
@@ -239,31 +237,22 @@ describe("Commander attention triage queue", () => {
   });
 
   it("collapses a repeating failure into one stored entry instead of one per retry", () => {
-    // A machine retrying every second wrote 26 rows for one outage, inflating
-    // every badge and the local store with the same sentence (cas-b652 D3).
     const first = item({ id: "a1", kind: "hub_disconnected", fingerprint: "soundwave:hub_disconnected", createdAt: "2026-08-15T02:30:00Z" });
     let items = mergeAttentionItem([], first).items;
     let merge = mergeAttentionItem(items, item({ id: "a2", kind: "hub_disconnected", fingerprint: "soundwave:hub_disconnected", createdAt: "2026-08-15T02:30:05Z", detail: "attempt 2" }));
 
     expect(merge.repeat).toBe(true);
     expect(merge.items).toHaveLength(1);
-    // The stored row keeps the original identity, so the local store is
-    // updated rather than grown.
     expect(merge.stored.id).toBe("a1");
     expect(merge.stored.repeatCount).toBe(2);
     expect(merge.stored.firstSeenAt).toBe("2026-08-15T02:30:00Z");
     expect(merge.stored.createdAt).toBe("2026-08-15T02:30:05Z");
     expect(merge.stored.detail).toBe("attempt 2");
-    // One outage counts once in the badge, however many times it retried.
     expect(attentionCounts(merge.items)).toEqual({ critical: 0, warning: 1, info: 0 });
 
-    // The repeat count survives into the card, so "this is still happening"
-    // is not lost by collapsing it.
     merge = mergeAttentionItem(merge.items, item({ id: "a3", kind: "hub_disconnected", fingerprint: "soundwave:hub_disconnected", createdAt: "2026-08-15T02:30:09Z" }));
     expect(merge.stored.repeatCount).toBe(3);
     expect(coalesceAttention(merge.items)[0].count).toBe(3);
-    // The group, the panel summary and the badge all count one outage once;
-    // only the card says it repeated (cas-90d4: "1 event" vs "2" vs "×2").
     expect(groupAttention(merge.items)[0].count).toBe(1);
   });
 
@@ -278,7 +267,6 @@ describe("Commander attention triage queue", () => {
     const other = mergeAttentionItem([item({ id: "a1", fingerprint: "soundwave:auth_loss" })], item({ id: "a2", fingerprint: "soundwave:hub_disconnected" }));
     expect(other.items).toHaveLength(2);
 
-    // Without a fingerprint there is nothing to collapse on, so nothing is lost.
     const unfingerprinted = mergeAttentionItem([item({ id: "a1" })], item({ id: "a2" }));
     expect(unfingerprinted.repeat).toBe(false);
     expect(unfingerprinted.items).toHaveLength(2);

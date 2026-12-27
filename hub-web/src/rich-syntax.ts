@@ -1,4 +1,3 @@
-/** Deliberately lexical: no markup output, language guessing or external grammar. */
 type Kind = "keyword" | "string" | "comment" | "literal";
 interface Token { start: number; end: number; kind: Kind }
 interface Cached { tokens: readonly Token[]; bytes: number }
@@ -23,7 +22,6 @@ function family(language: string): "script" | "json" | "python" | "rust" | "shel
   return language === "json" ? "json" : "script";
 }
 
-/** Offset-only runs avoid keeping a second copy of every colored substring. */
 function tokensFor(source: string, language: string): readonly Token[] | null {
   const mode = family(language.toLowerCase());
   const key = `${mode}\0${source}`;
@@ -36,7 +34,6 @@ function tokensFor(source: string, language: string): readonly Token[] | null {
   const singleQuoted = mode === "shell" ? String.raw`'[^']*(?:'|$)` : mode === "rust"
     ? String.raw`'(?:[^'\\\r\n]|\\(?:u\{[\da-fA-F_]+\}|x[\da-fA-F]{2}|[^\r\n]))'|'[A-Za-z_]\w*`
     : `${mode === "script" ? String.raw`(?<![\w$])` : ""}${String.raw`'(?:[^'\\\r\n]|\\[^\r\n])*(?:'|\\?(?=[\r\n]|$))`}`;
-  // Anchored string bodies contain no nested quantifiers. No recursion.
   const strings = mode === "python"
     ? `${String.raw`"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:[^"\\\r\n]|\\[\s\S])*(?:"|$)`}|${singleQuoted}`
     : `${String.raw`"(?:[^"\\]|\\[\s\S])*(?:"|$)`}|${singleQuoted}|${String.raw`\x60(?:[^\x60\\]|\\[\s\S])*(?:\x60|$)`}`;
@@ -54,8 +51,6 @@ function tokensFor(source: string, language: string): readonly Token[] | null {
     if (tokens.length === SYNTAX_LIMITS.spans) return null;
     tokens.push({ start: match.index!, end: match.index! + word.length, kind });
   }
-  // Conservative heap accounting: UTF-16 key + 96 bytes/run + Map/object
-  // allowance, rather than presenting raw source bytes as actual heap use.
   const bytes = key.length * 2 + tokens.length * 96 + 128;
   if (bytes > SYNTAX_LIMITS.cacheBytes) return tokens;
   while (cache.size && (cacheBytes + bytes > SYNTAX_LIMITS.cacheBytes || cache.size >= SYNTAX_LIMITS.cacheEntries)) {
@@ -78,7 +73,7 @@ function endpoint(code: HTMLElement, node: Node | null, offset: number): Endpoin
 }
 function resolveEndpoint(code: HTMLElement, saved: Endpoint): Endpoint {
   if (saved.sourceOffset === undefined) return saved;
-  const walker = code.ownerDocument.createTreeWalker(code, 4 /* SHOW_TEXT */);
+  const walker = code.ownerDocument.createTreeWalker(code, 4 );
   let remaining = saved.sourceOffset;
   let node: Node | null;
   while ((node = walker.nextNode())) {
@@ -88,7 +83,6 @@ function resolveEndpoint(code: HTMLElement, saved: Endpoint): Endpoint {
   return { node: code, offset: code.childNodes.length };
 }
 
-/** Returns an honest fallback reason; throws before mutation if tokenization fails. */
 export function highlightCode(pre: HTMLPreElement, language: string): string | undefined {
   const code = pre.querySelector("code");
   if (!code) return "colors unavailable";
@@ -109,8 +103,6 @@ export function highlightCode(pre: HTMLPreElement, language: string): string | u
     cursor = end;
   }
   fragment.append(document.createTextNode(source.slice(cursor)));
-  // Read the selection immediately before painting, after asynchronous loading.
-  // Restore both endpoints, including direction and selections crossing a frame.
   const selection = document.getSelection();
   const anchor = endpoint(code, selection?.anchorNode ?? null, selection?.anchorOffset ?? 0);
   const focus = endpoint(code, selection?.focusNode ?? null, selection?.focusOffset ?? 0);

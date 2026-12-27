@@ -1,6 +1,5 @@
 import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 
-/** Observe DOM writes in the real bundle; no product debug hook or timer. */
 export async function installDraftDiagnostic(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const ids = new WeakMap<HTMLTextAreaElement, number>();
@@ -15,8 +14,6 @@ export async function installDraftDiagnostic(page: Page): Promise<void> {
     let lastRenderReason: unknown;
     let lastValueWrite: unknown;
     let lastInput: unknown;
-    // The render reason is its actual bundle caller stack, including function
-    // names and file:line:column, rather than an inferred network event.
     const html = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML")!;
     Object.defineProperty(Element.prototype, "innerHTML", { ...html, set(value: string) {
       if (this.id === "app") lastRenderReason = {
@@ -45,7 +42,6 @@ export async function installDraftDiagnostic(page: Page): Promise<void> {
   });
 }
 
-/** A mismatch keeps the failure red and makes its trace explain the DOM loss. */
 export async function expectDraft(page: Page, field: Locator, expected: string, testInfo: TestInfo): Promise<void> {
   try {
     await expect(field).toHaveValue(expected);

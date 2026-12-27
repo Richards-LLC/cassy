@@ -43,8 +43,6 @@ test('project selection starts only the servers consumed by the selected tests',
   `);
   for (const [args, expected] of [
     [['--project=journeys'], ['journeys']],
-    // An equals-form option consumes one value; this positional spec filter
-    // must not also select the chromium project.
     [['--project=journeys', 'chromium'], ['journeys']],
     [['--project', 'chromium'], ['fixtures']],
     [['--project=JOUR*'], ['journeys']],
@@ -52,8 +50,6 @@ test('project selection starts only the servers consumed by the selected tests',
   ]) {
     await writeFile(selected, '');
     const child = spawn(process.execPath, [playwrightCli, 'test', '--config', config, ...args], {
-      // These server doubles do not consume a snapshot; keep config loading
-      // on journey-eval's prebuilt path rather than building the real checkout.
       cwd: hubRoot, env: { ...process.env, CI: '1', JOURNEY_BUILD_MANIFEST: join(root, 'unused-manifest.json') }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';

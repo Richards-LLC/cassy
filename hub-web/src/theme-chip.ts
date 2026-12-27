@@ -12,16 +12,6 @@ function span(className: string, text = ""): HTMLSpanElement {
   return node;
 }
 
-/**
- * The list header's look control: a swatch of the look's action colour with its
- * name over who set it and why, which opens Appearance, and one step back when
- * there is a previous look. The name button still reads "Theme: …" aloud.
- * Tank Mode is in the group whenever the caller offers it and drawn only while
- * a scene shows (styles.css `html[data-scene]`), so a scene that mounts later
- * needs no repaint.
- * With no applied look it names the default colourway as "default", not as
- * something the operator set.
- */
 export function paintThemeChip(chip: HTMLElement, applied: AppliedTheme | undefined, on: { open: () => void; tank?: () => void; revert?: () => void }, note?: string): void {
   const unset = !applied || applied === DEFAULT_LOOK;
   const look = applied ?? DEFAULT_LOOK;

@@ -5,7 +5,6 @@ import { gridPlaceholder, threadBeforePanes } from "./early-thread";
 
 const at = (hh: number, mm: number) => new Date(2026, 9, 2, hh, mm).getTime();
 
-/** A thread as a reload leaves it: only what this browser kept (cas-e7b1). */
 function keptThread(): ConversationHistory {
   const history = new ConversationHistory();
   history.restorePending([{ id: "held", target: "sup", text: "Send this when it's back", state: "held", at: at(9, 0), heldAt: at(9, 0) }], at(9, 1));
@@ -42,7 +41,6 @@ describe("reading the grid's placeholder (cas-fc2c)", () => {
     expect(gridPlaceholder(grid('<div class="conversation-mount conversation-early"></div><div class="empty conversation-opening"></div>'))).toBe("connecting");
     expect(gridPlaceholder(grid('<div class="empty empty-pane-slot"></div>'))).toBe("no-panes");
     expect(gridPlaceholder(grid('<div class="conversation-mount conversation-thread-slot"></div>'))).toBe("none");
-    // Only the grid's own child counts: the thread's own empty state in its slot does not.
     expect(gridPlaceholder(grid('<div class="conversation-mount conversation-thread-slot"><div class="empty"></div></div>'))).toBe("none");
   });
 });

@@ -1,12 +1,3 @@
-// Deterministic builder of the cas-src envelope interop fixture (cas-9b7d S0).
-//
-// crates/cas-operator-crypto/tests/fixtures/cas-operator-envelope-interop.json
-// is written by `UPDATE_OPERATOR_ENVELOPE_FIXTURE=1 npx vitest run
-// src/inbox/hpke.test.ts`. Every key, ephemeral key, content key and nonce is
-// derived from a fixed label, so the Rust test reseals the same inputs with the
-// `hpke` crate and must reproduce every byte; vitest asserts the committed file
-// equals a fresh build.
-
 import {
   COMMAND_INFO,
   EVENT_KEY_INFO,
@@ -52,8 +43,6 @@ export const ENVELOPE_FIXTURE_COMMAND_IDS: CommandIds = {
   machineKeyId: "kid-fixture-cmd-0001",
 };
 
-// Plaintext shapes are owned by the S2/S4 slices; the crypto layer treats them
-// as opaque bytes. Non-ASCII content proves UTF-8 bytes round-trip unchanged.
 const EVENT_PLAINTEXT = JSON.stringify({
   type: "cas.operator.turn",
   v: 1,

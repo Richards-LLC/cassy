@@ -1,12 +1,3 @@
-// The Operator inbox dialog (cas-9b7d S3): read retained supervisor messages
-// from every enrolled machine with no hub reachable, and queue a reply for a
-// machine that is off.
-//
-// It lives outside #app, so the shell's rebuilds never replace it, and it is
-// built with DOM nodes and textContent only; supervisor text goes through the
-// safe markdown renderer. Copy follows docs/design: plain words first, the
-// consequence before the mechanism.
-
 import "./inbox-view.css";
 import { announce } from "../live-region";
 import { bindModal, dismissModal, openModal } from "../modal";
@@ -22,7 +13,6 @@ import { presenceLabel, presenceNotices } from "./presence";
 
 export interface InboxViewDeps {
   defaultLabel: string;
-  /** Called when the operator opens a thread of a paired machine. */
   onOpenPaired?: (hubId: string, session: string) => void;
 }
 
@@ -48,8 +38,6 @@ function presenceTimestamp(value: string): string {
   return age === "now" ? age : `${age} ago`;
 }
 
-/** QA F03: envelopes refused on open or verification are kept for replay
- * coverage and never shown; the operator still learns that they exist. */
 export function unverifiedCount(snapshot: InboxSnapshot): number {
   return snapshot.events.filter((event) => event.verification !== "verified").length;
 }
@@ -60,7 +48,6 @@ export function withheldCopy(count: number): string {
     : `${count} messages couldn’t be verified, so they aren’t shown.`;
 }
 
-/** QA F01: the reply's trust state is a state line, not metadata. */
 function commandStateMarkup(state: CommandState, machine?: string): HTMLElement {
   return el("span", { class: "operator-inbox-command-state", "data-testid": "operator-inbox-command-state", "data-state": state }, commandStatusLabel(state, machine));
 }
@@ -100,7 +87,6 @@ export class InboxView {
   private busy = false;
   private status = "";
   private statusError = false;
-  /** The drawn body; the dialog's announcer region sits beside it and survives every redraw. */
   private body?: HTMLElement;
   private readonly replyDrafts = new Map<string, string>();
 
@@ -119,8 +105,6 @@ export class InboxView {
 
   async open(): Promise<void> {
     if (!this.dialog.open) {
-      // Heading and Close exist before it opens, so its name resolves and focus
-      // lands on a control, not on an empty dialog, while the snapshot loads.
       if (!this.body) {
         this.body = el("section", { class: "operator-inbox-body" });
         this.body.append(this.headingMarkup());
@@ -217,8 +201,6 @@ export class InboxView {
     if (this.body?.parentElement === this.dialog) this.body.replaceWith(body);
     else this.dialog.prepend(body);
     this.body = body;
-    // Spoken from the dialog's own persistent region, not from a node built filled
-    // inside the redraw (cas-5e11); the same text is not spoken again.
     announce(this.status, { assertive: this.statusError });
     for (const details of this.dialog.querySelectorAll<HTMLDetailsElement>(".machine-presence details")) details.open = expanded.has(details.id);
     if (focusedId) {
@@ -246,13 +228,11 @@ export class InboxView {
     if (state.kind === "revoked" || state.kind === "unavailable") section.append(el("p", { class: "operator-inbox-warning" }, state.reason));
     section.append(
       el("p", { class: "operator-inbox-lead", "data-testid": "operator-inbox-lead" }, "Read your supervisors’ messages here even when their machines are off, and leave a reply for when they’re back."),
-      // cas-97d58 F21: one brand, and plainly who can read the messages.
       el("p", { class: "operator-inbox-disclosure", "data-testid": "operator-inbox-disclosure" }, "Your Cassy Cloud account approves this browser. Cassy Cloud keeps messages for 90 days, encrypted when stored and sent. It holds the keys, so Cassy Cloud can read them as well as you: this isn’t end-to-end encryption."),
     );
     const name = field(document, { kind: "identifier", id: "operator-inbox-label", name: "label", label: "Name this browser", enter: "go", value: this.deps.defaultLabel, attrs: { maxlength: "80" } });
     const input = name.control;
     section.append(name.root);
-    // QA F02: Enter in "Name this browser" signs in, like the button.
     const signIn = el("button", { id: "operator-inbox-signin", type: "submit", class: "primary" }, this.busy ? "Signing in…" : "Sign in");
     section.onsubmit = (event) => {
       event.preventDefault();
@@ -270,7 +250,6 @@ export class InboxView {
     section.append(el("div", { class: "pair-code operator-inbox-code", "aria-label": "Sign-in code" }, state.userCode));
     const link = el("a", { href: state.approvalUrl, target: "_blank", rel: "noopener noreferrer", class: "button primary", id: "operator-inbox-approve-link" }, "Approve on Cassy Cloud");
     section.append(link);
-    // cas-97d58 F21: the command-line route is for engineers; it stays one tap away.
     const other = el("details", { class: "operator-inbox-cli" });
     other.append(el("summary", {}, "Approve from an enrolled machine instead"));
     const command = el("p", {}, "On a machine already enrolled, run ");
@@ -342,7 +321,6 @@ export class InboxView {
     section.append(back, el("h3", {}, `${thread.machineLabel} · ${codename(thread.session)}`));
     const log = el("ol", { class: "operator-inbox-turns", "aria-label": `Messages with ${codename(thread.session)}` });
     const commands = new Map((this.snapshot?.commands ?? []).map((command) => [command.commandId, command]));
-    // Like the Conversations thread, a run of turns by one author is named once.
     let previousAuthor: string | null = null;
     const author = (name: string): HTMLElement[] => {
       const first = name !== previousAuthor;
@@ -365,7 +343,6 @@ export class InboxView {
       item.append(el("time", { datetime: turn.at }, relativeTimestamp(turn.at)));
       log.append(item);
     }
-    // This device's own queued messages that have not replayed back yet.
     for (const command of this.snapshot?.commands ?? []) {
       if (command.hubId !== thread.hubId || command.sessionName !== thread.session) continue;
       if (thread.turns.some((turn) => turn.kind === "command" && turn.commandId === command.commandId)) continue;
@@ -505,9 +482,6 @@ export class InboxView {
     if (!machine || !granted) {
       form.append(el("p", { class: "operator-inbox-hint" }, !machine
         ? "This machine is not enrolled for offline replies."
-        // cas-d043 G05: what replying takes, and what signing out costs. A
-        // grant's reply access is fixed when it is approved; asking for it in
-        // place needs Cassy Cloud to upgrade a grant, which it cannot yet.
         : "This browser can read this conversation but not reply. To reply from it, sign out of the inbox, sign in again and allow replies when you approve it. Signing out removes the messages kept in this browser."));
       const upgrades = this.snapshot?.replyGrants;
       if (machine && upgrades?.supported) {

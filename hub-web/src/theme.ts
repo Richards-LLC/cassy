@@ -1,9 +1,3 @@
-/**
- * Commander's theme: the hub's wire shape, a strict reader, and the controller
- * that keeps this browser on one look across every machine it is paired with
- * (docs/design/hub-web/agent-themes.md §1, §6, §8). The wire contract is
- * cas-cli/src/theme/store.rs; nothing here redefines it.
- */
 import { colourwayPreference, COLOURWAYS, DEFAULT_COLOURWAY, isColourway, setColourway, setCustomTheme, type Colourway } from "./scheme";
 import type { SceneLayer } from "./scene-layer";
 import type { FleetTask } from "./fleet-ops";
@@ -22,15 +16,11 @@ export interface SolvedTheme {
   radius: { container: number; control: number; tag: number };
   shadow: string;
   motion: { pace: string; easing: string; effects: string[] };
-  /** Shape, type, density, depth, motion and icon knobs (theme-surface.ts), and the same knobs set on one named part. */
   surface?: SurfaceMap;
   parts?: PartsMap;
   css?: string;
-  /** One still, or one for each scheme. */
   background?: Background | Record<"light" | "dark", Background>;
-  /** One self-contained HTML document the hub serves to a sandboxed frame behind the panels (cas-0625). */
   scene?: string;
-  /** Only the opaque frame consumes the bundle. The controller needs its presence for load timing. */
   hasSceneAssets?: boolean;
 }
 export type Choice = { colourway: Colourway } | { custom: SolvedTheme };
@@ -130,14 +120,12 @@ function parseSolvedChoice(custom: unknown): Choice | undefined {
   return solved && { custom: solved };
 }
 
-/** A solved theme off the wire or a query string, or a thrown refusal. */
 export function parseSolvedTheme(value: unknown): SolvedTheme {
   const solved = parseSolved(value);
   if (!solved) throw new Error("not a solved theme this build can apply");
   return solved;
 }
 
-/** A hub's theme state, or undefined when its shape is wrong: a bad answer never replaces a good one. */
 export function parseThemeState(value: unknown): ThemeState | undefined {
   if (!isRecord(value) || !Number.isInteger(value.revision) || (value.revision as number) < 0) return undefined;
   if (value.set_at !== null && !isTime(value.set_at)) return undefined;
@@ -150,7 +138,6 @@ export function parseThemeState(value: unknown): ThemeState | undefined {
   };
 }
 
-/** The allow-listed properties of a solved theme, ready for theme-paint. */
 export function themeProperties(theme: SolvedTheme): ThemeProperties {
   const { shadow, backdrop } = OVERLAYS[theme.shadow];
   const [chrome, reveal] = PACES[theme.motion.pace];
@@ -160,34 +147,27 @@ export function themeProperties(theme: SolvedTheme): ThemeProperties {
     "--radius-container": `${theme.radius.container}px`, "--radius-control": `${theme.radius.control}px`, "--radius-tag": `${theme.radius.tag}px`,
     "--shadow-overlay": shadow, "--overlay-backdrop": backdrop,
     "--theme-motion-chrome": `${chrome}ms`, "--theme-motion-reveal": `${reveal}ms`, "--theme-motion-easing": EASINGS[theme.motion.easing],
-    // A surface knob replaces the legacy field it names, except that pace still holds motion at zero.
     ...Object.fromEntries(surfaceProperties(theme.surface).filter(([name]) => !(still && name.startsWith("--theme-motion-")))),
   };
 }
 
-/** What a theme paints beyond the property map: its parts' rules, then its own CSS. */
 export function themeLook(theme: SolvedTheme): ThemeLook | undefined {
   const css = partsCss(theme.parts) + (theme.css ?? "");
   return css ? { css, still: theme.motion.pace === "still" } : undefined;
 }
 
 export const choiceName = (choice: Choice): string => "custom" in choice ? choice.custom.name : COLOURWAYS.find(({ key }) => key === choice.colourway)?.name ?? choice.colourway;
-/** Who put a look there, always in words; the operator's own choice reads "you". */
 export const authorLabel = (applied: AppliedTheme): string => applied.author.name === "operator" ? "you" : applied.author.name;
-/** "Forest night · agile-hawk-33 · mood": the verdict line and the header chip say the same thing. */
 export const themeVerdict = (applied: AppliedTheme | undefined): string =>
   applied ? `${choiceName(applied.choice)} · ${authorLabel(applied)} · ${applied.intent}` : `${COLOURWAYS[0].name} · default`;
-/** One step back, or from a first look to the default: the machine falls back to it when no earlier entry exists. The default alone has nowhere to go. */
 const canRevert = (history: readonly AppliedTheme[]): boolean =>
   history.length > 1 || (history.length === 1 && !("colourway" in history[0]!.choice && history[0]!.choice.colourway === DEFAULT_COLOURWAY));
 const choiceKey = (applied: AppliedTheme): string => "custom" in applied.choice ? `custom:${applied.id}` : `colourway:${applied.choice.colourway}`;
 
 export interface ThemeHost {
-  /** Machines this browser can reach right now. */
   hubs(): string[];
   read(hub: string): Promise<unknown>;
   image(hub: string, id: string): Promise<Blob>;
-  /** A short-lived URL on that machine for the theme's scene, or undefined when it has none. */
   scene(hub: string, id: string): Promise<string | undefined>;
   write(hub: string, body: Record<string, unknown>): Promise<unknown>;
   revert(hub: string, to: "previous" | "default"): Promise<unknown>;
@@ -227,20 +207,16 @@ function libraryEntry(value: unknown): LibraryEntry {
 }
 
 export interface ThemeSnapshot {
-  /** The look on screen and who put it there; undefined until something has painted. */
   look?: AppliedTheme;
   history: AppliedTheme[];
   owner: "operator" | "open";
   moodThemes: boolean;
-  /** Reachable machines: with none, a choice applies on this device only. */
   hubs: number;
   canRevert: boolean;
-  /** The scene overran its budget or stopped answering and was taken away: the header says so. */
   scenePaused: boolean;
 }
 
-/** The operator's last choice on this device, held until every reachable machine has it. */
-interface Pending { colourway: Colourway; viaRevert: boolean; at: number; /** Machines that took it, and their `set_at` right after. */ done: Map<string, string | null> }
+interface Pending { colourway: Colourway; viaRevert: boolean; at: number;  done: Map<string, string | null> }
 export const DEFAULT_LOOK: AppliedTheme = { id: DEFAULT_COLOURWAY, choice: { colourway: DEFAULT_COLOURWAY }, author: { name: "operator", role: "operator" }, intent: "manual", set_at: new Date(0).toISOString() };
 
 export class ThemeController {
@@ -252,7 +228,6 @@ export class ThemeController {
   private scene?: SceneLayer;
   private scenePaused = false;
   private lookRun = 0;
-  /** What the shown look could not fetch; the next answer from a machine tries again. */
   private unloaded: Array<() => void> = [];
   private sceneNeedsYou = 0;
   private readonly sceneMerges = new Map<string, Map<string, { at: number; count: number }>>();
@@ -263,9 +238,6 @@ export class ThemeController {
     this.scene?.setNeedsYou(count);
   }
 
-  /** The status producer's Git-backed epic receipt survives a child's close.
-   * Seed each epic silently; only a newer merge observed on this page is an event.
-   * Names, ids and timestamps stay here, outside the frame's fixed wire schema. */
   observeSceneMerges(hub: string, epics: readonly Pick<FleetTask, "id" | "progress">[], tasks: readonly Pick<FleetTask, "id" | "delivery_state" | "epic_id">[]): void {
     let landed = false;
     const receipts = this.sceneMerges.get(hub) ?? new Map<string, { at: number; count: number }>();
@@ -277,17 +249,15 @@ export class ThemeController {
     };
     for (const epic of epics) {
       const receipt = epic.progress?.last_merged_at;
-      if (receipt !== null && typeof receipt !== "string") continue; // An old daemon has no merge evidence.
+      if (receipt !== null && typeof receipt !== "string") continue;
       const at = receipt === null ? 0 : instant(receipt);
       if (!Number.isFinite(at)) continue;
       const count = epic.progress?.merged;
       if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) continue;
       observe("epic", epic.id, at, count);
     }
-    // Standalone deliveries have the same Git-backed state but no epic receipt.
     for (const task of tasks) if (!task.epic_id) observe("task", task.id, 0, task.delivery_state === "merged" ? 1 : 0);
     this.sceneMerges.set(hub, receipts);
-    // Session snapshots on one machine interleave. Keep recent receipts across snapshots, bounded.
     while (receipts.size > 512) receipts.delete(receipts.keys().next().value!);
     const liveHubs = new Set(this.host.hubs());
     for (const key of this.sceneMerges.keys()) if (!liveHubs.has(key)) this.sceneMerges.delete(key);
@@ -307,7 +277,6 @@ export class ThemeController {
     };
   }
 
-  /** A machine went live, or its theme changed: read it once per revision, then settle. */
   async sync(hub: string, announced?: unknown): Promise<void> {
     const revision = isRecord(announced) ? announced.revision : undefined;
     if (typeof revision === "number" && revision <= (this.states.get(hub)?.revision ?? -1)) return;
@@ -320,19 +289,16 @@ export class ThemeController {
     if (this.states.delete(hub)) this.settle();
   }
 
-  /** The operator picks a built-in colourway: paint now, then write every reachable machine. */
   async chooseColourway(colourway: Colourway): Promise<void> {
     this.local({ colourway, viaRevert: false, at: Date.now(), done: new Map() });
     await this.fan(hub => this.host.write(hub, { colourway }));
   }
 
-  /** Ctrl/Cmd+Alt+0 and the Default button: the default look on this device at once, even with no machine. */
   async restoreDefault(): Promise<void> {
     this.local({ colourway: DEFAULT_COLOURWAY, viaRevert: true, at: Date.now(), done: new Map() });
     await this.fan(hub => this.host.revert(hub, "default"));
   }
 
-  /** Re-apply a history entry. Only machines that kept it accept it; the rest refuse and stay as they were. */
   async applyHistory(id: string): Promise<void> {
     const entry = this.reference()?.history.find(item => item.id === id);
     if (!entry) return;
@@ -342,7 +308,6 @@ export class ThemeController {
     this.settle();
   }
 
-  /** Back one step on the machine that holds the newest theme. */
   async revertPrevious(): Promise<void> {
     const hub = this.leader()?.hub;
     if (hub) await this.fan(target => this.host.revert(target, "previous"), [hub]);
@@ -359,7 +324,6 @@ export class ThemeController {
   async library(signal: AbortSignal): Promise<LibraryCatalog> {
     const hubs = this.host.hubs();
     const current = this.leader()?.hub;
-    // The hub that owns the displayed look can update its applied name too.
     const ordered = current && hubs.includes(current) ? [current, ...hubs.filter(hub => hub !== current)] : hubs;
     for (const hub of ordered) {
       try {
@@ -416,12 +380,11 @@ export class ThemeController {
         const next = parseThemeState(await call(hub));
         pending?.done.set(hub, next?.set_at ?? null);
         this.ingest(hub, next);
-      } catch { /* Unreachable now, or this machine refused: the next sync settles it. */ }
+      } catch {  }
     }));
     this.emit();
   }
 
-  /** Push the operator's last choice to a machine that has not seen it, while it is still the newest look. */
   private async flush(hub: string): Promise<void> {
     const pending = this.pending, state = this.states.get(hub);
     if (!pending || !state || pending.done.has(hub)) return;
@@ -429,7 +392,6 @@ export class ThemeController {
     await this.fan(target => pending.viaRevert ? this.host.revert(target, "default") : this.host.write(target, { colourway: pending.colourway }), [hub]);
   }
 
-  /** Each revision applies once; an answer that is older, or mis-shaped, changes nothing. */
   private ingest(hub: string, next: ThemeState | undefined): void {
     if (next) for (const again of this.unloaded.splice(0)) again();
     if (!next || next.revision <= (this.states.get(hub)?.revision ?? -1)) return;
@@ -451,14 +413,11 @@ export class ThemeController {
     return hub ? this.states.get(hub) : this.states.values().next().value;
   }
 
-  /** The newest `set_at` across machines wins; the operator's own unwritten choice counts as one. */
   private settle(): void {
     const hubs = this.host.hubs();
     const pending = this.pending;
-    // A machine that changed its look after the choice (or after taking it) has moved on: the choice is no longer the newest look.
     if (pending && [...this.states].some(([hub, state]) => pending.done.has(hub) ? state.set_at !== pending.done.get(hub) : state.current && instant(state.current.set_at) > pending.at)) this.pending = undefined;
     const read = hubs.every(hub => this.states.has(hub));
-    // A page that boots on an old local colourway hands it to machines that have no theme yet.
     if (!this.pending && hubs.length > 0 && read && !customActive() && colourwayPreference() !== DEFAULT_COLOURWAY
       && hubs.every(hub => !this.states.get(hub)?.current)) this.pending = { colourway: colourwayPreference(), viaRevert: false, at: 0, done: new Map() };
     const leader = this.leader();
@@ -475,7 +434,6 @@ export class ThemeController {
     const crossfade = this.painted !== undefined && "custom" in applied.choice && applied.choice.custom.motion.effects.includes("crossfade");
     this.painted = key;
     paintThemeBackground(undefined);
-    // A look change ends any scene, mounted or still being fetched: Revert and every other theme leave none behind.
     const run = ++this.lookRun;
     this.unloaded = [];
     this.scene?.remove();
@@ -500,7 +458,6 @@ export class ThemeController {
     });
   }
 
-  /** Fetches part of the look painted by `run` from the machine that holds it, and keeps a failure for `ingest` to retry. */
   private load(run: number, part: (hub: string) => Promise<void>): void {
     const hub = this.leader()?.hub;
     if (!hub) return;

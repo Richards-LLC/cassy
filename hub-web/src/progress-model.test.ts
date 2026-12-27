@@ -55,7 +55,6 @@ it("scopes server-shaped project epics to the supervisor and keeps the full boar
   expect(releaseProgress(epics, "closed", tasks, supervisors)?.id).toBe("release");
   expect(releaseProgress(epics.filter(epic => ["other", "closed", "cancelled"].includes(epic.id)), null, tasks, supervisors)).toBeUndefined();
   expect(taskGroups(tasks, [], [], false, supervisors).flatMap(group => group.tasks)).toEqual([]);
-  // cas-c071: the card's blocked count is the train's; a parked backlog is not its alarm.
   const board = [...tasks, { id: "parked", epic_id: "other", status: "Blocked" }, { id: "loose", status: "Blocked" }];
   expect(projectStatusLine({ epics, focused_epic: "release", tasks_in_progress: board }, supervisors)?.blocked).toEqual(["blocked"]);
   expect(projectStatusLine({ epics: epics.filter(epic => epic.id === "other"), tasks_in_progress: board }, supervisors)?.blocked).toEqual([]);
@@ -100,7 +99,6 @@ it("keeps Live epics to the selected project across machines, titled, deduplicat
     source("prowl", { project: "gabber", session: "gabber", epics: [{ id: "foreign", title: "Gabber epic", status: "in_progress" }], tasks: [{ id: "g", epic_id: "foreign", status: "in_progress" }] }),
   ], "cas-src", "train");
   expect(epicTitle({ title: "EPIC: Conversational search" })).toBe("Conversational search");
-  // Blocked first, then most in flight; the train, untitled, closed and foreign epics never appear.
   expect(live.map(epic => [epic.key, epic.title])).toEqual([["blocked", "Blocked work"], ["busy", "Busy"], ["shared", "Commander rail"], ["quiet", "Someday"]]);
   const shared = live[2]!;
   expect(shared.machines).toEqual(["prowl", "soundwave"]);

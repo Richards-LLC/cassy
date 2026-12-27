@@ -53,8 +53,6 @@ describe('the machine that is not connected comes first and the footer names it 
   const fleet = [live('atlas', 'Atlas · Linux'), live('studio', 'Studio Mac · macOS'), shed, live('forge', 'Forge · Linux')];
 
 
-  // cas-cae9: the outage words lead and the name follows, so the phone
-  // footer's end ellipsis shortens the name, never the verb.
 
   it('keeps a long name whole in the title and safe as text (cas-0739 QA round 1)', () => {
     const footer = document.createElement('div');
@@ -64,7 +62,6 @@ describe('the machine that is not connected comes first and the footer names it 
     expect(state.textContent).toContain("/b");
     expect(state.title).toBe(state.textContent);
     expect(state.querySelector('b')).toBeNull();
-    // The label and the state are separate spans, so CSS can let the state yield.
     expect([...footer.querySelector('#paired-machines-toggle')!.children].map((child) => child.className)).toEqual(['pairing-dot partial', '', 'machine-badge-state']);
   });
 
@@ -119,10 +116,8 @@ describe('an overlong machine label on the phone footer (cas-c19d)', () => {
     expect(label).toContain('min-width: 0');
     expect(label).toContain('text-overflow: ellipsis');
     expect(label).toContain('overflow: hidden');
-    // The state still gives way first: its shrink weight dwarfs the label's.
     const state = rule('  .conversation-sidebar #paired-machines-toggle .machine-badge-state');
     expect(state).toContain('flex: 1 1000 auto');
-    // ...but never below a 4em stub, so an overlong name cannot hide it entirely.
     expect(state).toContain('min-width: 4em');
   });
 });
@@ -145,7 +140,6 @@ describe('fleet permissions on a paired machine (cas-d382)', () => {
     expect(block.getAttribute('aria-label')).toBeTruthy();
     const manage = block.querySelector<HTMLElement>('[data-permission="manage"]')!;
     expect(manage.querySelector('.fleet-permission-name')?.textContent).toBeTruthy();
-    // cas-ba64: explain the additional use after naming the missing permission.
     expect(manage.querySelector('.fleet-permission-also')?.textContent).toBeTruthy();
     expect(block.querySelector('[data-permission="operate"] .fleet-permission-also')).toBeNull();
     expect(manage.querySelector('.fleet-permission-state')?.textContent).toBeTruthy();
@@ -158,7 +152,6 @@ describe('fleet permissions on a paired machine (cas-d382)', () => {
     expect(manage.querySelector('code')?.textContent).toBe(command);
     manage.querySelector<HTMLButtonElement>('.fleet-permission-copy')!.click();
     expect(copy).toHaveBeenCalledWith(command);
-    // A control pairing may allow managing workers itself: two presses, then the grant.
     const operate = block.querySelector<HTMLElement>('[data-permission="operate"]')!;
     expect(operate.querySelector('.fleet-permission-state')?.textContent).toBeTruthy();
     const button = operate.querySelector<HTMLButtonElement>('.fleet-permission-allow')!;
@@ -193,7 +186,6 @@ describe('fleet permissions on a paired machine (cas-d382)', () => {
     copy.focus();
     renderPairedMachines(container, [{ ...row(CONTROL), lastSeen: 'Last seen now' }], async () => undefined);
     expect(document.activeElement).toBe(copy);
-    // A read-only pairing cannot allow it itself: the command instead.
     renderPairedMachines(container, [row(['machine-read', 'session-read', 'pane-read'])], async () => undefined);
     const operate = container.querySelector<HTMLElement>('[data-permission="operate"]')!;
     expect(operate.querySelector('.fleet-permission-allow')).toBeNull();

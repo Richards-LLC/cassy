@@ -120,12 +120,6 @@ export class EpochKeyError extends Error {
   }
 }
 
-/**
- * Fetch and unwrap every retained epoch key of the current feed generation
- * (§6.4). Each wrap is accepted only with a verified manifest naming this
- * account, generation and epoch; the policy version may never go down. An
- * epoch listed in `unavailable_epochs` is reported, not invented.
- */
 export async function refreshEpochKeys(
   client: OperatorClient,
   store: InboxStore,

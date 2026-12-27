@@ -1,10 +1,3 @@
-// Hub protocol double for the user-journey suite.
-//
-// The page under test is the production bundle (hub-web/dist). Everything the
-// bundle says to a machine's hub (HTTPS on https://<id>.test, WebSockets) and
-// to the pairing relay is answered here, at the network boundary. Payload
-// shapes follow the hub wire types in src/types.ts and the relay contract in
-// src/pairing-relay.ts. Evidence label: "real-bundle, protocol-double".
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 import { runtime } from "./hub-double-runtime";
 import { journeyStamp } from "./clock";
@@ -15,7 +8,6 @@ import { commandList, modelCatalog, modelReceipt } from "./controls-world";
 export const LATEST_RELEASE_URL = "https://api.github.com/repos/Richards-LLC/cassy/releases/latest";
 
 export const RELAY = "https://petra-stella-cloud.vercel.app";
-/** The hub's visual page policy, the very file it embeds (cas-3aff). */
 const VISUAL_PAGE_CSP = runtime.visualPageCsp;
 /** What the hub lets a page do; Commander's frame must grant exactly the same. */
 export const PAGE_SANDBOX = /^sandbox ([^;]+);/.exec(VISUAL_PAGE_CSP)?.[1] ?? "";
@@ -34,36 +26,25 @@ export type Session = {
   started_at?: string;
   dismissed?: boolean;
   dormant?: boolean;
-  /** Parked by /standby: set when the daemon observes the standby command, cleared by the operator's next message (cas-0699). */
   standby?: boolean;
-  /** The session's newest queue row (cas-55a4), as the hub catalog reports it. */
   last_activity_at?: string;
   last_activity?: string;
-  /** The project's Cassy Cloud identity (cas-eaa3), as the hub reports it. */
   cloud_project_id?: string;
-  /** Additive catalog identity; older hubs omit these fields. */
   harness?: "claude" | "codex" | "grok" | "agy" | "opencode";
-  /** The supervisor's model and effort, as the header labels them. */
   model?: string;
   effort?: string;
-  /** The supervisor's account and its usage windows (cas-2d35). */
   account?: string;
   usage?: import("../../src/types").SessionUsage;
   account_email?: string;
   project?: string;
-  /** The project's human name (cas-6f79); older hubs omit it. */
   project_name?: string;
   machine_online?: boolean;
   mcp_version?: string;
-  /** When the supervisor loaded that build (cas-8c4f). */
   mcp_loaded_at?: string;
   installed_version?: string;
-  /** When that binary was put in place (cas-b01a). */
   installed_at?: string;
   mcp_reload_needed?: boolean;
-  /** The hub's reading of the supervisor's build; "updating" while an install reloads it (cas-bacf). */
   supervisor_build?: import("../../src/types").SupervisorBuildBadge;
-  /** The project crown as this machine last saw it; bestow_crown moves it. */
   crown?: import("../../src/types").ProjectCrown;
 };
 
@@ -84,7 +65,6 @@ export type HistoryPage = {
   replies: Array<Record<string, unknown>>;
   has_earlier: boolean;
   next_before?: number;
-  /** Other sessions' turns beside the newest page (cas-55a4). */
   earlier_messages?: Array<Record<string, unknown>>;
   earlier_replies?: Array<Record<string, unknown>>;
 };
@@ -97,101 +77,61 @@ export type ProtocolTime = {
 type ComposerUpload = { machine: string; session: string; id: string; mime: string; body: Buffer };
 
 export type DoubleOptions = {
-  /** Sessions whose hub and daemon both advertise structured supervisor commands. */
   commands?: string[];
-  /** Actual /v1/machine reports for the version-badge journey. */
   versions?: Record<string, string>;
-  /** The binary each /v1/machine reports as installed beside its hub (cas-d786). */
   installedVersions?: Record<string, string>;
-  /** Durable local uploads, shared with a separately paired device's hub double. */
   composerUploads?: Map<string, ComposerUpload>;
-  /** Unreceipted daemon replies, independent of the bounded history page. */
   pendingReplies?: Record<string, Array<Record<string, unknown>>>;
-  /** Controlled journeys own the browser and protocol reply clock together. */
   time?: ProtocolTime;
   machines: Machine[];
-  /** A registered hub can serve the bundle while its protocol is doubled on that same origin. */
   baseUrls?: Record<string, string>;
-  /** Seed these machine ids as already paired (IndexedDB), as a returning user. */
   paired?: string[];
-  /** Conversation history pages served in order for each session, newest first. */
   history?: Record<string, HistoryPage[]>;
-  /**
-   * What the machine's page route serves (cas-3aff): an HTML page by its id,
-   * and each file it names by its path beside the page. Served under the real
-   * hub's sandbox policy, read from the same file the hub embeds.
-   */
   visualPages?: Record<string, { mime: string; body: string | Buffer }>;
-  /** Relay pairing: which machine the relay authorizes, and after how many polls. */
   relay?: { machine: string; claimAfter: number; authorizeAfter: number };
-  /** How far each session's machine clock runs ahead of this browser (ms): the
-   * stamps its replayed history carries, as a skewed daemon's would. */
   clockAheadMs?: Record<string, number>;
   /** Advertise machine protocol v2 and serve /v1/attach as the real hub does
    * (one socket per machine, `pty:<session>` channels, health ping/pong). */
   multiplex?: boolean;
-  /** Scopes each seeded machine's credential carries; default SCOPES. */
   scopes?: Record<string, string[]>;
-  /** New session (cas-0f51): what each machine's /v1/projects, /v1/projects/browse and POST /v1/sessions answer. */
   launch?: Record<string, LaunchWorld>;
-  /** cas-a474: each session's fleet, as GET /v1/sessions/<s>/status serves it, mutated by POST /v1/sessions/<s>/operations. */
   fleet?: Record<string, FleetWorld>;
-  /** cas-ff22: each session's work-event stream, as the daemon serves it (docs/guides/commander-work-events.md). */
   work?: Record<string, WorkWorld>;
-  /** cas-6a6f: one machine's theme store, shared by every context that pairs it; GET/PUT /v1/theme, POST /v1/theme/revert and ThemeChanged. */
   theme?: ThemeDouble;
-  /** cas-42fc: each session's supervisor pane as its daemon holds it now; a journey changes it in place. */
   panes?: Record<string, PaneWorld>;
 };
 
-/** A supervisor pane as its daemon holds it, apart from what the hub's cached Welcome says of it. */
 export type PaneWorld = {
-  /** The pane's rendered rows, oldest first. */
   rows: string[];
-  /** The end row the Welcome announces: the hub replays the one from when the session's upstream connected. */
   announcedEndRow?: number;
-  /** The daemon's generation: a read at any other is refused, and the next Welcome announces it. */
   epoch?: number;
-  /** Page requests get no answer, as when a page is dropped on the way. */
   silent?: boolean;
 };
 
-/** One work event on the wire (schema v1). */
 export type WorkEventWire = { id: string; kind: string; session: string; agent?: string; turn?: string; at: string; label: string; has_detail: boolean; error?: boolean };
 
-/**
- * A session's work events in the double (cas-ff22), oldest first. Without an
- * `agent`, a page is the session stream: every event whose agent is the
- * supervisor or none, plus task rows. With one, that agent's own events.
- */
 export type WorkWorld = {
   events: WorkEventWire[];
   details?: Record<string, string>;
   supervisor: string;
-  /** Advertise `work_events_live` (change notices and per-agent timelines). Default true. */
   live?: boolean;
 };
 
-/** A session's fleet in the double: agents with a spawn generation, tasks, epics and the focused one (cas-a474). */
 export type FleetWorld = {
   supervisor_phase?: { event_id: string; kind: string; lifecycle: { id: string; stage: string; phase?: string; started_at?: string; ended_at?: string; outcome?: string }; step?: string; last_activity_at?: string; observed_at: string; stale: boolean };
-  /** The session's daemon as status reports it; absent reads as an older daemon. */
   session?: { is_running: boolean };
   agents: Array<{ harness?: string; model?: string; task_started_at?: string; recent_trail?: readonly { step: string; reference: string; at?: string }[]; id?: string; name: string; status: string; current_task?: string | null; generation: number; role?: string; liveness?: string; latest_activity?: { summary: string; created_at_rfc3339?: string } }>;
   tasks: Array<{ id: string; title: string; status: string; assignee?: string | null; updated_at: string; tip?: string; branch?: string; epic_id?: string | null; delivery_state?: string | null }>;
   epics: Array<{ id: string; title?: string; status?: string; assignee?: string | null; epic_verification_owner?: string | null; progress?: { total: number; merged: number; merges_per_hour: number; last_merged_at?: string | null }; counts?: { open: number; in_progress: number; merged: number } }>;
   focused_epic: string | null;
-  /** Names new workers get, in order. */
   spawnNames: string[];
 };
 
-/** The scope each operation needs, as the brief's S1-S3 hub checks it. */
 const OPERATION_SCOPE: Record<string, string> = {
   request_merge: "message-send", focus_epic: "factory-operate", spawn_workers: "factory-operate", set_worker_hold: "factory-operate",
   assign_task: "factory-operate", recycle_worker: "factory-manage", shutdown_workers: "factory-manage", bestow_crown: "factory-manage",
 };
 
-/** GET /v1/projects rows as the real hub serves them (hub/projects.rs). */
 export type LaunchProject = {
   id: string; name: string; path: string; last_touched_at: string; touch_count: number;
   running_session: string | null; target: Record<string, unknown>;
@@ -200,41 +140,24 @@ export type LaunchProject = {
 export type LaunchWorld = {
   projects: LaunchProject[];
   browse_roots?: Array<{ id: string; name: string; path: string }>;
-  /** Folder listings keyed `<root id>:<path>`. */
   browse?: Record<string, { path: string; entries: Array<Record<string, unknown>>; truncated?: boolean }>;
-  /** Refusals keyed by project id or browse path: the real hub's {error, detail} and status. */
   refuse?: Record<string, { status: number; error: string; detail: string }>;
-  /** The machine's default supervisor CLI, advertised on /v1/machine. */
   defaultCli?: string;
-  /** Session names the machine gives new sessions, in order. */
   names: string[];
-  /** GET /v1/launch/profiles per CLI (cas-7b52); absent lists nothing. */
   profiles?: Record<string, { installed: boolean; profiles: Array<{ name: string; logged_in: boolean; is_default: boolean }>; error?: string }>;
-  /** Project/browse-specific projections keyed by the opaque target id or path. */
   targetProfiles?: Record<string, NonNullable<LaunchWorld["profiles"]>>;
-  /** Session-list fetches after a start before the new session is listed (it is booting). */
   bootPolls?: number;
 };
 
 export type LaunchCall = { machine: string; body: Record<string, unknown>; scopes: string[] };
 
-/** A machine the browser cannot reach: how the outage looks from the page. */
 export type Outage = {
-  /** Established sockets stop carrying frames either way without closing, as
-   * a half-open TCP connection does after an interface change (default), or
-   * close as a reset would. */
   sockets?: "stall" | "close";
-  /** HTTP fails at the network (default), or the hub answers every
-   * authenticated request with its retryable 503 auth_store_unavailable, as an
-   * EMFILE hub does (cas-cb94). */
   http?: "abort" | "auth_store_unavailable";
 };
 
-/** The supervisor pane's rendered rows, as the daemon pages them to Raw output (cas-f285). */
 const PANE_ROWS = ["The supervisor is ready."];
-/** The daemon generation every journey pane is read at. */
 const PANE_EPOCH = 1_788_970_165_000;
-/** The real hub's operator text for `upstream_unavailable` (hub/server.rs). */
 const UPSTREAM_UNAVAILABLE_MESSAGE = "The session's daemon connection is reconnecting, so the message was not sent. Retry once the session is live again.";
 type InstallationRow = { machine: string; device_id: string; credential_id: string; credential_generation: number; credential: string; scopes: string[]; device_label: string; operator_label: string; controller_origin: string; public_key_jwk: JsonWebKey; revoked_at: string | null };
 type LeaseHolder = { id: string; label: string; expiresAt: string };
@@ -260,7 +183,6 @@ export class HubDouble {
   readonly sends: SentMessage[] = [];
   readonly exchanges: Array<Record<string, unknown>> = [];
   readonly installations = new Map<string, InstallationRow>();
-  /** cas-4634: account enrollments the hub verified, by device ID (absent = unenrolled). */
   readonly accountEnrollments = new Map<string, Record<string, unknown>>();
   readonly staleInstallationRefusals: string[] = [];
   installationRefreshes = 0;
@@ -273,23 +195,16 @@ export class HubDouble {
   }
   private readonly installationOperations = new Map<string, { candidate: InstallationRow; prior?: InstallationRow; phase: "prepared" | "committed" | "aborted" }>();
   private readonly installationHighwater = new Map<string, number>();
-  /** The hub origin each pairing exchange was posted to, in order. */
   readonly exchangeOrigins: string[] = [];
   readonly historyRequests: Array<Record<string, unknown>> = [];
-  /** Model a hub that accepts history reads without a daemon answer. */
   readonly pausedHistory = new Set<string>();
-  /** Browser application ACKs, separate from socket forwarding. */
   readonly persistedReplies: Array<{ session: string; notification_id: number }> = [];
   readonly pendingReplies = new Map<string, Array<Record<string, unknown>>>();
   readonly pendingReplyForwards: number[] = [];
   private readonly pendingReplyFlights = new Map<string, Set<number>>();
-  /** Artifact ids Commander asked a signed view URL for (cassy#910). */
   readonly artifactRequests: string[] = [];
-  /** Visual page tickets minted (cas-3aff), with the origin that asked. */
   readonly pageTickets = new Map<string, { session: string; page: string; origin: string }>();
-  /** Every `/v1/pages/...` path the browser fetched, in order. */
   readonly pageRequests: string[] = [];
-  /** Theme scene tickets minted (cas-a4b12), with the origin that asked; a scene is served under its own policy. */
   readonly sceneTickets = new Map<string, { id: string; origin: string }>();
   readonly previewTicketRequests: string[] = [];
   readonly composerUploads: Map<string, ComposerUpload>;
@@ -301,93 +216,53 @@ export class HubDouble {
   private readonly sockets = new Map<string, WebSocketRoute>();
   private readonly waiters: Array<() => void> = [];
   private readonly protocolWaiters = new Set<() => void>();
-  /** Actual legacy connects / multiplex subscriptions, not inferred UI readiness. */
   readonly attaches: string[] = [];
   private readonly held = new Set<string>();
   private readonly attachDelays = new Map<string, number>();
-  /** Session welcomes held across concurrent/retry attaches until release (cas-54ed). */
   private readonly attachGates = new Map<string, Promise<void>>();
   private polls = 0;
-  /** Relay polls answered so far: the pairing's own clock (cas-03b7). */
   get relayPolls(): number { return this.polls; }
   private relayHeld = false;
-  /** No machine has run the command yet: polls stay pending and uncounted until the returned release. */
   holdRelay(): () => void { this.relayHeld = true; return () => { this.relayHeld = false; }; }
-  /** The current relay request's deadline: set when it is created, repeated by its polls (cas-fa56). */
   private relayExpiresAt: string | undefined;
   private requestedScopes: string[] = [];
   private nextId = 1000;
-  /** Machines currently unreachable (network down, Tailscale off), and how. */
   private readonly outages = new Map<string, Outage>();
-  /** Every machine socket, by machine, open or stalled. */
   private readonly machineSockets = new Map<string, Set<WebSocketRoute>>();
-  /** Session sockets by machine, for outages. */
   private readonly sessionSocketsByMachine = new Map<string, Set<WebSocketRoute>>();
-  /** Health pings the double answered, per machine. */
   readonly pongs = new Map<string, number>();
-  /** Delay real health responses using the journey's protocol clock. */
   healthPongDelayMs = 0;
-  /**
-   * GET /v1/sessions answered, per machine (cas-9772). Every catalog the page
-   * renders arrives through one of these, so a journey bounds "the page shows
-   * the new catalog" by catalog fetches, not by wall-clock time.
-   */
   readonly catalogFetches = new Map<string, number>();
-  /** Catalog bodies drawn, and the latest of them the page has, per machine. */
   private readonly catalogDraws = new Map<string, number>();
   private readonly catalogDrawsAnswered = new Map<string, number>();
-  /** GET /v1/machine answered, per machine: heartbeats and dial probes (cas-9772). */
   readonly machineProbes = new Map<string, number>();
-  /** Sockets that were open when their machine went down: half-open for good. */
   private readonly stalledSockets = new WeakSet<WebSocketRoute>();
-  /** Machine sockets opened, per machine (multiplex). */
   readonly machineSocketOpens = new Map<string, number>();
-  /** Legacy per-session sockets opened, per session (cas-2036). */
   readonly legacySocketOpens = new Map<string, number>();
-  /** Sessions whose daemon upstream is gone while the hub stays up (cas-0653). */
   private readonly upstreamDown = new Set<string>();
-  /** How long a legacy-socket refusal takes to reach the page, per session (cas-2036). */
   private readonly upstreamRefusalDelays = new Map<string, number>();
-  /** Legacy session sockets the hub stopped reading after a refusal (cas-2036). */
   private readonly unreadLegacySockets = new WeakSet<WebSocketRoute>();
-  /** client_refs the double refused with `upstream_unavailable`, in order. */
   readonly upstreamRefusals: string[] = [];
-  /** Refusal frames actually delivered, distinct from sends received/refused. */
   readonly deliveredRefusals: string[] = [];
-  /** POST /v1/sessions/<s>/write-grants calls, in order, with what the double answered (cas-ab04). */
   readonly writeGrants: Array<{ machine: string; session: string; body: Record<string, unknown>; status: number }> = [];
-  /** POST /v1/operator/pairings calls, in order, with what the double answered (cas-b5c8). */
   readonly operatorPairings: Array<{ machine: string; body: Record<string, unknown>; status: number }> = [];
-  /** POST /v1/sessions/<s>/secrets/<id> calls, in order, with what the double answered (cas-1996). */
   readonly secrets: Array<{ machine: string; session: string; notification_id: number; body: Record<string, unknown>; status: number }> = [];
-  /** POST /v1/sessions/<s>/operations calls, in order, with what the double answered (cas-a474). */
   readonly operations: Array<{ machine: string; session: string; body: Record<string, unknown>; status: number }> = [];
   private readonly operationOutcomes = new Map<string, Record<string, unknown>>();
-  /** DELETE /v1/sessions/<name> calls, in order, with the scopes they carried (cas-55a4). */
   readonly ends: Array<{ machine: string; session: string; scopes: string[] }> = [];
-  /** Every Restart hub request, with the scopes its pairing held (cas-b01a). */
   readonly hubRestarts: Array<{ machine: string; scopes: string[] }> = [];
-  /** POST /v1/sessions bodies, in order (cas-0f51). */
   readonly launches: LaunchCall[] = [];
-  /** POST /v1/launch/timings bodies, in order: what the page reported about how long a launch took (cas-64fb9). */
   readonly launchTimings: Array<{ machine: string; body: Record<string, unknown> }> = [];
-  /** Sessions started but still booting: listed after this many more session fetches. */
   private readonly booting = new Map<string, { machine: string; session: Session; polls: number }>();
-  /** Every session frame the page sent (SendMessage, InterruptPane, ...), in order (cas-0546). */
   readonly frames: Array<{ machine: string; session: string; kind: string; body: unknown }> = [];
   private readonly leaseHolders = new Map<string, LeaseHolder>();
   private readonly eventSequences = new Map<string, number>();
-  /** One lease read can be held at the wire boundary to exercise stale-cache races. */
   private readonly leaseReadGates = new Map<string, { wait: Promise<void>; started: () => void }>();
   private readonly leaseTakeGates = new Map<string, { wait: Promise<void>; started: () => void }>();
-  /** POST /v1/sessions/<s>/lease calls, in order, with whether they forced. */
   readonly leaseTakes: Array<{ machine: string; session: string; force: boolean; status: number }> = [];
-  /** Turns pushed live, replayed in history like a real hub after a reload. */
   private readonly live = new Map<string, { messages: Array<Record<string, unknown>>; replies: Array<Record<string, unknown>> }>();
 
   constructor(private readonly page: Page, private readonly options: DoubleOptions) {
-    // Current hubs identify each daemon birth. Keep it stable across reads;
-    // a replacement fixture changes started_at explicitly, just as the hub does.
     for (const machine of options.machines) for (const session of machine.sessions) {
       session.started_at ??= this.stamp(-60_000);
       this.grantLease(session.name, "journey-device", "Journey browser");
@@ -439,17 +314,11 @@ export class HubDouble {
     else setTimeout(callback, ms);
   }
 
-  /** Catalog fetches answered for one machine, or for every machine. */
   catalogFetchCount(machineId?: string): number {
     if (machineId !== undefined) return this.catalogFetches.get(machineId) ?? 0;
     return [...this.catalogFetches.values()].reduce((sum, count) => sum + count, 0);
   }
 
-  /**
-   * Resolves once the page has a catalog drawn after this call. An answer
-   * already on its way carries the old sessions, and the page may not ask
-   * again for a whole poll interval (cas-a647).
-   */
   async announceCatalog(machineId: string, change: { added?: string[]; removed?: string[] } = {}): Promise<void> {
     const drawn = this.catalogDraws.get(machineId) ?? 0;
     for (const session of change.added ?? []) if (session) await this.emitMachineEvent(machineId, "session_added", session);
@@ -482,17 +351,11 @@ export class HubDouble {
     );
   }
 
-  /** Another device (named `label`) holds control of the session until a take overrides it. */
   holdLease(session: string, label: string): void { this.grantLease(session, "other-journey-device", label); }
   releaseOwnLease(session: string): void {
     if (this.leaseHolders.get(session)?.id === "journey-device") this.leaseHolders.delete(session);
   }
 
-  /**
-   * The session's stream gains a work event (cas-ff22). A live daemon then
-   * pushes `WorkEventsAppended`; it carries no content, so Commander asks for
-   * the newest page.
-   */
   appendWork(session: string, event: WorkEventWire, detail?: string): void {
     const work = this.options.work?.[session];
     if (!work) throw new Error(`no work world for ${session}`);
@@ -501,7 +364,6 @@ export class HubDouble {
     if (work.live !== false) this.sockets.get(session)?.send(JSON.stringify({ WorkEventsAppended: { schema_version: 1 } }));
   }
 
-  /** Hold the next GET lease response until released, and expose when it reaches the hub. */
   holdNextLeaseRead(session: string): { started: Promise<void>; release: () => void } {
     return this.holdLeaseResponse(this.leaseReadGates, session);
   }
@@ -519,7 +381,6 @@ export class HubDouble {
     return { started, release };
   }
 
-  /** Resolve on the next matching wire observation, with no polling sleeps. */
   waitFor(observed: () => boolean): Promise<void> {
     if (observed()) return Promise.resolve();
     return new Promise(resolve => {
@@ -538,13 +399,6 @@ export class HubDouble {
     return found;
   }
 
-  /**
-   * Resolves once the page has received the hub frame that carries
-   * `notificationId` (a turn, receipt or notice), with every listener the app
-   * attached to that socket already run (cas-c4b2). A step that must prove
-   * nothing more happened after a frame waits on its arrival, not on a fixed
-   * pause a loaded host can outrun.
-   */
   async received(notificationId: number, page = this.page): Promise<void> {
     try {
       await page.waitForFunction((id) => (window as unknown as { __hubNotifications?: Set<number> }).__hubNotifications?.has(id) ?? false, notificationId, { timeout: 5_000 });
@@ -556,16 +410,11 @@ export class HubDouble {
     }
   }
 
-  /** Install routes; call before the first navigation. */
   async install(page = this.page): Promise<void> {
     await page.context().route(LATEST_RELEASE_URL, route => route.fulfill({ json: { tag_name: "v3.87.0" } }));
-    // /v1/events is a long-lived event stream the bundle reads with fetch.
     await page.addInitScript((bases) => {
       const localHosts = new Set(bases.map((base) => new URL(base).host));
       const original = window.fetch;
-      // Outages (journey network cells): a machine the page cannot reach
-      // refuses new event streams, and an outage that resets connections
-      // errors the open ones; a stalled one just goes quiet.
       const down = new Set<string>();
       const streams = new Map<string, Set<ReadableStreamDefaultController<Uint8Array>>>();
       const w = window as unknown as {
@@ -575,17 +424,13 @@ export class HubDouble {
         __journeyEventStreamOpens: Record<string, number>;
       };
       w.__journeyEventStreamOpens = {};
-      // Event delivery can flap while HTTP and terminal transports keep working.
       w.__journeyResetEvents = (host) => {
         for (const controller of streams.get(host) ?? []) {
-          try { controller.close(); } catch { /* already closed */ }
+          try { controller.close(); } catch {  }
         }
         streams.delete(host);
       };
-      // The hub opens each stream with one stream_metadata, then one replay_complete (server.rs `events`).
       const markers = new WeakMap<ReadableStreamDefaultController<Uint8Array>, Set<string>>();
-      // cas-9772: a machine event on the open streams, as the hub announces
-      // a session list change. Returns how many streams carried it.
       w.__journeyMachineEvent = (host, frames) => {
         const encoder = new TextEncoder();
         const carried = [...(streams.get(host) ?? [])].map((controller) => {
@@ -603,7 +448,7 @@ export class HubDouble {
         for (const frame of frames) {
           const bytes = encoder.encode(frame);
           for (const controller of streams.get(host) ?? []) {
-            try { controller.enqueue(bytes); delivered += 1; } catch { /* closed */ }
+            try { controller.enqueue(bytes); delivered += 1; } catch {  }
           }
         }
         return delivered;
@@ -611,7 +456,7 @@ export class HubDouble {
       w.__journeyOutage = (host, isDown, reset) => {
         if (isDown) down.add(host); else down.delete(host);
         if (isDown && reset) {
-          for (const controller of streams.get(host) ?? []) { try { controller.error(new TypeError("network changed")); } catch { /* closed */ } }
+          for (const controller of streams.get(host) ?? []) { try { controller.error(new TypeError("network changed")); } catch {  } }
           streams.delete(host);
         }
       };
@@ -632,11 +477,10 @@ export class HubDouble {
             },
             cancel() { if (registered) streams.get(url.hostname)?.delete(registered); },
           });
-          // As a real fetch does, aborting the request errors its body stream.
           init?.signal?.addEventListener("abort", () => {
             if (!registered) return;
             streams.get(url.hostname)?.delete(registered);
-            try { registered.error(new DOMException("The operation was aborted.", "AbortError")); } catch { /* already closed */ }
+            try { registered.error(new DOMException("The operation was aborted.", "AbortError")); } catch {  }
           });
           return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
         }
@@ -647,13 +491,9 @@ export class HubDouble {
     const theme = this.options.theme;
     theme?.watch(({ revision, set_at }) => {
       const sequence = (this.eventSequences.get(theme.machine) ?? 0) + 1;
-      this.sendMachineEvents(theme.machine, [{ sequence, revision: 0, kind: "theme_changed", session: null, pane_id: null, at: this.stamp(), payload: { revision, set_at } }]).catch(() => { /* This context's page is gone or not loaded yet; it reads the store on connect. */ });
+      this.sendMachineEvents(theme.machine, [{ sequence, revision: 0, kind: "theme_changed", session: null, pane_id: null, at: this.stamp(), payload: { revision, set_at } }]).catch(() => {  });
     });
-    // cas-3aff: a visual page opened in its own tab is a new page; its
-    // ticketed route is answered there too.
     await page.context().route(/^https:\/\/[^/]+\.test\/v1\/pages\//, (route) => this.visualPage(route, new URL(route.request().url()).pathname));
-    // The first navigation of a preview popup bypasses page routes. It must use
-    // the same scoped storage and capability checks as in-page image requests.
     await page.context().route("https://*.test/v1/sessions/*/artifacts/*/content?*", route => this.hub(route));
     for (const base of Object.values(this.options.baseUrls ?? {})) await page.route(`${new URL(base).origin}/v1/**`, (route) => this.hub(route));
     await page.route(`${RELAY}/api/hub/pairing/**`, (route) => this.relay(route));
@@ -691,10 +531,6 @@ export class HubDouble {
     };
   }
 
-  /**
-   * cas-ab04: the hub's write-grant endpoint. factory:manage, a reason and an
-   * absolute or ~/ path are required; the double answers like the hub.
-   */
   private async writeGrant(route: Route, machineId: string, session: string): Promise<void> {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     const answer = async (status: number, json: Record<string, unknown>) => {
@@ -715,12 +551,6 @@ export class HubDouble {
     return answer(200, { grant: { task, path: resolved, modes: String(body.mode ?? "create+edit").split("+"), reason: body.reason, granted_by: "commander-device:journey-device" } });
   }
 
-  /**
-   * cas-b5c8: the hub's operator pairing route. pane:input, the read-only scopes
-   * and a valid origin are required; the answer carries the link and its QR for
-   * this device only. The QR here is a stand-in with the real shape (finder
-   * squares and noise); the Rust hub tests own the encoding.
-   */
   private async operatorPairing(route: Route, machineId: string): Promise<void> {
     const body = route.request().postDataJSON() as { origin?: string; scopes?: string[] };
     const answer = async (status: number, json: Record<string, unknown>) => {
@@ -750,10 +580,6 @@ export class HubDouble {
     });
   }
 
-  /**
-   * As the hub's secrets route answers (cas-1996): factory:manage only, one
-   * answer per request, the path of a mode-600 file, never the value.
-   */
   private async answerSecret(route: Route, machineId: string, session: string, notificationId: number): Promise<void> {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     const answer = async (status: number, json: Record<string, unknown>) => {
@@ -771,7 +597,6 @@ export class HubDouble {
     return answer(200, { name, path: `/home/operator/.cas/private/creds/cassy/${name}`, saved: true });
   }
 
-  /** The brief's operations endpoint: scope, op_id dedupe, `expected` preconditions (409 stale), effects, FleetChanged. */
   private async operation(route: Route, machineId: string, session: string): Promise<void> {
     const body = route.request().postDataJSON() as { op_id: string; op: Record<string, unknown>; expected: Record<string, unknown> };
     const answer = async (status: number, json: Record<string, unknown>) => {
@@ -792,7 +617,6 @@ export class HubDouble {
     const agent = worker ? fleet.agents.find((item) => item.name === worker) : undefined;
     const stale = (current: Record<string, unknown>, detail: string) => answer(409, { error: "stale", detail, current });
     if (worker) {
-      // As ops::fleet::check_worker_generation answers: {worker, generation}, null when gone.
       if (!agent) return stale({ worker, generation: null }, `${worker} is gone`);
       if (body.expected.generation !== undefined && body.expected.generation !== agent.generation) return stale({ worker, generation: agent.generation }, `${worker} restarted`);
       if (kind === "set_worker_hold" && (agent.status === "held") === Boolean(body.op.hold)) return stale({ held: agent.status === "held" }, `${worker} already ${agent.status}`);
@@ -811,7 +635,6 @@ export class HubDouble {
       fleet.agents.splice(fleet.agents.indexOf(agent), 1);
       const catalog = this.options.machines.find(machine => machine.id === machineId)?.sessions.find(item => item.name === session);
       if (catalog) catalog.workers = catalog.workers.filter(name => name !== agent.name);
-      // Its work in progress goes back to ready; a delivery waiting for merge stays where it is.
       for (const owned of fleet.tasks) if (owned.assignee === agent.name && owned.status === "in_progress") { owned.assignee = null; owned.status = "open"; }
     }
     if (kind === "assign_task" && task) {
@@ -833,14 +656,9 @@ export class HubDouble {
     if (kind === "request_merge") outcome = { kind, notification_id: 7000 + this.operations.length };
     this.operationOutcomes.set(body.op_id, outcome);
     await answer(200, { op_id: body.op_id, outcome });
-    // FleetChanged: every connected device refetches status.
     await this.emitMachineEvent(machineId, "fleet_changed", session).catch(() => undefined);
   }
 
-  /**
-   * bestow_crown as ops/fleet.rs answers it: the crown moves to this session's
-   * supervisor, and every machine's sessions of that project report the move.
-   */
   private async bestowCrown(machineId: string, session: string, opId: string, answer: (status: number, json: Record<string, unknown>) => Promise<void>): Promise<void> {
     if (!this.scopesFor(machineId).includes("factory-manage")) return answer(403, { error: "scope_denied", required_scope: "factory:manage" });
     const target = this.machine(machineId).sessions.find((item) => item.name === session);
@@ -856,11 +674,6 @@ export class HubDouble {
     await answer(200, { op_id: opId, outcome: { kind: "bestow_crown", holder: target.supervisor, machine, unchanged } });
   }
 
-  /**
-   * Take a machine off the network, as losing Wi-Fi or turning Tailscale off
-   * does for that address: HTTP requests fail, new sockets fail, and open
-   * sockets stall (half-open, the default) or close.
-   */
   async down(machineId: string, outage: Outage = {}): Promise<void> {
     this.outages.set(machineId, outage);
     const reset = outage.sockets === "close";
@@ -876,7 +689,6 @@ export class HubDouble {
     this.sessionSocketsByMachine.delete(machineId);
   }
 
-  /** Bring a machine back. Stalled sockets stay dead, as half-open ones do. */
   async up(machineId: string): Promise<void> {
     this.outages.delete(machineId);
     await this.page.evaluate((host) => (window as unknown as { __journeyOutage: (h: string, d: boolean, r: boolean) => void }).__journeyOutage(host, false, false), `${machineId}.test`);
@@ -885,48 +697,33 @@ export class HubDouble {
   private reachable(machineId: string): boolean { return !this.outages.has(machineId); }
 
   private readonly proofRefusals = new Map<string, { count: number; reason: string; retryable: boolean }>();
-  /** Authenticated HTTP requests the double refused with a reasoned 401 (cas-d636). */
   readonly refusedProofs: Array<{ machine: string; path: string; reason: string }> = [];
-  /** Usage counts each machine accepted from the browser (cas-0b3d). */
   readonly usagePosts: Array<{ machine: string; entries: Array<{ day: string; action: string; journey: string; count: number }> }> = [];
 
-  /**
-   * Refuse a machine's next `count` authenticated HTTP requests with the real
-   * hub's reasoned 401 (cas-d636): by default `stale_proof`, a proof signed
-   * before the phone slept and sent when it woke.
-   */
   refuseProofs(machineId: string, count: number, reason = "stale_proof", retryable = true): void {
     this.proofRefusals.set(machineId, { count, reason, retryable });
   }
 
   proofRefusalsLeft(machineId: string): number { return this.proofRefusals.get(machineId)?.count ?? 0; }
 
-  /** The scopes a seeded machine's credential carries. */
   scopesFor(machineId: string): string[] { return this.options.scopes?.[machineId] ?? SCOPES; }
 
-  /** Pair a machine again with other scopes (a new `cas hub pair --scopes` link); call seedPaired and reload after. */
   setScopes(machineId: string, scopes: string[]): void { this.options.scopes = { ...this.options.scopes, [machineId]: scopes }; }
 
-  /** Seed paired machines in IndexedDB exactly as a completed pairing stores them. */
   async seedPaired(): Promise<void> {
     const machines = (this.options.paired ?? []).map((id) => ({ id, label: this.machine(id).label, baseUrl: this.options.baseUrls?.[id] ?? `https://${id}.test`, scopes: this.scopesFor(id) }));
     await this.page.evaluate(async ({ machines }) => {
       localStorage.clear();
       const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
       const publicKey = await crypto.subtle.exportKey("jwk", pair.publicKey);
-      // Wait for the app to create its database (cas-00ad). Opening it first
-      // created an empty version-1 database with no object stores; the app's
-      // own open at version 1 then had no upgrade to run, so every later
-      // transaction failed with "object store not found". On a loaded machine
-      // the app boots late enough for this seed to win the race.
-      const deadline = performance.now() + 15_000;
-      while (!(await indexedDB.databases()).some((db) => db.name === "cas-commander-v1")) {
-        if (performance.now() > deadline) throw new Error("hub double: the app never opened cas-commander-v1; call seedPaired after the page has booted");
+      const appDatabaseName = "cas-commander-v1";
+      const appDatabaseDeadline = performance.now() + 15_000;
+      while (!(await indexedDB.databases()).some((db) => db.name === appDatabaseName)) {
+        if (performance.now() > appDatabaseDeadline) throw new Error("hub double: the app never opened cas-commander-v1; call seedPaired after the page has booted");
         await new Promise((ok) => setTimeout(ok, 50));
       }
-      // No version: join the app's database as it is, after any upgrade it runs.
       const db: IDBDatabase = await new Promise((ok, fail) => {
-        const req = indexedDB.open("cas-commander-v1");
+        const req = indexedDB.open(appDatabaseName);
         req.onsuccess = () => ok(req.result);
         req.onerror = () => fail(req.error);
       });
@@ -950,7 +747,6 @@ export class HubDouble {
     }, { machines });
   }
 
-  /** Push a hub message onto a session's open socket. */
   send(session: string, message: Record<string, unknown>): void {
     const ws = this.sockets.get(session);
     if (!ws) throw new Error(`hub double: no socket open for ${session}`);
@@ -958,7 +754,6 @@ export class HubDouble {
     sendSessionFrame(ws, message);
   }
 
-  /** Acknowledge the latest send and answer it as the supervisor. */
   answerLatest(session: string, message: string, extra: Record<string, unknown> = {}): { queued: number; reply: number } {
     const sent = this.sends.at(-1);
     if (!sent) throw new Error("hub double: nothing was sent");
@@ -972,31 +767,16 @@ export class HubDouble {
     return { queued, reply };
   }
 
-  /**
-   * The session's daemon link drops while the hub and the machine stay
-   * reachable (cas-0653). A SendMessage is then refused the way the real hub
-   * refuses it (hub/server.rs): `upstream_unavailable`, retryable, with its
-   * client_ref, and the session's stream is closed so the page attaches again.
-   */
   upstreamLost(session: string, options: { refusalDelayMs?: number } = {}): void {
     this.upstreamDown.add(session);
-    // The round trip a refusal takes on a real network: a message written
-    // meanwhile is already on the legacy socket the hub stops reading (cas-2036).
     if (options.refusalDelayMs) this.upstreamRefusalDelays.set(session, options.refusalDelayMs);
     else this.upstreamRefusalDelays.delete(session);
   }
 
-  /**
-   * Stop advertising the machine protocol, as a hub that predates it would:
-   * after its next reload the page attaches one legacy socket per session
-   * (cas-2036).
-   */
   useLegacySockets(): void { this.options.multiplex = false; }
 
-  /** The daemon link is back: the next attach carries sends again. */
   upstreamBack(session: string): void { this.upstreamDown.delete(session); }
 
-  /** Refuse a send while the session's upstream is down; its client_ref when refused. */
   private refuseWithoutUpstream(session: string, message: Record<string, Record<string, unknown>>): string | undefined {
     if (!message.SendMessage || !this.upstreamDown.has(session)) return undefined;
     const clientRef = String(message.SendMessage.client_ref);
@@ -1005,7 +785,6 @@ export class HubDouble {
     return clientRef;
   }
 
-  /** Accept into the durable queue; this is not a supervisor handoff. */
   queueLatest(session: string): number {
     const sent = this.sends.at(-1);
     if (!sent) throw new Error("hub double: nothing was sent");
@@ -1015,7 +794,6 @@ export class HubDouble {
     return queued;
   }
 
-  /** Model an actual supervisor transport receipt, independently of queue acceptance. */
   deliverQueued(session: string, notificationId: number): void {
     const message = this.remember(session).messages.find((row) => row.notification_id === notificationId);
     if (!message) throw new Error("hub double: queued message missing");
@@ -1023,14 +801,12 @@ export class HubDouble {
     this.send(session, { OperatorMessage: message });
   }
 
-  /** Queue the latest send and then prove its supervisor transport handoff. */
   deliverLatest(session: string): number {
     const id = this.queueLatest(session);
     this.deliverQueued(session, id);
     return id;
   }
 
-  /** Answer an already-acknowledged send as the supervisor. */
   answerQueued(session: string, queued: number, message: string, extra: Record<string, unknown> = {}): number {
     const reply = this.nextId++;
     this.send(session, { OperatorReply: { notification_id: reply, reply_to: queued, message, summary: "", device_id: "journey-device", ...extra } });
@@ -1038,7 +814,6 @@ export class HubDouble {
     return reply;
   }
 
-  /** A supervisor message that is not a reply to anything (status, ask, blocker). */
   supervisorSays(session: string, message: string, extra: Record<string, unknown> = {}): number {
     const id = this.nextId++;
     this.send(session, { OperatorReply: { notification_id: id, reply_to: null, message, summary: "", device_id: "journey-device", ...extra } });
@@ -1046,19 +821,16 @@ export class HubDouble {
     return id;
   }
 
-  /** The session's machine clock, for the stamps its history replays. */
   private machineNow(session: string): string {
     return this.stamp(this.options.clockAheadMs?.[session] ?? 0);
   }
 
-  /** Replayed like the daemon's history page: every row names its session, and a message its in_reply_to (protocol.rs ConversationHistoryMessage). */
   private remember(session: string) {
     let turns = this.live.get(session);
     if (!turns) this.live.set(session, (turns = { messages: [], replies: [] }));
     return turns;
   }
 
-  /** Drop a session's socket as a network failure would. */
   drop(session: string): void {
     const ws = this.sockets.get(session);
     if (!ws) throw new Error(`hub double: no socket open for ${session}`);
@@ -1066,7 +838,6 @@ export class HubDouble {
     void ws.close({ code: 1011, reason: "journey: network dropped" });
   }
 
-  /** Refuse reconnects for a session until `release`: an outage that lasts. */
   hold(session: string): void {
     this.held.add(session);
   }
@@ -1075,16 +846,10 @@ export class HubDouble {
     this.held.delete(session);
   }
 
-  /** Answer a session's next attach only after `ms`: a relay that takes its time. */
   delayAttach(session: string, ms: number): void {
     this.attachDelays.set(session, ms);
   }
 
-  /**
-   * Hold every attach for this session until the returned release is called
-   * (cas-54ed): concurrent/retry sockets cannot bypass the opening state.
-   * A step waits on the page, not on a delay a loaded host can outrun.
-   */
   holdAttach(session: string): () => void {
     let release!: () => void;
     const gate = new Promise<void>((ok) => { release = ok; });
@@ -1095,7 +860,6 @@ export class HubDouble {
     };
   }
 
-  /** Send the welcome now, after a held attach is released, or after a set delay. */
   private welcomeWhenReady(session: string, welcome: () => void): void {
     const gate = this.attachGates.get(session);
     const delay = this.attachDelays.get(session);
@@ -1109,16 +873,10 @@ export class HubDouble {
     return this.sockets.has(session);
   }
 
-  /**
-   * Resolves when the double holds the socket a reply to `session` rides. The
-   * header turns Live before a multiplexed page subscribes its session, so a
-   * send right after Live can find no socket (cas-9d2c). Event-driven, no polling.
-   */
   socketOpen(session: string): Promise<void> {
     return this.waitFor(() => this.sockets.has(session));
   }
 
-  /** Resolves when the next SendMessage arrives. */
   nextSend(): Promise<SentMessage> {
     const count = this.sends.length;
     return new Promise((ok) => {
@@ -1131,19 +889,11 @@ export class HubDouble {
     return this.machine(machineId).sessions;
   }
 
-  /**
-   * The hub's page route (`visual_page`), `/v1/pages/{ticket}/{*path}`: the
-   * page must be HTML and carries the stage bridge, a published page and a
-   * reply's local file (`file-…`, GH #2987) alike; the files beside it answer
-   * its opaque origin; every refusal is one plain 404. A `stage-live` ticket
-   * opens the empty document a reply's live HTML is written into.
-   */
   private visualPage(route: Route, path: string): Promise<void> {
     this.pageRequests.push(path);
     const [, , , ticket, ...rest] = path.split("/");
     const name = decodeURIComponent(rest.join("/"));
     const held = this.pageTickets.get(ticket ?? "");
-    // A reply's live HTML opens the hub's empty page and nothing beside it (`LIVE_PAGE` in visual_pages.rs).
     const live = held?.page === "stage-live";
     const found = live ? (name === held.page ? { mime: "text/html", body: "<!doctype html>" } : undefined) : this.options.visualPages?.[name];
     const html = found?.mime.split(";")[0]!.trim().toLowerCase() === "text/html";
@@ -1156,14 +906,12 @@ export class HubDouble {
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
         "cache-control": "no-store",
-        // The page is navigated to; only the files beside it are read by its opaque origin.
         ...(name === held.page ? {} : { "access-control-allow-origin": "*" }),
       },
       body: html ? String(found.body).replace(/^\s*(?:<!doctype[^>]*>)?/i, (start) => `${start}<script>${runtime.stageBridge}</script>`) : found.body,
     });
   }
 
-  /** The hub's scene route (hub/theme_routes.rs `scene`): the stored scene under the scene policy, framed only by the asking origin; every refusal one plain 404. */
   private scenePage(route: Route, machineId: string, path: string): Promise<void> {
     const [, , , ticket, id, document] = path.split("/");
     const held = this.sceneTickets.get(ticket ?? "");
@@ -1261,7 +1009,6 @@ export class HubDouble {
       const scopes = this.scopesFor(machineId);
       this.hubRestarts.push({ machine: machineId, scopes });
       if (!scopes.includes("factory-manage")) return route.fulfill({ status: 403, json: { error: "scope_denied", required_scope: "factory:manage" } });
-      // The restarted hub runs the binary installed on its machine.
       const installed = this.options.installedVersions?.[machineId];
       if (installed) this.options.versions = { ...this.options.versions, [machineId]: installed };
       return route.fulfill({ status: 202, json: { restarting: true } });
@@ -1269,9 +1016,6 @@ export class HubDouble {
     if (path === "/v1/auth/scopes" && method === "POST") {
       const add = (route.request().postDataJSON() as { add?: string[] }).add;
       const scopes = this.options.scopes?.[machineId] ?? SCOPES;
-      // Session launch, and factory:operate as the fleet-operations brief's S2
-      // allows it (cas-d382): one self-grantable scope per request, never
-      // factory:manage.
       const grant = add?.length === 1 && ["session-launch", "factory-operate"].includes(add[0]!) ? add[0]! : undefined;
       if (!grant) return route.fulfill({ status: 400, json: { error: "invalid_scope" } });
       if (!["pane-input", "message-send", "pane-interrupt"].every((scope) => scopes.includes(scope))) return route.fulfill({ status: 403, json: { error: "scope_denied" } });
@@ -1279,7 +1023,6 @@ export class HubDouble {
       return route.fulfill({ json: { scopes: this.options.scopes![machineId] } });
     }
     if (path === "/v1/sessions" && method === "POST") return this.launch(route, machineId);
-    // cas-55a4: End session, as hub/server.rs `end_session` answers it.
     const dismissing = /^\/v1\/sessions\/([^/]+)\/(dismiss|restore)$/.exec(path);
     if (dismissing && method === "POST") {
       if (!this.scopesFor(machineId).includes("session-read")) return route.fulfill({ status: 403 });
@@ -1302,7 +1045,6 @@ export class HubDouble {
       const birth = url.searchParams.get("started_at");
       if (target.worker_host || (birth !== null && birth !== target.started_at)) return route.fulfill({ status: 500, json: { error: "end_failed" } });
       const [row] = sessions.splice(index, 1);
-      // Only a running daemon is ended; with none, end_session just cleans up its metadata (EndSessionOutcome).
       return fulfillWire(route, "EndSessionReceipt", { json: { session, outcome: row!.liveness === "live" && !row!.ended ? "ended" : "cleaned_stale" } });
     }
     if (path === "/v1/sessions") {
@@ -1322,8 +1064,6 @@ export class HubDouble {
       const sessions = catalog.filter(session => !session.worker_host && !session.ended && session.liveness === "live" && session.ws_port !== null && session.supervisor.trim());
       const stopped_sessions = catalog.filter(session => !session.worker_host && (session.ended || session.liveness === "stale_metadata"));
       await fulfillWire(route, "SessionsResponse", { json: { schema_version: 1, freshness_threshold_secs: 30, sessions, stopped_sessions, ...(worker_hosts.length ? { worker_hosts } : {}) } });
-      // Counted once the page has the answer, so a waiter that resumes on it
-      // never races the response it is waiting for.
       this.catalogFetches.set(machineId, (this.catalogFetches.get(machineId) ?? 0) + 1);
       this.catalogDrawsAnswered.set(machineId, Math.max(draw, this.catalogDrawsAnswered.get(machineId) ?? 0));
       this.observed();
@@ -1358,8 +1098,6 @@ export class HubDouble {
       });
     }
     if (path === "/v1/auth/websocket-ticket") return route.fulfill({ json: { ticket: "journey-ticket" } });
-    // Match real hub eligibility: a bounded media ref published in this thread,
-    // or this session's own stored composer upload. Unknown ids never get tickets.
     const previewTicket = /^\/v1\/sessions\/([^/]+)\/artifacts\/([^/]+)\/ticket$/.exec(path);
     if (previewTicket && method === "POST") {
       const session = decodeURIComponent(previewTicket[1]!);
@@ -1396,13 +1134,10 @@ export class HubDouble {
       const id = decodeURIComponent(artifactView[1]!);
       this.artifactRequests.push(id);
       if (id.startsWith("art-local")) return route.fulfill({ status: 409, json: { error: "artifact_not_in_cloud", status: "local" } });
-      // cas-e503: Cloud down behind a reachable machine, and a machine that
-      // never answers.
       if (id.startsWith("art-cloud-down")) return route.fulfill({ status: 502, json: { error: "cloud_failed", status: null } });
       if (id.startsWith("art-offline")) return route.abort("connectionrefused");
       return route.fulfill({ json: { artifact_id: id, cloud_artifact_id: `cloud-${id}`, url: `https://store.test/view/${encodeURIComponent(id)}?sig=journey`, expires_at: this.stamp(600_000), name: `${id}.pdf`, mime: "application/pdf", size_bytes: 1024 } });
     }
-    // cas-3aff: a ticket for one HTML page, framed only by the asking origin.
     const pageTicket = /^\/v1\/sessions\/([^/]+)\/artifacts\/([^/]+)\/page$/.exec(path);
     if (pageTicket && method === "POST") {
       const ticket = `ticket-${this.pageTickets.size + 1}-${"x".repeat(32)}`;
@@ -1415,7 +1150,6 @@ export class HubDouble {
       const session = decodeURIComponent(leased[1]!);
       const callerDeviceId = active?.device_id ?? "journey-device";
       const scopes = active?.scopes ?? this.scopesFor(machineId);
-      // lease_status needs session:read and release_lease pane:input; either refusal is the hub's bare 401.
       const needed = method === "GET" ? "session-read" : method === "DELETE" ? "pane-input" : undefined;
       if (needed && !scopes.includes(needed)) return fulfillWire(route, "LeaseRefusal", { status: 401, json: { error: "unauthorized" } });
       if (method === "POST") {
@@ -1441,8 +1175,6 @@ export class HubDouble {
         if (status === 409) return fulfillWire(route, "LeaseRefusal", { status, json: { error: "lease_unavailable" } });
         this.grantLease(session, callerDeviceId, active?.device_label ?? "Journey browser");
       } else if (method === "DELETE") {
-        // Match the authenticated hub's idempotent cleanup contract, including
-        // its empty 204 response; never release another device's control.
         if (this.leaseHolders.get(session)?.id === callerDeviceId) this.leaseHolders.delete(session);
         return route.fulfill({ status: 204, body: "" });
       } else if (method === "GET") {
@@ -1535,12 +1267,6 @@ export class HubDouble {
     return route.fulfill({ status: 204 });
   }
 
-  /**
-   * POST /v1/sessions as cas-cli hub/server.rs answers it: 403 scope_denied
-   * without session-launch; attached for a project that is already running;
-   * a refusal the world names; else 202 with a fresh name, and the session is
-   * listed once it has booted.
-   */
   private async launch(route: Route, machineId: string): Promise<void> {
     const body = (route.request().postDataJSON() ?? {}) as Record<string, unknown>;
     const scopes = this.scopesFor(machineId);
@@ -1554,8 +1280,6 @@ export class HubDouble {
     if (refusal) return route.fulfill({ status: refusal.status, json: { error: refusal.error, detail: refusal.detail } });
     const known = world.projects.find((project) => target.kind === "project" && project.id === target.id);
     if (known?.running_session) return route.fulfill({ status: 200, json: { session: known.running_session, attached: true } });
-    // hub/server.rs selected_profile: unknown → 400 invalid_profile, logged out → 422 not_logged_in
-    // unless the ready gateway carries the supervisor (journeys offer it only for supported ones).
     const cliProfiles = world.profiles?.[String(body.supervisor_cli)]?.profiles ?? [];
     let profile: string | undefined;
     if (typeof body.profile === "string") {
@@ -1573,7 +1297,6 @@ export class HubDouble {
     return route.fulfill({ status: 202, json: { session: name, attached: false, placement: "systemd_user_scope", profile } });
   }
 
-  /** A booting session is listed after its polls run out, as its daemon comes up. */
   private tickBooting(machineId: string): void {
     for (const [name, entry] of this.booting) {
       if (entry.machine !== machineId) continue;
@@ -1589,9 +1312,6 @@ export class HubDouble {
     const relay = this.options.relay;
     if (!relay) return route.fulfill({ status: 503, json: { error: "relay not configured for this journey" } });
     const body = (route.request().postDataJSON() ?? {}) as Record<string, unknown>;
-    // A request keeps the deadline it was created with while it is polled; only
-    // a new request gets a fresh one. A deadline moving on every poll reads as
-    // a new pairing step to the page and resets its view (cas-fa56).
     if (url.pathname.endsWith("/requests")) this.relayExpiresAt = this.stamp(600_000);
     const expiresAt = this.relayExpiresAt ?? this.stamp(600_000);
     if (url.pathname.endsWith("/requests")) {
@@ -1645,20 +1365,14 @@ export class HubDouble {
     let bucket = this.sessionSocketsByMachine.get(machineId);
     if (!bucket) this.sessionSocketsByMachine.set(machineId, (bucket = new Set()));
     bucket.add(ws);
-    // A socket open when its machine went down is half-open: nothing it
-    // carries arrives, even after the machine is reachable again.
     const pages = [...(this.options.history?.[session] ?? [])];
     ws.onMessage((data) => {
       if (this.stalledSockets.has(ws) || !this.reachable(machineId)) { this.stalledSockets.add(ws); return; }
-      // The real hub stops reading a legacy socket once it refused a send on
-      // it (hub/server.rs `proxy_socket` breaks out of its loop): anything the
-      // page wrote after the refused message is never read (cas-2036).
       if (this.unreadLegacySockets.has(ws)) return;
       const message = JSON.parse(String(data)) as Record<string, Record<string, unknown>>;
       const refused = this.refuseWithoutUpstream(session, message);
       if (refused !== undefined) {
         this.unreadLegacySockets.add(ws);
-        // The real hub's legacy socket: the refusal, then a close (cas-0653).
         const refuse = () => {
           ws.send(JSON.stringify({ error: "upstream_unavailable", retryable: true, message: UPSTREAM_UNAVAILABLE_MESSAGE, client_ref: refused }));
           this.deliveredRefusals.push(refused);
@@ -1689,13 +1403,11 @@ export class HubDouble {
         protocol_version: 3,
         ...(this.options.commands?.includes(session) ? { supervisor_commands: commandList(this.options.machines.flatMap(machine => machine.sessions).find(row => row.name === session)?.harness) } : {}),
         capabilities: ["conversation_history", "paged_scrollback", ...(this.options.commands?.includes(session) ? ["supervisor_commands"] : []), ...(this.options.work?.[session] ? ["work_events", ...(this.options.work[session]!.live === false ? [] : ["work_events_live"])] : [])],
-        // cas-f285: the pane's rows are paged, not replayed as bytes.
         pane_bootstrap: [{ pane_id: "supervisor", epoch: this.options.panes?.[session]?.epoch ?? PANE_EPOCH, cols: 100, rows: 28, scrollback_start_row: 0, scrollback_end_row: this.options.panes?.[session]?.announcedEndRow ?? (this.options.panes?.[session]?.rows ?? PANE_ROWS).length }],
       },
     };
   }
 
-  /** The daemon announces the session again, as on a reattach to a restarted daemon. */
   announce(session: string): void { this.send(session, this.welcomeFor(session)); }
 
   /**
@@ -1734,8 +1446,6 @@ export class HubDouble {
       if (frame.subscribe) {
         if (subscribed.has(session)) return;
         subscribed.add(session);
-        // The session's frames go to this socket from now on, as the hub's
-        // per-session viewer does.
         this.sockets.set(session, channel(session));
         const welcome = () => sendSessionFrame(channel(session), this.welcomeFor(session));
         this.welcomeWhenReady(session, welcome);
@@ -1746,8 +1456,6 @@ export class HubDouble {
       if (!frame.message) return;
       const refused = this.refuseWithoutUpstream(session, frame.message as Record<string, Record<string, unknown>>);
       if (refused !== undefined) {
-        // The real hub's machine channel: the refusal, then the session's
-        // stream closes so a new subscribe restarts the upstream (cas-0653).
         ws.send(JSON.stringify({ channel: `pty:${session}`, error: { code: "upstream_unavailable", retryable: true, message: UPSTREAM_UNAVAILABLE_MESSAGE, client_ref: refused } }));
         this.deliveredRefusals.push(refused);
         subscribed.delete(session);
@@ -1773,7 +1481,6 @@ export class HubDouble {
       }
     }
     if (message.SupervisorCommand) {
-      // The daemon's side of /standby: once the supervisor has run it, the session is parked and the catalog says so.
       const request = message.SupervisorCommand as { client_ref: string; command: string; confirmed?: boolean; model?: { id?: string; effort?: string; speed?: string } };
       const row = this.sessionsFor(machineId).find((candidate) => candidate.name === session);
       if (request.command === "model" && request.model) {
@@ -1786,7 +1493,6 @@ export class HubDouble {
     }
     if (message.SendMessage) {
       const m = message.SendMessage;
-      // The supervisor's prompt hook: the operator's first message brings a standby session back.
       const parked = this.sessionsFor(machineId).find((candidate) => candidate.name === session);
       if (parked?.standby) parked.standby = false;
       this.sends.push({
@@ -1796,7 +1502,6 @@ export class HubDouble {
       this.waiters.splice(0).forEach((wake) => wake());
     }
     if (message.ScrollbackRequest) {
-      // The daemon's bounded page of rendered rows (ws_client.rs ScrollbackRequest).
       const request = message.ScrollbackRequest as { pane_id: string; generation: number; start_row: number; count: number };
       const pane = this.options.panes?.[session];
       const rows = (pane?.rows ?? PANE_ROWS).slice(request.start_row, request.start_row + Math.min(request.count, 200))
@@ -1807,7 +1512,6 @@ export class HubDouble {
     }
     const work = this.options.work?.[session];
     if (message.WorkEventsRequest && work) {
-      // ws_client.rs WorkEventsRequest: the newest `limit` before the opaque cursor, oldest first.
       const request = message.WorkEventsRequest as { request_id: string; before?: string; limit?: number; agent?: string };
       const stream = work.events.filter((event) => request.agent === undefined
         ? event.kind === "task" || event.agent === undefined || event.agent === work.supervisor
@@ -1840,7 +1544,6 @@ export class HubDouble {
   }
 }
 
-/** Stub the Web Speech API the composer's voice input uses (src/speech-input.ts). */
 export async function installSpeechStub(page: Page): Promise<void> {
   await page.addInitScript(() => {
     type Handler = ((event: unknown) => void) | null;
@@ -1864,7 +1567,6 @@ export async function installSpeechStub(page: Page): Promise<void> {
   });
 }
 
-/** Speak into the stubbed recognizer: one final result, then end. */
 export async function speak(page: Page, transcript: string): Promise<void> {
   await page.evaluate((text) => {
     const rec = (window as unknown as { __journeySpeech?: { onresult: ((e: unknown) => void) | null; onend: ((e: unknown) => void) | null } }).__journeySpeech;

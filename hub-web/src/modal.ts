@@ -1,34 +1,16 @@
-/**
- * cas-eb70: the one open and close path for every native modal dialog.
- *
- * A dialog opens with focus on a control (never a container), closes with focus
- * back on whatever opened it, leaves by one cancel path (Escape, its close
- * button, a veto in `beforeDismiss`). The arrow keys move between the
- * buttons of its action row, or of an inline confirmation's, as Tab does. Its
- * entry and exit transitions are declared once for every `dialog` in
- * `styles.css`. Callers never focus, trap Tab or restore focus themselves.
- */
-
 export interface OpenModalOptions {
-  /** The control that opened it. Defaults to the focused element. */
   readonly opener?: Element | null;
-  /** Selector of a control to return to when the opener is gone or not shown. */
   readonly fallbackOpener?: string;
-  /** What takes focus first; defaults to `[autofocus]`, then the first control. */
   readonly focus?: HTMLElement | string | null;
-  /** The dialog this one is rebuilt in place of: it inherits that dialog's opener. */
   readonly replaces?: HTMLDialogElement | null;
 }
 
 export interface CloseModalOptions {
-  /** Return focus to the opener. A hand-off that places focus itself passes false. */
   readonly restoreFocus?: boolean;
 }
 
 export interface BindModalOptions {
-  /** Runs before every dismissal; `false` keeps the dialog open. */
   readonly beforeDismiss?: () => boolean | void;
-  /** Runs once after a dismissal has closed the dialog; a close that is not a dismissal skips it. */
   readonly afterDismiss?: () => void;
   /** Escape in a search field dismisses the dialog; the browser would only clear the field. */
   readonly escapeFromSearch?: boolean;
@@ -51,7 +33,6 @@ const ARROW_STEP: Readonly<Record<string, number>> = { ArrowLeft: -1, ArrowUp: -
 
 const CONTROL = 'button, a[href], input:not([type="hidden"]), select, textarea, summary, [tabindex]:not([tabindex="-1"])';
 
-/** Delegated from the document, so inline confirmations (the desktop fleet rail) move as dialogs do. */
 function moveInActionRow(event: KeyboardEvent): void {
   const step = ARROW_STEP[event.key];
   if (!step || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -78,8 +59,6 @@ function stateOf(dialog: HTMLDialogElement): ModalState {
 function bind(dialog: HTMLDialogElement, state: ModalState): void {
   if (state.bound) return;
   state.bound = true;
-  // Escape, the one cancel path: the dialog leaves through dismissModal so a
-  // veto and the exit transition apply to it as to a close button.
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     dismissModal(dialog);
@@ -97,7 +76,6 @@ function bind(dialog: HTMLDialogElement, state: ModalState): void {
   });
 }
 
-/** Attach the cancel and close handling, with an optional veto, without opening. Safe to repeat. */
 export function bindModal(dialog: HTMLDialogElement, options: BindModalOptions = {}): void {
   const state = stateOf(dialog);
   if ("beforeDismiss" in options) state.beforeDismiss = options.beforeDismiss;
@@ -124,7 +102,6 @@ function focusTarget(dialog: HTMLDialogElement, focus: OpenModalOptions["focus"]
   return target && dialog.contains(target) && usable(target) ? target : undefined;
 }
 
-/** Open `dialog` modally with focus on a control. A dialog that is already open stays as it is. */
 export function openModal(dialog: HTMLDialogElement, options: OpenModalOptions = {}): void {
   if (dialog.open) return;
   const state = stateOf(dialog);
@@ -146,7 +123,6 @@ export function openModal(dialog: HTMLDialogElement, options: OpenModalOptions =
   else if (!isControl(document.activeElement) || !dialog.contains(document.activeElement)) firstControl(dialog)?.focus();
 }
 
-/** Leave through the dialog's veto, then close. The one call behind every close button and Escape. */
 export function dismissModal(dialog: HTMLDialogElement): void {
   const state = states.get(dialog);
   if (state?.beforeDismiss?.() === false) return;
@@ -174,8 +150,6 @@ export function closeModal(dialog: HTMLDialogElement, options: CloseModalOptions
 
 function restoreOpenerFocus(dialog: HTMLDialogElement, state: ModalState): void {
   const active = document.activeElement;
-  // The browser already returned focus to a control that is still there, or a
-  // hand-off placed it elsewhere.
   if (active && active !== document.body && active.isConnected && !dialog.contains(active)) return;
   const byId = state.opener?.id ? document.getElementById(state.opener.id) : null;
   const fallback = state.fallbackOpener ? document.querySelector(state.fallbackOpener) : null;

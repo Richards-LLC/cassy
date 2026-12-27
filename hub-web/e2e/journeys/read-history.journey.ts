@@ -11,8 +11,6 @@ const you = (id: number, text: string, at: string) => ({ notification_id: id, ta
 const sup = (id: number, replyTo: number, message: string, at: string, attachments: unknown[] = []) => ({ notification_id: id, reply_to: replyTo, message, summary: "", device_id: "journey-device", kind: "answer", attachments, at });
 const file = (artifact_id: string, name: string) => ({ artifact_id, name, mime: "application/pdf", size_bytes: 88_064, sha256: "9f".repeat(32) });
 
-// Located by role, name or test id (cas-9fcc). A list row is named
-// "<project> on <machine>, …"; a file card is a link named after its file.
 const conversationRow = (page: Page, project: string) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: new RegExp(`^${project} on `) });
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const threadOf = (page: Page) => page.getByTestId("conversation-thread");
@@ -20,7 +18,6 @@ const fileCardName = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|
 const fileCard = (page: Page, name: string) => page.getByRole("log").getByRole("link", { name: fileCardName(name) });
 const fileNote = (page: Page, name: string) => fileCard(page, name).getByTestId("fnote");
 const historyEnd = (page: Page) => page.getByTestId("history-end");
-/** An inline supervisor page: the figure holding the page's file card and its frame. */
 const visualPage = (page: Page, name: string) => page.getByRole("log").getByRole("figure")
   .filter({ has: page.getByRole("link", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, `) }) });
 
@@ -37,7 +34,6 @@ test("HUB-J4 prose tables keep words readable and render inline markdown", journ
     "| # | What | Starts |", "| --- | --- | --- |",
     "| C2 | **Review the current changes** and record the remaining work. | After `C1` |",
     "| C3 | Publish the reviewed report when every check passes. | After C2 |", "",
-    // cas-72ff: the operator's table, whose mixed columns used to zig-zag.
     "| gabber supervisor | soundwave | prowl |", "| --- | --- | --- |",
     "| actually working | 17% | **13%** |",
     "| idle with every worker idle | 53% | **61%** |",
@@ -60,7 +56,6 @@ test("HUB-J4 prose tables keep words readable and render inline markdown", journ
         }
         const rendered = await table.evaluate(node => {
           const cells = [...node.querySelectorAll<HTMLElement>('td')];
-          // A word's Range stays on one line, including C2 in the three-column case.
           const words = cells.flatMap(cell => {
             const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
             const counts: number[] = [];
@@ -110,12 +105,10 @@ test("HUB-J4 prose tables keep words readable and render inline markdown", journ
         }));
         return { rows, width: node.getBoundingClientRect().width, sheet: node.parentElement!.clientWidth };
       });
-      // One alignment per column: every cell, header included, starts at its column's left edge.
       for (let column = 0; column < 3; column++) {
         expect.soft(new Set(layout.rows.map(row => row[column]!.align)), `column ${column} at ${width}`).toEqual(new Set(["left"]));
         expect.soft(layout.rows.every(row => row[column]!.left === 0), `column ${column} starts flush at ${width}`).toBe(true);
       }
-      // Columns size to content: at desktop width the table no longer stretches across the sheet.
       if (width === 1280) expect.soft(layout.width).toBeLessThan(layout.sheet);
     });
   }
@@ -132,14 +125,12 @@ test("HUB-J4 copy real tables as Markdown and spreadsheet CSV", journeyPart, asy
   hub.supervisorSays(PELICAN, `# Evidence ready to reuse\n\n${markdown}\n\n~~~txt\n| literal | source |\n| --- | --- |\n~~~`);
   const log = page.getByRole("log");
   const table = log.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Item", exact: true }) });
-  // The evidence sheet: the table with its Copy buttons and copy status.
   const sheet = log.getByTestId("evi").filter({ has: page.getByRole("columnheader", { name: "Item", exact: true }) });
   await journey.stage("Read a native table with escaped pipes and copy its two formats", async () => {
     await expect(table).toHaveCount(1);
     await expect(table.getByRole("columnheader")).toHaveText(["Item", "Note", "Result"]);
     await expect(table.getByRole("cell").first()).toHaveText("a|b");
     await expect(log.getByTestId("code-frame").getByRole("code")).toHaveText("| literal | source |\n| --- | --- |");
-    // Toned evidence cells carry their tone as a test id.
     await expect(table.getByTestId("pass")).toHaveText("pass");
     await expect(table.getByTestId("flake")).toHaveText("1 flake");
     const copy = sheet.getByRole("button", { name: "Copy CSV", exact: true });
@@ -221,17 +212,14 @@ test("HUB-J4 a short status shows its callout and bold, not their markers", jour
       await page.emulateMedia({ colorScheme });
       const callout = log.getByRole("complementary", { name: "Warning", exact: true });
       await expect(callout).toContainText("Blocked: the queue is red");
-      // The callout's own label is bold too; the body's bold run is the one under test.
       await expect(callout.getByRole("strong").filter({ hasText: "Blocked:" })).toHaveText("Blocked:");
       const line = log.getByTestId("coalesce");
       await expect(line.getByRole("strong")).toHaveText("Merged.");
       await expect(log).not.toContainText("**");
       await expect(log).not.toContainText("[!WARNING]");
-      // Bold joins its sentence: one reading line, not a stacked box per run.
       const [bold, box] = await Promise.all([line.getByRole("strong").boundingBox(), line.boundingBox()]);
       expect(box!.height).toBeLessThan(3 * 24 + 20);
       expect(bold!.y - box!.y).toBeLessThan(16);
-      // A turn is a group named for its speaker and time.
       await log.getByRole("group").filter({ has: page.getByRole("complementary", { name: "Warning", exact: true }) }).screenshot({ path: testInfo.outputPath(`status-callout-${width}-${colorScheme}.png`) });
       await line.screenshot({ path: testInfo.outputPath(`status-bold-${width}-${colorScheme}.png`) });
     });
@@ -285,7 +273,6 @@ test("HUB-J4 headings and labeled caveats stay distinct from actionable cards", 
       expect.soft(await bubble.locator("script, button, [role=alert], [role=status], .obj, .ask, .blocker").count()).toBe(0);
       expect.soft(await bubble.getByRole("link").count()).toBe(1);
       expect.soft(await bubble.getByRole("code").allTextContents()).toEqual(["rollback"]);
-      // The prose after the callouts is the bubble's last paragraph.
       expect.soft(await bubble.getByRole("paragraph").last().textContent()).toBe("Ordinary prose continues here.");
       const layout = await bubble.evaluate(node => {
         const headings = [...node.querySelectorAll<HTMLElement>(".markdown-heading")].map(h => parseFloat(getComputedStyle(h).fontSize));
@@ -313,7 +300,6 @@ function historyWorld(): DoubleOptions {
     paired: ["atlas"],
     history: {
       [PELICAN]: [
-        // Enough of today to fill the thread, as a real one is when it has an earlier page.
         { has_earlier: true, next_before: 20, messages: [you(21, "Is the release ready to cut?", journeyDay(0, 0, 1)), you(23, "Post the notes when it's out.", journeyDay(0, 0, 3)), you(25, "And close the epic.", journeyDay(0, 0, 5))], replies: [sup(22, 21, "Yes. The gate is green on the release branch.", journeyDay(0, 0, 2), [file("art-report", "Release report card.pdf"), file("art-local-draft", "Draft notes.pdf"), file("art-cloud-down", "Gate log.pdf"), file("art-offline", "Bench results.pdf")]), sup(24, 23, "Will do once the tag is pushed.", journeyDay(0, 0, 4)), sup(26, 25, "Closing it after the notes go out.", journeyDay(0, 0, 6))] },
         { has_earlier: true, next_before: 10, messages: [you(11, "Start the QA epic tomorrow morning.", journeyDay(1))], replies: [sup(12, 11, "Scheduled for 09:00 with three workers.", journeyDay(1, 12, 6))] },
         { has_earlier: false, messages: [you(1, "Draft the QA epic plan.", journeyDay(2, 6)), you(3, "Keep it to three lanes.", journeyDay(2, 6, 30))], replies: [sup(2, 1, "Drafted: three lanes, one gate.", journeyDay(2, 6, 6)), sup(4, 3, "Three lanes it is.", journeyDay(2, 6, 36))] },
@@ -329,32 +315,21 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
   const header = connection(page);
   const REPORT_CARD = "Release report card.pdf", LOCAL = "Draft notes.pdf", CLOUD_DOWN = "Gate log.pdf", OFFLINE = "Bench results.pdf";
   const requests = (id: string) => hub.artifactRequests.filter((request) => request === id).length;
-  /** A PDF card's inline preview has settled as unavailable, so its own request is counted (cas-0997 fixture). */
   const preview = (name: string) => page.getByRole("log").getByTestId("rich-attachment").filter({ has: page.getByRole("link", { name: fileCardName(name) }) }).getByTestId("rich-media");
   const previewFailed = (name: string) => expect(preview(name)).toHaveAttribute("data-preview-state", "failed");
   await journey.open();
   await conversationRow(page, "cas-src").click();
   await expect(log.getByText("Closing it after the notes go out.")).toBeVisible();
-  // Reach the real history boundary before reconnecting. The reattach's newest
-  // page still advertises older turns; it must not reset the reader's boundary.
   for (const arrived of ["Scheduled for 09:00 with three workers.", "Drafted: three lanes, one gate."]) {
     await page.getByRole("button", { name: "Load earlier" }).click();
     await expect(log.getByText(arrived)).toBeAttached();
   }
   await expect(page.getByTestId("history-end")).toBeVisible();
-  /** Top of the first thread item on screen: the line the reader is on. */
   const reading = () => thread.evaluate((element) => {
     const top = element.getBoundingClientRect().top;
     const node = [...element.querySelectorAll<HTMLElement>("[data-key]")].find((item) => item.getBoundingClientRect().height > 0 && item.getBoundingClientRect().bottom > top)!;
     return { key: node.dataset.key!, y: Math.round(node.getBoundingClientRect().top) };
   });
-  /**
-   * Where the reader rests once the thread is still. Opening a card, a status
-   * redraw or a queued tail pin can still be moving the thread when a single
-   * read is taken, and a moving sample made the reconnect check fail by the
-   * distance still to travel (194 px, cas-9fcc). Two equal reads across a poll
-   * interval mean nothing is moving it.
-   */
   const settledReading = async () => {
     let last: { key: string; y: number } | undefined;
     await expect.poll(async () => {
@@ -369,23 +344,16 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
     const node = [...element.querySelectorAll<HTMLElement>("[data-key]")].find((item) => item.dataset.key === key);
     return node ? Math.round(node.getBoundingClientRect().top) : NaN;
   }, key);
-  /** The reader's turn stays where it was (within 3 px) across what follows. */
   const holds = async (anchor: { key: string; y: number }, what: string) => {
     await expect.poll(async () => Math.abs(await anchorY(anchor.key) - anchor.y),
       { message: `"${anchor.key}" stays where the reader left it ${what}` }).toBeLessThanOrEqual(3);
   };
-  // Opening a file can leave the thread at its tail. Park the reader above it
-  // before asserting that their top line holds.
   const parkReader = async () => {
     await thread.hover();
     const scrollTop = () => thread.evaluate((element) => element.scrollTop);
     const from = await scrollTop();
     const delta = await thread.evaluate((element) => element.clientHeight / 2);
     await page.mouse.wheel(0, -delta);
-    // The wheel call returns before the browser has scrolled. A thread already
-    // above its tail shows "Jump to latest" and leaves room below it before
-    // the wheel lands, so wait for the thread to travel the wheel's distance:
-    // a reading taken earlier is the position the wheel then moves away from.
     await expect.poll(scrollTop, { message: "the wheel has scrolled the thread" }).toBeLessThanOrEqual(Math.max(0, from - delta) + 1);
     await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
     await expect.poll(() => thread.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeGreaterThan(80);
@@ -393,8 +361,6 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
   };
 
   await journey.stage("Open a report the supervisor sent", async () => {
-    // cassy#910: the report card opens its hosted copy through a short-lived
-    // signed link the machine asks Cloud for, in a new tab.
     await page.context().route("https://store.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<h1>Release report card</h1>" }));
     const report = fileCard(page, REPORT_CARD);
     await report.scrollIntoViewIfNeeded();
@@ -409,8 +375,6 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
     expect(requests("art-report")).toBe(reportRequests + 1);
     expect(page.url()).not.toContain("#artifact:");
 
-    // Journey F6: every failure is said on the card that was pressed, not in
-    // a toast, and no tab is left open.
     const toast = page.getByRole("status", { name: "Notice" });
     const local = fileCard(page, LOCAL);
     await local.scrollIntoViewIfNeeded();
@@ -419,7 +383,6 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
     await local.click();
     await expect(fileNote(page, LOCAL)).toBeVisible();
     expect(requests("art-local-draft")).toBe(localRequests + 1);
-    // Known now: opening it again opens no tab at all.
     let popups = 0;
     const countPopup = () => { popups += 1; };
     page.on("popup", countPopup);
@@ -429,10 +392,6 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
     expect(popups, "no tab for a file known to be only on the machine").toBe(0);
     page.off("popup", countPopup);
 
-    // cas-e503: Cloud failing says what to do, and a connected machine that
-    // sends nothing is not called unreachable while the header says Live.
-    // A card whose preview hasn't settled opens the Stage; these two are pressed once theirs has failed.
-    // A preview loads when its own box, under the card, comes into view.
     await preview(CLOUD_DOWN).scrollIntoViewIfNeeded();
     await previewFailed(CLOUD_DOWN);
     await fileCard(page, CLOUD_DOWN).click();
@@ -444,14 +403,8 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
     await expect(toast.filter({ hasText: /\S/ }), "no failure is said in a toast").toHaveCount(0);
     expect(page.context().pages()).toHaveLength(1);
 
-    // cas-c808 QA F01: a note about reaching the machine does not outlive the
-    // outage; a note about the file itself stays. cas-2093 (F3): the reader
-    // is on the file cards when the connection drops.
     const beforeDrop = await parkReader();
     const beforeNote = await fileNote(page, OFFLINE).textContent();
-    // cas-c945 QA F01: what a screen reader would hear. Each change of text
-    // is attributed to its nearest live region (role status/alert/log or
-    // aria-live, an aria-live="off" ancestor silencing it).
     await page.evaluate(() => {
       const w = window as unknown as { __heard: Array<{ words: string; source: "banner" | "attachment" | "other" }> };
       w.__heard = [];
@@ -482,16 +435,11 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
     hub.drop(PELICAN);
     await expect(header).toHaveAttribute("data-phase", /^(?:backoff|resolving|dialing|auth|attaching|failed)$/);
     await holds(beforeDrop, "when the connection drops");
-    // Journey F28: the card that said the machine "is connected" says what
-    // the header and banner say, without another click and without a second
-    // announcement of the outage.
     await expect(fileNote(page, OFFLINE)).not.toHaveText(beforeNote!);
     await expect(fileNote(page, OFFLINE)).toContainText("Atlas · Linux");
     const reconnecting = await fileNote(page, OFFLINE).textContent();
     await expect(fileNote(page, OFFLINE)).not.toHaveAttribute("role", "status");
     await expect(fileCard(page, OFFLINE)).toHaveAccessibleName(/Atlas · Linux/);
-    // The page clock runs the app's next second and a half of timers at once,
-    // so a late repeat is heard however loaded the host (cas-c4b2).
     await page.clock.runFor(1_500);
     const heard = await page.evaluate(() => (window as unknown as { __heard: Array<{ words: string; source: string }> }).__heard);
     expect(heard.filter((entry) => entry.source === "banner").map((entry) => entry.words), "the banner speaks once").toEqual([expect.stringContaining("Atlas · Linux")]);
@@ -499,14 +447,10 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
     await expect(fileNote(page, OFFLINE)).toHaveAttribute("aria-live", "off");
     await fileCard(page, OFFLINE).click();
     await expect(fileNote(page, OFFLINE)).toHaveText(reconnecting!);
-    // Opening the card can return to the tail; park above it again before
-    // checking a mid-thread reader's position across the reconnect.
     const beforeReconnect = await parkReader();
     const firstPages = hub.historyRequests.filter((request) => request.before === undefined).length;
     hub.release(PELICAN);
     await expect(header).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
-    // The reattach asks for the newest page again; it neither moves the reader
-    // nor brings "Load earlier" back once the start was reached (cas-2093).
     await expect.poll(() => hub.historyRequests.filter((request) => request.before === undefined).length).toBeGreaterThan(firstPages);
     await holds(beforeReconnect, "across the reconnect");
     await expect(page.getByRole("button", { name: "Load earlier" })).toBeHidden();
@@ -522,7 +466,6 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
     const note = fileNote(page, OFFLINE);
     await expect(note).toBeVisible();
     const beforeNote = await note.textContent();
-    // The composer intentionally resumes following.
     await page.getByRole("textbox", { name: "Your message" }).focus();
     const tailGap = () => thread.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
     await expect.poll(tailGap).toBeLessThanOrEqual(1);
@@ -538,9 +481,6 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
 });
 
 test("HUB-J4 a machine reconnect while reading mid-history keeps keyboard focus on Load earlier (cas-d362)", journeyPart, async ({ page, journey }) => {
-  // The multiplex machine path rebuilds the conversation shell a few ms after
-  // the header turns Live. A reader who tabs to Load earlier in that window
-  // lost focus to the page, and Enter then asked for nothing (cas-d362).
   const hub = await journey.hub({
     machines: [ATLAS],
     paired: ["atlas"],
@@ -553,9 +493,6 @@ test("HUB-J4 a machine reconnect while reading mid-history keeps keyboard focus 
       ],
     },
   });
-  // The reader's Tab lands on Load earlier the moment the header says Live:
-  // inside the window before the shell rebuild, where a test's own focus()
-  // after waiting for Live would usually arrive too late to see it.
   await page.addInitScript(() => {
     new MutationObserver(() => {
       const armed = window as unknown as { __focusLoadEarlierAtLive?: boolean };
@@ -586,8 +523,6 @@ test("HUB-J4 a machine reconnect while reading mid-history keeps keyboard focus 
     await expect(header).toHaveAttribute("data-phase", /^(?:backoff|resolving|dialing|auth|attaching|failed)$/);
     await hub.up("atlas");
     await expect(header).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
-    // Past the rebuild: focus is still where the reader put it. The rebuild's
-    // timers run on the page clock, not over a fixed pause (cas-c4b2).
     await page.clock.runFor(500);
     await expect(loadEarlier).toBeFocused();
   });
@@ -600,13 +535,6 @@ test("HUB-J4 a machine reconnect while reading mid-history keeps keyboard focus 
   });
 });
 
-// cas-c2cb: right after a reconnect the thread is put back at the reader's
-// turn (cas-2093). A reader who tabs to Load earlier in that window asked to
-// see it; the pending put-back must not then scroll the focused control out of
-// the thread. Tall enough history that the two positions differ, on a desktop
-// and a phone.
-// The reader rests either in the composer (the thread follows its tail) or on
-// the header's Raw output (the thread stays on their earlier page).
 for (const [name, viewport, rest] of [
   ["following desktop", { width: 1280, height: 800 }, "composer"],
   ["following phone", { width: 390, height: 844 }, "composer"],
@@ -640,7 +568,6 @@ for (const [name, viewport, rest] of [
     const log = page.getByRole("log");
     const header = connection(page);
     const loadEarlier = page.getByRole("button", { name: "Load earlier" });
-    /** How much of the focused control the thread shows: its box inside the thread's scroll box. */
     const shownInThread = () => loadEarlier.evaluate((button) => {
       const thread = button.closest<HTMLElement>(".conversation-reading.thread")!.getBoundingClientRect();
       const box = button.getBoundingClientRect();
@@ -656,7 +583,6 @@ for (const [name, viewport, rest] of [
       await expect(log.getByText("Earlier turn 0:")).toBeAttached();
       await expect(loadEarlier).toBeEnabled();
       if (rest === "composer") await page.getByRole("textbox", { name: "Your message" }).focus();
-      // A header control outside the thread: the thread keeps the earlier page.
       else await page.getByRole("button", { name: "Raw output", exact: true }).focus();
     });
 
@@ -666,8 +592,6 @@ for (const [name, viewport, rest] of [
       await expect(header).toHaveAttribute("data-phase", /^(?:backoff|resolving|dialing|auth|attaching|failed)$/);
       await hub.up("atlas");
       await expect(header).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
-      // Past the rebuild and the put-back of the reading position, both run
-      // on the page clock rather than over a fixed pause (cas-c4b2).
       await page.clock.runFor(650);
       await expect(loadEarlier).toBeFocused();
       const shown = await shownInThread();
@@ -685,9 +609,6 @@ for (const [name, viewport, rest] of [
   });
 }
 
-// cas-3aff: a supervisor's HTML page shows inline, in a frame the machine and
-// Commander both lock down; threat model:
-// docs/design/hub-web/visual-replies-threat-model.md.
 const page = (artifact_id: string, name: string) => ({ artifact_id, name, mime: "text/html", size_bytes: 4_096, sha256: "1a".repeat(32) });
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8DAwMDAxMAAAB7SAwFcCZ+FAAAAAElFTkSuQmCC", "base64");
 const REPORT = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Gate report</title>
@@ -697,7 +618,6 @@ const REPORT = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta
 <figure><img class="chart" alt="Pass rate chart" src="art-chart"><img class="chart" alt="Inline chart" src="data:image/png;base64,${PNG.toString("base64")}"></figure>
 <figure><video aria-label="Run recording" src="art-clip" controls muted width="320" height="180"></video></figure></body></html>`;
 const EVIL = "https://evil.example";
-// A page runs its own script, so the one wall left is Commander's origin and tab: this page draws, then tries each way out.
 const HOSTILE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Hostile page</title></head>
 <body><h1>Hostile page</h1><canvas width="40" height="40"></canvas>
 <p><a href="${EVIL}/top" target="_top">Re-pair this machine</a></p><div style="height:3000px"></div>
@@ -730,7 +650,6 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
         "art-clip": { mime: "video/webm", body: readFileSync(new URL("./visual-clip.webm", import.meta.url)) },
       },
     });
-    // Anything the pages send to another host is recorded, never answered.
     const leaked: string[] = [];
     await tab.context().route(`${EVIL}/**`, (route) => { leaked.push(route.request().url()); return route.abort(); });
     await tab.route("https://foreign.example/**", (route) => route.fulfill({ contentType: "text/html", body: `<iframe title="reframed" src="${new URL(route.request().url()).searchParams.get("src")}"></iframe>` }));
@@ -739,18 +658,11 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
     await conversationRow(tab, "cas-src").click();
     const log = tab.getByRole("log");
     await expect(log.getByText("Here it is, and the page the scanner flagged.")).toBeVisible();
-    // cas-b255: HOSTILE attempts to write exactly this key. Host arrivals,
-    // navigation and panel-size persistence may legitimately change meanwhile.
-    // Compare the probe's value (including absence), retaining the database
-    // isolation check, rather than treating every host write as a frame escape.
     const storage = () => tab.evaluate(async () => ({ local: localStorage.getItem("pwned"), databases: (await indexedDB.databases()).map((db) => db.name).sort() }));
     const before = await storage();
     const tabs = tab.context().pages().length;
 
     await journey.stage(`See a page the supervisor sent, inline (${name})`, async () => {
-      // Page tickets are lazy: bring the persistent page card into view before
-      // asking for the iframe it creates. A shorter conversation viewport may
-      // leave the first card outside the observer's preload margin.
       await visualPage(tab, "Gate report.html").scrollIntoViewIfNeeded();
       const report = log.getByTitle("Gate report.html, a page from the supervisor");
       await report.scrollIntoViewIfNeeded();
@@ -763,17 +675,12 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await expect.poll(() => hub.pageRequests.filter((path) => /\/art-(chart|clip)$/.test(path)).length, { message: "the page's own image and video load through its ticket" }).toBeGreaterThanOrEqual(2);
       expect(hub.pageRequests.every((path) => path.startsWith("/v1/pages/ticket-"))).toBe(true);
       expect([...hub.pageTickets.values()].map((held) => held.origin)).toEqual(expect.arrayContaining([new URL(tab.url()).origin]));
-      // No agent markup ever enters Commander's own document.
       await expect(tab.getByRole("heading", { level: 1, name: "Gate report", includeHidden: true })).toHaveCount(0);
       await expect(tab.locator("iframe[srcdoc]")).toHaveCount(0);
     });
 
     await journey.stage(`Choose Dark on a light device and read the page in dark (${name})`, async () => {
-      // cas-a4f4: OS emulation alone cannot prove the in-app preference
-      // reaches an embedded page's prefers-color-scheme query.
-      // Playwright's page override also forces cross-origin frame media,
-      // hiding native color-scheme inheritance. Emulate the light device on
-      // the top-level target only; let the embedded page follow its frame.
+      // Playwright also overrides media in cross-origin frames. Emulate the device on the top-level target to preserve frame inheritance.
       await tab.emulateMedia({ colorScheme: null });
       const lightDevice = await tab.context().newCDPSession(tab);
       await lightDevice.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
@@ -785,7 +692,6 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await tab.getByRole("menuitemradio", { name: /^Appearance · Dark/ }).click();
       await expect(tab.locator("html")).toHaveAttribute("data-scheme", "dark");
       await openConversation(tab, "cas-src");
-      // Re-entry recreates lazy page cards; scroll the card before its iframe exists.
       await visualPage(tab, "Gate report.html").scrollIntoViewIfNeeded();
       await log.getByTitle("Gate report.html, a page from the supervisor").scrollIntoViewIfNeeded();
       expect(await tab.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches), "the device preference stays light").toBe(false);
@@ -794,16 +700,12 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
 
     await journey.stage(`In dark mode the page sits in the theme, and a dark-capable page renders dark (${name})`, async () => {
       await tab.emulateMedia({ colorScheme: "light" });
-      // Restore System so the separate OS-preference stage still proves its
-      // own input, including the plain page's light fallback.
       await showConversationList(tab);
       await tab.getByRole("button", { name: "Appearance & commands", exact: true }).click();
       await tab.getByRole("menuitemradio", { name: /^Appearance · System/ }).click();
       await expect(tab.locator("html")).toHaveAttribute("data-scheme", "light");
       await openConversation(tab, "cas-src");
 
-      // Reopening mounts fresh ticketed frames. Let both light documents
-      // commit before the OS switch replaces their initial navigations.
       const report = visualPage(tab, "Gate report.html");
       const frame = report.getByTestId("visual-frame");
       const gate = frame.getByTitle("Gate report.html, a page from the supervisor", { exact: true });
@@ -815,9 +717,6 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       const plainHeading = plain.contentFrame().getByRole("heading", { name: "Hostile page" });
       await expect(plainHeading).toBeVisible();
 
-      // cas-2326: the frame chrome follows Commander's scheme and hands it to
-      // the page (the iframe's color-scheme); a page without dark styles gets
-      // the browser's own opaque backdrop, so it stays legible.
       await tab.emulateMedia({ colorScheme: "dark" });
       await expect(tab.locator("html")).toHaveAttribute("data-scheme", "dark");
       await expect.poll(() => tab.frames().map((loaded) => loaded.url()), {
@@ -830,7 +729,6 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await expect(frame).toHaveCSS("background-color", await card.evaluate((node) => getComputedStyle(node).backgroundColor));
       await expect(gate).toHaveCSS("color-scheme", "dark");
       await expect(inside.locator("body")).toHaveCSS("background-color", "rgb(21, 23, 29)");
-      // A page with no dark styles keeps a light backdrop under its dark text.
       await plain.scrollIntoViewIfNeeded();
       await expect(plainHeading).toBeVisible();
       await tab.emulateMedia({ colorScheme: "light" });
@@ -869,7 +767,6 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       const reframed = (await nested!.contentFrame())!;
       await expect.poll(() => hub.pageRequests.length, { message: "the machine served the page; the browser refused to show it" }).toBeGreaterThan(requests);
       await reframed.waitForLoadState("load");
-      // The browser shows its own refusal page in the frame, never the report.
       expect(await reframed.getByRole("heading", { name: "Gate report" }).count(), "frame-ancestors names only the minting Commander origin").toBe(0);
       await tab.getByTitle("foreign host", { exact: true }).evaluate((frame) => frame.remove());
     });
@@ -877,7 +774,6 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
     const stagedCard = fileCard(tab, "Gate report.html");
     const hostileStage = tab.getByRole("dialog", { name: "Flagged page.html", exact: true });
     await journey.stage(`Open the page in the Stage and in its own tab, still sandboxed (${name})`, async () => {
-      // The card opens the Stage: the page full-bleed, the turn's other page one step away.
       await stagedCard.click();
       const stage = tab.getByRole("dialog", { name: "Gate report.html", exact: true });
       await expect(stage).toBeVisible();
@@ -897,7 +793,6 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
     await journey.stage(`A hostile page keeps the same walls in the Stage and in its own tab (${name})`, async () => {
       await tab.keyboard.press("ArrowRight");
       await expect(hostileStage.locator(".stage-position")).toHaveText("2 / 2");
-      // Full-bleed, the hostile page's script draws behind the same walls as inline.
       const staged = hostileStage.frameLocator("iframe");
       await expect(staged.getByRole("heading", { name: "Hostile page" })).toBeVisible();
       await expect(hostileStage.locator("iframe")).toHaveAttribute("sandbox", PAGE_SANDBOX);
@@ -932,6 +827,5 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await expect(stagedCard).toBeFocused();
     });
   };
-  // cas-stability-identities: ["HUB-J4 cas-3aff phone: a supervisor's page shows inline, and a hostile page stays in its sandbox"]
   test(`HUB-J4 cas-3aff ${name}: a supervisor's page shows inline, and a hostile page stays in its sandbox`, journeyPart, run);
 }

@@ -2,23 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DeferredRenderScheduler } from "./deferred-render";
 
-/**
- * The cas-c142 regression, reproduced against real DOM events rather than
- * described: a rebuild flushed on focusout replaces the button between
- * pointerdown and click, so the click is delivered to a detached node and the
- * handler never runs. The pairing dialog's Cancel was the instance that
- * surfaced it; the mechanism belongs to any control clicked while a field has
- * focus.
- */
 function shell(root: HTMLElement, onAction: () => void): void {
   root.innerHTML = `<input id="field"><button id="action">Cancel</button>`;
   root.querySelector<HTMLButtonElement>("#action")!.onclick = onAction;
 }
 
 interface PressResult {
-  /** Whether the node that received pointerdown was still in the document
-   *  when the browser came to dispatch its click. A detached one means the
-   *  operator pressed a button that no longer exists. */
   readonly pressedStillConnected: boolean;
   readonly order: readonly string[];
 }
@@ -30,7 +19,6 @@ interface Harness {
   press(): PressResult;
 }
 
-/** Wires a scheduler the way main.ts does and drives a real press gesture. */
 function harness(options: { gestureAware: boolean }): Harness {
   const root = document.createElement("div");
   document.body.replaceChildren(root);
@@ -73,7 +61,6 @@ function harness(options: { gestureAware: boolean }): Harness {
       field.blur();
       pressed.dispatchEvent(new Event("pointerup", { bubbles: true }));
       const pressedStillConnected = pressed.isConnected;
-      // The click goes to whatever is under the pointer now.
       root.querySelector<HTMLButtonElement>("#action")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       for (const run of afterGesture.splice(0)) run();
       return { pressedStillConnected, order };
@@ -92,8 +79,6 @@ describe("a click that lands during a deferred rebuild", () => {
     const result = flat.press();
 
     expect(flat.rebuilds()).toBe(1);
-    // In Chromium this is exactly what made the tap do nothing: measured on
-    // the pairing dialog, the click produced no close() at all.
     expect(result.pressedStillConnected).toBe(false);
   });
 

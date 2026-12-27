@@ -2,19 +2,6 @@ import { registerTurnRenderer, type TurnRenderContext } from "./conversation-vie
 import { joinSpoken } from "./spoken-names";
 import type { ArtifactRef, OperatorReply } from "./types";
 
-/**
- * Pebble 4 attachment (cas-3800): treatment A from
- * docs/design/hub-messaging/round-3/pebble.css. A supervisor's artifact is
- * not a bubble — it is a sheet laid on the thread, dog-eared at the top right,
- * carrying a type mark, the file name and its size. The whole sheet is the
- * existing `#artifact:<id>` link, so a tap opens the artifact exactly as the
- * plain link row did.
- *
- * The ear is two complementary clip-path triangles on ::before/::after: a
- * canvas-toned cut and a fold-toned flap, 16px each. No overflow:hidden is
- * involved — the cut is painted, not clipped, so nothing inside the sheet can
- * be lost to it.
- */
 
 const TYPE_MARKS: ReadonlyArray<[RegExp, string]> = [
   [/^application\/pdf$/, "PDF"],
@@ -29,7 +16,6 @@ const TYPE_MARKS: ReadonlyArray<[RegExp, string]> = [
   [/^application\/zip$/, "ZIP"],
 ];
 
-/** Short mark for the plate: the mime when it is a known kind, else the extension, else FILE. */
 export function attachmentTypeMark(mime: string, name: string): string {
   const type = mime.split(";")[0]!.trim().toLowerCase();
   for (const [pattern, mark] of TYPE_MARKS) if (pattern.test(type)) return mark;
@@ -40,7 +26,6 @@ export function attachmentTypeMark(mime: string, name: string): string {
   return tail && tail.length <= 5 ? tail.toUpperCase() : "FILE";
 }
 
-/** Human size: bytes below 1 KB, one decimal above, binary units. */
 export function attachmentSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "";
   if (bytes < 1024) return `${Math.round(bytes)} B`;
@@ -52,38 +37,15 @@ export function attachmentSize(bytes: number): string {
 
 export const ARTIFACT_LINK_PREFIX = "#artifact:";
 
-/**
- * What a file card says after it failed to open (journey F6): the reason sits
- * on the card the operator pressed, not in a toast at the top of the thread.
- * Kept per artifact so a thread repaint that rebuilds the card keeps it.
- */
 interface AttachmentNote {
   readonly text: string;
-  /** The machine the file came from. */
   readonly machineId?: string;
-  /**
-   * Says something about the connection or Cloud right now ("couldn't
-   * reach", "wait a minute"), not about the file itself. It is cleared when
-   * the machine's connection comes back, so it never sits beside a Live
-   * header (cas-c808 QA F01).
-   */
   readonly transient: boolean;
-  /**
-   * The note in the words the connection calls for now. Set for a note that
-   * depends on it ("is connected but didn't send"), so a card never keeps
-   * saying Connected while the header says Reconnecting (journey F28).
-   */
   readonly restate?: () => string;
-  /** Last written quietly by a restate, so a rebuilt card keeps it quiet too. */
   readonly quiet?: boolean;
 }
 const attachmentNotes = new Map<string, AttachmentNote>();
 
-/**
- * `announce: false` rewrites a note without speaking it: the connection
- * change that caused it is already announced by the banner, once (journey
- * F42), and the card's own name still carries the new words on focus.
- */
 function applyAttachmentNote(sheet: HTMLAnchorElement, note: string | undefined, announce = true): void {
   const text = sheet.querySelector<HTMLElement>(".ftext");
   let line = sheet.querySelector<HTMLElement>(".fnote");
@@ -94,22 +56,16 @@ function applyAttachmentNote(sheet: HTMLAnchorElement, note: string | undefined,
     if (!line) { line = sheet.ownerDocument.createElement("span"); line.className = "fnote"; line.dataset.testid = "fnote"; }
     // The card sits in the thread's role=log, which is itself a polite live
     // region, so dropping role=status alone still let the log speak the new
-    // words (cas-c945 QA F01). aria-live=off takes the note out of both.
+    // words. aria-live=off takes the note out of both.
     if (announce) { line.setAttribute("role", "status"); line.removeAttribute("aria-live"); }
     else { line.removeAttribute("role"); line.setAttribute("aria-live", "off"); }
     if (created) text.append(line);
     if (line.textContent !== note) line.textContent = note;
   }
-  // The link's own name is what a screen reader reads on focus, so the note is part of it.
   const label = sheet.dataset.label;
   if (label) sheet.setAttribute("aria-label", note === undefined ? label : `${label}. ${note}`);
 }
 
-/**
- * Say (or, with undefined, clear) why a file did not open, on every card for
- * that artifact. Returns how many cards now carry it; zero means the file is
- * not on screen as a card and the caller should say it elsewhere.
- */
 export function setAttachmentNote(root: ParentNode, artifactId: string, note: string | undefined, options: { machineId?: string; transient?: boolean; restate?: () => string } = {}): number {
   if (note === undefined) attachmentNotes.delete(artifactId);
   else attachmentNotes.set(artifactId, { text: note, transient: options.transient ?? false, ...(options.machineId ? { machineId: options.machineId } : {}), ...(options.restate ? { restate: options.restate } : {}) });
@@ -118,12 +74,6 @@ export function setAttachmentNote(root: ParentNode, artifactId: string, note: st
   return sheets.length;
 }
 
-/**
- * The machine's connection is back: every note about reaching it or Cloud
- * right now is out of date, so it leaves the cards. A note about the file
- * itself ("only saved on …", "isn't available any more") stays. Returns how
- * many notes were cleared.
- */
 export function clearTransientAttachmentNotes(root: ParentNode, machineId: string): number {
   let cleared = 0;
   for (const [artifactId, note] of [...attachmentNotes]) {
@@ -134,12 +84,6 @@ export function clearTransientAttachmentNotes(root: ParentNode, machineId: strin
   return cleared;
 }
 
-/**
- * The machine's connection changed: every note for it whose words depend on
- * the connection is said again in the words it calls for now (journey F28),
- * quietly, since the banner announces the change itself. Returns how many
- * notes changed.
- */
 export function restateAttachmentNotes(root: ParentNode, machineId: string): number {
   let changed = 0;
   for (const [artifactId, note] of [...attachmentNotes]) {
@@ -159,7 +103,6 @@ export function artifactHref(attachment: ArtifactRef): string {
   return `${ARTIFACT_LINK_PREFIX}${encodeURIComponent(attachment.artifact_id)}`;
 }
 
-/** Build one sheet for one artifact. */
 export function renderAttachmentSheet(document: Document, attachment: ArtifactRef, supervisor?: string): HTMLAnchorElement {
   const sheet = document.createElement("a");
   sheet.className = "sheet";
@@ -168,7 +111,6 @@ export function renderAttachmentSheet(document: Document, attachment: ArtifactRe
   sheet.dataset.mime = attachment.mime;
   const mark = attachmentTypeMark(attachment.mime, attachment.name);
   const size = attachmentSize(attachment.size_bytes);
-  // cas-d8a5 (journey F32): from "the cas-src supervisor", not its codename.
   const label = `${joinSpoken([attachment.name, mark, size, supervisor && `from ${supervisor}`])}. Open`;
   sheet.dataset.label = label;
   sheet.setAttribute("aria-label", label);
@@ -185,16 +127,10 @@ export function renderAttachmentSheet(document: Document, attachment: ArtifactRe
   return sheet;
 }
 
-/**
- * Where an HTML attachment's sandboxed page URL comes from (cas-3aff): the
- * machine that published it mints a short-lived ticket URL on its own origin.
- * Undefined means the page can't be shown here right now.
- */
 export type VisualPageSource = (artifactId: string, context: TurnRenderContext) => Promise<string | undefined>;
 
 let visualPageSource: VisualPageSource | undefined;
 
-/** Whether an attachment is a page Commander shows inline. */
 export function isVisualPage(attachment: Pick<ArtifactRef, "mime">): boolean {
   return attachment.mime.split(";")[0]!.trim().toLowerCase() === "text/html";
 }
@@ -208,11 +144,9 @@ function framedPageUrl(document: Document, url: string): string {
 }
 
 const framedPages = new WeakMap<HTMLIFrameElement, () => Promise<string | undefined>>();
-/** The HTML each live frame is sent when its page asks for it. */
-const liveDocuments = new WeakMap<HTMLIFrameElement, string>();
+const liveHtmlByFrame = new WeakMap<HTMLIFrameElement, string>();
 const watchedDocuments = new WeakSet<Document>();
 
-/** One watcher per document: frames follow Commander's scheme and take the height their page reports. */
 function watchPageFrames(document: Document): void {
   const view = document.defaultView;
   if (!view || watchedDocuments.has(document)) return;
@@ -225,12 +159,10 @@ function watchPageFrames(document: Document): void {
     const data = event.data as { stage?: unknown; type?: unknown; height?: unknown } | null;
     if (data?.stage !== 1 || !event.source) return;
     // An opaque frame has no origin to check: the message counts only when it comes from that frame's own window.
-    const iframe = [...document.querySelectorAll("iframe")].find((frame) => (framedPages.has(frame) || liveDocuments.has(frame)) && frame.contentWindow === event.source);
+    const iframe = [...document.querySelectorAll("iframe")].find((frame) => (framedPages.has(frame) || liveHtmlByFrame.has(frame)) && frame.contentWindow === event.source);
     if (!iframe) return;
-    const html = liveDocuments.get(iframe);
-    // An empty live page asks for its document; only that frame's window is sent it, then the scheme it is read in.
+    const html = liveHtmlByFrame.get(iframe);
     if (data.type === "live" && html !== undefined) { iframe.contentWindow?.postMessage({ stage: 1, type: "document", html }, "*"); scheme(iframe); }
-    // styles.css clamps it to the card's limit; the full-screen view ignores it.
     else if (data.type === "size" && typeof data.height === "number" && Number.isFinite(data.height) && data.height > 0) iframe.style.setProperty("--page-height", `${Math.ceil(data.height)}px`);
   });
   let shown = document.documentElement.dataset.scheme;
@@ -238,8 +170,7 @@ function watchPageFrames(document: Document): void {
     if (document.documentElement.dataset.scheme === shown) return;
     shown = document.documentElement.dataset.scheme;
     for (const iframe of document.querySelectorAll("iframe")) {
-      // A live page has no address to mint again: its bridge takes the scheme.
-      if (liveDocuments.has(iframe)) scheme(iframe);
+      if (liveHtmlByFrame.has(iframe)) scheme(iframe);
       void framedPages.get(iframe)?.().then((url) => {
         const next = url && framedPageUrl(document, url);
         if (next && next !== iframe.src && iframe.isConnected) iframe.src = next;
@@ -250,9 +181,7 @@ function watchPageFrames(document: Document): void {
 
 /** What a page may do. Never `allow-same-origin` (Commander's device key) or `allow-top-navigation`. */
 export const PAGE_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-presentation";
-/** What a reply's live HTML may do: a page's rights without pointer lock or presentation. */
 const LIVE_SANDBOX ="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads";
-/** The empty page a machine serves for live HTML (`LIVE_PAGE` in crates/cas-hub/src/visual_pages.rs). */
 export const LIVE_PAGE = "stage-live";
 
 function pageFrame(document: Document, title: string, url: string, sandbox: string): HTMLIFrameElement {
@@ -290,14 +219,10 @@ export function sandboxedPageFrame(document: Document, title: string, url: strin
  */
 export function liveHtmlFrame(document: Document, title: string, url: string, html: string): HTMLIFrameElement {
   const iframe = pageFrame(document, title, url, LIVE_SANDBOX);
-  liveDocuments.set(iframe, html);
+  liveHtmlByFrame.set(iframe, html);
   return iframe;
 }
 
-/**
- * Visual reply (cas-3aff): the sheet stays the file's card and its tap opens
- * the page in a tab; beneath it the page itself, in a {@link sandboxedPageFrame}.
- */
 export function renderVisualPage(document: Document, attachment: ArtifactRef, sheet: HTMLAnchorElement, pageUrl: () => Promise<string | undefined>): HTMLElement {
   const figure = document.createElement("figure");
   figure.className = "visual-page";
@@ -320,8 +245,6 @@ export function renderVisualPage(document: Document, attachment: ArtifactRef, sh
       frame.append(sandboxedPageFrame(document, `${attachment.name}, a page from the supervisor`, url, pageUrl));
     }, () => { status.textContent = "This page can't be shown here. Open the file above to try it in a tab."; });
   };
-  // Mint the ticket only once the page is near the screen, so a long
-  // history full of reports doesn't open every one of them.
   const view = document.defaultView;
   if (view && "IntersectionObserver" in view) {
     const observer = new view.IntersectionObserver((entries) => {
@@ -334,21 +257,14 @@ export function renderVisualPage(document: Document, attachment: ArtifactRef, sh
   return figure;
 }
 
-/** The `attachment` kind renderer: one sheet per artifact, in place of the link row. */
 export const attachmentSheetRenderer = (_reply: OperatorReply, context: TurnRenderContext): HTMLElement => {
   const attachment = context.attachment;
   if (!attachment) throw new Error("attachment renderer called without an attachment");
-  // cas-d8a5 (journey F32): "from the cas-src supervisor" when the project is known.
   const sheet = renderAttachmentSheet(context.document, attachment, context.turn.event.kind === "send" ? "you" : context.spokenSupervisor ? `the ${context.spokenSupervisor}` : context.supervisor);
   const pages = visualPageSource;
   return pages && isVisualPage(attachment) ? renderVisualPage(context.document, attachment, sheet, () => pages(attachment.artifact_id, context)) : sheet;
 };
 
-/**
- * Register the sheet with the thread; returns the unregister function.
- * `preview` may wrap a media sheet in its inline preview (cas-9c66). With a
- * page source, HTML attachments also show their page inline (cas-3aff).
- */
 export function installAttachmentSheet(preview?: (sheet: HTMLElement, file: ArtifactRef, context: TurnRenderContext) => HTMLElement, pages?: VisualPageSource): () => void {
   visualPageSource = pages;
   const unregister = registerTurnRenderer("attachment", (reply, context) => {

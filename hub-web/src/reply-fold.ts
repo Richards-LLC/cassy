@@ -1,6 +1,5 @@
 import "./reply-fold.css";
 
-/** Message disclosure belongs to the conversation, outside the markdown renderer. */
 export function syncReplyFold(bubble: HTMLElement, key: string, eligible: boolean, holdPlace: () => () => void): void {
   let content = bubble.querySelector<HTMLElement>(":scope > .reply-fold-content");
   let toggle = bubble.querySelector<HTMLButtonElement>(":scope > .reply-fold-toggle");
@@ -14,7 +13,6 @@ export function syncReplyFold(bubble: HTMLElement, key: string, eligible: boolea
   }
   const first = (content ?? bubble).firstElementChild as HTMLElement | null;
   if (!first) return;
-  // Keep the complete answer even when its first block exceeds a phone screen.
   const limit = limitFor(content ?? bubble);
   if (!content && bubble.scrollHeight <= limit + 1) return;
   if (!content) {
@@ -24,7 +22,7 @@ export function syncReplyFold(bubble: HTMLElement, key: string, eligible: boolea
     toggle = bubble.ownerDocument.createElement("button"); toggle.type = "button"; toggle.className = "reply-fold-toggle";
     toggle.setAttribute("aria-controls", content.id);
     let expanded = false;
-    try { expanded = bubble.ownerDocument.defaultView?.localStorage.getItem(key) === "true"; } catch { /* Disclosure still works without device storage. */ }
+    try { expanded = bubble.ownerDocument.defaultView?.localStorage.getItem(key) === "true"; } catch {  }
     toggle.setAttribute("aria-expanded", String(expanded));
     const body = content;
     const button = toggle;
@@ -32,7 +30,7 @@ export function syncReplyFold(bubble: HTMLElement, key: string, eligible: boolea
       const restore = holdPlace();
       const open = button.getAttribute("aria-expanded") !== "true";
       button.setAttribute("aria-expanded", String(open));
-      try { bubble.ownerDocument.defaultView?.localStorage.setItem(key, String(open)); } catch { /* Keep the current view usable. */ }
+      try { bubble.ownerDocument.defaultView?.localStorage.setItem(key, String(open)); } catch {  }
       present(body, button, limitFor(body));
       restore();
     };
@@ -64,8 +62,6 @@ function present(content: HTMLElement, button: HTMLButtonElement, limit: number)
   const top = content.getBoundingClientRect().top;
   for (const [index, block] of [...content.children].entries()) {
     const clipped = folded && index > 0 && block.getBoundingClientRect().bottom - top > limit;
-    // A clipped link must not receive invisible keyboard focus. Expanding
-    // restores the original DOM for both keyboard and screen-reader users.
     if (clipped) {
       if (!block.hasAttribute("inert")) block.setAttribute("inert", "");
       if (block.getAttribute("aria-hidden") !== "true") block.setAttribute("aria-hidden", "true");

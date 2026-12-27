@@ -4,7 +4,6 @@ import { mountPdfViewer } from "./rich-pdf";
 
 const WIDTH = 600, HEIGHT = 800;
 const pdf = vi.hoisted(() => ({ total: 1000, read: [] as number[], destroy: vi.fn(async () => undefined), cleanup: vi.fn() }));
-/** Page 3 splits "needle" over two text runs; page 700 holds it twice. */
 const lines = (number: number) => number === 3 ? ["a nee", "dle here"] : number === 700 ? ["Needle and needle"] : [`plain ${number}`];
 
 vi.mock("pdfjs-dist", () => ({

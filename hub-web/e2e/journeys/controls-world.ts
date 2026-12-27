@@ -14,7 +14,6 @@ const OFFERED: Record<string, readonly string[]> = {
   opencode: ALL.filter(id => !["model", "clear"].includes(id)),
 };
 
-/** The list a daemon puts on its Welcome frame: every command, each marked available or given its reason. */
 export function commandList(harness: string | undefined) {
   const offered = OFFERED[harness ?? ""] ?? [];
   return COMMANDS.map(([id, label]) => ({
@@ -56,18 +55,15 @@ const MODELS: Record<string, Omit<SessionModels, "session">> = {
   },
 };
 
-/** What GET /v1/sessions/<s>/models answers for a supervisor on `harness`. */
 export function modelCatalog(session: string, harness: string | undefined): SessionModels | undefined {
   const catalog = MODELS[harness ?? ""];
   return catalog && { session, ...catalog, source: "the harness's model list", read_at: journeyStamp(-HOUR), stale: false };
 }
 
-/** The session row's model and effort, which the header label is drawn from. */
 export function currentModel(harness: string): { model?: string; effort?: string } {
   return MODELS[harness]?.current ?? {};
 }
 
-/** The usage block each harness's session row carries, in that source's own window names. */
 export function sessionUsage(harness: string): SessionUsage | undefined {
   const reset = (days: number) => journeyStamp(days * 24 * HOUR);
   const readAt = journeyStamp(-HOUR);
@@ -80,7 +76,6 @@ export function sessionUsage(harness: string): SessionUsage | undefined {
   }
 }
 
-/** The daemon's side of a model pick: the harness's own confirmation line, or its refusal of a model it will not take. */
 export function modelReceipt(harness: string | undefined, pick: { id?: string; effort?: string; speed?: string }): { phase: "observed" | "rejected"; detail: string } {
   if (pick.id === REJECTED_MODEL) return { phase: "rejected", detail: `Model '${pick.id}' is unavailable for this account.` };
   const named = [pick.id, pick.effort, pick.speed].filter(Boolean).join(" ");

@@ -1,5 +1,3 @@
-// Node adapter for protocol fixtures. The clickable preview selects its browser
-// adapter in vite.preview.config.ts; HubDouble itself has only type-only runner imports.
 import { createHash, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { journeyNow } from "./clock";

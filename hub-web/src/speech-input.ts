@@ -115,7 +115,6 @@ export async function detectSpeechInput(
 
 export interface SpeechDictationCallbacks {
   read(): string;
-  /** Return the insertion point captured when listening began. */
   caret?(): number;
   write(value: string, interim: boolean, caret?: number): void;
   state(next: SpeechInputState, detail?: string): void;
@@ -204,12 +203,6 @@ export class SpeechDictationController {
   }
 }
 
-/**
- * After dictation adds words, does the reply box take focus? Only on a
- * device whose primary pointer is fine (a mouse or trackpad): there the
- * operator reviews with the keyboard next. On touch, focusing would raise the
- * on-screen keyboard unasked, so focus stays where it was (cas-71f4).
- */
 export function focusAfterDictation(win: Pick<Window, "matchMedia">): boolean {
   try { return win.matchMedia("(pointer: fine)").matches; } catch { return false; }
 }

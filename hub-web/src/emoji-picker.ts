@@ -14,11 +14,10 @@ function recents(): Emoji[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(RECENTS_KEY) ?? "[]");
     if (Array.isArray(saved)) recentMemory = [...new Set([...recentMemory, ...saved.filter((x): x is string => typeof x === "string" && known.has(x))])].slice(0, RECENTS_LIMIT);
-  } catch { /* Private browsing and full storage keep in-page recents. */ }
+  } catch {  }
   return recentMemory.flatMap(value => known.has(value) ? [known.get(value)!] : []);
 }
 
-/** One non-modal tray: normal Tab order, roving results, Escape and outside dismissal. */
 export function openEmojiPicker(trigger: HTMLButtonElement, pick: (emoji: string) => void, closed: () => void): () => void {
   const doc = trigger.ownerDocument;
   const win = doc.defaultView!;
@@ -55,8 +54,7 @@ export function openEmojiPicker(trigger: HTMLButtonElement, pick: (emoji: string
     node.textContent = row[0]; node.setAttribute("aria-label", row[1]); node.title = row[1]; node.tabIndex = -1;
     node.onclick = () => {
       recentMemory = [row[0], ...recentMemory.filter(value => value !== row[0])].slice(0, RECENTS_LIMIT);
-      try { localStorage.setItem(RECENTS_KEY, JSON.stringify(recentMemory)); } catch { /* The pick still works. */ }
-      // Remove the focusout listener before returning the caret to the composer.
+      try { localStorage.setItem(RECENTS_KEY, JSON.stringify(recentMemory)); } catch {  }
       close(); pick(row[0]);
     };
     return node;

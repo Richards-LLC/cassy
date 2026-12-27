@@ -17,8 +17,6 @@ describe("held-send recovery flush", () => {
     const dispatched: string[] = [];
     await drainHeld(queue, async (entry) => {
       dispatched.push(entry);
-      // The peer's claim reaches this tab's journal sync while the dispatch
-      // awaits IndexedDB; the sync drops the now-sending entry from the queue.
       if (entry === inFlight) queue.splice(queue.indexOf(entry), 1);
       return () => {};
     });
@@ -34,8 +32,6 @@ describe("held-send recovery flush", () => {
     const flush = () => flushes.run(scope.session, async () => {
       await journal.dispatch(scope, item.id, fence, () => {
         if (!live) {
-          // Recovery announces live while the active batch still awaits its
-          // durable no-write settlement. There will be no later live callback.
           queueMicrotask(() => { live = true; recovery = flush(); });
           return false;
         }
@@ -57,8 +53,6 @@ describe("held-send recovery flush", () => {
     const blocked = new Promise<void>(resolve => { entered = resolve; });
     const put = IDBObjectStore.prototype.put;
     vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (this: IDBObjectStore, value, key) {
-      // Keep the real transaction and claim fence. Delay only the completion
-      // callback for the first authoritative no-write -> held settlement.
       if (this.name === "sends" && value.send?.state === "held" && value.revision === 3) {
         const tx = this.transaction;
         const complete = tx.oncomplete;
@@ -84,8 +78,6 @@ describe("held-send recovery flush", () => {
     await blocked;
     expect((await journal.read(scope)).sends[0].state).toBe("held");
     live = true;
-    // Machine Live and journal notifications can arrive together. They must
-    // coalesce behind this batch; neither may disappear or duplicate a send.
     await Promise.all(Array.from({ length: 10 }, () => flush()));
     release();
     await initial;
@@ -134,10 +126,6 @@ describe("held-send recovery flush", () => {
     expect((await journal.read(scope)).sends).toEqual([]);
   });
 
-  // cas-5dbc (HUB-J12 queue run 38685284564): the header said Live, the
-  // session's socket could not take the write yet (a definite no-write, so the
-  // journal answers "waiting"), and no later live callback came. The held
-  // message sat "Waiting for the connection" for good.
   it("re-attempts a batch whose write the socket could not take, with no later live callback (cas-5dbc)", async () => {
     const journal = new CommanderJournal(new IDBFactory(), async () => fence, () => 1_000, false);
     await journal.reconcile(scope, [], [item], fence);

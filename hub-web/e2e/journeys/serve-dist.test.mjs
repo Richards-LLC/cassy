@@ -68,8 +68,6 @@ out.mkdir(parents=True)
   assert.equal(git('status', '--porcelain'), '');
   child.kill('SIGTERM'); await once(child, 'exit');
 
-  // cas-5873: cancelling a run kills Playwright's runner, which launched the
-  // server as a shell command in its own process group with a stdin pipe.
   const runner = spawn(process.execPath, ['-e', `
     const server = require('node:child_process').spawn(process.argv[1],
       { shell: true, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -105,8 +103,6 @@ out.mkdir(parents=True)
   }
 });
 
-// GH #2291: use the canonical config and real Playwright startup, with one
-// HTTP-only selected test. Only npm and memory capacity are fixture boundaries.
 test('named journeys execute ready snapshots and report refused admission before tests start', async (t) => {
   const repo = await mkdtemp(join(tmpdir(), 'cas-named-startup-'));
   t.after(() => rm(repo, { recursive: true, force: true }));

@@ -27,14 +27,13 @@ export class ReleaseFirework {
       this.remember(versionKey, "1");
     };
 
-    // Paired machines and open tabs share one receipt for each release.
     setTimeout(() => {
       void this.loadShows().then(shows => {
         const locks = navigator.locks;
         const playOnce = () => record(shows);
         if (locks) return locks.request(STORAGE_PREFIX, playOnce).catch(playOnce);
         playOnce();
-      }).catch(() => { /* A show that could not load leaves no receipt. */ });
+      }).catch(() => {  });
     }, SETTLE_MS);
   }
 
@@ -45,12 +44,11 @@ export class ReleaseFirework {
 
   private remember(key: string, value: string): void {
     this.memory.set(key, value);
-    try { localStorage.setItem(key, value); } catch { /* Storage can be unavailable. */ }
+    try { localStorage.setItem(key, value); } catch {  }
   }
 
-  /** The release's own show, as the supervisor's shows are played: one preset of the same renderer. */
   async play(): Promise<void> {
     try { (await this.loadShows()).play(); }
-    catch { /* The show is optional. */ }
+    catch {  }
   }
 }

@@ -1,7 +1,3 @@
-/**
- * cas-97d58 F21: the name a person would give this browser ("Chrome on
- * Linux", "Safari on iPhone"), not "Commander on Linux x86_64".
- */
 export function browserLabel(userAgent: string): string {
   const browser = /Edg(e|A|iOS)?\//.test(userAgent) ? "Edge"
     : /Firefox\/|FxiOS\//.test(userAgent) ? "Firefox"

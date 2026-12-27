@@ -85,7 +85,6 @@ it("shows the live supervisor's own Cassy version and flags an installed upgrade
   ]) {
     const row = { ...base, ...state };
     view.innerHTML = conversationRowMarkup(row);
-    // cas-b01a: the row carries no version pill; the spoken name still says it.
     expect(view.querySelector(".supervisor-version")).toBeNull();
     if (state.shown) expect(conversationRowSpokenName(row)).toContain(state.shown);
   }
@@ -97,7 +96,6 @@ it("names the build a supervisor's live MCP loaded and when, in Eastern time (ca
   expect(badge).toContain("5:44 PM");
   expect(cassyLoadedBadge("unknown", "2026-11-23T22:44:00Z")).toBeUndefined();
   expect(cassyLoadedBadge("4.52.0", undefined)).toBeUndefined();
-  // cas-b01a: a current supervisor's row keeps its load time one hover away.
   const base: ConversationRow = { key: "atlas:lead", machineId: "atlas", session: "lead", supervisor: "lead", projectDir: "/projects/cas-src", host: "Atlas", freshness: "now", connection: "Live", attention: 0, selected: false, machine_online: true };
   const view = document.createElement("div");
   view.innerHTML = conversationRowMarkup({ ...base, mcp_version: "4.52.0", installed_version: "4.52.0", mcp_loaded_at: "2026-11-23T22:44:00Z" });
@@ -163,8 +161,6 @@ describe('conversation evidence', () => {
     });
     history.hydrateSend(row(1, 'Phone message', 'phone', 'Pixel 10'));
     history.hydrateSend(row(2, 'Computer message', 'computer', 'Desktop'));
-    // Transcript capture can arrive after a later Commander send has a row
-    // ID. Its original input time still places it before that send.
     history.hydrateSend({ ...row(4, 'Terminal message', 'terminal', 'Terminal', false), target: 'terminal-history', at: '2026-09-29T15:00:01.500Z' });
     const view = new ConversationView(document, history, 'supervisor');
     document.body.replaceChildren(view.element);
@@ -203,8 +199,6 @@ describe('conversation evidence', () => {
     history.submit('own', 'supervisor', 'Mine');
     history.acknowledge({ client_ref: 'own', notification_id: 40, target: 'supervisor', stamped: true, device_label: 'Desktop', operator_label: 'Daniel' });
     expect(history.events[0]).toMatchObject({ value: { deviceLabel: 'Daniel' } });
-    // A durable live/history row names the person. Replaying the correlated
-    // receipt from the journal must not replace that with a hardware label.
     history.hydrateSend({ notification_id: 40, target: 'supervisor', text: 'Mine', state: 'acknowledged', stamped: true, device_id: 'desktop', operator_label: 'Daniel', session: 'factory-a', at: '2026-09-29T15:59:59Z' });
     history.acknowledge({ client_ref: 'own', notification_id: 40, target: 'supervisor', stamped: true, device_label: 'Desktop' });
     history.hydrateSend({ notification_id: 41, target: 'supervisor', text: 'Question', state: 'sending', stamped: true, device_id: 'phone', operator_label: 'Ben', session: 'factory-a', at: '2026-09-29T16:00:00Z' });
@@ -247,7 +241,6 @@ describe('conversation evidence', () => {
     expect(history.events[0]).toMatchObject({ value: { state: 'replied' } });
     history.acknowledge({ client_ref: 'own', notification_id: 41, target: 'supervisor', stamped: true });
     expect(history.events[0]).toMatchObject({ value: { state: 'replied' } });
-    // A journal receipt can replay while the linked reply is absent during history rebuild.
     history.events.splice(1);
     history.synchronizePending([], 2_000, [{ client_ref: 'own', notification_id: 41, target: 'supervisor', stamped: true, sentAt: 1_000 }]);
     expect(history.events).toHaveLength(1);
@@ -259,19 +252,15 @@ describe('conversation evidence', () => {
     history.submit('own', 'supervisor', 'Instruction', sent);
     expect(history.hasPending()).toBe(true);
     expect(history.nextReceiptCheck(sent)).toBe(RECEIPT_TIMEOUT_MS);
-    // A supervisor turn after it means its receipt should already be here; it gets a short grace.
-    // The grace counts from when that turn arrived, not from the send (cas-1185).
     history.receive({ notification_id: 9, reply_to: null, message: 'Status', summary: '', device_id: 'd' }, sent + 500);
     const graceEnds = sent + 500 + RECEIPT_REPLY_GRACE_MS;
     expect(history.nextReceiptCheck(sent + 500)).toBe(RECEIPT_REPLY_GRACE_MS);
     expect(history.unconfirmSilent(graceEnds - 1)).toEqual([]);
     expect(history.unconfirmSilent(graceEnds)).toEqual(['own']);
     expect(history.events[0]).toMatchObject({ value: { state: 'unconfirmed' } });
-    // Nothing is left to wait for, and the thread is no longer "working" on it.
     expect(history.nextReceiptCheck(graceEnds)).toBeUndefined();
     expect(history.hasPending()).toBe(false);
     expect(history.unconfirmSilent(sent + RECEIPT_TIMEOUT_MS)).toEqual([]);
-    // A retry discards it once the new send is on the wire; a delivered send is never discarded.
     expect(history.discardRefused('own')).toBe(true);
     history.submit('ok', 'supervisor', 'Delivered one', sent + 3_000);
     history.acknowledge({ client_ref: 'ok', notification_id: 12, target: 'supervisor', stamped: true });
@@ -282,13 +271,11 @@ describe('conversation evidence', () => {
     const history = new ConversationHistory();
     const sent = 2_000_000;
     history.submit('own', 'supervisor', 'Ship it', sent);
-    // The turn lands 100 ms after the send; the receipt, measured up to 3.35 s late, comes after it.
     history.receive({ notification_id: 20, reply_to: null, message: 'Working on the gate', summary: '', device_id: 'd' }, sent + 100);
     for (const late of [1_920, 3_350, sent + 100 + RECEIPT_REPLY_GRACE_MS - 1 - sent]) {
       expect(history.unconfirmSilent(sent + late), `still Sending… ${late} ms after the send`).toEqual([]);
     }
     expect(history.events[0]).toMatchObject({ value: { state: 'sending' } });
-    // No "Not confirmed", so no Retry could have gone out: the late receipt lands on the one send.
     expect(history.acknowledge({ client_ref: 'own', notification_id: 21, target: 'supervisor', stamped: true })).toBe(true);
     expect(history.events.filter((event) => event.kind === 'send')).toHaveLength(1);
     expect(history.events[0]).toMatchObject({ value: { state: 'acknowledged', notificationId: 21 } });
@@ -301,7 +288,6 @@ describe('conversation evidence', () => {
     history.receive({ notification_id: 30, reply_to: null, message: 'Status', summary: '', device_id: 'd' }, sent + 4_000);
     expect(history.unconfirmSilent(sent + 4_000 + RECEIPT_REPLY_GRACE_MS - 1)).toEqual([]);
     expect(history.unconfirmSilent(sent + 4_000 + RECEIPT_REPLY_GRACE_MS)).toEqual(['own']);
-    // A turn arriving near the timeout does not extend the wait past it.
     const capped = new ConversationHistory();
     capped.submit('own', 'supervisor', 'Ship it', sent);
     capped.receive({ notification_id: 31, reply_to: null, message: 'Status', summary: '', device_id: 'd' }, sent + RECEIPT_TIMEOUT_MS - 1_000);
@@ -328,19 +314,15 @@ describe('conversation evidence', () => {
   it('never counts a refused send as the answer to an ask (cas-b438)', () => {
     const history = new ConversationHistory();
     history.reply({ notification_id: 4, reply_to: null, message: 'Tag it?', summary: '', device_id: 'd', kind: 'ask' });
-    // Sending answers optimistically.
     history.submit('q', 'supervisor', 'Yes, go ahead', Date.now(), 4);
     expect(history.answered(4)?.id).toBe('q'); expect(history.pinnedAsk()).toBeUndefined();
-    // Refused: nothing reached the supervisor, so the ask is waiting and pinned again.
     history.reject('q', 'no access');
     expect(history.answered(4)).toBeUndefined();
     expect(history.pinnedAsk()?.notification_id).toBe(4);
     expect(history.waiting().map((item) => item.notification_id)).toEqual([4]);
-    // A retry replaces the refused send and answers the ask.
     expect(history.discardRefused('q')).toBe(true);
     history.submit('r', 'supervisor', 'Yes, go ahead', Date.now(), 4);
     expect(history.answered(4)?.id).toBe('r'); expect(history.pinnedAsk()).toBeUndefined();
-    // A refused send beside a live one never shadows it, whatever the order.
     history.submit('late', 'supervisor', 'Hold', Date.now(), 4); history.reject('late', 'no access');
     expect(history.answered(4)?.id).toBe('r');
     history.acknowledge({ client_ref: 'r', notification_id: 9, target: 'supervisor', stamped: true });
@@ -350,24 +332,19 @@ describe('conversation evidence', () => {
     const history = new ConversationHistory();
     history.reply({ notification_id: 7, reply_to: null, message: 'Gate red.', summary: '', device_id: 'd', kind: 'blocker' });
     expect(history.waiting().map((item) => item.notification_id)).toEqual([7]);
-    // Sending acknowledges optimistically.
     history.submit('s', 'supervisor', 'Looking now', Date.now());
     expect(history.waiting()).toEqual([]);
-    // Refused: the supervisor received nothing, so the blocker is waiting on the operator again.
     history.reject('s', 'offline');
     expect(history.waiting().map((item) => item.notification_id)).toEqual([7]);
-    // The list row (attention = waiting().length, as renderConversationList feeds it) still flags it waiting on the operator.
     const container = document.createElement('nav');
     new ConversationList().render(container, [{ key: 'a:s', machineId: 'a', session: 's', supervisor: 'sup', host: 'Atlas', freshness: 'now', connection: 'Live', when: '10:00', attention: history.waiting().length, selected: false }], vi.fn());
     expect((container.firstElementChild as HTMLElement).dataset.waiting).toBe('true');
     expect(container.querySelector('.conversation-flag')?.getAttribute('aria-label')).toBeTruthy();
-    // A retry replaces the refused send and acknowledges the blocker.
     expect(history.discardRefused('s')).toBe(true);
     history.submit('r', 'supervisor', 'Looking now', Date.now());
     expect(history.waiting()).toEqual([]);
     history.acknowledge({ client_ref: 'r', notification_id: 12, target: 'supervisor', stamped: true });
     expect(history.waiting()).toEqual([]);
-    // A later refused send beside the delivered one never un-acknowledges it.
     history.submit('late', 'supervisor', 'Also', Date.now()); history.reject('late', 'offline');
     expect(history.waiting()).toEqual([]);
   });
@@ -376,7 +353,6 @@ describe('conversation evidence', () => {
     history.submit('before', 'supervisor', 'Earlier', 1);
     history.reply({ notification_id: 8, reply_to: null, message: 'Need a key.', summary: '', device_id: 'd', kind: 'blocker' }, 2);
     history.submit('x', 'supervisor', 'Here', 3); history.reject('x', 'no access');
-    // The send before the blocker never acknowledges it, and the refused one after it does not either.
     expect(history.waiting().map((item) => item.notification_id)).toEqual([8]);
   });
   it('tracks asks and blockers waiting on the operator and the send that answers an ask (cas-43f9)', () => {
@@ -392,7 +368,6 @@ describe('conversation evidence', () => {
     history.submit('q', 'supervisor', 'Yes, go ahead', Date.now(), 4);
     expect(history.events.at(-1)).toMatchObject({ value: { replyTo: 4, state: 'sending' } });
     expect(history.answered(4)).toMatchObject({ id: 'q', text: 'Yes, go ahead' });
-    // The send after the blocker acknowledges it; the other ask stays pinned until a send carries its id.
     expect(history.waiting().map((item) => item.notification_id)).toEqual([3]);
     expect(history.pinnedAsk()?.notification_id).toBe(3);
     history.submit('free', 'supervisor', 'Ship it', Date.now(), 3);
@@ -454,7 +429,6 @@ describe('conversation evidence', () => {
       list.render(container, [a, b], open);
       pointer('pointerdown', row(container, 'prowl:a'));
       list.render(container, [b, a], open);
-      // The release and its click land where the press began, now on b.
       pointer('pointerup', container.children[0]!);
       click(container.children[0]!);
       expect(open.mock.calls.map(([opened]) => opened.key)).toEqual(['prowl:a']);
@@ -490,10 +464,8 @@ describe('conversation evidence', () => {
         vi.advanceTimersByTime(ROW_TAP_CLICK_WAIT_MS.touch);
         expect(open.mock.calls.map(([opened]) => opened.key)).toEqual(['prowl:b']);
         expect((open.mock.calls[0]![1] as MouseEvent).detail).toBe(1);
-        // The late click lands on a, now where b was pressed.
         click(container.children[1]!);
         expect(open.mock.calls.map(([opened]) => opened.key)).toEqual(['prowl:b']);
-        // Once the window passes, a click is an ordinary click again.
         vi.advanceTimersByTime(ROW_TAP_CLICK_WAIT_MS.absorb);
         click(row(container, 'prowl:a'));
         expect(open.mock.calls.map(([opened]) => opened.key)).toEqual(['prowl:b', 'prowl:a']);
@@ -541,7 +513,6 @@ describe('conversation evidence', () => {
     const [waiting, unread, quiet] = [...container.children] as HTMLButtonElement[];
     expect([waiting, unread, quiet].map((row) => row.className)).toEqual(['conversation-row', 'conversation-row', 'conversation-row']);
     expect(waiting.querySelector('.conversation-avatar')?.textContent).toBe('A');
-    // cas-da546: one line, role then machine; the card names the project.
     expect(waiting.querySelector('.conversation-role')?.textContent).toBe('Supervisor');
     expect(waiting.querySelector('.conversation-word.ask')).not.toBeNull();
     expect(quiet.querySelector('.conversation-word')).toBeNull();
@@ -553,7 +524,6 @@ describe('conversation evidence', () => {
     expect(waiting.querySelector('.conversation-unread')).toBeNull();
     expect(waiting.dataset.waiting).toBe('true');
     expect(unread.querySelector('.conversation-unread')?.textContent).toBe('2');
-    // P13: an unread row keeps its time at the headline end; the count sits beneath it.
     expect(unread.querySelector('.conversation-when')?.textContent).toBe('Tue');
     expect([...unread.children].map((child) => child.className)).toEqual(['conversation-avatar', 'conversation-who', 'conversation-when', 'conversation-marks']);
     expect(unread.querySelector('.conversation-marks > .conversation-unread')).not.toBeNull();
@@ -579,7 +549,6 @@ describe('conversation evidence', () => {
     expect(row.querySelector('.conversation-flag')?.getAttribute('aria-label')).toContain("2");
   });
   it('gates the compose FAB on a paired machine and puts Appearance & commands in the header as a named icon button (P13)', () => {
-    // A phone has no Ctrl K to press: the hint is dropped (3.30.0 journey F10).
     const phone = document.createElement('div');
     phone.innerHTML = conversationShellMarkup({ selected: false, loaded: true, paired: true, keyboardHint: false });
     expect(phone.querySelector<HTMLInputElement>('#conversation-search')!.placeholder).toBeTruthy();
@@ -605,7 +574,6 @@ describe('conversation evidence', () => {
       const root = document.createElement('div');
       root.innerHTML = conversationShellMarkup({ selected: false, loaded: true, paired: true, launch });
       const title = root.querySelector('.conversation-list-title')!;
-      // The heading row holds the h1 and New session only; Pair a machine and the inbox sit in the footer (cas-da546).
       expect([...title.querySelectorAll('button')].map((button) => button.id)).toEqual(['new-session-toggle']);
       expect(root.querySelector('#pair-toggle')?.closest('footer')).not.toBeNull();
       expect(root.querySelector('#inbox-toggle')?.closest('footer')).not.toBeNull();
@@ -641,7 +609,6 @@ describe('conversation evidence', () => {
     expect(search.placeholder).toContain('Ctrl K');
     expect(search.getAttribute('aria-controls')).toBe('conversation-list');
     expect(search.value).toBe('gab"ber');
-    // It sits above the rows it filters.
     expect(search.compareDocumentPosition(paired.querySelector('#conversation-list')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const unpaired = document.createElement('div');
     unpaired.innerHTML = conversationShellMarkup({ selected: false, loaded: true, paired: false });
@@ -662,7 +629,6 @@ describe('conversation evidence', () => {
     expect(keys('atlas')).toEqual(['a:1', 'a:2']);
     expect(keys('heron')).toEqual(['a:2']);
     expect(keys('atlas cas')).toEqual(['a:1']);
-    // The project is matched by its name, not the path above it.
     expect(keys('/p/')).toEqual([]);
     expect(keys('zzz')).toEqual([]);
   });
@@ -685,7 +651,6 @@ describe('conversation evidence', () => {
     const dormant = { name: 's', supervisor: 'sup', workers: [], liveness: 'stale_metadata' as const, dormant: true, unreachable: true };
     expect(visibleCatalog([dormant])).toEqual([]);
     expect(pendingSessionLabel(dormant, false)).toBeUndefined();
-    // A row whose machine is down says Last known, not its last turn (cas-da546).
     const row: ConversationRow = { key: 'a:s', machineId: 'a', session: 's', supervisor: 'sup', host: 'Atlas', freshness: 'now', connection: 'Last known', machine_online: false, attention: 0, preview: 'An older turn.', selected: false };
     expect(conversationRowMarkup(row)).toContain('<span data-testid="conversation-preview" class="conversation-preview">Last known</span>');
   });
@@ -694,9 +659,7 @@ describe('conversation evidence', () => {
     const preview = new DOMParser().parseFromString(conversationRowMarkup(row), 'text/html').querySelector('.conversation-preview.draft');
     expect(preview?.textContent).toContain(row.draft);
     expect(conversationRowSpokenName(row)).toContain(row.draft);
-    // The open conversation shows its draft in the composer, not the row.
     expect(conversationRowMarkup({ ...row, selected: true })).not.toContain('conversation-preview');
-    // A connection problem still leads, so the row agrees with the header.
     expect(conversationRowMarkup({ ...row, connection: 'Reconnecting', interrupted: true })).toContain('<span data-testid="conversation-preview" class="conversation-preview interrupted">Reconnecting</span>');
     expect(conversationRowMarkup({ ...row, draft: '   ' })).not.toContain('conversation-preview');
   });
@@ -734,9 +697,6 @@ describe('conversation evidence', () => {
     expect(main.querySelectorAll('header')).toHaveLength(1);
     const header = main.querySelector('header.conversation-heading.thead')!;
     expect(header.querySelector('#conversation-back')?.textContent).toBeTruthy();
-    // cas-0546: the conversation's own actions replace Terminal view; the
-    // phone folds Raw output to its icon, and the aria-labels keep the full
-    // names at every width.
     expect(header.querySelector('#conversation-terminal')).toBeNull();
     expect(header.querySelector('#conversation-raw-output')?.textContent).toBeTruthy();
     expect(header.querySelector('#conversation-raw-output')?.getAttribute('aria-label')).toBeTruthy();
@@ -745,15 +705,12 @@ describe('conversation evidence', () => {
     expect(header.querySelector('#conversation-back .back-glyph')?.textContent).toBe('‹');
     expect(header.querySelector('#conversation-back .back-label')?.textContent).toBeTruthy();
     expect(header.querySelector('.conversation-avatar')?.textContent).toBe('A');
-    // Journey F7: the project is the title, once; machine and codename sit beneath it.
     expect(header.querySelector('h1')?.textContent).toBe('cas-src');
     expect(header.querySelector('h1 b')?.getAttribute('title')).toBe('cas-src');
     expect(header.querySelector('h1 .project-badge')).toBeNull();
     expect(header.textContent?.split('cas-src')).toHaveLength(2);
     expect(header.querySelector('.conversation-host')?.textContent).toBe('Atlas · Linux · patient-pelican-9');
-    // The OS word is its own span, so a phone can drop it before the codename (journey F14).
     expect(header.querySelector('.host-where .host-os')?.textContent).toBe(' · Linux');
-    // Machine, separator and codename are separate flex items so the machine name yields first (cas-e918 QA F01).
     expect([...header.querySelector('.host-where')!.children].map((node) => node.className)).toEqual(['host-machine', 'host-sep', 'codename']);
     expect(header.querySelector('.host-machine')?.textContent).toBe('Atlas · Linux');
     expect(header.querySelector('.host-where')?.getAttribute('title')).toBe('Atlas · Linux · patient-pelican-9');
@@ -792,7 +749,6 @@ describe('conversation evidence', () => {
     expect(send.textContent).toBeTruthy();
     expect(send.getAttribute('aria-label')).toBeTruthy();
     expect(send.querySelector('.send-glyph')).not.toBeNull();
-    // Dressing twice (every re-render) never stacks a second clip or label.
     dressComposer(composer, 'patient-pelican-9');
     expect(composer.querySelectorAll('.composer-clip')).toHaveLength(1); expect(send.querySelectorAll('.send-label')).toHaveLength(1);
   });
@@ -800,7 +756,6 @@ describe('conversation evidence', () => {
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, { supervisor: 'real-supervisor', machine: 'Atlas', project: 'cas-src' }); document.body.replaceChildren(view.element); view.update();
     expect(view.element.querySelector('.thead b')?.textContent).toBe('real-supervisor');
-    // P14: project · machine, the order of the shell header and every list row.
     expect(view.element.querySelector('.thead .id span')?.textContent).toContain("cas-src");
     expect(view.element.querySelector('.conversation-pane')).toBeNull();
     expect(view.element.querySelector('.msgs')?.children).toHaveLength(0);
@@ -811,7 +766,6 @@ describe('conversation evidence', () => {
     expect(view.element.textContent).not.toContain('Live pane text');
   });
   it('keeps typed supervisor turns and lays the artifact on the thread as a sheet beside the bubble', () => {
-    // The fixture module imported above installs the Pebble 4 sheet, as main.ts does.
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, 'real-supervisor'); document.body.replaceChildren(view.element);
     history.reply({
@@ -836,8 +790,6 @@ describe('conversation evidence', () => {
   });
 });
 
-// The gateway can reject before the daemon accepts a message. These are a
-// message outcome, not a reason to replace the supervisor's whole pane.
 import { HubConnectionSupervisor, type HubCallbacks } from './connection';
 import type { StoredMachine } from './types';
 it('routes correlated daemon, legacy Hub and multiplex Hub rejections to the addressed send', async () => {
@@ -876,7 +828,6 @@ describe("hostMarkup (journey F14)", () => {
 });
 
 describe("fitMachineLine (cas-766c)", () => {
-  // 10px mono: 1ch is 6px, so the machine keeps up to 96px and the codename 48px.
   const line = (sizes: { machine: number; machineNoOs?: number; codename: number; separator?: number }) => {
     const where = document.createElement("span"); where.className = "host-where";
     where.innerHTML = '<span class="host-machine">Forge build box with an unusual hostname<span class="host-os"> · Linux</span></span><span class="host-sep"> · </span><span class="codename">an-extraordinarily-long-supervisor-name</span>';
@@ -899,16 +850,13 @@ describe("fitMachineLine (cas-766c)", () => {
   });
   it("drops the OS word first, then lets the codename ellipsise beside the whole machine", () => {
     const where = line({ machine: 160, machineNoOs: 120, codename: 300 });
-    // The whole machine (120px) + 18px separator + 8ch (48px) codename = 186px fits in 200.
     fitMachineLine(where, 200);
     expect(state(where)).toEqual(["os-dropped", "machine-long"]);
   });
   it("never cuts the machine while the codename shows (cas-d043 QA round 1)", () => {
-    // 200px machine + 18 + 48 = 266px: the codename steps aside rather than cut "Build Server Rack Seven".
     const where = line({ machine: 240, machineNoOs: 200, codename: 300 });
     fitMachineLine(where, 200);
     expect(state(where)).toEqual(["os-dropped", "machine-long", "codename-squeezed"]);
-    // Within two pixels of fitting is not fitting: rounding drew an ellipsis.
     const tight = line({ machine: 160, machineNoOs: 133, codename: 300 });
     fitMachineLine(tight, 200);
     expect(state(tight)).toContain("codename-squeezed");
@@ -917,13 +865,11 @@ describe("fitMachineLine (cas-766c)", () => {
     const where = line({ machine: 240, machineNoOs: 200, codename: 300 });
     fitMachineLine(where, 150);
     expect(state(where)).toEqual(["os-dropped", "machine-long", "codename-squeezed"]);
-    // A short machine leaves the codename its 8ch.
     const short = line({ machine: 40, codename: 300 });
     fitMachineLine(short, 120);
     expect(state(short)).toEqual(["os-dropped"]);
   });
   it("on the phone header shows the codename whole or not at all (cas-d043 QA round 1)", () => {
-    // 120px machine + 18px separator + 300px codename does not fit 200: aside, though 8ch would fit.
     const where = line({ machine: 160, machineNoOs: 120, codename: 300 });
     fitMachineLine(where, 200, true);
     expect(state(where)).toEqual(["os-dropped", "machine-long", "codename-squeezed"]);
@@ -982,7 +928,6 @@ describe("history cursor across a reattach (cas-2093)", () => {
     cursor.loading = true;
     applyHistoryCursor(cursor, { has_earlier: false });
     expect(cursor).toMatchObject({ hasEarlier: false, nextBefore: undefined, loading: false });
-    // The reconnect asks for the newest page again: it says has_earlier, about itself.
     applyHistoryCursor(cursor, { has_earlier: true, next_before: 20 });
     expect(cursor).toMatchObject({ hasEarlier: false, nextBefore: undefined });
   });
@@ -992,7 +937,6 @@ describe("history cursor across a reattach (cas-2093)", () => {
     cursor.loading = true;
     applyHistoryCursor(cursor, { has_earlier: true, next_before: 10 });
     cursor.loading = true;
-    // The reattach's newest page lands while the next Load earlier is out.
     applyHistoryCursor(cursor, { has_earlier: true, next_before: 20 });
     expect(cursor).toMatchObject({ hasEarlier: true, nextBefore: 10, loading: true });
     applyHistoryCursor(cursor, { has_earlier: true, next_before: 5 });
@@ -1011,7 +955,6 @@ describe("history cursor across a reattach (cas-2093)", () => {
     const button = container.querySelector<HTMLButtonElement>('[data-resume-standby]')!;
     button.click();
     expect(resume).toHaveBeenCalledWith(expect.objectContaining({ session: 's', standby: true }));
-    // Resuming clears both on the next catalog read.
     list.render(container, [base], vi.fn(), undefined, undefined, resume);
     expect(container.querySelector('.conversation-standby')).toBeNull();
     expect(container.querySelector('[data-resume-standby]')).toBeNull();
@@ -1021,7 +964,6 @@ describe("history cursor across a reattach (cas-2093)", () => {
 it('records a preview line as it will be photographed when no frame has pinned the thread or faded its card in yet (cas-cf0ffaae)', async () => {
   document.body.innerHTML = '<div class="conversation-reading"><p>Gate run failed</p></div>';
   const thread = document.querySelector('div')!, line = document.querySelector('p')!;
-  // The measured phone thread: 803px of turns in 541px, left 18px short of its tail until a frame runs.
   let top = 244, entered = false;
   Object.defineProperties(thread, { scrollHeight: { value: 803 }, scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, 803 - 541); } } });
   Object.assign(document, { fonts: { ready: Promise.resolve() }, elementFromPoint: () => line, getAnimations: () => [

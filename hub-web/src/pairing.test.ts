@@ -261,7 +261,6 @@ describe("wire-v1 reverse pairing", () => {
   });
 
   it("reads the hub address and machine name a `cas hub pair` link carries (HUB-J2)", () => {
-    // The exact shape `cas hub pair` prints: percent-encoded, before `scopes`.
     const token = "A".repeat(43);
     const storage = new MemoryStorage();
     const store = new PendingPairingStore(storage);
@@ -269,10 +268,8 @@ describe("wire-v1 reverse pairing", () => {
     const history = { replaceState: () => {} } as unknown as History;
     const fragment = consumePairingFragment(location, history, store);
     expect(fragment).toMatchObject({ kind: "invitation", token, hubId: "machine-uuid", suggestedHubUrl: "https://studio.tail.ts.net", suggestedMachineLabel: "Studio Mac & co", scopes: ["machine-read", "session-read", "pane-read"] });
-    // A suggestion is never the trusted relay address the exchange would skip the form for.
     expect(fragment).not.toHaveProperty("hubUrl");
     expect(fragment).not.toHaveProperty("machineLabel");
-    // It survives a reload with the invitation.
     expect(new PendingPairingStore(storage).load()).toMatchObject({ suggestedHubUrl: "https://studio.tail.ts.net", suggestedMachineLabel: "Studio Mac & co" });
 
     const draft = createPairingDraft("https://commander.example", undefined, fragment!);
@@ -290,7 +287,6 @@ describe("wire-v1 reverse pairing", () => {
       const fragment = consumePairingFragment({ hash: `#pair=${token}&hub=machine-uuid&hub_url=${hubUrl}&machine=Studio`, pathname: "/", search: "" } as Location, history);
       expect(fragment, hubUrl).toEqual({ token, hubId: "machine-uuid", suggestedMachineLabel: "Studio" });
     }
-    // A path is trimmed to the origin; a repeated or oversized value is dropped.
     expect(consumePairingFragment({ hash: `#pair=${token}&hub=m&hub_url=https%3A%2F%2Fstudio.example%2Fcommander%2F&machine=a&machine=b`, pathname: "/", search: "" } as Location, history))
       .toEqual({ token, hubId: "m", suggestedHubUrl: "https://studio.example" });
     expect(consumePairingFragment({ hash: `#pair=${token}&hub=m&machine=${"x".repeat(257)}`, pathname: "/", search: "" } as Location, history))
@@ -323,11 +319,9 @@ describe("wire-v1 reverse pairing", () => {
     location.hash = `#pair=${token}&hub=machine-uuid`;
     listeners.get("hashchange")!();
     expect(seen).toEqual(["machine-uuid"]);
-    // The capability is one-time: a second event on the scrubbed URL is a no-op.
     listeners.get("hashchange")!();
     expect(seen).toEqual(["machine-uuid"]);
 
-    // A tab restored from the back-forward cache re-checks on foreground.
     location.hash = `#pair=${token}&hub=second-machine`;
     listeners.get("visibilitychange")!();
     expect(seen).toEqual(["machine-uuid", "second-machine"]);
@@ -347,14 +341,13 @@ describe("wire-v1 reverse pairing", () => {
         location,
         history,
         addEventListener: (type: string, listener: () => void) => { listeners.set(type, listener); },
-        removeEventListener: () => { /* not exercised here */ },
+        removeEventListener: () => {  },
       },
       new PendingPairingStore(new MemoryStorage()),
       (fragment) => { seen.push(fragment); },
     );
     listeners.get("focus")!();
     expect(seen).toEqual([]);
-    // Re-checking on every foreground must not rewrite a hash it does not own.
     expect(replaced).toBe(false);
     expect(location.hash).toBe("#attention");
   });
@@ -567,7 +560,6 @@ describe("wire-v1 reverse pairing", () => {
     await catalog.stage(candidate, identity);
     await expect(catalog.activate(identity)).resolves.toBe(true);
 
-    // The pre-catalog Commander bundle reads the v1 store directly as StoredMachine rows.
     const priorMainReader = async (): Promise<StoredMachine[]> => [...backend.records.values()] as StoredMachine[];
     await expect(priorMainReader()).resolves.toMatchObject([candidate]);
   });
@@ -781,8 +773,6 @@ describe("wire-v1 reverse pairing", () => {
     ["relay", [["device", "Tablet"], ["operator", "Daniel"]]],
   ] as const)("preserves %s confirmation fields across unrelated renders", (_kind, entries) => {
     const initial = createPairingDraft("https://controller.tail.example");
-    // The machine's address is never guessed from the page (cas-8051 F5); the
-    // page origin is kept only as the one-tap fill for the served-by-hub case.
     expect(initial.hubUrl).toBe("");
     expect(initial.pageOrigin).toBe("https://controller.tail.example");
     const captured = updatePairingDraft(initial, entries);

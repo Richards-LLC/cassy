@@ -8,7 +8,6 @@ import { FOREST, SUPERVISOR, ThemeDouble, roles } from "./theme-double";
 import { ROSE, TEAM_THEMES } from "./theme-library-seeds";
 import type { Page } from "@playwright/test";
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 const commandPalette = (page: Page) => page.getByRole("dialog", { name: "Commands" });
 const appearanceRow = (page: Page, scheme: string) => commandPalette(page).getByRole("menuitemradio", { name: `Appearance · ${scheme}` });
@@ -26,15 +25,12 @@ test("HUB-J10 switch to dark and keep reading", async ({ page, journey }) => {
   });
 
   await journey.stage("Choose the dark appearance", async () => {
-    // Ctrl+K lands in the list search; the appearance lives behind the list's Appearance & commands button.
     await page.getByRole("button", { name: "Appearance & commands" }).click();
-    // The row in effect says so (F20): System, with a check and "Current".
     const current = appearanceRow(page, "system");
     await expect(current).toHaveAttribute("aria-checked", "true");
     for (const scheme of ["light", "dark"]) await expect(appearanceRow(page, scheme)).toHaveAttribute("aria-checked", "false");
     await expect(current).toHaveAttribute("data-palette-scheme", "system");
     await expect(current.getByTestId("palette-command-hint")).toBeVisible();
-    // cas-865c: every Appearance row fits the palette at 1280×720.
     for (const scheme of ["system", "light", "dark"]) await expect(appearanceRow(page, scheme)).toBeInViewport({ ratio: 1 });
     await page.getByRole("menuitemradio", { name: /^Appearance · Dark/ }).click();
     await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
@@ -56,14 +52,7 @@ test("HUB-J10 switch to dark and keep reading", async ({ page, journey }) => {
   });
 });
 
-// cas-66fb: the forced-colours walk is its own part with its own deadline. On
-// the end of the four stages above, under the four-worker journey load, every
-// action ran several times slower than alone (an Evaluate 0.5-1 s, a Hover
-// 1.9 s), and the whole test used its 60 s before this stage's screenshot.
-// It opens the same conversation, with the same status line and the same
-// stored Dark choice, and checks exactly what it checked as the final stage.
 test("HUB-J10 high contrast keeps the open conversation and Send marked (cas-66fb)", journeyPart, async ({ page, journey }) => {
-  // As in the main test, the phone's appearance walk is phoneDark's.
   if (await phoneLayout(page)) return;
   const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
   await journey.stage("Open the conversation in dark", async () => {
@@ -79,8 +68,6 @@ test("HUB-J10 high contrast keeps the open conversation and Send marked (cas-66f
   });
 
   await journey.stage("High contrast keeps the open conversation and Send marked", async () => {
-    // Windows high contrast (forced colours) drops author tints and fills; the
-    // open row must still read as selected and Send as a button (cas-ac7d).
     const row = conversationRow(page);
     const send = page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true });
     const sidebar = page.getByRole("complementary", { name: "Supervisor conversations" });
@@ -94,8 +81,6 @@ test("HUB-J10 high contrast keeps the open conversation and Send marked (cas-66f
       context.fillRect(0, 0, 1, 1);
       return Array.from(context.getImageData(0, 0, 1, 1).data);
     });
-    // Changing the emulated color scheme can leave the shared button
-    // background transition active; sample only after that transition settles.
     const waitForBackgroundTransition = () => expect.poll(() => row.evaluate((element) =>
       element.getAnimations().some((animation) =>
         (animation as CSSTransition).transitionProperty === "background-color",
@@ -112,8 +97,6 @@ test("HUB-J10 high contrast keeps the open conversation and Send marked (cas-66f
       expect(sendStyle.border, `${colorScheme}: Send has an edge`).toBe("solid");
       expect(sendStyle.background, `${colorScheme}: Send is filled`).not.toBe(sendStyle.color);
       expect(sendStyle.background).not.toMatch(/rgba\(.*, 0\)|transparent/);
-      // Pointer and keyboard on the open row keep its fill (a hover or focus
-      // rule must not swap in the author tint under HighlightText).
       const filled = await bgPixel(row);
       await row.hover();
       await waitForBackgroundTransition();
@@ -122,8 +105,6 @@ test("HUB-J10 high contrast keeps the open conversation and Send marked (cas-66f
       await waitForBackgroundTransition();
       expect(await bgPixel(row), `${colorScheme}: the open row keeps its fill with focus`).toEqual(filled);
       await page.mouse.move(700, 300);
-      // The coalesced status line's 10px clamp spacer is a border; forced
-      // colours must not paint it as a bar in the text colour (journey F11).
       const spacer = await page.getByRole("log").getByTestId("coalesce").evaluate((element) => {
         const style = getComputedStyle(element);
         return { width: style.borderBottomWidth, border: style.borderBottomColor, fill: style.backgroundColor, text: style.color };
@@ -162,9 +143,6 @@ test("HUB-J10 printing from dark keeps dark ink on the white page (cas-66a2)", j
   };
   const contrast = (ink: string, ground: string) => { const [hi, lo] = [luminance(ink), luminance(ground)].sort((a, b) => b - a); return (hi + 0.05) / (lo + 0.05); };
   const paper = "rgb(255, 255, 255)";
-  // The Raw output transcript paints each cell's own ink inline. Printed, the
-  // ink must agree with the well behind it and with the bare paper under it,
-  // which is all there is when the browser leaves backgrounds out.
   const rawOutputPrinted = async (colorScheme: "dark" | "light") => {
     await page.getByRole("button", { name: "Raw output", exact: true }).click();
     const drawer = page.getByRole("dialog", { name: "Raw output" });
@@ -204,13 +182,11 @@ test("HUB-J10 printing from dark keeps dark ink on the white page (cas-66a2)", j
   });
 });
 
-// cas-6a6f: the hub's theme store is shared by every window paired to the machine.
 const html = (page: Page) => page.locator("html");
 const FOREST_CANVAS = "rgb(238, 242, 234)";
 const canvas = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 const logoTileStart = (page: Page) => page.getByTestId("conversation-list-heading")
   .locator(".cloud-brand-mark defs > linearGradient:first-child > stop:first-child");
-// A window hears ThemeChanged only once its event stream is open.
 const eventsOpen = (page: Page) => expect.poll(() => page.evaluate(() => (window as unknown as { __journeyEventStreamOpens: Record<string, number> }).__journeyEventStreamOpens["atlas.test"] ?? 0)).toBeGreaterThan(0);
 const openCommands = (page: Page) => page.getByRole("button", { name: "Appearance & commands" }).click();
 const appearanceSheet = (page: Page) => page.getByRole("dialog", { name: "Appearance" });
@@ -221,7 +197,6 @@ async function deleteTeamTheme(page: Page, name: string): Promise<void> {
   await page.getByRole("dialog", { name: `Preview ${name}` }).getByRole("button", { name: "Delete", exact: true }).click();
   await page.getByRole("dialog", { name: `Delete ${name}` }).getByRole("button", { name: "Delete theme" }).click();
 }
-// Every transition on the element, as the distinct durations it computes.
 const durations = (page: Page, selector: string) => page.locator(selector).first().evaluate((element) => [...new Set(getComputedStyle(element).transitionDuration.split(",").map((part) => part.trim()))]);
 
 test("HUB-J10 browse and preview a team theme before applying it", journeyPart, async ({ page, journey }, info) => {
@@ -286,7 +261,6 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
           if (entry.name === ROSE.name) expect(lines.whole).toBeGreaterThan(lines.shown);
         }
         await library.evaluate(element => element.scrollIntoView({ block: "start" }));
-        // Scrolling to an edge can leave a fractional pixel outside the dialog.
         await expect(swatches.nth(0)).toBeInViewport({ ratio: 0.998 });
         await page.screenshot({ path: info.outputPath(`team-theme-library-${layout}-${scheme}.png`) });
       });
@@ -472,7 +446,6 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       await commandPalette(page).locator('[data-palette-colourway="moss"]').click();
       for (const tab of [page, other]) await expect(html(tab)).toHaveAttribute("data-colourway", "moss");
       expect(theme.current?.author.name).toBe("operator");
-      // cas-ada6: the operator's own look keeps the header chip, named "you".
       for (const tab of [page, other]) {
         await expect(tab.getByTestId("theme-chip")).toBeVisible();
         await expect(tab.getByTestId("theme-chip")).toContainText("you");
@@ -517,7 +490,6 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       const phoneSheet = appearanceSheet(other);
       const phoneVerdict = phoneSheet.getByRole("status", { name: "Current theme" });
       await expect(phoneVerdict).toContainText(`Saved to the team library as ${savedName}.`);
-      // Only the DELETE response can update the phone's state during this edit.
       const stateRoute = "https://atlas.test/v1/theme";
       await other.route(stateRoute, route => route.request().method() === "GET" ? route.abort() : route.fallback());
       await deleteTeamTheme(other, savedName);
@@ -566,7 +538,6 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       const name = rename.getByRole("textbox", { name: "New name" });
       const draft = `${unrelated.name} new`;
       await name.fill(draft);
-      // The list's theme chip is replaced when the desktop ingests the revision.
       const chip = await page.getByTestId("theme-chip").locator(".theme-chip-name").elementHandle();
       await deleteTeamTheme(other, ROSE.name);
       await chip.waitForElementState("hidden", { timeout: 5_000 });
@@ -685,7 +656,6 @@ test("HUB-J10 Ctrl+Alt+0 restores the default with the hub unreachable (cas-6a6f
     await expect(html(page)).not.toHaveAttribute("data-theme");
     await expect(html(page)).not.toHaveAttribute("data-colourway");
     expect(theme.current?.author.name, "the unreachable hub kept the agent's theme").toBe(SUPERVISOR.name);
-    // The machine comes back: the choice made while it was away reaches it.
     await hub.up("atlas");
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect.poll(() => theme.current?.id, { timeout: 30_000 }).toBe("colourway:slate");
@@ -701,7 +671,6 @@ test("HUB-J10 an agent theme and the Appearance sheet run under the hosted polic
     (window as unknown as { themeCspViolations: typeof violations }).themeCspViolations = violations;
     addEventListener("securitypolicyviolation", (event) => violations.push({ directive: event.effectiveDirective, blocked: event.blockedURI }));
   });
-  // The hosted hub's policy, as the rich-content journey applies it to the static bundle.
   await page.route(`${origin}/commander/`, async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'" } });
@@ -721,14 +690,12 @@ test("HUB-J10 an agent theme and the Appearance sheet run under the hosted polic
   });
 });
 
-// cas-a4b12: a theme's scene is script an agent wrote, framed behind the panels.
 const sceneTheme = (name: string, scene: string) => ({ ...FOREST, name, scene });
 const CLAW_CLIP = readFileSync(new URL("../../scenes/claw-clip.html", import.meta.url), "utf8");
 const MERGE_CAT = readFileSync(new URL("../../scenes/merge-cat.html", import.meta.url), "utf8");
 const sceneFrame = (page: Page) => page.locator("iframe.scene-frame");
 const insideScene = (page: Page) => page.frameLocator("iframe.scene-frame").frameLocator("iframe").locator("html");
 const sceneAnimations = (page: Page) => insideScene(page).evaluate(() => document.getAnimations().filter((animation) => animation.playState === "running").length);
-// A scene that answers each heartbeat after burning `ms` of its own time, as a heavy one would.
 const heavyScene = (ms: number) => `<!doctype html><script>addEventListener("message", function hello(event) {
   if (event.source !== parent || event.data?.scene !== "hello" || event.data.version !== 1 || event.ports.length !== 1) return;
   removeEventListener("message", hello);
@@ -808,7 +775,6 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
     await signalMerge();
     await expect(insideScene(page)).toHaveClass(/\bwalking\b/);
     await expect.poll(position, { message: "the cat moves after Commander's merge signal" }).not.toBe(resting);
-    // Capture a deterministic point in the scene's real animation, also when CI omits stage recording.
     await cat.evaluate(node => { for (const animation of node.getAnimations()) { animation.pause(); animation.currentTime = 3000; } });
     await testInfo.attach("scene-merge-landed.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
     await cat.evaluate(node => { for (const animation of node.getAnimations()) animation.play(); });
@@ -864,7 +830,6 @@ test("HUB-J10 an agent's scene plays behind the panels, follows the screen and s
     await expect(frame).toHaveCSS("z-index", "-1");
     await expect(insideScene(page)).toHaveClass(/\bready\b/);
     await expect.poll(() => sceneAnimations(page), { message: "the scene's own animations run" }).toBeGreaterThan(0);
-    // The page lets the scene show; nothing in front of the frame takes a click meant for the panel.
     await expect(html(page)).toHaveAttribute("data-scene", "");
     await expect(page.locator("body")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(page.getByTestId("theme-chip")).toContainText(SUPERVISOR.name);
@@ -916,8 +881,6 @@ test("HUB-J10 an agent's scene plays behind the panels, follows the screen and s
   });
 });
 
-// cas-38fff165: Tank Mode hides Commander so the whole scene shows. The echo, beside the scene's own listener on the
-// same port, marks the document with what Commander told it and counts heartbeats, so the walk can step the clock.
 const SCENE_ECHO = `<script>addEventListener("message", event => {
   const port = event.ports[0], root = document.documentElement;
   if (event.source !== parent || !port) return;
@@ -930,7 +893,6 @@ const SCENE_ECHO = `<script>addEventListener("message", event => {
 test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request or the scene going (cas-38fff165)", journeyPart, async ({ page, journey }) => {
   if (await phoneLayout(page)) return;
   const theme = new ThemeDouble("atlas");
-  // Bundled assets give the held response its longer load time.
   theme.agentSets(Object.assign(sceneTheme("Blustery day", CLAW_CLIP + SCENE_ECHO), { scene_assets: { reef: { id: "1234567890abcdef", media_type: "application/octet-stream", bytes: 14 } } }), SUPERVISOR);
   const hub = await journey.hub({ machines: [ATLAS, STUDIO], paired: ["atlas", "studio"], theme });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
@@ -959,7 +921,6 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     await expect(exit).toHaveCount(0);
     if (scene) await expect(insideScene(page)).not.toHaveClass(/\bambient\b/);
   };
-  // The scene's watchdog reads the same clock, so idle time passes a heartbeat at a time, each one heard.
   let reef = 0;
   const idleFor = async (seconds: number) => {
     for (let second = 0; second < seconds; second++) {
@@ -983,9 +944,7 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     await expect(insideScene(page)).toHaveClass(/\bready\b/);
   });
 
-  // Each stage ends on its screenshot: this one is the page before Tank Mode, the next one the page in it.
   await journey.stage("The look control offers Tank Mode while a scene plays", async () => {
-    // Both conversations are visited, so each one's supervisor can ask from here on.
     await otherRow.click();
     await expect.poll(() => hub.hasSocket(OTTER), { timeout: 15_000, message: "Tank Mode second conversation socket never opened" }).toBe(true);
     await conversationRow(page).click();
@@ -1006,7 +965,6 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     await page.keyboard.down("Enter");
     await back();
     await expect(draft).toBeFocused();
-    // Another key goes down and up while Enter is still held: Enter stays spent until its own release.
     await page.keyboard.down("ArrowLeft");
     for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down("Enter");
     await page.keyboard.up("ArrowLeft");
@@ -1025,7 +983,6 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     await expect(draft, "neither click reached Send").toHaveValue("Half a thought");
     expect(hub.sends).toHaveLength(0);
     await expect(toggle).toBeFocused();
-    // Over another conversation's row, which opens on its press alone when no click follows it.
     await toggle.click();
     await hidden();
     const row = (await otherRow.boundingBox())!;
@@ -1122,19 +1079,16 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
   await journey.stage("A request already waiting stays in sight and idle never hides it", async () => {
     await idleFor(61);
     await back();
-    // A search that leaves nobody waiting on screen takes the Needs you section away, not the request.
     await search.fill("gabber");
     await expect(needsYou).toHaveCount(0);
     await page.keyboard.press("Control+Alt+a");
     await hidden();
     await expect(exit).toHaveAccessibleName("1 waiting on you · Exit Tank Mode");
-    // Past the moment the button shows itself for: the count holds it in sight.
     await idleFor(3);
     await expect(exit).toHaveCSS("opacity", "1");
   });
 
   await journey.stage("A request that takes another's place wakes Commander with the count unchanged", async () => {
-    // One history page, as the daemon sends it: the first request is settled and a second one is open.
     const kelp = { notification_id: reef + 1, reply_to: null, message: "Plant the kelp now or after the tide?", summary: "", device_id: "journey-device", attachments: [], session: PELICAN, at: new Date(journeyNow()).toISOString(), kind: "ask", options: ["Now", "After the tide"] };
     hub.send(PELICAN, { ConversationHistory: { request_id: "tank-mode-settled", messages: [], replies: [kelp], open_attention: [kelp], has_earlier: false } });
     await back();
@@ -1145,7 +1099,6 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
   });
 
   await journey.stage("Another conversation's request wakes Commander onto its own shortcut", async () => {
-    // A search that hides the asking conversation gives way to its request.
     await search.fill("cas-src");
     await expect(otherRow).toBeHidden();
     await page.keyboard.press("Control+Alt+a");
@@ -1211,7 +1164,6 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
   await journey.stage("Losing the scene wakes Commander and Tank Mode is no longer offered", async () => {
     await toggle.click();
     await hidden();
-    // Forced colours draws no scene: turned on mid-mode it is the scene going out of sight.
     await page.emulateMedia({ forcedColors: "active" });
     await back(false);
     await expect(sceneFrame(page)).toBeHidden();
@@ -1235,7 +1187,6 @@ test("HUB-J10 a scene that hangs, overruns or wanders off is taken away and the 
   const theme = new ThemeDouble("atlas");
   theme.agentSets(sceneTheme("Stuck scene", "<!doctype html><script>while (true) {}</script>"), SUPERVISOR);
   await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
-  // After the hub double, whose own routes would otherwise answer first.
   const elsewhere: string[] = [];
   await page.route("https://elsewhere.test/**", (route) => { elsewhere.push(route.request().url()); return route.fulfill({ contentType: "text/html", body: "<p>elsewhere</p>" }); });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
@@ -1244,7 +1195,6 @@ test("HUB-J10 a scene that hangs, overruns or wanders off is taken away and the 
   await journey.stage("A scene that stops answering is taken away while the panels stay usable", async () => {
     await journey.open();
     await expect(sceneFrame(page)).toHaveCount(1);
-    // Its loop never ends; the panels answer all the same, and after three silent seconds the frame goes.
     await conversationRow(page).click();
     await expect(page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true })).toBeVisible();
     await expect(paused).toContainText("scene paused", { timeout: 15_000 });

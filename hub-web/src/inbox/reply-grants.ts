@@ -1,5 +1,3 @@
-// Proposed Cloud #174 contract. Dormant until the existing introspection route
-// advertises the complete wire version; no speculative production endpoints.
 import { decimal, list, OperatorWireError, record, str, type OperatorClient } from "./wire";
 
 export const REPLY_UPGRADE_FEATURE = "reply-grant-upgrade-v1";

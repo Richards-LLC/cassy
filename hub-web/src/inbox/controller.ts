@@ -1,18 +1,3 @@
-// The operator inbox of one browser profile (cas-9b7d S3).
-//
-// It loads independently of any MachineConnection: with every hub off, an
-// enrolled profile still signs in, replays and renders retained history.
-//
-// - One replayer per profile: the round runs under a Web Lock when the
-//   browser has them, so parallel tabs never page the same cursor at once;
-//   the others learn of new events through a BroadcastChannel hint and read
-//   them from IndexedDB.
-// - A revoked or expired grant wipes this profile's inbox keys and plaintext
-//   (downloaded plaintext elsewhere cannot be recalled; that is disclosed at
-//   consent) and returns to signed-out.
-// - A feed generation change (account reset) is surfaced as a warning, then
-//   the device restarts on the new generation with its new keys.
-
 import { cancelOfflineMessage, queueOfflineMessage, syncCommands, type CommandContext, type CommandTarget } from "./commands";
 import { EpochKeyError, completeEnrollment, pollEnrollment, refreshEpochKeys, startEnrollment } from "./enrollment";
 import { IssuerKeys } from "./issuer";
@@ -45,14 +30,11 @@ export interface InboxMachine {
 
 export interface InboxSnapshot {
   state: InboxState;
-  /** Reading history is independent of authentication and its retry loop. */
   replay?: InboxReplayState;
   events: InboxEvent[];
   commands: QueuedCommand[];
   machines: InboxMachine[];
-  /** Set after an account reset until the operator dismisses it. */
   generationWarning: string | null;
-  /** Expired history this device accepted, for "History expired" markers. */
   expiredThrough: string | null;
   presence?: PresenceSnapshot | null;
   presenceError?: string | null;
@@ -65,7 +47,6 @@ export interface ControllerOptions {
   pageOrigin: string;
   fetch?: Fetcher;
   now?: () => number;
-  /** Web Locks (navigator.locks) when available. */
   locks?: Pick<LockManager, "request"> | null;
   channel?: Pick<BroadcastChannel, "postMessage" | "addEventListener"> | null;
 }
@@ -104,7 +85,6 @@ export class OperatorInboxController {
     options.channel?.addEventListener("message", () => void this.emit());
   }
 
-  /** Restore this profile's identity or pending sign-in from storage. */
   async load(): Promise<InboxState> {
     this.replay = { kind: "loading" };
     this.identity = await this.options.store.loadIdentity();
@@ -165,7 +145,6 @@ export class OperatorInboxController {
     await this.emit();
   }
 
-  // ---------------------------------------------------------------- sign-in
 
   async beginSignIn(label: string, email?: string): Promise<InboxState> {
     this.pending = await startEnrollment(this.client, this.options.store, { pageOrigin: this.options.pageOrigin, label, email });
@@ -174,7 +153,6 @@ export class OperatorInboxController {
     return this.state;
   }
 
-  /** One poll; returns the next delay in ms, or null when sign-in settled. */
   async pollSignIn(): Promise<number | null> {
     const pending = this.pending;
     if (!pending) return null;
@@ -231,8 +209,6 @@ export class OperatorInboxController {
     await this.changed();
   }
 
-  /** Cloud #174: introspection is the existing route that accepts a stale gen.
-   * Persist a same-principal grant before using its new scopes or signing gen. */
   async refreshReplyGrants(): Promise<void> {
     if (this.replyRefresh) return this.replyRefresh;
     this.replyRefresh = this.refreshReplyGrantsOnce();
@@ -284,20 +260,16 @@ export class OperatorInboxController {
     await this.changed();
   }
 
-  // ---------------------------------------------------------------- replay
 
   canManageMonitoring(): boolean {
     return this.identity?.grant.capabilities.includes("account:manage") ?? false;
   }
 
-  /** Snapshot polling is independent of hub reachability and feed replay. */
   async refreshPresence(force = false): Promise<void> {
     const identity = this.identity;
     if (!identity || (!force && this.now() - this.presenceFetchedAt < 30_000)) return;
     if (this.presenceRequest) {
       await this.presenceRequest;
-      // A request started before a successful consent change may return
-      // the old generation. A forced refresh must read after that change.
       if (force && this.identity === identity) await this.refreshPresence(true);
       return;
     }
@@ -324,7 +296,6 @@ export class OperatorInboxController {
     try { await this.presenceRequest; } finally { this.presenceRequest = null; }
   }
 
-  /** Keep an unanswered decision ID/body for an explicit retry (§17.2). */
   async setMonitoring(machineId: string, enabled: boolean): Promise<void> {
     const identity = this.identity;
     if (!identity || !this.canManageMonitoring()) throw new Error("This browser cannot change account monitoring.");
@@ -398,29 +369,21 @@ export class OperatorInboxController {
     if (!locks) return work();
     let result: T | null = null;
     await locks.request(LOCK_NAME, { ifAvailable: true }, async (lock) => {
-      if (!lock) return; // another tab of this profile is replaying
+      if (!lock) return;
       result = await work();
     });
     return result;
   }
 
-  /**
-   * One replay round plus command sync. Returns the delay before the next
-   * round in ms. Errors map to state, never to an empty "caught up".
-   */
   async runOnce(): Promise<number> {
     const before = this.identity;
     if (!before) return 30_000;
-    // Presence is a separate cloud resource: a feed outage must not prevent
-    // the phone seeing machine status or a device revocation.
     await this.refreshPresence();
     if (this.identity !== before) return 30_000;
     try {
       try {
         await this.refreshReplyGrants();
       } catch (error) {
-        // Optional reply introspection cannot gate retained history. Explicit
-        // authority failures still take the existing sign-out path below.
         if (error instanceof OperatorWireError && ["grant_revoked", "grant_expired", "grant_unknown"].includes(error.code)) throw error;
         this.replyRequests.clear();
         await this.changed();
@@ -449,7 +412,6 @@ export class OperatorInboxController {
       const before = JSON.stringify((await this.options.store.commands(identity.accountId)).map((command) => [command.commandId, command.state]));
       const synced = await syncCommands(this.context(identity)).catch(() => null);
       if (synced && JSON.stringify(synced.map((command) => [command.commandId, command.state])) !== before) await this.changed();
-      // Machine labels and command bindings for the inbox view (cached 5 min).
       const hadMachines = this.machinesCache !== null;
       await this.machines().catch(() => undefined);
       if (!hadMachines && this.machinesCache) await this.changed();
@@ -481,7 +443,6 @@ export class OperatorInboxController {
     void this.emit();
   }
 
-  // ---------------------------------------------------------------- commands
 
   async queueMessage(target: CommandTarget, body: string): Promise<QueuedCommand> {
     const identity = this.identity;
@@ -499,13 +460,11 @@ export class OperatorInboxController {
     return command;
   }
 
-  /** Command scopes this device holds (for offering offline replies). */
   commandScopes() {
     return this.identity?.grant.scopes ?? [];
   }
 }
 
-/** Drive `runOnce` on its own schedule until `signal` aborts. */
 export function startInboxLoop(controller: OperatorInboxController, signal: AbortSignal): void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const tick = async () => {

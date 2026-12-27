@@ -3,12 +3,9 @@ import { SCOPES } from "./hub-double";
 import { ATLAS } from "./world";
 import type { Page } from "@playwright/test";
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
-// The palette stays in the DOM when closed, so its rows are read with includeHidden.
 const palette = (page: Page) => page.getByRole("dialog", { name: "Commands", includeHidden: true });
 const pairingEntry = (page: Page) => palette(page).locator('[data-palette-action="pairing-link"]');
-// With the list's search field on screen, the first Control+k goes to it (journey F8) and the second opens the palette.
 const openCommands = async (page: Page) => {
   await page.keyboard.press("Control+k");
   if (!(await palette(page).isVisible())) await page.keyboard.press("Control+k");
@@ -16,11 +13,6 @@ const openCommands = async (page: Page) => {
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Create a pairing link", exact: true });
 const card = (page: Page) => page.getByTestId("pairing-card");
 
-// cas-b5c8: the operator makes a read-only pairing link from Commander, with
-// no terminal. `cas hub pair` refuses an agent's context; this asks the hub
-// from the verified operator device, after a confirm that names the origin and
-// the scopes. The hub double answers like POST /v1/operator/pairings; the Rust
-// hub tests own the guard, the audit rows and the QR encoding.
 for (const [width, colorScheme, part] of [[1280, "light", false], [390, "dark", true], [390, "light", true], [1280, "dark", true]] as const) {
   test.describe(`pairing link ${width} ${colorScheme} cas_b5c8`, () => {
     test.use({ viewport: { width, height: 844 }, colorScheme });
@@ -32,8 +24,6 @@ for (const [width, colorScheme, part] of [[1280, "light", false], [390, "dark", 
         const holdCompactClick = width === 390 && colorScheme === "light";
         if (holdCompactClick) await holdPageClock(page);
         try {
-          // Replay CI's click and Ctrl+K sequence before the compact mouse
-          // click's deferred paint can run.
           await conversationRow(page).click();
           await openCommands(page);
           await expect(palette(page)).toBeVisible();

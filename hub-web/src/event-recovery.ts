@@ -1,7 +1,5 @@
 export { CoalescedRefresh } from "./catalog-refresh";
 
-/** Revisions are upserts; replayed events never regress an enriched version.
- * A stream epoch is a hub-process identity, not an account or credential. */
 export class EventRecovery {
   private epoch?: string;
   private high = 0;
@@ -17,8 +15,6 @@ export class EventRecovery {
     const known = this.revisions.get(sequence);
     if (known !== undefined && revision <= known) return { deliver: false, gap: false };
     const gap = this.high > 0 && sequence > this.high + 1;
-    // Older unknown replay rows may be valid retained history. Keep the latest
-    // 1024 ids and accept revisions of known rows regardless of the high water.
     if (known === undefined && sequence < this.high - 1024) return { deliver: false, gap: false };
     this.revisions.set(sequence, revision);
     this.high = Math.max(this.high, sequence);

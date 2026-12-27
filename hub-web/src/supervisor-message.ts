@@ -7,7 +7,6 @@ export function supervisorTarget(session: HubSession | undefined): string | unde
   return target || undefined;
 }
 
-/** `inReplyTo` is the notification_id of the supervisor ask this message answers. */
 export function supervisorMessage(target: string, text: string, clientRef?: string, inReplyTo?: number): Record<string, unknown> {
   return {
     SendMessage: {
@@ -39,11 +38,6 @@ export interface ComposerKeyEvent {
   readonly keyCode?: number;
 }
 
-/**
- * Enter sends, Shift+Enter writes a second line. The IME guard matters on the
- * device this composer exists for: the first Enter of a Japanese or Pinyin
- * composition commits the candidate, and sending there truncates the sentence.
- */
 export function sendsOnEnter(event: ComposerKeyEvent): boolean {
   if (event.key !== "Enter") return false;
   if (isComposingKey(event)) return false;
@@ -75,25 +69,11 @@ export interface SupervisorSendContext {
   readonly leaseControllerLabel: string | undefined;
 }
 
-/**
- * The tone a blocked send's reason is shown in. A pairing that can only read
- * is a standing fact, said the same way before and after a tap on Send
- * (cas-a56c, QA F02); every other block is a refusal of this attempt.
- */
 export function sendBlockTone(block: SupervisorSendBlock): "info" | "error" {
   return block === "missing-scope" ? "info" : "error";
 }
 
-/**
- * Every refusal the hub can hand back for a supervisor message, decided before
- * the send so the composer can print the actual reason. A disabled button that
- * explains nothing is why an operator concludes the feature is broken: the hub
- * requires the message:send scope, independently of terminal input control.
- */
 export function planSupervisorSend(context: SupervisorSendContext): SupervisorSendPlan {
-  // Structural refusals come first: they are evaluated to label the Send button
-  // while the composer is still empty, and "type a message first" would hide
-  // the fact that this device is refused whatever it types.
   if (!context.machineLabel || !context.session) {
     return { kind: "blocked", block: "no-session", reason: "Choose a paired machine and a live session before sending a message." };
   }
@@ -115,10 +95,6 @@ export function planSupervisorSend(context: SupervisorSendContext): SupervisorSe
     return {
       kind: "blocked",
       block: "missing-scope",
-      // `cas hub pair` defaults to read-only scopes, so a device paired by the
-      // documented recipe is refused by the hub. The person holding it is often
-      // not the one who runs the machine (cas-b7c0): say what to ask for, in
-      // plain words, never a scope name or a command they cannot run here.
       reason: `This browser can read this conversation but not send messages. Ask whoever runs ${context.machineLabel} for a link that can send, then open it here.`,
     };
   }

@@ -5,9 +5,6 @@ import type { FleetWorld, Machine, WorkEventWire, WorkWorld } from "./hub-double
 import { ATLAS, PELICAN } from "./world";
 import type { WorkTool, WorkLifecycle, WorkReasoning, WorkChangedFiles } from "../../src/work-events";
 
-// cas-ff22 (hub-web/whole-picture.brief.md): Show work puts the supervisor's
-// thinking, tool calls and task events between its replies, collapsed by
-// default, and each worker's timeline is a tap away in Tasks & progress.
 
 const WORKER = "swift-lark-3";
 const event = (id: string, kind: string, label: string, offsetMs: number, extra: Partial<WorkEventWire> & { tool?: WorkTool; lifecycle?: WorkLifecycle; reasoning?: WorkReasoning; changed_files?: WorkChangedFiles } = {}): WorkEventWire =>
@@ -21,7 +18,6 @@ const work = (): WorkWorld => ({
     event("q:7", "task", "cas-42 parked for merge: Ship the stream", -150_000, { agent: WORKER }),
     event("t:w:1:0", "tool", "Read: src/limits.rs", -400, { agent: WORKER }),
   ],
-  // Agent text is data: the markup in this detail must read as text.
   details: { "t:sup:1:0": "## Published summary\n\nCheck **the lane** before shipping.\n\n- Keep `src/limits.rs` readable.\n\n<img src=x onerror=alert(1)>", "t:sup:2:0": "Bash\n\nInput:\ncargo test <b>-p cas</b>\n\nResult (error):\n1 failed" },
 });
 
@@ -42,7 +38,6 @@ const history = {
   ] }],
 };
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 const workRows = (scope: Locator) => scope.getByTestId("work-row");
 
@@ -79,8 +74,6 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
         else expect(Math.round(box.x + box.width), "a drawer on the right edge").toBe(width);
         const request = hub.frames.find((frame) => frame.kind === "WorkEventsRequest" && (frame.body as { agent?: string }).agent === WORKER);
         expect(request, "the timeline reads the worker's own stream").toBeTruthy();
-        // cas-c74f: the worker's name in the terminal note reads whole, and
-        // the raw-output button lines up with the note's text.
         const layout = await dialog.evaluate((node, worker) => {
           const note = [...node.querySelectorAll<HTMLElement>(".worker-timeline-note")].find((p) => p.textContent!.includes("own terminal"))!;
           const walker = document.createTreeWalker(note, NodeFilter.SHOW_TEXT);
@@ -98,8 +91,6 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
       });
 
       await journey.stage("The timeline follows the worker live", async () => {
-        // The initial Read is 400ms before fixture creation. Stamp this
-        // append now so it is newer even without the recorder's stage delay.
         hub.appendWork(PELICAN, event("t:w:2:0", "tool", "Bash: Run the lane tests", 0, { agent: WORKER }));
         await expect(workRows(dialog).first()).toContainText("Bash: Run the lane tests");
       });
@@ -115,7 +106,6 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
       const world = fleet();
       world.supervisor_phase = { event_id: "phase-1", kind: "notice", lifecycle: { id: "turn-1", stage: "phase", phase: "setting_up", started_at: journeyStamp(-42_000) }, observed_at: journeyStamp(), stale: false };
       const hub = await journey.hub({ machines: [atlas], paired: ["atlas"], multiplex: true, history, fleet: { [PELICAN]: world } });
-      // The thread's one status line: the supervisor's reported phase.
       const line = page.getByRole("log").getByRole("status");
       const refresh = () => hub.emitMachineEvent("atlas", "fleet_changed", PELICAN);
       await journey.stage("Read the reported phase without opening Show work", async () => {
@@ -131,8 +121,6 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
       });
       await journey.stage("Compacting changes live; waiting has no moving dots", async () => {
         world.supervisor_phase!.lifecycle.phase = "compacting";
-        // Native lifecycle changes need no unrelated fleet event, and Show
-        // work is still off. The existing machine heartbeat owns refresh.
         await page.clock.runFor(5_000);
         await expect(line).toContainText("Compacting", { timeout: 5_000 });
         await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
@@ -151,9 +139,6 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
         await expect(line.getByRole("timer")).toHaveText("0:42");
         await expect(line).toHaveAttribute("data-active", "false");
       });
-      // cas-c3377: one Nov 13 turn ran release.sh for minutes between short
-      // tools. The daemon reports that turn, its running tool and last record;
-      // the double advances its observation time as the daemon's reads would.
       const turnStart = Date.parse(journeyStamp());
       let observed = turnStart;
       const daemonReads = async (ms: number) => {
@@ -193,7 +178,6 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
         await refresh(); await expect(line).toBeVisible();
         await expect(line).not.toContainText("Compacting");
         await expect(line.getByRole("timer")).toHaveCount(0);
-        // The machine hub can stay live while this supervisor's stream is gone.
         hub.hold(PELICAN); hub.drop(PELICAN);
 
         await expect(line).toHaveAttribute("data-active", "false");
@@ -203,9 +187,6 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
       });
     });
 
-    // One catalog journey (HUB-J25), run as a part per surface and width.
-    // Both show-work cases were release-path flakes (390 dark: v4.40, cas-94a8;
-    // 1280 light: cas-929df; family cas-d755) and are removed.
     test(`HUB-J25 worker timeline ${width} ${colorScheme} cas_ff22`, journeyPart, timeline);
   });
 }

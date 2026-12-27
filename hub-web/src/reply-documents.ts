@@ -3,10 +3,6 @@ import { sandboxedPageFrame } from "./attachment-sheet";
 import { fileReference, hydrateReplyImages, referencePath } from "./reply-images";
 import type { ArtifactRef } from "./types";
 
-/**
- * The reference for an image a Markdown file names: a path is relative to the
- * file itself, not to the project's artifacts directory.
- */
 function documentImageReference(file: string | undefined, reference: string): string {
   const path = referencePath(reference);
   if (!path || !file) return reference;
@@ -22,7 +18,7 @@ function documentImageReference(file: string | undefined, reference: string): st
  * Documents never enter Commander's origin, even when the hub shares it.
  * Markdown is drawn from its source in the reply dialect, and `fetchView`
  * given an image reference resolves the images it names. An HTML file
- * (GH #2987) is framed from `url`, the machine's page route, so the file's own
+ * is framed from `url`, the machine's page route, so the file's own
  * response policy governs it and Commander's policy cannot strip its styling.
  */
 export async function documentPreview(viewport: HTMLElement, file: ArtifactRef, url: string, fetchView: (image?: string) => Promise<ArtifactViewResult | undefined>): Promise<void> {
@@ -42,7 +38,6 @@ export async function documentPreview(viewport: HTMLElement, file: ArtifactRef, 
   const source = await response.text();
   if (!viewport.isConnected) return;
   const document = viewport.ownerDocument;
-  // Use the reply dialect: no raw HTML or automatic file hydration inside files.
   const { renderMarkdown } = await import("./markdown-renderer");
   const body = document.createElement("div"); body.className = "reply-markdown-document";
   body.append(...renderMarkdown(document, source));
@@ -51,7 +46,6 @@ export async function documentPreview(viewport: HTMLElement, file: ArtifactRef, 
   viewport.replaceChildren(body);
   hydrateReplyImages([body], async reference => {
     const result = await fetchView(reference);
-    // A caller that only knows the document answers with the document.
     return result?.ok && result.view.artifact_id !== reference ? undefined : result;
   });
 }

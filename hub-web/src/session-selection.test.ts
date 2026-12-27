@@ -53,8 +53,6 @@ describe("session selection history", () => {
     for (let index = 0; index <= SELECTION_HISTORY_LIMIT + 5; index += 1) {
       state = selectSelection(state, { machineId: "m1", session: `s${index}` });
     }
-    // 26 selections: s25 is current, s0–s24 were pushed, and only the newest
-    // SELECTION_HISTORY_LIMIT of those are retained.
     expect(state.history).toHaveLength(SELECTION_HISTORY_LIMIT);
     expect(state.history[0]?.session).toBe("s5");
     expect(state.history.at(-1)?.session).toBe("s24");

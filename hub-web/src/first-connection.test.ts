@@ -14,7 +14,6 @@ describe("saved-to-live notification lifecycle (cas-8051 F8)", () => {
     expect(announcer.observe("m1", "Studio Mac", dialing)).toBeUndefined();
     expect(announcer.observe("m1", "Studio Mac", degraded)).toBeUndefined();
     expect(announcer.observe("m1", "Studio Mac", live)).toContain("Studio Mac");
-    // Heartbeats keep the phase live; nothing more is said.
     expect(announcer.observe("m1", "Studio Mac", live)).toBeUndefined();
     expect(announcer.isPending("m1")).toBe(false);
   });
@@ -24,7 +23,6 @@ describe("saved-to-live notification lifecycle (cas-8051 F8)", () => {
     announcer.expect("m1");
     expect(announcer.observe("m1", "Attic Linux", failed)).toBeUndefined();
     expect(announcer.observe("m1", "Attic Linux", backoff)).toBeUndefined();
-    // Still owed: if it does come up later, that is the first connection.
     expect(announcer.isPending("m1")).toBe(true);
     expect(announcer.observe("m1", "Attic Linux", live)).toContain("Attic Linux");
   });
@@ -50,7 +48,6 @@ describe("saved-to-live notification lifecycle (cas-8051 F8)", () => {
     const announcer = new FirstConnectionAnnouncer();
     announcer.expect("m1");
     expect(announcer.observe("m1", "Studio Mac", live)).toContain("Studio Mac");
-    // Re-pair: a replacement credential is saved and its connection restarts.
     announcer.expect("m1");
     expect(announcer.observe("m1", "Studio Mac", dialing)).toBeUndefined();
     expect(announcer.observe("m1", "Studio Mac", live)).toContain("Studio Mac");
@@ -58,8 +55,6 @@ describe("saved-to-live notification lifecycle (cas-8051 F8)", () => {
   });
 
   it("owes nothing for a live phase that arrives before the expectation is registered", () => {
-    // The wiring registers expect() before the connection is created; if it
-    // did not, a fast local hub's first live would be swallowed here.
     const announcer = new FirstConnectionAnnouncer();
     expect(announcer.observe("m1", "Studio Mac", live)).toBeUndefined();
     announcer.expect("m1");
@@ -75,11 +70,6 @@ describe("saved-to-live notification lifecycle (cas-8051 F8)", () => {
   });
 });
 
-/**
- * The installation seam, executed: a connection starter stands in for
- * replaceMachineConnection + createConnection and drives onState exactly as
- * the real supervisor would — including synchronously.
- */
 describe("installation seam orchestration (review 25649)", () => {
   interface Machine { id: string; label: string }
 
@@ -102,7 +92,6 @@ describe("installation seam orchestration (review 25649)", () => {
     });
     expect(notices).toHaveLength(2);
     expect(notices.every(notice => notice.includes("Studio Mac"))).toBe(true);
-    // Heartbeats after that say nothing more.
     onState({ id: "m1", label: "Studio Mac" }, { phase: "live", degraded: false });
     expect(notices).toHaveLength(2);
   });
@@ -116,7 +105,6 @@ describe("installation seam orchestration (review 25649)", () => {
     });
     expect(notices).toHaveLength(1);
     expect(notices.every(notice => notice.includes("Attic Linux"))).toBe(true);
-    // Coming up later is still that machine's first connection.
     onState({ id: "m1", label: "Attic Linux" }, { phase: "live", degraded: false });
     expect(notices).toHaveLength(2);
     expect(notices.every(notice => notice.includes("Attic Linux"))).toBe(true);
@@ -129,7 +117,6 @@ describe("installation seam orchestration (review 25649)", () => {
     installPairedMachine(installed, {
       announcer,
       notify: (text) => notices.push(text),
-      // The connection layer keeps reporting the previously selected machine.
       startConnection: () => { onState(selected, { phase: "live", degraded: false }); },
     });
     expect(notices).toHaveLength(1);

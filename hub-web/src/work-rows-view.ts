@@ -1,11 +1,3 @@
-/**
- * Work rows (cas-ff22): how a stretch of the supervisor's work paints in the
- * thread, and how a worker's timeline lists its rows. Brief:
- * `hub-web/whole-picture.brief.md`.
- *
- * Explicitly published v2 reasoning uses the safe Markdown dialect. Legacy
- * thinking, labels and tool records remain literal text.
- */
 import { clockLabel, workTurnKey, type ThreadWork } from "./thread-model";
 import { reasoningLabel, rowText, taskChip, turnNotice, workFailed, workSummary, type DetailState, type WorkEvent } from "./work-events";
 import { plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
@@ -15,11 +7,8 @@ import { scrollRegion } from "./scroll-region";
 import "./rich-content.css";
 
 export interface WorkRowsContext {
-  /** The loaded detail of one event, if it was asked for. */
   detail(eventId: string): DetailState | undefined;
-  /** Ask the daemon for one event's detail. */
   requestDetail(eventId: string): void;
-  /** Disclosure state, kept by the owner so a repaint keeps it. */
   isOpen(key: string): boolean;
   setOpen(key: string, open: boolean): void;
 }
@@ -30,7 +19,6 @@ function domId(key: string): string {
   return key.replace(/[^\w-]/g, "-");
 }
 
-/** What a work block paints, so an unchanged block keeps its node untouched. */
 export function workSignature(item: ThreadWork, context: WorkRowsContext): string {
   const open = context.isOpen(item.key);
   return JSON.stringify([
@@ -46,7 +34,6 @@ export function workSignature(item: ThreadWork, context: WorkRowsContext): strin
   ]);
 }
 
-/** Only the contract's published sources opt into formatted reasoning. */
 function publishedReasoning(event: WorkEvent): string | undefined {
   return event.kind === "thinking" && event.reasoning
     && ["codex_summary", "claude_thinking"].includes(event.reasoning.source)
@@ -66,7 +53,6 @@ function reasoningDetail(document: Document, detail: HTMLElement, event: WorkEve
   detail.append(content, raw);
 }
 
-/** Only a recorded unified section naming this file is a file diff. */
 function fileDiff(text: string, path: string): string | undefined {
   const headers = [...text.matchAll(/^--- (.+)\r?\n\+\+\+ (.+)\r?\n(?=@@ -\d)/gm)];
   const names = (header: string): string[] => {
@@ -81,7 +67,6 @@ function fileDiff(text: string, path: string): string | undefined {
   return undefined;
 }
 
-/** The provenance is deliberately visible: these facts never claim Git state. */
 function changedFiles(document: Document, event: WorkEvent, context: WorkRowsContext, repaint: (key: string) => void): HTMLElement {
   const facts = event.changed_files!;
   const key = `changes:${workTurnKey(event)}`;
@@ -127,8 +112,6 @@ function changedFiles(document: Document, event: WorkEvent, context: WorkRowsCon
       detail.dataset.focusKey = `detail:${fileKey}`;
       if (!context.detail(file.source_event_id)) context.requestDetail(file.source_event_id);
       const state = context.detail(file.source_event_id);
-      // Bind retrieval status to this source, independently of cached sibling
-      // details. HUB-J25 waits on this result rather than the last open file.
       detail.dataset.sourceEventId = file.source_event_id;
       detail.dataset.retrievalState = state?.state ?? "loading";
       if (!state || state.state === "loading") { detail.textContent = "Loading source edit…"; detail.setAttribute("aria-busy", "true"); }
@@ -166,7 +149,6 @@ function changedFiles(document: Document, event: WorkEvent, context: WorkRowsCon
   return card;
 }
 
-/** Typed scope comes from protocol facts; the original detail is never reparsed. */
 function readyDetail(document: Document, detail: HTMLElement, event: WorkEvent, state: Extract<DetailState, { state: "ready" }>, context: WorkRowsContext): void {
   const tool = event.kind === "tool" ? event.tool : undefined;
   const operation = tool && ["read", "search", "command", "edit"].includes(tool.operation) ? tool.operation : undefined;
@@ -209,7 +191,6 @@ function readyDetail(document: Document, detail: HTMLElement, event: WorkEvent, 
   if (state.truncated) { const cut = document.createElement("p"); cut.className = "work-detail-limit"; cut.textContent = "…cut at 16 KB"; detail.append(cut); }
 }
 
-/** The chips a block shows while collapsed: its task transitions. */
 function chips(document: Document, events: readonly WorkEvent[]): HTMLElement | undefined {
   const found = events.map(taskChip).filter((chip) => chip !== undefined);
   if (found.length === 0) return undefined;
@@ -228,7 +209,6 @@ function chips(document: Document, events: readonly WorkEvent[]): HTMLElement | 
   return list;
 }
 
-/** One work row; a row with detail is a disclosure whose text loads on first open. */
 export function workRow(document: Document, event: WorkEvent, context: WorkRowsContext, repaint: (focusKey: string) => void, options: { time?: boolean } = {}): HTMLElement {
   const row = document.createElement("li");
   row.className = `work-row work-row--${event.kind}`;
@@ -297,7 +277,6 @@ export function workRow(document: Document, event: WorkEvent, context: WorkRowsC
   return row;
 }
 
-/** Both surfaces fold routine turn bookends into one optional disclosure. */
 export function workRows(document: Document, events: readonly WorkEvent[], context: WorkRowsContext, repaint: (focusKey: string) => void, options: { time?: boolean; noticesKey: string }): HTMLOListElement {
   const rows = document.createElement("ol"); rows.className = "work-rows";
   const notices = events.filter(turnNotice);
@@ -326,19 +305,13 @@ export function workRows(document: Document, events: readonly WorkEvent[], conte
   return rows;
 }
 
-/** Hand focus back to the control a repaint replaced. */
 export function refocus(container: HTMLElement, focusKey: string): void {
   [...container.querySelectorAll<HTMLElement>("[data-focus-key]")].find((node) => node.dataset.focusKey === focusKey)?.focus({ preventScroll: true });
 }
 
-/**
- * Paint one work block into its keyed thread node: a quiet summary
- * disclosure, the block's task chips, and (open) one row per event.
- */
 export function renderWork(node: HTMLElement, item: ThreadWork, context: WorkRowsContext, speaker: string, onRepaint?: (topBefore: number) => void): void {
   const document = node.ownerDocument;
   const scroll = new Map([...node.querySelectorAll<HTMLElement>(".work-detail[data-focus-key]")].map(detail => [detail.dataset.focusKey, detail.scrollTop]));
-  // A repaint (a detail landing, an event appended) keeps the reader's focus.
   const focused = document.activeElement instanceof HTMLElement && node.contains(document.activeElement) ? document.activeElement.dataset.focusKey : undefined;
   const open = context.isOpen(item.key);
   const last = item.events.at(-1);

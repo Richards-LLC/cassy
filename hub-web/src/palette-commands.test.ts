@@ -69,7 +69,6 @@ describe("palette Enter target with no filter (cas-786a, journey F30)", () => {
   it("goes to the first other conversation when none needs the operator", () => {
     const quiet = row(sessionJumpCommandMarkup(studio, { name: "s3", supervisor: "calm-otter-4", project_dir: "/projects/gabber-studio" }));
     expect(paletteEnterTarget([casSrc, lighthouse, quiet, settings], "  ")).toBe(lighthouse);
-    // With no other conversation, no setting becomes a surprise default: Enter stays on the open one.
     expect(paletteEnterTarget([casSrc, settings], "")).toBe(casSrc);
   });
 

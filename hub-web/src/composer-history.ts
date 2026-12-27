@@ -4,7 +4,6 @@ import { hasOpenMenu } from "./menu";
 
 const bound = new WeakSet<HTMLTextAreaElement>();
 
-/** Recall the open thread's operator turns through the ordinary draft input path. */
 export function bindComposerHistory(field: HTMLTextAreaElement, history: (thread: string) => ConversationHistory | undefined): void {
   if (bound.has(field)) return;
   bound.add(field);
@@ -27,7 +26,6 @@ export function bindComposerHistory(field: HTMLTextAreaElement, history: (thread
       const entries = history(thread)?.visibleEvents().flatMap(event =>
         event.kind === "send" && !event.value.held && event.value.text.trim() ? [event.value.text] : []) ?? [];
       if (!entries.length) return;
-      // Freeze this walk so incoming messages do not move its cursor.
       recall = { thread, draft: field.value, entries, index: entries.length };
     }
     event.preventDefault();

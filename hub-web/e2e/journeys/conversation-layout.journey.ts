@@ -7,18 +7,13 @@ import { journeyStamp } from "./clock";
 import type { FleetWorld, Machine, WorkWorld } from "./hub-double";
 import type { Page } from "@playwright/test";
 
-// cas-4f27a099: a loaded Codex supervisor as the hub reports it, with a model,
-// weekly usage, Show work, a worker and enough history to scroll: the header,
-// rail and thread a short desktop window has to fit.
 const CODEX: Machine = { ...ATLAS, sessions: [{ ...ATLAS.sessions[0]!, harness: "codex", ...currentModel("codex"), usage: sessionUsage("codex"), mcp_version: "5.28.0", installed_version: "5.28.0", mcp_loaded_at: journeyStamp(-3_600_000) }] };
 const work = (): WorkWorld => ({ supervisor: PELICAN, events: [{ id: "t:sup:1:0", kind: "thinking", session: PELICAN, agent: PELICAN, at: journeyStamp(-170_000), label: "Checking the lane", has_detail: false }], details: {} });
 const fleet = (): FleetWorld => ({ agents: [{ name: "young-otter-14", status: "active", current_task: "cas-42", generation: 1 }], tasks: [{ id: "cas-42", title: "Ship the stream", status: "in_progress", assignee: "young-otter-14", updated_at: journeyStamp(-200_000) }], epics: [], focused_epic: null, spawnNames: [] });
 const history = () => ({ [PELICAN]: [{ has_earlier: false, messages: [], replies: Array.from({ length: 12 }, (_, index) => (
   { notification_id: 700 + index, reply_to: null, message: `Lane note ${index + 1}: the review moved another step, in a line long enough to wrap in a narrow reading column.`, summary: "", device_id: "journey-device", kind: "answer", attachments: [], at: journeyStamp(-180_000 + index * 5_000) })) }] });
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
-// The slot is only ever created as the stage's sole child (ensureConversationStage).
 const threadSlot = (page: Page) => page.getByTestId("conversation-thread-slot");
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -31,7 +26,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         await conversationRow(page).click();
         const thread = page.getByTestId("conversation-thread");
         await expect(thread).toBeVisible();
-        // cas-f285: the thread mounts straight into the stage.
         await expect(threadSlot(page)).toBeVisible();
         hub.supervisorSays(PELICAN, "The phone conversation stays readable.");
         await expect(page.getByRole("log").getByText("The phone conversation stays readable.")).toBeVisible();
@@ -62,7 +56,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         const drawer = page.getByRole("dialog", { name: "Raw output" });
         await expect(drawer).toBeVisible();
         await expect(drawer.getByRole("log", { name: "Raw output" })).toContainText("The supervisor is ready.");
-        // On a phone it is a bottom sheet across the width, inside the page.
         const sheet = (await drawer.boundingBox())!;
         expect(Math.round(sheet.x + sheet.width), "the sheet spans the width").toBe(390);
         expect(Math.round(sheet.y + sheet.height), "the sheet sits on the bottom edge").toBe(800);
@@ -79,7 +72,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         const send = page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true });
         const list = page.getByRole("navigation", { name: "Choose a supervisor" });
         const log = page.getByRole("log");
-        // Begun on the phone and finished in each desktop window: the draft is kept and still takes typing.
         let text = "Hold the";
         await draft.fill(text);
         const bounds: Record<string, unknown> = {};
@@ -90,7 +82,6 @@ for (const colorScheme of ["light", "dark"] as const) {
           await draft.pressSequentially(more);
           text += more;
           await expect(draft).toHaveValue(text);
-          // cas-4f27a099: at 849 x 500 the pane measured 227 x 0 and Send ended 12px under the window.
           await expect.poll(async () => {
             const measured = await page.evaluate(() => {
               const box = (selector: string) => { const r = document.querySelector(selector)!.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }; };
@@ -108,7 +99,6 @@ for (const colorScheme of ["light", "dark"] as const) {
           await expect(log.getByText("The phone conversation stays readable.")).toBeInViewport({ ratio: 1 });
         }
         writeFileSync(join(testInfo.outputDir, "desktop-bounds.json"), JSON.stringify(bounds, null, 2));
-        // The rail is folded to its track here; its button opens it over the thread.
         const rail = page.getByRole("complementary", { name: "Conversation context" });
         const fold = page.getByRole("button", { name: "Tasks & progress", exact: true });
         await expect(fold).toHaveAttribute("aria-expanded", "false");
@@ -116,7 +106,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         await fold.click();
         await expect(rail.getByRole("heading", { name: "Tasks & progress" })).toBeInViewport({ ratio: 1 });
         await expect(rail.getByText("young-otter-14")).toBeVisible();
-        // Forced colours drop the shadow and the panel tone: the open rail still covers the thread and keeps an edge.
         await page.emulateMedia({ forcedColors: "active" });
         const cover = await rail.evaluate((node) => { const style = getComputedStyle(node); return { fill: style.backgroundColor, edge: style.borderLeftStyle, line: style.borderLeftColor }; });
         expect(cover.fill, `the open rail is opaque in forced colours, ${colorScheme}`).not.toMatch(/rgba\(.*, 0\)|transparent/);
@@ -126,7 +115,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.keyboard.press("Escape");
         await expect(fold).toBeFocused();
         await expect(rail.getByRole("heading", { name: "Tasks & progress" })).toBeHidden();
-        // One pixel narrower is the phone: the same draft, the list behind Back, the tasks in their sheet.
         await page.setViewportSize({ width: 848, height: 500 });
         await expect(draft).toHaveValue("Hold the Mac lane.");
         await expect(page.getByRole("button", { name: "Conversations", exact: true })).toBeVisible();

@@ -4,7 +4,6 @@ import { PRESETS, checkedShow, durationOf, sparksOf, type Shell } from "./firewo
 
 type Row = { weight: number; sparks?: number; fade: number; gravity: number; trail: number; colours: string[] };
 
-/** A shell of `shape` as the hub stores it: the table's defaults for everything not given. */
 function shellOf(shape: string, more: Partial<Shell> = {}): Shell {
   const row = (table.shapes as Record<string, Row>)[shape]!;
   return {

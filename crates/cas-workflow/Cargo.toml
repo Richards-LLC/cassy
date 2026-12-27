@@ -37,7 +37,6 @@ schemars = { version = "1.0", features = ["chrono04"], optional = true }
 
 anyhow.workspace = true
 thiserror.workspace = true
-base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6.0"
 fs2 = "0.4"

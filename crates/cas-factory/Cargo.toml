@@ -11,9 +11,7 @@ workspace = true
 [dependencies]
 # Core CAS dependencies
 cas-mux = { path = "../cas-mux" }
-cas-pty = { path = "../cas-pty" }
 cas-store = { path = "../cas-store" }
-cas-factory-protocol = { path = "../cas-factory-protocol" }
 cas-types = { path = "../cas-types" }
 
 # Async runtime
@@ -28,7 +26,6 @@ thiserror.workspace = true
 anyhow.workspace = true
 
 # Logging
-tracing = "0.1"
 
 # Time handling
 chrono = { version = "0.4", features = ["serde"] }
@@ -46,7 +43,6 @@ rayon = "1.10"
 libc = "0.2"
 
 [dev-dependencies]
-tokio-test = "0.4"
 tempfile = "3.15"
 
 [[test]]

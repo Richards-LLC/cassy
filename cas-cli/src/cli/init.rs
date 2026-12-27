@@ -19,7 +19,7 @@ use crossterm::{
 };
 use tracing::{error, info, warn};
 
-use crate::builtins::sync_all_builtins_for_project;
+use crate::builtins::{harness_installed_for_user, sync_all_builtins_for_project};
 use crate::config::{Config, HookConfig, SyncConfig, TasksConfig};
 use crate::store::detect::{cas_config_present, cas_store_present, init_cas_dir};
 
@@ -576,6 +576,12 @@ fn execute_json(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::
             .unwrap_or(0);
     }
 
+    if harness_installed_for_user(cas_mux::SupervisorCli::Agy) {
+        builtins_count += sync_all_builtins_for_project(cas_mux::SupervisorCli::Agy, cwd)
+            .map(|result| result.skills_updated)
+            .unwrap_or(0);
+    }
+
     // AGENTS.md carries the harness-neutral Cassy directive every harness
     // reads (audit D3); CLAUDE.md imports it.
     let _ = update_agents_md(cwd);
@@ -1100,6 +1106,13 @@ fn apply_configuration(
             let result = sync_all_builtins_for_project(cas_mux::SupervisorCli::Grok, cwd)?;
             let total = result.agents_updated + result.skills_updated;
             Ok(format!("{total} files"))
+        })?;
+    }
+
+    if harness_installed_for_user(cas_mux::SupervisorCli::Agy) {
+        execute_step("Syncing Antigravity built-in files", animate, || {
+            let result = sync_all_builtins_for_project(cas_mux::SupervisorCli::Agy, cwd)?;
+            Ok(format!("{} files", result.skills_updated))
         })?;
     }
 

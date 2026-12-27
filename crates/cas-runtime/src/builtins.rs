@@ -4434,7 +4434,7 @@ pub fn user_skill_catalog_for_harness(harness: SupervisorCli) -> Vec<BuiltinFile
 /// default installs.
 ///
 /// Test authoring skills are installed for every project. `fallow` belongs in
-/// JavaScript/TypeScript projects, `cas-playwright-debug` belongs in projects
+/// JavaScript, TypeScript and Rust projects. `cas-playwright-debug` belongs in projects
 /// that run Playwright Test, `cas-frontend-engineering` belongs in frontend web
 /// projects, and `cas-technical-drawing` is explicit opt-in only. A project can
 /// explicitly enable any of these ids in `.cas/config.toml` `[skills].optional`
@@ -4679,7 +4679,10 @@ fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str>
     let package = std::fs::read_to_string(&package_path)
         .ok()
         .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok());
-    if package_path.is_file() || project_contains_js_ts(project_root) {
+    if project_root.join("Cargo.toml").is_file()
+        || package_path.is_file()
+        || project_contains_js_ts(project_root)
+    {
         enabled.insert("fallow");
     }
     if package.as_ref().is_some_and(package_declares_playwright) {
@@ -4726,7 +4729,15 @@ fn enabled_optional_project_skills(project_root: &Path) -> HashSet<&'static str>
     enabled
 }
 
-fn project_contains_js_ts(project_root: &Path) -> bool {
+pub fn project_contains_js_ts(project_root: &Path) -> bool {
+    project_contains_typescript_or_js(project_root, true)
+}
+
+pub fn project_contains_typescript(project_root: &Path) -> bool {
+    project_contains_typescript_or_js(project_root, false)
+}
+
+fn project_contains_typescript_or_js(project_root: &Path, include_js: bool) -> bool {
     walkdir::WalkDir::new(project_root)
         .follow_links(false)
         .max_depth(4)
@@ -4741,10 +4752,11 @@ fn project_contains_js_ts(project_root: &Path) -> bool {
         .filter_map(Result::ok)
         .any(|entry| {
             entry.file_type().is_file()
-                && matches!(
-                    entry.path().extension().and_then(|ext| ext.to_str()),
-                    Some("js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")
-                )
+                && match entry.path().extension().and_then(|ext| ext.to_str()) {
+                    Some("ts" | "tsx" | "mts" | "cts") => true,
+                    Some("js" | "jsx" | "mjs" | "cjs") => include_js,
+                    _ => false,
+                }
         })
 }
 
@@ -6901,6 +6913,28 @@ This is the body content."#;
             .iter()
             .find(|b| b.path == "skills/project-overview/SKILL.md")
             .unwrap();
+    }
+
+    #[test]
+    fn rust_enables_fallow_for_project_sync() {
+        let fallow = "skills/fallow/SKILL.md";
+        for (harness, dir) in [
+            (SupervisorCli::Claude, ".claude"),
+            (SupervisorCli::Codex, ".codex"),
+            (SupervisorCli::Grok, ".grok"),
+            (SupervisorCli::Agy, ".agents"),
+        ] {
+            let project = tempfile::tempdir().unwrap();
+            let root = project.path();
+            let skill = root.join(dir).join(fallow);
+            sync_all_builtins_for_project(harness, root).unwrap();
+            assert!(!skill.exists(), "{harness:?}");
+
+            std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+            sync_all_builtins_for_project(harness, root).unwrap();
+            let skill = std::fs::read_to_string(skill).unwrap();
+            assert!(skill.contains("cargo-fallow"), "{harness:?}");
+        }
     }
 
     #[test]

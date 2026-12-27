@@ -920,7 +920,7 @@ async fn independent_rejection_returns_a_parked_delivery_unpublished_cas_201c710
     let add = async |status: &str, dispatch: Option<&str>| {
         let result = core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(serde_json::from_value(serde_json::json!({
             "task_id":ID, "status":status, "summary":"The gear turns backwards", "dispatch_id":dispatch,
-            "coverage":r#"{"task goal":"findings"}"#,
+            "coverage":r#"{"criterion 1":"findings","risk blast-radius":"clean"}"#,
         })).unwrap())).await;
         result.map(|result| format!("{result:?}")).map_err(|error| error.message.to_string())
     };

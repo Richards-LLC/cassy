@@ -83,46 +83,6 @@ fn epic_window_excludes_unrelated_checkout_paths_and_snapshots_cas_b36b() {
             close_task_delivery_tip(&task, repo, None, Some(&unrelated_tip), false, false).unwrap(),
             Some(epic_tip.clone())
         );
-        let attributed_base =
-            task_attribution::delivery_base(repo, "main", &window, Some(&tip)).unwrap();
-        let range = snapshot_gate_range(
-            repo,
-            "main",
-            Some(&attributed_base),
-            Some(&tip),
-            false,
-            true,
-        )
-        .unwrap();
-        assert_eq!(range.base.as_deref(), Some(base.as_str()));
-        assert_eq!(range.tip.as_deref(), Some(epic_tip.as_str()));
-        // Missing attribution must use the epic tip's merge-base, too.
-        let fallback = snapshot_gate_range(repo, "main", None, Some(&tip), false, true).unwrap();
-        assert_eq!(fallback, range);
-        let refusal = snapshot_approval::rejection(
-            repo,
-            range.base.as_deref(),
-            range.tip.as_deref(),
-            &paths,
-            "",
-            &task.id,
-            "",
-        )
-        .unwrap();
-        assert!(refusal.contains("epic.snap"), "{refusal}");
-        assert!(!refusal.contains("unrelated.snap"), "{refusal}");
-        assert!(
-            snapshot_approval::rejection(
-                repo,
-                range.base.as_deref(),
-                range.tip.as_deref(),
-                &paths,
-                "snapshot-approved: epic.snap — +epic delivery — verified epic delivery",
-                &task.id,
-                ""
-            )
-            .is_none()
-        );
     }
 }
 
@@ -174,9 +134,6 @@ fn branchless_no_code_epic_has_no_delivery_window_cas_04c6() {
     epic.task_type = TaskType::Epic;
     let tip = close_task_delivery_tip(&epic, repo, None, None, false, false).unwrap();
     assert_eq!(tip, None, "no code epic must never inherit checkout HEAD");
-    assert!(
-        snapshot_gate_range(repo, "main", None, tip.as_deref(), false, tip.is_some()).is_none()
-    );
     let mut child = Task::new("cas-child".into(), "Delivered child".into());
     child.status = TaskStatus::Closed;
     child.deliverables.files_changed = vec!["child.rs".into()];

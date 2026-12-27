@@ -1,12 +1,9 @@
 //! Rule attribution and legacy tracked source markers.
 use crate::bounded_process::Command;
-use crate::host::Application;
 use std::{collections::BTreeSet, path::Path};
 
 use anyhow::{Context, bail};
 use serde::Serialize;
-
-pub const RULE_DRIVEN_SITES_EXAMPLE: &str = r#"Rule-driven sites: [{"rule_id":"<id>","path":"src/file.rs","anchor":"<exact source line>","scope":"<verbatim scope>"}]"#;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RuleReference {
@@ -148,46 +145,6 @@ pub fn stakeholder_scope(rule: &cas_types::Rule) -> Option<&str> {
     rule.stakeholder
         .as_ref()
         .map(|stakeholder| stakeholder.scope.as_str())
-}
-
-pub fn scope_matches(rule: &cas_types::Rule, scope: &str) -> bool {
-    stakeholder_scope(rule).is_none_or(|expected| expected == scope)
-}
-
-pub fn task_context(task: &cas_types::Task) -> String {
-    format!(
-        "{}\n{}\n{}\n{}\n{}",
-        task.title,
-        task.description,
-        task.design,
-        task.acceptance_criteria,
-        task_brief(task)
-    )
-}
-
-pub trait SpawnBrief {
-    fn latest_spawn_brief<'a>(&self, notes: &'a str) -> Option<&'a str>;
-}
-
-/// The newest supervisor brief, where supervisors declare causal sites.
-pub fn task_brief(task: &cas_types::Task) -> &str {
-    Application.latest_spawn_brief(&task.notes).unwrap_or_default()
-}
-
-pub fn task_rule_ids(task: &cas_types::Task, rules: &[cas_types::Rule]) -> BTreeSet<String> {
-    let text = task_context(task);
-    let words: BTreeSet<_> = text
-        .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
-        .collect();
-    rules
-        .iter()
-        .filter(|rule| {
-            rule.stakeholder.is_some()
-                && !rule.paths.trim().is_empty()
-                && words.contains(rule.id.as_str())
-        })
-        .map(|rule| rule.id.clone())
-        .collect()
 }
 
 /// A rule change after which its cited code and tests need review. Listing a
@@ -355,24 +312,4 @@ pub fn file_expired_review_cleanups(cas_root: &Path) -> anyhow::Result<usize> {
         }
     }
     Ok(filed)
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn stakeholder_scope_is_verbatim_and_optional_cas_4f87() {
-        let mut provenance = cas_types::Rule::new("rule-177".into(), "SMS send constraint".into());
-        provenance.stakeholder = Some(cas_types::StakeholderAttribution {
-            approval: None,
-            name: "Ben".into(),
-            quote: "Please limit SMS sending".into(),
-            scope: "Only SMS sends".into(),
-        });
-        assert!(super::scope_matches(&provenance, "Only SMS sends"));
-        for broader in ["All sending", "Only SMS sends ", "only SMS sends"] {
-            assert!(!super::scope_matches(&provenance, broader));
-        }
-        provenance.stakeholder = None;
-        assert!(super::scope_matches(&provenance, "Only SMS sends"));
-    }
 }

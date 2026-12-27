@@ -91,13 +91,11 @@ mod factory_branch;
 mod recall;
 mod start;
 #[cfg(test)]
-mod demo_statement_gate_tests;
-#[cfg(test)]
 mod factory_epic_owner_tests;
 #[cfg(test)]
 mod reused_factory_branch_tests;
 
-pub(crate) use create::{resolve_factory_epic_owner, validate_demo_statement_requirement};
+pub(crate) use create::{resolve_factory_epic_owner, validate_supervisor_override};
 pub use create::{DUPLICATE_TITLE_SIMILARITY_THRESHOLD, title_similarity};
 use create::{
     is_generic_task_token, open_task_similarity, overlap_description,
@@ -119,7 +117,7 @@ use start::{no_code_external_ref_guidance, peer_claim_refusal, shared_epic_note,
 // The create and start bodies stay in this file: gate-audit-authority-baseline.json
 // keys their caller-authority refusal sites by this path.
 impl CasCore {
-    // gate-audit[supervisor_override]: bypass G-130 The missing-demo waiver uses the same policy validator for attribution.
+    // gate-audit[supervisor_override]: selector Requests the G-133 source-claim approval for a registered supervisor.
     // gate-audit[confirm_warning]: bypass G-147,G-148 Explicitly accepts a measured competing plan or duplicate create refusal.
     // gate-audit[override_grant]: selector Newly issued source-claim approval from G-133; final creation response retains its tag.
     pub async fn cas_task_create_with_delivery_mode(
@@ -171,14 +169,7 @@ impl CasCore {
             data: None,
         })?;
 
-        validate_demo_statement_requirement(
-            task_type,
-            &labels,
-            req.demo_statement.as_deref(),
-            supervisor_override,
-            crate::harness_policy::is_supervisor_from_env(),
-            &self.load_config().qa().user_facing_labels,
-        )
+        validate_supervisor_override(supervisor_override, crate::harness_policy::is_supervisor_from_env())
         .map_err(|message| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(message),
@@ -186,11 +177,6 @@ impl CasCore {
         })?;
 
         let mut policy_override_tags = String::new();
-        if supervisor_override {
-            if validate_demo_statement_requirement(task_type, &labels, req.demo_statement.as_deref(),
-                false, true, &self.load_config().qa().user_facing_labels).is_err()
-            { policy_override_tags = crate::gates::override_tag("G-130", policy_override_tags); }
-        }
         let status = TaskStatus::Open;
         let blocked_by_ids: Vec<String> = req
             .blocked_by

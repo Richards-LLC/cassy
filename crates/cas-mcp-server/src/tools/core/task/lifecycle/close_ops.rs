@@ -17,22 +17,16 @@ mod evidence_only;
 pub mod delivery_evolution;
 use cas_landing::delivery_git;
 mod gate_allocations;
-mod snapshot_approval;
-mod rule_references;
 mod added_comments;
-pub(crate) mod added_test_smells;
-mod dead_code;
 pub use super::qa_dispatch::freshest_target_ref;
 mod epic_verdict_cache;
 mod receipt_scope;
-mod doc_fragment_gate;
 mod merge_queue_proof;
 pub mod verified_delivery;
 pub mod parked_push;
 mod park_pr;
 mod epic_autoclose;
 mod epic_selfclose;
-mod epic_spec_acceptance;
 mod release_parent;
 mod scoped_proof;
 use scoped_proof::{ScopedProofTargetCache, proof_target_matches_module, proof_target_segments, required_scoped_proof_targets, scoped_proof_base_matches, scoped_proof_note_covers, scoped_proof_note_head, suggested_scoped_proof_command, uncovered_blast_radius_scope};
@@ -94,7 +88,7 @@ use close_proofs::{
     declared_risk_close_gaps, epic_assembly_proof_instruction, epic_build_proof_basis,
     has_delivery_to_measure, matching_assembly_proof, negative_result_missing_receipts,
     only_close_owned_changes, only_notes_changed, ops_only_epic_close_note,
-    request_changes_role_gate, same_except_close_audit, snapshot_gate_range, validate_loaded_proof,
+    request_changes_role_gate, same_except_close_audit, validate_loaded_proof,
     validate_negative_result_reference, validate_risk_close_proofs_with_base_and_target_and_cache,
 };
 pub use close_proofs::persist_close_flags;
@@ -348,7 +342,6 @@ struct CloseAfterParkChecks<'a> {
     recovered_epic: Option<Task>,
     deferred_epic_override_note: Option<String>,
     epic_issue_warning: String,
-    spec_acceptance_warning: String,
     report_gate: super::report_proof::ReportGate,
     report_covered: bool,
     shipped_timeout_waiver: Option<String>,

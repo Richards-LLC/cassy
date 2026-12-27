@@ -16,10 +16,7 @@ use crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose;
 use crate::qa_batch::ReleaseInventory;
 use crate::qa_batch::integration::MemberClose;
 use crate::release_reconcile::{ParentOutcome, ReleaseCore, ReleaseHooks};
-use crate::ui::factory::daemon::runtime::{
-    ci_watch::{CiTransport, GhCiTransport},
-    queue_and_events,
-};
+use crate::ui::factory::daemon::runtime::ci_watch::{CiTransport, GhCiTransport};
 
 impl cas_delivery::retrieval_eval::RetrievalHooks for crate::ops::delivery_host::Host {
     fn build_context(&self, input: &HookInput, limit: usize, root: &Path) -> crate::Result<String> {
@@ -124,12 +121,6 @@ impl cas_delivery::pending_delivery::DeliveryHooks for crate::ops::delivery_host
                         .iter()
                         .any(|pr| pr.state == "OPEN" && matches(&pr.head_branch, &pr.head_sha))
                 }))
-    }
-}
-
-impl cas_delivery::rule_refs::SpawnBrief for crate::ops::delivery_host::Host {
-    fn latest_spawn_brief<'a>(&self, notes: &'a str) -> Option<&'a str> {
-        queue_and_events::latest_spawn_brief(notes)
     }
 }
 

@@ -130,7 +130,7 @@ impl CasCore {
         .await
     }
 
-    // gate-audit[supervisor_override]: bypass G-130 Foreign proposal creation preserves the accepted missing-demo waiver tag.
+    // gate-audit[supervisor_override]: input Refused unless a registered supervisor sends it; a proposal applies no waiver.
     pub(crate) async fn cas_task_proposal_create_with_delivery_mode(
         &self,
         req: TaskCreateRequest,
@@ -164,14 +164,7 @@ impl CasCore {
             req.proof_targets.as_deref(),
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-        super::lifecycle::validate_demo_statement_requirement(
-            task_type,
-            &labels,
-            req.demo_statement.as_deref(),
-            supervisor_override,
-            crate::harness_policy::is_supervisor_from_env(),
-            &self.load_config().qa().user_facing_labels,
-        )
+        super::lifecycle::validate_supervisor_override(supervisor_override, crate::harness_policy::is_supervisor_from_env())
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         let door = req.door.as_deref().map(str::parse::<cas_types::TaskDoor>)
             .transpose().map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
@@ -191,12 +184,6 @@ impl CasCore {
                 })?;
         }
 
-        let mut bypass_tags=String::new();
-        if supervisor_override {
-            if super::lifecycle::validate_demo_statement_requirement(task_type,&labels,req.demo_statement.as_deref(),false,true,
-                &self.load_config().qa().user_facing_labels).is_err()
-            {bypass_tags=crate::gates::override_tag("G-130",bypass_tags);}
-        }
         let task = serde_json::json!({
             "title": req.title,
             "description": req.description.unwrap_or_default(),
@@ -248,8 +235,8 @@ impl CasCore {
 
         let proposal = proposal_from_create(response.provenance, response.state);
         Ok(Self::success(format!(
-            "Created cross-project task proposal. No foreign task was inserted locally.\n\n{}{}",
-            render_proposal(&proposal), bypass_tags
+            "Created cross-project task proposal. No foreign task was inserted locally.\n\n{}",
+            render_proposal(&proposal)
         )))
     }
 

@@ -906,6 +906,16 @@ export class HubConnectionSupervisor {
     return this.request("POST", "/v1/theme/library", body, signal, body.action === "preview" ? 180_000 : 20_000);
   }
 
+  themeLibraryThumbnail(picture: import("./theme").LibraryThumbnail, signal: AbortSignal): Promise<Blob | undefined> {
+    return withRequestDeadline(async bounded => {
+      const path = `/v1/theme/library/thumbnail?${new URLSearchParams({ ...picture })}`;
+      const { response } = await this.authorizedFetch("GET", path, { signal: bounded });
+      if (response.status === 204) return undefined;
+      if (!response.ok) throw await hubRequestError("GET", path, response);
+      return response.blob();
+    }, signal, 180_000);
+  }
+
   savedShows(signal: AbortSignal): Promise<import("./firework-picker").ShowCatalog> {
     return this.request("GET", "/v1/theme/shows", undefined, signal, 60_000);
   }

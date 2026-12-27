@@ -4,7 +4,7 @@ import { test, expect, journeyPart } from "./journey";
 import { ATLAS, OTTER, PELICAN, STUDIO } from "./world";
 import { journeyNow } from "./clock";
 import { HubDouble } from "./hub-double";
-import { FOREST, SUPERVISOR, ThemeDouble } from "./theme-double";
+import { FOREST, SUPERVISOR, ThemeDouble, roles } from "./theme-double";
 import { ROSE, TEAM_THEMES } from "./theme-library-seeds";
 import type { Page } from "@playwright/test";
 
@@ -232,9 +232,24 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
   const sheet = appearanceSheet(page);
   const library = sheet.getByRole("region", { name: "Team theme library" });
   const gallery = library.getByRole("list");
+  const unpictured = TEAM_THEMES.at(-1)!.name;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const entry of TEAM_THEMES.filter(entry => entry.name !== unpictured)) {
+    const sides = (scheme: "light" | "dark") => { const [canvas, surface, ink, action, link] = entry.palette![scheme]; return roles(canvas!, surface!, ink!, action!, link!); };
+    const solved = entry.name === ROSE.name ? ROSE : { ...FOREST, name: entry.name, light: sides("light"), dark: sides("dark") };
+    await page.route("**/preview-theme.json", route => route.fulfill({ json: solved }));
+    const shot = async (scheme: "light" | "dark") => {
+      await page.goto(`theme-specimen.html?scheme=${scheme}&theme=served`);
+      await expect(html(page)).toHaveAttribute("data-theme-specimen", "ready");
+      return page.screenshot({ type: "jpeg", quality: 80 });
+    };
+    theme.photographed(entry.name, { light: await shot("light"), dark: await shot("dark") });
+    await page.unroute("**/preview-theme.json");
+  }
   for (const [layout, viewport] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 800 }]] as const) {
     for (const scheme of ["light", "dark"] as const) {
       await journey.stage(`Compare team themes on ${layout} in ${scheme}`, async () => {
+        const asked = theme.picturesAsked.length;
         await page.setViewportSize(viewport);
         await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
         await journey.open();
@@ -250,17 +265,49 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
           await expect(swatch).toHaveAccessibleDescription(entry.description);
           await expect(swatch.locator('[data-role="canvas"]')).toHaveAttribute("data-chip", entry.palette![scheme][0]!);
         }
-        await library.evaluate(element => element.scrollIntoView({ block: "nearest" }));
+        await expect.poll(() => theme.picturesAsked.slice(asked)).toHaveLength(TEAM_THEMES.length);
+        expect(theme.picturesAsked.slice(asked).sort()).toEqual(TEAM_THEMES.map(entry => `${entry.name}:${scheme}`).sort());
+        for (const entry of TEAM_THEMES) {
+          const card = gallery.getByRole("button", { name: entry.name, exact: true });
+          const frame = card.locator(".appearance-thumb");
+          const box = (await frame.boundingBox())!;
+          expect(box.width / box.height).toBeCloseTo(16 / 9, 1);
+          const picture = frame.locator("img");
+          if (entry.name === unpictured) {
+            await expect(picture).toHaveCount(0);
+            await expect(frame).toHaveAttribute("data-chip", entry.palette![scheme][0]!);
+          } else {
+            await expect(picture).toBeVisible();
+            await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1280);
+            expect((await picture.boundingBox())!.width).toBeCloseTo(box.width, 0);
+          }
+          const lines = await card.locator(".appearance-description").evaluate(text => ({ shown: text.clientHeight, whole: text.scrollHeight, line: parseFloat(getComputedStyle(text).lineHeight) }));
+          expect(lines.shown).toBeLessThanOrEqual(Math.ceil(lines.line * 2));
+          if (entry.name === ROSE.name) expect(lines.whole).toBeGreaterThan(lines.shown);
+        }
+        await library.evaluate(element => element.scrollIntoView({ block: "start" }));
         // Scrolling to an edge can leave a fractional pixel outside the dialog.
-        await expect(library).toBeInViewport({ ratio: 0.998 });
+        await expect(swatches.nth(0)).toBeInViewport({ ratio: 0.998 });
         await page.screenshot({ path: info.outputPath(`team-theme-library-${layout}-${scheme}.png`) });
       });
     }
   }
   await journey.stage("Preview and confirm Rose after hours", async () => {
     const rose = gallery.getByRole("button", { name: ROSE.name, exact: true });
+    const picture = rose.locator(".appearance-thumb img");
+    const dark = (await picture.getAttribute("src"))!;
+    await sheet.getByRole("radio", { name: "Light", exact: true }).check();
+    await expect(html(page)).toHaveAttribute("data-scheme", "light");
+    await expect(picture).toHaveAttribute("src", /^blob:/);
+    await expect(picture).not.toHaveAttribute("src", dark);
+    expect(theme.picturesAsked.at(-1)).toMatch(/:light$/);
+    await sheet.getByRole("radio", { name: "System", exact: true }).check();
+    await expect(picture).toHaveAttribute("src", dark);
     await rose.press("Enter");
     const preview = page.getByRole("dialog", { name: `Preview ${ROSE.name}` });
+    const story = preview.getByText(TEAM_THEMES[0]!.description, { exact: true });
+    await expect(story).toBeVisible();
+    expect(await story.evaluate(text => text.scrollHeight <= text.clientHeight)).toBe(true);
     await expect(preview.getByRole("status")).toContainText(noBrowserFirst.why);
     await expect(preview.getByRole("status")).toContainText(noBrowserFirst.fix);
     await expect(preview.getByRole("button", { name: "Apply theme" })).toHaveCount(0);

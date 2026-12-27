@@ -1391,3 +1391,60 @@ async fn theme_image_is_served_by_its_id() {
         assert_eq!(get(absent).await.unwrap().status(), StatusCode::NOT_FOUND, "{absent}");
     }
 }
+
+#[tokio::test]
+async fn team_theme_pictures_are_named_by_the_catalog_and_served_from_the_hub() {
+    use serde_json::json;
+    use wiremock::matchers::{method, path_regex};
+    use wiremock::{Mock, MockServer, Request as CloudRequest, ResponseTemplate};
+
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let cloud = MockServer::start().await;
+    crate::cloud::CloudConfig {
+        endpoint: cloud.uri(),
+        default_team_id: Some("fixture".into()),
+        token: Some("fixture-token".into()),
+        ..Default::default()
+    }.save_user().unwrap();
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/teams/fixture/themes(/[^/]+)?$"))
+        .respond_with(|request: &CloudRequest| {
+            let entry = |name: &str| json!({
+                "id": format!("theme-{name}"), "name": name, "description": "", "author": {"user_id": "fixture"},
+                "created_at": "2026-12-07T04:00:00Z", "updated_at": "2026-12-07T04:00:00Z",
+                "spec": {"name": name, "seeds": {"canvas": "#EFE6EC", "accent": "#C2416B"}},
+            });
+            ResponseTemplate::new(200).set_body_json(match request.url.path_segments().unwrap().nth(4) {
+                Some(name) => json!({"theme": entry(name)}),
+                None => json!({"themes": [entry("Rose"), entry("Moss")]}),
+            })
+        })
+        .mount(&cloud).await;
+
+    let f = ops_fixture([Scope::MachineRead].into_iter().collect());
+    let (status, catalog) = f.call("GET", "/v1/theme/library", None).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let key = |at: usize| catalog["themes"][at]["thumbnail"].as_str().unwrap().to_owned();
+    let (rose, moss) = (key(0), key(1));
+    assert!(rose.len() == 16 && rose != moss, "{catalog}");
+
+    let pictures = f.hub_root.join("theme/thumbnails");
+    std::fs::create_dir_all(&pictures).unwrap();
+    let dusk = b"\xff\xd8\xff\xe0 dusk";
+    for held in [format!("{rose}-dark"), "0000000000000000-dark".into()] {
+        std::fs::write(pictures.join(held), dusk).unwrap();
+    }
+    let uri = |key: &str| format!("/v1/theme/library/thumbnail?name=Rose&key={key}&scheme=dark");
+
+    let held = f.response("GET", &uri(&rose), None).await;
+    assert_eq!(held.status(), StatusCode::OK);
+    assert_eq!(held.headers()["content-type"], "image/jpeg");
+    assert_eq!(to_bytes(held.into_body(), usize::MAX).await.unwrap(), dusk.as_slice());
+    assert_eq!(f.response("GET", &uri(&moss), None).await.status(), StatusCode::NO_CONTENT);
+    let unpaired = Request::builder().uri(uri(&rose)).header("origin", "https://controller.example").body(Body::empty()).unwrap();
+    assert_eq!(f.app.clone().oneshot(unpaired).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    assert_eq!(f.call("GET", "/v1/theme/library", None).await.1, catalog);
+    let left: Vec<_> = std::fs::read_dir(&pictures).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(left, [format!("{rose}-dark")]);
+}

@@ -144,6 +144,21 @@ pub fn capture(previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, Captu
     run(&browser, |name| Application.commander_capture_asset(name), previews_dir, choice)
 }
 
+/// Photographs only the desktop page, in both schemes, into `<dir>/<choice id>/`.
+/// A library thumbnail needs no more, so nothing is measured.
+pub fn capture_desktop(dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
+    let browser = BrowserSearch::from_env().find()?;
+    run_for(&browser, |name| Application.commander_capture_asset(name), dir, choice, &[Viewport::Desktop])
+}
+
+pub(super) fn desktop_still(folder: &Path, scheme: Scheme) -> PathBuf {
+    still(folder, Viewport::Desktop, scheme)
+}
+
+fn still(folder: &Path, viewport: Viewport, scheme: Scheme) -> PathBuf {
+    folder.join(format!("{}-{}.png", viewport.name(), scheme_name(scheme)))
+}
+
 /// `unreadable.json`: the views it measured beyond the specimen, so a verdict from before a part had a view is measured again.
 #[derive(Serialize, Deserialize)]
 struct Verdict {
@@ -163,6 +178,10 @@ enum Job<'a> {
 type Measured = (Option<String>, Viewport, Scheme, bool, Vec<Line>);
 
 fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
+    run_for(browser, assets, previews_dir, choice, &Viewport::ALL)
+}
+
+fn run_for(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice, viewports: &[Viewport]) -> Result<Shots, CapturesUnavailable> {
     if assets(SPECIMEN).is_none() {
         return Err(unavailable(
             "this cas build has no theme specimen page (hub-web/dist/theme-specimen.html was not built into it)",
@@ -170,13 +189,13 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
         ));
     }
     let dir = previews_dir.join(choice.id());
-    let mut planned: Vec<Capture> = Viewport::ALL
-        .into_iter()
-        .flat_map(|viewport| {
-            Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: dir.join(format!("{}-{}.png", viewport.name(), scheme_name(scheme))), graphics: Graphics::default() })
+    let mut planned: Vec<Capture> = viewports
+        .iter()
+        .flat_map(|&viewport| {
+            Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: still(&dir, viewport, scheme), graphics: Graphics::default() })
         })
         .collect();
-    let checked = matches!(choice, ThemeChoice::Custom(theme) if theme.paints_freely());
+    let checked = viewports == Viewport::ALL && matches!(choice, ThemeChoice::Custom(theme) if theme.paints_freely());
     let scene = matches!(choice, ThemeChoice::Custom(theme) if theme.scene.is_some());
     let views = match choice {
         ThemeChoice::Custom(theme) => skin::sprite_views(&theme.parts),
@@ -788,6 +807,11 @@ mod tests {
         }
         assert_eq!(run(&browser, stub_assets, &previews, &choice).unwrap(), shots);
         assert_eq!(runs(faded.path()), 20);
+
+        let gallery = tempfile::tempdir().unwrap();
+        let shots = run_for(&checking_browser(gallery.path(), [200; 3]), stub_assets, &gallery.path().join("thumbnails"), &custom("Faded"), &[Viewport::Desktop]).unwrap();
+        assert_eq!(shots.captures.iter().map(|shot| (shot.viewport, shot.scheme)).collect::<Vec<_>>(), [(Viewport::Desktop, Scheme::Light), (Viewport::Desktop, Scheme::Dark)]);
+        assert_eq!((shots.unreadable.len(), runs(gallery.path())), (0, 2));
 
         let blank = tempfile::tempdir().unwrap();
         let (browser, previews) = (checking_browser(blank.path(), [255; 3]), blank.path().join("previews"));

@@ -1477,6 +1477,10 @@ export class HubDouble {
       const image = theme.image(themeImage[1]!);
       return image ? route.fulfill({ contentType: "image/png", body: image }) : route.fulfill({ status: 404 });
     }
+    if (theme && machineId === theme.machine && path === "/v1/theme/library/thumbnail" && method === "GET") {
+      const picture = theme.picture(url.searchParams);
+      return picture ? route.fulfill({ contentType: "image/jpeg", body: picture }) : route.fulfill({ status: 204 });
+    }
     const sceneTicket = /^\/v1\/theme\/scene\/(.+)$/.exec(path);
     if (theme && machineId === theme.machine && sceneTicket && method === "POST") {
       const id = decodeURIComponent(sceneTicket[1]!);

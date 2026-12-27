@@ -6,9 +6,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::transfer::{LibraryFile, SOURCE_MIME, ThemeFile, ThemeFiles};
-use super::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, ThemeLibrary, image_refused, unavailable};
+use super::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, ThemeLibrary, image_refused, thumbnail, unavailable};
 use crate::artifacts::cloud::ThemeArtifact;
-use crate::theme::{PerScheme, Refusal, RefusalCode, Solved, ThemeSpec, assets, solver};
+use crate::theme::{PerScheme, Refusal, RefusalCode, SchemePair, Solved, ThemeSpec, assets, solver};
 
 pub struct LibraryDraft {
     pub spec: ThemeSpec,
@@ -60,9 +60,24 @@ impl LibraryDraft {
             || matches!(self.files.images, Some(PerScheme::Each(_)))
     }
 
+    pub(in crate::theme) fn with_preview(mut self, folder: &Path) -> Self {
+        self.files.thumbnails = thumbnail::from_preview(folder);
+        self
+    }
+
     pub(super) fn upload(&self, library: &ThemeLibrary, autosave: bool) -> Result<LibrarySpec, Refusal> {
-        if self.rich() {
-            library.require_asset_support(autosave)?;
+        let mut pictures = self.files.thumbnails.as_ref();
+        if self.rich() || pictures.is_some() {
+            match library.capabilities(autosave) {
+                Ok(supports) => {
+                    if self.rich() && supports["scene_assets"] != true {
+                        return Err(unavailable("This Cloud library does not yet support scene files or paired backgrounds."));
+                    }
+                    pictures = pictures.filter(|_| supports["theme_thumbnails"] == true);
+                }
+                Err(error) if self.rich() => return Err(error),
+                Err(_) => pictures = None,
+            }
         }
 
         // An image may be both plates, or several scene names may alias one
@@ -88,7 +103,13 @@ impl LibraryDraft {
         for (name, file) in &self.files.assets {
             scene_assets.insert(name.clone(), upload(ThemeArtifact::Asset, file)?);
         }
-        let manifest = LibrarySpec { spec: self.spec.clone(), background_image, scene_assets, scene_source };
+        let thumbnails = pictures.and_then(|pair| {
+            Some(SchemePair {
+                light: upload(ThemeArtifact::Image, &pair.light).ok()?,
+                dark: upload(ThemeArtifact::Image, &pair.dark).ok()?,
+            })
+        });
+        let manifest = LibrarySpec { spec: self.spec.clone(), background_image, scene_assets, scene_source, thumbnails };
         manifest.validate(&library.team_id)?;
         Ok(manifest)
     }
@@ -103,11 +124,16 @@ pub struct LibrarySpec {
     pub scene_assets: BTreeMap<String, LibraryFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scene_source: Option<LibraryFile>,
+    /// Gallery pictures of the desktop page. Optional decoration: an entry
+    /// without them, or with ones this machine cannot read, is still whole.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "thumbnail::lenient")]
+    pub thumbnails: Option<SchemePair<LibraryFile>>,
 }
 
 impl LibrarySpec {
     pub(super) fn normalized(mut self) -> Self {
         super::normalize_settings(&mut self.spec.surface, &mut self.spec.parts);
+        self.thumbnails = None;
         self
     }
 

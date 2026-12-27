@@ -14,7 +14,7 @@ use crate::artifacts::{
     cloud::{ArtifactDigest, ThemeArtifact, ThemeUpload, ViewFailure},
     slack::safe_url,
 };
-use crate::theme::{Background, PerScheme, SceneAsset, SolvedTheme, assets, css};
+use crate::theme::{Background, PerScheme, SceneAsset, SchemePair, SolvedTheme, assets, css};
 
 pub(super) const SOURCE_MIME: &str = "text/plain";
 
@@ -163,6 +163,7 @@ pub(in crate::theme) struct ThemeFiles {
     pub(super) images: Option<PerScheme<ThemeFile>>,
     pub(super) source: Option<ThemeFile>,
     pub(super) assets: BTreeMap<String, ThemeFile>,
+    pub(super) thumbnails: Option<SchemePair<ThemeFile>>,
 }
 
 impl ThemeFiles {
@@ -184,7 +185,7 @@ impl ThemeFiles {
         assets::verified(dir, theme, |name, mime, bytes| {
             assets.insert(name.to_owned(), ThemeFile::new(bytes.to_vec(), mime));
         })?;
-        Ok(Self { images, assets, source: None })
+        Ok(Self { images, assets, source: None, thumbnails: None })
     }
 
     pub(in crate::theme) fn verify(&self, remote: &LibrarySpec) -> Result<(), Refusal> {

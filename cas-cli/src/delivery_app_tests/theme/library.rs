@@ -802,3 +802,148 @@ async fn round_trip_photo() {
             .all(|req| req.headers.get("authorization").is_none())
     );
 }
+
+fn jpeg_size(bytes: &[u8]) -> (u16, u16) {
+    let frame = bytes.windows(2).position(|pair| pair == [0xFF, 0xC0]).expect("a baseline frame");
+    let number = |at: usize| u16::from_be_bytes([bytes[frame + at], bytes[frame + at + 1]]);
+    (number(7), number(5))
+}
+
+#[tokio::test]
+async fn gallery_pictures_are_saved_where_cloud_keeps_them_and_served_by_the_hub() {
+    use crate::theme::capture::{Capture, CapturesUnavailable, Viewport};
+    use crate::theme::store::ThemeChoice;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+    type Shot = fn(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>;
+    fn photographed(dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
+        let folder = dir.join(choice.id());
+        std::fs::create_dir_all(&folder).unwrap();
+        let captures = [(Scheme::Light, "light", 255), (Scheme::Dark, "dark", 0)].map(|(scheme, name, shade)| {
+            let path = folder.join(format!("desktop-{name}.png"));
+            let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 1280, 800);
+            encoder.set_color(png::ColorType::Grayscale);
+            encoder.write_header().unwrap().write_image_data(&vec![shade; 1280 * 800]).unwrap();
+            Capture { viewport: Viewport::Desktop, scheme, path, graphics: Default::default() }
+        });
+        Ok(Shots { captures: captures.into(), unreadable: vec![] })
+    }
+    fn no_browser(_: &Path, _: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
+        Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() })
+    }
+
+    let server = MockServer::start().await;
+    let endpoint = server.uri();
+    let keeps_pictures = Arc::new(AtomicBool::new(false));
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let row = |name: &str, content: serde_json::Value| {
+        let mut theme = json!({
+            "id": format!("theme-{name}"), "name": name, "description": "", "machine": "first",
+            "author": {"user_id": "fixture"}, "created_at": "2026-12-07T04:00:00Z", "updated_at": "2026-12-07T04:00:00Z",
+        });
+        theme.as_object_mut().unwrap().extend(content.as_object().unwrap().clone());
+        theme
+    };
+    let spec = |name: &str| json!({"name": name, "seeds": {"canvas": "#EFE6EC", "accent": "#C2416B"}});
+    let rows = Mutex::new(BTreeMap::from([(
+        "Legacy".to_owned(),
+        row("Legacy", json!({"spec": serde_json::from_value::<ThemeSpec>(spec("Legacy")).unwrap(), "thumbnails": {"light": "an older shape"}})),
+    )]));
+    let files = Mutex::new(BTreeMap::<String, (serde_json::Value, Vec<u8>)>::new());
+    Mock::given(wiremock::matchers::any())
+        .respond_with({
+            let (keeps_pictures, asked, endpoint) = (Arc::clone(&keeps_pictures), Arc::clone(&asked), endpoint.clone());
+            move |request: &Request| {
+                let reply = |body| ResponseTemplate::new(200).set_body_json(body);
+                let (mut rows, mut files) = (rows.lock().unwrap(), files.lock().unwrap());
+                asked.lock().unwrap().push(format!("{} {}", request.method, request.url.path()));
+                let segments: Vec<&str> = request.url.path().trim_start_matches('/').split('/').collect();
+                match (request.method.as_str(), segments.as_slice()) {
+                    ("GET", ["api", "teams", "team-a", "themes"]) => reply(json!({
+                        "themes": rows.values().collect::<Vec<_>>(),
+                        "capabilities": {"theme_thumbnails": keeps_pictures.load(Ordering::SeqCst)},
+                    })),
+                    ("GET", ["api", "teams", "team-a", "themes", name]) => reply(json!({"theme": rows[*name]})),
+                    ("PUT", ["api", "teams", "team-a", "themes", name]) => {
+                        let mut theme = row(name, request.body_json().unwrap());
+                        for picture in theme.get_mut("thumbnails").into_iter().flat_map(|pair| pair.as_object_mut().unwrap().values_mut()) {
+                            *picture = files[picture["artifact_id"].as_str().unwrap()].0.clone();
+                        }
+                        rows.insert((*name).to_owned(), theme.clone());
+                        reply(json!({"theme": theme}))
+                    }
+                    ("POST", ["api", "artifacts", "begin"]) => {
+                        let mut file: serde_json::Value = request.body_json().unwrap();
+                        let id = format!("picture-{}", &file["sha256"].as_str().unwrap()[..8]);
+                        file.as_object_mut().unwrap().retain(|field, _| !matches!(field.as_str(), "name" | "reuse"));
+                        file["artifact_id"] = json!(id);
+                        files.insert(id.clone(), (file, Vec::new()));
+                        ResponseTemplate::new(201).set_body_json(json!({"artifact_id": id, "upload_url": format!("{endpoint}/signed/{id}")}))
+                    }
+                    ("PUT", ["signed", id]) => {
+                        files.get_mut(*id).unwrap().1.clone_from(&request.body);
+                        ResponseTemplate::new(200)
+                    }
+                    ("POST", ["api", "artifacts", _, "complete"]) => reply(json!({})),
+                    ("GET", ["api", "artifacts", id, "url"]) => {
+                        let mut view = files[*id].0.clone();
+                        view["url"] = json!(format!("{endpoint}/signed/{id}"));
+                        reply(view)
+                    }
+                    ("GET", ["signed", id]) => ResponseTemplate::new(200).set_body_bytes(files[*id].1.clone()),
+                    _ => ResponseTemplate::new(405),
+                }
+            }
+        })
+        .mount(&server)
+        .await;
+
+    tokio::task::spawn_blocking(move || {
+        let fixture = tempfile::tempdir().unwrap();
+        let (source, target) = (Themes::new(&fixture.path().join("source")), Themes::new(&fixture.path().join("target")));
+        let library = ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
+        let count = |line: &str| asked.lock().unwrap().iter().filter(|asked| asked.starts_with(line)).count();
+        let preview = source.preview_with(spec("Rose"), chrono::Utc::now(), photographed).unwrap();
+        let save = || library.save(source.library_spec(Some(&preview.preview_id)).unwrap(), None, None, "first").unwrap();
+
+        save();
+        assert_eq!((count("PUT /api/teams/team-a/themes/Rose"), count("POST /api/artifacts/begin")), (1, 0));
+        assert_eq!(library.get("Rose").unwrap().content.thumbnails, None);
+
+        keeps_pictures.store(true, Ordering::SeqCst);
+        save();
+        assert_eq!((count("POST /api/artifacts/begin"), count("PUT /signed/")), (2, 2));
+        let saved = library.get("Rose").unwrap().content.thumbnails.expect("the entry names both pictures");
+        assert_ne!(saved.light, saved.dark);
+
+        let key = |name: &str| library.list().unwrap().into_iter().find(|entry| entry.name == name).unwrap().thumbnail_key();
+        let picture = |name: &str, key: &str, scheme, shoot: Shot| target.library_thumbnail_with(&library, name, key, scheme, shoot).unwrap();
+        let compact = |(bytes, media_type): &(Vec<u8>, String)| (media_type.clone(), jpeg_size(bytes), bytes.len() < 16 * 1024);
+        let whole = ("image/jpeg".to_owned(), (640, 400), true);
+
+        let rose = key("Rose");
+        let dark = picture("Rose", &rose, Scheme::Dark, no_browser).expect("the picture saved with the entry");
+        assert_eq!(compact(&dark), whole);
+        assert_eq!(picture("Rose", &rose, Scheme::Dark, no_browser), Some(dark.clone()));
+        assert_eq!(count("GET /signed/"), 1);
+        assert_ne!(picture("Rose", &rose, Scheme::Light, no_browser).expect("the other scheme's picture"), dark);
+        for stale in ["0000000000000000", "../../state.json"] {
+            assert_eq!(picture("Rose", stale, Scheme::Dark, photographed), None, "{stale}");
+        }
+
+        let legacy = key("Legacy");
+        assert_ne!(legacy, rose);
+        assert_eq!(library.get("Legacy").unwrap().content.thumbnails, None);
+        assert_eq!(picture("Legacy", &legacy, Scheme::Light, no_browser), None);
+        let light = picture("Legacy", &legacy, Scheme::Light, photographed).expect("a capture made on this hub");
+        assert_eq!(compact(&light), whole);
+        assert_ne!(picture("Legacy", &legacy, Scheme::Dark, no_browser).expect("the same run kept both schemes"), light);
+
+        target.keep_thumbnails(&[legacy.clone()]);
+        let mut kept: Vec<_> = std::fs::read_dir(fixture.path().join("target/theme/thumbnails")).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        kept.sort();
+        assert_eq!(kept, [format!("{legacy}-dark"), format!("{legacy}-light")]);
+    })
+    .await
+    .unwrap();
+}

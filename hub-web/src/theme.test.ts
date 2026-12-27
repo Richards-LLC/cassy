@@ -95,6 +95,9 @@ it("keeps a theme's CSS for the next boot and fetches its backgrounds from the m
   const waves = applied("waves", "#222222", LATE);
   Object.assign((waves.choice as { custom: SolvedTheme }).custom, { css, background: { light: { id: "0123456789abcdef", media_type: "image/webp" }, dark: { id: "fedcba9876543210", media_type: "image/png" } } });
   const { host, calls } = fakeHost({ a: hubState(1, applied("older", "#111111", EARLY)), b: hubState(1, waves) });
+  const image = host.image;
+  let failing = true;
+  host.image = async (hub, id) => { const blob = await image(hub, id); if (failing && id === "fedcba9876543210") throw new Error("HTTP 500"); return blob; };
   // jsdom has no object URLs.
   let made = 0;
   Object.assign(URL, { createObjectURL: () => `blob:waves-${++made}`, revokeObjectURL: () => undefined });
@@ -102,8 +105,15 @@ it("keeps a theme's CSS for the next boot and fetches its backgrounds from the m
   await themes.sync("a");
   await themes.sync("b");
   const shown = () => ["light", "dark"].map(scheme => root.style.getPropertyValue(`--theme-background-image-${scheme}`));
+  await vi.waitFor(() => expect(calls).toContain("image b fedcba9876543210"));
+  await new Promise(resolve => setTimeout(resolve));
+  expect(shown(), "one failed half shows neither").toEqual(["", ""]);
+  failing = false;
+  await themes.sync("b");
   await vi.waitFor(() => expect(shown()).toEqual(['url("blob:waves-1")', 'url("blob:waves-2")']));
-  expect(calls.filter(call => call.startsWith("image"))).toEqual(["image b 0123456789abcdef", "image b fedcba9876543210"]);
+  expect(calls.filter(call => call.startsWith("image"))).toEqual(Array(2).fill(["image b 0123456789abcdef", "image b fedcba9876543210"]).flat());
+  await themes.sync("b");
+  expect(calls.filter(call => call.startsWith("image")), "a loaded pair is not fetched again").toHaveLength(4);
   expect(JSON.parse(localStorage.getItem("commander.theme.css")!)).toEqual({ css, still: false });
 
   const halfPair = structuredClone(waves);

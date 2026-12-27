@@ -173,6 +173,14 @@ impl ThemeImage {
         })
     }
 
+    /// Whether a browser could show it: the signature `read` checks says
+    /// nothing of the pixels, and CSS falls back without a word.
+    pub(super) fn check_decodes(&self) -> Result<(), Refusal> {
+        image::load_from_memory(&self.bytes)
+            .map(|_| ())
+            .map_err(|error| image_refused(format!("the background image does not decode: {error}")))
+    }
+
     fn size_bytes(&self) -> u64 {
         self.bytes.len() as u64
     }
@@ -188,6 +196,16 @@ impl ThemeImage {
         let Ok(backgrounds) = images.try_map(|image| Ok::<_, std::convert::Infallible>(image.background()));
         backgrounds
     }
+}
+
+/// The image kept under `images/<id>` of the hub's theme folder and its media
+/// type, or `None` if it is missing or no longer the bytes `id` names.
+pub fn kept_image(theme_dir: &Path, id: &str) -> Option<(Vec<u8>, &'static str)> {
+    if id.len() != 16 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let image = ThemeImage::read(&theme_dir.join("images").join(id)).ok()?;
+    (image.background().id == id).then_some((image.bytes, image.mime))
 }
 
 #[derive(Deserialize)]

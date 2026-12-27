@@ -250,9 +250,7 @@ pub(super) async fn image<R: SessionReadModel>(
         Ok(store) => store,
         Err(response) => return response,
     };
-    let named = id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let kept = named.then(|| std::fs::read(store.dir().join("images").join(&id)).ok()).flatten();
-    let Some((bytes, media_type)) = kept.and_then(|bytes| crate::theme::css::still_image(&bytes).ok().map(|media_type| (bytes, media_type))) else {
+    let Some((bytes, media_type)) = crate::theme::library::kept_image(store.dir(), &id) else {
         return with_cors(generic_not_found(), &headers);
     };
     let mut response = with_cors(bytes.into_response(), &headers);

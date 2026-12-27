@@ -274,6 +274,9 @@ impl Themes {
         now: DateTime<Utc>,
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
+        for image in images.iter().flat_map(PerScheme::values) {
+            image.check_decodes()?;
+        }
         let previews = self.previews();
         std::fs::create_dir_all(&previews).map_err(unwritable)?;
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(previews.join(".lock")).map_err(unwritable)?;
@@ -828,12 +831,16 @@ mod tests {
             themes.preview_with(spec, at(0), looked)
         };
 
-        let preview = with(b"\xff\xd8\xff\xe0 dusk", true).unwrap();
+        let mut dusk = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut dusk).encode(&[8, 24, 48], 1, 1, image::ExtendedColorType::Rgb8).unwrap();
+        let preview = with(&dusk, true).unwrap();
         let Some(PerScheme::Both(background)) = preview.theme.background else { panic!("the image is part of the theme") };
         assert_eq!(background.media_type, "image/jpeg");
-        assert_eq!(std::fs::read(temp.path().join("hub/theme/images").join(&background.id)).unwrap(), b"\xff\xd8\xff\xe0 dusk");
+        assert_eq!(std::fs::read(temp.path().join("hub/theme/images").join(&background.id)).unwrap(), dusk);
 
-        assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
-        assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
+        for unusable in [b"GIF89a".as_slice(), b"\xff\xd8\xff\xe0"] {
+            assert_eq!(with(unusable, true).unwrap_err().code, RefusalCode::ImageRefused);
+        }
+        assert_eq!(with(&dusk, false).unwrap_err().code, RefusalCode::OutOfBounds);
     }
 }

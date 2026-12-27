@@ -13,6 +13,7 @@ import { EASINGS, OVERLAYS, PACES, parseParts, parseSurface, partsCss, surfacePr
 
 export type Intent = "manual" | "requested" | "mood";
 export interface Author { name: string; role: string }
+interface Background { id: string; media_type: string }
 export interface SolvedTheme {
   solver: number;
   name: string;
@@ -25,7 +26,8 @@ export interface SolvedTheme {
   surface?: SurfaceMap;
   parts?: PartsMap;
   css?: string;
-  background?: { id: string; media_type: string };
+  /** One still, or one for each scheme. */
+  background?: Background | Record<"light" | "dark", Background>;
   /** One self-contained HTML document the hub serves to a sandboxed frame behind the panels (cas-0625). */
   scene?: string;
 }
@@ -60,6 +62,17 @@ function parseRoles(value: unknown): Record<Role, string> | undefined {
   return roles;
 }
 
+function parseBackground(value: unknown): Background | undefined {
+  if (!isRecord(value) || typeof value.id !== "string" || !/^[0-9a-f]{16}$/.test(value.id) || typeof value.media_type !== "string") return undefined;
+  return { id: value.id, media_type: value.media_type };
+}
+
+function parseBackgrounds(value: unknown): SolvedTheme["background"] {
+  if (!isRecord(value) || !("light" in value || "dark" in value)) return parseBackground(value);
+  const light = parseBackground(value.light), dark = parseBackground(value.dark);
+  return light && dark && { light, dark };
+}
+
 function parseSolved(value: unknown): SolvedTheme | undefined {
   if (!isRecord(value) || !isRecord(value.radius) || !isRecord(value.motion)) return undefined;
   const { name, radius, shadow, motion } = value as { name: unknown; radius: Record<string, unknown>; shadow: unknown; motion: Record<string, unknown> };
@@ -74,13 +87,14 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
   if (parts !== undefined && !readParts) return undefined;
   if (css !== undefined && (typeof css !== "string" || css.length > 100_000)) return undefined;
   if (scene !== undefined && (typeof scene !== "string" || scene.length > 100_000)) return undefined;
-  if (background !== undefined && !(isRecord(background) && typeof background.id === "string" && /^[0-9a-f]{16}$/.test(background.id) && typeof background.media_type === "string")) return undefined;
+  const readBackground = background === undefined ? undefined : parseBackgrounds(background);
+  if (background !== undefined && !readBackground) return undefined;
   return {
     ...(surface === undefined ? {} : { surface: surface as SurfaceMap }),
     ...(readParts === undefined ? {} : { parts: readParts }),
     ...(css === undefined ? {} : { css }),
     ...(scene === undefined ? {} : { scene }),
-    ...(background === undefined ? {} : { background: { id: background.id as string, media_type: background.media_type as string } }),
+    ...(readBackground === undefined ? {} : { background: readBackground }),
     solver: value.solver, name, light, dark, shadow,
     radius: { container: radii[0] as number, control: radii[1] as number, tag: radii[2] as number },
     motion: { pace: motion.pace, easing: motion.easing, effects: motion.effects.filter(effect => effect === "crossfade") },
@@ -230,7 +244,9 @@ export class ThemeController {
   private shown?: AppliedTheme;
   private scene?: SceneLayer;
   private scenePaused = false;
-  private sceneRun = 0;
+  private lookRun = 0;
+  /** What the shown look could not fetch; the next answer from a machine tries again. */
+  private unloaded: Array<() => void> = [];
   private sceneNeedsYou = 0;
   private readonly sceneMerges = new Map<string, Map<string, { at: number; count: number }>>();
   constructor(private readonly host: ThemeHost) {}
@@ -403,6 +419,7 @@ export class ThemeController {
 
   /** Each revision applies once; an answer that is older, or mis-shaped, changes nothing. */
   private ingest(hub: string, next: ThemeState | undefined): void {
+    if (next) for (const again of this.unloaded.splice(0)) again();
     if (!next || next.revision <= (this.states.get(hub)?.revision ?? -1)) return;
     this.states.set(hub, next);
     this.settle();
@@ -447,23 +464,35 @@ export class ThemeController {
     this.painted = key;
     paintThemeBackground(undefined);
     // A look change ends any scene, mounted or still being fetched: Revert and every other theme leave none behind.
-    const run = ++this.sceneRun;
+    const run = ++this.lookRun;
+    this.unloaded = [];
     this.scene?.remove();
     this.scene = undefined;
     this.scenePaused = false;
     if (!("custom" in applied.choice)) return setColourway(applied.choice.colourway);
     const { background, motion, scene } = applied.choice.custom;
     setCustomTheme(themeProperties(applied.choice.custom), crossfade, themeLook(applied.choice.custom));
-    const hub = this.leader()?.hub;
-    if (!hub) return;
     if (scene !== undefined) {
-      void Promise.all([this.host.scene(hub, applied.id), import("./scene-layer")]).then(([url, { mountScene }]) => {
-        if (!url || this.sceneRun !== run) return;
+      this.load(run, async hub => {
+        const [url, { mountScene }] = await Promise.all([this.host.scene(hub, applied.id), import("./scene-layer")]);
+        if (!url || this.lookRun !== run) return;
         this.scene = mountScene(url, { still: motion.pace === "still", needsYou: this.sceneNeedsYou, onSuspend: () => { this.scene = undefined; this.scenePaused = true; this.emit(); } });
-      }, () => undefined);
+      });
     }
     if (!background) return;
-    void this.host.image(hub, background.id).then(image => { if (this.painted === key) paintThemeBackground(URL.createObjectURL(image)); }, () => undefined);
+    const { light, dark } = "light" in background ? background : { light: background, dark: background };
+    this.load(run, async hub => {
+      const lightImage = this.host.image(hub, light.id);
+      const images = await Promise.all([lightImage, dark.id === light.id ? lightImage : this.host.image(hub, dark.id)]);
+      if (this.lookRun === run) paintThemeBackground({ light: URL.createObjectURL(images[0]), dark: URL.createObjectURL(images[1]) });
+    });
+  }
+
+  /** Fetches part of the look painted by `run` from the machine that holds it, and keeps a failure for `ingest` to retry. */
+  private load(run: number, part: (hub: string) => Promise<void>): void {
+    const hub = this.leader()?.hub;
+    if (!hub) return;
+    part(hub).catch(() => { if (this.lookRun === run) this.unloaded.push(() => this.load(run, part)); });
   }
 
   private emit(): void {

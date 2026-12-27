@@ -28,6 +28,8 @@ type SavedEntry = LibraryEntry & { id: string };
 const refused = (message: string): Answer => ({ status: 422, json: { code: "out_of_bounds", message } });
 const savedEntry = (entry: LibraryEntry): SavedEntry => ({ ...entry, id: `cloud:${entry.name}` });
 const PREVIEW_ID = "ef055a60c84f7244";
+/** The dark half of a background pair: one opaque navy pixel. */
+const DARK_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgkDAAAAB8AFF9da37AAAAAElFTkSuQmCC";
 const PREVIEW_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=";
 
 export class ThemeDouble {
@@ -56,7 +58,10 @@ export class ThemeDouble {
 
   image(id: string): Buffer | undefined {
     const choice = this.state.current?.choice;
-    return choice && "custom" in choice && choice.custom.background?.id === id ? Buffer.from(PREVIEW_PNG, "base64") : undefined;
+    const background = choice && "custom" in choice ? choice.custom.background : undefined;
+    if (!background) return undefined;
+    if (!("light" in background)) return background.id === id ? Buffer.from(PREVIEW_PNG, "base64") : undefined;
+    return background.light.id === id ? Buffer.from(PREVIEW_PNG, "base64") : background.dark.id === id ? Buffer.from(DARK_PNG, "base64") : undefined;
   }
 
   /** The scene stored with the theme `id` (the hub's ThemeStore::scene). */

@@ -279,7 +279,7 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
   });
   const newName = "🌹".repeat(40);
   const other = TEAM_THEMES[1]!.name;
-  const background = () => html(page).evaluate(node => (node as HTMLElement).style.getPropertyValue("--theme-background-image"));
+  const background = () => html(page).evaluate(node => getComputedStyle(node).getPropertyValue("--theme-background-image"));
   const captureLibrary = async (when: "before" | "after") => {
     for (const [layout, viewport] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 800 }]] as const) {
       await page.setViewportSize(viewport);
@@ -394,6 +394,30 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
         await expect(html(tab)).not.toHaveAttribute("data-theme");
         await expect(tab.getByTestId("theme-chip")).not.toContainText(SUPERVISOR.name);
       }
+    });
+
+    await journey.stage("A light and dark pair of stills follows the scheme, through a reload, until Revert", async () => {
+      const pair = { light: { id: "f46ca0905813b778", media_type: "image/png" }, dark: { id: "0a1b2c3d4e5f6071", media_type: "image/png" } };
+      theme.agentSets({ ...FOREST, css: ":root .conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }", background: pair }, SUPERVISOR);
+      const applied = theme.current;
+      const shown = () => page.locator(".conversation-shell").evaluate(async (shell) => {
+        const url = getComputedStyle(shell).backgroundImage.match(/^url\("(blob:.*)"\)$/)?.[1];
+        return url ? btoa(String.fromCharCode(...new Uint8Array(await (await fetch(url)).arrayBuffer()))) : "";
+      });
+      const still = (scheme: "light" | "dark") => theme.image(pair[scheme].id)!.toString("base64");
+      expect(still("light")).not.toBe(still("dark"));
+      for (const scheme of ["light", "dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await expect(html(page)).toHaveAttribute("data-scheme", scheme);
+        await expect.poll(shown).toBe(still(scheme));
+      }
+      await page.reload();
+      await expect.poll(shown).toBe(still("light"));
+      expect(theme.current, "no scheme change applied the theme again").toBe(applied);
+      await page.getByTestId("theme-chip").getByRole("button", { name: "Revert" }).click();
+      await expect(html(page)).not.toHaveAttribute("data-theme");
+      await expect.poll(shown).toBe("");
+      await eventsOpen(page);
     });
 
     await journey.stage("Choosing a colourway in one window repaints the other", async () => {

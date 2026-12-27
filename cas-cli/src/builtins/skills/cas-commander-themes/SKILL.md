@@ -46,7 +46,7 @@ Cloud accepts up to 2,000 characters per description. See Spec bounds for the JS
 | `motion` | `pace` `still`, `brisk` or `standard`; `easing` `standard`, `gentle`, `snappy`, `springy` or `linear`; `effects` only `crossfade`. Reduced motion always wins |
 | `surface`, `parts` | optional knobs beyond colour, see Beyond colour. The vocabulary's `surface` entry lists every knob with its range and default, and every part |
 | `css` | up to 100,000 characters. It cannot load a file: no `@import`, `image-set()` or `src()`, no backslash escape outside a string, and `url()` only for `#id` or a `data:` image |
-| `background_image` | absolute path on this machine of a still PNG, JPEG or WebP, up to 16 MB. It needs `css`, which shows it as `var(--theme-background-image)` |
+| `background_image` | absolute path on this machine of a still PNG, JPEG or WebP, up to 16 MB, or `{"light": path, "dark": path}` for a different still in each scheme. It needs `css`, which shows the current scheme's still as `var(--theme-background-image)` |
 | `scene` | one self-contained HTML document, up to 100,000 bytes locally. To save to the team library, keep the scene at or below 32 KiB including inline assets and the whole JSON spec at or below 64 KiB. The scene runs in a sandboxed frame behind the panels: no network, no Commander access. It shows only where your `css` made a panel translucent. See Paint a live scene; the vocabulary's `scene` entry has the same messages and rails, and `example_with_scene` and `example_with_weather` are working ones |
 
 ## Beyond colour

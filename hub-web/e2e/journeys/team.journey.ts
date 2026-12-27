@@ -5,13 +5,11 @@ import { journeyNow } from "./clock";
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { FleetWorld } from "./hub-double";
 
-// Counts are asserted as the numbers a panel shows, in order, so a copy edit cannot pass or fail them.
 const numbers = async (where: Locator) => ((await where.innerText()).match(/\d+/g) ?? []).map(Number);
 const expectNumbers = (where: Locator, exact: number[]) => expect.poll(() => numbers(where)).toEqual(exact);
 const expectRun = (where: Locator, run: number[]) => expect.poll(async () => { const all = await numbers(where); return all.some((_, at) => run.every((n, i) => all[at + i] === n)); }).toBe(true);
 
 const teamPanel = (page: Page) => page.getByRole("tabpanel", { name: "Team", exact: true });
-// A lane is a "Worker lanes" item headed by its worker; its delivery trail's items have no heading.
 const teamLanes = (page: Page) => page.getByRole("list", { name: "Worker lanes", exact: true }).getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3 }) });
 const teamLane = (page: Page, worker: string) => teamLanes(page).filter({ has: page.getByRole("heading", { level: 3, name: worker, exact: true }) });
 const laneState = (page: Page, worker: string) => teamLane(page, worker).getByTestId("team-state");
@@ -19,7 +17,6 @@ const statusView = (page: Page) => page.getByTestId("status-view");
 const railRelease = (page: Page) => statusView(page).getByTestId("release-progress");
 const workerCard = (page: Page, worker: string) => statusView(page).getByRole("article").filter({ has: page.getByRole("button", { name: `${worker} timeline`, exact: true }) });
 const composerSlot = (page: Page) => page.getByTestId("conversation-composer-slot");
-// A Live epics row is the item holding its toggle; its task rows do not.
 const epicRow = (page: Page, epics: Locator, name: RegExp) => epics.getByRole("listitem").filter({ has: page.getByRole("button", { name }) });
 const groupLabels = (tasks: Locator) => tasks.getByTestId("live-epic-group-label");
 
@@ -56,12 +53,10 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
         await expect(railRelease(page)).toBeHidden();
         await panel.evaluate(element => { element.scrollTop = 0; });
         if (width === 1280) {
-          // The rail stays a working control list, and the lanes out-weigh it.
           const card = workerCard(page, "swift-lark-3");
           await expect(card.getByText("swift-lark-3", { exact: true })).toBeVisible();
           await expect(card.getByRole("button", { name: /timeline/ })).toBeVisible();
           expect((await card.boundingBox())!.height).toBeLessThan(lastLane!.height);
-          // Name and both controls share one line.
           const centers = await card.evaluate(row => [row.querySelector(".status-identifier")!, row.querySelector(".status-timeline")!, row.querySelector(".fleet-ops-trigger")!].map(node => { const box = node.getBoundingClientRect(); return box.top + box.height / 2; }));
           expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(2);
         }
@@ -73,16 +68,13 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
         await expect(model("brisk-wren-9")).toHaveAttribute("data-model-reported", "false");
         await expect(model("brisk-wren-9")).not.toHaveAttribute("data-model", /.*/);
         await expect(panel).not.toContainText("RAW TOOL OUTPUT");
-        // Working and waiting differ by color and mark, not just by the word.
         const look = (worker: string) => teamLane(page, worker).evaluate(lane => [lane.querySelector(".team-state")!, lane.querySelector(".supervisor-state")!].map(node => { const s = getComputedStyle(node); return [s.color, s.backgroundColor, s.outlineColor, s.outlineWidth, s.borderRadius].join(" "); }));
         const [working, waiting] = [await look("swift-lark-3"), await look("brisk-wren-9")];
         expect(working[1]).not.toBe(waiting[1]);
         for (const [worker, label] of [["swift-lark-3", "Working"], ["brisk-wren-9", "Idle"]]) {
           await expect(teamLane(page, worker).getByRole("img", { name: label, exact: true })).toHaveAttribute("title", label);
         }
-        // The track is an outline, so a release at zero cannot read as a full bar.
         expect(await panel.getByRole("progressbar").evaluate(bar => { const style = getComputedStyle(bar); return [style.borderTopStyle, style.backgroundColor]; })).toEqual(["solid", "rgba(0, 0, 0, 0)"]);
-        // The track's connector is a graphic that carries meaning, so it holds 3:1 against its lane.
         const connector = await teamLanes(page).first().evaluate(lane => {
           const channels = (value: string) => value.match(/[\d.]+/g)!.slice(0, 3).map(Number);
           const luminance = (value: string) => { const [r, g, b] = channels(value).map(part => { const unit = part / 255; return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
@@ -170,7 +162,6 @@ for (const width of [1280, 390] as const) for (const colorScheme of ["light", "d
           { id: "rail-1", title: "Build the progress rail", status: "in_progress", epic_id: "rail", assignee: "reviewer", updated_at: at },
           { id: "rail-2", title: "Wait on the design review", status: "blocked", epic_id: "rail", updated_at: at },
           { id: "rail-3", title: "Park the token pass", status: "awaiting_merge", epic_id: "rail", updated_at: at },
-          // The producer's split counts exactly these rows (session.rs epic_counts).
           ...[1, 2, 3].flatMap(n => [{ id: `train-open-${n}`, title: `Queue release step ${n}`, status: "open", epic_id: "train", updated_at: at },
             { id: `rail-open-${n}`, title: `Queue rail step ${n}`, status: "open", epic_id: "rail", updated_at: at }])],
         epics: [{ id: "train", title: "Release train", status: "inprogress", counts: { open: 3, in_progress: 1, merged: 1 }, progress: { merged: 1, total: 5, merges_per_hour: 1, last_merged_at: at } },
@@ -204,7 +195,6 @@ for (const width of [1280, 390] as const) for (const colorScheme of ["light", "d
       await journey.stage("Read the project's live epics in Tasks & progress, with nothing above the conversation", async () => {
         await journey.open();
         await page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /cas-src on Atlas/ }).click();
-        // Only the hidden Team panel sits between the view tabs and the conversation.
         expect(await page.evaluate(() => {
           const between: string[] = [];
           for (let node = document.querySelector(".conversation-tabs")?.nextElementSibling; node && node.id !== "conversation-pane-slot"; node = node.nextElementSibling) if (!(node as HTMLElement).hidden) between.push(node.id || node.className);
@@ -223,13 +213,11 @@ for (const width of [1280, 390] as const) for (const colorScheme of ["light", "d
         await expect(rail).toContainText("6/12");
         await expectRun(rail, [4, 2, 6, 1]);
         await expect(rail.getByRole("img", { name: "Commander progress rail: 4 open · 2 in progress · 6 merged" })).toBeVisible();
-        // Blocked work leads; the train, untitled and foreign epics never appear.
         expect(await epics.getByRole("button").evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.fleetFocus))).toEqual(["epic:rail", "epic:follow-ups", "epic:quiet"]);
         await expect(status).not.toContainText("Gabber voice");
         await expect(status).not.toContainText("EPIC");
         await expect(status).not.toContainText("—/—");
         await expect(epics.getByTestId("live-epics-footer")).toHaveCount(0);
-        // cas-da546: each project card reads its own project's status, so the foreign project is read for its card only.
         expect(statusReads).toContain("gabber-session");
         expect(statusReads).toContain("remote-session");
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -266,8 +254,6 @@ for (const width of [1280, 390] as const) for (const colorScheme of ["light", "d
         await expect(parked.getByTestId("live-epic-chip")).toHaveClass(/live-epic-chip--parked/);
         await expect.poll(async () => (await groupLabels(tasks).allTextContents()).map(text => Number(text.match(/\d+/)?.[0]))).toEqual([1, 2, 2]);
         await expectRun(peer, [2, 1, 2]);
-        // The delivery merges while its task is still parked and its worker still live:
-        // the row moves to Merged and the split moves with it.
         follow.tasks[0].delivery_state = "merged";
         await hub.emitMachineEvent(remote.id, "fleet_changed", "remote-session");
         await expectRun(peer, [2, 0, 3]);
@@ -276,7 +262,6 @@ for (const width of [1280, 390] as const) for (const colorScheme of ["light", "d
         await tasks.getByRole("group").getByTestId("live-epic-group-label").click();
         await expect(tasks.getByRole("group")).toContainText("Follow up on the release");
         await expect(peer).toHaveAttribute("aria-expanded", "true");
-        // cas-da546: each project card reads its own project's status, so the foreign project is read for its card only.
         expect(statusReads).toContain("gabber-session");
         if (process.env.EPIC_PROGRESS_QA) await page.screenshot({ path: `${process.env.EPIC_PROGRESS_QA}/epic-progress-${width}-${colorScheme}-expanded.png` });
         if (width === 390) {

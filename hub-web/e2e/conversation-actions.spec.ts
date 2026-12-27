@@ -1,7 +1,5 @@
 import { test, expect } from "@playwright/test";
 
-// cas-0546: the conversation header's Interrupt and Raw output, on the
-// fixture site (real src/ builders, fixture data, no hub).
 
 test("Interrupt names why it can't run while Raw output stays available", async ({ page }) => {
   await page.goto("/?fixture=conversation-interrupt-unavailable");

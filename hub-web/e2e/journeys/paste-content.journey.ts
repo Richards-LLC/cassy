@@ -11,12 +11,10 @@ import { join } from "node:path";
 import { once } from "node:events";
 import type { Page } from "@playwright/test";
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 const messageStatus = (page: Page) => page.getByTestId("message-status");
 const uploadStrip = (page: Page) => page.getByTestId("composer-uploads");
 const uploadError = (page: Page) => page.getByTestId("upload-error");
-// A sent or received file's card is a link in the conversation log.
 const fileCard = (page: Page, name: string) => page.getByRole("log").getByRole("link").filter({ hasText: name });
 
 const PNG = readFileSync(new URL("../media/evidence.png", import.meta.url)).toString("base64");
@@ -82,8 +80,6 @@ for (const [width, height, colorScheme] of [[1440, 800, "light"], [1440, 800, "d
         await expect(uploadStrip(page)).toBeVisible();
         await expect(messageStatus(page)).toBeHidden();
         await expect(page.getByRole("button", { name: "Remove screenshot.png", exact: true })).toBeVisible();
-        // The route records the interrupted upload after the page has already
-        // shown the retained files: wait for it rather than read it once.
         await expect.poll(() => uploads.size).toBe(1);
         const next = hub.nextSend();
         await send.click();
@@ -102,7 +98,6 @@ for (const [width, height, colorScheme] of [[1440, 800, "light"], [1440, 800, "d
         }
       });
       await journey.stage("Sent files show their names and an image preview after reload and on another phone", async () => {
-        // cas-195a: a permissive ticket/content double hid the real backend bug.
         const imageId = `art-${[...uploads.entries()].find(([, upload]) => upload.name === "screenshot.png")![0]}`;
         const denied = await page.evaluate(async ({ imageId, session }) => {
           const paths = [
@@ -121,7 +116,6 @@ for (const [width, height, colorScheme] of [[1440, 800, "light"], [1440, 800, "d
           await image.scrollIntoViewIfNeeded();
           await expect(image).toBeVisible();
           await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(640);
-          // The picture is the image card's own content, scaled to the thread, not a 48px thumbnail.
           await expect(fileCard(target, "screenshot.png").getByRole("img", { name: "screenshot.png", exact: true })).toBeVisible();
           expect(await image.evaluate((node) => node.getBoundingClientRect().width)).toBeGreaterThan(48);
           expect(await target.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -136,7 +130,6 @@ for (const [width, height, colorScheme] of [[1440, 800, "light"], [1440, 800, "d
         await expect(viewer).toHaveCount(0);
         await page.reload();
         await assertFiles(page);
-        // A fresh pairing has none of the sender's object URLs or upload state.
         if (width === 1440 && colorScheme === "light") {
           const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme, timezoneId: JOURNEY_TIMEZONE });
           try {
@@ -155,8 +148,6 @@ for (const [width, height, colorScheme] of [[1440, 800, "light"], [1440, 800, "d
         }
       });
       await journey.stage("A missing image says why in its own box", async () => {
-        // Forward a real HTTP 404 from this run's static server. The ticket and
-        // artifact request still take the normal application path.
         const missing = await page.request.get(`${new URL(baseURL!).origin}/commander/attachment-preview-missing.png`);
         expect(missing.status()).toBe(404);
         await page.route(`https://atlas.test/v1/sessions/${PELICAN}/artifacts/*/content?*`, route => route.fulfill({ response: missing }));
@@ -168,18 +159,12 @@ for (const [width, height, colorScheme] of [[1440, 800, "light"], [1440, 800, "d
         await expect(received.getByTestId("rich-media").getByRole("status", { name: "Preview status", exact: true })).toBeVisible();
         for (const card of [sent, received]) {
           await card.scrollIntoViewIfNeeded();
-          // A compact placeholder, not a full image box.
           expect((await card.boundingBox())!.height).toBeLessThan(160);
         }
         await page.screenshot({ path: `${process.env.JOURNEY_RECEIPTS ?? "e2e/.results"}/unavailable-${width}-${colorScheme}.png` });
       });
-      // The slow 10 MiB walk runs once at each width; the dark-scheme progress
-      // and Saving states are captured by the conversation-upload-progress
-      // Visual QA fixture.
       if (colorScheme === "light") {
         await journey.stage("A slow 10 MiB photo shows byte progress, then Saving, then Delivered", async () => {
-          // A real loopback HTTP upload supplies browser byte events. Only storage
-          // and message delivery use the hub double; no progress events are injected.
           let releaseSaving!: () => void;
           const saving = new Promise<void>(resolve => { releaseSaving = resolve; });
           let receivedBytes = 0;
@@ -209,8 +194,6 @@ for (const [width, height, colorScheme] of [[1440, 800, "light"], [1440, 800, "d
           try {
             await page.route(pattern, forward);
             await cdp.send("Network.enable");
-            // 4 MiB/s keeps the browser walk bounded and still leaves seconds of mid-upload progress to read; the 512 kbit/s + 25%
-            // deadline boundary is covered by the deterministic transport test.
             await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 4 * 1024 * 1024 });
             await field.evaluate((element, png) => {
               const bytes = new Uint8Array(10 * 1024 * 1024);

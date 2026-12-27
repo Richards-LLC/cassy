@@ -7,30 +7,10 @@ import { artifactHref, attachmentSize, attachmentTypeMark } from "./attachment-s
 import type { ConversationHistory } from "./conversation-history";
 import type { ArtifactRef, OperatorReply } from "./types";
 
-/**
- * Desktop context rail (P10 of the 2026-09-22 design review). The rail used
- * to repeat the thread header — project badge, supervisor, host, a second
- * Cassy Cloud lockup — in 240px. It now carries only what the thread header
- * and the flow do not already show at a glance:
- *
- *   - Waiting on you: open asks and blockers, each a jump to its turn. The
- *     latest ask is left out: its compact bookmark already points to the
- *     single full question in the thread.
- *   - Tasks & progress: the session summary, agents and tasks from status
- *   - Attachments: every artifact the supervisor sent in this thread
- *   - Attention: open attention events for this thread
- *
- * A section with no data is absent, never placeholder copy, and with no
- * section present the rail folds to the 48px context track so the thread gets
- * the width. Everything comes from data hub-web already receives.
- */
 
 export interface ContextRailInput {
-  /** The open thread's history: asks, blockers and attachments come from here. */
   readonly history?: ConversationHistory;
-  /** Status reported a session summary, agents or tasks for this session. */
   readonly progress: boolean;
-  /** Open (grouped, unacknowledged) attention events scoped to this thread. */
   readonly attention: number;
 }
 
@@ -41,7 +21,6 @@ export interface ThreadAttachment {
 
 export type ContextSection = "waiting" | "progress" | "attachments" | "attention";
 
-/** Every artifact sent in the thread, newest first, once per artifact id. */
 export function threadAttachments(history: ConversationHistory | undefined): ThreadAttachment[] {
   if (!history) return [];
   const seen = new Set<string>();
@@ -58,40 +37,18 @@ export function threadAttachments(history: ConversationHistory | undefined): Thr
   return out;
 }
 
-/**
- * How a waiting blocker is cleared (journey F12): any message the operator
- * sends after it acknowledges it (ConversationHistory.waiting), so the thread
- * and the rail say so.
- */
 export const BLOCKER_HINT = "Reply to unblock";
 
-/**
- * Open asks and blockers the rail lists (cas-97d58 F09): every one that is
- * waiting, from the same set the bookmark reads, so the two never disagree
- * about what is open. The question the bookmark pins is left out (operator,
- * 2026-10-29): it shows in its bubble and the banner only, never a third time.
- */
 export function railWaiting(history: ConversationHistory | undefined): OperatorReply[] {
   return operatorActions(history).map(action => action.request);
 }
 
-/** The open question the bookmark above the composer points at. */
 export const PINNED_MARK = "Pinned above your reply";
 
-/**
- * How many things wait on the operator in a conversation (cas-0546): the
- * supervisor's own open asks and blockers, nothing else. Attention events — a
- * task awaiting merge, a lost daemon, a stopped worker, a notice — are shown
- * in the conversation's Attention section, never counted as "waiting on
- * you": they are progress and machine state, not questions for the operator.
- * The list row's waiting mark, the palette's "needs you" and the compose
- * button's pick all read this.
- */
 export function waitingOnOperator(history: ConversationHistory | undefined): number {
   return history?.waiting().length ?? 0;
 }
 
-/** Which sections have something unique to show. */
 export function contextSections(input: ContextRailInput): ContextSection[] {
   const sections: ContextSection[] = [];
   if (railWaiting(input.history).length > 0) sections.push("waiting");
@@ -101,11 +58,6 @@ export function contextSections(input: ContextRailInput): ContextSection[] {
   return sections;
 }
 
-/**
- * First line of a turn, cut at a word near 90 characters: the entry is a
- * pointer to the turn, whose full text the jump lands on. The cut is made
- * here, in words, rather than by a CSS clamp that hides text mid-line.
- */
 export const CONTEXT_ENTRY_LIMIT = 90;
 export function entryText(message: string): string {
   const first = message.split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
@@ -116,7 +68,6 @@ export function entryText(message: string): string {
   return `${(space > CONTEXT_ENTRY_LIMIT / 2 ? cut.slice(0, space) : cut).trimEnd().replace(/[,;:—–-]$/, "").trimEnd()}…`;
 }
 
-/** Bring a thread turn into view and give it focus, so a jump from the rail lands somewhere a keyboard user can continue from. */
 function jumpToTurn(document: Document, history: ConversationHistory | undefined, notificationId: number): void {
   const detail: { history?: ConversationHistory; notificationId: number; turn?: HTMLElement } = { history, notificationId };
   for (const thread of document.querySelectorAll(".conversation-reading.thread")) {
@@ -141,7 +92,6 @@ function renderWaiting(document: Document, list: HTMLElement, waiting: readonly 
     const kind = document.createElement("span"); kind.className = "context-kind"; kind.textContent = reply.kind === "blocker" ? "Blocker" : reply.kind === "secret" ? "Secret" : "Question";
     const text = document.createElement("span"); text.className = "context-text"; text.dataset.testid = "context-text"; appendEmojiText(document, text, entryText(reply.message));
     jump.append(kind, text);
-    // A blocker says how it clears (journey F12); the jump alone did not.
     if (reply.kind === "blocker") { const hint = document.createElement("span"); hint.className = "context-hint"; hint.dataset.testid = "context-hint"; hint.textContent = BLOCKER_HINT; jump.append(hint); }
     if (reply.notification_id === pinned) { const mark = document.createElement("span"); mark.className = "context-hint context-pinned"; mark.textContent = PINNED_MARK; jump.append(mark); jump.dataset.pinned = "true"; }
     jump.onclick = () => jumpToTurn(document, history, reply.notification_id);
@@ -168,11 +118,6 @@ function renderAttachments(document: Document, list: HTMLElement, attachments: r
   }));
 }
 
-/**
- * Apply the rail to a conversation shell already in the document. Returns
- * whether the rail is open. Safe to call on every region update: lists are
- * only rebuilt when their content changed.
- */
 const waitingHistories = new WeakMap<HTMLElement, ConversationHistory | undefined>();
 
 export function syncContextRail(root: ParentNode, input: ContextRailInput): boolean {
@@ -201,7 +146,6 @@ export function syncContextRail(root: ParentNode, input: ContextRailInput): bool
   }
   const open = sections.length > 0;
   rail.dataset.open = String(open);
-  // A folded rail is an empty 48px track: nothing for assistive tech to land on.
   if (open) rail.removeAttribute("aria-hidden"); else rail.setAttribute("aria-hidden", "true");
   const shell = rail.closest<HTMLElement>(".conversation-shell");
   shell?.classList.toggle("context-open", open);

@@ -1,13 +1,9 @@
 import { epicCounts, epicTitle, type EpicCounts, type ReleaseEpic } from "./progress-model";
 
-/** "4 open · 2 in progress · 6 merged", the factory TUI's split in words. */
 export function splitText(counts: EpicCounts): string {
   return `${counts.open} open · ${counts.in_progress} in progress · ${counts.merged} merged`;
 }
 
-/** A segmented bar: merged solid, in progress hatched, open as the track.
- * Segment widths are proportions of a fixed track, so a count update never
- * moves the surrounding layout. */
 export function splitBar(document: Document, counts: EpicCounts & { total: number }, name: string): HTMLElement {
   const bar = document.createElement("div"); bar.className = "split-bar";
   bar.setAttribute("role", "img");
@@ -21,7 +17,6 @@ export function splitBar(document: Document, counts: EpicCounts & { total: numbe
   return bar;
 }
 
-/** Merges in the last hour: the producer counts whole merges; older fixtures may carry a rate. */
 function rateText(rate: number): string {
   if (!Number.isFinite(rate) || rate < 0) return "Merge rate not reported";
   if (Number.isInteger(rate)) return `${rate} ${rate === 1 ? "merge" : "merges"} in the last hour`;
@@ -30,7 +25,6 @@ function rateText(rate: number): string {
 
 export interface TrainActivity { readonly building: number; readonly parked: number; readonly blocked: number; readonly workers: number }
 
-/** The release header reads producer counts verbatim, never infers merges from closure. */
 export function releaseHeader(document: Document, epic: ReleaseEpic | undefined, activity?: TrainActivity): HTMLElement {
   const header = document.createElement("header"); header.className = "release-progress"; header.dataset.testid = "release-progress";
   if (!epic) {
@@ -78,7 +72,6 @@ export function releaseHeader(document: Document, epic: ReleaseEpic | undefined,
   return header;
 }
 
-/** The worker card's reported task, with identity kept available. */
 export function workerTaskLine(document: Document, worker: { readonly work: string; readonly currentTask?: string }): HTMLElement {
   const work = document.createElement("p"); work.className = "status-activity";
   work.textContent = worker.work;

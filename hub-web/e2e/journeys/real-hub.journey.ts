@@ -96,17 +96,14 @@ test(
     };
     page.on("requestfinished", (request) => completed(request, false));
     page.on("requestfailed", (request) => completed(request, true));
-    // Observe real daemon state, rather than trusting a possibly stale Live header.
     const welcomes: number[] = [];
     const attachments: unknown[] = [];
     page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
       if (typeof payload !== "string") return;
       try {
         const frame = JSON.parse(payload);
-        // The real daemon publishes UTC pass timestamps. Match them against
-        // the monotonic epoch of this actual frame, not the fixture clock.
         if (frame.message?.Welcome) welcomes.push(performance.timeOrigin + performance.now());
-      } catch { /* Non-JSON frames are pane output. */ }
+      } catch {  }
     }));
     const header = page.locator("#conversation-connection");
     const stage = async (title: string, body: () => Promise<void>) =>
@@ -151,7 +148,6 @@ test(
         fixture!.pairUrl,
         new URLSearchParams(pairing.hash.slice(1)).get("pair") ?? "",
       );
-      // cas hub pair returns the origin root; the production app is /commander/.
       pairing.pathname = "/commander/";
       await page.addInitScript(() =>
         localStorage.setItem("cas-commander:dormant", "1"),
@@ -184,7 +180,6 @@ test(
             .getByText("Real supervisor queue is connected.", { exact: true }),
         ).toHaveCount(1);
       });
-      // Collect the private credential only for redaction; never serialize it.
       secrets.push(
         ...(await page.evaluate(
           () =>
@@ -255,8 +250,6 @@ test(
           snapshot = await command("attachment");
           return snapshot.loopPid === fixture!.daemonPid && Date.parse(snapshot.last_pass_at ?? "") > afterWelcome;
         }, { message: "first published completed pass after the real Welcome" }).toBe(true);
-        // The loop records ws_clients immediately before complete_pass. Do not
-        // wait for a later positive count: this first fresh snapshot must count it.
         expect(snapshot.commander_clients).toBeGreaterThanOrEqual(1);
         attachments.push({ welcomeAt: afterWelcome, ...snapshot });
       };
@@ -292,17 +285,12 @@ test(
         const before = welcomes.length;
         const stopped = await command("daemon-stop");
         await expect(header).toHaveAttribute("data-phase", /^(?:backoff|resolving|dialing|auth|attaching|failed)$/);
-        // cas-8801: a confirmed stop removes the conversation from navigation.
-        // Observe that gap before starting the replacement; a rapid restart
-        // must not hide an ended row lingering in the running-only list.
         const runningRows = page.getByRole("navigation", { name: "Choose a supervisor" }).locator(".conversation-row");
         await expect(runningRows).toHaveCount(0);
         await expect(page.locator("#conversation-empty")).toBeVisible();
         const replacement = await command("daemon-start");
         expect(replacement.daemonPid).not.toBe(stopped.daemonPid);
         fixture!.daemonPid = replacement.daemonPid;
-        // A new birth is a new conversation. Open it without reloading the
-        // phone, then prove its real Welcome and completed attachment pass.
         await expect(runningRows).toHaveCount(1);
         await runningRows.click();
         await expect.poll(() => welcomes.length, { timeout: 30_000 }).toBeGreaterThan(before);
@@ -316,8 +304,6 @@ test(
           const pausedAt = network.length;
           await command("pause");
           try {
-            // SIGSTOP leaves the real TCP listener open but prevents replies.
-            // A refused connection would not prove the finite probe deadline.
             await expect
               .poll(
                 () =>
@@ -356,7 +342,6 @@ test(
           await command("queue", {
             message: "Queued during the minute-long outage.",
           });
-          // This is the fault duration, not a delay added to make an assertion pass.
           await new Promise((resolve) => setTimeout(resolve, 60_000));
           expect(performance.now() - started).toBeGreaterThanOrEqual(60_000);
           const during = network.slice(offset);
@@ -557,8 +542,6 @@ test(
 );
 
 
-// cas-7ebc: the catalog's double supplied options the real payload discarded.
-// Keep this check on the actual CLI, daemon queue, hub and production browser.
 test("HUB-J7 real ask choices survive reload and the phone answer names its question", {
   annotation: { type: "journey-part", description: "real hub, CLI ask, durable linked answer" },
 }, async ({ page, context }, info) => {
@@ -578,13 +561,10 @@ test("HUB-J7 real ask choices survive reload and the phone answer names its ques
     pairing.pathname = "/commander/";
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => localStorage.setItem("cas-commander:dormant", "1"));
-    // Pair outside the trace so invitation and installation keys are not captured.
     await page.goto(pairing.href);
     await page.getByRole("textbox", { name: "Your name" }).fill("Disposable choices QA");
     await page.getByRole("button", { name: "Pair", exact: true }).click();
     await expect(page.locator("#pair-dialog")).toBeHidden();
-    // Pairing opens the only conversation on a phone. Its list is then
-    // hidden; clicking the disappearing row races that automatic navigation.
     await expect(page.getByRole("textbox", { name: "Your message", exact: true })).toBeVisible();
     await expect(page.locator("#conversation-connection")).toHaveAttribute("data-phase", "live"); await expect(page.locator("#conversation-connection")).toHaveAttribute("data-degraded", "false");
     await context.tracing.start({ screenshots: false,
@@ -631,8 +611,6 @@ test("HUB-J7 real ask choices survive reload and the phone answer names its ques
   }
 });
 
-// The disposable project's config must load when the real upload stores bytes;
-// protocol doubles cannot catch a malformed config in real-hub-server.mjs.
 test("HUB-J24 real hub composer decodes a local raster preview and stores the picked file", {
   annotation: { type: "journey-part", description: "real hub, parsed fixture config, host file readback" },
 }, async ({ page }, info) => {
@@ -644,7 +622,7 @@ test("HUB-J24 real hub composer decodes a local raster preview and stores the pi
       if (frame.message?.Welcome) welcomes++;
       const receipt = frame.message?.SupervisorCommandReceipt?.receipt;
       if (receipt?.command === "compact") commandPhases.push(receipt.phase);
-    } catch { /* Pane output is not a control receipt. */ }
+    } catch {  }
   }));
   try {
     const fixture = await command("reset", { messageControl: true, nativeCommander: true });
@@ -674,8 +652,6 @@ test("HUB-J24 real hub composer decodes a local raster preview and stores the pi
       expect(await page.evaluate(() => (window as unknown as { chapterStyleViolations: string[] }).chapterStyleViolations)).toEqual([]);
     }
     await expect(page.getByText("M01 Choose a local image", { exact: true })).toHaveCount(0);
-    // cas-ef33: the same pairing must remain authoritative after a real
-    // daemon adoption rotates its private hub relay token.
     const before = welcomes;
     await command("daemon-reexec");
     const adopted = performance.now();
@@ -687,8 +663,6 @@ test("HUB-J24 real hub composer decodes a local raster preview and stores the pi
     const input = page.getByRole("textbox", { name: "Your message", exact: true });
     await input.fill("/compact");
     await input.press("Enter");
-    // The inert provider does not implement compaction. The daemon receipt
-    // proves the authenticated slash request reached its native input path.
     await expect.poll(() => commandPhases.includes("submitted")).toBe(true);
     const imageViolations: string[] = [];
     await page.exposeFunction("recordImageViolation", (blocked: string) => imageViolations.push(blocked));
@@ -696,7 +670,6 @@ test("HUB-J24 real hub composer decodes a local raster preview and stores the pi
       if (event.effectiveDirective === "img-src")
         (window as unknown as { recordImageViolation: (blocked: string) => void }).recordImageViolation(event.blockedURI);
     }));
-    // Untrusted active formats stay named files, never mounted as previews.
     const unsafeChooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Attach files", exact: true }).click();
     await (await unsafeChooser).setFiles({ name: "untrusted.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
@@ -744,7 +717,6 @@ test("HUB-J13 real fixture keeps cleanup state when removal is refused", {
   const fixture = await command("reset", { newSession: true });
   const home = dirname(fixture.project);
   try {
-    // A real filesystem refusal, without racing a writer or mocking rm.
     await chmod(home, 0o500);
     await expect(command("cleanup")).rejects.toThrow(Error);
     await chmod(home, 0o700);
@@ -756,8 +728,6 @@ test("HUB-J13 real fixture keeps cleanup state when removal is refused", {
   }
 });
 
-// Unlike the protocol double, this crosses POST /v1/sessions and the real
-// reaper/daemon/PTY bootstrap. Only provider and OS service placement are inert.
 test("HUB-J13 real hub starts a supervisor and carries a conversation", {
   annotation: { type: "journey-part", description: "real New session launch" },
 }, async ({ page, context }, info) => {
@@ -782,7 +752,6 @@ test("HUB-J13 real hub starts a supervisor and carries a conversation", {
   let tracing = false;
   await page.addInitScript(() => localStorage.setItem("cas-commander:dormant", "1"));
   try {
-    // Pair outside the trace, as with the other real-hub parts.
     await page.goto(pairing.href);
     const dialog = page.locator("#pair-dialog");
     await dialog.getByRole("textbox", { name: "Your name" }).fill("Launch journey");
@@ -812,8 +781,6 @@ test("HUB-J13 real hub starts a supervisor and carries a conversation", {
     await confirmation.getByRole("button", { name: "Exit", exact: true }).click();
     const exitReceipt = page.locator(".supervisor-command-receipt");
     await expect(exitReceipt).toContainText("/exit");
-    // cas-befb: confirmed exit removes the stopped conversation, including its
-    // command receipt. Assert the running-only catalog's terminal state.
     await expect(page.getByRole("navigation", { name: "Choose a supervisor" }).locator(".conversation-row"))
       .toHaveCount(0, { timeout: 15_000 });
     await expect(page.locator("#conversation-empty"))
@@ -839,8 +806,6 @@ test("HUB-J13 real hub starts a supervisor and carries a conversation", {
   }
 });
 
-// cas-f8ab: process-owned stopped fixtures, the actual hub catalog and embedded
-// candidate client. Real wall time proves a two-minute absence of attach traffic.
 test("HUB-J14 real hub hides stopped sessions and recovers running sessions", {
   annotation: { type: "journey-part", description: "crash without receipt, ended daemon, machine outage and pending send" },
 }, async ({ page, context }, info) => {
@@ -868,7 +833,7 @@ test("HUB-J14 real hub hides stopped sessions and recovers running sessions", {
     });
     page.on("websocket", socket => socket.on("framesent", ({ payload }) => {
       if (typeof payload !== "string") return;
-      try { const frame = JSON.parse(payload); if (frame.subscribe) traffic.push({ path: new URL(socket.url()).pathname, frame, at: performance.now() }); } catch { /* Pane bytes. */ }
+      try { const frame = JSON.parse(payload); if (frame.subscribe) traffic.push({ path: new URL(socket.url()).pathname, frame, at: performance.now() }); } catch {  }
     }));
     await page.addInitScript(() => localStorage.setItem("cas-commander:dormant", "1"));
     const pairing = new URL(fixture!.pairUrl); pairing.pathname = "/commander/";
@@ -893,8 +858,6 @@ test("HUB-J14 real hub hides stopped sessions and recovers running sessions", {
     await expect.poll(() => performance.now() - started, { timeout: 125_000, intervals: [1000] }).toBeGreaterThanOrEqual(120_000);
     observationMs = performance.now() - started;
     expect(traffic.filter(entry => /crashed-journey|ended-journey/.test(JSON.stringify(entry)))).toEqual([]);
-    // The running session remains through a machine outage, without one retry
-    // line per row. Its own fresh Welcome proves automatic recovery.
     await page.setViewportSize({ width: 1280, height: 800 });
     await rows.click();
     await expect(page.locator("#conversation-connection")).toHaveAttribute("data-phase", "live"); await expect(page.locator("#conversation-connection")).toHaveAttribute("data-degraded", "false");
@@ -904,8 +867,6 @@ test("HUB-J14 real hub hides stopped sessions and recovers running sessions", {
     await page.screenshot({ path: join(directory, "machine-outage.png") });
     await command("start");
     await expect(page.locator("#conversation-connection")).toHaveAttribute("data-phase", "live"); await expect(page.locator("#conversation-connection")).toHaveAttribute("data-degraded", "false");
-    // A held message to a recipient now gone becomes Not sent, with its
-    // original words accessible in machine Attention. It never auto-replays.
     await command("stop");
     await expect(page.locator("#conversation-connection")).toHaveAttribute("data-phase", /^(?:backoff|resolving|dialing|auth|attaching|failed)$/);
     await page.getByRole("textbox", { name: "Your message", exact: true }).fill("Keep this stopped-session instruction");

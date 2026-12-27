@@ -148,7 +148,7 @@ describe("work events (cas-ff22)", () => {
     file().click();
     card().querySelector<HTMLButtonElement>(".changed-files-toggle")!.click();
     const saved = [...storage].filter(([key]) => key.startsWith("commander.workDisclosure:"));
-    expect(saved).toHaveLength(1); // Only the other file remains open.
+    expect(saved).toHaveLength(1);
     expect(saved.every(([, value]) => value === "1")).toBe(true);
     picture = makePicture(); load(); paint();
     expect(card().querySelector(".changed-files-toggle")?.getAttribute("aria-expanded")).toBe("false");
@@ -207,7 +207,6 @@ describe("work events (cas-ff22)", () => {
     stream.accept(workEventsPage({ request_id: "first", events: [wire("a", 1), wire("b", 2)], has_earlier: true, next_before: "c1" })!);
     expect(stream.cursor).toBe("c1");
     stream.requested("next", "newest");
-    // Two events arrived after the loaded ones, and more before them: a gap.
     const gap = stream.accept(workEventsPage({ request_id: "next", events: [wire("e", 5), wire("f", 6)], has_earlier: true, next_before: "c2" })!);
     expect(gap).toBe("c2");
     stream.requested("gap", "gap");
@@ -234,7 +233,6 @@ describe("work events (cas-ff22)", () => {
     expect(page.events.map((event) => event.label)).toEqual(["a", "legacy", "bad", "future"]);
     expect(page.events[2]).not.toHaveProperty("tool");
     expect(page.events[3]).toMatchObject({ tool: { operation: "teleport" }, lifecycle: { stage: "future" } });
-    // A bad optional extension cannot discard the file's existing provenance.
     for (const line_counts of [undefined, null, {}, { added: 1 }, { added: -1, removed: 0 }, { added: 0.5, removed: 0 }, { added: 0, removed: "1" }, { added: Number.MAX_SAFE_INTEGER + 1, removed: 0 }]) {
       const file = { path: "a.ts", operation: "edit", source_event_id: "a" };
       const decoded = workEventsPage({ request_id: "counts", events: [wire("a", 1, {
@@ -275,7 +273,6 @@ describe("work events (cas-ff22)", () => {
     const [first] = (transport.requestWorkEvents as ReturnType<typeof vi.fn>).mock.results.map((result) => result.value as string);
     picture.page("m", "a", workEventsPage({ request_id: first!, events: [wire("a1", 1)], has_earlier: false })!);
     picture.watchThread("m", "b");
-    // A's supervisor works while the operator reads B; its notice is not acted on there.
     picture.appended("m", "a");
     const forA = () => (transport.requestWorkEvents as ReturnType<typeof vi.fn>).mock.calls.filter(([session]) => session === "a").length;
     expect(forA()).toBe(1);

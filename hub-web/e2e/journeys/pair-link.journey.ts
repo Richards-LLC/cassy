@@ -4,23 +4,14 @@ import { ATLAS, STUDIO } from "./world";
 import { SCOPES } from "./hub-double";
 import type { Locator, Page } from "@playwright/test";
 
-// A link opens the confirmation form.
-// A link opens the confirmation form, titled "Pair a machine".
 const pairDialog = (page: Page) => page.getByRole("dialog", { name: "Pair a machine", exact: true });
-// The Technical details disclosure, and its summary control.
 const technicalDetails = (dialog: Locator) => dialog.getByTestId("pair-technical");
 const technicalSummary = (dialog: Locator) => technicalDetails(dialog).getByText("Technical details", { exact: true });
-// A paired machine's section, by its fixture label.
 const pairedMachine = (machines: Locator, label: string) => machines.getByTestId("paired-machine").filter({ has: machines.page().getByRole("heading", { name: label, exact: true }) });
-// One permission line, by its data-permission kind: there is no attribute assertion for picking one of two.
 const permission = (page: Page, machine: Locator, kind: "operate" | "manage") => machine.getByTestId("fleet-permission").and(page.locator(`[data-permission="${kind}"]`));
 
-// A first link, for another machine, that the operator opened earlier in the same tab.
 const EARLIER_TOKEN = "Zq3VbXo8Zt1nA4wLr9cYp2KdJ6sHf0uEiMgTxBvNyRa";
 
-// cas-d382 (fleet-operations brief S4): a link that grants factory:manage says
-// so in plain words and the pairing holds it; a control pairing without it
-// says so beside the command that adds it.
 test("HUB-J2 pair a link that grants factory:manage, and see a pairing without it named (cas-d382)", journeyPart, async ({ page, journey }) => {
   const phone = await phoneLayout(page);
   const hub = await journey.hub({ machines: [ATLAS, STUDIO], paired: ["studio"], scopes: { studio: SCOPES } });
@@ -31,9 +22,6 @@ test("HUB-J2 pair a link that grants factory:manage, and see a pairing without i
     await page.evaluate((hash) => { location.hash = hash; }, `pair=${MANAGE_TOKEN}&hub=atlas&hub_url=https%3A%2F%2Fatlas.test&machine=Atlas%20%C2%B7%20Linux&scopes=machine:read,session:read,pane:read,pane:input,message:send,pane:interrupt,factory:manage`);
     await expect(dialog.getByRole("textbox", { name: "Machine's hub address", exact: true })).toBeVisible();
     await expect(dialog.getByTestId("pair-lead").first()).toBeVisible();
-    // Native disclosure scrolling is tracked separately in cas-207a.
-    // Desktop retains the raw checkbox; both layouts verify visible grants
-    // and the exact requested scopes at exchange.
     if (!phone) {
       await technicalSummary(dialog).click();
       await expect(dialog.getByRole("checkbox", { name: "factory:manage", exact: true })).toBeChecked();
@@ -48,7 +36,6 @@ test("HUB-J2 pair a link that grants factory:manage, and see a pairing without i
   });
   await journey.stage("Paired machines names each pairing's fleet permissions", async () => {
     await showConversationList(page);
-    // The footer's paired-machines button: "<n> paired machines <state>".
     await activate(page, page.getByRole("button", { name: /^2 paired machines / }));
     const machines = page.getByRole("dialog", { name: "Paired machines", exact: true });
     await expect(machines).toBeVisible();
@@ -56,10 +43,7 @@ test("HUB-J2 pair a link that grants factory:manage, and see a pairing without i
     const studio = pairedMachine(machines, STUDIO.label);
     await expect(permission(page, atlas, "manage").getByTestId("fleet-permission-state")).toBeVisible();
     await expect(permission(page, atlas, "manage").getByTestId("fleet-permission-name")).toBeVisible();
-    // Studio was paired for control only: explain the missing permission
-    // before its re-pair command, without a disabled fleet-action lookalike.
     const manage = permission(page, studio, "manage");
-    // The command is reachable by keyboard and copies exactly.
     const copy = manage.getByRole("button", { name: "Copy command" });
     if (phone) await activate(page, copy);
     else {
@@ -67,9 +51,6 @@ test("HUB-J2 pair a link that grants factory:manage, and see a pairing without i
       await page.keyboard.press("Enter");
     }
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/--scopes machine:read,session:read,pane:read,pane:input,message:send,pane:interrupt,factory:manage$/);
-    // A control pairing may allow managing workers itself, once: the first
-    // press says what it allows, the second grants it.
-    // The name matches both "Allow managing workers" and its "Confirm: allow managing workers on …" press.
     const allow = permission(page, studio, "operate").getByRole("button", { name: "Allow managing workers" });
     await activate(page, allow);
     await expect(allow).toBeVisible();
@@ -78,10 +59,6 @@ test("HUB-J2 pair a link that grants factory:manage, and see a pairing without i
   });
 });
 
-// cas-207a: on a touch screen the finger lifts (pointerup) before the tap's
-// mousedown and click. A rebuild owed while the name field had focus used to
-// run between them, replacing the form under the finger: the disclosure
-// stayed shut and the form jumped back to its top, on the name field.
 for (const scheme of ["light", "dark"] as const) {
   test.describe(`phone touch ${scheme}`, () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: scheme });
@@ -89,7 +66,6 @@ for (const scheme of ["light", "dark"] as const) {
     test(`HUB-J2 a tap opens Technical details on a scrolled invitation form, phone ${scheme} (cas-207a)`, journeyPart, async ({ page, journey }) => {
       await journey.hub({ machines: [ATLAS, STUDIO] });
       const dialog = pairDialog(page);
-      // Scroll probe only: the form is the dialog's scroller.
       const form = dialog.locator("#pair-form");
       const name = dialog.getByRole("textbox", { name: "Your name" });
       const summary = technicalSummary(dialog);
@@ -105,15 +81,12 @@ for (const scheme of ["light", "dark"] as const) {
         await summary.tap();
 
         await expect(technicalDetails(dialog)).toHaveAttribute("open", "");
-        // Let the tap's click task and the rebuild it released both run: on the
-        // page clock, timers and frames included, not a fixed pause (cas-c4b2).
         await page.clock.runFor(100);
         await expect(technicalDetails(dialog)).toHaveAttribute("open", "");
         for (const scope of ["machine:read", "session:read", "pane:read"]) {
           await expect(dialog.getByRole("checkbox", { name: scope, exact: true })).toBeChecked();
         }
         await expect(dialog.getByRole("checkbox", { name: "message:send not granted by this invitation", exact: true })).toBeDisabled();
-        // The operator keeps their place: the form did not jump to its top.
         expect(await form.evaluate((element) => element.scrollTop), "form scroll after the tap").toBeGreaterThanOrEqual(scrolled);
         await expect(summary).toBeInViewport();
         await expect(name).not.toBeFocused();

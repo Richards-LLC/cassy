@@ -1,10 +1,8 @@
 import "./image-compare.css";
 import { field } from "./field";
 
-/** Swipe is the layout with nothing pressed; each button is one other way to compare. */
 const LAYOUTS = [["side", "2-up"], ["onion", "Onion skin"], ["difference", "Difference"]] as const;
 
-/** Three or more pictures in a row share one grid; each stays its own button. */
 export function contactSheet(images: readonly HTMLElement[]): HTMLElement {
   const root = images[0]!.ownerDocument.createElement("span"); root.className = "contact-sheet";
   root.setAttribute("role", "group"); root.setAttribute("aria-label", `${images.length} images`);
@@ -12,7 +10,6 @@ export function contactSheet(images: readonly HTMLElement[]): HTMLElement {
   return root;
 }
 
-/** Keep a fixed viewport while the two machine-backed images load or change layout. */
 export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLElement {
   const document = before.ownerDocument;
   const root = document.createElement("span"); root.className = "image-compare";
@@ -29,7 +26,6 @@ export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLEleme
       const next = root.dataset.layout === layout ? "swipe" : layout;
       root.dataset.layout = next;
       toggles.forEach((other, at) => other.setAttribute("aria-pressed", String(LAYOUTS[at]![0] === next)));
-      // Swipe moves the divider and onion skin fades After; the other two show both whole.
       slider.disabled = next === "side" || next === "difference"; draw();
     };
     return toggle;

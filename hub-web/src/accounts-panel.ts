@@ -17,7 +17,6 @@ export interface AccountsMachine { id: string; label: string; scopes: readonly S
 export interface AccountsHost {
   machines(): AccountsMachine[];
   list(machineId: string, signal: AbortSignal): Promise<AccountsCatalog>;
-  /** The machine's home gateway; a hub without the route rejects and the section stays hidden. */
   gateway(machineId: string, signal: AbortSignal): Promise<GatewayInventory>;
   checkUsage: CheckAccountUsage;
   change(machineId: string, change: AccountChange): Promise<void>;
@@ -26,26 +25,19 @@ export interface AccountsHost {
 }
 const ACTIONS: Record<AccountOperation, string> = { set_default: "Set default", rename: "Rename", disable: "Disable", enable: "Enable", remove: "Remove" };
 const CLEANUP_WORD = "clean up";
-/** The login the recommender would start for a provider, as New session marks it. */
 function recommended(rows: readonly AccountRow[]): AccountRow | undefined {
   return rows.find(row => row.recommendation && row.login_state === "logged_in" && !row.disabled);
 }
 const PROVIDERS = [["claude", "Claude"], ["codex", "Codex"], ["grok", "Grok"], ["antigravity", "Antigravity"]] as const;
 const PROVIDER_NAME: Record<AccountRow["provider"], string> = { claude: HARNESS_NAME.claude, codex: HARNESS_NAME.codex, grok: HARNESS_NAME.grok, antigravity: HARNESS_NAME.agy };
 const oneAccount = (row: AccountRow) => row.provider === "grok" || row.provider === "antigravity";
-/** Removable stale logins and duplicates sort into one cleanup group per machine; protected accounts stay in their provider group. */
 const needsCleanup = (row: AccountRow) => !oneAccount(row) && row.capabilities.remove === null && (row.duplicate_of !== null || row.login_state === "stale_login");
-/** The other account a duplicate copies, named for people: never its internal provider:key. */
 function duplicateName(key: string, accounts: readonly AccountRow[]): string {
   const other = accounts.find(row => row.key === key);
-  // The copied login's folder: its name is usually this row's own name too.
   return other?.location ? `<code title="${escapeHtml(other.location)}">${escapeHtml(other.location)}</code>` : `<strong>${escapeHtml(other?.display_name ?? key.slice(key.indexOf(":") + 1))}</strong>`;
 }
-/** A profile named like another harness (a Claude profile called "grok") says whose it is. */
 const harnessLookalike = (row: AccountRow) => PROVIDERS.some(([id]) => id !== row.provider && id === row.display_name.trim().toLowerCase());
-/** Loading keeps the ledger's shape, so rows land without reflow. */
 const SKELETON = `<p role="status" class="sr-only">Loading accounts…</p><ul class="accounts-ledger accounts-skeleton" aria-hidden="true">${"<li class=\"accounts-row\"><div class=\"accounts-who\"><span class=\"skeleton-dot\"></span><span class=\"skeleton-name\"><span class=\"skeleton-line\"></span><span class=\"skeleton-line skeleton-short\"></span></span></div><div class=\"accounts-cell\"><span class=\"skeleton-line\"></span></div><div class=\"accounts-cell\"><span class=\"skeleton-line\"></span></div></li>".repeat(3)}</ul>`;
-/** "7:56 AM ET" today, else "Sep 30, 7:56 AM ET". */
 function readTime(instant: string, now = Date.now()): string {
   const zone = { timeZone: "America/New_York" } as const;
   const day = (at: number) => new Intl.DateTimeFormat("en-US", { ...zone, year: "numeric", month: "numeric", day: "numeric" }).format(at);
@@ -63,12 +55,6 @@ function gatewayIsEnabled(gateway: GatewayInventory | undefined, catalog?: Accou
   return Boolean(catalog?.gateway_enabled);
 }
 
-/**
- * The hub's own accounts, a sibling ledger on the same grid as the native one.
- * When gateway unified mode is enabled, these are authoritative and render first
- * with live quota meters (including fused Antigravity headroom). An older hub
- * (no route) or an unknown answer draws nothing.
- */
 export function gatewaySection(machine: AccountsMachine, gateway: GatewayInventory | undefined): SafeHtml {
   if (!gateway || !["off", "ready", "unavailable"].includes(gateway.status) || !Array.isArray(gateway.accounts)) return html``;
   const name = machine.label;
@@ -113,7 +99,6 @@ export function gatewaySection(machine: AccountsMachine, gateway: GatewayInvento
   return html`<section class="accounts-gateway" data-testid="accounts-gateway" data-gateway-status="${gateway.status}"${authoritative ? trustedHtml(' data-gateway-authoritative="true"') : ""}><div class="accounts-group-head"><h4 class="accounts-provider" title="${title}">Home gateway · ${off ? "Routing off" : ready ? "Ready" : "Not ready"}</h4></div>${routing}${reason}${rows}${team}</section>`;
 }
 
-/** Body-mounted modal: shell redraws do not destroy edits or confirmations. */
 export class AccountsSheet {
   private dialog?: HTMLDialogElement;
   private loads = new AbortController();
@@ -121,7 +106,6 @@ export class AccountsSheet {
   private gateways = new Map<string, GatewayInventory>();
   private pending = false;
   private edit?: { machine: AccountsMachine; account: AccountRow; operation: AccountOperation } | { machine: AccountsMachine; cleanup: AccountRow[] };
-  /** One editor, moved into the card (or cleanup banner) it acts on. */
   private form!: HTMLFormElement;
   private generation = 0;
   private focusTarget?: { machine: string; account: string };
@@ -173,7 +157,6 @@ export class AccountsSheet {
     });
     fieldFeedback(this.input());
     bindForm(this.form, () => { void this.submit(); });
-    // Escape cancels the confirmation, not the whole sheet.
     this.form.addEventListener("keydown", event => {
       if (event.key !== "Escape" || isComposingKey(event) || !this.edit || this.pending) return;
       event.preventDefault(); event.stopPropagation();
@@ -194,7 +177,6 @@ export class AccountsSheet {
     form.querySelector(".accounts-explanation")!.textContent = "";
     this.placeEditor();
   }
-  /** Keep the editor inside the card, or right under the cleanup banner, it acts on, across redraws. */
   private placeEditor(): void {
     const form = this.form, dialog = this.dialog!;
     const focused = form.contains(this.doc.activeElement);
@@ -202,7 +184,6 @@ export class AccountsSheet {
     let banner: Element | null | undefined;
     if (this.edit) {
       const body = this.machineBody(this.edit.machine.id);
-      // The banner is a flex row and the dialog form a zero-intrinsic-width grid (styles.css `dialog form`), so inside it the form collapses to a sliver: sit beside it.
       if ("cleanup" in this.edit) banner = body?.querySelector(".accounts-cleanup-banner");
       else {
         const key = this.edit.account.key;
@@ -261,7 +242,6 @@ export class AccountsSheet {
       if (signal.aborted || generation !== this.generation) return;
       this.catalogs.set(machine.id, catalog);
       this.render(machine, body, catalog);
-      // Every loaded machine re-draws, so a login shared with this one says where else it lives.
       for (const other of this.host.machines()) {
         const otherCatalog = this.catalogs.get(other.id), otherBody = this.machineBody(other.id);
         if (other.id !== machine.id && otherCatalog && otherBody) this.render(other, otherBody, otherCatalog);
@@ -315,26 +295,22 @@ export class AccountsSheet {
     return `<div class="accounts-cell accounts-span accounts-windows">${namedReadings(account.windows, account.usage_observed_at).map(({ name, reading }) => meterMarkup(reading, { labelled: true, name })).join("")}</div>`;
   }
 
-  /** DESIGN.md: read-only pairings see the actions and exactly how to unlock them. */
   private grantCallout(machine: AccountsMachine): string {
     const command = scopeGrantCommand(this.doc.defaultView?.location.origin ?? "", machine.scopes, FACTORY_MANAGE_SCOPE);
     return `<div class="accounts-grant" data-testid="accounts-grant" role="note"><p><strong>Read-only on ${escapeHtml(machine.label)}.</strong> Removing, disabling, renaming and choosing the default need manage access. Run this on ${escapeHtml(machine.label)}, then open the link it prints here:</p><div class="accounts-login"><code>${escapeHtml(command)}</code><button type="button" data-grant-command="${escapeHtml(command)}">Copy command<span class="sr-only"> for ${escapeHtml(machine.label)}</span></button></div></div>`;
   }
 
-  /** The readings a row draws: an explicit check's, else the listed ones. Both come from the same reader. */
   private shown(machine: AccountsMachine, account: AccountRow): WindowReading[] {
     const checked = this.usageChecks.result(machine.id, account.key);
     return checked ? readings(checked.windows, checked.observed_at, Date.now(), checked.usage_source, checked.usage_last_read_at)
       : readings(account.windows, account.usage_observed_at, Date.now(), account.usage_source, this.catalogs.get(machine.id)?.quota_source?.last_read_at);
   }
 
-  /** Other paired machines holding the same login, by provider and login name. */
   private elsewhere(machine: AccountsMachine, account: AccountRow): string[] {
     if (oneAccount(account) || account.duplicate_of) return [];
     return this.host.machines().filter(other => other.id !== machine.id && this.catalogs.get(other.id)?.accounts.some(row => row.provider === account.provider && row.display_name === account.display_name && !row.duplicate_of)).map(other => other.label);
   }
 
-  /** One ledger row: identity and actions, then the two windows on the shared grid. */
   private card(machine: AccountsMachine, account: AccountRow, manage: boolean, accounts: readonly AccountRow[], next: boolean, shown: WindowReading[], reason: PickReason | undefined, gatewayAuthoritative: boolean): string {
     const attrs = `data-machine="${escapeHtml(machine.id)}" data-account="${escapeHtml(account.key)}"`;
     const grok = account.provider === "grok", antigravity = account.provider === "antigravity";
@@ -388,7 +364,6 @@ export class AccountsSheet {
     input.focus(); input.select();
   }
 
-  /** One confirmation removes every stale or duplicate copy this pairing may remove. */
   private beginCleanup(machine: AccountsMachine): void {
     const cleanup = (this.catalogs.get(machine.id)?.accounts ?? []).filter(row => needsCleanup(row) && row.capabilities.remove === null);
     if (!machine.scopes.includes("factory-manage") || !cleanup.length) return;
@@ -426,7 +401,7 @@ export class AccountsSheet {
     this.notice("Changing account…");
     let success = false;
     try { for (const change of changes) await this.host.change(machine.id, change); success = true; }
-    catch { /* A refusal may follow a partial disk change: always invalidate. */ }
+    catch {  }
     this.host.changed(machine.id);
     this.pending = false;
     this.editor().querySelectorAll<HTMLButtonElement>("button").forEach(button => button.disabled = false);
@@ -437,7 +412,6 @@ export class AccountsSheet {
     this.clearEditor();
     this.editor().querySelectorAll<HTMLButtonElement>("button").forEach(button => button.disabled = false);
     this.notice(success ? (changes.length > 1 ? `Removed ${changes.length} accounts.` : "Account updated.") : "Could not verify the complete change. The list has been refreshed; check the account on the machine before trying again.");
-    // Re-render all rows to restore their capability-derived disabled states.
     for (const [id, catalog] of this.catalogs) {
       const current = this.host.machines().find(item => item.id === id);
       if (current) { const body = this.machineBody(id); if (body) this.render(current, body, catalog); }

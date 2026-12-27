@@ -1,34 +1,13 @@
-/**
- * Swipe-to-dismiss for a thread card on a touch screen (cas-16eed): a failed
- * send or the pinned question slides off sideways under the finger.
- *
- * - Touch and pen only. A mouse drag stays text selection; desktop and
- *   keyboard users have the card's own Dismiss button.
- * - The gesture engages only once the finger has moved mostly sideways, so a
- *   vertical scroll through the thread is never captured. The card declares
- *   `touch-action: pan-y` in CSS so the browser keeps vertical panning and
- *   hands horizontal movement to us.
- * - Past the threshold (a third of the card, at least 72px) release
- *   dismisses; short of it the card settles back.
- * - Under reduced motion the card does not follow the finger and does not
- *   slide out: a swipe past the threshold dismisses at once.
- * - A swipe that engaged swallows the click that follows it, so a swipe that
- *   starts on a chip never also presses it.
- */
-
 export const SWIPE_ENGAGE_PX = 12;
 export const SWIPE_MIN_PX = 72;
 export const SWIPE_FRACTION = 1 / 3;
 const EXIT_MS = 160;
 
 export interface SwipeDismissOptions {
-  /** Called once the card should leave. */
   onDismiss: () => void;
-  /** True when the reader asked for reduced motion; read at gesture time. */
   reducedMotion?: () => boolean;
 }
 
-/** The distance a release must travel to dismiss a card of this width. */
 export function swipeThreshold(width: number): number {
   return Math.max(SWIPE_MIN_PX, width * SWIPE_FRACTION);
 }
@@ -37,7 +16,6 @@ export function prefersReducedMotion(view: Window | null | undefined): boolean {
   return view?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
 
-/** Bind the gesture to `element`. Returns the unbind. */
 export function bindSwipeDismiss(element: HTMLElement, options: SwipeDismissOptions): () => void {
   let start: { id: number; x: number; y: number } | undefined;
   let engaged = false;
@@ -63,12 +41,9 @@ export function bindSwipeDismiss(element: HTMLElement, options: SwipeDismissOpti
       event.preventDefault(); event.stopPropagation();
     };
     element.addEventListener("click", suppressedClick, { capture: true });
-    // Nothing clicked after all: stop swallowing once this gesture's click would have landed.
     clickDeadline = setTimeout(clearClickSuppression, 400);
   };
   const down = (event: PointerEvent) => {
-    // A fresh press is a different gesture, even when a swiped card has just
-    // been restored. Only the swipe's own compatibility click is suppressed.
     clearClickSuppression();
     if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
     if (!event.isPrimary || start) return;
@@ -81,7 +56,6 @@ export function bindSwipeDismiss(element: HTMLElement, options: SwipeDismissOpti
     const y = event.clientY - start.y;
     if (!engaged) {
       if (Math.abs(x) < SWIPE_ENGAGE_PX) return;
-      // Mostly vertical: this is a scroll, not a swipe. Let it go.
       if (Math.abs(x) < Math.abs(y) * 1.5) { start = undefined; return; }
       engaged = true;
       element.dataset.swiping = "true";

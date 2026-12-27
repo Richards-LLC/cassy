@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Serve a verified production snapshot built from this source tip. The journey
-// producer supplies its manifest; standalone named journeys build one here.
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, fstatSync } from 'node:fs';
@@ -23,11 +21,6 @@ if (!Number.isInteger(port) || port <= 0) {
   console.error('serve-dist: pass the port (playwright.config.ts picks this checkout\'s own; see e2e/checkout-ports.mjs)');
   process.exit(2);
 }
-// cas-5873: Playwright launches this server in its own process group with a
-// stdin pipe and reaps that group only from its own orderly exit. A runner
-// killed while cancelling leaves the group listening on this checkout's port,
-// so the next run fails EADDRINUSE. The pipe closes whenever the runner dies,
-// however it dies, so end with it, as Vite's fixture server already does.
 const stdin = fstatSync(0);
 if (stdin.isFIFO() || stdin.isSocket()) {
   process.stdin.on('end', () => process.exit(0));

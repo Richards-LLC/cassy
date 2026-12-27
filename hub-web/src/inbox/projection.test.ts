@@ -27,8 +27,6 @@ function event(plaintext: unknown, overrides: Partial<InboxEvent> = {}): InboxEv
   };
 }
 
-// The plaintext the hub drain seals (cas-cli operator_inbox/drain.rs
-// `event_plaintext`) around an m263 frozen snapshot.
 function hubTurn(snapshot: Record<string, unknown>) {
   return { type: "cas.operator.turn", v: 1, event_id: "e", session_name: "cas-src-quiet-hawk-74", snapshot };
 }

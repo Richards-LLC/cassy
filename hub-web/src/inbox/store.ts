@@ -1,17 +1,3 @@
-// Durable browser state of the operator inbox (cas-9b7d S1/S3).
-//
-// One IndexedDB database per profile, `cas-operator-inbox-v1`. Each profile
-// is its own device: its own keys, grant, cursor and ACKs; nothing here is
-// shared with or inherited from another installation (contract §8.3).
-//
-// The page commit is the one transaction that matters: the decrypted events
-// of a replay page and the cursor that page proves are written together, and
-// only after it commits does the caller send the persisted ACK (§8.2). A
-// quota or abort error leaves both the cursor and the ACK state unchanged.
-//
-// `MemoryInboxStore` implements the same contract for unit tests; the
-// IndexedDB implementation is exercised by real-Chromium journeys.
-
 import type { SigningKey } from "./pop";
 import type { Grant } from "./wire";
 
@@ -21,7 +7,6 @@ export interface InboxIdentity {
   deviceId: string;
   grant: Grant;
   signingKey: SigningKey;
-  /** Device encryption key pair (private half non-extractable). */
   encryption: CryptoKeyPair;
   feedGeneration: string;
   enrolledAt: string;
@@ -49,7 +34,6 @@ export interface EpochKey {
   feedGeneration: string;
   epoch: string;
   status: string;
-  /** Raw 65-byte epoch public key from the verified manifest. */
   publicRaw: Uint8Array;
   pair: CryptoKeyPair;
 }
@@ -70,10 +54,8 @@ export interface InboxEvent {
   digest: string;
   storedAt: string;
   expiresAt: string;
-  /** Decrypted plaintext JSON; null unless `verification === "verified"`. */
   plaintext: unknown;
   verification: EventVerification;
-  /** Closed local reason when not verified; never rendered as content. */
   failure: string | null;
   acked: boolean;
 }
@@ -87,12 +69,9 @@ export interface ExpiredInterval {
 export interface FeedCursor {
   accountId: string;
   feedGeneration: string;
-  /** Highest sequence covered locally (events stored or intervals recorded). */
   cursor: string;
   acceptedExpiredThrough: string | null;
-  /** Gaps this device accepted; shown as "History expired" markers. */
   expired: ExpiredInterval[];
-  /** Highest cursor the cloud has acknowledged for this device. */
   syncedCursor: string | null;
 }
 
@@ -123,11 +102,8 @@ export interface QueuedCommand {
   hubId: string;
   projectId: string;
   sessionId: string;
-  /** Readable session name, local only (sealed inside the ciphertext). */
   sessionName: string;
-  /** The exact request body, sealed once; every retry sends these bytes. */
   request: Record<string, unknown> | null;
-  /** Plaintext shown locally until the history event replays. */
   body: string;
   historyEventId: string;
   state: CommandState;
@@ -140,11 +116,8 @@ export interface PageCommit {
   accountId: string;
   feedGeneration: string;
   events: InboxEvent[];
-  /** Intervals this page proved expired (already validated). */
   intervals: ExpiredInterval[];
-  /** The page's `next_cursor`. */
   cursor: string;
-  /** Set when a 410 gap was accepted before this page. */
   acceptedExpiredThrough?: string;
 }
 
@@ -154,13 +127,11 @@ export interface InboxStore {
   loadPending(): Promise<PendingEnrollment | null>;
   savePending(pending: PendingEnrollment | null): Promise<void>;
 
-  /** Replace this generation's epoch keys; refuses a lower policy version (§6.2). */
   saveEpochKeys(accountId: string, feedGeneration: string, policyVersion: string, keys: EpochKey[]): Promise<void>;
   epochKey(accountId: string, feedGeneration: string, epoch: string): Promise<EpochKey | null>;
   policyVersion(accountId: string): Promise<string | null>;
 
   loadCursor(accountId: string, feedGeneration: string): Promise<FeedCursor | null>;
-  /** Atomically store page events (deduplicated by event ID) and advance the cursor. */
   commitPage(page: PageCommit): Promise<{ stored: InboxEvent[] }>;
   markSynced(accountId: string, feedGeneration: string, cursor: string): Promise<void>;
   markAcked(accountId: string, eventIds: string[]): Promise<void>;
@@ -173,7 +144,6 @@ export interface InboxStore {
   saveCommand(command: QueuedCommand): Promise<void>;
   commands(accountId: string): Promise<QueuedCommand[]>;
 
-  /** Remove everything owned by the account (sign-out, revoke, reset). */
   wipe(accountId: string): Promise<void>;
 }
 
@@ -187,7 +157,6 @@ export function maxDecimal(a: string, b: string): string {
   return compareDecimal(a, b) >= 0 ? a : b;
 }
 
-// --------------------------------------------------------------- in memory
 
 export class MemoryInboxStore implements InboxStore {
   identity: InboxIdentity | null = null;
@@ -198,7 +167,6 @@ export class MemoryInboxStore implements InboxStore {
   private readonly stored = new Map<string, InboxEvent>();
   private readonly marks = new Map<string, ReadMark>();
   private readonly queued = new Map<string, QueuedCommand>();
-  /** Fail the next page commit (quota simulation). */
   failNextCommit: Error | null = null;
 
   async loadIdentity() {
@@ -317,7 +285,6 @@ export class MemoryInboxStore implements InboxStore {
   }
 }
 
-// --------------------------------------------------------------- IndexedDB
 
 const DB_NAME = "cas-operator-inbox-v1";
 const DB_VERSION = 1;
@@ -367,7 +334,6 @@ export class IndexedDbInboxStore implements InboxStore {
       };
       request.onsuccess = () => {
         const db = request.result;
-        // Another tab upgraded or deleted the database: drop this handle.
         db.onversionchange = () => {
           db.close();
           this.db = null;
@@ -382,7 +348,6 @@ export class IndexedDbInboxStore implements InboxStore {
     return this.db;
   }
 
-  /** Run `work` in one transaction and resolve only after it commits. */
   private async tx<T>(names: StoreName[], mode: IDBTransactionMode, work: (tx: IDBTransaction) => Promise<T> | T): Promise<T> {
     const db = await this.open();
     const tx = db.transaction(names, mode, { durability: "strict" } as IDBTransactionOptions);
@@ -398,7 +363,6 @@ export class IndexedDbInboxStore implements InboxStore {
       try {
         tx.abort();
       } catch {
-        /* already finished */
       }
       await done.catch(() => undefined);
       throw error;

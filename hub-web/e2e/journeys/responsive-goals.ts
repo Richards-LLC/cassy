@@ -3,11 +3,7 @@ import { isPhoneLayout } from "../../src/viewport";
 import { expect, type Journey } from "./journey";
 import { ATLAS, STUDIO, PELICAN, OTTER } from "./world";
 
-/** Match the product's real layout, including a rotated touch device. */
 export async function phoneLayout(page: Page): Promise<boolean> {
-  // Before navigation a mobile about:blank has the default 980px layout
-  // viewport. Use the configured viewport and the product's same predicate;
-  // after the meta viewport loads these are the actual CSS dimensions.
   const viewport = page.viewportSize()!;
   return isPhoneLayout({ ...viewport, coarsePointer: await page.evaluate(() => matchMedia("(pointer: coarse)").matches) });
 }
@@ -32,8 +28,6 @@ export async function openConversation(page: Page, project: string): Promise<voi
 export async function declaredChoice(page: Page, name: string): Promise<Locator> {
   const choice = page.getByRole("button", { name, exact: true }).filter({ visible: true });
   const expand = page.locator(".pinned-expand").filter({ visible: true });
-  // Wait for the arriving question's actual control, whether its declared
-  // choice is in flow or its phone card is folded beside a focused composer.
   await expect(choice.or(expand).first()).toBeVisible();
   if (!await choice.isVisible()) await activate(page, expand);
   await expect(choice).toBeVisible();

@@ -27,7 +27,6 @@ const loaded = () => frame.dispatchEvent(new Event("load"));
 const answer = (work: number, frames = 60) => channels[0]!.port2.postMessage({ scene: "pong", frames, work });
 const lastState = () => sent.filter(message => message.scene === "state").at(-1);
 const signals = () => sent.filter(message => message.scene === "signal");
-/** One heartbeat interval later, answered with `work` ms spent drawing. */
 const beat = (work: number) => { vi.advanceTimersByTime(1000); answer(work); };
 
 beforeEach(() => {
@@ -77,7 +76,6 @@ it("holds the scene in an inert script-only frame and tells it when to stand sti
   root.dataset.scheme = "dark";
   await vi.advanceTimersByTimeAsync(0);
   expect(lastState()).toMatchObject({ dark: true });
-  // Tank Mode hides the panels: the scene is told it has the whole page, and told again when they return.
   root.toggleAttribute("data-ambient", true);
   await vi.advanceTimersByTimeAsync(0);
   expect(lastState()).toMatchObject({ ambient: true });
@@ -156,7 +154,6 @@ it("ignores a scene trying to drive Commander with messages to its parent", asyn
 
 it("allows a 16 MiB bundle to load over a paired link, then enforces the normal heartbeat", () => {
   mount(false, true);
-  // 16 MiB as base64 over 20 Mbit/s takes about nine seconds.
   vi.advanceTimersByTime(10_000);
   expect(suspended).not.toHaveBeenCalled();
   loaded();
@@ -211,7 +208,6 @@ it("transfers once, ignores window pongs even before another load, and removes a
   loaded();
   beat(5);
   const windowMessages = vi.mocked(frame.contentWindow!.postMessage);
-  // The WindowProxy survives navigation; a document that never finishes loading has no port.
   for (let i = 0; i < 3; i++) {
     window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, origin: "null", data: { scene: "pong", frames: 60, work: 0 } }));
     layer!.setNeedsYou(i + 1);

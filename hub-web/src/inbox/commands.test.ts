@@ -1,6 +1,3 @@
-// cas-9b7d S4 device side: offline operator messages against the contract
-// double. The machine side (reserve, admit once, receipt) is Rust,
-// cas-cli/src/hub/operator_inbox/commands.rs.
 
 import { describe, expect, it, vi } from "vitest";
 import { OperatorCloudDouble } from "../../test/operator-cloud-double";
@@ -72,7 +69,6 @@ describe("offline operator messages (§10)", () => {
     continueSeal.release();
     const [queued] = await Promise.all([queueing, replaying]);
 
-    // The machine can open exactly this command with its own key and IDs.
     const stored = cloud.commands.get(queued.commandId)!;
     const plain = await openCommand(machineKeys, b64urlDecode(stored.machineCiphertext, "ct"), {
       accountId: cloud.accountId,
@@ -86,7 +82,6 @@ describe("offline operator messages (§10)", () => {
     });
     expect(JSON.parse(new TextDecoder().decode(plain))).toMatchObject({ body: "Ship it once soundwave is back", session_name: SESSION_NAME });
 
-    // Every other device sees the sent message through the feed.
     const desktop = await device(cloud, "desktop", []);
     const machines = async () => ({ has: () => true });
     await replayRound({ client: desktop.client, store: desktop.store, issuer: desktop.issuer, identity: desktop.identity, machines, refreshKeys: desktop.refreshKeys });
@@ -97,7 +92,6 @@ describe("offline operator messages (§10)", () => {
     cloud.acceptCommand(queued.commandId);
     const [synced] = await syncCommands(phone.context);
 
-    // This replay began during sealing but resumes after the accepted receipt.
     continueSync.release();
     const [stale] = await delayedSync;
     expect(queued.state).toBe("pending_machine");

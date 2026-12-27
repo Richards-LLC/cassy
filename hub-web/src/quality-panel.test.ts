@@ -36,7 +36,6 @@ it("opens a release's merged deliveries and friction, with recorded links, from 
   expect(records.querySelector<HTMLAnchorElement>('[data-reference] a')!.href).toBe("https://github.com/Richards-LLC/cassy/issues/900");
   expect(document.activeElement).toBe(records.querySelector("#quality-records-title"));
 
-  // A window the merge record does not cover lists no merges rather than a partial count.
   document.querySelector<HTMLButtonElement>('.quality-rubric [data-quality-release="0"]')!.click();
   expect(records.querySelectorAll("[data-task]")).toHaveLength(0);
 });

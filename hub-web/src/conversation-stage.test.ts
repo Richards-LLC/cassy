@@ -16,7 +16,6 @@ import type { OperatorReply, OperatorTurnKind } from "./types";
 
 const styles = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "styles.css"), "utf8");
 
-/** The open conversation's shell with an empty grid in its pane slot, as render() builds it. */
 function openShell(): HTMLElement {
   const grid = document.createElement("section");
   grid.id = "conversation-stage";
@@ -39,11 +38,8 @@ describe("the thread mounts straight into the stage (cas-f285)", () => {
     expect(slot.parentElement).toBe(grid);
     expect([...grid.children]).toEqual([slot]);
     expect(slot.contains(view.element)).toBe(true);
-    // Nothing hidden, inert or aria-hidden sits above the thread.
     expect(view.element.closest("[hidden], [inert], [aria-hidden='true']")).toBeNull();
-    // No pane card, terminal mount or canvas anywhere in the shell.
     expect(document.querySelector(".pane-host, .pane, .terminal-mount, canvas")).toBeNull();
-    // A heartbeat re-run keeps the same node: the thread is never remounted.
     expect(ensureConversationStage(grid)).toBe(slot);
     expect(slot.contains(view.element)).toBe(true);
   });
@@ -120,7 +116,6 @@ it("preserves literal emoji text in sent bubbles, list drafts and waiting questi
 describe("only real asks and blockers wait on the operator (cas-0546 condition 3)", () => {
   beforeEach(() => { document.body.replaceChildren(); });
 
-  /** The events the fleet-wide Attention feed used to surface. */
   function lifecycleAttention() {
     const base = { machineId: "atlas-linux", machineLabel: "Atlas · Linux", session: "cas-src-patient-pelican-9", createdAt: "2026-10-05T09:00:00Z" };
     return [
@@ -133,12 +128,10 @@ describe("only real asks and blockers wait on the operator (cas-0546 condition 3
 
   it("never counts awaiting-merge or lifecycle events as waiting on the operator", () => {
     const history = new ConversationHistory();
-    // A supervisor status about a merge is a turn to read, not a question.
     history.reply(said(1, "status", "cas-1999 is awaiting merge; the daemon restarted and a worker stopped."), at(9, 0));
     const attention = lifecycleAttention();
     expect(waitingOnOperator(history)).toBe(0);
     expect(waitingOnOperator(undefined)).toBe(0);
-    // The rail shows them as attention, and keeps "Waiting on you" closed.
     expect(contextSections({ history, progress: true, attention: attention.length })).toEqual(["progress", "attention"]);
 
     document.body.append(arrangeConversationShell(document, { selected: true, supervisor: "patient-pelican-9", projectDir: "/projects/cas-src", host: "Atlas · Linux", loaded: true, paired: true }, { attention: Object.assign(document.createElement("section"), { id: "attention-panel" }) }));
@@ -148,7 +141,6 @@ describe("only real asks and blockers wait on the operator (cas-0546 condition 3
     expect(waitingSection.hidden).toBe(true);
     expect(waitingSection.querySelectorAll("li")).toHaveLength(0);
     expect(document.querySelector<HTMLElement>('[data-section="attention"]')!.hidden).toBe(false);
-    // Nothing visible or spoken calls them "needs you" or "waiting on you".
     const rail = document.querySelector<HTMLElement>(".conversation-context")!;
     const visible = [...rail.querySelectorAll<HTMLElement>("[data-section]")].filter((section) => !section.hidden).map((section) => section.textContent ?? "").join(" ");
   });
@@ -207,7 +199,6 @@ it("ends the thread, row and composer together after the supervisor exits, namin
   expect(container.textContent).toBeTruthy();
   expect(container.textContent).not.toContain("Working");
   const session = { name: "s", supervisor: "patient-pelican-9", workers: ["worker-c"], liveness: "stale_metadata" as const, ended };
-  // A surviving worker host cannot reopen the exited conversation.
   const host = { name: "remote", supervisor: session.supervisor, workers: session.workers, liveness: "live" as const,
     worker_host: { machine: "atlas", session: session.name, name: session.supervisor } };
   expect(visibleCatalog([session, host])).toEqual([]);

@@ -123,7 +123,6 @@ describe("F3: storage failure after the hub consumed the invitation", () => {
     await expect(attempt).rejects.toBeInstanceOf(PairingStorageError);
     await expect(attempt).rejects.toThrow(PairingStorageError);
 
-    // Nothing was staged, so there is nothing to roll back.
     expect(rollback).not.toHaveBeenCalled();
   });
 

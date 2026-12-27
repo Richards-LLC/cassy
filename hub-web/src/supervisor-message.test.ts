@@ -79,8 +79,6 @@ describe("Cassy Cloud composer send key", () => {
   });
 
   it("never sends the Enter that commits an IME composition", () => {
-    // On a phone keyboard the first Enter of a Japanese or Pinyin composition
-    // commits the candidate; sending there truncates the sentence being typed.
     expect(sendsOnEnter(key({ isComposing: true }))).toBe(false);
     expect(sendsOnEnter(key({ key: "Process" }))).toBe(false);
   });
@@ -110,25 +108,17 @@ describe("Cassy Cloud supervisor send plan", () => {
   });
 
   it("tells a read-only device in plain words to ask the machine's owner for a link that can send", () => {
-    // The default `cas hub pair` invitation grants read-only scopes, so a device
-    // paired by the documented recipe cannot send at all. Silence there reads as
-    // a broken Send button; a scope name or a CLI command is no better for the
-    // person holding the phone, who does not run the machine (cas-b7c0).
     const plan = planSupervisorSend(context({
       scopes: ["machine-read", "session-read", "pane-read"],
       leaseHeldByMe: false,
     }));
     expect(plan).toMatchObject({ kind: "blocked", block: "missing-scope" });
     if (plan.kind !== "blocked") return;
-    // cas-a56c (QA F02): a fact about this pairing keeps its neutral tone when Send is tapped.
     expect(sendBlockTone(plan.block)).toBe("info");
     expect(sendBlockTone("no-supervisor")).toBe("error");
   });
 
   it("reports a device that can never send before it reports an empty draft", () => {
-    // The Send button is rendered from this verdict while the composer is still
-    // empty. Answering "type a message first" there hides the only fact that
-    // matters: this device is refused whatever it types.
     const plan = planSupervisorSend(context({ text: "", scopes: ["machine-read", "session-read", "pane-read"] }));
     expect(plan).toMatchObject({ kind: "blocked", block: "missing-scope" });
     expect(planSupervisorSend(context({ text: "", session: undefined })))

@@ -91,8 +91,6 @@ describe("atomic Commander journal", () => {
         const snapshot = await peer.read(scope);
         if (snapshot.sends[0]?.state === "sending") {
           observedClaim = true;
-          // The real onChange path sees the durable claim before the socket
-          // readiness check returns false, and removes its in-memory queue.
           expect(history.synchronizePending(snapshot.sends, 1_010)).toEqual([]);
           expect(history.pendingSends()[0].state).toBe("sending");
         }
@@ -138,7 +136,7 @@ describe("atomic Commander journal", () => {
       tx.oncomplete = () => { database.close(); resolve(read.result); };
     }; });
     expect(JSON.stringify(records)).not.toContain(item.text);
-    expect(records).toHaveLength(1); // Retain the reference fence, never the text.
+    expect(records).toHaveLength(1);
     let writes = 0;
     expect(await make().dispatch(scope, item.id, fence, () => { writes++; return true; })).toBe("unconfirmed");
     expect(writes).toBe(0);
@@ -149,7 +147,7 @@ describe("atomic Commander journal", () => {
     await a.reconcile(scope, [], [item], fence);
     let writes = 0;
     await a.dispatch(scope, item.id, fence, () => { writes++; return true; });
-    timeout(); // An explicit uncertain retry waits for the receipt deadline.
+    timeout();
     expect(await a.retry(scope, item.id, fence, item)).toBe("kept");
     await a.dispatch(scope, item.id, fence, () => { writes++; return true; });
     expect(await a.refuse(scope, item.id, fence, "late old refusal", true)).toBe("stale");
@@ -169,8 +167,6 @@ describe("atomic Commander journal", () => {
     await a.dispatch(scope, cancelled.id, fence, () => true);
     expect(await a.refuse(scope, cancelled.id, fence, "unavailable", true)).toBe("held");
     expect(await a.cancel(scope, cancelled.id)).toBe(true);
-    // Even after reading the terminal revision, stale non-held captions must
-    // not restore the private payload or make a reference dispatchable.
     await b.read(scope);
     await b.reconcile(scope, [cancelled], [{ ...cancelled, state: "unconfirmed" }], fence);
     expect((await b.read(scope)).sends).toEqual([]);
@@ -234,7 +230,7 @@ describe("atomic Commander journal", () => {
     await a.reconcile(scope, [], [item], fence);
     await a.dispatch(scope, item.id, fence, () => true);
     await b.read(scope);
-    timeout(); // An explicit uncertain retry waits for the receipt deadline.
+    timeout();
     const retries = await Promise.all([a.retry(scope, item.id, fence, item), b.retry(scope, item.id, fence, item)]);
     expect(retries.filter(value => value === "kept")).toHaveLength(1);
     expect((await a.read(scope)).sends[0].id).toBe(item.id);
@@ -246,10 +242,8 @@ describe("atomic Commander journal", () => {
     await a.reconcile(scope, [], [item], fence);
     await a.dispatch(scope, item.id, fence, () => true);
     peerHistory.restorePending((await b.read(scope)).sends, 1_000);
-    timeout(); // An explicit uncertain retry waits for the receipt deadline.
+    timeout();
     expect(await a.retry(scope, item.id, fence, item)).toBe("kept");
-    // The broadcast refreshes this tab's observed revision, but its existing
-    // unconfirmed bubble is still present when caption persistence runs.
     const snapshot = await b.read(scope);
     peerHistory.synchronizePending(snapshot.sends, 1_000, snapshot.receipts);
     await b.reconcile(scope, snapshot.sends, peerHistory.pendingSends(), fence);
@@ -263,7 +257,7 @@ describe("atomic Commander journal", () => {
     const item = send("shared");
     await a.reconcile(scope, [], [item], fence);
     await a.dispatch(scope, item.id, fence, () => true);
-    timeout(); // An explicit uncertain retry waits for the receipt deadline.
+    timeout();
     expect(await a.retry(scope, item.id, fence, item)).toBe("kept");
     let writes = 0;
     expect(await b.dispatch(scope, item.id, fence, () => { writes++; return true; })).toBe("written");
@@ -299,8 +293,6 @@ describe("atomic Commander journal", () => {
     const item = send("shared");
     await a.reconcile(scope, [], [item], fence);
     history.restorePending((await a.read(scope)).sends, 1_000);
-    // main.ts captures a held History snapshot before dispatch; a broadcast
-    // can refresh the persisted/observed journal revision before it commits.
     const staleCaption = history.pendingSends();
     let writes = 0;
     await a.dispatch(scope, item.id, fence, () => { writes++; return true; });
@@ -461,7 +453,6 @@ describe("atomic Commander journal", () => {
     const stored = (await reload.read(scope)).replies;
     expect(stored).toHaveLength(1);
     expect(stored[0].reply.message).toBe("Reply");
-    // An unstored note is never acknowledged, so the machine would send it forever.
     expect(await a.persistReply(scope, { ...reply, notification_id: 9_001, reply_to: null, kind: "progress" }, fence)).toBe(true);
   });
   it("a reply waiting behind a busy writer commits before authorizing ACK even after five seconds (cas-c641)", async () => {
@@ -547,7 +538,6 @@ describe("journal privacy and immutable replay", () => {
   });
   it("live/history defaults dedupe but changed attachments cannot authorize an ACK", async () => {
     const { a } = journals(); expect(await a.persistReply(scope, reply, fence)).toBe(true);
-    // Live absent Option<String> is null; history omits it.
     const live = JSON.parse(JSON.stringify({ ...reply, kind: "answer", attachments: [], operator_label: null }));
     expect(await a.persistReply(scope, live, fence)).toBe(true);
     expect(await a.persistReply(scope, { ...reply, operator_label: 17 } as unknown as typeof reply, fence)).toBe(false);
@@ -574,7 +564,6 @@ describe("journal privacy and immutable replay", () => {
     const reload = make();
     expect((await reload.read(scope)).replies.map(row => row.reply.message)).toEqual(["Reply"]);
     expect((await a.read(scope)).replies).toHaveLength(1);
-    // Scope discovery is another entry point before the thread restores.
     await seedRows(db, { replies: oldRows.map(row => ({ ...row, scope: { ...scope, session: "notice-only" },
       key: JSON.stringify([JSON.stringify([scope.hub, scope.baseUrl, scope.device, "notice-only"]), row.reply.notification_id]) })) });
     expect(await reload.scopes({ id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device } as never)).toEqual([scope]);
@@ -587,9 +576,7 @@ describe("journal privacy and immutable replay", () => {
   });
   it("the newly committed reply remains durable at the cap even when all timestamps tie", async () => {
     const { a, db, make } = journals();
-    await a.read(scope); // Open the real schema before the batched fixture write.
-    // cas-694f: seed the existing cap once, instead of revalidating the growing
-    // journal in 400 separate persistReply transactions. The boundary write below stays real.
+    await a.read(scope);
     await seedRows(db, { replies: Array.from({ length: 400 }, (_, index) => {
       const notification_id = 101 + index;
       return { key: JSON.stringify([scopeKey(scope), notification_id]), scope,

@@ -7,11 +7,6 @@ export interface BrowserVersions {
   readonly safari: string;
 }
 
-/**
- * "transport" is the subset the hub connection itself needs. The connection
- * layer must refuse only for those: gating a socket on a terminal or dialog
- * API would fail an engine that could still have connected.
- */
 export type BrowserArea = "transport" | "app";
 
 export interface BrowserRequirement {

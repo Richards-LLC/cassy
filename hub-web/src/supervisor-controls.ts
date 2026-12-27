@@ -9,7 +9,6 @@ import type { ControlView, ModelOption, ModelPick, SessionModels } from "./super
 
 function listedModels(models: SessionModels): ModelOption[] { return models.groups.flatMap(group => group.models); }
 
-/** The list row the supervisor is on: its id exactly, or its id with the effort the harness appends. */
 function currentOption(models: SessionModels): ModelOption | undefined {
   const model = models.current.model;
   if (!model) return undefined;
@@ -17,7 +16,6 @@ function currentOption(models: SessionModels): ModelOption | undefined {
     ?? listedModels(models).find(option => model.startsWith(`${option.id}-`) && option.efforts.includes(model.slice(option.id.length + 1)));
 }
 
-/** Reasoning levels offered: the current model's, or for Claude (whose effort is its own command) every level any model lists. */
 function effortChoices(models: SessionModels): string[] {
   const current = currentOption(models);
   if (current) return current.efforts;
@@ -55,7 +53,6 @@ export interface ControlsContext {
   unavailable(): string | undefined;
   sheet(): boolean;
   pick(pick: ModelPick): void;
-  /** Grok prints its plan usage only inside its own session: the one place Usage types a command. */
   readFromHarness(): (() => void) | undefined;
   refreshUsage(): void;
 }
@@ -67,7 +64,6 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return made;
 }
 
-/** The one popover that holds the Model picker and the Usage card, under whichever of its two controls opened it. */
 export class ControlsPanel {
   readonly panel = node("section", "supervisor-controls-panel");
   private view?: ControlView;
@@ -111,11 +107,9 @@ export class ControlsPanel {
     this.panel.hidden = true;
     const anchor = this.anchor;
     this.anchor = undefined;
-    // Focus returns to a control that is drawn: the one that held the card, or whichever opens it now.
     if (restore) (anchor?.getClientRects().length || !this.view ? anchor : this.visibleAnchor(this.view))?.focus({ preventScroll: true });
   }
   dispose(): void { this.close(); this.panel.remove(); }
-  /** After a shell rebuild or a catalog read: draw again under the control that is on screen now. */
   reconcile(): void {
     if (!this.view || this.panel.hidden) return;
     const focused = this.panel.contains(document.activeElement);
@@ -124,10 +118,8 @@ export class ControlsPanel {
     const refocus = (reanchor || redraw) && focused;
     if (reanchor) this.place();
     if (redraw) this.render();
-    // Restore focus after the redraw so watchMenu does not treat it as focus leaving the card.
     if (refocus) this.focusIn();
   }
-  /** After the window or the header changed size: the card stays under a control that is still drawn (a short window draws no pills). */
   follow(): void {
     this.reanchor();
     this.place();
@@ -142,7 +134,6 @@ export class ControlsPanel {
     return true;
   }
   private visibleAnchor(view: ControlView): HTMLElement {
-    // A short desktop header draws no pill or ⋯: Supervisor commands, which opened the card there, holds it.
     const candidates = [...PILL[view], "conversation-more", "conversation-commands"].map(id => document.getElementById(id));
     return candidates.find(item => item?.getClientRects().length) ?? candidates.find(Boolean) ?? document.body;
   }

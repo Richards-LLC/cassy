@@ -1,4 +1,4 @@
-// HPKE envelopes for the Commander operator inbox (cloud wire v1, cas-9b7d).
+// HPKE envelopes for the Commander operator inbox (cloud wire v1).
 //
 // The browser mirror of crates/cas-operator-crypto: the same suite
 // (DHKEM(P-256, HKDF-SHA256) / HKDF-SHA256 / AES-256-GCM, base mode), the same
@@ -50,7 +50,6 @@ export type CryptoFailure =
   | "invalid_key"
   | "open_failed";
 
-/** A refusal with a closed reason; never carries key or plaintext bytes. */
 export class InboxCryptoError extends Error {
   constructor(readonly reason: CryptoFailure, detail: string) {
     super(`${reason}: ${detail}`);
@@ -70,7 +69,6 @@ export function operatorSuite(): CipherSuite {
   return cachedSuite;
 }
 
-// ------------------------------------------------------------- encoding
 
 export function b64urlEncode(bytes: ArrayBuffer | Uint8Array): string {
   const input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -94,18 +92,11 @@ function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
-/** The wire digest: `sha256:` + 64 lowercase hex (contract §4.3). */
 export async function digest(bytes: Uint8Array): Promise<string> {
   return `sha256:${hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource)))}`;
 }
 
-// ------------------------------------------------------------- keys
 
-/**
- * A fresh P-256 key pair whose private half is non-extractable (device
- * encryption key). HPKE opens take the pair, so the public key never has to
- * be derived by exporting the private key.
- */
 export async function generateKeyPair(): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]) as Promise<CryptoKeyPair>;
 }
@@ -140,12 +131,6 @@ const PKCS8_P256_PREFIX = new Uint8Array([
   72, 206, 61, 3, 1, 7, 4, 39, 48, 37, 2, 1, 1, 4, 32,
 ]);
 
-/**
- * Import a raw private scalar with its public point (an epoch key from
- * `/keys/wraps` and the `pk` of its verified manifest) as a pair whose private
- * half is non-extractable. A scalar that does not match `publicRaw` makes every
- * later open fail, because the KEM context binds the recipient public key.
- */
 export async function importPrivateKeyPair(raw: Uint8Array, publicRaw: Uint8Array): Promise<CryptoKeyPair> {
   if (raw.length !== 32) throw new InboxCryptoError("invalid_key", "private key length");
   const publicKey = await importPublicKey(publicRaw);
@@ -166,18 +151,12 @@ export async function exportPublicKey(key: CryptoKey): Promise<Uint8Array> {
   return new Uint8Array(await operatorSuite().kem.serializePublicKey(key));
 }
 
-// ------------------------------------------------------------- HPKE core
 
 export interface HpkeSealed {
   enc: Uint8Array;
   ciphertext: Uint8Array;
 }
 
-/**
- * HPKE base-mode single-shot seal. `ikmEphemeral` pins the ephemeral key for
- * fixtures (the Rust side feeds the same 32 bytes to its sender); production
- * callers omit it.
- */
 export async function seal(
   recipient: CryptoKey,
   info: string,
@@ -242,7 +221,6 @@ async function aesGcmOpen(key: Uint8Array, nonce: Uint8Array, ciphertext: Uint8A
   }
 }
 
-// ------------------------------------------------------------- cloud §6.4, §5.1
 
 export interface EpochWrapIds {
   accountId: string;
@@ -255,11 +233,6 @@ export function epochWrapAad(ids: EpochWrapIds): string {
   return `${ids.accountId}|${ids.feedGeneration}|${ids.epoch}|${ids.deviceId}`;
 }
 
-/**
- * Open a `/keys/wraps` entry with the device encryption key. `epochPublic` is
- * the `pk` of the entry's verified manifest. Returns the epoch key pair
- * (private half non-extractable); the raw scalar never leaves this function.
- */
 export async function openEpochWrap(
   deviceKey: CryptoKey | CryptoKeyPair,
   wrap: { enc: string; ct: string },
@@ -280,7 +253,6 @@ export async function openEpochWrap(
   }
 }
 
-/** Open the enrollment `encryption_key_check`; returns base64url plaintext. */
 export async function openEnrollmentCheck(
   deviceKey: CryptoKey | CryptoKeyPair,
   check: { enc: string; ct: string },
@@ -296,7 +268,6 @@ export async function openEnrollmentCheck(
   return b64urlEncode(plain);
 }
 
-// ------------------------------------------------------------- envelopes
 
 interface WrappedEnvelope {
   v: 1;
@@ -342,7 +313,6 @@ async function sealWrapped(
   if (randomness.nonce.length !== NONCE_LEN) throw new InboxCryptoError("malformed", "nonce");
   const wrapped = await seal(epochPublic, spec.keyInfo, randomness.contentKey, spec.aad, randomness.ikmEphemeral);
   const ct = await aesGcmSeal(randomness.contentKey, randomness.nonce, plaintext, spec.aad);
-  // Literal key order is the wire order (matches serde field order in Rust).
   const envelope: WrappedEnvelope = {
     v: 1,
     alg: spec.alg,
@@ -399,7 +369,6 @@ async function openWrapped(spec: WrappedSpec, epochSecret: CryptoKey | CryptoKey
   }
 }
 
-// --------------------------------------------- observer envelope (§7.4)
 
 export interface ObserverIds {
   accountId: string;
@@ -422,7 +391,6 @@ export async function openObserverNotice(epochSecret: CryptoKey | CryptoKeyPair,
   return openWrapped(observerSpec(ids), epochSecret, envelope);
 }
 
-/** Reproduce a cloud observer notice byte-for-byte (fixture parity only). */
 export async function sealObserverNoticeWith(
   epochPublic: CryptoKey,
   plaintext: Uint8Array,
@@ -432,7 +400,6 @@ export async function sealObserverNoticeWith(
   return sealWrapped(observerSpec(ids), epochPublic, plaintext, randomness);
 }
 
-// --------------------------------------------- session event envelope (D3)
 
 export interface EventIds {
   accountId: string;
@@ -475,7 +442,6 @@ export async function openEvent(epochSecret: CryptoKey | CryptoKeyPair, envelope
   return openWrapped(eventSpec(ids), epochSecret, envelope);
 }
 
-// --------------------------------------------- command envelope (D4)
 
 export interface CommandIds {
   accountId: string;

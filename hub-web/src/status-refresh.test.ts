@@ -10,7 +10,6 @@ it("keeps the newer phase after slow-then-fast status reads, including an older 
     let resolve!: (value: string) => void;
     let reject!: () => void;
     const slow = refresh.request("machine:session", () => new Promise<string>((yes, no) => { resolve = yes; reject = () => no(new Error("old read")); }), received, failed);
-    // Other sessions have independent reads.
     await refresh.request("machine:other", async () => "Waiting on you", received, failed);
     await refresh.request("machine:session", async () => "Compacted", received, failed);
     if (rejected) reject(); else resolve("Compacting");

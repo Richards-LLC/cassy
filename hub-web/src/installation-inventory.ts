@@ -15,14 +15,12 @@ export interface InstallationSummary {
   revoked_at: string | null;
   account_enrollment: AccountEnrollment;
 }
-/** Plain words for the Account row (cas-4634: verified by the hub, never a label). */
 export function accountEnrollmentLabel(enrollment: AccountEnrollment | undefined): string {
   if (!enrollment || enrollment.state === "unenrolled") return "Not in an operator inbox";
   return "In your operator inbox";
 }
 interface InstallationClient { request<T>(method: string, path: string): Promise<T> }
 
-/** Relative words lead; the full time uses this browser's locale and zone. */
 function installationTime(doc: Document, value: string): HTMLElement {
   const timestamp = Date.parse(value);
   if (!Number.isFinite(timestamp)) {
@@ -30,8 +28,6 @@ function installationTime(doc: Document, value: string): HTMLElement {
   }
   const time = doc.createElement("time"); time.dateTime = value; time.dataset.testid = "installation-time";
   time.title = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hour12: true }).format(timestamp);
-  // A machine clock can lead this browser's. Activity cannot be in the
-  // future; retain the exact timestamp in the title and Technical details.
   const seconds = Math.min(0, (timestamp - Date.now()) / 1_000);
   const unit = Math.abs(seconds) >= 86_400 ? "day" : Math.abs(seconds) >= 3_600 ? "hour" : "minute";
   const size = unit === "day" ? 86_400 : unit === "hour" ? 3_600 : 60;
@@ -45,7 +41,6 @@ function detailRow(doc: Document, list: HTMLElement, label: string, value: strin
   return detail;
 }
 
-/** Exact-ID consent is kept beside the inventory. Removing a local catalog is separate. */
 export async function openInstallationInventory(doc: Document, machine: StoredMachine, client: InstallationClient, onOwnRevoke: () => Promise<void>): Promise<void> {
   const dialog = doc.createElement("dialog");
   dialog.className = "installation-inventory";
@@ -53,20 +48,15 @@ export async function openInstallationInventory(doc: Document, machine: StoredMa
   const body = doc.createElement("section"); body.className = "installation-inventory-body";
   const title = doc.createElement("h2"); title.id = "installation-inventory-title"; title.textContent = `${machine.label} browser installations`;
   const lead = doc.createElement("p"); lead.textContent = "Re-pairing updates this browser's installation. Revoke only the device you recognize.";
-  // The one status line is in the sheet from the start and empty: the result is
-  // written into it, and "Loading" is plain text in the list, not announced.
   const status = doc.createElement("p"); status.setAttribute("role", "status");
   const say = (text: string) => announceTo(status, text, { repeat: true });
   const list = doc.createElement("div"); list.className = "installation-inventory-list";
   const actions = doc.createElement("div"); actions.className = "dialog-actions";
   const close = doc.createElement("button"); close.type = "button"; close.textContent = "Close";
   close.onclick = () => { dismissModal(dialog); }; actions.append(close);
-  // The actions are the sheet's footer, after the scrolling body, so nothing
-  // (a wrapped intro's Revoke) can scroll under Close (cas-205e QA F01).
   body.append(title, lead, status, list); dialog.append(body, actions); doc.body.append(dialog);
   openModal(dialog);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
-  // cas-0dcf: a failed list says which list failed, in a sentence, and offers Retry.
   const retry = doc.createElement("button"); retry.type = "button"; retry.textContent = "Retry";
   retry.onclick = () => { retry.remove(); void load(); };
   const load = async () => { say(""); list.textContent = "Loading installations…"; try {
@@ -121,7 +111,6 @@ export async function openInstallationInventory(doc: Document, machine: StoredMa
   await load();
 }
 
-/** A connection reason ("the machine refused …") read on its own, as a sentence. */
 function sentence(reason: string): string {
   const text = reason.trim();
   return text ? `${text[0]!.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}` : "";

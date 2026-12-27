@@ -17,18 +17,15 @@ export interface TeamSnapshot {
   readonly actions: readonly OperatorAction[];
   readonly stale?: string;
   readonly unavailable?: string;
-  /** The project's crown, when a hub reports one. */
   readonly crown?: ProjectCrown;
 }
 
-/** The avatar dot repeats the pill's state as a mark; the pill still says it in words. */
 const LANE_DOTS: Readonly<Record<string, AvatarState>> = { Executing: "working", Merged: "working", Waiting: "idle", Blocked: "needs-you", Stalled: "needs-you", "Budget stopped": "needs-you", "Parked for merge": "needs-you", Offline: "offline" };
 
 const STEPS = [["started", "Started"], ["pushed", "Pushed"], ["ci_green", "CI green"], ["merged", "Merged"], ["verified", "Verified"]] as const;
 
 const FINDING_GROUPS: ReadonlyArray<readonly [string, string]> = [["Executing", "working"], ["Blocked", "blocked"], ["Waiting", "waiting"], ["Parked for merge", "parked"], ["Merged", "merged"], ["Stalled", "stalled"], ["Budget stopped", "stopped"], ["Offline", "offline"]];
 
-/** The sentence Team leads with: only what this session reports, never a guess at health. */
 export function teamFinding(states: readonly string[], decisions: number): string {
   const parts = FINDING_GROUPS.map(([state, word]) => [states.filter(item => item === state).length, word] as const).filter(([count]) => count > 0).map(([count, word]) => `${count} ${word}`);
   const other = states.filter(state => !FINDING_GROUPS.some(([known]) => known === state)).length;
@@ -37,7 +34,6 @@ export function teamFinding(states: readonly string[], decisions: number): strin
   return decisions ? `${staffing} ${decisions}\u00a0${decisions === 1 ? "needs" : "need"}\u00a0you.` : staffing;
 }
 
-/** A worker's reported route in words; no report says so rather than guessing. */
 export function routeLabel(route: FleetAgent["route"]): string {
   if (!route) return "Route not reported";
   if (route.kind === "gateway") return "Home gateway";
@@ -45,7 +41,6 @@ export function routeLabel(route: FleetAgent["route"]): string {
   return "Direct";
 }
 
-/** The session's routes from worker reports, once any worker used the gateway. The supervisor reports no route here. */
 export function routeSummary(agents: readonly (FleetAgent | undefined)[]): string | undefined {
   const count = (kind: string) => agents.filter(agent => agent?.route?.kind === kind).length;
   const gateway = count("gateway"), fallback = count("fallback");
@@ -54,7 +49,6 @@ export function routeSummary(agents: readonly (FleetAgent | undefined)[]): strin
   return `Workers: ${parts.join(", ")}.`;
 }
 
-/** Display clock only; this component has no connection or polling authority. */
 export function updateTeamElapsed(root: HTMLElement, now = Date.now()): void {
   for (const node of root.querySelectorAll<HTMLElement>("[data-task-start]")) {
     const at = Date.parse(node.dataset.taskStart ?? "");
@@ -65,7 +59,6 @@ export function updateTeamElapsed(root: HTMLElement, now = Date.now()): void {
   updateCrownCountdowns(root, now);
 }
 
-/** A renewal moves the countdown's times without remounting the panel. */
 function syncCrownTimes(root: HTMLElement, crown: ProjectCrown | undefined): void {
   const node = root.querySelector<HTMLElement>(".team-crown [data-crown-passes]");
   if (!node || !crown) return;
@@ -73,13 +66,11 @@ function syncCrownTimes(root: HTMLElement, crown: ProjectCrown | undefined): voi
   node.dataset.crownPasses = crown.passes_at;
 }
 
-/** Pure rendering of the same session-scoped model used by Tasks & progress. */
 export function renderTeam(root: HTMLElement, snapshot: TeamSnapshot, openAttention: (requestId: number) => void): void {
   const document = root.ownerDocument;
   const priorWorkerFocus = (document.activeElement as HTMLElement | null)?.dataset.worker;
   const priorFocus = (document.activeElement as HTMLElement | null)?.dataset.teamAction;
   const workers = workerProgress(snapshot.roster, snapshot.agents, snapshot.tasks, snapshot.supervisor);
-  // Trouble is reported evidence, never inferred from task age or a quiet heartbeat.
   const lanes = workers.map(worker => {
     const state = workerState(worker, snapshot.tasks);
     const task = snapshot.tasks.find(task => task.id === worker.currentTask);
@@ -90,8 +81,6 @@ export function renderTeam(root: HTMLElement, snapshot: TeamSnapshot, openAttent
   }).sort((a, b) => b.priority - a.priority);
   const release = releaseProgress(snapshot.epics, snapshot.focused, snapshot.tasks, snapshot.supervisors);
   const decisions = snapshot.actions.length;
-  // Heartbeats and raw activity are not rendered. They cannot remount lanes,
-  // restart their animation, or replace a control under the pointer.
   const signature = JSON.stringify([snapshot.actions, snapshot.stale, snapshot.unavailable, release,
     snapshot.crown?.holder, snapshot.crown?.machine,
     workers.map(worker => [worker.name, worker.work, workerState(worker, snapshot.tasks), lanes.find(lane => lane.worker === worker)?.reason, worker.agent?.harness, worker.agent?.model, worker.agent?.task_started_at, worker.agent?.recent_trail, worker.agent?.route])]);

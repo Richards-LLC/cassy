@@ -1,4 +1,4 @@
-// Operator relay proof of possession (cloud contract §4.2, cas-9b7d S1).
+// Operator relay proof of possession (cloud contract §4.2).
 //
 // Every device relay call carries `Authorization: PSC-PoP <grant_id>` and a
 // compact ES256 JWS in `PSC-PoP-Proof`, signed by the device's own relay key.
@@ -10,15 +10,12 @@ import { b64urlEncode } from "./hpke";
 const encoder = new TextEncoder();
 
 export const POP_TYP = "psc-op-pop+jwt";
-/** SHA-256 of zero bytes, the `bdg` of an empty body (§4.2). */
 export const EMPTY_BODY_DIGEST = "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU";
-/** Proof lifetime; the server accepts at most 120 s (§4.2). */
 const PROOF_LIFETIME_S = 60;
 
 export interface SigningKey {
   /** Non-extractable ECDSA P-256 private key; structured-clonable into IndexedDB. */
   privateKey: CryptoKey;
-  /** Public JWK (kty, crv, x, y only). */
   publicJwk: { kty: "EC"; crv: "P-256"; x: string; y: string };
   /** RFC 7638 SHA-256 thumbprint, base64url: the grant's `signing_jkt`. */
   jkt: string;
@@ -49,15 +46,11 @@ export type ProofBinding =
   | { kind: "enrollment"; enrollmentId: string };
 
 export interface ProofRequest {
-  /** `<PSC base URL>/api/operator`, exact. */
   audience: string;
   method: string;
-  /** Path and query exactly as sent, percent-encoding preserved. */
   pathAndQuery: string;
-  /** The raw request body bytes (zero bytes when there is no body). */
   body: Uint8Array;
   binding: ProofBinding;
-  /** Signing time in ms, already corrected for observed server skew. */
   now: number;
 }
 

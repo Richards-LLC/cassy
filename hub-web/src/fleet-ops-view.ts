@@ -1,12 +1,3 @@
-/**
- * The rail's fleet controls (cas-a474, fleet-operations brief S5, 1280):
- * a ⋯ menu on each agent row, Assign… on a ready task, Ask supervisor to
- * merge on an awaiting-merge task, Add worker… and Focus epic… in the
- * section header, the inline destructive confirmation, the Undo offer and
- * one live region for every result. State lives in FleetOpsState; this only
- * draws it and reports what the operator chose.
- */
-
 import {
   agentMenu,
   assignAction,
@@ -44,11 +35,9 @@ export interface FleetOpsViewContext {
   readonly epics: readonly ReleaseEpic[];
   readonly supervisors: readonly string[];
   readonly currentEpic: string | null;
-  /** When each awaiting-merge task was last asked about, by task id. */
   readonly asked: ReadonlyMap<string, number>;
   readonly relative: (at: number) => string;
   readonly on: FleetOpsHandlers;
-  /** cas-ab04: the Write access panel's state and handlers. */
   readonly writeAccess?: WriteAccessContext;
 }
 
@@ -69,7 +58,6 @@ export interface FleetOpsHandlers {
   dismissNotice?(): void;
 }
 
-/** The section header's small panels. */
 export type FleetHeaderPanel = "add" | "focus" | "grant";
 
 export const agentRowKey = (agent: FleetAgent): string => `agent:${agent.name}`;
@@ -85,7 +73,6 @@ function button(document: Document, label: string, className: string, focusKey: 
   return node;
 }
 
-/** A control the pairing cannot use: still focusable, saying why, never acting. */
 function gateDisabled(node: HTMLButtonElement, gate: FleetControlGate, reasonId: string): void {
   if (gate.allowed) return;
   node.setAttribute("aria-disabled", "true");
@@ -101,9 +88,6 @@ function reasonLine(document: Document, gate: FleetControlGate, id: string, name
   line.dataset.testid = "fleet-ops-reason";
   line.id = id;
   line.append(`${names ? `${names}: ` : ""}${gate.state}. ${gate.reason}`);
-  // cas-97d58 F06: one remedy for both permissions. Paired machines shows
-  // the grant (or its command, with Copy); a menu never carries a command
-  // line that a 720px viewport cuts off mid-word.
   line.append(gate.grantable ? " Allow managing workers in Paired machines." : " Add it in Paired machines.");
   return line;
 }
@@ -133,26 +117,17 @@ function noteLine(document: Document, context: FleetOpsViewContext, rowKey: stri
   return line;
 }
 
-/**
- * The note's text, with the row's own identifier (worker name or task id) set
- * in the row header's mono face (cas-d2df), so "Could not stop swift-lark-3: …"
- * visibly names the row it sits in. The text content is unchanged.
- */
-/** Characters of mono identifier that fit the 1280 rail's ~180px note line. */
 const SUBJECT_WHOLE_MAX = 24;
 
 function appendWithSubject(document: Document, line: HTMLElement, text: string, subject: string): void {
   const at = subject ? text.indexOf(subject) : -1;
   if (at < 0) { line.textContent = text; return; }
   const name = document.createElement("span");
-  // A name that fits the rail's narrowest line stays whole; a longer one
-  // wraps at its hyphens like the rest of the sentence.
   name.className = subject.length <= SUBJECT_WHOLE_MAX ? "fleet-ops-note-subject fleet-ops-note-subject--whole" : "fleet-ops-note-subject";
   name.textContent = subject;
   line.append(text.slice(0, at), name, text.slice(at + subject.length));
 }
 
-/** The inline destructive confirmation (End session's pattern): the question, Cancel first, then the danger button. */
 function confirmation(document: Document, context: FleetOpsViewContext, rowKey: string, action: FleetAction): HTMLElement {
   const box = document.createElement("div");
   box.className = "fleet-ops-confirm";
@@ -163,7 +138,6 @@ function confirmation(document: Document, context: FleetOpsViewContext, rowKey: 
   question.className = "fleet-ops-question";
   question.textContent = action.question ?? action.label;
   const cancel = button(document, "Cancel", "fleet-ops-cancel btn btn-secondary btn-sm", `${rowKey}:cancel`, (event) => { if (event.detail > 1) return; context.on.cancelConfirm(); });
-  // A double-click's second press lands here; only a deliberate press confirms.
   const confirm = button(document, action.label.replace(/…$/, ""), "fleet-ops-confirm-action danger btn btn-destructive btn-sm", `${rowKey}:confirm`, (event) => { if (event.detail > 1) return; context.on.confirm(); });
   const actions = document.createElement("div");
   actions.className = "fleet-ops-confirm-actions";
@@ -181,9 +155,7 @@ function menu(document: Document, context: FleetOpsViewContext, rowKey: string, 
   list.setAttribute("role", "menu"); list.setAttribute("aria-label", label);
   popup.append(list);
   const items = gatedItems(actions, context.scopes, context.origin);
-  // Destructive items come last, after a separator.
   let separated = false;
-  // One reason per missing scope, after the items, shared by every item it disables.
   const reasons = new Map<string, { gate: FleetControlGate; names: string[]; id: string }>();
   for (const [index, { action, gate }] of items.entries()) {
     if (action.destructive && !separated && index > 0) {
@@ -205,7 +177,6 @@ function menu(document: Document, context: FleetOpsViewContext, rowKey: string, 
   return { list, popup };
 }
 
-/** Form state belongs to the controller; filtering never refetches or sends an operation. */
 function picker(document: Document, context: FleetOpsViewContext, rowKey: string, actions: readonly FleetAction[], label: string, subject?: string): HTMLElement {
   const { list, popup } = menu(document, context, rowKey, actions, label);
   if (!context.phone) {
@@ -244,7 +215,6 @@ function picker(document: Document, context: FleetOpsViewContext, rowKey: string
   return panel;
 }
 
-/** Trailing controls for one agent row. */
 export function agentControls(document: Document, context: FleetOpsViewContext, agent: FleetAgent): HTMLElement {
   const rowKey = agentRowKey(agent);
   const wrap = document.createElement("div");
@@ -266,7 +236,6 @@ export function agentControls(document: Document, context: FleetOpsViewContext, 
   return wrap;
 }
 
-/** Trailing controls for one task row: Assign… on a ready task, Ask supervisor to merge on an awaiting-merge one. */
 export function taskControls(document: Document, context: FleetOpsViewContext, task: FleetTask): HTMLElement | undefined {
   const rowKey = taskRowKey(task);
   const wrap = document.createElement("div");
@@ -306,7 +275,6 @@ export function taskControls(document: Document, context: FleetOpsViewContext, t
     const reason = reasonLine(document, gate, reasonId);
     if (reason) wrap.append(reason);
     if (context.state.preview?.rowKey === rowKey) {
-      // The exact message, before it is sent.
       const preview = document.createElement("div");
       preview.className = "fleet-ops-preview";
       preview.setAttribute("role", "group");
@@ -335,7 +303,6 @@ export function taskControls(document: Document, context: FleetOpsViewContext, t
     if (open && gate.allowed) {
       const idle = idleWorkers(context.agents);
       const actions = idle.map((agent) => assignAction(task, agent.name));
-      // cas-2796a F01: the task by its title too, as Focus names the current epic.
       const choices = picker(document, context, rowKey, actions, `Assign ${task.id} to`, task.title ? `Task: ${String(task.title)}` : undefined);
       if (!actions.length && !context.phone) {
         const none = document.createElement("p"); none.className = "fleet-ops-note"; none.textContent = "No idle worker. Add worker… starts one on this task.";
@@ -351,7 +318,6 @@ export function taskControls(document: Document, context: FleetOpsViewContext, t
   return wrap;
 }
 
-/** The header's reason line for a missing permission: one per scope. */
 const headerReasonId = (gate: FleetControlGate): string => `fleet-reason-header-${gate.scope}`;
 type MissingFleetControlGate = Extract<FleetControlGate, { readonly allowed: false }>;
 
@@ -370,7 +336,6 @@ function headerInstruction(groups: readonly { gate: MissingFleetControlGate; nam
 
 const permissionDisclosure = new WeakMap<FleetOpsState, boolean>();
 
-/** The section header's Add worker… and Focus epic…, with their small panels. */
 export function headerControls(document: Document, context: FleetOpsViewContext, panel: FleetHeaderPanel | undefined): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "fleet-ops-header";
@@ -383,8 +348,6 @@ export function headerControls(document: Document, context: FleetOpsViewContext,
   menuButton(focus, panel === "focus", (enter, forceOpen) => context.on.toggleHeader("focus", enter, forceOpen), context.phone ? "dialog" : "menu");
   const focusGate = fleetControlGate(context.scopes, "focus-epic", context.origin);
   gateDisabled(focus, focusGate, headerReasonId(focusGate));
-  // cas-ab04 (GH #1169): grant or revoke a task's write access outside its
-  // worktree; the hub records it from this paired device.
   const grant = button(document, "Write access…", "fleet-ops-grant btn btn-secondary btn-sm", "header:grant", () => context.on.toggleHeader("grant"));
   grant.setAttribute("aria-expanded", String(panel === "grant"));
   const grantGate = fleetControlGate(context.scopes, "write-access", context.origin);
@@ -414,7 +377,6 @@ export function headerControls(document: Document, context: FleetOpsViewContext,
     disclosure.append(summary, explanation, link); wrap.append(disclosure);
   }
   if (panel === "add" && addGate.allowed) {
-    // cas-5d53: titled and labelled like Write access; the heading names the group and its phone sheet.
     const form = document.createElement("form");
     form.className = "fleet-ops-panel fleet-ops-add-panel";
     form.setAttribute("aria-labelledby", "fleet-ops-add-title");
@@ -448,7 +410,6 @@ export function headerControls(document: Document, context: FleetOpsViewContext,
   return wrap;
 }
 
-/** The Undo offer for the last reversible action, while it lasts. */
 export function undoBar(document: Document, context: FleetOpsViewContext): HTMLElement | undefined {
   const offer = context.state.currentUndo(context.now);
   if (!offer || (context.phone && context.state.phoneNoticeDismissed(offer))) return undefined;
@@ -457,20 +418,12 @@ export function undoBar(document: Document, context: FleetOpsViewContext): HTMLE
   bar.dataset.testid = "fleet-ops-undo";
   const text = document.createElement("span"); text.textContent = offer.label;
   const undo = button(document, "Undo", "fleet-ops-undo-action btn btn-secondary btn-sm", "undo", () => context.on.undo());
-  // Shell focus restoration uses the control's id after replacing its nodes.
   undo.id = "fleet-undo-action";
   bar.append(text, undo);
-  // cas-2796a F03: dismissing the floating offer no longer forfeits Undo in
-  // silence: Undo stays in Tasks & progress for the rest of its window, and
-  // the × says so.
   if (context.phone) appendNoticeDismiss(document, context, bar, offer, "Dismiss; Undo stays in Tasks & progress");
   return bar;
 }
 
-/**
- * cas-97d58 F12: a destructive action's result, where the Undo would be. It
- * takes focus (so it scrolls into view at 1280×720) and needs no Undo.
- */
 export function resultBar(document: Document, context: FleetOpsViewContext): HTMLElement | undefined {
   const result = context.state.currentResult(context.now);
   if (!result) return undefined;
@@ -495,7 +448,6 @@ function appendNoticeDismiss(document: Document, context: FleetOpsViewContext, b
   bar.append(close);
 }
 
-/** Undo's in-flight or refused result remains visible even after the progress sheet closes. */
 export function phoneFleetNotice(document: Document, context: FleetOpsViewContext): HTMLElement | undefined {
   const pending = [...context.state.pending].at(-1);
   const refused = [...context.state.notes].at(-1);

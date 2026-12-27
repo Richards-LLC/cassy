@@ -40,8 +40,6 @@ test("native launch cleanup tracks owned descendants after reparenting and rejec
 });
 
 test("Linux fixture cleanup stops late log writers before the HOME is removed", { skip: process.platform !== "linux", timeout: 15000 }, async t => {
-  // A daemon writes its lifecycle record while tearing down after SIGTERM, and
-  // the hub can start one before the launch shim records launched-pid.
   const writer = `process.on("SIGTERM", () => {
     const fs = require("node:fs"), dir = process.env.HOME + "/.cas/logs/factory/late";
     fs.mkdirSync(dir, { recursive: true });
@@ -94,12 +92,9 @@ if '--message' in sys.argv:
   let stdout = "";
   child.stdout.on("data", data => { stdout += data; });
   const frame = text => `\x1b[200~${text}\x1b[201~\r`;
-  // Match the daemon's paste + submit stream, including a multiline startup
-  // that mentions /exit as prose. No terminal line discipline may be assumed.
   child.stdin.end(frame("Startup instructions\nThe /exit command ends a session.") +
     frame("ping launch supervisor") + frame("/exit"));
   assert.deepEqual(await ended, [0, null], stderr);
-  // pin: These two inert-provider replies are the native journey's startup and ping protocol.
   assert.equal(await readFile(join(home, "replies.jsonl"), "utf8"), "Supervisor ready\nLaunch supervisor answered\n");
   // pin: Native Claude sends require an input row bounded by separator rows,
   // at startup and after each reply (commander_native_input_ready).
@@ -114,14 +109,11 @@ test("real-hub login probe resolves only the disposable provider despite host pr
   const hostBin = join(home, "host-bin");
   await mkdir(bin);
   await mkdir(hostBin);
-  // A hostile login profile models path_helper putting host installs first.
-  // Its provider is a sentinel, so this regression never executes a real CLI.
   await writeFile(join(home, ".profile"), `export PATH='${hostBin}:/usr/bin:/bin'\n`);
   await writeFile(join(hostBin, "claude"), "#!/bin/sh\nprintf 'HOST PROVIDER LEAKED'\nexit 91\n", { mode: 0o700 });
   await writeFile(join(bin, "claude"), '#!/bin/sh\nprintf \'{"loggedIn":true}\\n\'\n', { mode: 0o700 });
   const env = await createRealHubEnvironment(home, join(home, "project"));
   const run = promisify(execFile);
-  // Same login-shell boundary as hub/launch_env.rs::launch_path.
   const shell = env.SHELL ?? "/bin/sh";
   const { stdout } = await run(shell, ["-lc", "command -v claude"], { env });
   assert.equal(stdout.trim(), join(bin, "claude"), "login-shell lookup must keep the fixture provider first");
@@ -130,7 +122,6 @@ test("real-hub login probe resolves only the disposable provider despite host pr
 });
 
 test("real-hub candidate assets cannot fall back to external dist", { timeout: 15000 }, async t => {
-  // The external bundle really has this stylesheet; this candidate lacks it.
   assert.ok((await stat(new URL("../../dist/app.css", import.meta.url))).isFile());
   const document = '<link rel="stylesheet" href="/commander/app.css">';
   const policy = "default-src 'self'; style-src 'self'";
@@ -155,7 +146,7 @@ test("real-hub candidate assets cannot fall back to external dist", { timeout: 1
   const child = spawn(process.execPath, [fileURLToPath(new URL("real-hub-server.mjs", import.meta.url))], {
     env: {
       ...process.env,
-      CAS_BIN: process.execPath, // No reset: this route check never launches a CLI.
+      CAS_BIN: process.execPath,
       REAL_HUB_CONTROL_PORT: String(port),
       REAL_HUB_PORT: String(candidate.address().port),
     },

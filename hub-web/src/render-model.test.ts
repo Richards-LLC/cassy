@@ -34,8 +34,6 @@ describe("shell signature", () => {
   }
 
   it("does not change when the lease changes hands (cas-0546)", () => {
-    // Control is taken implicitly by a send or an interrupt, which read the
-    // lease when they run; no control in the shell captures it any more.
     const parts = { ...base } as ShellSignatureParts & Record<string, unknown>;
     parts.leaseHeldByMe = false;
     parts.leaseController = "someone-else";
@@ -43,8 +41,6 @@ describe("shell signature", () => {
   });
 
   it("does not change when only heartbeat data moved", () => {
-    // Latency, attention counts, the status payload and the message status are
-    // absent from the parts by construction: there is nowhere to put them.
     const parts = { ...base } as ShellSignatureParts & Record<string, unknown>;
     parts.latencyMs = 41;
     parts.attentionCount = 12;
@@ -99,8 +95,6 @@ describe("render decision and the pairing dialog", () => {
   });
 
   it("rebuilds for a pairing step change when the focus is inside the pairing dialog", () => {
-    // Submit with Device label focused, then the exchange succeeds or is
-    // cancelled: the new step is what the operator asked for.
     expect(renderDecision({ signatureChanged: true, composing: true, pairingStepChanged: true, focusInPairingDialog: true })).toBe("shell");
   });
 

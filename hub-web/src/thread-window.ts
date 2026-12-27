@@ -1,6 +1,5 @@
 import type { ThreadItem } from "./thread-model";
 
-/** Measured, variable-height rows. Only the reading window enters the DOM. */
 export class ThreadWindow {
   private readonly heights = new Map<string, number>();
   start = 0;
@@ -22,9 +21,6 @@ export class ThreadWindow {
     this.items = items;
     this.offsets = [0];
     for (const item of items) {
-      // Before layout, paragraph-sized replies need more room than a status
-      // line. A fixed per-bubble guess mounted many screens of Markdown on
-      // the first frame, only to remove them after measuring that giant layout.
       const estimate = item.type === "group" ? item.turns.reduce((height, turn) => {
         const text = turn.event.kind === "send" ? turn.event.value.text : turn.event.value.message;
         const lines = Math.max(text.split("\n").length, Math.ceil(text.length / 60));
@@ -33,7 +29,6 @@ export class ThreadWindow {
       this.offsets.push(this.offsets.at(-1)! + (this.heights.get(item.key) ?? estimate));
     }
     const total = this.offsets.at(-1)!;
-    // Two screenfuls of margin, with a hard ceiling of 80 bubbles (20 groups).
     const viewport = Math.max(height, 600);
     let start = following ? Math.max(0, items.length - 20) : Math.max(0, this.offsets.findIndex(offset => offset > Math.max(0, top - viewport)) - 1);
     let end = following ? items.length : Math.min(items.length, start + 20);
@@ -46,7 +41,6 @@ export class ThreadWindow {
       if (index >= 0 && (index < start || index >= end)) { start = Math.max(0, index - 6); end = Math.min(items.length, start + 20); }
     }
     if (following && this.requested === undefined && items.length > 20) {
-      // Large bubbles need fewer rows; short updates still fill the viewport generously.
       while (start < end - 1 && total - this.offsets[start + 1]! >= viewport * 3) start++;
     }
     this.requested = undefined;
@@ -64,17 +58,12 @@ export class ThreadWindow {
   get hasLater(): boolean { return this.end < this.items.length; }
 }
 
-/**
- * Put `node` in `parent` before `before`. Detaching an iframe reloads its page,
- * so a node already on screen moves with moveBefore where the browser has it.
- */
 export function placeBefore(parent: Element, node: Element, before: Element | null): void {
   const move = (parent as Element & { moveBefore?: (node: Element, before: Element | null) => void }).moveBefore;
   if (move && node.isConnected && parent.isConnected) move.call(parent, node, before);
   else parent.insertBefore(node, before);
 }
 
-/** Reconcile in place: replacing a parent's children detaches focused links/media. */
 export function reconcileChildren(parent: HTMLElement, children: readonly HTMLElement[]): void {
   const staying = new Set<Element>(children);
   for (const child of [...parent.children]) if (!staying.has(child)) child.remove();

@@ -15,7 +15,6 @@ export class ProtocolClock implements ProtocolTime {
   constructor(private readonly page: Page) {}
 
   async start(): Promise<void> {
-    // Seed the empty app first, then pause before navigating to paired machines.
     this.instant = JOURNEY_NOW + 60_000;
     await this.page.clock.pauseAt(this.instant);
     this.origin = this.instant - await this.page.evaluate(() => performance.now());
@@ -44,12 +43,9 @@ export class ProtocolClock implements ProtocolTime {
       };
       const fetch = window.fetch.bind(window);
       window.fetch = (...args) => observe((async () => {
-        // Publish the browser's time BEFORE the double receives a signed request.
         await wire.__protocolMoment(performance.now());
         return fetch(...args);
       })());
-      // fetch resolves at headers; await body decoding too, including cloned
-      // reasoned 401s, before advancing the next authentication deadline.
       const json = Response.prototype.json;
       Response.prototype.json = function () { return observe(json.call(this)); };
       const sign = crypto.subtle.sign.bind(crypto.subtle);
@@ -61,8 +57,6 @@ export class ProtocolClock implements ProtocolTime {
           observe(new Promise<void>(resolve => {
             for (const event of ["open", "error", "close"]) this.addEventListener(event, () => resolve(), { once: true });
           }));
-          // A binding round trip acknowledges each received frame after its
-          // synchronous app listeners, without inspecting the connection's fields.
           this.addEventListener("message", () => { observe(wire.__protocolMoment(performance.now())); });
         }
       };
@@ -91,8 +85,6 @@ export class ProtocolClock implements ProtocolTime {
   }
 
   async advance(ms: number): Promise<void> {
-    // Two seconds is below the protocol's shortest HTTP/state timeout (3 s).
-    // These are virtual ticks, each followed by IO acknowledgements, not sleeps.
     while (ms > 0) {
       const tick = Math.min(ms, 2_000);
       await Promise.all(this.registrations);

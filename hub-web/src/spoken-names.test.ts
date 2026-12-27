@@ -46,7 +46,6 @@ describe("the pairing countdown only goes down (cas-d8a5, journey F31)", () => {
     const expires = "2026-10-03T12:10:00Z";
     const now = Date.parse("2026-10-03T12:00:00.500Z");
     expect(countdownLabel(nextCountdown(expires, now, undefined))).toBe("9:59");
-    // A rebuilt dialog, or a claim that brings a later expires_at, cannot raise it.
     expect(nextCountdown("2026-10-03T12:20:00Z", now, 599_000)).toBe(599_000);
     expect(countdownLabel(nextCountdown(expires, now + 1_000, 599_500))).toBe("9:58");
     expect(countdownLabel(0)).toBe("0:00");

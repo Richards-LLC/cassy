@@ -9,7 +9,6 @@ const LABELS: Readonly<Record<string, string>> = {
   planned: "Planned", working: "Working", offline: "Offline", awaitingverification: "Awaiting verification",
 };
 
-/** One wire state has the same human label in CamelCase, snake_case or uppercase. */
 export function statusLabel(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) return "Not reported";
   const key = value.replace(/[^a-z0-9]/gi, "").toLowerCase();
@@ -22,16 +21,11 @@ export function statusClass(value: unknown): string {
 
 export interface WorkerProgress {
   readonly name: string;
-  /** Only real reported metadata may authorize a worker control. */
   readonly agent?: FleetAgent;
   readonly currentTask?: string;
   readonly work: string;
 }
 
-/** Catalog is the selected session's roster; status supplies exact-name detail.
- * Missing detail never implies idle or healthy. An absent catalog may fall back
- * to reported workers, but an explicitly empty roster stays empty.
- */
 export function workerProgress(roster: readonly string[] | undefined, agents: readonly FleetAgent[], tasks: readonly FleetTask[], supervisor?: string): WorkerProgress[] {
   const names = roster ?? agents.filter(agent => agent.name !== supervisor && agent.role?.toLowerCase() !== "supervisor").map(agent => agent.name);
   return [...new Set(names)].filter(name => name && name !== supervisor).map(name => {
@@ -44,7 +38,6 @@ export function workerProgress(roster: readonly string[] | undefined, agents: re
   });
 }
 
-/** Additive status fields; older hubs deliberately keep progress unavailable. */
 export interface ReleaseEpic {
   readonly id: string;
   readonly title?: string;
@@ -55,18 +48,15 @@ export interface ReleaseEpic {
   readonly assignee?: string | null;
   readonly epic_verification_owner?: string | null;
   readonly progress?: { readonly total: number; readonly merged: number; readonly merges_per_hour: number; readonly last_merged_at?: string | null };
-  /** The factory TUI's child split: open (open or blocked), in progress (in progress or parked), merged (delivered closures). */
   readonly counts?: EpicCounts;
 
 }
 export interface EpicCounts { readonly open: number; readonly in_progress: number; readonly merged: number }
 
-/** "EPIC: Release train" reads "Release train"; a title that is only a prefix is no title. */
 export function epicTitle(epic: Pick<ReleaseEpic, "title"> | undefined): string {
   return (epic?.title ?? "").replace(/^\s*epic\s*(?::|—|–|-)\s*/i, "").trim();
 }
 
-/** Only a complete, non-negative split is drawn; anything else is unreported. */
 export function epicCounts(epic: ReleaseEpic | undefined): (EpicCounts & { total: number }) | undefined {
   const counts = epic?.counts;
   if (!counts || ![counts.open, counts.in_progress, counts.merged].every(value => Number.isSafeInteger(value) && value >= 0)) return undefined;
@@ -74,7 +64,6 @@ export function epicCounts(epic: ReleaseEpic | undefined): (EpicCounts & { total
 }
 export type ProgressTask = FleetTask & { readonly epic_id?: string | null; readonly delivery_state?: string | null };
 
-/** Explicit operator-channel requests retain their conversation identity and resolution. */
 export interface OperatorAction {
   readonly owner: "operator";
   readonly request_id: number;
@@ -91,7 +80,6 @@ export function operatorActions(history: ConversationHistory | undefined): Opera
 
 const LIVE_EPIC = ["Open", "Ready", "In progress", "Blocked", "Awaiting merge", "Awaiting verification", "Paused", "Planned"];
 
-/** Shared status/ownership rules for progress and the focus picker. */
 export function isLiveEpic(epic: ReleaseEpic): boolean {
   return LIVE_EPIC.includes(statusLabel(epic.status));
 }
@@ -105,7 +93,6 @@ export function focusEpicChoices(epics: readonly ReleaseEpic[], supervisors: rea
     .sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2) || epicTitle(a).localeCompare(epicTitle(b)) || a.id.localeCompare(b.id));
 }
 
-/** Status epics are a project catalog, never a session ownership list. */
 function supervisorEpics(epics: readonly ReleaseEpic[], focused: string | null, supervisors: readonly string[]): ReleaseEpic[] {
   const open = epics.filter(isLiveEpic);
   const pinned = open.find(epic => epic.id === focused) ?? open.find(epic => epic.focused);
@@ -132,13 +119,8 @@ export function taskGroups(tasks: readonly ProgressTask[], epics: readonly Relea
 }
 
 
-/** A running `cas hub preview` window, as /v1/machine announces it (cas-93d1). */
 export interface PreviewWindow { origin: string; task?: string; until: string }
 
-/**
- * The candidate Commander a parked task's row links to: a running preview
- * window named for that task, on a loopback http origin other than this page's.
- */
 export function deliveryPreview(task: ProgressTask, previews: readonly PreviewWindow[] | undefined, now: number, pageOrigin: string): string | undefined {
   if (task.delivery_state === "merged" || statusLabel(task.status) !== "Awaiting merge") return undefined;
   const window = previews?.find(item => item.task === task.id && Date.parse(item.until) > now && item.origin !== pageOrigin);
@@ -149,7 +131,6 @@ export function deliveryPreview(task: ProgressTask, previews: readonly PreviewWi
   } catch { return undefined; }
 }
 
-/** The rail and Team use the same lifecycle/liveness precedence. */
 export function workerState(worker: WorkerProgress, tasks: readonly FleetTask[]): string {
   const agent = worker.agent;
   if (["dead", "offline"].includes(agent?.liveness ?? "")) return "Offline";
@@ -161,9 +142,7 @@ export function workerState(worker: WorkerProgress, tasks: readonly FleetTask[])
   return live[agent?.liveness ?? ""] ?? statusLabel(agent?.status);
 }
 
-/** Existing status snapshots from the running sessions on paired machines. */
 export interface EpicSessionProgress {
-  /** The conversation list's project key (sessionProjectKey). */
   readonly project: string;
   readonly machine: string;
   readonly machineLabel: string;
@@ -175,14 +154,11 @@ export interface EpicSessionProgress {
   readonly epics: readonly ReleaseEpic[];
   readonly stale: boolean;
   readonly received: number;
-  /** Only completed reconciliation populates this optional bridge seam. */
   readonly release_scope?: ReconciledReleaseScope;
-  /** The selected conversation supplies the current reconciliation identity. */
   readonly authoritative?: boolean;
 }
 export interface ReconciledReleaseScope { readonly release_id: string; readonly final_release_sha: string }
 
-/** Missing peer proof is unknown; a reported older pair is last-known. */
 export function releaseSnapshots(sources: readonly EpicSessionProgress[]): EpicSessionProgress[] {
   const current = new Map<string, ReconciledReleaseScope>();
   for (const source of [...sources].sort((a, b) => Number(b.authoritative === true) - Number(a.authoritative === true) || b.received - a.received)) {
@@ -197,8 +173,6 @@ export function releaseSnapshots(sources: readonly EpicSessionProgress[]): EpicS
 
 export type EpicTaskGroup = "In progress" | "Open" | "Merged";
 
-/** One task-state source for an epic's sections and its split: a merged
- * delivery is Merged whatever its parked status or worker activity says. */
 export function epicTaskGroup(task: ProgressTask): EpicTaskGroup | undefined {
   if (task.delivery_state === "merged") return "Merged";
   const label = statusLabel(task.status);
@@ -206,9 +180,6 @@ export function epicTaskGroup(task: ProgressTask): EpicTaskGroup | undefined {
   return ["Open", "Ready", "Blocked"].includes(label) ? "Open" : undefined;
 }
 
-/** The split as drawn: open and in progress counted from the very task rows
- * the sections list, merged as the producer's delivered closures plus any
- * listed task whose delivery has merged. Undefined when unreported. */
 export function displayCounts(epic: ReleaseEpic | undefined, tasks: readonly ProgressTask[]): (EpicCounts & { total: number }) | undefined {
   const base = epicCounts(epic);
   if (!base) return undefined;
@@ -231,7 +202,6 @@ export interface ProjectEpic {
   readonly stale: boolean;
 }
 
-/** Display the task's delivery truth before worker liveness; never infer a merge from closure. */
 function epicTaskState(task: ProgressTask, worker: WorkerProgress | undefined): string {
   if (task.delivery_state === "merged") return "Merged";
   if (statusLabel(task.status) === "Awaiting merge") return "Parked";
@@ -241,13 +211,9 @@ function epicTaskState(task: ProgressTask, worker: WorkerProgress | undefined): 
   return state === "Executing" ? "Building" : state;
 }
 
-/** The selected session's project only, joined across machines by epic id.
- * The release train has its own header. Planned and paused work remains
- * visible; terminal catalogs cannot be resurrected by a stale peer. */
 export function projectEpics(sources: readonly EpicSessionProgress[], project: string, train?: string): { live: ProjectEpic[]; quiet: number } {
   const epics = new Map<string, { epic: ReleaseEpic; machines: Set<string>; workers: Map<string, ProjectEpic["workers"][number]>; rows: Map<string, EpicTaskRow>; stale: boolean }>();
   const latest = new Map<string, ReleaseEpic>();
-  // Prefer the newest authoritative task/progress snapshot when sessions overlap.
   for (const source of releaseSnapshots(sources).filter(source => source.project === project).sort((a, b) => Number(a.stale) - Number(b.stale) || Number(b.authoritative === true) - Number(a.authoritative === true) || b.received - a.received)) {
     const workers = workerProgress(source.roster, source.agents, source.tasks, source.supervisor);
     for (const epic of source.epics) {
@@ -293,10 +259,6 @@ export function projectEpics(sources: readonly EpicSessionProgress[], project: s
   };
 }
 
-/** What a project card's status line needs from one session's status: the
- * release train's split, as Tasks & progress draws it, and the ids of that
- * train's blocked tasks. Blocked work outside the train (a parked backlog) is
- * not the card's alarm. Undefined when there is no status. */
 export interface ProjectStatusLine { readonly train?: EpicCounts & { total: number }; readonly blocked: readonly string[] }
 export function projectStatusLine(status: Record<string, unknown> | undefined, supervisors: readonly string[]): ProjectStatusLine | undefined {
   if (!status) return undefined;

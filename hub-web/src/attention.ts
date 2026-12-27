@@ -60,8 +60,6 @@ interface DeterministicTemplate {
   action: AttentionAction;
 }
 
-// This is the single deterministic type table. Keep severity, prose, and action
-// together so a newly-known event cannot acquire a second, drifting mapper.
 const MACHINE_EVENT_TEMPLATES: Record<string, DeterministicTemplate> = {
   daemon_disconnected: { headline: "Daemon connection lost", severity: "critical", action: "retry" },
   daemon_died: { headline: "Daemon stopped", severity: "critical", action: "retry" },
@@ -77,13 +75,10 @@ const MACHINE_EVENT_TEMPLATES: Record<string, DeterministicTemplate> = {
   session_unreachable: { headline: "Session unreachable", severity: "critical", action: "view_pane" },
   pane_exited: { headline: "Worker stopped", detail: "Open the session to inspect the worker and its terminal output.", severity: "critical", action: "view_pane" },
   awaiting_merge: { headline: "Change is ready to merge", severity: "warning", action: "open_pr" },
-  // cas-e829: a relay-watchdog notice; the supervisor never saw an update.
   delivery_stall: { headline: "The supervisor missed an update", severity: "warning", action: "view_pane" },
   retry: { headline: "Operation will retry", severity: "warning", action: "retry" },
   retry_loop: { headline: "Operation is retrying", severity: "warning", action: "retry" },
   retrying: { headline: "Operation is retrying", severity: "warning", action: "retry" },
-  // cas-be76: the machine, as the banner names it (the rail groups cards
-  // under the machine's label), never "the hub" or its raw host.
   hub_disconnected: { headline: "Lost connection to the machine", severity: "warning", action: "retry" },
   reconnecting: { headline: "Reconnecting to the machine", severity: "warning", action: "retry" },
   connection_degraded: { headline: "Connection unsteady", severity: "warning", action: "none" },
@@ -194,17 +189,11 @@ function rawEventTitle(kind: string, diagnostic: unknown): string {
   return sentenceCase(normalizedKind(kind));
 }
 
-/**
- * cas-c095: a deliberate end is the session-ended receipt, not an alarm. A
- * supervisor pane that exited with code 0, and a daemon that then exited
- * cleanly, raise no attention item; any other exit still does.
- */
 export function machineEventRaisesAttention(kind: string, diagnostic: unknown): boolean {
   const normalized = normalizedKind(kind);
   const record = asRecord(diagnostic);
   if (normalized === "pane_exited") return !(record?.role === "supervisor" && record.exit_code === 0);
   if (normalized === "daemon_disconnected") return asRecord(record?.cause)?.kind !== "clean_exit";
-  // A command error already answers the device that sent it, on the command's receipt.
   if (normalized === "daemon_error") return !String(record?.message ?? "").startsWith(COMMAND_ERROR_PREFIX);
   return true;
 }
@@ -226,7 +215,6 @@ export function machineEventAttention(kind: string, diagnostic: unknown, enrichm
   };
 }
 
-/** A watchdog's baked age belongs to its recorded diagnostic, not current prose. */
 export function deliveryNoticeAttention(summary: string, message: string): AttentionContent {
   const worker = /worker (?:died|stopped):\s*([^\s,;]+)/i.exec(message)?.[1]
     ?? /worker (?:died|stopped):\s*([^\s,;]+)/i.exec(summary)?.[1];
@@ -250,8 +238,6 @@ function storedHeadline(item: AttentionItem): string {
 }
 
 export function attentionContent(item: AttentionItem): AttentionContent {
-  // Re-derive on every render. A stale record or older client cannot put a
-  // baked machine/session prefix, leading ticket id, or JSON blob into the UI.
   const stored = storedHeadline(item);
   if (stored.startsWith(LEGACY_DIAGNOSTIC_PREFIX)) {
     try {
@@ -262,7 +248,6 @@ export function attentionContent(item: AttentionItem): AttentionContent {
   }
 
   if (normalizedKind(item.kind) === "delivery_stall") {
-    // Re-derive old persisted notices too; retain their original diagnostic in Details.
     const payload = asRecord(item.payload);
     const content = deliveryNoticeAttention(
       typeof payload?.summary === "string" ? payload.summary : stored,
@@ -312,7 +297,6 @@ export function createAttentionItem(
   };
 }
 
-/** Apply model output to the same durable card while enforcing deterministic safety floors. */
 export function applyAttentionEnrichment(
   item: AttentionItem,
   enrichment: AttentionEnrichment,
@@ -339,18 +323,10 @@ function cardFingerprint(item: AttentionItem, content: AttentionContent): string
 
 export interface AttentionMerge {
   readonly items: AttentionItem[];
-  /** The row to persist: an existing entry updated in place, or the new one. */
   readonly stored: AttentionItem;
   readonly repeat: boolean;
 }
 
-/**
- * One recurring failure is one entry. A retry loop used to append a row per
- * attempt — 26 identical criticals for a single outage — which inflated every
- * badge and the local store alike (report cas-b652, defect D3). Repeats update
- * the live entry and carry a count; an acknowledged entry is left alone so the
- * next occurrence is visibly new.
- */
 export function mergeAttentionItem(items: readonly AttentionItem[], next: AttentionItem): AttentionMerge {
   const existing = next.fingerprint
     ? items.find((candidate) => !candidate.acknowledgedAt && candidate.fingerprint === next.fingerprint)
@@ -413,8 +389,6 @@ export function groupAttention(items: readonly AttentionItem[], maxGroups = 6): 
       machineLabel: item.machineLabel,
       session: item.session,
       cards: [card],
-      // The group counts outstanding events, as the panel summary and the rail
-      // badge do; a card's retries show on the card as ×N, not here (cas-90d4).
       count: card.items.length,
       worstSeverity: card.content.severity,
     });
@@ -447,11 +421,6 @@ export function dismissableInfoItems(items: readonly AttentionItem[]): Attention
   return items.filter((item) => !item.acknowledgedAt && severityForEvent(item.kind, item.severity) === "info");
 }
 
-/**
- * An Attention card's time (cas-5c22): its age today ("now", "23m", "4h"),
- * and its date and time on any earlier day ("Sep 30, 17:49"), as conversation
- * turns read (cas-e829). "1d" told the operator nothing about when.
- */
 export function attentionTimeLabel(createdAt: string, now = Date.now()): string {
   const at = Date.parse(createdAt);
   if (!Number.isFinite(at)) return relativeTime(createdAt, now);
@@ -468,11 +437,6 @@ export function relativeTime(createdAt: string, now = Date.now()): string {
   return `${Math.floor(elapsed / 86_400_000)}d`;
 }
 
-/**
- * A delivery notice's recorded diagnostic as the operator reads it (cas-ed87):
- * the watchdog's summary once, when it says something the message does not,
- * then the message. Plain text, never the {summary, message} object.
- */
 function deliveryNoticeText(payload: unknown): string | undefined {
   const record = asRecord(payload);
   if (typeof record?.message !== "string") return undefined;

@@ -8,14 +8,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const conversationList = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" });
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page, project: string) => conversationList(page).getByRole("button", { name: new RegExp(`^${project} on `) });
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const messageStatus = (page: Page) => page.getByTestId("message-status");
 const turn = (page: Page, text: string) => page.getByRole("log").getByTestId("conversation-turn").filter({ hasText: text });
-// A held send's waiting line, by its test id.
 const heldLine = (page: Page) => page.getByRole("log").getByTestId("conversation-held");
-/** The send's bubble is in this receipt state and shows its delivery line. */
 async function expectDeliveryLine(page: Page, text: string, state: "acknowledged" | "delivered") {
   await expect(turn(page, text)).toHaveAttribute("data-state", state);
   await expect(turn(page, text).getByTestId("conversation-delivered")).toBeVisible();
@@ -23,15 +20,11 @@ async function expectDeliveryLine(page: Page, text: string, state: "acknowledged
 
 async function choose(page: Page) {
   await conversationRow(page, "cas-src").click();
-  // Selecting a row can finish before the conversation has attached. Do not
-  // take its hub offline while the thread is still opening (cas-05f7).
   await expect(page.getByRole("textbox", { name: "Your message" })).toBeEditable();
   await expect(page.getByTestId("conversation-thread").getByTestId("empty")).not.toHaveAttribute("data-state", "loading");
 }
 async function send(page: Page, text: string) {
   const composer = page.getByRole("textbox", { name: "Your message" });
-  // A missing composer should fail at the assertion deadline, with its state,
-  // rather than spending the remainder of the whole journey in fill().
   await expect(composer).toBeEditable();
   await composer.fill(text);
   await page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true }).click();
@@ -52,16 +45,10 @@ test("HUB-J12 a receipt in either tab settles both tabs without a duplicate retr
     for (const tab of [page, peer]) await expect(tab.getByRole("log")).toContainText("One instruction, one delivery");
   });
   await journey.stage("One tab sends; its confirmation is visible in both tabs", async () => {
-    // Assertions and recording can outlast the 15s receipt deadline on a
-    // loaded host. Hold the shared clock before reconnecting; no receipt time
-    // should elapse while we inspect it. The browser's online hint restarts
-    // reconnect immediately without advancing either tab's receipt deadline.
     await holdPageClock(page);
     await Promise.all([hub.up("atlas"), other.up("atlas")]);
     await Promise.all([page, peer].map(tab => tab.evaluate(() => window.dispatchEvent(new Event("online")))));
     await expect.poll(() => hub.sends.length + other.sends.length, { timeout: 20_000 }).toBe(1);
-    // Both tabs project the same active claim before any receipt arrives.
-    // Retry here would allow the still-running send to cross the wire twice.
     for (const tab of [page, peer]) {
       await expect(heldLine(tab)).toHaveCount(0);
       await expect(tab.getByRole("button", { name: "Retry sending", exact: true })).toHaveCount(0);
@@ -86,7 +73,6 @@ async function captureReceiptSurface(page: Page, state: "stored" | "forwarded", 
   for (const [size, width, height] of [["desktop", 1280, 800], ["phone", 390, 844]] as const) {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.setViewportSize({ width, height }); await page.emulateMedia({ colorScheme });
-      // cas-97d58 F05: a kept reply shows nothing; only an unkept one says so.
       if (state === "stored") {
         await expect(turn(page, text)).toHaveAttribute("data-stored", "true");
         await expect(turn(page, text)).toBeVisible();
@@ -131,8 +117,6 @@ test("HUB-J12 atomic pending sends across two tabs and reload", journeyPart, asy
   const references = (await journalRows(page, "sends")).filter(row => row.send?.state === "held").map(row => row.send!.id).sort();
   await journey.stage("Both tabs reload the same two held client references", async () => {
     await Promise.all([page.reload(), second.reload()]);
-    // A wholly unreachable hub has no live session catalog on cold reload.
-    // Verify kept references on both devices before either transport recovers.
     for (const tab of [page, second]) {
       expect((await journalRows(tab, "sends")).filter(row => row.send?.state === "held").map(row => row.send!.id).sort()).toEqual(references);
     }
@@ -146,9 +130,7 @@ test("HUB-J12 atomic pending sends across two tabs and reload", journeyPart, asy
     expect(new Set(sends.map((row) => row.client_ref)).size).toBe(2);
     await Promise.all([page.reload(), second.reload()]);
     await choose(page); await choose(second);
-    // A single BrowserContext clock drives both tabs, including after reload.
     await page.clock.fastForward(15_000);
-    // The only two sends are the two tabs' messages; both are unconfirmed bubbles.
     for (const text of ["First tab keeps this", "Second tab keeps that"]) await expect(turn(page, text)).toHaveAttribute("data-state", "unconfirmed");
     await expect.poll(() => [...hub.sends, ...other.sends].length).toBe(2);
     expect(errors).toEqual([]);
@@ -183,9 +165,6 @@ test("HUB-J12 send while offline, reconnect, watch it deliver: the waiting line 
   });
   const qa = process.env.QA_ARTIFACTS;
   if (qa) {
-    // cas-qa-craft polish evidence for cas-387e: the delivered thread and
-    // composer at 1280 and 390, light and dark; a standalone snapshot with
-    // the committed CSS; the three a11y modes proven by matchMedia.
     await mkdir(qa, { recursive: true });
     for (const [size, width, height] of [["desktop", 1280, 800], ["phone", 390, 844]] as const) {
       for (const colorScheme of ["light", "dark"] as const) {
@@ -197,7 +176,6 @@ test("HUB-J12 send while offline, reconnect, watch it deliver: the waiting line 
       }
     }
     await page.setViewportSize({ width: 1280, height: 800 }); await page.emulateMedia({ colorScheme: "light" });
-    // The thread and its composer together: the composer's status line is the subject.
     const html = await page.evaluate(() => {
       const thread = document.querySelector(".conversation-reading")!;
       let node: Element | null = document.querySelector("#message-status")!.parentElement;
@@ -239,8 +217,6 @@ test("HUB-J12 a held message another tab delivers clears this tab's waiting line
     other.deliverLatest(PELICAN);
     await expectDeliveryLine(second, "Held in the first tab", "delivered");
     await expect(messageStatus(second)).toBeHidden();
-    // Nothing is held for this conversation any more, so the first tab no
-    // longer says the message will go out by itself, even while still offline.
     await expect(heldLine(page)).toHaveCount(0);
     await expect(status).toBeHidden();
   });
@@ -248,7 +224,6 @@ test("HUB-J12 a held message another tab delivers clears this tab's waiting line
     await hub.up("atlas");
     await choose(page);
     await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
-    // Never a second copy of it here; the composer stays clear.
     expect(await page.getByRole("log").getByText("Held in the first tab").count()).toBeLessThanOrEqual(1);
     await expect(status).toBeHidden();
     expect([...hub.sends, ...other.sends].map((row) => row.text)).toEqual(["Held in the first tab"]);
@@ -263,8 +238,6 @@ test("HUB-J12 cancellation persists and cannot drain after reload", journeyPart,
     hub.upstreamLost(PELICAN);
     await send(page, "Cancel this waiting instruction");
     const cancel = page.getByRole("button", { name: "Cancel waiting message" });
-    // cas-97d58 F15: the label and outline take the bubble's own ink, so they
-    // read on the navy bubble instead of near-black on navy (about 1.8:1).
     const ink = await cancel.evaluate((button) => {
       const bubble = button.closest(".bub")!;
       return { label: getComputedStyle(button).color, border: getComputedStyle(button).borderTopColor, bubble: getComputedStyle(bubble).color };
@@ -273,7 +246,6 @@ test("HUB-J12 cancellation persists and cannot drain after reload", journeyPart,
     expect(ink.border).toBe(ink.bubble);
     await cancel.click();
     await expect(heldLine(page)).toHaveCount(0);
-    // A cancel is the operator's choice, not a failure: no red "unsent" chip.
     await expect(page.getByText("Cancel this waiting instruction", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /unsent message/ })).toHaveCount(0);
     await expect(messageStatus(page)).toBeVisible();
@@ -292,10 +264,6 @@ test("HUB-J3 reply application ACK follows real IndexedDB commit and replay dedu
   await page.addInitScript(() => {
     const events: string[] = [];
     (window as unknown as { __receiptOrder: string[] }).__receiptOrder = events;
-    // Tag only a transaction that writes a reply row. The journal also opens
-    // readwrite transactions on "replies" to read and prune (a reconnect's
-    // restore, a journal read). Counting one of those as the reply's commit
-    // made this probe race (v3.82 merge queue: ["reply-commit","reply-commit"]).
     const tagged = new WeakSet<IDBTransaction>();
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function(this: IDBObjectStore, ...args: Parameters<IDBObjectStore["put"]>) {
@@ -306,10 +274,6 @@ test("HUB-J3 reply application ACK follows real IndexedDB commit and replay dedu
       }
       return put.apply(this, args);
     };
-    // The regression, on every run: a restore read (readwrite on "replies",
-    // as the journal's read is) commits inside the measured window. Opened
-    // just before the reply's own write transaction, IndexedDB commits it
-    // first, so the old any-readwrite probe always saw two commits.
     const transact = IDBDatabase.prototype.transaction;
     IDBDatabase.prototype.transaction = function(this: IDBDatabase, stores: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
       const scope = typeof stores === "string" ? [stores] : [...stores];
@@ -341,21 +305,15 @@ test("HUB-J3 reply application ACK follows real IndexedDB commit and replay dedu
   let id = 0;
   await journey.stage("The reply is stored on this device before its application ACK", async () => {
     await journey.open(); await choose(page);
-    // cas-7ecc: the reply rides the conversation's socket, so it is said only
-    // once that socket is open (as the sibling parts below wait for it).
     await expect.poll(() => hub.hasSocket(PELICAN), { timeout: 15_000 }).toBe(true);
     await page.evaluate(() => { (window as unknown as { __receiptOrder: string[] }).__receiptOrder.length = 0; });
     id = hub.supervisorSays(PELICAN, "A durable reply on this device", { operator_label: null });
     await expect.poll(() => hub.persistedReplies.some((row) => row.notification_id === id)).toBe(true);
     expect(hub.persistedReplies.filter((row) => row.notification_id === id)).toHaveLength(1);
     expect((await journalRows(page, "replies")).filter((row) => row.reply?.notification_id === id)).toHaveLength(1);
-    // The reply's own commit comes first and its ACK after it; the forced
-    // restore read sits between or after them and is not the reply's commit.
     const order = await page.evaluate(() => (window as unknown as { __receiptOrder: string[] }).__receiptOrder);
     expect(order.filter((event) => event !== "restore-read").slice(0, 2)).toEqual(["reply-commit", "application-ack"]);
     expect(order).toContain("restore-read");
-    // cas-97d58 F05 (supersedes cas-e6d2's always-visible receipt): kept is the
-    // quiet normal state, recorded on the bubble, never read out after every turn.
     await expect(turn(page, "A durable reply on this device")).toHaveCount(1);
     await expect(turn(page, "A durable reply on this device")).toHaveAttribute("data-stored", "true");
     await expect(page.getByRole("log")).not.toContainText("Read by operator");
@@ -371,7 +329,6 @@ test("HUB-J3 reply application ACK follows real IndexedDB commit and replay dedu
 });
 
 test("HUB-J3 null-label pending backlog drains once and stays drained after attach (cas-c641)", journeyPart, async ({ page, journey }) => {
-  // More than one daemon batch; none is in the bounded history page.
   const pending = Array.from({ length: 23 }, (_, index) => ({
     notification_id: 10_000 + index, reply_to: null, message: `Previously stuck reply ${index}`,
     summary: "", device_id: "journey-device", operator_label: null, kind: "answer", attachments: [],
@@ -443,7 +400,6 @@ test("HUB-J3 replies read before a reload stay read after it (cas-97d58 F14)", j
   await journey.stage("A reload replays the history; what was read is still read", async () => {
     await page.reload();
     await expect(casSrc).toBeVisible({ timeout: 15_000 });
-    // cas-da546: the row speaks its last turn; it does not show it.
     await expect(casSrc).toHaveAccessibleName(/Read before the reload\./);
     await expect(casSrc.getByLabel(/unread/)).toHaveCount(0);
   });

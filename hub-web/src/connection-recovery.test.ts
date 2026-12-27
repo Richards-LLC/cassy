@@ -53,7 +53,7 @@ describe("bounded connection recovery (cas-2b3a5)", () => {
         : acknowledgePairing(fetcher, "https://relay.test", { pairingRequestId: "request-secret", pollSecret: "poll-secret", deliveryId: "delivery-secret" });
     const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" });
     await vi.advanceTimersByTimeAsync(10_000); await rejected;
-    expect(fetcher).toHaveBeenCalledTimes(1); // uncertain mutations are never automatically repeated
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it.each(["/v1/auth/refresh", "/v1/diagnostics"])("bounds signing/fetch/body for %s", async path => {
     vi.stubGlobal("crypto", webcrypto);
@@ -75,7 +75,6 @@ describe("bounded connection recovery (cas-2b3a5)", () => {
     let transferring: (() => void) | undefined;
     const started = new Promise<void>(resolve => { transferring = resolve; });
     vi.useFakeTimers();
-    // 64 KiB/s of serialized request bytes (512 kbit/s), including base64 expansion.
     vi.stubGlobal("fetch", vi.fn((_url, init: RequestInit) => new Promise<Response>(resolve => {
       setTimeout(() => resolve(new Response(JSON.stringify({ path: "/host/photo.jpg", artifact_id: "art-photo" }))), Math.ceil(String(init.body).length / 65_536 * 1000 * 1.25));
       transferring!();
@@ -94,7 +93,7 @@ describe("bounded connection recovery (cas-2b3a5)", () => {
     let active = 0, peak = 0, calls = 0;
     const refresh = new CoalescedRefresh(() => { active++; peak = Math.max(peak, active); calls++; return new Promise<void>(resolve => releases.push(() => { active--; resolve(); })); }, () => {});
     const result = refresh.request();
-    await Promise.resolve(); // The lane publishes its shared flight first.
+    await Promise.resolve();
     for (let i = 0; i < 1000; i++) void refresh.request();
     expect(calls).toBe(1);
     releases.shift()!(); await Promise.resolve(); await Promise.resolve();

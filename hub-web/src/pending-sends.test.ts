@@ -5,7 +5,6 @@ import { ConversationView } from "./conversation-view";
 
 const at = (hh: number, mm: number) => new Date(2026, 9, 2, hh, mm).getTime();
 
-/** A thread with one message of each unsettled kind, plus a delivered one. */
 function unsettledThread(): ConversationHistory {
   const history = new ConversationHistory();
   history.submit("delivered", "sup", "Already delivered", at(9, 0), undefined, "pelican");
@@ -73,7 +72,6 @@ describe("unsettled messages across a reload (cas-e7b1)", () => {
     const stored = unsettledThread().pendingSends();
     stored[0]!.sessionStartedAt = "2026-11-01T00:00:00Z";
     expect(stored.map((send) => [send.id, send.state])).toEqual([["held", "held"], ["in-flight", "unconfirmed"], ["unconfirmed", "unconfirmed"], ["refused", "error"]]);
-    // A reload while one was still on the wire.
     stored[1] = { ...stored[1]!, state: "sending" };
 
     const reloaded = new ConversationHistory();
@@ -89,13 +87,11 @@ describe("unsettled messages across a reload (cas-e7b1)", () => {
     const line = (text: string) => [...view.element.querySelectorAll<HTMLElement>(".bub")].find((bubble) => bubble.textContent?.includes(text))?.querySelector(".conversation-delivery")?.textContent;
     expect(line("Waiting for the network")).toBeTruthy();
     expect(reloaded.pendingSends().find(send => send.id === "held")?.state).toBe("held");
-    // Two in a row read as one notice on the second (cas-b00c); neither claims it arrived.
     expect(line("On the wire, no receipt yet")).toBeUndefined();
     expect(line("Receipt never came")).toContain("2");
     expect(view.element.querySelectorAll('.bub[data-state="unconfirmed"]')).toHaveLength(2);
     expect(line("Refused by the hub")).toBeTruthy();
     expect(view.element.querySelector('.bub[data-state="error"]')).not.toBeNull();
-    // The held message still counts as pending (its session stays listed), and nothing claims the supervisor has it.
     expect(reloaded.hasPending()).toBe(true);
     expect(reloaded.awaitingReply()).toBe(false);
   });
@@ -109,7 +105,6 @@ describe("unsettled messages across a reload (cas-e7b1)", () => {
     const reloaded = new ConversationHistory();
     expect(reloaded.restorePending(afterSend, at(9, 3)), "it is not queued to be sent a second time").toEqual([]);
     expect(reloaded.events[0]?.kind === "send" && reloaded.events[0].value.state).toBe("unconfirmed");
-    // Its receipt settles it: nothing is left to keep.
     history.acknowledge({ client_ref: "held", notification_id: 9, target: "sup", stamped: true });
     expect(history.pendingSends()).toEqual([]);
   });
@@ -121,7 +116,6 @@ describe("unsettled messages across a reload (cas-e7b1)", () => {
       { id: "b", target: "sup", text: "yes", state: "unconfirmed", at: at(9, 5), sentAt: at(9, 5) },
     ], at(9, 6));
     history.hydrateSend({ notification_id: 21, target: "sup", text: "Did this land?", state: "acknowledged", stamped: true, device_id: "d", at: new Date(at(9, 0) + 2_000).toISOString() });
-    // An identical earlier "yes", from well before this one went out, is a different message.
     history.hydrateSend({ notification_id: 3, target: "sup", text: "yes", state: "acknowledged", stamped: true, device_id: "d", at: new Date(at(9, 5) - RESTORED_MATCH_WINDOW_MS - 1).toISOString() });
     const sends = history.events.flatMap((event) => event.kind === "send" ? [event.value] : []);
     expect(sends.filter((send) => send.text === "Did this land?")).toEqual([expect.objectContaining({ id: "a", notificationId: 21, state: "acknowledged" })]);

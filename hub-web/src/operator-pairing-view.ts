@@ -1,10 +1,3 @@
-/**
- * The two surfaces of a Commander pairing link (cas-b5c8): the confirm dialog
- * that names where the link opens and exactly what it grants, and the card
- * that shows the link and its QR in the conversation. See operator-pairing.ts
- * for the request and operator-pairing.brief.md for the design.
- */
-
 import { field } from "./field";
 import { bindForm, fieldFeedback } from "./form-submit";
 import { announceTo } from "./live-region";
@@ -15,28 +8,20 @@ import { READ_ONLY_PAIRING_SCOPES, scopeLabel, scopeSummary } from "./pairing-sc
 const PAIRING_DIALOG_TITLE = "Create a pairing link";
 const SVG = "http://www.w3.org/2000/svg";
 
-/** An address the hub will accept: http or https, nothing after the host. */
 function originIssue(value: string): string | undefined {
   try {
     const url = new URL(pairingOrigin(value));
     if ((url.protocol === "https:" || url.protocol === "http:") && url.pathname === "/" && !url.search && !url.hash) return undefined;
-  } catch { /* said below */ }
+  } catch {  }
   return "Enter the address the other device opens Commander at, such as https://machine.tailnet.ts.net";
 }
 
 export interface PairingDialogOptions {
-  /** The machine the link pairs with. */
   readonly machine: string;
-  /** Where the other device opens Commander; this page's own address by default. */
   readonly origin: string;
-  /** Ask the hub for the link: undefined on success, else the refusal in words. */
   readonly create: (origin: string) => Promise<string | undefined>;
 }
 
-/**
- * The confirm step. Nothing is sent until "Create link"; Cancel and Escape
- * send nothing. The dialog closes when the hub has answered with a link.
- */
 export function openPairingDialog(doc: Document, options: PairingDialogOptions): void {
   const dialog = doc.createElement("dialog");
   dialog.className = "pairing-dialog";
@@ -93,11 +78,8 @@ export function openPairingDialog(doc: Document, options: PairingDialogOptions):
 }
 
 export interface PairingCardHandlers {
-  /** Copy the link; true when it reached the clipboard. */
   readonly copy: (url: string) => Promise<boolean>;
-  /** Remove the card from the conversation. */
   readonly dismiss: () => void;
-  /** Open the confirm dialog again for a fresh link. */
   readonly again: () => void;
 }
 
@@ -124,7 +106,6 @@ function qrNode(doc: Document, card: PairingCard): SVGSVGElement {
   return svg;
 }
 
-/** The card in the thread: the link and QR while they work, a plain "expired" after. */
 export function renderPairingCard(node: HTMLElement, card: PairingCard, on: PairingCardHandlers): void {
   const doc = node.ownerDocument;
   node.className = "turn pairing-turn";

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { REQUIRED_BROWSER_APIS, browserSupport, unsupportedBrowserNotice } from "./browser-support";
 
-/** A probe scope where every requirement answers present unless overridden. */
 function scope(overrides: Record<string, boolean> = {}): (api: string) => boolean {
   return (api) => overrides[api] ?? true;
 }

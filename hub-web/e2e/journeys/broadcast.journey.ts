@@ -13,9 +13,6 @@ const PROJECTS = ["cassy", "gabber-studio", "violet", "a-project-with-a-rather-l
 const SUPERVISORS = PROJECTS.map((project, i) => ({ session: `s${i}`, started_at: null, supervisor: `patient-pelican-${i}`, project }));
 const TEXT = "Pause merges until 5 PM. Finish what is in flight.";
 
-// GH #2931: the operator messages all their own live supervisors at once. The
-// /v1/broadcast answers are routed here; the Rust hub tests own whose
-// supervisors are listed, the audit rows and the client_ref replay.
 for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
   test.describe(`broadcast ${width} ${colorScheme}`, () => {
     test.use({ viewport: { width, height: 844 }, colorScheme });

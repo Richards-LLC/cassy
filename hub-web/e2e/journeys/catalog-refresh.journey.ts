@@ -13,7 +13,6 @@ test("HUB-J12 event flood leaves the final supervisor visible without hammering 
   await hub.install();
   await page.goto("./"); await hub.seedPaired(); await clock.start(); await page.goto("./");
   const navigation = page.getByRole("navigation", { name: "Choose a supervisor" });
-  // A row is named "<project> on <machine>, …"; the row's own controls are not.
   await expect(navigation.getByRole("button", { name: /^cas-src on / })).toBeVisible();
   const before = hub.catalogFetchCount("atlas");
   await journey.stage("A hundred machine events arrive in one second", async () => {
@@ -21,7 +20,6 @@ test("HUB-J12 event flood leaves the final supervisor visible without hammering 
       if (sequence === 100) machine.sessions.push({
         ...machine.sessions[0]!, name: "final-supervisor", supervisor: "final-supervisor", project_dir: "/projects/final-catalog",
       });
-      // The hub announces a session once: its panes arrive first, the session itself last.
       await (sequence === 100 ? hub.emitMachineEvent("atlas", "session_added", "final-supervisor") : hub.emitMachineEvent("atlas", "pane_added", "final-supervisor", `worker-${sequence}`));
       await clock.advance(10);
     }

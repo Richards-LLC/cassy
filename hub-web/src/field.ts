@@ -1,28 +1,16 @@
 import { escapeHtml, setHtml, trustedHtml, type SafeHtml } from "./html";
 
-/**
- * The one way to build a labelled control. The kind fixes the keyboard,
- * autofill and correction hints, so a call site cannot leave them out or
- * override them; on a phone or a coarse pointer styles.css keeps every
- * `.field-control` at 16px and 48px or more.
- */
 
 const EXACT = { autocapitalize: "none", autocorrect: "off", spellcheck: "false" } as const;
 
 const TEXT_KINDS = {
-  /** Sentences: the keyboard may correct and capitalise. */
   prose: { type: "text", autocomplete: "off" },
   person: { type: "text", autocomplete: "name", autocapitalize: "words", autocorrect: "off", spellcheck: "false" },
-  /** A value that must arrive as typed: a name, key, path or code. */
   identifier: { type: "text", autocomplete: "off", ...EXACT },
   count: { type: "text", inputmode: "numeric", autocomplete: "off", ...EXACT },
   search: { type: "search", autocomplete: "off", ...EXACT },
   url: { type: "url", autocomplete: "off", ...EXACT },
   email: { type: "email", autocomplete: "email", ...EXACT },
-  /**
-   * Written once to the machine and never read back, so browsers and password
-   * managers are told not to save or fill it. Paste works.
-   */
   secret: { type: "password", autocomplete: "off", ...EXACT, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" },
 } as const;
 
@@ -32,29 +20,23 @@ type Attributes = Readonly<Record<string, string | boolean | undefined>> & { rea
 type Choice = readonly [value: string, label: string];
 
 interface FieldCommon {
-  /** The visible text above the control, and its accessible name. */
   readonly label: string;
   readonly name: string;
   readonly id?: string;
-  /** Persistent help under the control: a format rule belongs here, never in a placeholder. */
   readonly hint?: string;
   readonly required?: boolean;
   readonly optional?: boolean;
   readonly fieldClass?: string;
   readonly controlClass?: string;
-  /** Ids of other text that describes the control, beside its own hint. */
   readonly describedBy?: string;
   readonly attrs?: Attributes;
 }
 
 interface TextField<Kind extends TextKind> extends FieldCommon {
   readonly kind: Kind;
-  /** The phone keyboard's Enter key: what Enter does in this field. */
   readonly enter: "done" | "enter" | "go" | "next" | "search" | "send";
-  /** A textarea of this many rows. */
   readonly lines?: number;
   readonly value?: string;
-  /** Hidden from sight only. Each use is a recorded exception in the web-standards audit. */
   readonly hideLabel?: boolean;
 }
 
@@ -129,7 +111,6 @@ function markup(spec: FieldSpec): string {
 
 export function field(document: Document, spec: SelectField): Built<HTMLSelectElement>;
 export function field(document: Document, spec: TextField<TextKind> & { readonly lines: number }): Built<HTMLTextAreaElement>;
-/** For `radios` and `checkboxes` the control is the first choice. */
 export function field(document: Document, spec: FieldSpec): Built<HTMLInputElement>;
 export function field(document: Document, spec: FieldSpec): Built<HTMLElement> {
   const template = document.createElement("template");

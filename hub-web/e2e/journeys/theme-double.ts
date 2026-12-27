@@ -2,17 +2,10 @@ import { createHash } from "node:crypto";
 import { journeyNow } from "./clock";
 import type { AppliedTheme, Author, Intent, LibraryEntry, LibrarySave, SolvedTheme, ThemeState } from "../../src/theme";
 
-/**
- * One machine's theme store as the journeys see it (cas-cli/src/theme/store.rs,
- * routes in cas-cli/src/hub/theme_routes.rs). Every browser context that pairs
- * the machine shares one instance, so a choice made in one is read by the other;
- * `watch` is the hub's ThemeChanged announcement. Mood gating is not doubled.
- */
 const COLOURWAYS = ["slate", "petrol", "graphite", "midnight", "moss"];
 const HISTORY_LIMIT = 10;
 const OPERATOR: Author = { name: "operator", role: "operator" };
 
-/** A solved agent theme whose light canvas (#eef2ea) is easy to read back from the page. */
 export const roles = (canvas: string, surface: string, ink: string, action: string, link: string) =>
   ({ canvas, mark: surface, surface, sunken: canvas, line: ink, edge: ink, ink, ink2: ink, off: canvas, action, "on-action": canvas, link, select: surface, you: action, "on-you": canvas });
 export const FOREST: SolvedTheme = {
@@ -31,7 +24,6 @@ const savedEntry = (entry: LibraryEntry): SavedEntry => ({ ...entry, id: `cloud:
 const pictureKey = (entry: SavedEntry): string => createHash("sha256").update(`${entry.id}\0${entry.name}`).digest("hex").slice(0, 16);
 type Pictures = Record<"light" | "dark", Buffer>;
 const PREVIEW_ID = "ef055a60c84f7244";
-/** The dark half of a background pair: one opaque navy pixel. */
 const DARK_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgkDAAAAB8AFF9da37AAAAAElFTkSuQmCC";
 const PREVIEW_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=";
 
@@ -47,14 +39,12 @@ export class ThemeDouble {
   private readonly pictures = new Map<string, Pictures>();
   readonly picturesAsked: string[] = [];
 
-  /** `noBrowserFirst`: the first library preview has no screenshot, as on a machine without a headless browser. */
   constructor(readonly machine: string, library?: { entries: LibraryEntry[]; candidate: SolvedTheme; noBrowserFirst?: { why: string; fix: string } }) {
     this.libraryUnavailable = library?.noBrowserFirst;
     this.libraryEntries = library?.entries.map(savedEntry) ?? [];
     this.libraryCandidate = library?.candidate;
   }
 
-  /** Calls `listener` with `{revision, set_at}` after every change, as the hub's event stream does. */
   watch(listener: (announcement: ThemeAnnouncement) => void): void {
     this.listeners.add(listener);
   }
@@ -81,13 +71,11 @@ export class ThemeDouble {
     return this.pictures.get(entry.id)?.[scheme];
   }
 
-  /** The scene stored with the theme `id` (the hub's ThemeStore::scene). */
   scene(id: string): string | undefined {
     const choice = this.state.history.find(item => item.id === id)?.choice;
     return choice && "custom" in choice ? choice.custom.scene : undefined;
   }
 
-  /** An agent's `theme set`: a solved custom theme, applied under `author`. */
   agentSets(theme: SolvedTheme, author: Author, intent: Intent = "requested"): void {
     this.set({ custom: theme }, `custom:${theme.name}`, author, intent);
   }

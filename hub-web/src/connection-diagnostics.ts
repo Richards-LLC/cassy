@@ -10,11 +10,6 @@ export interface CauseEvidence {
   requestId?: string;
   reason_code?: ConnectionCause;
 }
-/**
- * Each cause in the operator's words: `title` names it, `action` is the next
- * step, and `detail` (cas-97d58 F08) is the engineering note that belongs
- * behind the Connection log's Technical details, never in its lead.
- */
 export const CAUSE_COPY: Record<ConnectionCause, { title: string; action: string; detail?: string }> = {
   browser_offline: { title: "Browser reports offline", action: "Restore this device's network; Commander retries when it returns." },
   network_or_browser_policy_unknown: { title: "Network or browser policy blocked the request", action: "Check that Tailscale is connected on this device and that this site may reach local networks.", detail: "DNS, TLS, CORS and local-network policy are indistinguishable to this page." },
@@ -37,7 +32,6 @@ export const CAUSE_COPY: Record<ConnectionCause, { title: string; action: string
   stream_closed: { title: "Hub event stream closed", action: "Commander reconnects automatically." },
   unsupported_browser: { title: "Browser cannot support this connection", action: "Open Commander in a supported browser." },
 };
-/** Map only the hub's retryable pairing-store failure; keep unrelated refusals generic. */
 export function httpRefusalCause(status: number, code?: string, reason?: string): ConnectionCause {
   if (code === "health_probe" && status === 503) return "health_http_unavailable";
   if (status === 503 && (code === "auth_store_unavailable" || reason === "auth_store_unavailable")) return "hub_auth_store_unavailable";
@@ -48,7 +42,6 @@ interface TransitionRecord {
   at: number; phase: ConnectionSnapshot["phase"]; stage: ConnectionSnapshot["stage"]; attempt: number;
   generation: number; cause?: CauseEvidence; nextRetryAt?: number; lastSuccessAt?: number; recovered?: ConnectionCause;
 }
-/** Typed projection only: no raw error, report, path, machine/session label or message. */
 export class ConnectionDiagnostics {
   private records: TransitionRecord[] = [];
   private failed = new Map<string, ConnectionCause>();

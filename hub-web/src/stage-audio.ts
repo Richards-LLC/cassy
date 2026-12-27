@@ -2,14 +2,12 @@ import type { StageHost, StageItem, StageViewer } from "./stage";
 import { registerStageViewer } from "./stage";
 import { loadChapters, opened, transport } from "./stage-video";
 
-/** A file past this is not fetched whole to be drawn: its timeline stays a plain track. */
 const WAVEFORM_MAX_BYTES = 16 * 1024 * 1024;
 /** The lowest rate every browser decodes at: the picture needs the loudness, not the pitch. */
 const DECODE_RATE = 8000;
 const CARD_BARS = 96, STAGE_BARS = 240;
 const SVG = "http://www.w3.org/2000/svg";
 
-/** The loudest sample in each of `count` equal stretches, as a share of the loudest of all. */
 function peaks(samples: Float32Array, count: number): number[] {
   const levels = new Array<number>(count).fill(0), size = samples.length / count;
   for (let at = 0; at < count; at++) {
@@ -20,7 +18,6 @@ function peaks(samples: Float32Array, count: number): number[] {
   return loudest ? levels.map(level => level / loudest) : levels;
 }
 
-/** A clip's loudness in `count` bars; nothing when it is too large to fetch whole or this browser cannot decode it. */
 async function waveform(document: Document, url: string, count: number, left?: AbortSignal): Promise<number[] | undefined> {
   const Decoder = document.defaultView?.OfflineAudioContext;
   if (!Decoder) return undefined;
@@ -33,7 +30,6 @@ async function waveform(document: Document, url: string, count: number, left?: A
   } catch { return undefined; }
 }
 
-/** Draw a clip's loudness into its timeline: every bar twice, the played ones in full ink over the rest. */
 function drawWaveform(scrub: HTMLElement, levels: readonly number[]): void {
   const document = scrub.ownerDocument;
   const bars = levels.map((level, at) => { const half = Math.max(1, Math.round(level * 48)); return `M${at} ${50 - half}v${half * 2}h.6v${-half * 2}z`; }).join("");
@@ -47,7 +43,6 @@ function drawWaveform(scrub: HTMLElement, levels: readonly number[]): void {
   scrub.dataset.wave = "true";
 }
 
-/** A sound clip's card: Play, its waveform as the timeline, and the time. `player` stays in the card, unseen. */
 export function audioStrip(viewport: HTMLElement, player: HTMLAudioElement, url: string): void {
   const document = viewport.ownerDocument;
   const controls = transport(document, [player], []);
@@ -57,7 +52,6 @@ export function audioStrip(viewport: HTMLElement, player: HTMLAudioElement, url:
   void waveform(document, url, CARD_BARS).then(levels => { if (levels) drawWaveform(controls.scrub, levels); });
 }
 
-/** A sound clip at full size: its waveform to scrub, a mark and a stop for each chapter, speed and loop. */
 async function audioViewer(viewport: HTMLElement, item: StageItem, host: StageHost): Promise<StageViewer> {
   const document = viewport.ownerDocument;
   const url = await host.url();

@@ -2,7 +2,7 @@
  * Tailscale's 100.64/10 addresses are local in Chromium's LNA mapping.
  * Query only the granular permission: the old local-network-access alias
  * crashes some older Chromium builds. Unsupported browsers keep retrying.
- * The help carries only the remediation (cas-7c37f): the connection state
+ * The help carries only the remediation: the connection state
  * ("Can't reach…", "Reconnecting…") is said once, by the list or the banner.
  * https://github.com/GoogleChrome/modern-web-guidance/blob/main/skills/modern-web-guidance/guides/security/local-network-access.md
  */

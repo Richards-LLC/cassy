@@ -27,7 +27,6 @@ it("discloses tasks in place, shows five rows before Show more and never draws u
   expect(first!.textContent).toContain("6/12");
   expect(first!.textContent).toMatch(new RegExp("(?=[\\s\\S]*4)(?=[\\s\\S]*2)(?=[\\s\\S]*6)(?=[\\s\\S]*1)"));
   expect(first!.querySelector(".split-bar")?.getAttribute("aria-label")).toBeTruthy();
-  // Missing counts: no bar, no placeholder ratio, the in-flight count still shows.
   expect(second!.querySelector(".split-bar")).toBeNull();
   expect(second!.textContent).toBeTruthy();
   expect(section.textContent).not.toMatch(/[—−-]\/[—−-]/);
@@ -43,7 +42,6 @@ it("discloses tasks in place, shows five rows before Show more and never draws u
   section.querySelector<HTMLButtonElement>(".live-epics-more")!.click();
   expect([...section.querySelectorAll<HTMLElement>(".live-epic")].filter(row => !row.hidden)).toHaveLength(7);
   expect(section.querySelector(".live-epics-footer a")?.textContent).toContain("7");
-  // A status re-render keeps the disclosure and the full list.
   section = render();
   expect(section.querySelector(".live-epic-toggle")?.getAttribute("aria-expanded")).toBe("true");
   expect(section.querySelector(".live-epics-more")).toBeNull();
@@ -53,7 +51,6 @@ it("discloses tasks in place, shows five rows before Show more and never draws u
 it("draws the split and the task sections from one task state, so a merged delivery leaves In progress", async () => {
   const { projectEpics } = await import("./progress-model");
   const { live } = projectEpics([{ project: "cas-src", machine: "prowl", machineLabel: "prowl", session: "s", supervisor: "sup", roster: ["worker"], stale: false, received: 1,
-    // The worker still reports executing on a task whose delivery has merged.
     agents: [{ name: "worker", status: "active", current_task: "landed", liveness: "executing" }],
     tasks: [{ id: "landed", epic_id: "e", title: "Landed", status: "awaiting_merge", delivery_state: "merged", assignee: "worker" },
       { id: "work", epic_id: "e", title: "Work", status: "in_progress" }, { id: "next", epic_id: "e", title: "Next", status: "open" }],

@@ -9,8 +9,6 @@
     return;
   }
 
-  // An agent theme's boot cache. This file is copied verbatim, so it repeats
-  // theme-paint.ts's allow-list; theme.test.ts runs both on the same inputs.
   const bezier = "\\d(?:\\.\\d+)?";
   const family = "(?:\"[A-Za-z][A-Za-z0-9 .'-]{0,39}\"|[a-z][a-z-]{2,20})";
   const rules = [

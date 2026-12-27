@@ -9,7 +9,6 @@ export interface QualityHost {
 
 const fmt = (row: RubricRow, value: number | undefined) => value === undefined || !row.format ? "–" : row.format(value);
 
-/** One point per release; the newest segment in verdict colour, ▾ under releases that changed a gate or skill. */
 function chart(row: RubricRow & { points: Point[] }, hero: boolean): SafeHtml {
   const points = row.points.map((point, index) => ({ ...point, index })).filter((point): point is Point & { index: number; value: number } => point.value !== undefined);
   if (points.length < 2) return html``;
@@ -38,16 +37,12 @@ function chart(row: RubricRow & { points: Point[] }, hero: boolean): SafeHtml {
   return html`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${row.name} by release, ${row.points[0].label} to ${row.points.at(-1)!.label}" preserveAspectRatio="none" class="quality-chart${hero ? "" : " quality-spark"}">${parts}</svg>`;
 }
 
-/** A release opens the records behind its numbers. */
 const releaseButton = (point: Point) => html`<button type="button" class="quality-release" data-quality-release="${point.release}" aria-label="Records behind ${point.label}">${point.label}</button>`;
 const eastern = (iso: string) => `${new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET`;
-/** A link the ledger recorded opens where it points; otherwise the reference stays quiet text. */
 const reference = (link: string | null | undefined, text: string) => link && /^https:\/\//.test(link) ? html`<a href="${link}" target="_blank" rel="noopener noreferrer">${text}</a>` : html`${text}`;
 
-/** Supervisor tokens by wake source for one release, with the release before's average. */
 const wakeTable = (rows: readonly WakeSourceRow[], label: string) => rows.length ? html`<table class="quality-data quality-wakes"><caption class="quality-eyebrow">Supervisor tokens by wake source, ${label}</caption><thead><tr><th scope="col">Supervisor</th><th scope="col">Woken by</th><th scope="col">Wakes</th><th scope="col">No-op</th><th scope="col">Avg input</th><th scope="col">Was</th><th scope="col">Total</th></tr></thead><tbody>${rows.map(row => html`<tr><th scope="row">${row.supervisor}</th><td>${row.source}</td><td>${row.wakes}</td><td>${row.noOp}</td><td>${tokens(row.average)}</td><td>${row.was === undefined ? "–" : tokens(row.was)}</td><td>${tokens(row.total)}</td></tr>`)}</tbody></table>` : html``;
 
-/** The merges counted in a release's per-delivery denominator and the friction filed in it. */
 export function recordsMarkup(records: ReleaseRecords): SafeHtml {
   const merged = records.coverage !== undefined
     ? html`<p class="quality-quiet">Per-delivery rates are unknown for ${records.label}: ${records.coverage}.</p>`
@@ -56,7 +51,6 @@ export function recordsMarkup(records: ReleaseRecords): SafeHtml {
   return html`<h3 id="quality-records-title" tabindex="-1">Behind ${records.label}</h3><div class="quality-split"><section><p class="quality-eyebrow">Merged deliveries${records.deliveries === undefined ? "" : ` · ${records.deliveries}`}</p>${merged}</section><section><p class="quality-eyebrow">Friction filed · ${records.friction.length}</p>${friction}</section></div>${wakeTable(records.wakeSources, records.label)}`;
 }
 
-/** The drill-down: every release's value, per hour for rates, and its window. */
 function dataTable(row: RubricRow & { points: Point[] }): SafeHtml {
   const perHour = row.points.some(point => point.perHour !== undefined);
   const head = html`<tr><th scope="col">Release</th><th scope="col">${row.unit}</th>${perHour ? html`<th scope="col">Per hour</th>` : ""}<th scope="col">Window</th></tr>`;
@@ -84,7 +78,6 @@ export function qualityMarkup(view: QualityView): SafeHtml {
   return html`${heroMarkup}<section class="quality-card" aria-labelledby="quality-rubrics-title"><h3 id="quality-rubrics-title">Every rubric, by who it scores</h3><div class="quality-groups">${groups}</div></section><section class="quality-card" aria-labelledby="quality-behind-title"><h3 id="quality-behind-title">Behind the numbers</h3><div class="quality-split"><div><p class="quality-eyebrow">Gate overrides, by kind</p>${mix}</div>${serious}</div>${wake}<p class="quality-folio">Source: the friction ledger, ${view.rubrics.find(row => row.points)?.points?.[0]?.label ?? view.current} to ${view.current}${view.inProgress ? " in progress" : ""}. Rates are per merged delivery from the merge record; each row's data shows per hour, and a release there opens its records.</p></section><section class="quality-card quality-records" aria-labelledby="quality-records-title" hidden></section>`;
 }
 
-/** Body-mounted modal, as Accounts: shell redraws leave it alone. */
 export class QualitySheet {
   private dialog?: HTMLDialogElement;
   private loads = new AbortController();

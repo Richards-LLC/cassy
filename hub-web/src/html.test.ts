@@ -11,8 +11,6 @@ it("escapes every interpolation unless it is already html", () => {
   expect(html`<p>${html`<b>${hostile}</b>`}${trustedHtml("<i></i>")}${"<i></i>"}</p>`.markup).toBe(`<p><b>${escaped}</b><i></i>&lt;i&gt;&lt;/i&gt;</p>`);
 });
 
-// Ratchet (cas-492e): a raw HTML sink can only be removed. New markup goes through
-// html and setHtml; lower a count here when you migrate its file.
 const RAW_SINKS: Record<string, number> = {
   "account-usage-check.ts": 1, "accounts-panel.ts": 6, "attention-objects.ts": 1, "conversation-list.ts": 4, "conversation-shell.ts": 3,
   "conversation-view.ts": 11, "emoji-picker.ts": 1, "launch-session.ts": 5, "main.ts": 9,

@@ -4,10 +4,8 @@ import { JOURNEY_NOW } from "./clock";
 import type { Locator, Page } from "@playwright/test";
 
 const historyStamp = (offset: number) => new Date(JOURNEY_NOW + offset).toISOString();
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 const renderedTurns = (page: Page) => page.getByRole("log").getByTestId("conversation-turn");
-// The reply turn keyed reply:<id>, found by its fixture message paragraph.
 const turnSaying = (page: Page, message: string) => renderedTurns(page).filter({ has: page.getByText(message, { exact: true }) });
 const releaseTurn = (page: Page, id: number) => turnSaying(page, `Turn ${id}: release evidence stays in conversation order.`);
 const recoveredTurn = (page: Page, id: number) => turnSaying(page, `Recovered answer ${id}`);
@@ -62,11 +60,6 @@ for (const [name, viewport, colorScheme] of [
     await journey.stage("Scroll up to request one older page", async () => {
       const composer = page.getByRole("textbox", { name: "Your message" });
       await composer.focus();
-      // Stop above the tail, then use an actual reading gesture near the top.
-      // Jump to latest may re-window the thread to its tail; a gesture near
-      // the top first mounts the cached turns, and only one with every cached
-      // turn mounted asks for the next page (cas-9fcc: one gesture is not
-      // always enough). Each gesture must do one of the two.
       const first = () => renderedTurns(page).first().getAttribute("data-key");
       for (let wheels = 0; wheels < 8 && hub.historyRequests.length === 2; wheels++) {
         const before = await first();
@@ -124,15 +117,12 @@ test("HUB-J23 recover unanswered history without hiding missing answers (cas-359
     await expect(failure).toBeHidden();
   });
   await journey.stage("An unanswered older page can retry its original cursor", async () => {
-    // cas-cab9/af35: keep real unanswered supervisor activity in the thread
-    // while the history request fails; a quiet fixture misses the late pin.
     const pending = hub.nextSend();
     await page.getByRole("textbox", { name: "Your message" }).fill("Read the missing history while you work");
     await page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true }).click();
     expect((await pending).text).toBe("Read the missing history while you work");
     hub.deliverLatest(PELICAN);
     hub.pausedHistory.add(PELICAN);
-    // Reconnect A requests the newest page while the cached thread stays readable.
     hub.drop(PELICAN);
     await expect.poll(() => hub.historyRequests.length).toBe(3);
     const newest = hub.historyRequests.at(-1)!;
@@ -143,7 +133,6 @@ test("HUB-J23 recover unanswered history without hiding missing answers (cas-359
     await expect(page.getByRole("log").getByTestId("working")).toHaveCount(1);
     await page.clock.fastForward(15_000);
     await expectSettledHistoryFailure(page, failure);
-    // A's late page hydrates, but B still owes the older answer (cas-bf2f).
     hub.send(PELICAN, { ConversationHistory: { request_id: newest.request_id, messages: [], replies: [reply(100)], has_earlier: true, next_before: 51 } });
     await expect(failure).toBeVisible();
     await expect(recoveredTurn(page, 50)).toHaveCount(0);

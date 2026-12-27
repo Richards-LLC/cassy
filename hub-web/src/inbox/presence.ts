@@ -60,7 +60,6 @@ function optionalTime(value: unknown, field: string): string | null {
   return value === null ? null : timestamp(value, field);
 }
 
-/** Pick closed fields rather than retaining raw cloud data in the UI. */
 export function parsePresenceSnapshot(value: unknown): PresenceSnapshot {
   const snapshot = record(value, "presence snapshot");
   if (snapshot.wire_version !== 1) throw new OperatorWireError(0, "invalid_response", { field: "wire_version" }, null);
@@ -99,7 +98,6 @@ export function parsePresenceSnapshot(value: unknown): PresenceSnapshot {
   };
 }
 
-/** Persisted, verified machine notices only; repeated replay is one notice. */
 export function presenceNotices(events: readonly InboxEvent[]): PresenceNotice[] {
   const notices: PresenceNotice[] = [];
   const seen = new Set<string>();
@@ -119,7 +117,7 @@ export function presenceNotices(events: readonly InboxEvent[]): PresenceNotice[]
       const detectedAt = timestamp(plain.detected_at, "detected_at");
       seen.add(key);
       notices.push({ eventId: event.eventId, machineId, hubId: event.hubId, kind, outageEpoch, refEventId, detectedAt });
-    } catch { /* A refused shape never becomes a visible machine notice. */ }
+    } catch {  }
   }
   return notices;
 }

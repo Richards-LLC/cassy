@@ -133,7 +133,6 @@ it("ships every Appearance colourway from the token source, the first as the def
 
 it("keeps the default look to one overlay shadow and four radii, with no blur; a theme's shadow levels start at none", () => {
   const declared = [...new Set(scopes().flatMap((block) => Object.keys(block.properties)))];
-  // --shadow-raised and --shadow-control are the knobs a theme turns (surface-tokens.json); their presets are named values, not use.
   expect(declared.filter((name) => /shadow|lift|glow/.test(name) && !/^--shadow-(?:raised|control)(?:-(?:none|soft|standard|firm|hard))?$/.test(name))).toEqual(["--shadow-overlay"]);
   const root = scopes().find((block) => "--shadow-raised" in block.properties)!.properties;
   expect([root["--shadow-raised"], root["--shadow-control"]]).toEqual(["var(--shadow-raised-none)", "var(--shadow-control-none)"]);
@@ -156,7 +155,6 @@ it("detects committed-file drift without overwriting it before the test runs", (
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-/** The flat `key: value` tree of a DESIGN.md frontmatter (the subset of YAML those files use). */
 function frontmatter(path: string): Record<string, unknown> {
   const root: Record<string, unknown> = {};
   const stack: { indent: number; node: Record<string, unknown> }[] = [{ indent: -1, node: root }];
@@ -198,7 +196,6 @@ function shipped(): Record<"light" | "dark", Record<string, string>> {
 }
 
 const same = (value: string) => value.replace(/\s+/g, "").toLowerCase();
-/** A size at the default theme: `calc(21 * var(--type-unit))` is 21px while type.scale and density are 1. */
 const atDefault = (value: string) => same(value).replace(/calc\((-?[\d.]+)\*var\(--(?:type|space)-unit\)\)/g, "$1px");
 
 it("documents the shipped tokens in DESIGN.md frontmatter by name and value", () => {
@@ -207,7 +204,6 @@ it("documents the shipped tokens in DESIGN.md frontmatter by name and value", ()
   const maps = design.maps as Record<string, string>;
   expect(design.source).toContain("hub-web/design-tokens.json");
   let checked = 0;
-  // Every colour names the CSS variable that carries it; the plain key is light, `-dark` is dark.
   for (const [role, value] of Object.entries(design.colors as Record<string, string>)) {
     const base = role.replace(/-dark$/, "");
     const name = maps[base];
@@ -216,7 +212,6 @@ it("documents the shipped tokens in DESIGN.md frontmatter by name and value", ()
     if (role === base) expect(design.colors, `colors.${role}-dark`).toHaveProperty(`${role}-dark`);
     checked += 1;
   }
-  // Typography levels list each property's variable; rounded and spacing steps name theirs.
   for (const [level, properties] of Object.entries(design.typography as Record<string, Record<string, string>>)) {
     const named = Object.fromEntries(maps[`typography.${level}`].split(", ").map((pair) => pair.split(" ")));
     expect(Object.keys(named).sort(), `typography.${level}`).toEqual(Object.keys(properties).sort());

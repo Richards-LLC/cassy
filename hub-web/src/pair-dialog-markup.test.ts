@@ -19,7 +19,6 @@ describe("invitation scope ceiling in the actual pairing form", () => {
     expect(manage?.checked).toBe(true);
     expect(manage?.disabled).toBe(false);
     expect(new FormData(doc.querySelector("form")!).getAll("scope")).toEqual([...granted]);
-    // A full-control link with factory:manage withholds nothing.
     expect(doc.querySelector(".pair-withheld")).toBeNull();
   });
 
@@ -56,19 +55,15 @@ describe("invitation scope ceiling in the actual pairing form", () => {
     const doc = render(["machine-read", "session-read", "pane-read"]);
     const withheld = doc.querySelector(".pair-withheld")!;
     expect(withheld.querySelector(".pair-lead")?.textContent).toBeTruthy();
-    // Straight after "This browser will be able to…", before any field, and not in the disclosure.
     expect(withheld.previousElementSibling?.textContent).toBeTruthy();
     expect(withheld.closest("details")).toBeNull();
     expect(withheld.compareDocumentPosition(doc.querySelector('input[name="url"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The person holding a phone is told whom to ask, never a command or a scope name (cas-b7c0).
     expect(withheld.querySelector(".pair-withheld-ask")?.textContent).toBeTruthy();
     expect(withheld.textContent).not.toMatch(/cas hub|--scopes|:send/);
-    // The machine's owner still finds the exact command, with its Copy, under Technical details.
     const command = doc.querySelector(".pair-technical .pair-withheld-command")!;
     expect(command.querySelector("code")?.textContent).toBe("cas hub pair --origin https://commander.example --scopes machine:read,session:read,pane:read,pane:input,message:send,pane:interrupt");
     expect(command.querySelector("#pair-copy")?.textContent).toBeTruthy();
     expect(doc.querySelectorAll("#pair-copy")).toHaveLength(1);
-    // A link that grants everything, or one that declares no ceiling, withholds nothing.
     expect(render(["machine-read", "session-read", "pane-read", "pane-input", "message-send", "pane-interrupt"]).querySelector(".pair-withheld")).toBeNull();
     expect(render(undefined).querySelector(".pair-withheld")).toBeNull();
   });
@@ -92,7 +87,6 @@ describe("pairing dialog for a `cas hub pair` link (HUB-J2)", () => {
     expect(usePage?.classList.contains("secondary")).toBe(true);
     expect(usePage?.textContent).toBeTruthy();
     expect(usePage?.dataset.pageOrigin).toBe(origin);
-    // Once opened, a re-render keeps it open.
     const reopened = new DOMParser().parseFromString(pairDialogMarkup({ cleanupFailed: false, cleanupContext: { cause: "cancel", storeOpen: false, rollbackPending: false }, pendingPairing, draft: { ...draft, addressHelpOpen: true }, status: "", createInFlight: false, exchangeInFlight: false, relayOrigin: origin, pageOrigin: origin }), "text/html");
     expect(reopened.querySelector("details.pair-address-help")?.hasAttribute("open")).toBe(true);
 
@@ -119,12 +113,10 @@ describe("pairing dialog in plain words (F3)", () => {
     const dialog = doc.querySelector("#pair-dialog")!;
     const lead = dialog.querySelector(".pair-lead");
     expect(lead?.textContent).toBeTruthy();
-    // The lead comes before any field, command, or detail.
     expect(dialog.querySelector("h2")?.nextElementSibling).toBe(lead);
     const technical = dialog.querySelector("details.pair-technical");
     expect(technical?.hasAttribute("open")).toBe(false);
     expect(technical?.querySelector("summary")?.textContent).toBeTruthy();
-    // Raw scope names and the origin appear only inside Technical details.
     const outside = dialog.cloneNode(true) as Element;
     outside.querySelector("details.pair-technical")?.remove();
     expect(outside.textContent).not.toMatch(/machine:read|pane:interrupt/);
@@ -138,10 +130,8 @@ describe("pairing dialog in plain words (F3)", () => {
 
     const button = share.querySelector<HTMLButtonElement>("button#pair-share")!;
     expect(button.textContent).toBeTruthy();
-    // What is sent names the code and the command that approves it, never a scope.
     expect(button.dataset.shareText).toContain("cas hub authorize KQ7M-4XTR");
     expect(button.dataset.shareText).not.toMatch(/machine:read|pane:/);
-    // The step that creates the code says so before it exists.
     const create = new DOMParser().parseFromString(steps.create, "text/html");
     expect(create.querySelector(".pair-flow")?.textContent).toBeTruthy();
   });
@@ -169,11 +159,9 @@ describe("the Re-pair dialog's command (cas-093d F02)", () => {
     const block = doc.querySelector(".pair-command")!;
     const code = block.querySelector("code.pair-command-token")!;
     expect(code.textContent).toBe(command);
-    // QA F01: every word is its own unbreakable span; only the spaces between them can break.
     expect([...code.querySelectorAll(".pair-command-word")].map((word) => word.textContent)).toEqual(command.split(" "));
     const copy = block.querySelector<HTMLButtonElement>("button.pair-command-copy")!;
     expect(copy.dataset.pairCommand).toBe(command);
-    // QA F02: the visible label is the accessible name; the command describes it.
     expect(copy.hasAttribute("aria-label")).toBe(false);
     expect(copy.textContent).toBeTruthy();
     expect(copy.getAttribute("aria-describedby")).toBe(code.id);
@@ -210,7 +198,6 @@ describe("the pairing dialog's name and admin consent (cas-d043 G08, G11)", () =
     const label = doc.querySelector(".pair-admin-consent label.scope")!;
     expect(label.firstChild?.nextSibling?.textContent).toBeTruthy();
     expect(doc.querySelector<HTMLInputElement>('.pair-admin-consent input[value="hub-admin"]')!.checked).toBe(false);
-    // The lead names the power in a part CSS shows only while the box is ticked.
     const admin = doc.querySelector(".pair-summary .pair-summary-admin");
     expect(admin?.textContent).toBeTruthy();
   });

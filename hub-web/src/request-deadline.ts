@@ -1,6 +1,3 @@
-/** Bound the whole operation, including signing and response-body consumption.
- * Abort asks the transport to stop; racing also settles a transport that ignores it.
- * Mutation timeouts are uncertain outcomes, never evidence of non-delivery. */
 export async function withRequestDeadline<T>(
   task: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal, timeoutMs = 10_000,
 ): Promise<T> {

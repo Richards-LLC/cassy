@@ -1,5 +1,3 @@
-// Receipt ownership: two journey tests never share a receipt directory, so
-// neither can overwrite the other's stages, receipt.webm or result.json.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,7 +24,6 @@ test('a second test without journeyPart is refused before it records anything', 
     const directory = join(root, 'HUB-J13');
     claimReceiptDirectory(directory, 'HUB-J13 start a new session from Commander');
     assert.throws(() => claimReceiptDirectory(directory, 'HUB-J13 New session says a reconnecting machine is reconnecting'), /already claimed: .*HUB-J13; give extra tests journeyPart/);
-    // The first owner is kept.
     assert.match(readFileSync(join(directory, 'receipt-owner.json'), 'utf8'), /start a new session/);
   } finally { done(); }
 });

@@ -3,7 +3,6 @@ import { scrollRegion } from "./scroll-region";
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const SPLIT_MEDIA_QUERY = "(min-width: 60rem)";
-/** Word pairs compared per changed line; past this the whole differing middle is marked. */
 const WORD_CELLS = 40_000;
 const LANGUAGES = /\.(?:[cm]?(js|ts)|(jsx|tsx|json|py|rs|sh|bash))$/i;
 
@@ -12,7 +11,6 @@ type Layout = "split" | "unified";
 interface Span { start: number; end: number }
 interface Row {
   change: Change;
-  /** The line as written; `body` is where its code starts, after any marker. */
   line: string;
   body: number;
   old?: number;
@@ -21,10 +19,8 @@ interface Row {
   syntax: (Span & { name: string })[];
 }
 
-/** The last explicit choice, so a repainted work row keeps the operator's layout. */
 let preferred: Layout = "split";
 
-/** A hand-written change has no hunk to bound it: a --- / +++ pair is its file header, and any other marker is a change. */
 function hunklessChange(lines: readonly string[], index: number): Change {
   const line = lines[index]!;
   if ((line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) || (line.startsWith("+++ ") && lines[index - 1]?.startsWith("--- "))) return "header";
@@ -53,7 +49,6 @@ function parse(lines: readonly string[], hunked: boolean): Row[] {
   });
 }
 
-/** Old beside new. A run of removals meets the additions after it, line by line. */
 function pairRows(rows: readonly Row[]): [Row | undefined, Row | undefined][] {
   const pairs: [Row | undefined, Row | undefined][] = [];
   let before: Row[] = [], after: Row[] = [], side: "before" | "after" | undefined, heading = false;
@@ -62,9 +57,7 @@ function pairRows(rows: readonly Row[]): [Row | undefined, Row | undefined][] {
     before = []; after = [];
   };
   for (const row of rows) {
-    // "\ No newline at end of file" belongs to the line above it.
     if (!row.line.startsWith("\\") || row.change !== "header") {
-      // A file heading pairs only with its own other half, never with code.
       if (heading !== (row.change === "header")) flush();
       heading = row.change === "header";
       side = row.change === "remove" || (row.change === "header" && row.line.startsWith("--- ")) ? "before"
@@ -85,7 +78,6 @@ function changedSpans(words: readonly string[], kept: readonly boolean[]): Span[
   const spans: Span[] = [];
   let at = 0;
   words.forEach((word, index) => {
-    // A space between two changed words is part of one change, not a gap in it.
     const bridge = !word.trim() && index > 0 && index < words.length - 1 && !kept[index - 1] && !kept[index + 1];
     if (!kept[index] || bridge) {
       const last = spans.at(-1);
@@ -97,7 +89,6 @@ function changedSpans(words: readonly string[], kept: readonly boolean[]): Span[
   return spans;
 }
 
-/** Mark the words that differ, unless the lines share too little to be one edit. */
 function markWords(removed: Row, added: Row): void {
   const a = wordsOf(removed), b = wordsOf(added);
   let head = 0, tail = 0;
@@ -107,7 +98,6 @@ function markWords(removed: Row, added: Row): void {
   const keptB = b.map((_, index) => index < head || index >= b.length - tail);
   const height = a.length - head - tail, width = b.length - head - tail;
   if (height * width <= WORD_CELLS) {
-    // Longest common subsequence of the differing middle.
     const stride = width + 1;
     const common = new Uint16Array((height + 1) * stride);
     for (let i = height - 1; i >= 0; i--) for (let j = width - 1; j >= 0; j--) {
@@ -125,13 +115,11 @@ function markWords(removed: Row, added: Row): void {
   added.words = changedSpans(b, keptB);
 }
 
-/** Consecutive code lines of one file, each with the language its header names. */
 function codeSections(rows: readonly Row[]): { language: string; rows: Row[] }[] {
   const sections: { language: string; rows: Row[] }[] = [];
   let language: string | undefined, open = false;
   for (const row of rows) {
     if (row.change === "hunk" || row.change === "header") {
-      // Git quotes a path it had to escape: +++ "b/caf\303\251.ts"
       const path = /^(?:---|\+\+\+) (.+?)(?:\t.*)?$/.exec(row.line)?.[1]?.replace(/^"(.*)"$/, "$1");
       if (row.change === "header" && path && path !== "/dev/null") {
         const extension = LANGUAGES.exec(path);
@@ -147,7 +135,6 @@ function codeSections(rows: readonly Row[]): { language: string; rows: Row[] }[]
   return sections;
 }
 
-/** Color each side as continuous source, so a comment or string may cross lines. */
 async function colorRows(document: Document, sections: ReturnType<typeof codeSections>): Promise<void> {
   const { highlightCode } = await import("./rich-syntax");
   for (const { language, rows } of sections) for (const own of ["remove", "add"] as const) {
@@ -162,7 +149,6 @@ async function colorRows(document: Document, sections: ReturnType<typeof codeSec
       for (const [index, part] of node.textContent!.split("\n").entries()) {
         if (index) { line++; column = 0; }
         const row = side[line]!;
-        // Context sits on both sides; it takes its colors from the new one.
         if (name && part && (own === "add" || row.change === "remove")) row.syntax.push({ start: column, end: column + part.length, name });
         column += part.length;
       }
@@ -197,15 +183,10 @@ function paintCode(code: HTMLElement, row: Row): void {
   code.append("\n");
 }
 
-/**
- * Mount a diff viewer in `host`; false, with `host` untouched, when `source` is not a diff.
- * It holds no listener outside `host`, so removing `host` is the whole teardown.
- */
 export function mountDiff(host: HTMLElement, source: string): boolean {
   const document = host.ownerDocument, view = document.defaultView;
   const lines = source.replace(/\r(?=\n|$)/g, "").split("\n");
   const hunked = lines.some((line) => HUNK.test(line));
-  // Without a hunk or a changed line there is nothing to color: stay plain code.
   if (!hunked && !lines.some((_, index) => ["add", "remove"].includes(hunklessChange(lines, index)))) return false;
   host.classList.add("rich-diff"); host.dataset.testid = "rich-diff";
   const toolbar = document.createElement("div"); toolbar.className = "diff-layout"; toolbar.setAttribute("role", "group"); toolbar.setAttribute("aria-label", "Diff layout");
@@ -215,12 +196,10 @@ export function mountDiff(host: HTMLElement, source: string): boolean {
 
   const lineOf = (row: Row | undefined, numbers: readonly (number | undefined)[], across?: Row): HTMLElement => {
     const line = document.createElement("span"); line.className = "diff-line";
-    // Only code can be missing from a side; a file or hunk heading simply has one.
     line.dataset.change = row?.change ?? (across?.change === "add" || across?.change === "remove" ? "empty" : "header");
     const code = document.createElement("code");
     if (row) { line.dataset.testid = "diff-line"; paintCode(code, row); codes.set(code, row); }
     else { line.setAttribute("aria-hidden", "true"); code.textContent = "\n"; }
-    // Without a hunk no positions were written, so no line-number gutter is drawn.
     if (hunked) {
       const gutter = document.createElement("span"); gutter.className = "diff-numbers"; gutter.setAttribute("aria-hidden", "true");
       gutter.textContent = numbers.map((number) => String(number ?? "").padStart(digits)).join(" ");
@@ -254,7 +233,6 @@ export function mountDiff(host: HTMLElement, source: string): boolean {
     for (const [before, after] of pairs) if (before?.change === "remove" && after?.change === "add") markWords(before, after);
     paint();
     const sections = codeSections(rows);
-    // The painter stays out of the initial bundle; plain text reads until it lands, or if it cannot.
     if (sections.length) void colorRows(document, sections).then(() => { for (const [code, row] of codes) if (row.syntax.length) paintCode(code, row); }).catch(() => undefined);
   };
   for (const [value, label] of [["split", "Side by side"], ["unified", "Unified"]] as const) {
@@ -262,9 +240,7 @@ export function mountDiff(host: HTMLElement, source: string): boolean {
     button.addEventListener("click", () => { preferred = value; paint(); });
     toolbar.append(button);
   }
-  // The toolbar shows only while two columns fit, so crossing that width always resizes the host.
   if (view && typeof view.ResizeObserver === "function") new view.ResizeObserver(() => { if (painted && painted !== layout()) paint(); }).observe(host);
-  // The summary tells the reader the exact expansion cost before opening it.
   if (lines.length > 24) {
     const details = document.createElement("details");
     const summary = document.createElement("summary"); summary.textContent = `Show diff · ${lines.length} lines`;
@@ -274,7 +250,6 @@ export function mountDiff(host: HTMLElement, source: string): boolean {
   return true;
 }
 
-/** A detached diff viewer for a code frame's preview. */
 export function unifiedDiff(document: Document, source: string): HTMLElement | undefined {
   const root = document.createElement("div");
   return mountDiff(root, source) ? root : undefined;

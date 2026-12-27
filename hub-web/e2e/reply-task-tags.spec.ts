@@ -1,7 +1,5 @@
 import { test, expect } from "@playwright/test";
 
-// cas-239c: on a phone, task tags in a narrow table cell wrap onto two lines;
-// stacked tags must keep a visible gap instead of their borders colliding.
 test("phone: wrapped task tags in a table cell never touch", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?fixture=conversation-task-links");
@@ -22,8 +20,6 @@ test("phone: wrapped task tags in a table cell never touch", async ({ page }) =>
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
-  // cas-239c review: a tap anywhere inside a tag's visible border opens that tag,
-  // never a neighbour stacked above or below it.
   test("phone: a tap inside each task tag reaches that tag", async ({ page }) => {
     await page.goto("/?fixture=conversation-task-links");
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);

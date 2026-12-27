@@ -21,7 +21,6 @@ const hubState = (revision: number, current: AppliedTheme | null) => ({
 });
 const EARLY = "2026-12-06T10:00:00.123456789Z", LATE = "2026-12-06T11:00:00.123456789Z";
 
-/** A host over canned machine states; with `down` its writes reject, as a machine that stopped answering does. */
 function fakeHost(states: Record<string, unknown>) {
   const calls: string[] = [];
   const control = { down: false };
@@ -83,7 +82,6 @@ it("applies each revision once and lets the newest set_at across machines win", 
   await themes.sync("a");
   await themes.sync("b");
   expect(root.style.getPropertyValue("--light-canvas")).toBe("#222222");
-  // The same revision announced again is not read, and not painted, again.
   await themes.sync("b", { revision: 1 });
   await themes.sync("a", { revision: 1 });
   expect(calls).toEqual(["read a", "read b"]);
@@ -136,7 +134,6 @@ it("restores the default at once when the machine cannot be told, and its older 
   expect(root.dataset.colourway).toBeUndefined();
   expect(localStorage.getItem("commander.theme")).toBeNull();
 
-  // The machine comes back still holding its older theme: the shortcut is the newer choice.
   states.a = hubState(2, applied("night", "#111111", EARLY));
   await themes.sync("a", { revision: 2 });
   expect(root.dataset.theme).toBeUndefined();
@@ -203,7 +200,6 @@ it("puts a theme's scene behind the panels, and any other look, Revert included,
   await vi.waitFor(() => expect(document.querySelector("iframe.scene-frame")?.getAttribute("src")).toBe("https://a.test/v1/scenes/t/dusk/wrapper"));
   expect(calls).toContain("scene a dusk");
 
-  // A scene that navigates itself is taken away and the header says so, until the look changes.
   const frame = document.querySelector<HTMLIFrameElement>("iframe.scene-frame")!;
   const hello = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
   frame.dispatchEvent(new Event("load"));
@@ -228,7 +224,7 @@ it("puts a theme's scene behind the panels, and any other look, Revert included,
   post.mockClear();
   themes.observeSceneMerges("a", [], Array.from({ length: 1024 }, (_, i) => ({ id: `departed-${i}` })));
   themes.observeSceneMerges("a", [], [{ id: "standalone", delivery_state: "merged" }]);
-  expect(post).not.toHaveBeenCalled(); // Evicted receipts seed silently on reappearance.
+  expect(post).not.toHaveBeenCalled();
   frame.dispatchEvent(new Event("load"));
   expect(document.querySelector("iframe.scene-frame")).toBeNull();
   expect(themes.snapshot().scenePaused).toBe(true);

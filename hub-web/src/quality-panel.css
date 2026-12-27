@@ -1,4 +1,3 @@
-/* Quality (DESIGN.md Cards and rows; verdict colour only on the newest point, status colour only on each row's change word). */
 .quality-sheet { width: min(72rem, calc(100vw - var(--space-6))); max-height: calc(100dvh - var(--space-6)); overflow: auto; background: var(--bg-panel); color: var(--ink); }
 .quality-sheet[open] { overflow: auto; }
 .quality-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
@@ -71,7 +70,6 @@
 @media (max-width: 760px) {
   .quality-hero { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-4); }
   .quality-verdict { font-size: calc(25.6 * var(--type-unit)); }
-  /* The hero chart scales its viewBox to about half; keep its labels readable. */
   .quality-chart:not(.quality-spark) .quality-value, .quality-chart:not(.quality-spark) .quality-tick { font-size: calc(20 * var(--type-unit)); }
   .quality-chart:not(.quality-spark) .quality-value-lead { font-size: calc(22 * var(--type-unit)); }
   .quality-rubric { grid-template-columns: 6ch minmax(0, 1fr) 5.25rem; }

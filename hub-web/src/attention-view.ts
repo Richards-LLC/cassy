@@ -20,25 +20,13 @@ export interface AttentionPanelCallbacks {
 
 export interface AttentionPanelOptions {
   now?: number;
-  /** Catalog project and supervisor names, independent of the durable session id. */
   sessionLabel?: (item: Pick<AttentionItem, "machineId" | "session">) => string | undefined;
-  /**
-   * A connection the rail covers is down ("Atlas · Linux is reconnecting").
-   * With no events, the empty state says this instead of "All clear": the
-   * banner beside it is saying the same thing (cas-edcd).
-   */
   outage?: string;
   animateIds?: ReadonlySet<string>;
   reclassifyIds?: ReadonlySet<string>;
-  /**
-   * cas-d043 G12: the conversation on screen. "Open conversation" on an item
-   * about it would reopen what is already open and change nothing, so the
-   * item offers only Dismiss.
-   */
   openConversation?: { readonly machineId: string; readonly session?: string };
 }
 
-/** The item's action, less one that would only reopen the conversation already open (cas-d043 G12). */
 export function effectiveAttentionAction(item: Pick<AttentionItem, "machineId" | "session">, action: AttentionAction, open?: AttentionPanelOptions["openConversation"]): AttentionAction {
   if (action !== "view_pane" || !open || !item.session) return action;
   return item.machineId === open.machineId && item.session === open.session ? "none" : action;
@@ -46,7 +34,6 @@ export function effectiveAttentionAction(item: Pick<AttentionItem, "machineId" |
 
 const ACTION_LABEL: Record<Exclude<AttentionAction, "none">, string> = {
   repair: "Re-pair",
-  // cas-97d58 F06: the Terminal view is gone; this opens the conversation.
   view_pane: "Open conversation",
   retry: "Retry",
   open_pr: "Open PR",
@@ -105,8 +92,6 @@ function renderCard(card: AttentionCard, callbacks: AttentionPanelCallbacks, opt
   const severity = card.content.severity;
   const article = document.createElement("article");
   article.className = `attention-item attention-item--${severity}`;
-  // cas-a5c6 QA round 3: a stable identity for this notice, so focus and an
-  // opened Details follow the notice across redraws, never its position.
   article.dataset.attentionId = card.key;
   if (card.content.enrichmentPending) article.classList.add("attention-item--enriching");
   if (severity === "critical" && options.animateIds?.has(card.latest.id)) {
@@ -119,9 +104,6 @@ function renderCard(card: AttentionCard, callbacks: AttentionPanelCallbacks, opt
   const identity = document.createElement("span");
   identity.className = "attention-identity";
   identity.append(severityDot(severity));
-  // The group header already names the session; repeating it on every card
-  // in that group spent the eyebrow's width on the one thing it did not need
-  // to say. A card grouped under another label still states its own.
   const owner = ownerLabel(card.latest, options);
   if (owner !== groupLabel) {
     const session = document.createElement("span");
@@ -135,8 +117,6 @@ function renderCard(card: AttentionCard, callbacks: AttentionPanelCallbacks, opt
     repeated.textContent = `×${card.count}`;
     identity.append(repeated);
   }
-  // A card raised from a task carries its ticket; naming it saves the operator
-  // from opening the card to find out which task it is about.
   if (card.content.ticketId) {
     const ticket = document.createElement("span");
     ticket.className = "attention-ticket";
@@ -235,11 +215,6 @@ export function renderAttentionPanel(
   callbacks: AttentionPanelCallbacks,
   options: AttentionPanelOptions = {},
 ): void {
-  // cas-a5c6 QA F03 (rounds 2 and 3): a heartbeat redraw with nothing new
-  // rebuilt the panel every 5 s, and the minute's age change rebuilt it once a
-  // minute, taking the keyboard user's focus and any opened Details with it.
-  // Unchanged content is left alone; only the cards' ages are refreshed, in
-  // place.
   const now = options.now ?? Date.now();
   const signature = JSON.stringify([
     items,
@@ -254,8 +229,6 @@ export function renderAttentionPanel(
       const label = attentionTimeLabel(time.dateTime, now);
       if (time.textContent !== label) time.textContent = label;
     }
-    // The empty rail's last-event time names its day once it is no longer
-    // today, as thread times do, so it moves on in place too (cas-0cd1).
     for (const time of container.querySelectorAll<HTMLTimeElement>("time.attention-last-event[datetime]")) {
       const label = lastEventLabel(time.dateTime, now);
       if (time.textContent !== label) time.textContent = label;
@@ -263,17 +236,10 @@ export function renderAttentionPanel(
     return;
   }
   container.dataset.panelSignature = signature;
-  // A real change redraws; what the operator had open, folded and focused is
-  // carried over by each notice's and group's own key, never by position.
-  // A panel the page has just rebuilt from scratch (a shell rebuild after a
-  // phone wakes or a throttled tab catches up, cas-f486) has nothing in it
-  // to read, so it takes what the panel it replaced last held.
   const memory = container.id || "attention-panel";
   const kept = container.childElementCount > 0
     ? attentionPanelState(container)
     : rememberedPanelState.get(memory) ?? { open: new Set<string>(), folded: new Set<string>() };
-  // Panel evidence (outage, owner, grouping) can change while the same notice
-  // stays open. Keep its Details/Copy nodes if their copied payload is unchanged.
   const payloads = new Map<string, HTMLDetailsElement>();
   for (const article of container.querySelectorAll<HTMLElement>("[data-attention-id]")) {
     const details = article.querySelector<HTMLDetailsElement>("details.attention-payload");
@@ -295,14 +261,8 @@ export function renderAttentionPanel(
   rememberedPanelState.set(memory, attentionPanelState(container));
 }
 
-/**
- * What each Attention panel last held (cas-f486), kept beside the page, not
- * in it: the page can replace the panel element wholesale, and the operator's
- * opened Details, folded groups and focus must outlive that.
- */
 const rememberedPanelState = new Map<string, AttentionPanelState>();
 
-/** Keep the remembered state current as the operator opens, folds and moves focus. */
 function watchAttentionPanelState(container: HTMLElement, memory: string): void {
   if (container.dataset.stateWatched === "true") return;
   container.dataset.stateWatched = "true";
@@ -310,9 +270,6 @@ function watchAttentionPanelState(container: HTMLElement, memory: string): void 
   container.addEventListener("toggle", save, true);
   container.addEventListener("focusin", save);
   container.addEventListener("click", () => queueMicrotask(save));
-  // Focus the operator moves elsewhere on the page is theirs: the panel stops
-  // claiming it. (A panel removed with focus inside fires no focusin, so its
-  // focus is still remembered for its replacement.)
   const document = container.ownerDocument;
   if (!watchedDocuments.has(document)) {
     watchedDocuments.add(document);
@@ -328,10 +285,8 @@ function watchAttentionPanelState(container: HTMLElement, memory: string): void 
 }
 const watchedDocuments = new WeakSet<Document>();
 
-/** Opened Details, folded groups and the focused control, keyed by notice or group and role. */
 interface AttentionPanelState { open: Set<string>; folded: Set<string>; focus?: string }
 
-/** The key of a panel control: its notice (or group, or the panel) and its role (cas-a5c6). */
 export function attentionControlKey(node: Element): string | undefined {
   if (!(node instanceof HTMLElement) || !node.dataset.role) return undefined;
   const notice = node.closest<HTMLElement>("[data-attention-id]")?.dataset.attentionId;
@@ -340,7 +295,6 @@ export function attentionControlKey(node: Element): string | undefined {
   return `${scope}|${node.dataset.role}`;
 }
 
-/** The control in `root` with this key, if it is there. */
 export function findAttentionControl(root: ParentNode, key: string): HTMLElement | undefined {
   return [...root.querySelectorAll<HTMLElement>("[data-role]")].find((node) => attentionControlKey(node) === key);
 }
@@ -377,26 +331,15 @@ function restoreAttentionPanelState(container: HTMLElement, state: AttentionPane
   if (state.focus === undefined) return;
   const document = container.ownerDocument;
   if (document.activeElement && document.activeElement !== document.body && container.contains(document.activeElement)) return;
-  // The same control of the same notice, or nothing: never a neighbour's
-  // look-alike, which could be another notice's Dismiss (QA round 3 F01).
   const key = state.focus;
   const land = () => {
     const lost = !document.activeElement || document.activeElement === document.body;
     if (lost && container.isConnected) findAttentionControl(container, key)?.focus({ preventScroll: true });
   };
   land();
-  // A rebuilt page can still be hiding the panel's column at this point (the
-  // phone sheet is reopened after the panel is drawn, cas-f486): try again
-  // once the frame is laid out.
   if (document.activeElement === document.body) document.defaultView?.requestAnimationFrame(land);
 }
 
-/**
- * The empty rail's last event in the app's clock (cas-0cd1): "Last event
- * 12:01" today, "Last event Sep 30, 12:01" on another day, the same as a
- * thread time. The browser's locale format ("9/30/2026, 12:01:32 PM") read as
- * a different clock from everything beside it.
- */
 function lastEventLabel(createdAt: string, now: number): string {
   const at = Date.parse(createdAt);
   return Number.isFinite(at) ? `Last event ${stampLabel(at, now)}` : `Last event ${createdAt}`;

@@ -1,14 +1,3 @@
-/**
- * Commander write grants (cas-ab04, GH #1169 part 2). From a paired device
- * holding factory:manage, the operator grants agents working on one task
- * write access to a folder outside their worktree until the task closes, or
- * revokes it. The hub authenticates the device and itself records the grant;
- * this module is the DOM-free form state.
- *
- * Wire: POST /v1/sessions/{s}/write-grants {action:"grant", task, path,
- * mode, reason} → {grant}; {action:"revoke", task} → {removed}.
- */
-
 import { AuthenticationError, HubRequestError } from "./connection";
 import { FACTORY_MANAGE_CAPABILITY } from "./pairing-scopes";
 
@@ -27,7 +16,6 @@ export type WriteGrantStage = "editing" | "confirm-grant" | "confirm-revoke" | "
 export interface WriteGrantResult {
   readonly tone: "ok" | "error";
   readonly text: string;
-  /** The task a receipt names, drawn unbroken (cas-06e8). */
   readonly task?: string;
 }
 
@@ -44,14 +32,12 @@ export class WriteGrantState {
   stage: WriteGrantStage = "editing";
   result: WriteGrantResult | undefined;
 
-  /** A fresh form on the first listed task, with the default create+edit. */
   reset(tasks: readonly { readonly id: string }[]): void {
     this.draft = { task: tasks[0]?.id ?? "", path: "", modes: new Set(["create", "edit"]), reason: "" };
     this.stage = "editing";
     this.result = undefined;
   }
 
-  /** The first thing missing, in words, or undefined when the grant is complete. */
   validate(): WriteGrantIssue | undefined {
     if (!this.draft.task) return { field: "task", message: "Choose the task the grant is for." };
     const path = this.draft.path.trim();
@@ -61,7 +47,6 @@ export class WriteGrantState {
     return undefined;
   }
 
-  /** Open the confirmation, or show what is missing. */
   review(): WriteGrantIssue | undefined {
     const problem = this.validate();
     if (problem) return problem;
@@ -98,13 +83,9 @@ export class WriteGrantState {
   }
 }
 
-// cas-a217: write grants need factory:manage; name that permission, not
-// factory:operate's "managing workers".
 const MISSING_MANAGE = `this pairing lacks the ${FACTORY_MANAGE_CAPABILITY} permission. Add it in Paired machines.`;
 
 function refusal(error: unknown): string {
-  // cas-42c0: a 403 arrives as AuthenticationError("scope-mismatch"): the
-  // pairing works but lacks factory:manage. Only a lost pairing re-pairs.
   if (error instanceof AuthenticationError) {
     return error.kind === "scope-mismatch"
       ? MISSING_MANAGE
@@ -117,7 +98,6 @@ function refusal(error: unknown): string {
   return error.status >= 500 ? "the machine returned an error. Try again." : "the machine refused the request.";
 }
 
-/** Send the confirmed grant or revoke and record the receipt or refusal. */
 export async function sendWriteGrant(state: WriteGrantState, send: WriteGrantSend, kind: "grant" | "revoke"): Promise<void> {
   const body = kind === "grant" ? state.grantBody() : state.revokeBody();
   const task = state.draft.task;
@@ -129,7 +109,6 @@ export async function sendWriteGrant(state: WriteGrantState, send: WriteGrantSen
       const modes = Array.isArray(grant.modes) ? (grant.modes as string[]).join("+") : state.modeText();
       const path = typeof grant.path === "string" ? grant.path : state.draft.path.trim();
       state.result = { tone: "ok", text: `Write access granted for ${task}: ${path} (${modes}) until the task closes.`, task };
-      // cas-06e8: a sent grant leaves no primed form; keep the task and modes.
       state.draft.path = "";
       state.draft.reason = "";
     } else {
@@ -143,9 +122,6 @@ export async function sendWriteGrant(state: WriteGrantState, send: WriteGrantSen
   }
 }
 
-/**
- * cas-5020: focus the receipt's next action, or the button to retry a refusal.
- */
 export function focusAfterResult(state: WriteGrantState, sent: "grant" | "revoke"): string {
   return (state.result?.tone === "ok") === (sent === "grant") ? "header:grant-revoke" : "header:grant-review";
 }

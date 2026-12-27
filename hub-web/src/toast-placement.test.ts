@@ -4,13 +4,13 @@ import { toastPlacementInThread, toastTopAboveAction, toastTopClearOfBanner, typ
 const box = (left: number, top: number, width: number, height: number): Box => ({ left, top, width, height, right: left + width, bottom: top + height });
 
 describe("toastTopClearOfBanner (cas-00cc)", () => {
-  const banner = box(8, 64, 374, 40); // phone: the banner just below the 56 px thread header
+  const banner = box(8, 64, 374, 40);
   it("moves a toast that would land on the banner to just below it", () => {
     expect(toastTopClearOfBanner(64, box(12, 64, 366, 46), banner)).toBe(112);
   });
   it("leaves a toast that does not touch the banner where the stylesheet put it", () => {
-    expect(toastTopClearOfBanner(12, box(12, 12, 366, 46), banner)).toBeUndefined(); // on the list, above it
-    expect(toastTopClearOfBanner(16, box(1075, 16, 189, 46), box(390, 136, 620, 40))).toBeUndefined(); // desktop: other column
+    expect(toastTopClearOfBanner(12, box(12, 12, 366, 46), banner)).toBeUndefined();
+    expect(toastTopClearOfBanner(16, box(1075, 16, 189, 46), box(390, 136, 620, 40))).toBeUndefined();
   });
   it("ignores a missing or hidden banner", () => {
     expect(toastTopClearOfBanner(64, box(12, 64, 366, 46), undefined)).toBeUndefined();
@@ -19,7 +19,6 @@ describe("toastTopClearOfBanner (cas-00cc)", () => {
 });
 
 describe("toast below the list brand row (journey F8, dist 3126b032)", () => {
-  // Phone 390: the list's top row (brand + appearance) spans 12–56 px.
   const brandRow = box(12, 12, 366, 44);
   it("drops a toast at the phone's top edge below the brand row", () => {
     expect(toastTopClearOfBanner(12, box(12, 12, 366, 46), brandRow)).toBe(64);
@@ -33,7 +32,6 @@ describe("toast below the list brand row (journey F8, dist 3126b032)", () => {
 });
 
 describe("toastPlacementInThread (3.30.0 journey F8)", () => {
-  // Desktop 1280: list 0–360, thread 360–960, context rail 960–1280.
   const header = box(360, 0, 600, 96);
   const column = box(360, 0, 600, 800);
   it("puts the toast in the thread column, just below its header, clear of the context rail", () => {

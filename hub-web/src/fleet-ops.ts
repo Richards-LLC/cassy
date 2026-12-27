@@ -1,15 +1,3 @@
-/**
- * Fleet operations from a conversation (cas-a474, fleet-operations brief S5):
- * what each row of Tasks & progress offers, the request each action sends,
- * and the state of the menu, the inline confirmation, the Undo window and the
- * ask-to-merge preview. DOM-free, so the rules are tested on their own; the
- * rail's markup lives in fleet-ops-view.ts.
- *
- * Wire: POST /v1/sessions/{s}/operations {op_id, op:{kind,...}, expected}.
- * The hub dedupes op_id, refuses a stale `expected` with 409 {error:"stale",
- * current}, and announces FleetChanged; nothing here polls.
- */
-
 import { epicTitle, type ReleaseEpic } from "./progress-model";
 import { fleetControlGate, type FleetControlGate, type FleetOperation } from "./fleet-permissions";
 import type { Scope } from "./types";
@@ -18,21 +6,17 @@ export interface FleetAgent {
   readonly id?: string;
   readonly name: string;
   readonly status?: string;
-  /** Execution evidence shared with factory worker_status. */
   readonly liveness?: string;
   readonly latest_activity?: { readonly summary: string; readonly created_at_rfc3339: string };
   readonly last_heartbeat_rfc3339?: string;
   readonly current_task?: string | null;
   readonly harness?: string | null;
   readonly model?: string | null;
-  /** Task lifecycle timestamp, never worker registration or heartbeat. */
   readonly task_started_at?: string | null;
   readonly recent_trail?: readonly { readonly step: "started" | "pushed" | "ci_green" | "merged" | "verified"; readonly at?: string | null; readonly reference: string }[];
-  /** The worker's spawn generation (cas-9b08), compared by the hub as-is. */
   readonly generation?: string | number | null;
   readonly started_at?: string | null;
   readonly role?: string | null;
-  /** A worker's effective model route; fallback means the gateway was chosen but the worker started direct. */
   readonly route?: { readonly kind: "gateway" | "direct" | "fallback"; readonly reason?: string } | null;
 }
 
@@ -42,7 +26,6 @@ export interface FleetTask {
   readonly status?: string;
   readonly assignee?: string | null;
   readonly updated_at?: string | null;
-  /** The delivered tip of an awaiting-merge task. */
   readonly tip?: string | null;
   readonly branch?: string | null;
   readonly epic_id?: string | null;
@@ -70,34 +53,25 @@ export interface OperationRequest {
   readonly expected: Readonly<Record<string, unknown>>;
 }
 
-/** One action as the rail offers it: its words, what it sends, and how it is undone. */
 export interface FleetAction {
   readonly id: string;
   readonly operation: FleetOperation;
   readonly label: string;
-  /** Destructive actions confirm inline first and are never undone. */
   readonly destructive: boolean;
   readonly request: OperationRequest;
-  /** What the row says while the request is in flight ("Stopping swift-lark-3…"). */
   readonly progress: string;
-  /** The announcement when it is done. */
   readonly done: string;
-  /** The confirmation's question, for a destructive action. */
   readonly question?: string;
-  /** The inverse, for Undo; reversible actions only. */
   readonly inverse?: () => FleetAction;
-  /** cas-97d58 F12: this action is itself an Undo, so it offers no Undo of its own. */
   readonly undoing?: boolean;
 }
 
-/** Status values that mean the worker is held. */
 const HELD = new Set(["held", "paused", "on_hold", "hold"]);
 
 export function agentHeld(agent: FleetAgent): boolean {
   return HELD.has(String(agent.status ?? "").toLowerCase());
 }
 
-/** A worker the rail may act on: the supervisor itself is not one. */
 export function isWorker(agent: FleetAgent): boolean {
   const role = String(agent.role ?? "").toLowerCase();
   return role !== "supervisor" && role !== "director";
@@ -107,10 +81,6 @@ export function idleWorkers(agents: readonly FleetAgent[]): FleetAgent[] {
   return agents.filter((agent) => isWorker(agent) && !agent.current_task && !agentHeld(agent));
 }
 
-/**
- * The worker's spawn generation as the status reported it (cas-9b08). Null
- * when unreported: the hub compares it as-is, so nothing may stand in for it.
- */
 function generation(agent: FleetAgent): string | number | null {
   return agent.generation ?? null;
 }
@@ -123,7 +93,6 @@ export function readyTask(task: FleetTask): boolean {
   return ["open", "ready"].includes(String(task.status ?? "").toLowerCase()) && !task.assignee;
 }
 
-/** Pause or resume a worker (O4). Reversible: its inverse is the other. */
 export function holdAction(agent: FleetAgent, hold = !agentHeld(agent)): FleetAction {
   return {
     id: `${hold ? "pause" : "resume"}:${agent.name}`,
@@ -137,7 +106,6 @@ export function holdAction(agent: FleetAgent, hold = !agentHeld(agent)): FleetAc
   };
 }
 
-/** Restart a worker (O6). Destructive: it drops the worker's in-flight context. */
 export function restartAction(agent: FleetAgent): FleetAction {
   return {
     id: `restart:${agent.name}`,
@@ -153,7 +121,6 @@ export function restartAction(agent: FleetAgent): FleetAction {
   };
 }
 
-/** Stop a worker (O7). Destructive; force only as a second step after a graceful stop fails. */
 export function stopAction(agent: FleetAgent, force = false): FleetAction {
   return {
     id: `${force ? "force-stop" : "stop"}:${agent.name}`,
@@ -166,13 +133,11 @@ export function stopAction(agent: FleetAgent, force = false): FleetAction {
     question: force
       ? `Force stop ${agent.name}? It stops at once, without finishing its current step.`
       : agent.current_task
-        // cas-d043 G15: in the word its chip then shows ("Open"), not "ready".
         ? `Stop ${agent.name}? Its task ${agent.current_task} goes back to Open, for any worker to pick up.`
         : `Stop ${agent.name}?`,
   };
 }
 
-/** Assign a ready task to a worker, or unassign it (O5). Reversible. */
 export function assignAction(task: FleetTask, worker: string | null): FleetAction {
   const previous = task.assignee ?? null;
   return {
@@ -183,12 +148,10 @@ export function assignAction(task: FleetTask, worker: string | null): FleetActio
     request: { op: { kind: "assign_task", task_id: task.id, assignee: worker }, expected: { updated_at: task.updated_at ?? null, assignee: previous } },
     progress: worker ? `Assigning ${task.id} to ${worker}…` : `Unassigning ${task.id}…`,
     done: worker ? `${task.id} assigned to ${worker}.` : `${task.id} unassigned.`,
-    // The inverse's precondition is the state this action leaves.
     inverse: () => assignAction({ ...task, assignee: worker, updated_at: null }, previous),
   };
 }
 
-/** Focus the factory on an epic (O2). Reversible. */
 export function focusEpicAction(epic: Pick<ReleaseEpic, "id" | "title">, current: Pick<ReleaseEpic, "id" | "title"> | null): FleetAction {
   const epicId = epic.id;
   const title = epicTitle(epic) || "Untitled epic";
@@ -200,12 +163,10 @@ export function focusEpicAction(epic: Pick<ReleaseEpic, "id" | "title">, current
     request: { op: { kind: "focus_epic", epic_id: epicId }, expected: { epic_id: current?.id ?? null } },
     progress: `Focusing ${title}…`,
     done: `Focused on ${title}.`,
-    // Undo restores the previous focus, or clears it when there was none.
     inverse: () => (current ? focusEpicAction(current, epic) : clearFocusAction(epic)),
   };
 }
 
-/** Clear the factory's epic focus: focus_epic with clear=true (cas-566b). */
 export function clearFocusAction(current: Pick<ReleaseEpic, "id" | "title">): FleetAction {
   return {
     id: "focus:clear",
@@ -219,11 +180,6 @@ export function clearFocusAction(current: Pick<ReleaseEpic, "id" | "title">): Fl
   };
 }
 
-/**
- * The hub's own inverse for Undo (cas-31f0): `outcome.inverse` is {op,
- * expected} preconditioned on the state the operation left. It replaces the
- * locally derived one when present; a late Undo comes back stale.
- */
 export function hubInverse(action: FleetAction, outcome: Readonly<Record<string, unknown>> | undefined): FleetAction | undefined {
   const inverse = outcome?.inverse as { op?: Record<string, unknown>; expected?: Record<string, unknown> } | undefined;
   const local = action.inverse?.();
@@ -239,7 +195,6 @@ export function hubInverse(action: FleetAction, outcome: Readonly<Record<string,
   };
 }
 
-/** Add workers (O3). Additive: no Undo; the result names the new workers. */
 export function spawnAction(count: number, taskId?: string): FleetAction {
   const n = Math.max(1, Math.min(4, Math.round(count)));
   return {
@@ -253,16 +208,10 @@ export function spawnAction(count: number, taskId?: string): FleetAction {
   };
 }
 
-/**
- * The exact message O1 sends the supervisor, shown before it is sent: the hub
- * generates it with the same template (cas-cli ops::fleet::request_merge_text,
- * cas-566b), so the preview is what the supervisor receives.
- */
 export function mergeRequestMessage(task: FleetTask): string {
   return `Operator request from Commander: please merge ${task.id} (${task.title ?? ""}).\nBranch: ${task.branch ?? "<not recorded>"}\nTip: ${task.tip ?? "<not recorded>"}\nIt is awaiting merge. Merge it into its epic, or reply with what blocks it.`;
 }
 
-/** Ask the supervisor to merge (O1). A message, not a mutation: no Undo, no confirm. */
 export function requestMergeAction(task: FleetTask): FleetAction {
   return {
     id: `merge:${task.id}`,
@@ -275,12 +224,10 @@ export function requestMergeAction(task: FleetTask): FleetAction {
   };
 }
 
-/** The actions an agent row's ⋯ menu lists, in the brief's order: Pause or Resume, Restart…, Stop…. */
 export function agentMenu(agent: FleetAgent): FleetAction[] {
   return [holdAction(agent), restartAction(agent), stopAction(agent)];
 }
 
-/** One menu item with its gate: allowed, or disabled with the reason and command. */
 export interface FleetMenuItem {
   readonly action: FleetAction;
   readonly gate: FleetControlGate;
@@ -290,10 +237,6 @@ export function gatedItems(actions: readonly FleetAction[], scopes: readonly Sco
   return actions.map((action) => ({ action, gate: fleetControlGate(scopes, action.operation, origin) }));
 }
 
-/**
- * What the row says when the fleet moved on (409 stale): what changed, in
- * the operator's words, from the hub's `current`.
- */
 export function staleMessage(action: FleetAction, current: Readonly<Record<string, unknown>> | undefined): string {
   const op = action.request.op;
   const worker = typeof op.worker === "string" ? op.worker : Array.isArray(op.workers) ? String(op.workers[0]) : undefined;
@@ -310,7 +253,6 @@ export function staleMessage(action: FleetAction, current: Readonly<Record<strin
     return `${String(op.task_id)} is ${status ?? "no longer awaiting merge"}.`;
   }
   if (worker) {
-    // The hub answers {worker, generation}; a null generation means no live worker by that name.
     if (current?.exists === false || (current && "generation" in current && current.generation === null)) return `${worker} is already gone.`;
     if (op.kind === "set_worker_hold" && typeof current?.held === "boolean") return `${worker} is already ${current.held ? "paused" : "running"}.`;
     return `${worker} already restarted.`;
@@ -318,7 +260,6 @@ export function staleMessage(action: FleetAction, current: Readonly<Record<strin
   return "The fleet changed since you looked.";
 }
 
-/** How long a reversible action's Undo stays offered. */
 export const UNDO_WINDOW_MS = 8_000;
 
 export interface PendingOperation {
@@ -337,11 +278,6 @@ export interface RowNote {
   readonly tone: "error" | "stale";
 }
 
-/**
- * The rail's operation state: one open menu, one inline confirmation, the
- * requests in flight, an Undo offer and per-row notes. Pure: every change
- * returns nothing but mutates this object; time comes in as an argument.
- */
 export interface FleetRequestOwner {
   readonly selection: number;
   readonly rowKey: string;
@@ -354,13 +290,11 @@ export class FleetOpsState {
   private readonly requests = new Map<string, symbol>();
   private readonly dismissedPhoneNotices = new WeakSet<FleetAction | RowNote | UndoOffer>();
 
-  /** Dismiss only this presentation; requests, row notes and Undo remain intact. */
   dismissPhoneNotice(notice: FleetAction | RowNote | UndoOffer): void { this.dismissedPhoneNotices.add(notice); }
   phoneNoticeDismissed(notice: FleetAction | RowNote | UndoOffer): boolean { return this.dismissedPhoneNotices.has(notice); }
 
   get selectionEpoch(): number { return this.selectionVersion; }
 
-  /** Selection lifetime belongs to state, never to a replaceable DOM container. */
   select(key: string): boolean {
     if (this.selectionKey === key) return false;
     this.selectionKey = key;
@@ -379,16 +313,10 @@ export class FleetOpsState {
   confirm: { rowKey: string; action: FleetAction } | undefined;
   preview: { rowKey: string; task: FleetTask } | undefined;
   assignFor: string | undefined;
-  /** The phone picker's form value survives a status redraw, never a new picker. */
   pickerQuery = "";
   readonly pending = new Map<string, FleetAction>();
   readonly notes = new Map<string, RowNote>();
   undo: UndoOffer | undefined;
-  /**
-   * cas-97d58 F12: a destructive action's outcome (Stop, Restart, End) has no
-   * Undo, and its row may leave the panel; this keeps the result on screen
-   * for the same window an Undo would have.
-   */
   result: { label: string; expiresAt: number } | undefined;
   announcement = "";
 
@@ -405,7 +333,6 @@ export class FleetOpsState {
     this.pickerQuery = "";
   }
 
-  /** Choose a menu item: a destructive one opens its confirmation; anything else runs. Returns what should run now. */
   choose(rowKey: string, action: FleetAction): FleetAction | undefined {
     this.menuFor = undefined;
     this.assignFor = undefined;
@@ -415,7 +342,6 @@ export class FleetOpsState {
 
   cancelConfirm(): void { this.confirm = undefined; }
 
-  /** The confirmation's own button: what to run, once. */
   confirmed(): FleetAction | undefined {
     const action = this.confirm?.action;
     this.confirm = undefined;
@@ -458,13 +384,11 @@ export class FleetOpsState {
     this.announcement = text;
   }
 
-  /** A destructive action's visible result while it lasts (F12). */
   currentResult(now: number): { label: string; expiresAt: number } | undefined {
     if (this.result && now >= this.result.expiresAt) this.result = undefined;
     return this.result;
   }
 
-  /** The Undo offer while it lasts; undefined once it has expired. */
   currentUndo(now: number): UndoOffer | undefined {
     if (this.undo && now >= this.undo.expiresAt) this.undo = undefined;
     return this.undo;
@@ -477,7 +401,6 @@ export class FleetOpsState {
   }
 }
 
-/** A client UUID for op_id; a retry of the same action reuses it. */
 export function newOperationId(random: () => string = () => crypto.randomUUID()): string {
   return random();
 }

@@ -8,7 +8,6 @@ interface ResizeOptions {
 }
 const bindings = new WeakMap<HTMLElement, () => void>();
 
-/** Width is device-local preference. The viewport constrains it without overwriting it. */
 export function syncContextResize(shell: HTMLElement, options?: ResizeOptions): void {
   const bound = bindings.get(shell);
   if (bound) { bound(); return; }
@@ -17,7 +16,7 @@ export function syncContextResize(shell: HTMLElement, options?: ResizeOptions): 
     getItem: (key: string) => win.localStorage.getItem(key), setItem: (key: string, value: string) => win.localStorage.setItem(key, value),
   } };
   let preferred = 320;
-  try { const saved = Number(environment.storage.getItem(WIDTH_KEY)); if (Number.isFinite(saved) && saved >= 240) preferred = Math.min(480, saved); } catch { /* Storage can be denied; interaction remains available. */ }
+  try { const saved = Number(environment.storage.getItem(WIDTH_KEY)); if (Number.isFinite(saved) && saved >= 240) preferred = Math.min(480, saved); } catch {  }
   const grip = shell.ownerDocument.createElement("div");
   grip.className = "context-resize"; grip.tabIndex = 0;
   grip.setAttribute("role", "separator"); grip.setAttribute("aria-label", "Resize tasks and progress"); grip.setAttribute("aria-orientation", "vertical");
@@ -36,7 +35,7 @@ export function syncContextResize(shell: HTMLElement, options?: ResizeOptions): 
   };
   const save = (width: number) => {
     preferred = Math.round(Math.max(240, Math.min(maximum(), width))); sync();
-    try { environment.storage.setItem(WIDTH_KEY, String(preferred)); } catch { /* Private browsing still permits this session's width. */ }
+    try { environment.storage.setItem(WIDTH_KEY, String(preferred)); } catch {  }
   };
   let drag: { x: number; width: number; id: number } | undefined;
   grip.addEventListener("pointerdown", event => {

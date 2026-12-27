@@ -44,7 +44,6 @@ it("shows read-only pairings their disabled actions and the exact manage-access 
   click("[data-accounts-close]"); expect(document.querySelector("dialog")!.open).toBe(false);
 });
 
-// Plain literal tables: the worker stability check derives each row from the source.
 it.each(["remove", "disable", "rename", "enable", "set_default"])("performs %s with required confirmation and invalidates New session", async (name: string) => {
   const operation = name as AccountOperation;
   const { host, sheet } = setup(true, operation === "enable" ? { ...row, disabled: true, capabilities: { ...row.capabilities, enable: null, disable: "Already disabled" } } : row);
@@ -112,12 +111,10 @@ it("groups by provider in headroom order, says where each lives, and cleans up s
   const healthy: AccountRow = { ...row, key: "claude:work", name: "work", display_name: "work@example.test", location: "~/.claude-work", login_state: "logged_in", windows: [{ name: "weekly", used_percent: 38, resets_at: "2099-11-02T18:20:00Z" }] };
   const duplicate: AccountRow = { ...row, key: "claude:main", name: "main", location: "~/.claude", duplicate_of: "claude:work", is_default: false };
   const tight: AccountRow = { ...healthy, key: "claude:tight", name: "tight", display_name: "tight@example.test", location: "~/.claude-tight", windows: [{ name: "weekly", used_percent: 95, resets_at: "2099-11-02T18:20:00Z" }] };
-  // cas-b2e9: a protected main duplicate is never offered for cleanup.
   const protectedMain: AccountRow = { ...duplicate, key: "claude:default", name: "default", location: "~/.claude", capabilities: { ...row.capabilities, remove: "The main account is protected" } };
   const { host, sheet } = setup(true, healthy);
   vi.mocked(host.list).mockResolvedValue({ accounts: [duplicate, tight, healthy, protectedMain] });
   sheet.open(); await settle();
-  // One ledger per provider in one stable order: by name, removable cleanup rows last.
   const groups = [...document.querySelectorAll(".accounts-provider-group")];
   expect(groups).toHaveLength(1);
   expect([...groups[0]!.querySelectorAll<HTMLElement>("[data-account-key]")].map(row => row.dataset.accountKey)).toEqual([protectedMain.key, tight.key, healthy.key, duplicate.key]);
@@ -126,7 +123,6 @@ it("groups by provider in headroom order, says where each lives, and cleans up s
   expect(groups[0]!.querySelector(`[data-account-key="${healthy.key}"] [title^="~/.claude-work"]`)).not.toBeNull();
   expect(groups[0]!.querySelector(`[data-account-key="${healthy.key}"] [data-testid="account-meter"][data-window="week"]`)!.getAttribute("data-left")).toBe("62");
   click("[data-cleanup]");
-  // The shared dialog form is a zero-intrinsic-width grid container; inside the banner's flex row it was squeezed to a sliver.
   const editor = document.querySelector(".accounts-editor")!;
   expect(editor.closest(".accounts-cleanup-banner")).toBeNull();
   expect(editor.previousElementSibling).toBe(document.querySelector(".accounts-cleanup-banner"));
@@ -140,10 +136,8 @@ it("groups by provider in headroom order, says where each lives, and cleans up s
 
 it("formats reset and observation times locally in 12-hour form and clears expired capacity", () => {
   const now = new Date("2026-10-28T16:00:00Z").getTime();
-  // The production renderer's readings: a coming reset keeps its number and 12-hour time.
   const week = readings([{ name: "weekly", used_percent: 38, resets_at: "2026-10-29T16:20:00Z" }], "2026-10-28T15:30:00Z", now)[1]!;
   expect(week).toMatchObject({ slot: "week", kind: "live", left: 62, reset: accountTime("2026-10-29T16:20:00Z") });
-  // cas-eae3: a reset already past is a stale fact, not a number or a time to show.
   expect(readings([{ name: "weekly", used_percent: 38, resets_at: "2026-10-27T16:00:00Z" }], "2026-10-26T16:00:00Z", now)[1]).toEqual({ slot: "week", kind: "reset" });
   const zone = process.env.TZ;
   try { process.env.TZ = "America/New_York"; expect(accountTime("2026-10-29T17:10:00Z")).toMatch(/1:10\sPM ET$/); }
@@ -183,8 +177,6 @@ it.each(["claude", "codex"])("rechecks %s usage without management or switching,
 it("lists hub accounts apart from native profiles, read-only, and only when the machine has a hub", async () => {
   const hub: GatewayInventory = { status: "unavailable", reason: "hub unreachable", host: "loopback", inventory: "ok", team_accounts: 1,
     accounts: [{ provider: "claude", label: "hel***@example.test", state: "active", recent_requests: 6, recent_failed: 1, recent_minutes: 200 }, { provider: "codex", label: "pro***@example.test", state: "disabled", recent_requests: 0, recent_failed: 0 }] };
-  // An older hub's catch-all `{}` must not take the native ledger down with it (lane CI HUB-J13).
-  // No route or an unknown answer draws nothing; a machine with no hub says so; a configured hub lists its accounts.
   for (const [gateway, shown] of [[async () => { throw new Error("404"); }, undefined], [async () => ({}) as GatewayInventory, undefined], [async () => ({ ...hub, status: "off" as const, inventory: "off" as const, accounts: [] }), "off"], [async () => hub, "unavailable"], [async () => ({ ...hub, status: "off" as const, reason: undefined }), "off-listed"]] as const) {
     setup(true, row, undefined, gateway);
     await settle();
@@ -192,7 +184,6 @@ it("lists hub accounts apart from native profiles, read-only, and only when the 
     expect(document.querySelector('.accounts-row[data-login-state="stale_login"]')).not.toBeNull();
     const section = document.querySelector<HTMLElement>('[data-testid="accounts-gateway"]');
     expect(section?.dataset.gatewayStatus).toBe(shown === "off-listed" ? "off" : shown);
-    // A dashboard-only machine (routing off) still lists the hub's accounts, read-only.
     if (section && shown === "off-listed") {
       expect(section.querySelectorAll(".accounts-hub-row")).toHaveLength(2);
       expect(section.querySelector('[data-testid="gateway-routing-off"]')).not.toBeNull();
@@ -231,7 +222,6 @@ it("an unreachable hub shows no capacity number, and a recommended account under
   await settle();
   expect(document.querySelector('[data-testid="account-next"]')).not.toBeNull();
   expect(document.querySelector('[data-testid="account-low-pick"]')).not.toBeNull();
-  // A window the provider doesn't report stays a visible, named state on the row.
   expect(document.querySelector('[data-testid="account-meter"][data-window="5h"]')?.getAttribute("data-state")).toBe("missing");
   document.body.innerHTML = "";
 

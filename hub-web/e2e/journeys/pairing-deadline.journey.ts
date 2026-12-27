@@ -2,9 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS } from "./world";
 
-// The pairing dialog is named by its step's heading.
 const pairDialog = (page: Page) => page.getByRole("dialog", { name: /^(Pair a machine|Machine authorized)$/ });
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 
 test("HUB-J1 approved pairing health check has a deadline and keeps its invitation (cas-2b3a5)", journeyPart, async ({ page, journey }) => {
@@ -53,8 +51,6 @@ test("HUB-J2 unanswered pairing exchange times out safely and can be retried (ca
     await dialog.getByRole("button", { name: "Pair", exact: true }).click();
     await expect.poll(() => Boolean(held)).toBe(true);
     await expect(dialog).toBeVisible();
-    // Advance the entire deadline: protocol-idle cannot drain a held fetch
-    // before its abort, so this test deliberately drives the browser clock.
     await page.clock.runFor(10_001);
 
     await expect(dialog.getByRole("button", { name: "Pair", exact: true })).toBeEnabled();

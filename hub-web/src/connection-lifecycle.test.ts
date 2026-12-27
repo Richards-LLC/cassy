@@ -9,8 +9,6 @@ import { ConversationHistory, HistoryPageState } from "./conversation-history";
 import { ConversationView } from "./conversation-view";
 import type { MessageQueued, StoredMachine } from "./types";
 
-// Poll every 5 ms rather than vitest's 50 ms default, so each wait ends soon
-// after its condition holds; every wait keeps its timeout.
 function waitFor<T>(callback: () => T | Promise<T>, options: { interval?: number; timeout?: number } = {}) {
   return vi.waitFor(callback, { interval: 5, ...options });
 }
@@ -32,8 +30,6 @@ async function storedMachine(credentialId: string): Promise<StoredMachine> {
   };
 }
 
-// Only HTTP, the browser clock and the open SSE stream are controlled. Signing,
-// authentication, transitions, heartbeat scheduling and teardown remain real.
 function transport(multiplex = false) {
   vi.stubGlobal("crypto", webcrypto);
   vi.stubGlobal("window", globalThis);
@@ -54,7 +50,6 @@ function transport(multiplex = false) {
     if (blocked) throw new TypeError("Failed to fetch");
     if (path === "/v1/health") { clock += 24; return Response.json({ build: hubVersion }); }
     if (refused || authorization?.includes("opaque-needs-pairing")) {
-      // Only an explicit refusal can end a pairing.
       return Response.json({ reason: "revoked", retryable: false }, { status: 401 });
     }
     if (path === "/v1/machine") {
@@ -97,8 +92,6 @@ function transport(multiplex = false) {
   };
 }
 
-// Keep the real signer, but let event delivery get ahead of its asynchronous
-// completion deterministically instead of relying on a loaded host (cas-33167).
 function pauseSigning(): () => void {
   const sign = crypto.subtle.sign.bind(crypto.subtle);
   let release!: () => void;
@@ -157,7 +150,6 @@ describe("Commander live connection lifecycle", () => {
     vi.stubGlobal("WebSocket", TransportSocket);
     const cursor = new HistoryPageState();
     const history = new ConversationHistory();
-    // The cached conversation already offers an older page when reconnect A starts.
     cursor.receive({ request_id: "cached", has_earlier: true, next_before: 42 });
     const connection = new HubConnectionSupervisor(await storedMachine("concurrent-history"), {
       onState: () => {}, onSessions: () => {}, onMachineEvent: () => {},
@@ -197,7 +189,6 @@ describe("Commander live connection lifecycle", () => {
     const failure = view.element.querySelector<HTMLElement>('[role="alert"]')!;
     expect(failure.hidden).toBe(false);
     expect(cursor.failure?.before).toBe(42);
-    // Only A arrives. Its hydration must not claim B's older rows arrived.
     socket.receive({ ConversationHistory: { request_id: newest.request_id, messages: [], replies: [
       { notification_id: 50, reply_to: null, message: "Late newest answer", summary: "", device_id: "device", kind: "answer" },
     ], has_earlier: true, next_before: 42 } });
@@ -239,7 +230,6 @@ describe("Commander live connection lifecycle", () => {
     socket.receive({ Welcome: { state: { panes: [] }, protocol_version: 3 } });
     const requests = () => socket.sent.map(frame => JSON.parse(frame)).filter(frame => frame.ConversationHistoryRequest).map(frame => frame.ConversationHistoryRequest);
     expect(requests()).toHaveLength(1);
-    // Replay the incident: the hub takes the request, but no daemon page arrives.
     await vi.advanceTimersByTimeAsync(15_000);
     expect(failed).toHaveBeenCalledTimes(1);
     expect(failed.mock.calls[0]![0]).toBe("session-a");
@@ -250,7 +240,6 @@ describe("Commander live connection lifecycle", () => {
     expect(received).toHaveBeenCalledWith("session-a", page, expect.anything());
     await vi.advanceTimersByTimeAsync(15_000);
     expect(failed).toHaveBeenCalledTimes(1);
-    // An explicit daemon refusal is the same history failure, never a send refusal.
     connection.requestConversationHistory("session-a", 42);
     socket.receive({ Error: { client_ref: requests().at(-1).request_id, message: "read failed" } });
     expect(failed).toHaveBeenCalledTimes(2);
@@ -318,8 +307,6 @@ describe("Commander live connection lifecycle", () => {
       return cancel.call(this, reason);
     });
     connection.stop();
-    // Cancellation can outlive an event-loop turn. The consumer owns its
-    // decoded reader until cancellation finishes and finally releases it.
     await started;
     try { expect(decoded[0]!.locked).toBe(true); } finally { completeCancel(); }
     await waitFor(() => expect(decoded[0]!.locked).toBe(false));
@@ -370,8 +357,6 @@ describe("Commander live connection lifecycle", () => {
     history.hold(clientRef, "supervisor", text, 18_000);
     expect(connection.send("session-a", message)).toBe(true);
     history.release(clientRef, 18_000);
-    // A second caller passed the pre-ticket socket check while the first was
-    // still authenticating. It must not retire the socket that wrote Retry.
     tickets[1]!();
     await second;
     writer.receive({ MessageQueued: { client_ref: clientRef, notification_id: 99, target: "supervisor", stamped: true } });
@@ -404,8 +389,6 @@ describe("Commander live connection lifecycle", () => {
       hints.dispatchEvent(new Event("offline"));
       await waitFor(() => expect(connection.snapshot().phase).toBe("backoff"));
       connection.retry();
-      // Recovery has abandoned the old generation and started a fresh
-      // ticket, which stays pending while the retired ticket finishes.
       await waitFor(() => expect(tickets).toHaveLength(2));
     }
     tickets[0]!();
@@ -456,8 +439,6 @@ describe("Commander live connection lifecycle", () => {
       queued.mockClear();
     }
     if (change === "stale attach") {
-      // Event-only recovery preserves speaking sockets, but a stale writer
-      // is retired per session and must keep the same bounded receipt drain.
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(Date.now() + 20_000);
       hub.event({ kind: "viewer_lagged" });
@@ -470,8 +451,6 @@ describe("Commander live connection lifecycle", () => {
     if (change === "stopped") connection.stop();
     const phase = connection.attachSnapshot("session-a")?.phase;
     const stateCount = state.mock.calls.length, errorCount = error.mock.calls.length;
-    // Retired traffic cannot re-open an attach, fail a newer send, or
-    // manufacture confirmation for a ref that socket never wrote.
     writer.receive(welcome);
     writer.receive({ Error: { code: "upstream_unavailable", client_ref: "resend" } });
     writer.receive({ MessageQueued: { client_ref: "unknown", notification_id: 99, target: "supervisor", stamped: true } });
@@ -555,8 +534,6 @@ describe("Commander live connection lifecycle", () => {
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
     await waitFor(() => expect(latest).toBe("catalog-1"));
 
-    // Freeze the heartbeat's response at the HTTP boundary, before Stop changes
-    // the catalog. Signing, event delivery and refresh coalescing stay real.
     const fetchNow = globalThis.fetch;
     let held = false;
     let release!: () => void;
@@ -577,7 +554,6 @@ describe("Commander live connection lifecycle", () => {
     expect(latest).toBe("catalog-1");
     release();
 
-    // The event must obtain a post-change catalog without another heartbeat.
     await waitFor(() => expect(latest).toBe("catalog-2"));
   });
   it("settles a dismissal only after a catalog read that cannot predate the save", async () => {
@@ -622,8 +598,6 @@ describe("Commander live connection lifecycle", () => {
     connection.start();
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
 
-    // The heartbeat's catalog read is in flight when Stop changes the fleet,
-    // and then fails on a flaky network.
     const fetchNow = globalThis.fetch;
     let held = false;
     let fail!: () => void;
@@ -643,7 +617,6 @@ describe("Commander live connection lifecycle", () => {
     await waitFor(() => expect(events).toHaveLength(1));
     fail();
 
-    // The drained read's failure must not cost the fresh read.
     await waitFor(() => expect(latest).toBe("catalog-2"));
   });
   it.each([false, true])("coalesces 100 events in 1s with fresh final catalog (multiplex=%s, cas-b55b)", async (multiplex) => {
@@ -657,7 +630,6 @@ describe("Commander live connection lifecycle", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     connection.start();
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
-    // Exclude the startup catalog from the event refresh budget.
     await waitFor(() => expect(onSessions).toHaveBeenCalledOnce());
     let socket: TransportSocket | undefined;
     if (multiplex) {
@@ -671,7 +643,6 @@ describe("Commander live connection lifecycle", () => {
     for (let i = 1; i <= 100; i++) {
       hub.catalogRevision(i);
       const event = { kind: "session_added", sequence: i };
-      // Mix both transports: they must share one refresh lane, not one each.
       if (socket && i % 2 === 0) socket.receive({ channel: "events", event });
       else hub.event(event);
       await vi.advanceTimersByTimeAsync(10);
@@ -791,8 +762,6 @@ describe("Commander live connection lifecycle", () => {
     await waitFor(() => expect(connection.snapshot().missedHeartbeats).toBe(2));
     expect(connection.snapshot().phase).toBe("live");
     expect(connection.snapshot().degraded).toBe(true);
-    // The scheduled heartbeat now probes the machine even when its catalog
-    // fails; the quality estimate must not add an opportunistic probe.
     expect(hub.requests.filter(request => request.path === "/v1/health")).toHaveLength(before + 1);
     await vi.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS);
     await waitFor(() => expect(connection.snapshot().missedHeartbeats).toBe(3));
@@ -838,11 +807,9 @@ describe("Commander live connection lifecycle", () => {
     hub.event();
     await waitFor(() => expect(sessionReads()).toBe(before + 1));
     await vi.advanceTimersByTimeAsync(3_000);
-    // The stalled read ended at its deadline: the next event starts a new one.
     hub.stallRefresh(false);
     hub.event();
     await waitFor(() => expect(sessionReads()).toBe(before + 2));
-    // Events kept flowing on the same stream; the heartbeat, not this read, judges the machine.
     expect(connection.snapshot().phase).toBe("live");
     expect(connection.snapshot().missedHeartbeats).toBe(0);
     expect(hub.streams).toHaveLength(1);
@@ -867,7 +834,6 @@ describe("Commander live connection lifecycle", () => {
     connection.start();
     await initialCatalog;
     expect(connection.snapshot().phase).toBe("live");
-    // Half-open: HTTP stops answering while the event stream stays open.
     hub.block(true);
     const sessionReads = () => hub.requests.filter(request => request.path === "/v1/sessions").length;
     for (let beat = 1; beat <= 3; beat++) {
@@ -960,8 +926,6 @@ describe("Commander live connection lifecycle", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     await waitFor(() => expect(connection.snapshot()).toMatchObject({ phase: "backoff", stage: "dialing" }));
     expect(connection.snapshot().authFailure).toBeUndefined();
-    // A longer real outage must still recover within five seconds of the
-    // machine returning, even after the retry delay has reached its ceiling.
     for (const delay of [2_000, 4_000, 8_000]) {
       await vi.advanceTimersByTimeAsync(delay);
       await waitFor(() => expect(connection.snapshot().phase).toBe("backoff"));
@@ -1011,7 +975,6 @@ describe("Commander live connection lifecycle", () => {
     await waitFor(() => expect(oldCatalog).toHaveBeenCalledOnce());
     const replacement = await storedMachine("replacement");
     const oldRequests = hub.requests.filter(request => request.authorization === hub.streams[0]!.credential).length;
-    // Stop while the old heartbeat's catalog proof is still being signed.
     const releaseSigning = pauseSigning();
     await vi.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS);
     await waitFor(() => expect(crypto.subtle.sign).toHaveBeenCalled());
@@ -1021,8 +984,6 @@ describe("Commander live connection lifecycle", () => {
     releaseSigning();
     await waitFor(() => expect(installed.snapshot().phase).toBe("live"));
     expect(hub.streams[1]!.signal.aborted).toBe(false);
-    // Live precedes the signed startup catalog read. Await this supervisor's
-    // catalog delivery so neither startup read is counted as heartbeat traffic.
     await waitFor(() => expect(replacementCatalog).toHaveBeenCalledOnce());
     expect(hub.requests.filter(request => request.authorization === hub.streams[0]!.credential)).toHaveLength(oldRequests);
     const boundary = hub.requests.length;
@@ -1130,7 +1091,6 @@ describe("Commander live connection lifecycle", () => {
     connection.start();
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
     expect(onMachineInfo.mock.calls.at(-1)?.[0]?.version).toBe("4.0.0");
-    // `cas update` restarted the hub on the newly installed binary.
     const probes = hub.requests.filter(request => request.path === "/v1/health").length;
     hub.hubVersion("4.0.2");
     hub.endEvents();
@@ -1164,10 +1124,7 @@ describe("Commander live connection lifecycle", () => {
     hub.endEvents();
     await waitFor(() => expect(connection.snapshot().phase).toBe("backoff"));
     expect(connection.hasLiveAttach("healthy")).toBe(true);
-    // cas-bcf50: a socket that answered inside the liveness window takes a
-    // send during event recovery; one that went quiet is fenced.
     expect(connection.send("healthy", { SendMessage: { target: "supervisor", text: "Answering during event recovery" } })).toBe(true);
-    // Move the read clock without running retry timers or heartbeat signing.
     vi.setSystemTime(Date.now() + 20_000);
     expect(connection.hasLiveAttach("healthy")).toBe(false);
     expect(connection.send("healthy", { SendMessage: { target: "supervisor", text: "Quiet during event recovery" } })).toBe(false);
@@ -1224,12 +1181,10 @@ describe("Commander live connection lifecycle", () => {
     const started = Date.now();
     const pulse = setInterval(() => {
       socket.receive({ StateUpdate: { state: { panes: [] } } });
-      try { hub.endEvents(); } catch { /* no stream open during backoff */ }
+      try { hub.endEvents(); } catch {  }
     }, 1_000);
     for (let second = 0; second < 30; second++) {
       await vi.advanceTimersByTimeAsync(1_000);
-      // Let real signing/fetch work settle before the next protocol second;
-      // otherwise fake time can manufacture a signing deadline failure.
       await waitFor(() => expect(["live", "backoff"]).toContain(connection.snapshot().phase), { interval: 1 });
     }
     clearInterval(pulse);
@@ -1308,9 +1263,6 @@ describe("Commander live connection lifecycle", () => {
     await waitFor(() => expect(connection.attachSnapshot("session-a")?.phase).toBe("live"));
     hub.event({ kind: "viewer_lagged" });
     await waitFor(() => expect(connection.snapshot().phase).toBe("backoff"));
-    // cas-bcf50 (Nov 20): the footer and header call this conversation Live
-    // while the event stream retries; a send goes now, on the socket that
-    // still answers, and recovery keeps that socket (cas-49cc).
     expect(connection.send("session-a", { SendMessage: { target: "supervisor", text: "update please", client_ref: "during-recovery" } })).toBe(true);
     connection.retry();
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
@@ -1366,7 +1318,6 @@ describe("Commander live connection lifecycle", () => {
     socket.receive({ channel: "pty:session-a", closed: true });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(subscriptions()).toHaveLength(2);
-    // The real catalog has removed the old daemon but not yet found its replacement.
     socket.receive({ channel: "pty:session-a", error: { code } });
     socket.receive({ channel: "events", event: { kind: "session_added", session: "session-a", sequence: 1 } });
     expect(connection.hasLiveAttach("session-a")).toBe(false);
@@ -1396,8 +1347,6 @@ describe("Commander live connection lifecycle", () => {
     const subscriptions = () => socket.sent.map(frame => JSON.parse(frame))
       .filter(frame => frame.channel === "pty:session-a" && frame.subscribe);
 
-    // The real HUB-J11 trace: Closed, the old daemon's end receipt, then a
-    // live replacement under the same session name. Ended must pause retries.
     socket.receive({ channel: "pty:session-a", closed: true });
     connection.setSessionEnded("session-a", true);
     await vi.advanceTimersByTimeAsync(5_000);
@@ -1449,8 +1398,6 @@ describe("Commander live connection lifecycle", () => {
     expect(subscriptions()).toHaveLength(1);
     listed = true;
     await connection.refreshSessions();
-    // The replacement shares the two-attaches-per-second budget. Advance its
-    // rate slot rather than racing a real one-second timer against waitFor.
     await vi.advanceTimersByTimeAsync(1_000);
     expect(subscriptions()).toHaveLength(2);
     socket.receive({ channel: "pty:session-a", message: { Welcome: { state: { panes: [] } } } });
@@ -1513,10 +1460,6 @@ describe("Commander live connection lifecycle", () => {
     }
   });
 
-  // cas-327d: a renderer exception while handling one frame is a page bug,
-  // not a transport failure. It used to abandon the healthy machine socket,
-  // and the replayed frame threw again on every reconnect: a loop that showed
-  // every supervisor as "Reconnecting".
   it("keeps the machine socket when a UI callback throws on a frame (cas-327d)", async () => {
     transport(true);
     TransportSocket.instances = [];
@@ -1619,7 +1562,6 @@ describe("Commander live connection lifecycle", () => {
     expect(connection.snapshot().latencyMs).toBeUndefined();
     hub.elapse(24);
     socket.receive({ channel: "health", pong: ping });
-    // Socket latency excludes the independent 17ms catalog refresh.
     expect(connection.snapshot().latencyMs).toBe(24);
   });
 });
@@ -1631,9 +1573,6 @@ class HalfOpenSocket extends TransportSocket {
   override close(): void { this.readyState = 2; }
 }
 
-// cas-5dbc: after an outage the legacy attach chain could die, leaving the
-// session "Reconnecting" with no further attempt (HUB-J4, 1 in ~300 runs).
-// Every path that ends an attempt must leave the next one scheduled.
 describe("a session's attach chain always has its next attempt (cas-5dbc)", () => {
   const timers = { toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] as ("setTimeout" | "clearTimeout" | "setInterval" | "clearInterval")[] };
 
@@ -1678,8 +1617,6 @@ describe("a session's attach chain always has its next attempt (cas-5dbc)", () =
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
     await connection.attach("session-a");
 
-    // Native WebCrypto can still be working after the fake timers drain.
-    // Hold the retry's credential digest, then perform the real signing.
     const digest = crypto.subtle.digest.bind(crypto.subtle);
     let releaseSigning!: () => void;
     const signing = new Promise<void>(resolve => { releaseSigning = resolve; });
@@ -1715,9 +1652,6 @@ describe("a session's attach chain always has its next attempt (cas-5dbc)", () =
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
     const attempt = connection.attach("session-a");
     await waitFor(() => expect(tickets).toHaveLength(1));
-    // The machine's sockets are dropped (lost heartbeats, a half-open
-    // machine socket) while this attempt awaits its ticket: the attempt
-    // ends without a socket, and no retry was pending.
     (connection as unknown as { abandonSockets(reason: string): void }).abandonSockets("Lost connection to the machine");
     tickets[0]!();
     await attempt;

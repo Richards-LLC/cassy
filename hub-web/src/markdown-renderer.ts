@@ -1,10 +1,4 @@
 import { appendEmojiText } from "./emoji-text";
-/**
- * The deliberately small Markdown dialect accepted in supervisor replies.
- *
- * The renderer builds every node itself. Body text is never assigned to
- * innerHTML, which keeps tags, entities, and unsupported link schemes literal.
- */
 import { createCodeFrame } from "./code-frame";
 import {
   bareFilePathAt, filePlaceholder, imagePlaceholder, imageReference,
@@ -24,7 +18,6 @@ const REPLY_HEADING_OFFSET = 2;
 const HEADING = /^\s{0,3}#{1,6}(?:\s+|$)(.*)$/;
 const CALLOUT = /^\s{0,3}>[ \t]?\[!(NOTE|WARNING|CAUTION)\][ \t]*$/i;
 const QUOTE_LINE = /^\s{0,3}>[ \t]?/;
-/** Quotes nested deeper than this stay literal text. */
 const QUOTE_DEPTH = 8;
 const RULE = /^ {0,3}([-*_])[ \t]*(?:\1[ \t]*){2,}$/;
 const TASK = /^\[([ xX])\][ \t]+/;
@@ -54,7 +47,6 @@ function isBlockStart(line: string): boolean {
   return isFence(line) || HEADING.test(line) || QUOTE_LINE.test(line) || RULE.test(line) || listMarker(line) !== undefined;
 }
 
-/** Whether rendering gives this message structure beyond inline text and paragraphs. */
 export function hasBlockMarkdown(source: string): boolean {
   return source.split(/\r\n?|\n/).some(isBlockStart);
 }
@@ -69,8 +61,6 @@ function hasMarkdownMarkers(source: string): boolean {
   return source.split("\n").some((line) => {
     if (isFence(line) || HEADING.test(line) || QUOTE_LINE.test(line) || RULE.test(line)) return true;
     const marker = listMarker(line);
-    // A closing parenthesis is the legacy prose form handled below. A dot or
-    // a bullet at line start remains the Markdown contract.
     return marker !== undefined && !/^\s*\d+\)\s+/.test(line);
   });
 }
@@ -99,11 +89,6 @@ function legacyEnumeration(source: string): LegacyEnumeration | undefined {
   return { prefix, items };
 }
 
-/**
- * Older supervisors sometimes put numbered prose in one line instead of
- * emitting Markdown. A recognized lead becomes a bold first paragraph; when
- * the lead is not recognizable, keep it as a plain paragraph before the list.
- */
 function normalizePlainText(source: string): string {
   if (hasMarkdownMarkers(source)) return source;
   const enumeration = legacyEnumeration(source);
@@ -123,7 +108,6 @@ function normalizePlainText(source: string): string {
 
 const BARE_URL = new RegExp(URL_PATTERN.source, "y");
 
-/** Only https URLs become navigation anchors. */
 function isSafeLinkUrl(url: string): boolean {
   return /^https:\/\//i.test(url) && !/[\s<>]/.test(url);
 }
@@ -148,7 +132,6 @@ function linkElement(document: Document, url: string): HTMLAnchorElement {
   return link;
 }
 
-/** A bare URL at `index`, without trailing sentence punctuation or an unbalanced ')'. */
 function bareUrlAt(source: string, index: number): string | undefined {
   if (index > 0 && /[\w/]/.test(source[index - 1]!)) return undefined;
   BARE_URL.lastIndex = index;
@@ -162,7 +145,6 @@ function bareUrlAt(source: string, index: number): string | undefined {
   return url && isSafeLinkUrl(url) && url.length > "https://".length ? url : undefined;
 }
 
-/** Where the `~~struck~~` text opened at `index` ends; tildes beside a space are not markers. */
 function strikeEnd(source: string, index: number): number | undefined {
   const close = source.indexOf("~~", index + 2);
   return close > index + 2 && !/^\s|\s$/.test(source.slice(index + 2, close)) ? close : undefined;
@@ -190,8 +172,6 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
       }
     }
 
-    // An image is an artifact or file the machine re-proves, or an https
-    // address; every other image URL stays literal text.
     if (source[index] === "!" && source[index + 1] === "[") {
       const labelEnd = source.indexOf("](", index + 2);
       const urlEnd = labelEnd < 0 ? -1 : source.indexOf(")", labelEnd + 2);
@@ -227,7 +207,6 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
           if (isLocalFilePath(path)) {
             const code = inlineCode(document, label);
             code.title = path;
-            // A refused bare path without a line anchor keeps its original markup.
             const fallback = target === path ? literal : code;
             parent.append(filePlaceholder(document, path, fallback) ?? code);
           } else {
@@ -314,7 +293,6 @@ function inlinePlainText(source: string): string {
       const close = source.indexOf("`", index + 1);
       if (close > index + 1) { output += source.slice(index + 1, close); index = close + 1; continue; }
     }
-    // An inline image reads as its alt text in previews.
     if (source[index] === "!" && source[index + 1] === "[") {
       const labelEnd = source.indexOf("](", index + 2);
       const urlEnd = labelEnd < 0 ? -1 : source.indexOf(")", labelEnd + 2);
@@ -393,13 +371,11 @@ function renderList(document: Document, lines: string[], start: number, baseInde
   return { node: list, next: index };
 }
 
-/** Render the supported reply subset as safe DOM nodes. */
 export function renderMarkdown(document: Document, source: string): HTMLElement[] {
   return pairReplyImages(renderBlocks(document, source, 0));
 }
 
 function renderBlocks(document: Document, source: string, quoteDepth: number): HTMLElement[] {
-  // Keep original line separators for Copy; prose parsing still uses lines.
   const parts = normalizePlainText(source).split(/(\r\n|\r|\n)/);
   const lines = parts.filter((_, part) => part % 2 === 0);
   const nodes: HTMLElement[] = [];
@@ -413,20 +389,16 @@ function renderBlocks(document: Document, source: string, quoteDepth: number): H
       const info = fence[2]!.trim();
       const [tag = "", ...metadata] = info.split(/\s+/);
       const language = tag.toLowerCase();
-      // `html live`, `live-html` and `artifact-html` run as a page; a plain `html` fence stays code.
       const live = language === "live-html" || language === "artifact-html" || language === "html" && metadata[0]?.toLowerCase() === "live";
       if (live && language === "html") metadata.shift();
       const filename = metadata.join(" ").replace(/^(?:title|filename)=["']?(.*?)["']?$/, "$1") || undefined;
       index += 1;
       const start = index;
       while (index < lines.length && !closesFence(lines[index]!, fence[1]!)) index += 1;
-      // The separator immediately before a closing fence is structural. All
-      // bytes inside the source, including CRLF, tabs and blank lines, survive.
       const literal = index > start ? parts.slice(start * 2, (index - 1) * 2 + 1).join("") : "";
       if (index < lines.length) index += 1;
       const { frame, pre } = createCodeFrame(document, { source: literal, language: live ? "html" : tag, filename });
       nodes.push(frame);
-      // A deck's files and live HTML's page come from the reply's machine: they draw when the reply is hydrated.
       if (live || language === "deck") pre.dataset.fence = live ? "live" : "deck";
       else if (["mermaid", "diff", "patch", "chart"].includes(language)) {
         void import("./rich-code").then(({ enhanceCode }) => enhanceCode(pre, language)).catch(() => { pre.dataset.richState = "fallback"; });
@@ -448,7 +420,6 @@ function renderBlocks(document: Document, source: string, quoteDepth: number): H
     }
 
     if (quoteDepth < QUOTE_DEPTH && QUOTE_LINE.test(line)) {
-      // A callout is only ever a reply's own block; inside a quote its marker stays literal.
       const callout = quoteDepth === 0 ? CALLOUT.exec(line) : null;
       if (callout) index += 1;
       const body: string[] = [];
@@ -486,7 +457,6 @@ function renderBlocks(document: Document, source: string, quoteDepth: number): H
   return nodes;
 }
 
-/** Strip supported formatting for compact conversation-list previews. */
 export function plainTextMarkdown(source: string): string {
   const lines = normalizePlainText(source).replace(/\r\n?/g, "\n").split("\n");
   const output: string[] = [];

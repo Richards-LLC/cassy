@@ -479,8 +479,11 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     follow();
     assert_eq!(state().0, Some(third));
 
-    // cas-0473: a third rejection ends `keep`, also when only the return's own
-    // reason records it. The ruling on the second does not answer it.
+    // The operator's own reply answers the rejections before it, not the next one.
+    let reply = || super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), &format!("yes, one more round on {id}"));
+    let early = reply();
+    // A third failed round ends every ruling, also when only the return's own
+    // reason records it.
     f.supervisor = CasService::new(supervisor, None);
     let owner = "nocode-supervisor-session";
     cas_store::create_verification_dispatch_bound(&f.cas_dir(), id, owner, owner, &cas_types::VerificationProofBoundary::task(),
@@ -492,10 +495,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
     let rule = |note: &str| call(&f.supervisor, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note}));
     let held = || crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_some();
-    // The operator's own reply allows `keep` for the rejections before it, not for the next one.
-    let reply = || super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), "yes, one more round");
     let keep = |message: i64| format!("approach: keep the list is needed operator #{message}");
-    let early = reply();
     reject_repeat_review_gh2373(&f, id, "The third version still overwrites a newer row").await;
     rule("approach: keep the list is needed").await;
     rule(&keep(early)).await;
@@ -507,7 +507,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     rule(&keep(allowed)).await;
     assert!(held(), "the next rejection needs a new reply");
     rule("approach: drop").await;
-    assert!(!held(), "drop needs no operator");
+    assert!(held(), "no ruling replaces the operator");
     // An approval starts the count again.
     let mut approved = cas_types::Verification::new("ver-0473-approved".into(), id.into());
     approved.status = cas_types::VerificationStatus::Approved;
@@ -516,6 +516,130 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(held());
     rule("approach: keep the index is one line").await;
     assert!(!held(), "keep on the first rejection after an approval");
+}
+
+/// cas-0eb1e843: one delivery took 52 returns because `approach: simplify`
+/// released every one. Three failed rounds stop it whatever a reason says, and
+/// the operator's answer about this task buys exactly one more.
+#[tokio::test]
+async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas_0eb1() {
+    let mut env = TestEnvGuard::temp_home();
+    let target = "epic/limit-fixture";
+    let f = fixture(&mut env, target);
+    let id = "cas-0eb1";
+    env.set("CAS_AGENT_ROLE", "worker");
+    park_for_repeat_review_gh2373(&f, id, target).await;
+    let checkout = f.cas_dir().join("worktrees").join(WORKER);
+    let agents = open_agent_store(&f.cas_dir()).unwrap();
+    let mut registration = agents.get("nocode-worker-session").unwrap();
+    registration.metadata.insert("clone_path".into(), checkout.display().to_string());
+    agents.update(&registration).unwrap();
+    // Every call comes from a new server process, as after a restart.
+    let service = |session: &str| {
+        let core = CasCore::with_daemon(f.cas_dir(), None, None);
+        core.set_agent_id_for_testing(session.into());
+        CasService::new(core, None)
+    };
+    let request = async |body: serde_json::Value|
+        service("nocode-supervisor-session").task(Parameters(serde_json::from_value(body).unwrap())).await;
+    let send_back = async |reason: &str| request(serde_json::json!({"action":"request_changes", "id":id, "reason":reason})).await;
+    let repair = async |round: usize| {
+        let worker = service("nocode-worker-session");
+        worker.coordination(Parameters(serde_json::from_value(serde_json::json!({"action":"inbox_poll"})).unwrap())).await.unwrap();
+        call(&worker, serde_json::json!({"action":"start", "id":id})).await;
+        std::fs::write(checkout.join("feature.rs"), format!("pub fn feature() {{}} // {round}\n")).unwrap();
+        git(&checkout, &["commit", "-qam", &format!("fix({id}): repair {round}")]);
+        git(&checkout, &["push", "-q", "origin", "HEAD"]);
+        let parked = call(&worker, serde_json::json!({"action":"close", "id":id, "reason":"Repair delivered"})).await;
+        assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{parked}");
+    };
+
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    reject_repeat_review_gh2373(&f, id, "The kept row overwrites a newer one").await;
+    let mut repairs = 0;
+    for round in 1..=52 {
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        let reason = match round % 5 {
+            4 => format!("CI is red, round {round}"),
+            0 => format!("approach: drop\nReview {round} found a lost row"),
+            3 => format!("Kept row conflicts with the one cas-0473 wrote, round {round}"),
+            _ => format!("approach: simplify\nReview {round} found a lost row"),
+        };
+        match send_back(&reason).await {
+            Ok(_) => {
+                repairs += 1;
+                env.set("CAS_AGENT_ROLE", "worker");
+                repair(round).await;
+            }
+            Err(refused) => assert_eq!(crate::gates::codes_in(&refused.message), ["G-172"], "{refused}"),
+        }
+    }
+    assert_eq!(repairs, 2, "repairs admitted across 52 failed reviews");
+
+    // Nothing else starts the next round either, and no refusal leaves a trace.
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let state = || {
+        let task = f.task(id);
+        (task.status, task.assignee, agents.get_lease(id).unwrap().map(|lease| lease.epoch),
+            cas_store::get_latest_verification_dispatch(&f.cas_dir(), id).unwrap().map(|dispatch| (dispatch.id, dispatch.state)))
+    };
+    let stopped = state();
+    let next = Agent::new_with_role("next-worker-session".into(), "next-worker".into(), AgentRole::Worker);
+    agents.register(&next).unwrap();
+    let note = async |text: &str| request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":text})).await.unwrap();
+    note("approach: simplify").await;
+    for body in [
+        serde_json::json!({"action":"transfer", "id":id, "to_agent":next.name, "supervisor_override":true}),
+        serde_json::json!({"action":"update", "id":id, "assignee":next.name}),
+        serde_json::json!({"action":"update", "id":id, "status":"in_progress"}),
+    ] {
+        let refused = request(body).await.unwrap_err();
+        assert_eq!(crate::gates::codes_in(&refused.message), ["G-172"], "{refused}");
+    }
+    let owner = "nocode-supervisor-session";
+    let review = || cas_store::create_verification_dispatch_bound(&f.cas_dir(), id, owner, owner,
+        &cas_types::VerificationProofBoundary::task(), chrono::Utc::now() + chrono::Duration::minutes(10), true);
+    assert!(review().unwrap_err().to_string().contains("G-172"));
+    assert!(agents.try_claim(id, &next.id, 600, None).unwrap_err().to_string().contains("G-172"));
+    let prompt = service(owner).verification(Parameters(serde_json::from_value(serde_json::json!({
+        "action":"review_prompt", "task_id":id})).unwrap())).await.unwrap_err();
+    assert!(prompt.message.contains("G-172"), "{prompt}");
+    for status in ["approved", "skipped"] {
+        let verdict = service(owner).verification(Parameters(serde_json::from_value(serde_json::json!({
+            "action":"add", "task_id":id, "status":status, "summary":"Fine as it is"})).unwrap())).await.unwrap_err();
+        assert!(verdict.message.contains("G-172"), "{status}: {verdict}");
+    }
+    assert_eq!(state(), stopped);
+
+    let asked = crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap()
+        .list_pending_prompt_outbox("operator", "supervisor_notice", 10).unwrap();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    for part in [id, "3 failed", "Last decision: approach: simplify", "Last failure: Kept row conflicts with the one another task wrote"] {
+        assert!(asked[0].payload.contains(part), "{part}: {}", asked[0].payload);
+    }
+
+    // Archiving old events keeps the returns the limit counts.
+    crate::store::open_event_store(&f.cas_dir()).unwrap().archive_old(&f.cas_dir().join("archive"), -1).unwrap();
+    assert!(review().is_err());
+
+    // An operator message about something else allows nothing. One about this task allows one round.
+    let says = |words: &str| super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), words);
+    for other in ["yes, one more round on the release", "no more work on cas-0eb1", "one more round on cas-0eb1e843", "one more round is not allowed on cas-0eb1"] {
+        assert!(send_back(&format!("approach: simplify operator #{}", says(other))).await.is_err(), "{other}");
+    }
+    let allowed = format!("approach: simplify operator #{}\nReview found a lost row", says(&format!("one more round on {id}")));
+    send_back(&allowed).await.unwrap();
+    env.set("CAS_AGENT_ROLE", "worker");
+    repair(53).await;
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    // Inside the allowed round any return ends it, red CI included.
+    assert!(send_back("CI is red").await.is_err());
+    let refused = send_back(&allowed).await.unwrap_err();
+    assert_eq!(crate::gates::codes_in(&refused.message), ["G-172"], "{refused}");
+    note(&allowed).await;
+    assert!(review().is_err(), "one answer allows one round");
+    request(serde_json::json!({"action":"cancel", "id":id, "reason":"Not worth another round"})).await.unwrap();
+    assert!(f.task(id).is_terminal());
 }
 
 /// cas-200efa20: without a factory no supervisor can rule, so the session that
@@ -587,9 +711,12 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
     rule(&solo, "approach: keep the list is needed").await;
     let reviewed = close(&solo).await;
     assert_eq!(crate::gates::codes_in(&reviewed), ["G-68"], "a normal review: {reviewed}");
+    // An approval starts the count again; two more rejections hold it again.
+    let mut approved = cas_types::Verification::new("ver-200e-approved".into(), id.clone());
+    approved.status = cas_types::VerificationStatus::Approved;
+    verdicts.add(&approved).unwrap();
     reject("3");
-    rule(&solo, "approach: keep the list is needed").await;
-    held(close(&solo).await, &["simplify", "drop"]);
+    reject("4");
     // A later session rules only once the first has ended and no supervisor is live.
     let next = session("next");
     rule(&next, "approach: simplify").await;
@@ -604,6 +731,14 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
     rule(&next, "approach: simplify").await;
     let reviewed = close(&next).await;
     assert_eq!(crate::gates::codes_in(&reviewed), ["G-68"], "a normal review: {reviewed}");
+    reject("5");
+    rule(&next, "approach: simplify").await;
+    let stopped = close(&next).await;
+    assert!(stopped.contains("OPERATOR DECISION"), "{stopped}");
+    let asked = crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap()
+        .list_pending_prompt_outbox("operator", "supervisor_notice", 10).unwrap();
+    let stops = asked.iter().filter(|notice| notice.payload.contains("stopped after 3 failed review rounds")).count();
+    assert_eq!(stops, 1, "a refused close tells the operator: {asked:?}");
 }
 
 /// Ordinary parks must make all close-reason proof portable before handing

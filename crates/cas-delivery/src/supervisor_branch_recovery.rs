@@ -206,6 +206,12 @@ pub fn recover(core: &dyn Any, task_id: &str, payload: &str) -> Result<Receipt> 
     if task.is_terminal() {
         bail!("cannot recover a terminal task");
     }
+    // The claim below refuses a stopped task too, but only after the note and the lease release.
+    if let Some(limit) = cas_store::repair_limit(core.root(), task_id, false, "")?.filter(|limit| limit.operator.is_none()) {
+        return Err(cas_store::StoreError::RepeatReviewRequired {
+            task_id: task_id.into(), rejection_id: limit.rejection_id, count: limit.count,
+        }.into());
+    }
     let root = if let Some(target) = &task.deliverables.work_target {
         cas_repo_facts::repo_context::resolve_repo_context(core.root(), target)
             .map_err(anyhow::Error::msg)?

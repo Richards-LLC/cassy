@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use cas_landing::repair_hold::mismatch_brief;
-use cas_landing::repeat_review_refusal::repeat_review_refusal;
+use cas_landing::repeat_review_refusal::{repair_limit_refusal, repeat_review_refusal};
 use cas_store::{AgentStore, SqliteVerificationStore, VerificationStore, resolve_agent_identity};
 use cas_types::{Event, EventEntityType, EventType};
 use rmcp::ErrorData as McpError;
@@ -153,13 +153,21 @@ pub fn unrecorded_rejections(root: &Path, task_id: &str) -> anyhow::Result<usize
     Ok(supervisor_returns(root, task_id)?.iter().filter(|(_, returned)| returned["rejection"] == true).count())
 }
 
-/// Whether a return's reason passes on a review's rejection. Red CI, a merge
-/// conflict or a source grant sends work back without judging it, and "re-park
-/// for review" cites none.
-pub fn cites_review(reason: &str) -> bool {
+/// Whether a return's reason passes on a review's rejection. "Re-park for
+/// review" cites none.
+fn cites_review(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase().replace("for review", "").replace("and review", "");
-    !reason.contains("merge_source=") && (reason.contains("review") || rules_on_approach(&reason, |_| true)
-        || reason.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| word.starts_with("ver-")))
+    reason.contains("review") || rules_on_approach(&reason)
+        || reason.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| word.starts_with("ver-"))
+}
+
+/// Whether a return is a failed round. Red CI, failing tests, a merge conflict or a source
+/// grant sends work back without judging it. Anything else judges it, cited
+/// review or not, so leaving the word out never hides a round.
+pub fn fails_delivery(reason: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    !lower.contains("merge_source=") && (cites_review(reason) || !["failing test", "merge conflict", "conflicts with main", "conflicts with the target"].iter().any(|cause| lower.contains(cause))
+        && !lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| matches!(word, "ci" | "rebase" | "lint" | "fmt")))
 }
 
 /// The newest rejected verdict, once this task has been rejected twice.
@@ -187,68 +195,92 @@ pub fn parked_rejection(root: &Path, task_id: &str) -> anyhow::Result<Option<Str
 pub const APPROACH_ANSWERS: [&str; 3] = ["Approach stands: ", "Approach doesn't stand: ", "Simplest safe version: "];
 
 /// A supervisor's ruling on the approach: a line `approach: keep <why>`,
-/// `approach: simplify` or `approach: drop`. Keeping it needs the reason, and
-/// `keeps` decides whether that is enough.
-fn rules_on_approach(text: &str, keeps: impl Fn(&str) -> bool) -> bool {
+/// `approach: simplify` or `approach: drop`. Keeping it needs the reason.
+fn rules_on_approach(text: &str) -> bool {
     text.lines().any(|line| {
         let line = line.trim().to_ascii_lowercase();
         let Some(ruling) = line.strip_prefix("approach:") else { return false };
         let ruling = ruling.trim_start();
         let (word, rest) = ruling.split_at(ruling.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(ruling.len()));
-        matches!(word, "simplify" | "drop") || word == "keep" && rest.chars().any(char::is_alphanumeric) && keeps(rest)
+        matches!(word, "simplify" | "drop") || word == "keep" && rest.chars().any(char::is_alphanumeric)
     })
 }
 
-/// Whether `<why> operator #<message id>` cites the operator's own Commander
-/// message, sent after `since`. An unreadable queue proves nothing.
-fn operator_keeps(root: &Path, ruling: &str, since: Option<chrono::DateTime<chrono::Utc>>) -> bool {
-    ruling.rsplit_once("operator #").is_some_and(|(why, id)| {
-        let id = id.split(|c: char| !c.is_ascii_digit()).next().and_then(|id| id.parse().ok());
-        why.chars().any(char::is_alphanumeric) && id.is_some_and(|id| matches!(
-            crate::operator_message::operator_message(root, id), Ok(Some(message)) if Some(message.created_at) > since))
-    })
+/// Returns that name CI, a conflict or a source grant go uncounted this often.
+/// Later ones count, so no wording sends a delivery back without limit. In the
+/// round the operator allowed, every return counts.
+const FREE_RETURNS: usize = 2;
+
+/// Whether returning the parked delivery for `reason` is a failed round that
+/// neither a verdict nor an earlier refused return has recorded.
+pub fn unrecorded_failure(root: &Path, task: &cas_types::Task, reason: &str) -> anyhow::Result<bool> {
+    if parked_rejection(root, &task.id)?.is_some() { return Ok(false); }
+    let returns = supervisor_returns(root, &task.id)?;
+    if !fails_delivery(reason) && cas_store::repair_limit(root, &task.id, false, "")?.is_none() {
+        let approved = SqliteVerificationStore::open(root)?.get_for_task(&task.id)?.into_iter()
+            .filter(|verdict| verdict.status == cas_types::VerificationStatus::Approved).map(|verdict| verdict.created_at).max();
+        let free = returns.iter().filter(|(at, returned)| returned["free"] == true && Some(*at) > approved).count();
+        if free < FREE_RETURNS { return Ok(false); }
+    }
+    let returned = returns.iter().filter(|(_, returned)| returned["held"] != true).map(|(at, _)| *at).max();
+    Ok(!returns.iter().any(|(at, held)| held["held"] == true && Some(*at) > returned
+        && held["head"].as_str() == task.deliverables.factory_branch_anchor.as_deref()))
+}
+
+/// Refuse to start another round of a task at the limit on failed rounds.
+pub fn refuse_past_limit(root: &Path, task_id: &str) -> Result<(), McpError> {
+    match cas_store::repair_limit(root, task_id, false, "") {
+        Ok(Some(limit)) if limit.operator.is_none() => {
+            // The stop holds even when the operator can't be told yet.
+            if let Err(error) = ask_operator(root, task_id) { tracing::warn!(%task_id, %error, "operator not told of the stop"); }
+            Err(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count))
+        }
+        Ok(_) => Ok(()),
+        Err(error) => Err(McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the failed rounds of {task_id}: {error}"), None)),
+    }
 }
 
 /// From the second rejection the supervisor rules on the approach before anyone
 /// builds a third version. The debt comes from the task's history: a pushed
 /// version replaces the latest dispatch, never the rejections. `returning` is the
 /// reason of the supervisor's own request_changes, itself a rejection when it
-/// cites a review nobody recorded. Without a factory the task's owner rules. From
-/// the third rejection since an approval, keeping the approach takes an operator
-/// message newer than that rejection.
+/// fails a delivery nobody recorded. Without a factory the task's owner rules.
+/// From the third failed round since an approval only the operator allows another.
 pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>) -> anyhow::Result<Option<McpError>> {
+    let task = crate::store::open_task_store(root)?.get(task_id)?;
+    let another = match returning {
+        Some(reason) => unrecorded_failure(root, &task, reason)?,
+        None => false,
+    };
+    if let Some(limit) = cas_store::repair_limit(root, task_id, another, returning.unwrap_or_default())? {
+        if limit.operator.is_some() { return Ok(None); }
+        ask_operator(root, task_id)?;
+        return Ok(Some(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count)));
+    }
+    // Before the limit, only a cited review makes this return owe a ruling.
+    let another = another && returning.is_some_and(cites_review);
     let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
     let rejected: Vec<_> = verdicts.iter().filter(|verdict| verdict.is_rejected()).collect();
     let returns = supervisor_returns(root, task_id)?;
     let unrecorded = returns.iter().filter(|(_, returned)| returned["rejection"] == true).map(|(at, _)| *at);
     let newest = rejected.iter().map(|verdict| verdict.created_at).chain(unrecorded.clone()).max();
-    let returned = returns.iter().map(|(at, _)| *at).max();
-    let another = returning.is_some_and(cites_review) && parked_rejection(root, task_id)?.is_none();
-    let count = rejected.len() + unrecorded.clone().count() + usize::from(another);
+    let returned = returns.iter().filter(|(_, returned)| returned["held"] != true).map(|(at, _)| *at).max();
+    let count = rejected.len() + unrecorded.count() + usize::from(another);
     if count < 2 { return Ok(None); }
     // A return goes through only when nothing is owed, so one settles every
     // rejection up to it. So does an approval. Neither answers `another`.
     let approved = verdicts.iter().filter(|verdict| verdict.status == cas_types::VerificationStatus::Approved)
         .map(|verdict| verdict.created_at).max();
     let settled = !another && returned.max(approved) >= newest;
-    let rounds = usize::from(another) + rejected.iter().map(|verdict| verdict.created_at).chain(unrecorded)
-        .filter(|at| Some(*at) > approved).count();
-    let mut since = if another { newest.max(returned) } else { newest };
-    // What answered the second rejection never answers the third: the ruling is
-    // newer than the version going back.
-    if another && rounds >= 3 {
-        since = since.max(cas_store::get_latest_verification_dispatch(root, task_id)?.map(|dispatch| dispatch.requested_at));
-    }
-    let rules = |text: &str| rules_on_approach(text, |ruling| rounds < 3 || operator_keeps(root, ruling, since));
-    let ruled = settled || returning.is_some_and(rules)
+    let since = if another { newest.max(returned) } else { newest };
+    let ruled = settled || returning.is_some_and(rules_on_approach)
         || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
-            && (supervisor_decisions(std::slice::from_ref(event)).any(rules)
-                || event.metadata.as_ref().and_then(|data| data["owner_decision"].as_str()).is_some_and(rules)));
-    let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
+            && (supervisor_decisions(std::slice::from_ref(event)).any(rules_on_approach)
+                || event.metadata.as_ref().and_then(|data| data["owner_decision"].as_str()).is_some_and(rules_on_approach)));
     if ruled { return Ok(None); }
-    let task = crate::store::open_task_store(root)?.get(task_id)?;
+    let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
     let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
-    Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), Some(count as u64), rounds < 3, solo)))
+    Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64, solo)))
 }
 
 pub fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, serde_json::Value)>> {
@@ -257,6 +289,7 @@ pub fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chr
 }
 
 pub fn require_review(root: &Path, task_id: &str) -> Result<Option<String>, McpError> {
+    refuse_past_limit(root, task_id)?;
     Ok(admit_repair(root, task_id)?.artifact_id)
 }
 
@@ -332,6 +365,38 @@ pub fn settle_repeated_rejections(root: &Path, now: chrono::DateTime<chrono::Utc
             tracing::warn!(%task_id, %error, "repeat-review settlement unsuccessful");
         }
     }
+    Ok(())
+}
+
+/// Tell the operator once per stop what failed and what was last decided.
+pub fn ask_operator(root: &Path, task_id: &str) -> anyhow::Result<()> {
+    let Some(limit) = cas_store::repair_limit(root, task_id, false, "")?.filter(|limit| limit.operator.is_none()) else { return Ok(()) };
+    if crate::store::open_task_store(root)?.get(task_id)?.is_terminal() { return Ok(()); }
+    // Naming another task here would make a bare "one more round" reply ambiguous.
+    let first = |text: &str| text.trim().lines().next().unwrap_or_default().split(' ')
+        .map(|word| if word.to_ascii_lowercase().contains("cas-") && !word.contains(task_id) { "another task" } else { word })
+        .collect::<Vec<_>>().join(" ").chars().take(200).collect::<String>();
+    let events = task_events(root, task_id)?;
+    let returns = supervisor_returns(root, task_id)?;
+    let decisions = supervisor_decisions(&events).filter(|note| rules_on_approach(note));
+    let decided = events.iter().filter(|event| supervisor_decisions(std::slice::from_ref(event)).any(rules_on_approach))
+        .map(|event| event.created_at).zip(decisions)
+        .chain(returns.iter().filter(|(_, returned)| returned["held"] != true)
+            .filter_map(|(at, returned)| Some((*at, returned["reason"].as_str()?))))
+        .max_by_key(|(at, _)| *at).map_or_else(|| "none".into(), |(_, text)| first(text));
+    let failed = returns.iter().filter(|(_, returned)| returned["rejection"] == true)
+        .filter_map(|(at, returned)| Some((*at, returned["reason"].as_str()?.lines()
+            .filter(|line| !rules_on_approach(line)).collect::<Vec<_>>().join(" "))))
+        .chain(rejected_verdicts(root, task_id)?.into_iter().map(|verdict| (verdict.created_at, verdict.summary)))
+        .max_by_key(|(at, _)| *at).map(|(_, text)| first(&text)).unwrap_or_default();
+    let detail = format!(
+        "{task_id} stopped after {} failed review rounds.{} Last failure: {failed}\nLast decision: {decided}\n\
+         Reply \"one more round\" to allow one, or say to stop the task.",
+        limit.count, common_failure(root, task_id)?);
+    crate::supervisor_notices::enqueue_once(
+        root, &crate::supervisor_notices::Recipient::operator("supervisor-recovery"), "repair_limit", &detail,
+        &format!("{task_id}:{}", limit.failed_at.to_rfc3339()), Some(serde_json::json!({"task_id":task_id})),
+    )?;
     Ok(())
 }
 

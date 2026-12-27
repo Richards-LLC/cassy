@@ -2242,7 +2242,7 @@ impl CasCore {
         let reason = format!("Automatic repair for dispatch {}.\n{findings}", dispatch.id);
         let outcome = cas_store::auto_return_premerge_rejection(&self.cas_root, &task.id,
             &dispatch.owner_agent_id, &reason, &dispatch.id, &candidate.source_sha)
-            .map_err(|error| crate::tools::core::task::repeat_review::transition_error(&self.cas_root, &task.id, error))?;
+            .map_err(|error| crate::tools::core::task::repeat_review::transition_error(error))?;
         if outcome.is_none() {
             let current = self.open_task_store()?.get(&task.id).map_err(fail)?;
             if current.deliverables.premerge_repair.as_ref().is_some_and(|receipt| receipt.dispatch_id == dispatch.id) {

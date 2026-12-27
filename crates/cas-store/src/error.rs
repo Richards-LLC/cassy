@@ -70,11 +70,10 @@ pub enum StoreError {
     #[error("premerge_repair_requires_new_commit: automatic repair for {dispatch_id} needs a new provable source commit")]
     PremergeRepairRequiresNewCommit { dispatch_id: String },
 
-    #[error("Whole-flow review required for {task_id}: {count} all-time verifier rejections [G-172]")]
+    #[error("{task_id} has {count} failed review rounds; only the operator can allow another [G-172]")]
     RepeatReviewRequired {
         task_id: String,
-        rejection_id: String,
-        rejected_at: chrono::DateTime<chrono::Utc>,
+        rejection_id: Option<String>,
         count: u64,
     },
 

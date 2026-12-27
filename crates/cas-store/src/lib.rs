@@ -95,6 +95,7 @@ mod surfaced_artifact_store;
 mod task_store;
 pub mod trace_archive;
 pub mod tracing;
+mod repair_limit;
 mod verification_hold;
 mod verification_store;
 mod version_store;
@@ -273,7 +274,7 @@ pub use loop_store::{LOOP_SCHEMA, LoopStore, SqliteLoopStore};
 // Verification store for task quality gates
 pub use verification_store::{
     IssuedVerifierCapability, ParentDependencyUpdate, ProofScopeCorrectionOutcome,
-    REPEAT_REVIEW_REQUIRED, REQUEST_CHANGES_AUDIT_PREFIX, ReopenedChangesOutcome,
+    REQUEST_CHANGES_AUDIT_PREFIX, ReopenedChangesOutcome,
     RequestChangesBoundary, RequestChangesOutcome,
     SqliteVerificationStore,
     VERIFICATION_DISPATCH_OWNER_FACTORY_SESSION_STATEMENT, VERIFICATION_DISPATCH_OWNER_MACHINE_STATEMENT,
@@ -317,6 +318,7 @@ pub use verification_store::{
     retry_verification_dispatch_after_error_with_conn, recover_errored_verification_dispatch_with_conn,
     save_verification_issues_with_conn, timeout_verification_dispatch, update_system_verification,
 };
+pub use repair_limit::{RepairLimit, repair_limit};
 pub use verification_hold::{
     ReviewPrerequisite, end_held_verification_dispatch_with_conn, record_review_prerequisite_with_conn, review_prerequisite,
 };

@@ -1146,16 +1146,35 @@ fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run(
         field_line("merge:")
     );
 
-    let d4 = cas_store::create_verification_dispatch_bound(
-        &root,
+    // cas-0eb1e843: the third failed round stops the task until the operator allows one more.
+    let review_again = || {
+        cas_store::create_verification_dispatch_bound(
+            &root,
+            &delivery.id,
+            &supervisor.id,
+            &supervisor.id,
+            &cas_types::VerificationProofBoundary::task(),
+            chrono::Utc::now() + chrono::Duration::minutes(10),
+            false,
+        )
+    };
+    assert!(review_again().unwrap_err().to_string().contains("G-172"));
+    let allowed = crate::mcp::test_fixtures::memory_lifecycle_regressions::policy_operator_message(
+        temp.path(),
+        &format!("one more round on {}", delivery.id),
+    );
+    let ruling = cas_types::Event::new(
+        cas_types::EventType::TaskNoteAdded,
+        cas_types::EventEntityType::Task,
         &delivery.id,
-        &supervisor.id,
-        &supervisor.id,
-        &cas_types::VerificationProofBoundary::task(),
-        chrono::Utc::now() + chrono::Duration::minutes(10),
-        false,
+        "One more round",
     )
-    .unwrap();
+    .with_metadata(serde_json::json!({
+        "note_type": "decision",
+        "supervisor_decision": format!("approach: keep the amended AC1 is right operator #{allowed}"),
+    }));
+    events.record(&ruling).unwrap();
+    let d4 = review_again().unwrap();
     assert_eq!(field_line("merge:"), "merge: none");
     finish_dispatch(&d4.id, "resolved", "ver-d4", "approved");
     crate::supervisor_notices::enqueue_once(

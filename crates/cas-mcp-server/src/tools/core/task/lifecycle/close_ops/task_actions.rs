@@ -760,6 +760,7 @@ impl CasCore {
         // request_changes without advancing the cycle, clearing leases, or
         // fabricating a second rejection.
         if already_reopened {
+            super::super::super::repeat_review::refuse_past_limit(&self.cas_root, &task.id)?;
             let outcome = cas_store::record_changes_for_reopened_task(
                 &self.cas_root,
                 &task.id,
@@ -868,7 +869,7 @@ impl CasCore {
                 cas_store::request_changes_for_reviewed_delivery(
                     &self.cas_root, &task.id, &supervisor_id, reason, &source_commits, reviewed,
                     observed_open.then_some(&task),
-                ).map_err(|error| super::super::super::repeat_review::transition_error(&self.cas_root, &task.id, error))
+                ).map_err(|error| super::super::super::repeat_review::transition_error(error))
             },
         )?;
         let sync = crate::store::publish_direct_task_write(&self.cas_root, &task.id)

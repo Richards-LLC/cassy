@@ -2,29 +2,31 @@
 
 ## Single idea
 
-The operator can compare the team's saved looks by their colours and descriptions, then see how a favourite reads before applying it.
+The operator can compare the team's saved looks by a picture of each, then see how a favourite reads before applying it.
 
 ## Hero form
 
-The current theme and Revert lead into a gallery of small multiples. Every swatch uses the same five positions so the eye can compare the active scheme's colours across themes. History remains an annotated timeline below the controls, with authors and intent beside each past choice.
+The current theme and Revert lead into a gallery of small multiples: two columns of cards, one column below 22rem. Each card opens with a 16:9 picture of Commander's desktop page in that theme and the scheme on screen, so the eye compares pages. History remains an annotated timeline below the controls, with authors and intent beside each past choice.
 
 ## Emotional register
 
-Calm and accountable. The sheet uses Strata tokens in the active colourway, with the library palettes confined to the swatches. The typography gives each theme a name and leaves room below for its description.
+Calm and accountable. The sheet uses Strata tokens in the active colourway, with the library palettes confined to each card's frame and strip. The typography gives each theme a name and two lines of its description. The preview carries the whole description.
 
 ## Distinctive move
 
-The gallery repeats the history's five-chip strip (canvas, surface, ink, action, link) across the width of each swatch. Pressing the swatch opens a still Commander specimen from the hub's preview before the Apply button can set the look.
+A card's frame is never empty. Before its picture arrives, and on a machine that has none, the frame is the theme's own canvas with a sketch of the page in its surface, ink and action. The history's five-chip strip (canvas, surface, ink, action, link) runs as a 4px line under the frame. Pressing the card opens a still Commander specimen from the hub's preview before the Apply button can set the look.
 
 ## Deliberately omitted
 
-The swatch carries the name and the saved description, with no author badge or repeated Preview label in the grid. Moving focus through the gallery leaves the current conversation's colour and motion alone.
+The card carries the picture, the name and the start of the saved description, with no author badge, loading spinner or repeated Preview label in the grid. Moving focus through the gallery leaves the current conversation's colour and motion alone.
 
 ## State and ownership
 
 `theme.ts` owns the current choice, the per-hub states, apply-once bookkeeping, and the fan-out of manual writes. The sheet is a lazy, body-mounted dialog like Accounts and keeps only its DOM. It renders from `ThemeController.snapshot()` and re-renders on that controller's change callback, so a repaint from another browser while the sheet is open updates it in place. The header chip reads the same snapshot. Scheme (system, light, dark) stays a per-device choice and lives in `scheme.ts`.
 
 The gallery reads the machine-wide Cloud account's default team, or its sole team when no default is set. The same hub supplies the gallery, prepares the preview and confirms the change. The specimen follows the current viewport and scheme and runs with reduced motion.
+
+The sheet fetches each card's picture through the paired hub connection, two at a time, into an object URL it revokes when the sheet closes. Opening a preview stops the pictures still on their way, because the hub photographs one theme at a time. A picture the sheet has settled for a scheme is not asked for again while the sheet stays open.
 
 ## Interface
 

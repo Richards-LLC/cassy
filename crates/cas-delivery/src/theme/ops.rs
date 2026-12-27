@@ -895,6 +895,8 @@ mod tests {
         refuse(both);
         for (name, bytes) in [
             ("bad.png", b"<script>".as_slice()),
+            ("short.jpg", b"\xff\xd8\xff\xe0"),
+            ("short.webp", b"RIFF\x0e\0\0\0WEBPVP8L\x02\0\0\0ab"),
             ("motion.png", b"\x89PNG\r\n\x1a\n\0\0\0\0acTL\0\0\0\0\0\0\0\0IDAT"),
             ("motion.webp", b"RIFF\x14\0\0\0WEBPANIM\x04\0\0\0abcdVP8L\0\0\0\0"),
             ("motion.avif", b"\0\0\0\x14ftypavif\0\0\0\0avis"),
@@ -928,11 +930,14 @@ mod tests {
         }
 
         let mut files = json!({});
+        for (name, format) in [("sun.jpg", image::ImageFormat::Jpeg), ("sea.webp", image::ImageFormat::WebP)] {
+            let path = project.join(name);
+            image::RgbImage::new(1, 1).save_with_format(&path, format).unwrap();
+            files[name] = json!(path);
+        }
         for (name, bytes) in [
-            ("sun.jpg", b"\xff\xd8\xff\xe0".as_slice()),
-            ("triangle.bin", &triangle),
+            ("triangle.bin", triangle.as_slice()),
             ("arbitrary.bin", &geometry_file(b";alert(1)")),
-            ("sea.webp", b"RIFF\x0e\0\0\0WEBPVP8L\x02\0\0\0ab"),
             ("sky.avif", b"\0\0\0\x14ftypmif1\0\0\0\0avif"),
             ("reef.ktx2", b"\xabKTX 20\xbb\r\n\x1a\n"),
             ("fin.glb", b"glTF\x02\0\0\0\x18\0\0\0\x04\0\0\0JSON{}  "),

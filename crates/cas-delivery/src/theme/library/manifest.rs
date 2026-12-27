@@ -34,12 +34,27 @@ impl LibraryDraft {
         }
         solver::solve_with_background(&self.spec, self.files.images.as_ref().map(ThemeFile::backgrounds))?;
         if send_source {
-            self.files.source = self.spec.scene.take().map(|text| ThemeFile::new(text.into_bytes(), SOURCE_MIME));
+            self.separate_source();
         }
         Ok(())
     }
 
-    pub(in crate::theme) fn rich(&self) -> bool {
+    fn separate_source(&mut self) {
+        self.files.source = self.spec.scene.take().map(|text| ThemeFile::new(text.into_bytes(), SOURCE_MIME));
+    }
+
+    pub(in crate::theme) fn stage_as(&mut self, name: &str) -> Result<(), Refusal> {
+        if self.spec.name == name {
+            return Ok(());
+        }
+        name.clone_into(&mut self.spec.name);
+        if require_scene_size(&self.spec)? {
+            self.separate_source();
+        }
+        Ok(())
+    }
+
+    fn rich(&self) -> bool {
         self.files.source.is_some()
             || !self.files.assets.is_empty()
             || matches!(self.files.images, Some(PerScheme::Each(_)))
@@ -91,6 +106,11 @@ pub struct LibrarySpec {
 }
 
 impl LibrarySpec {
+    pub(super) fn normalized(mut self) -> Self {
+        super::normalize_settings(&mut self.spec.surface, &mut self.spec.parts);
+        self
+    }
+
     pub(super) fn rich(&self) -> bool {
         self.scene_source.is_some()
             || !self.scene_assets.is_empty()
@@ -138,9 +158,7 @@ impl LibrarySpec {
     }
 
     pub(super) fn resolve(&mut self, library: &ThemeLibrary) -> Result<(), Refusal> {
-        if require_scene_size(&self.spec)? {
-            return Err(too_large(json_size(&self.spec)?, MAX_LIBRARY_SPEC_BYTES, "theme spec"));
-        }
+        require_wire_size(&self.spec)?;
         self.validate(&library.team_id)?;
         if let Some(source) = self.scene_source.take() {
             let file = library.download(&source, ThemeArtifact::Asset, false)?;
@@ -200,9 +218,17 @@ fn too_large(bytes: usize, cap: usize, what: &str) -> Refusal {
     )
 }
 
+/// A received entry or a PATCH cannot change how the HTML is stored.
+pub(super) fn require_wire_size(spec: &ThemeSpec) -> Result<(), Refusal> {
+    if require_scene_size(spec)? {
+        return Err(too_large(json_size(spec)?, MAX_LIBRARY_SPEC_BYTES, "theme spec"));
+    }
+    Ok(())
+}
+
 /// True means the bounded HTML must travel separately so JSON escaping
 /// and the rest of the spec cannot consume its source budget.
-pub(in crate::theme) fn require_scene_size(spec: &ThemeSpec) -> Result<bool, Refusal> {
+fn require_scene_size(spec: &ThemeSpec) -> Result<bool, Refusal> {
     assets::require_resolved(spec)?;
     if spec.background_image.is_some() {
         return Err(image_refused("the team theme contains a local background image path"));

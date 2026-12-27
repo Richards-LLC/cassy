@@ -13,6 +13,7 @@ struct Cloud {
     files: BTreeMap<String, (Value, Vec<u8>)>,
     denied: bool,
     damaged: bool,
+    concurrent_update: bool,
     downloads: usize,
 }
 
@@ -96,12 +97,19 @@ impl Cloud {
             "GET" => self.rows.get(name.as_ref()).map_or_else(missing, |row| reply(200, json!({"theme":row}))),
             "PUT" => {
                 let mut row: Value = req.body_json().unwrap();
-                let spec = &row["spec"];
-                assert!(serde_json::to_vec(spec).unwrap().len() < 1024);
-                for key in ["scene", "background_image", "scene_file", "scene_assets"] {
+                let spec = &mut row["spec"];
+                // Cloud parses and serializes the spec as JavaScript numbers.
+                for key in ["/surface/density", "/parts/button/density"] {
+                    if let Some(value) = spec.pointer_mut(key) {
+                        assert_eq!(value.as_f64(), Some(1.0));
+                        *value = json!(1);
+                    }
+                }
+                assert!(serde_json::to_vec(spec).unwrap().len() <= MAX_LIBRARY_SPEC_BYTES);
+                for key in ["background_image", "scene_file", "scene_assets"] {
                     assert!(spec.get(key).is_none());
                 }
-                assert_eq!(row["scene_assets"]["rock.png"], row["scene_assets"]["alias.png"]);
+                assert_ne!(row["spec"]["scene"].is_string(), row["scene_source"].is_object());
                 let expand = |reference: &mut Value, purpose: &str| {
                     let id = reference["artifact_id"].as_str().unwrap();
                     assert_eq!(*reference, json!({"artifact_id":id}));
@@ -109,13 +117,19 @@ impl Cloud {
                     assert_eq!(file["purpose"], purpose);
                     *reference = file.clone();
                 };
-                for scheme in ["light", "dark"] {
-                    expand(&mut row["background_image"][scheme], "theme_image");
+                if row["background_image"].is_object() {
+                    assert!(serde_json::to_vec(&row["spec"]).unwrap().len() < 1024);
+                    assert_eq!(row["scene_assets"]["rock.png"], row["scene_assets"]["alias.png"]);
+                    for scheme in ["light", "dark"] {
+                        expand(&mut row["background_image"][scheme], "theme_image");
+                    }
                 }
                 for file in row["scene_assets"].as_object_mut().unwrap().values_mut() {
                     expand(file, "theme_asset");
                 }
-                expand(&mut row["scene_source"], "theme_asset");
+                if let Some(source) = row.get_mut("scene_source") {
+                    expand(source, "theme_asset");
+                }
                 row["id"] = json!(format!("theme-{name}"));
                 row["name"] = json!(name);
                 row["created_at"] = json!("2026-12-07T04:00:00Z");
@@ -125,22 +139,30 @@ impl Cloud {
                 reply(201, json!({"theme":row}))
             }
             "PATCH" => {
-                assert!(is_staging_name(&name));
-                let mut row = self.rows.remove(name.as_ref()).unwrap();
+                if std::mem::take(&mut self.concurrent_update) {
+                    return reply(409, json!({"error":"concurrent_update"}));
+                }
                 let new_name = req.body_json::<Value>().unwrap()["name"].clone();
+                let mut row = self.rows[name.as_ref()].clone();
                 row["name"] = new_name.clone();
                 row["spec"]["name"] = new_name.clone();
+                if serde_json::to_vec(&row["spec"]).unwrap().len() > MAX_LIBRARY_SPEC_BYTES {
+                    return reply(413, json!({"error":"spec exceeds 64 KiB"}));
+                }
+                if self.rows.contains_key(new_name.as_str().unwrap()) {
+                    return reply(409, json!({"error":"name_taken"}));
+                }
+                self.rows.remove(name.as_ref());
                 self.rows.insert(new_name.as_str().unwrap().to_owned(), row.clone());
                 reply(200, json!({"theme":row}))
             }
+            "DELETE" if self.rows.remove(name.as_ref()).is_some() => reply(200, json!({"deleted":true})),
             _ => missing(),
         }
     }
 }
 
-#[tokio::test]
-async fn scene_and_both_plates_require_verified_team_files_before_local_preview_and_apply() {
-    let _env = TestEnvGuard::temp_home();
+async fn team_library() -> (MockServer, Arc<Mutex<Cloud>>) {
     let server = MockServer::start().await;
     let cloud = Arc::new(Mutex::new(Cloud::default()));
     let api = cloud.clone();
@@ -149,22 +171,94 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         .respond_with(move |req: &Request| api.lock().unwrap().respond(req, &storage))
         .mount(&server)
         .await;
+    (server, cloud)
+}
+
+fn sender(root: &Path, endpoint: &str) -> (ThemeLibrary, Themes) {
+    let cas = root.join(".cas");
+    std::fs::create_dir_all(&cas).unwrap();
+    let config = CloudConfig {
+        endpoint: endpoint.into(),
+        token: Some("fixture-token".into()),
+        default_team_id: Some("team-a".into()),
+        ..Default::default()
+    };
+    config.save_to(&root.join("cloud.json")).unwrap();
+    let library = ThemeLibrary::new(endpoint, "fixture-token".into(), "team-a").unwrap();
+    (library, Themes::new(&root.join("hub")).in_project(&cas))
+}
+
+#[tokio::test]
+async fn publication_sizes_the_final_name_and_keeps_unreadable_entries_manageable() {
+    let _env = TestEnvGuard::temp_home();
+    let (server, cloud) = team_library().await;
+    cloud.lock().unwrap().supported = true;
     let endpoint = server.uri();
     tokio::task::spawn_blocking(move || {
         let root = tempfile::tempdir().unwrap();
-        let cas = root.path().join(".cas");
+        let (library, themes) = sender(root.path(), &endpoint);
+        let store = ThemeStore::new(&root.path().join("hub"));
+        let now = chrono::Utc::now();
+        let atlas = root.path().join("atlas.json");
+        std::fs::write(&atlas, "{}").unwrap();
+        let mut spec: ThemeSpec = serde_json::from_value(json!({
+            "name":"Reef", "seeds":{"canvas":"#EFE6EC","accent":"#C2416B"},
+            "surface":{"density":1.0}, "parts":{"button":{"density":1.0}}, "scene":"<canvas>"
+        })).unwrap();
+        let padding = MAX_LIBRARY_SPEC_BYTES - serde_json::to_vec(&spec).unwrap().len();
+        spec.scene.as_mut().unwrap().push_str(&" ".repeat(padding));
+        assert_eq!(serde_json::to_vec(&spec).unwrap().len(), MAX_LIBRARY_SPEC_BYTES);
+        spec.scene_assets.insert("atlas".into(), atlas.to_str().unwrap().into());
+        let preview = themes.preview_with(json!(spec), now, |_, _| {
+            Ok(Shots { captures: vec![], unreadable: vec![] })
+        }).unwrap();
+        library.save(themes.library_spec(Some(&preview.preview_id)).unwrap(), None, None, "source").unwrap();
+        assert_eq!(library.get("Reef").unwrap().content.spec.surface["density"], json!(1));
+        let rename = |name| themes.rename_library(&library, "Reef", name).err().unwrap().code;
+        assert_eq!(rename("Longer Reef"), RefusalCode::LibrarySpecTooLarge);
+        cloud.lock().unwrap().concurrent_update = true;
+        assert_eq!(rename("Blue"), RefusalCode::LibraryUnavailable);
+
+        // Resume the inline stage after a transient conflict. An older writer
+        // has since occupied the short name with a permanently oversized spec.
+        let mut incumbent = cloud.lock().unwrap().rows.remove("Reef").unwrap();
+        assert!(incumbent["spec"]["scene"].is_string());
+        cloud.lock().unwrap().concurrent_update = true;
+        store.set(ThemeChoice::Custom(preview.theme), Author::operator(), Intent::Manual, now).unwrap();
+        store.retry_library_saves().unwrap();
+        assert_eq!(themes.read(now).unwrap()["current"]["library_save"]["status"], "pending");
+        incumbent["spec"]["scene"] = json!("x".repeat(MAX_LIBRARY_SPEC_BYTES));
+        cloud.lock().unwrap().rows.insert("Reef".into(), incumbent.clone());
+        assert_eq!(library.get("Reef").unwrap_err().code, RefusalCode::LibrarySpecTooLarge);
+        store.retry_library_saves().unwrap();
+        let saved = themes.read(now).unwrap()["current"]["library_save"].clone();
+        assert_eq!(saved["status"], "saved", "{saved}");
+        let name = saved["name"].as_str().unwrap();
+        assert!(name.starts_with("Reef ("));
+        let published = cloud.lock().unwrap().rows[name].clone();
+        assert!(published["scene_source"].is_object() && published["spec"].get("scene").is_none());
+        assert_eq!(library.get(name).unwrap().content.spec.scene, spec.scene);
+        assert_eq!(cloud.lock().unwrap().rows["Reef"], incumbent);
+        assert!(themes.delete_library(&library, "Reef").unwrap().deleted);
+        assert_eq!(library.get("Reef").unwrap_err().code, RefusalCode::LibraryNotFound);
+        themes.rename_library(&library, name, "Reef with an external source").unwrap();
+        assert_eq!(library.get("Reef with an external source").unwrap().content.spec.scene, spec.scene);
+    }).await.unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert!(!requests.iter().any(|req| req.method.as_str() == "PATCH"
+        && req.body_json::<Value>().unwrap()["name"] == "Longer Reef"));
+}
+
+#[tokio::test]
+async fn scene_and_both_plates_require_verified_team_files_before_local_preview_and_apply() {
+    let _env = TestEnvGuard::temp_home();
+    let (server, cloud) = team_library().await;
+    let endpoint = server.uri();
+    tokio::task::spawn_blocking(move || {
+        let root = tempfile::tempdir().unwrap();
         let hub = root.path().join("hub");
         let empty = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(&cas).unwrap();
-        let config = CloudConfig {
-            endpoint: endpoint.clone(),
-            token: Some("fixture-token".into()),
-            default_team_id: Some("team-a".into()),
-            ..Default::default()
-        };
-        config.save_to(&root.path().join("cloud.json")).unwrap();
-        let library = ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
-        let source = Themes::new(&hub).in_project(&cas);
+        let (library, source) = sender(root.path(), &endpoint);
         let target = Themes::new(empty.path());
         let texture = base64::engine::general_purpose::STANDARD
             .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC")
@@ -267,6 +361,7 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         // IDAT header or a frame shorter than its own declared length.
         for (pointer, truncated) in [
             ("/background_image/dark", &dark[..41]),
+            ("/scene_assets/rock.png", &dark[..41]),
             ("/scene_assets/vertices", &geometry[..geometry.len() - 1]),
         ] {
             let mut bad = row.clone();

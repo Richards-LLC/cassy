@@ -133,8 +133,12 @@ fn still_avif(bytes: &[u8]) -> bool {
 
 pub(super) fn valid(kind: &str, bytes: &[u8]) -> bool {
     match kind {
-        "image/png" | "image/jpeg" => css::still_image(bytes) == Ok(kind),
-        "image/webp" => still_webp(bytes),
+        "image/png" | "image/jpeg" | "image/webp" => {
+            // A still header and a matching digest can both describe a file
+            // with no pixel data. Use the same bounded decoder as the plates.
+            let still = if kind == "image/webp" { still_webp(bytes) } else { css::still_image(bytes) == Ok(kind) };
+            still && image::load_from_memory(bytes).is_ok()
+        }
         "image/avif" => still_avif(bytes),
         "image/ktx2" => bytes.starts_with(b"\xabKTX 20\xbb\r\n\x1a\n"),
         "font/woff2" => bytes.starts_with(b"wOF2"),

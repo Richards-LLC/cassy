@@ -6,7 +6,7 @@ use crate::cloud::{CloudConfig, peers};
 use crate::theme::{
     library::{
         LibraryDraft, LibraryTheme, SaveCandidate, ThemeLibrary, library_name,
-        require_scene_size, user_team,
+        normalize_settings, user_team,
     },
     ops::{LibraryDelete, LibraryRename, Themes},
 };
@@ -192,18 +192,14 @@ impl ThemeStore {
         let lock = self.autosave_lock()?;
         lock.lock_exclusive().map_err(unwritable)?;
 
+        let source = library.read_entry(name, Some(new_name))?;
         let before = self.read_stored().map_err(unwritable)?;
         let jobs = before.pending_saves;
         let candidates = jobs.iter().filter_map(|job| {
             job.destination_for(self, library, name)
                 .map(|destination| (job, destination))
         });
-        let mut candidates = candidates.peekable();
-        if candidates.peek().is_some()
-            && let Some(source) = library.inspect_save(name)?
-            && let Some(content) = source.content
-            && let Ok(previous) = content.solve()
-        {
+        if let Ok(previous) = source.content.solve() {
             for (job, destination) in candidates {
                 if same_look(&job.theme, &previous.theme)
                     && job.linked_id(&destination, &before.recent_saves)
@@ -499,7 +495,13 @@ fn same_look(local: &SolvedTheme, previous: &SolvedTheme) -> bool {
     let mut previous = previous.clone();
     previous.name.clone_from(&local.name);
     previous.solver = local.solver;
-    previous == *local
+    if previous == *local {
+        return true;
+    }
+    let mut local = local.clone();
+    normalize_settings(&mut previous.surface, &mut previous.parts);
+    normalize_settings(&mut local.surface, &mut local.parts);
+    previous == local
 }
 
 impl SaveJob {
@@ -652,7 +654,7 @@ impl SaveJob {
                 return Ok((candidate.metadata, true));
             }
         }
-        let result = self.publish(store, &library, &stage, &draft);
+        let result = self.publish(store, &library, &stage, draft);
         // Refusals after staging may leave a row if Cloud now denies cleanup.
         if let Err(refusal) = &result
             && refusal.code != RefusalCode::LibraryUnavailable
@@ -670,12 +672,13 @@ impl SaveJob {
         store: &ThemeStore,
         library: &ThemeLibrary,
         stage: &str,
-        draft: &LibraryDraft,
+        mut draft: LibraryDraft,
     ) -> Result<LibraryTheme, Refusal> {
-        let spec = &draft.spec;
-        match (self.staging_id.as_deref(), library.inspect_save(stage)?) {
-            (Some(id), Some(entry)) if entry.metadata.id == id && self.matches(&entry, draft) => {}
-            (None, Some(entry)) if self.matches(&entry, draft) => {
+        let staged = library.inspect_save(stage)?;
+        let mut staged_inline = staged.as_ref().is_some_and(|entry| entry.inline_scene);
+        match (self.staging_id.as_deref(), staged) {
+            (Some(id), Some(entry)) if entry.metadata.id == id && self.matches(&entry, &draft) => {}
+            (None, Some(entry)) if self.matches(&entry, &draft) => {
                 self.staging_id = Some(entry.metadata.id);
                 store.checkpoint_save(self)?;
             }
@@ -689,8 +692,8 @@ impl SaveJob {
             // further rename. If the row was deleted, respect that deletion.
             (Some(id), None) => {
                 let row = Self::published_row(library, id)?;
-                if draft.rich() && !library.inspect_save(&row.name)?.is_some_and(|saved| {
-                    saved.metadata.id == id && self.matches(&saved, draft)
+                if !library.inspect_save(&row.name)?.is_some_and(|saved| {
+                    saved.metadata.id == id && self.matches(&saved, &draft)
                 }) {
                     return Err(retry("Cloud did not confirm the published theme and its files."));
                 }
@@ -699,9 +702,9 @@ impl SaveJob {
             (None, None) => {}
         }
         let mut available = Vec::new();
-        for name in self.names(&spec.name) {
+        for name in self.names(&draft.spec.name) {
             match library.inspect_save(&name)? {
-                Some(entry) if self.matches(&entry, draft) => {
+                Some(entry) if self.matches(&entry, &draft) => {
                     self.remove_stage(library, stage)?;
                     return Ok(entry.metadata);
                 }
@@ -711,28 +714,24 @@ impl SaveJob {
         }
 
         for name in available {
-            if name != spec.name {
-                let mut renamed = spec.clone();
-                renamed.name.clone_from(&name);
-                require_scene_size(&renamed)?;
-            }
-
-            if self.staging_id.is_none() {
-                // PUT is an upsert. Only use the randomly allocated staging
-                // name, whose previous write we reconciled above.
+            draft.stage_as(&name)?;
+            // A collision or a retry can move an inline stage past the JSON
+            // limit. Re-stage with a source file before PATCH rewrites spec.name.
+            if self.staging_id.is_none() || (staged_inline && draft.spec.scene.is_none()) {
                 let machine = self
                     .project
                     .as_deref()
                     .map_or_else(peers::machine_label, peers::machine_label_for);
-                let entry = library.put_spec(stage, draft, None, &machine, true)?;
+                let entry = library.put_spec(stage, &draft, None, &machine, true)?;
+                staged_inline = draft.spec.scene.is_some();
                 self.staging_id = Some(entry.id);
                 store.checkpoint_save(self)?;
             }
 
             match library.publish_save(stage, &name) {
                 Ok(entry) => {
-                    if draft.rich() && (self.staging_id.as_ref() != Some(&entry.metadata.id)
-                        || entry.metadata.name != name || !self.matches(&entry, draft))
+                    if self.staging_id.as_ref() != Some(&entry.metadata.id)
+                        || entry.metadata.name != name || !self.matches(&entry, &draft)
                     {
                         return Err(retry("Cloud did not confirm the published theme and its files."));
                     }
@@ -740,7 +739,7 @@ impl SaveJob {
                 }
                 Err(error) if error.code == RefusalCode::LibraryNameTaken => {
                     match library.inspect_save(&name)? {
-                        Some(entry) if self.matches(&entry, draft) => {
+                        Some(entry) if self.matches(&entry, &draft) => {
                             self.remove_stage(library, stage)?;
                             return Ok(entry.metadata);
                         }

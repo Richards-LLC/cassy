@@ -3,11 +3,12 @@
 mod manifest;
 mod transfer;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::json;
+use serde_json::{Value, json};
 use url::Url;
 
 use crate::artifacts::cloud::{ArtifactUploadClient, UploadFailure, UploadStep};
@@ -16,7 +17,6 @@ use cas_cloud::{CloudConfig, auth::CloudRequestExt, mutation_request};
 use super::{Refusal, RefusalCode};
 use super::store::autosave::is_staging_name;
 pub use manifest::{LibraryDraft, LibrarySpec};
-pub(super) use manifest::require_scene_size;
 pub use transfer::kept_image;
 pub(super) use transfer::{ThemeFile, ThemeFiles};
 
@@ -67,6 +67,25 @@ struct WireEntry {
 pub(super) struct SaveCandidate {
     pub metadata: LibraryTheme,
     pub content: Option<LibrarySpec>,
+    pub inline_scene: bool,
+}
+
+/// Cloud serializes 1.0 as 1, including inside skin keyframes. Only normalize
+/// bounded settings for comparison. Keep file metadata and stored IDs exact.
+pub(super) fn normalize_settings(surface: &mut BTreeMap<String, Value>, parts: &mut BTreeMap<String, BTreeMap<String, Value>>) {
+    fn normalize(value: &mut Value) {
+        match value {
+            Value::Array(array) => array.iter_mut().for_each(normalize),
+            Value::Object(map) => map.values_mut().for_each(normalize),
+            Value::Number(n) if n.is_f64() => {
+                if let Some(number) = n.as_f64().filter(|&v| f64::from(v as i32) == v) {
+                    *n = (number as i32).into();
+                }
+            }
+            _ => {}
+        }
+    }
+    surface.values_mut().chain(parts.values_mut().flat_map(BTreeMap::values_mut)).for_each(normalize);
 }
 
 #[derive(Deserialize)]
@@ -192,7 +211,10 @@ impl ThemeLibrary {
         body["machine"] = json!(machine);
         let result = self.request("PUT", &self.entry_url(name)).cloud_send_json(body);
         let response: ThemeResponse<WireEntry> = if autosave { decode_autosave(result) } else { decode(result) }?;
-        if manifest.rich() && serde_json::from_value::<LibrarySpec>(response.theme.content).ok().as_ref() != Some(&manifest) {
+        if manifest.rich()
+            && serde_json::from_value::<LibrarySpec>(response.theme.content).map(LibrarySpec::normalized).ok()
+                != Some(manifest.normalized())
+        {
             return Err(unavailable("Cloud did not confirm the complete team theme and its files"));
         }
         Ok(response.theme.metadata)
@@ -224,17 +246,34 @@ impl ThemeLibrary {
     }
 
     fn candidate(&self, entry: WireEntry) -> Result<SaveCandidate, Refusal> {
-        // A name is occupied even if this client cannot parse a newer spec.
+        // An unreadable entry still occupies its name and can be deleted.
+        // A transient failure must retry instead of creating a duplicate.
         let mut content = serde_json::from_value::<LibrarySpec>(entry.content).ok();
-        if let Some(spec) = content.as_mut() {
-            spec.resolve(self)?;
+        let inline_scene = content.as_ref().is_some_and(|spec| spec.spec.scene.is_some());
+        if let Some(spec) = content.as_mut()
+            && let Err(error) = spec.resolve(self)
+        {
+            match error.code {
+                RefusalCode::LibrarySpecTooLarge | RefusalCode::ImageRefused | RefusalCode::OutOfBounds => content = None,
+                _ => return Err(error),
+            }
         }
-        Ok(SaveCandidate { metadata: entry.metadata, content })
+        Ok(SaveCandidate { metadata: entry.metadata, content, inline_scene })
     }
 
     pub fn get(&self, name: &str) -> Result<LibraryThemeSpec, Refusal> {
+        self.read_entry(name, None)
+    }
+
+    pub(super) fn read_entry(&self, name: &str, rename: Option<&str>) -> Result<LibraryThemeSpec, Refusal> {
         let mut response: ThemeResponse<LibraryThemeSpec> =
             self.read(&self.entry_url(library_name(name)?))?;
+        if let Some(new_name) = rename {
+            // Size the wire spec before resolving a separately stored scene.
+            let mut proposed = response.theme.content.spec.clone();
+            new_name.clone_into(&mut proposed.name);
+            manifest::require_wire_size(&proposed)?;
+        }
         response.theme.content.resolve(self)?;
         Ok(response.theme)
     }
@@ -366,7 +405,13 @@ pub(super) fn decode_for<T: DeserializeOwned>(
         ureq::Error::Status(401, _) => unavailable(cas_cloud::auth::EXPIRED_MESSAGE),
         ureq::Error::Status(403, _) => unavailable(format!("this Cloud account cannot access the team's {resource} library (HTTP 403)")),
         ureq::Error::Status(404, _) => Refusal::new(RefusalCode::LibraryNotFound, format!("Cloud could not find this entry in the team's {resource} library")),
-        ureq::Error::Status(409, _) => Refusal::new(RefusalCode::LibraryNameTaken, format!("a saved {resource} already uses that name")),
+        ureq::Error::Status(409, response) => {
+            if response.into_json::<Value>().is_ok_and(|body| body["error"] == "concurrent_update") {
+                unavailable(format!("the saved {resource} changed during the rename. Try again."))
+            } else {
+                Refusal::new(RefusalCode::LibraryNameTaken, format!("a saved {resource} already uses that name"))
+            }
+        }
         ureq::Error::Status(413, _) => Refusal::new(RefusalCode::LibrarySpecTooLarge, format!("Cloud limits library {resource} specs to 64 KiB of JSON")),
         ureq::Error::Status(status, _) => unavailable(format!("Cloud returned HTTP {status} for the {resource} library")),
         ureq::Error::Transport(error) => unavailable(format!("could not reach the {resource} library: {error}")),

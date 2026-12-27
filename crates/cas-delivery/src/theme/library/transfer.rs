@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::{LibrarySpec, Refusal, ThemeLibrary, image_refused, unavailable, upload_refused};
 use crate::artifacts::{
-    cloud::{ArtifactDigest, ThemeArtifact, ThemeUpload},
+    cloud::{ArtifactDigest, ThemeArtifact, ThemeUpload, ViewFailure},
     slack::safe_url,
 };
 use crate::theme::{Background, PerScheme, SceneAsset, SolvedTheme, assets, css};
@@ -109,7 +109,7 @@ impl ThemeFile {
         if metadata.len() > css::MAX_IMAGE_BYTES {
             return Err(image_refused("the background image exceeds the 16 MiB limit"));
         }
-        let bytes = read_bounded(std::fs::File::open(path).map_err(unreadable)?, css::MAX_IMAGE_BYTES)?;
+        let bytes = read_bounded(std::fs::File::open(path).map_err(unreadable)?, css::MAX_IMAGE_BYTES, unreadable)?;
         let mime = css::still_image(&bytes)
             .map_err(|why| image_refused(format!("the background image is {why}. Use a still PNG, JPEG or WebP")))?;
         Ok(Self::new(bytes, mime))
@@ -149,9 +149,9 @@ pub fn kept_image(theme_dir: &Path, id: &str) -> Option<(Vec<u8>, &'static str)>
     Some((image.bytes, mime))
 }
 
-fn read_bounded(reader: impl Read, limit: u64) -> Result<Vec<u8>, Refusal> {
+fn read_bounded(reader: impl Read, limit: u64, unreadable: impl FnOnce(std::io::Error) -> Refusal) -> Result<Vec<u8>, Refusal> {
     let mut bytes = Vec::new();
-    reader.take(limit + 1).read_to_end(&mut bytes).map_err(|_| image_refused("could not read the theme file"))?;
+    reader.take(limit + 1).read_to_end(&mut bytes).map_err(unreadable)?;
     if bytes.len() as u64 > limit {
         return Err(image_refused("the theme file exceeds its size limit"));
     }
@@ -261,7 +261,10 @@ impl ThemeLibrary {
         let view = self
             .artifacts
             .view_url(&file.artifact_id)
-            .map_err(|_| unavailable("Cloud could not locate the team theme file"))?;
+            .map_err(|error| match error {
+                ViewFailure::NotFound { .. } | ViewFailure::Revoked => image_refused("the team theme file is missing or revoked"),
+                _ => unavailable("Cloud could not locate the team theme file"),
+            })?;
         // Older single-image servers omitted scope and sometimes size/type
         // on the signed view. The row and the actual bytes must still agree.
         let legacy = legacy && file.team_id.is_none() && view.team_id.is_none();
@@ -283,7 +286,7 @@ impl ThemeLibrary {
             .ok()
             .filter(|response| response.status() == 200)
             .ok_or_else(|| unavailable("could not download the team theme file"))?;
-        let bytes = read_bounded(response.into_reader(), file.size_bytes)?;
+        let bytes = read_bounded(response.into_reader(), file.size_bytes, |_| unavailable("could not read the team theme download"))?;
         let valid = match kind {
             ThemeArtifact::Image => css::still_image(&bytes) == Ok(file.mime.as_str()),
             ThemeArtifact::Asset if file.mime == SOURCE_MIME => std::str::from_utf8(&bytes).is_ok(),

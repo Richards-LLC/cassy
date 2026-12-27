@@ -802,7 +802,7 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
     // Incident: Finish arrived at 21:39:20.866 and ended at 21:41:04.029.
     let at = record.at;
     record.started -= Duration::from_secs(104);
-    let prompt = serde_json::json!({"type":"user","timestamp":at,"message":{"content":"<command-message>finish</command-message>\n<command-name>/finish</command-name>"}});
+    let prompt = serde_json::json!({"type":"user","timestamp":at,"message":{"role":"user","content":"<command-message>finish</command-message>\n<command-name>/finish</command-name>"}});
     std::fs::write(&path, format!("{prompt}\n")).unwrap();
     let pending = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap();
     assert!(matches!(pending, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Unconfirmed));
@@ -824,7 +824,7 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
     let lost = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap();
     assert!(matches!(lost, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Unconfirmed));
     if let Some(job) = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "finish-late".into())).unwrap().hook.take() { job.await.unwrap(); }
-    let done = serde_json::json!({"type":"assistant","timestamp":at + chrono::Duration::seconds(104),"message":{"stop_reason":"end_turn"}});
+    let done = serde_json::json!({"type":"assistant","timestamp":at + chrono::Duration::seconds(104),"message":{"role":"assistant","stop_reason":"end_turn"}});
     std::fs::write(&path, format!("{prompt}\n{done}\n")).unwrap();
     daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap();
     let record = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "finish-late".into())).unwrap();

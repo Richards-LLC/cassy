@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 
 use crate::theme::capture::{self, Capture, CapturesUnavailable, Shots};
-use crate::theme::library::{LibrarySpec, ThemeLibrary};
+use crate::theme::library::LibrarySpec;
 use crate::theme::ops::*;
 use crate::theme::store::{Author, ThemeChoice};
 use crate::theme::{PairCheck, PairKind, PerScheme, Refusal, RefusalCode, Scheme, ThemeSpec, default_colourway, solve};
@@ -156,7 +156,7 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
     let target = Themes::new(target_dir.path());
     let without_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
     let preview = source.preview_with(forest(), at(0), without_browser).unwrap();
-    let spec = source.library_spec(Some(&preview.preview_id)).unwrap();
+    let spec = source.library_spec(Some(&preview.preview_id)).unwrap().spec;
     assert_eq!(spec, serde_json::from_value::<ThemeSpec>(forest()).unwrap());
 
     let apply = |spec: ThemeSpec, id: &str| {
@@ -165,6 +165,8 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
             LibrarySpec {
                 spec,
                 background_image: None,
+                scene_assets: Default::default(),
+                scene_source: None,
             },
             None,
             id.into(),
@@ -182,10 +184,10 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
     assert_eq!(code(apply(changed, &unseen.preview_id)), RefusalCode::PreviewRequired);
     assert_eq!(target.read(at(1)).unwrap()["revision"], 0);
     assert_eq!(apply(spec.clone(), &local.preview_id).unwrap()["id"], local.preview_id);
-    assert_eq!(target.library_spec(None).unwrap(), spec);
+    assert_eq!(target.library_spec(None).unwrap().spec, spec);
 
     std::fs::remove_file(local.report_path).unwrap();
-    let restored = solve(&target.library_spec(None).unwrap()).unwrap();
+    let restored = solve(&target.library_spec(None).unwrap().spec).unwrap();
     assert_eq!(restored.theme, local.theme);
 }
 
@@ -266,9 +268,8 @@ fn a_light_and_dark_pair_is_kept_whole_or_refused() {
         assert_eq!(std::fs::read(hub.join("theme/images").join(id)).unwrap(), *bytes);
     }
 
-    // The team library holds one image, so a pair is refused before anything is sent.
-    let library = ThemeLibrary::new("http://127.0.0.1:1", "token".into(), "team-a").unwrap();
-    assert_eq!(library.save(themes.library_spec(None).unwrap(), None, None, "here").unwrap_err().code, RefusalCode::ImageRefused);
+    // A draft rebuilt without a preview still keeps paths out of the spec.
+    assert!(themes.library_spec(None).unwrap().spec.background_image.is_none());
 
     themes.revert(agent("supervisor"), None, at(3)).unwrap();
     let reverted = themes.read(at(3)).unwrap();

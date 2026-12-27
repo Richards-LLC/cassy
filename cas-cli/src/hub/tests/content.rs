@@ -39,7 +39,8 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     assert_eq!(preview.theme.scene.as_deref(), Some(source));
     let report = std::fs::read_to_string(&preview.report_path).unwrap();
     assert!(!report.contains(&*project.to_string_lossy()) && !report.contains(texture));
-    assert!(themes.library_spec(Some(&id)).is_err());
+    let draft = themes.library_spec(Some(&id)).unwrap();
+    assert!(draft.spec.scene_file.is_none() && draft.spec.scene_assets.is_empty());
     for file in ["reef.html", "tex.png", "buffer.bin"] {
         std::fs::remove_file(project.join(file)).unwrap();
     }

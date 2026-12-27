@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
 use super::library::{
-    LibrarySpec, LibraryTheme, MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, ThemeImage, ThemeLibrary,
+    LibraryDraft, LibrarySpec, LibraryTheme, MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES,
+    ThemeFile, ThemeFiles, ThemeLibrary,
 };
 use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
@@ -226,9 +227,9 @@ impl Themes {
         let image = spec
             .background_image
             .take()
-            .map(|paths| paths.try_map(|path| ThemeImage::read(Path::new(path))))
+            .map(|paths| paths.try_map(|path| ThemeFile::read_image(Path::new(path))))
             .transpose()?;
-        solved.theme.background = image.as_ref().map(ThemeImage::backgrounds);
+        solved.theme.background = image.as_ref().map(ThemeFile::backgrounds);
         self.preview_solved(spec, solved, image, assets, now, shoot)
     }
 
@@ -249,12 +250,8 @@ impl Themes {
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
         let solved = theme.solve()?;
-        let image = theme
-            .background_image
-            .as_ref()
-            .map(|image| library.download_image(image).map(PerScheme::Both))
-            .transpose()?;
-        self.preview_solved(theme.spec, solved, image, Default::default(), now, shoot)
+        let (images, assets) = theme.download(library)?;
+        self.preview_solved(theme.spec, solved, images, assets, now, shoot)
     }
 
     /// [`Self::preview_library_with`], for `cas`'s theme tests, which run
@@ -274,7 +271,7 @@ impl Themes {
         &self,
         spec: ThemeSpec,
         mut solved: Solved,
-        images: Option<PerScheme<ThemeImage>>,
+        images: Option<PerScheme<ThemeFile>>,
         assets: super::assets::Bundle,
         now: DateTime<Utc>,
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
@@ -346,7 +343,7 @@ impl Themes {
         Ok(Preview { preview_id, theme: solved.theme, report: solved.report, report_path, captures })
     }
 
-    pub fn library_spec(&self, preview_id: Option<&str>) -> Result<ThemeSpec, Refusal> {
+    pub fn library_spec(&self, preview_id: Option<&str>) -> Result<LibraryDraft, Refusal> {
         let (theme, spec) = if let Some(id) = preview_id {
             let saved = self.read_preview(id)?;
             (saved.theme, saved.spec)
@@ -361,46 +358,25 @@ impl Themes {
         self.spec_from_theme(theme, spec)
     }
 
-    pub(super) fn spec_for_save(&self, id: &str, theme: SolvedTheme) -> Result<ThemeSpec, Refusal> {
+    pub(super) fn spec_for_save(&self, id: &str, theme: SolvedTheme) -> Result<LibraryDraft, Refusal> {
         self.spec_from_theme(theme, self.read_preview(id).ok().and_then(|saved| saved.spec))
     }
 
-    fn spec_from_theme(&self, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<ThemeSpec, Refusal> {
-        if !theme.scene_assets.is_empty() {
-            return Err(out_of_bounds("The team library cannot save local scene assets yet."));
-        }
-        let background_image = theme
-            .background
-            .as_ref()
-            .map(|backgrounds| backgrounds.try_map(|background| {
-                if background.id.len() != 16
-                    || !background.id.bytes().all(|byte| byte.is_ascii_hexdigit())
-                {
-                    return Err(Refusal::new(
-                        RefusalCode::ImageRefused,
-                        "invalid saved background image id",
-                    ));
-                }
-                capture::image_path(&self.previews(), &background.id)
-                    .into_os_string()
-                    .into_string()
-                    .map_err(|_| {
-                        Refusal::new(
-                            RefusalCode::ImageRefused,
-                            "the saved background location is not UTF-8",
-                        )
-                    })
-            }))
-            .transpose()?;
+    fn spec_from_theme(&self, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<LibraryDraft, Refusal> {
+        // Read the verified hub copies. Original inputs may already have gone away.
+        let files = ThemeFiles::cached(self.store.dir(), &theme)?;
         if let Some(mut spec) = spec {
             spec.name = theme.name;
-            spec.background_image = background_image;
-            return Ok(spec);
+            spec.scene = theme.scene;
+            spec.scene_file = None;
+            spec.scene_assets.clear();
+            spec.background_image = None;
+            return Ok(LibraryDraft { spec, files });
         }
         // Older themes and pruned previews have only their solved palette.
         // Use every role as an override so the target previews that palette.
         let seed = |role| theme.light.get(&role).cloned().ok_or_else(|| out_of_bounds("the saved theme has an incomplete palette"));
-        Ok(ThemeSpec {
+        let spec = ThemeSpec {
             name: theme.name,
             seeds: Seeds { canvas: seed(Role::Canvas)?, accent: seed(Role::Action)? },
             roles: RoleOverrides { light: theme.light, dark: theme.dark },
@@ -408,13 +384,14 @@ impl Themes {
             shadow: theme.shadow,
             motion: theme.motion,
             css: theme.css,
-            background_image,
+            background_image: None,
             surface: theme.surface,
             parts: theme.parts,
             scene: theme.scene,
             scene_file: None,
             scene_assets: Default::default(),
-        })
+        };
+        Ok(LibraryDraft { spec, files })
     }
 
     pub fn set_from_library(
@@ -430,11 +407,8 @@ impl Themes {
         if choice.id() != preview_id {
             return Err(Refusal::new(RefusalCode::PreviewRequired, "preview this library theme locally and look at its captures before applying it"));
         }
-        if let (Some(expected), ThemeChoice::Custom(solved)) = (&theme.background_image, &choice)
-            && let Some(PerScheme::Both(background)) = &solved.background
-        {
-            let image = ThemeImage::read(&capture::image_path(&self.previews(), &background.id))?;
-            expected.verify(&image)?;
+        if let ThemeChoice::Custom(solved) = &choice {
+            ThemeFiles::cached(self.store.dir(), solved)?.verify(&theme)?;
         }
         self.set_with_library(author, SetRequest { preview_id: Some(preview_id), intent, ..SetRequest::default() }, library_id, now)
     }
@@ -561,9 +535,9 @@ impl Themes {
         Ok((ThemeChoice::Custom(saved.theme), saved.captured))
     }
 
-    fn keep_image(&self, image: &ThemeImage) -> Result<(), Refusal> {
+    fn keep_image(&self, image: &ThemeFile) -> Result<(), Refusal> {
         let kept = capture::image_path(&self.previews(), &image.background().id);
-        if !ThemeImage::read(&kept).is_ok_and(|existing| existing.bytes == image.bytes) {
+        if !ThemeFile::read_image(&kept).is_ok_and(|existing| existing.bytes == image.bytes) {
             std::fs::create_dir_all(kept.parent().expect("an image has a folder")).map_err(unwritable)?;
             let temporary = tempfile::NamedTempFile::new_in(kept.parent().expect("an image has a folder")).map_err(unwritable)?;
             std::fs::write(temporary.path(), &image.bytes).map_err(unwritable)?;
@@ -720,9 +694,9 @@ pub fn vocabulary() -> Value {
             "shadow": ["none", "soft", "standard", "firm"],
             "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle", "snappy", "springy", "linear"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
-            "scene": format!("optional, one offline HTML document of up to 100,000 bytes locally. To save to the team library, keep the scene at or below {} KiB including inline assets and the whole JSON spec at or below {} KiB. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
+            "scene": format!("optional, one offline HTML document of up to 100,000 bytes locally. To save to the team library, keep the UTF-8 HTML including inline assets within {} KiB and the rest of the JSON spec within {} KiB. Cassy transfers the HTML separately when needed. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
             "scene_file": "An absolute path to a UTF-8 .html or .htm file within the project's write roots. Use instead of scene with the same size limit.",
-            "scene_assets": "For scene or scene_file, map up to 32 flat names (1–64 ASCII letters, digits, dots, underscores or dashes, no ..) to absolute paths in the project's write roots. Still PNG, JPEG, WebP, AVIF, KTX2, GLB, JSON, binary geometry (.bin) and WOFF2 files can total 16 MiB including headers. Start each .bin with hex 89 47 45 4F followed by the nonzero payload length as a little-endian u32 and exactly that many geometry bytes. These bundles stay local. Before your first script runs, window.sceneAssets[name] holds {mediaType, bytes} with bytes as a Uint8Array. For .bin the array contains only the payload.",
+            "scene_assets": "For scene or scene_file, map up to 32 flat names (1–64 ASCII letters, digits, dots, underscores or dashes, no ..) to absolute paths in the project's write roots. Still PNG, JPEG, WebP, AVIF, KTX2, GLB, JSON, binary geometry (.bin) and WOFF2 files can total 16 MiB including headers. Start each .bin with hex 89 47 45 4F followed by the nonzero payload length as a little-endian u32 and exactly that many geometry bytes. The team library saves verified files by content and keeps local paths private. Before your first script runs, window.sceneAssets[name] holds {mediaType, bytes} with bytes as a Uint8Array. For .bin the array contains only the payload.",
             "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB, or {light: path, dark: path} for a different still in each scheme; it needs css, which shows the right one as var(--theme-background-image)",
         },
         "surface": surface::vocabulary(),
@@ -921,6 +895,8 @@ mod tests {
         refuse(both);
         for (name, bytes) in [
             ("bad.png", b"<script>".as_slice()),
+            ("short.jpg", b"\xff\xd8\xff\xe0"),
+            ("short.webp", b"RIFF\x0e\0\0\0WEBPVP8L\x02\0\0\0ab"),
             ("motion.png", b"\x89PNG\r\n\x1a\n\0\0\0\0acTL\0\0\0\0\0\0\0\0IDAT"),
             ("motion.webp", b"RIFF\x14\0\0\0WEBPANIM\x04\0\0\0abcdVP8L\0\0\0\0"),
             ("motion.avif", b"\0\0\0\x14ftypavif\0\0\0\0avis"),
@@ -954,11 +930,14 @@ mod tests {
         }
 
         let mut files = json!({});
+        for (name, format) in [("sun.jpg", image::ImageFormat::Jpeg), ("sea.webp", image::ImageFormat::WebP)] {
+            let path = project.join(name);
+            image::RgbImage::new(1, 1).save_with_format(&path, format).unwrap();
+            files[name] = json!(path);
+        }
         for (name, bytes) in [
-            ("sun.jpg", b"\xff\xd8\xff\xe0".as_slice()),
-            ("triangle.bin", &triangle),
+            ("triangle.bin", triangle.as_slice()),
             ("arbitrary.bin", &geometry_file(b";alert(1)")),
-            ("sea.webp", b"RIFF\x0e\0\0\0WEBPVP8L\x02\0\0\0ab"),
             ("sky.avif", b"\0\0\0\x14ftypmif1\0\0\0\0avif"),
             ("reef.ktx2", b"\xabKTX 20\xbb\r\n\x1a\n"),
             ("fin.glb", b"glTF\x02\0\0\0\x18\0\0\0\x04\0\0\0JSON{}  "),
@@ -977,9 +956,9 @@ mod tests {
         // The same valid paths are never meaningful in a library entry.
         for patch in [file(&html), asset("mesh", &bin)] {
             let spec = serde_json::from_value(input(&patch)).unwrap();
-            let remote = LibrarySpec { spec, background_image: None };
+            let remote = LibrarySpec { spec, background_image: None, scene_assets: Default::default(), scene_source: None };
             assert!(remote.solve().is_err());
-            assert!(crate::theme::library::portable_spec(remote.spec).is_err());
+            assert!(LibraryDraft::from(remote.spec).prepare(None).is_err());
         }
     }
 

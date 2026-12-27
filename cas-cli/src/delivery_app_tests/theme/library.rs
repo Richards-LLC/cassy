@@ -1,6 +1,8 @@
 //! The team theme library through the `cas` application: a library photo
 //! round trip through the real MCP `theme` tool, and autosave replay, whose
 //! applied themes are reported to Cloud with the hub's machine identity.
+mod scene;
+
 use std::path::Path;
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -31,11 +33,11 @@ async fn theme_library_round_trips_team_entries_and_reports_cloud_refusals() {
         "</svg>",
         r#"<image href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PHBhdGggZmlsbD0iI2Q4YjI2NCIgZD0iTTEgOFE4IDAgMTUgMVExNiAxMiAxIDhaIi8+PC9zdmc+" width="1" height="1"/></svg>"#,
     );
-    let boundary = format!(
+    let large_inline = format!(
         "{scene}{}",
-        " ".repeat(MAX_LIBRARY_SCENE_BYTES - scene.len())
+        " ".repeat(48 * 1024 - scene.len())
     );
-    for scene in [None, Some(scene), Some(boundary)] {
+    for scene in [None, Some(scene), Some(large_inline)] {
         round_trip(scene).await;
     }
     round_trip_photo().await;
@@ -424,7 +426,7 @@ async fn round_trip_photo() {
         .and(path("/api/artifacts/begin"))
         .and(auth())
         .and(body_json(json!({
-            "purpose": "theme_image", "team_id": "team-a", "name": "Commander background",
+            "purpose": "theme_image", "team_id": "team-a", "name": "Commander background", "reuse": true,
             "mime": "image/png", "size_bytes": digest["size_bytes"], "sha256": digest["sha256"],
         })))
         .respond_with(reply(BEGIN_FORBIDDEN, ResponseTemplate::new(201).set_body_json(json!({
@@ -597,7 +599,8 @@ async fn round_trip_photo() {
         let get = || second.get("Photo").unwrap().content;
         let target_preview = |theme| target.preview_library_with_for_test(&second, theme, now, looked);
         let mut oversized = get();
-        oversized.background_image.as_mut().unwrap().size_bytes = css::MAX_IMAGE_BYTES + 1;
+        let Some(PerScheme::Both(photo)) = &mut oversized.background_image else { panic!("single photo") };
+        photo.size_bytes = css::MAX_IMAGE_BYTES + 1;
         assert_eq!(
             target_preview(oversized).unwrap_err().code,
             RefusalCode::ImageRefused

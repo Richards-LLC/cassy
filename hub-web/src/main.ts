@@ -381,6 +381,7 @@ const themes = new ThemeController({
   revert: (id, to) => connections.get(id)!.revertTheme(to),
   library: (id, signal) => connections.get(id)!.themeLibrary(signal),
   libraryChoice: (id, body, signal) => connections.get(id)!.themeLibraryChoice(body, signal),
+  libraryThumbnail: (id, picture, signal) => connections.get(id)!.themeLibraryThumbnail(picture, signal),
 });
 themes.onChange(() => renderThemeChip());
 const lastLiveAt = new Map<string, number>();

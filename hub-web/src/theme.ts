@@ -193,6 +193,8 @@ export interface ThemeHost {
   revert(hub: string, to: "previous" | "default"): Promise<unknown>;
   library(hub: string, signal: AbortSignal): Promise<unknown>;
   libraryChoice(hub: string, request: LibraryRequest, signal?: AbortSignal): Promise<unknown>;
+  /** A team theme's gallery picture from that machine, or undefined when it has none. */
+  libraryThumbnail(hub: string, picture: LibraryThumbnail, signal: AbortSignal): Promise<Blob | undefined>;
 }
 
 export type LibraryRequest =
@@ -206,7 +208,10 @@ export interface LibraryEntry {
   name: string;
   description: string;
   palette: { light: string[]; dark: string[] } | null;
+  /** Names this version of the entry's gallery pictures; absent from a hub that serves none. */
+  thumbnail?: string;
 }
+export interface LibraryThumbnail { name: string; key: string; scheme: "light" | "dark" }
 export interface LibraryCatalog { hub: string; themes: LibraryEntry[] }
 export interface CapturesUnavailable { why: string; fix: string }
 export interface LibraryPreview { preview_id: string; image: string | null; can_apply: boolean; unavailable: CapturesUnavailable | null }
@@ -217,9 +222,10 @@ const swatch = (value: unknown): value is string[] =>
 function libraryEntry(value: unknown): LibraryEntry {
   if (!isRecord(value) || typeof value.name !== "string" || typeof value.description !== "string") throw new Error("Invalid theme library entry");
   const palette = value.palette;
-  if (palette === null) return { name: value.name, description: value.description, palette };
+  const entry = { name: value.name, description: value.description, ...(typeof value.thumbnail === "string" && /^[0-9a-f]{16}$/.test(value.thumbnail) && { thumbnail: value.thumbnail }) };
+  if (palette === null) return { ...entry, palette };
   if (!isRecord(palette) || !swatch(palette.light) || !swatch(palette.dark)) throw new Error("Invalid theme library palette");
-  return { name: value.name, description: value.description, palette: { light: palette.light, dark: palette.dark } };
+  return { ...entry, palette: { light: palette.light, dark: palette.dark } };
 }
 
 export interface ThemeSnapshot {
@@ -374,6 +380,12 @@ export class ThemeController {
     if (unavailable === null) return { preview_id: value.preview_id, image: value.image, can_apply: value.can_apply, unavailable };
     if (!isRecord(unavailable) || typeof unavailable.why !== "string" || typeof unavailable.fix !== "string") throw new Error("Invalid theme preview");
     return { preview_id: value.preview_id, image: value.image, can_apply: value.can_apply, unavailable: { why: unavailable.why, fix: unavailable.fix } };
+  }
+
+  /** The entry's picture in `scheme`, or undefined when the machine has none or answers with something that is not a still image. */
+  async libraryThumbnail(hub: string, picture: LibraryThumbnail, signal: AbortSignal): Promise<Blob | undefined> {
+    const blob = await this.host.libraryThumbnail(hub, picture, signal);
+    return blob && /^image\/(?:png|jpeg|webp)$/.test(blob.type) ? blob : undefined;
   }
 
   async applyLibrary(hub: string, name: string, preview_id: string): Promise<void> {

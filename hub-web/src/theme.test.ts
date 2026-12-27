@@ -35,6 +35,7 @@ function fakeHost(states: Record<string, unknown>) {
     revert: (hub, to) => write(`revert ${to}`, hub),
     library: async () => ({ themes: [] }),
     libraryChoice: (hub, body) => write(`library ${JSON.stringify(body)}`, hub),
+    libraryThumbnail: async () => undefined,
   };
   return { host, calls, states, control };
 }

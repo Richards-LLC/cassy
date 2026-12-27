@@ -7,7 +7,7 @@ import { appendEmojiText } from "./emoji-text";
  */
 import { createCodeFrame } from "./code-frame";
 import {
-  bareFilePathAt, filePlaceholder, fileReference, imagePlaceholder, imageReference,
+  bareFilePathAt, filePlaceholder, imagePlaceholder, imageReference,
   isLocalFilePath, localFileUrlPath, pairReplyImages,
 } from "./reply-images";
 import { URL_PATTERN } from "./terminal-links";

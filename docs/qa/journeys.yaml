@@ -6008,7 +6008,7 @@ journeys:
   - A held key wakes Commander once, with the draft and focus where they were — the key that wakes it types and sends
     nothing, however long it is held and whatever other key is pressed meanwhile
   - The look control starts it and a double-click wakes without pressing what is under it — both clicks over Send, and
-    then over another conversation's row, are spent on waking: the draft is not sent, no other conversation opens and
+    then over another conversation's row, are spent on waking, so the draft is not sent, no other conversation opens and
     focus returns to the Tank Mode button
   - Idle time chosen in Appearance starts it — off until chosen, then one minute without input hides Commander
   - A new request wakes Commander onto it — focus lands on the request's Needs you shortcut

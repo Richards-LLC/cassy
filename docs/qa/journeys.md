@@ -391,7 +391,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 30. The look control offers Tank Mode while a scene plays — a Tank Mode button that names its shortcut sits in the look control, beside a draft in the composer
 31. Ctrl+Alt+A hides Commander and the scene has the whole page — the app fades out and goes inert, the scene is told `ambient`, the exit button takes focus and the draft is kept
 32. A held key wakes Commander once, with the draft and focus where they were — the key that wakes it types and sends nothing, however long it is held and whatever other key is pressed meanwhile
-33. The look control starts it and a double-click wakes without pressing what is under it — both clicks over Send, and then over another conversation's row, are spent on waking: the draft is not sent, no other conversation opens and focus returns to the Tank Mode button
+33. The look control starts it and a double-click wakes without pressing what is under it — both clicks over Send, and then over another conversation's row, are spent on waking, so the draft is not sent, no other conversation opens and focus returns to the Tank Mode button
 34. Idle time chosen in Appearance starts it — off until chosen, then one minute without input hides Commander
 35. A new request wakes Commander onto it — focus lands on the request's Needs you shortcut
 36. A request already waiting stays in sight and idle never hides it — the exit button carries the count for as long as the request waits, also when a search has taken the Needs you section off the list

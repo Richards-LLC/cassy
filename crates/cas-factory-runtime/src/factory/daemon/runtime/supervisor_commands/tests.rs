@@ -802,15 +802,27 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
     // Incident: Finish arrived at 21:39:20.866 and ended at 21:41:04.029.
     let at = record.at;
     record.started -= Duration::from_secs(104);
-    let prompt = serde_json::json!({"type":"user","timestamp":at,"message":{"content":"<command-message>finish</command-message>\n<command-name>/finish</command-name>"}});
+    let prompt = serde_json::json!({"type":"user","timestamp":at,"message":{"role":"user","content":"<command-message>finish</command-message>\n<command-name>/finish</command-name>"}});
     std::fs::write(&path, format!("{prompt}\n")).unwrap();
     let pending = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap();
     assert!(matches!(pending, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Unconfirmed));
-    // Drain the first observation: absence of a completion must stay uncertain.
-    if let Some(job) = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "finish-late".into())).unwrap().hook.take() {
-        assert!(job.await.unwrap().is_none());
-    }
-    let done = serde_json::json!({"type":"assistant","timestamp":at + chrono::Duration::seconds(104),"message":{"stop_reason":"end_turn"}});
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap()
+                else { panic!("status returns a receipt") };
+            if receipt.phase == Phase::Submitted { break; }
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("a running Finish turn is reported as running");
+    let exit = daemon.dispatch_supervisor_command(Request::Run { command: Command::Exit, confirmed: true }, "exit-late".into(), owner.clone()).await.unwrap();
+    assert!(matches!(exit, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
+    daemon.dispatch_supervisor_command(Request::Cancel, "exit-late".into(), owner.clone()).await.unwrap();
+    let record = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "finish-late".into())).unwrap();
+    record.started -= REPLAY_WINDOW;
+    let lost = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap();
+    assert!(matches!(lost, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Unconfirmed));
+    if let Some(job) = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "finish-late".into())).unwrap().hook.take() { job.await.unwrap(); }
+    let done = serde_json::json!({"type":"assistant","timestamp":at + chrono::Duration::seconds(104),"message":{"role":"assistant","stop_reason":"end_turn"}});
     std::fs::write(&path, format!("{prompt}\n{done}\n")).unwrap();
     daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap();
     let record = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "finish-late".into())).unwrap();
@@ -821,27 +833,75 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
     let observed = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner).await.unwrap();
     assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed));
     assert_eq!(String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/finish").count(), 1);
+    let late = ("device-a".to_owned(), "finish-late".to_owned());
+    let record = daemon.supervisor_commands.records.get_mut(&late).unwrap();
+    record.receipt.phase = Phase::Submitted;
+    record.turn_running = true;
+    record.started = Instant::now() - Duration::from_secs(104);
+    let owner = MessageAttribution { device_id: Some("device-b".into()), operator_verified: true, ..Default::default() };
+    let next = daemon.dispatch_supervisor_command(Request::Run { command: Command::Finish, confirmed: true }, "finish-next".into(), owner).await.unwrap();
+    assert!(matches!(next, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
+    assert_eq!(daemon.supervisor_commands.records[&late].receipt.phase, Phase::Observed);
 }
 #[test]
 pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_reply() {
-    use cas_mux::SupervisorCli::{Claude, Codex, OpenCode};
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
     use serde_json::json;
-    let at = Utc::now();
-    for (cli, prompt, done) in [
+    let at = DateTime::from_timestamp(1_798_387_274, 128_653_162).unwrap();
+    let grok = |update: serde_json::Value| json!({"timestamp":at.timestamp(),"timestamp_us":at.timestamp_micros() + 1,"method":"session/update","params":{"update":update}});
+    for (cli, prompt, wake, done) in [
         (Claude, json!({"type":"user","timestamp":at,"message":{"content":"<command-message>finish</command-message>\n<command-name>/finish</command-name>"}}),
+            json!({"type":"user","timestamp":at,"message":{"role":"user","content":"wake: message from quick-newt-65 (msg 187)"}}),
             json!({"type":"assistant","timestamp":at,"message":{"stop_reason":"end_turn"}})),
         (Codex, json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"finish"}]}}),
+            json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"wake: message from quick-newt-65 (msg 187)"}]}}),
             json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_complete"}})),
         (OpenCode, json!({"type":"prompt","timestamp":at,"id":"msg_1","text":"finish"}),
+            json!({"type":"prompt","timestamp":at,"id":"msg_2","text":"wake: message from quick-newt-65 (msg 187)"}),
             json!({"type":"turn_ended","timestamp":at,"outcome":"succeeded","text":"Done."})),
+        (Agy, json!({"type":"USER_INPUT","status":"DONE","created_at":"2026-12-27T16:01:14Z","content":"<USER_REQUEST>\n/finish\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n/standby is a [Slash Command]"}),
+            json!({"type":"USER_INPUT","status":"DONE","created_at":"2026-12-27T16:01:14Z","content":"<USER_REQUEST>\nwake: message from quick-newt-65 (msg 187)\n</USER_REQUEST>"}),
+            json!({"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-27T16:01:14Z","content":"Done."})),
+        (Grok, grok(json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"/finish"}})),
+            grok(json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"wake: message from quick-newt-65 (msg 187)"}})),
+            grok(json!({"sessionUpdate":"turn_completed","stop_reason":"end_turn"}))),
     ] {
-        assert!(!finish_turn_handled(&[prompt.clone()], cli, at, "finish"));
-        assert!(!finish_turn_handled(&[done.clone()], cli, at, "finish"));
-        assert!(finish_turn_handled(&[prompt.clone(), done.clone()], cli, at, "finish"));
+        assert_eq!(skill_turn(&[prompt.clone()], cli, at, "finish"), SkillTurn::Running);
+        assert_eq!(skill_turn(&[done.clone()], cli, at, "finish"), SkillTurn::Unseen);
+        assert_eq!(skill_turn(&[prompt.clone(), done.clone()], cli, at, "finish"), SkillTurn::Completed);
+        assert_eq!(skill_turn(&[prompt.clone(), wake.clone()], cli, at, "finish"), SkillTurn::Running, "{cli:?} wake mid-turn");
+        assert_eq!(skill_turn(&[prompt.clone(), wake, done.clone()], cli, at, "finish"), SkillTurn::Completed, "{cli:?} wake mid-turn");
         // The standby request is its own turn: a finish turn never satisfies it.
-        assert!(!finish_turn_handled(&[prompt.clone(), done.clone()], cli, at, "standby"));
-        assert!(!finish_turn_handled(&[prompt, done], cli, at + chrono::Duration::seconds(1), "finish"));
+        assert_eq!(skill_turn(&[prompt.clone(), done.clone()], cli, at, "standby"), SkillTurn::Unseen);
+        assert_eq!(skill_turn(&[prompt, done], cli, at + chrono::Duration::seconds(1), "finish"), SkillTurn::Unseen);
     }
+    let codex = |kind: &str| json!({"type":"event_msg","timestamp":at,"payload":{"type":kind}});
+    let asked = json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"finish"}]}});
+    assert_eq!(skill_turn(&[codex("task_started"), asked, codex("task_started"), codex("task_complete")], Codex, at, "finish"), SkillTurn::Unseen);
+    let asked = json!({"type":"user","timestamp":at,"message":{"role":"user","content":"<command-name>/finish</command-name>"}});
+    assert_eq!(skill_turn(&[asked, json!({"type":"system","subtype":"turn_duration","timestamp":at})], Claude, at, "finish"), SkillTurn::Unseen);
+    let agy = |kind: &str, extra: serde_json::Value| { let mut row = json!({"type":kind,"status":"DONE","created_at":"2026-12-27T16:01:15Z"}); row.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone()); row };
+    let mut rows = vec![agy("USER_INPUT", json!({"content":"<USER_REQUEST>\n/standby\n</USER_REQUEST>"})), agy("PLANNER_RESPONSE", json!({"tool_calls":[{"name":"run"}]})), agy("GENERIC", json!({})), agy("SYSTEM_MESSAGE", json!({}))];
+    assert_eq!(skill_turn(&rows, Agy, at, "standby"), SkillTurn::Running, "mid-turn rows keep the request");
+    rows.push(agy("PLANNER_RESPONSE", json!({})));
+    assert_eq!(skill_turn(&rows, Agy, at, "standby"), SkillTurn::Completed);
+    let old = |update: serde_json::Value| json!({"timestamp":at.timestamp(),"params":{"update":update}});
+    for (stop, expected) in [("end_turn", SkillTurn::Completed), ("cancelled", SkillTurn::Unseen), ("error", SkillTurn::Unseen)] {
+        let rows = [old(json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"/standby"}})), old(json!({"sessionUpdate":"turn_completed","stop_reason":stop}))];
+        assert_eq!(skill_turn(&rows, Grok, at, "standby"), expected, "{stop}");
+    }
+}
+#[test]
+pub fn a_finish_turn_larger_than_one_tail_window_keeps_its_request() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("transcript.jsonl");
+    let at = DateTime::from_timestamp(1_798_387_274, 128_653_162).unwrap();
+    let step = |kind: &str, time: &str, content: &str| json!({"type":kind,"status":"DONE","created_at":time,"content":content}).to_string() + "\n";
+    let work = step("GENERIC", "2026-12-27T16:02:00Z", &"x".repeat(1024)).repeat(1200);
+    std::fs::write(&path, step("USER_INPUT", "2026-12-27T16:01:14Z", "<USER_REQUEST>\n/finish\n</USER_REQUEST>") + &work + &step("PLANNER_RESPONSE", "2026-12-27T16:02:57Z", "Done.")).unwrap();
+    let rows = rows_since(&path, cas_mux::SupervisorCli::Agy, at).unwrap();
+    assert_eq!(skill_turn(&rows, cas_mux::SupervisorCli::Agy, at, "finish"), SkillTurn::Completed);
 }
 #[test]
 pub fn codex_rollout_is_busy_from_turn_start_until_its_end_even_past_one_tail_window() {

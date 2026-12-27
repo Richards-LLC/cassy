@@ -182,7 +182,6 @@ fn a_worker_answers_to_its_name_its_agent_id_and_its_session_id() {
 
 #[test]
 fn a_different_worker_is_still_rejected() {
-    // The fix must not turn resolution into "matches anything".
     let worker = worker_named("quick-dolphin-15", "f9dc5562-6881-4050-a464-72b7ee16cfde");
     assert!(!worker_answers_to(&worker, "fast-lynx-22"));
     assert!(!worker_answers_to(&worker, "f9dc5562"));
@@ -212,7 +211,6 @@ fn a_json_array_target_list_resolves_to_bare_identifiers() {
         ])
     );
 
-    // The documented form keeps working unchanged.
     assert_eq!(
         parse_worker_name_filter(Some(&"quick-dolphin-15, fast-lynx-22".to_string())),
         std::collections::HashSet::from([

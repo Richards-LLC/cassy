@@ -1,9 +1,6 @@
 use crate::tools::types::defaults::*;
 use crate::tools::types::*;
 
-// =========================================================================
-// Default value tests
-// =========================================================================
 
 #[test]
 fn test_default_recent() {
@@ -11,9 +8,6 @@ fn test_default_recent() {
     assert_eq!(request.n, 10);
 }
 
-// =========================================================================
-// Deserialization tests with defaults
-// =========================================================================
 
 #[test]
 fn test_remember_request_defaults() {

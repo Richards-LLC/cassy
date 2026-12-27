@@ -70,7 +70,6 @@ impl CasCore {
             return Ok(Self::success(super::super::SYSTEM_A_WORKTREES_DISABLED_MESSAGE));
         }
 
-        // Verify epic exists
         let task_store = open_task_store(&cas_root).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to open task store: {e}")),
@@ -103,7 +102,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Get agent ID from registered agent (flatten Option<&Option<String>>)
         let agent_id = self.agent_id.get().and_then(|o| o.as_ref());
 
         let worktree = manager
@@ -114,7 +112,6 @@ impl CasCore {
                 data: None,
             })?;
 
-        // Store the worktree record
         let worktree_store = open_worktree_store(&cas_root).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to open worktree store: {e}")),
@@ -225,7 +222,6 @@ impl CasCore {
             ));
         }
 
-        // Filter orphans if requested
         let worktrees: Vec<_> = if orphans_only {
             worktrees
                 .into_iter()
@@ -416,7 +412,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Find orphans
         let orphans: Vec<_> = active_worktrees
             .into_iter()
             .filter(|wt| {
@@ -490,7 +485,6 @@ impl CasCore {
                     }
                 }
             }
-            // Just mark in store if physical cleanup failed
             wt.mark_abandoned();
             wt.mark_removed();
             if worktree_store.update(&wt).is_ok() {
@@ -570,7 +564,6 @@ impl CasCore {
                 let assignee = id.strip_prefix("factory/").unwrap_or(id);
                 let path = manager.worktree_path_for_worker(assignee);
                 if !is_git_worktree(&path) {
-                    // Accurate not-found, never the "disabled" text (AC2).
                     return Err(McpError {
                         code: ErrorCode::INVALID_PARAMS,
                         message: Cow::from(format!(
@@ -714,7 +707,6 @@ impl CasCore {
 
         let mut output = String::from("WORKTREE STATUS\n\n");
 
-        // Current git context (caller's working directory)
         if let Some(ctx) = git_context {
             output.push_str(&format!("In worktree: {}\n", ctx.is_worktree));
             if let Some(branch) = ctx.branch {
@@ -735,7 +727,6 @@ impl CasCore {
             wt_config.cleanup_on_close
         ));
 
-        // Query worktree store for active worktrees
         let mut stored_branches: HashSet<String> = HashSet::new();
         let mut stored_paths: HashSet<PathBuf> = HashSet::new();
         let mut active_count = 0usize;
@@ -752,7 +743,6 @@ impl CasCore {
             }
         }
 
-        // Live git reconcile — same Cassy-pattern rules as worktree_list (cas-d1a0).
         let factory_base = resolve_factory_worktree_base(&cas_root);
         let untracked = collect_untracked_git_worktrees(
             &cas_root,
@@ -792,7 +782,6 @@ impl CasCore {
             }
         }
 
-        // System A active worktrees (if any)
         if active_count > 0 {
             output.push_str(&format!(
                 "\nSystem A tracked worktrees: {} ({})\n",

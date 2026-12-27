@@ -1,13 +1,5 @@
 use super::*;
 
-// --- cas-b192: content direction, not raw reachability -------------------
-//
-// Reproduced against the real refs before any of this was written: merging
-// `factory/young-jaguar-27` into `origin/main` as the old guidance
-// instructed stops on 11 conflicts, and resolving them the way an operator
-// naturally would exits 0 while deleting 2,700 shipped lines. These fixtures
-// are the miniature of exactly that situation.
-
 /// Build a repo whose lane landed by squash and was then refactored on
 /// main, the shape that makes reachability and content disagree.
 ///
@@ -21,7 +13,6 @@ fn init_squash_landed_repo(lane_extra: Option<(&str, &str)>) -> TempDir {
     git(p, &["add", "seed.txt"]);
     git(p, &["commit", "-q", "-m", "seed"]);
 
-    // The lane delivers feature.rs v1.
     git(p, &["checkout", "-q", "-b", "factory/lane"]);
     std::fs::write(p.join("feature.rs"), "fn feature() { v1 }\n").unwrap();
     git(p, &["add", "feature.rs"]);
@@ -46,8 +37,6 @@ fn init_squash_landed_repo(lane_extra: Option<(&str, &str)>) -> TempDir {
 
 #[test]
 fn content_direction_calls_a_squash_landed_lane_present_not_unmerged() {
-    // The noble-octopus-51 shape: reachability says unmerged, content says
-    // landed, and content is right.
     let dir = init_squash_landed_repo(None);
     let p = dir.path();
     assert!(
@@ -92,9 +81,6 @@ fn content_direction_calls_a_superseded_lane_behind_not_absent() {
 
 #[test]
 fn content_direction_rescues_real_work_stranded_in_a_stale_lane() {
-    // THE CASE THAT DECIDES WHETHER THE FIX IS REAL: a lane that is behind
-    // on its delivered file AND carries a file main has never seen. A
-    // verdict that discards the whole branch would lose `rescue.rs`.
     let dir = init_squash_landed_repo(Some(("rescue.rs", "fn rescue() {}\n")));
     let p = dir.path();
     std::fs::write(p.join("feature.rs"), "fn feature() { v2 refactored }\n").unwrap();
@@ -119,8 +105,6 @@ fn content_direction_rescues_real_work_stranded_in_a_stale_lane() {
 
 #[test]
 fn content_direction_still_calls_genuine_work_absent() {
-    // The guard must keep working where merging IS correct, otherwise the
-    // fix trades a destructive instruction for a useless one.
     let dir = init_epic_repo(&[("worker", 1)]);
     assert!(matches!(
         branch_content_direction(dir.path(), "factory/worker", "main"),
@@ -180,7 +164,6 @@ fn epic_retarget_checks_child_squash_against_its_delivered_target_gh1038() {
     let dir = init_squash_landed_repo(None);
     let p = dir.path();
     let anchor = epic_git_stdout(p, &["rev-parse", "factory/lane"]);
-    // A later child deliberately removes the shipped route on main.
     git(p, &["rm", "feature.rs"]);
     git(p, &["commit", "-q", "-m", "remove superseded feature route"]);
     // The epic is then retargeted to a follow-up branch from before the
@@ -202,10 +185,6 @@ fn epic_retarget_checks_child_squash_against_its_delivered_target_gh1038() {
         EpicCloseGateOutcome::ProceedWithNote(_)
     ));
 
-    // Without its own target the child is measured against the follow-up
-    // branch, which lacks it. cas-7f60 (GH #1232): the default branch
-    // already carries its patch, so it is not stranded; the decision
-    // note records that measurement instead of a hard block.
     landed.deliverables.work_target = None;
     match run_epic_close_merge_gate(&task, &req, "epic/follow-up", p, &[landed]) {
         EpicCloseGateOutcome::ProceedWithNote(note) => {
@@ -217,11 +196,6 @@ fn epic_retarget_checks_child_squash_against_its_delivered_target_gh1038() {
 
 #[test]
 fn content_reconciliation_does_not_clear_a_branch_that_delivers_nothing() {
-    // Caught by an existing test while building cas-b192, and worth pinning
-    // directly: a recycled / reset-to-parent branch trivially has "nothing
-    // the target lacks", but that says nothing about whether THIS child's
-    // delivery landed. Reading it as proof would have replaced a confidently
-    // destructive guard with a confidently permissive one.
     let dir = init_epic_repo(&[("worker", 0)]);
     assert!(
         matches!(
@@ -260,7 +234,6 @@ fn init_stale_local_main_repo() -> TempDir {
     git(w, &["commit", "-q", "-m", "seed"]);
     git(w, &["push", "-q", "origin", "main"]);
 
-    // The lane delivers a file.
     git(w, &["checkout", "-q", "-b", "factory/lane"]);
     std::fs::write(w.join("delivered.rs"), "fn delivered() {}\n").unwrap();
     git(w, &["add", "delivered.rs"]);
@@ -307,9 +280,6 @@ fn stale_local_target_does_not_produce_a_false_merge_instruction() {
         "fixture must leave local main behind origin/main"
     );
 
-    // Pin the defect itself: measured against the stale LOCAL ref alone,
-    // this reads ContentAbsent and the guard would print a merge command
-    // for content that is already on the real integration branch.
     let stale_only = branch_content_direction_against_ref(p, "factory/lane", "main");
     assert!(
         matches!(stale_only, BranchContentDirection::ContentAbsent { .. }),
@@ -317,7 +287,6 @@ fn stale_local_target_does_not_produce_a_false_merge_instruction() {
     );
     assert!(stale_only.merge_instruction_is_safe());
 
-    // The combined reading is the fix.
     let direction = branch_content_direction(p, "factory/lane", "main");
     assert!(
         matches!(direction, BranchContentDirection::ContentPresent { .. }),
@@ -344,8 +313,6 @@ fn stale_local_target_does_not_produce_a_false_merge_instruction() {
 
 #[test]
 fn stale_local_target_still_reports_genuinely_absent_work() {
-    // The fix must not make everything look present: work on neither the
-    // local nor the remote target is still absent and still mergeable.
     let dir = init_stale_local_main_repo();
     let w = dir.path().join("work");
     let p = w.as_path();
@@ -380,10 +347,6 @@ fn override_narrative_must_record_what_was_inspected() {
 
 #[test]
 fn refusal_offers_the_designed_door_instead_of_an_improvised_one() {
-    // cas-b192: the old text said the guard "cannot be bypassed", which left
-    // a supervisor at 05:45 with two options — follow the destructive
-    // instruction, or invent a workaround. One real session invented
-    // execution_note=no-code and created a second defect.
     let dir = init_epic_repo(&[("worker", 1)]);
     let unmerged = child("cas-real", TaskStatus::Closed, Some("worker"));
     let task = epic("cas-epic-door");
@@ -411,14 +374,6 @@ fn refusal_offers_the_designed_door_instead_of_an_improvised_one() {
 
 #[test]
 fn behind_target_is_never_treated_as_proof_that_content_landed() {
-    // A hole in an EARLIER VERSION OF THIS FIX, kept as a permanent guard.
-    // I briefly cleared any lane whose every differing delivery path had
-    // since been moved on the target, reasoning that a moved path was
-    // "superseded". It is not: the target touching a file does not mean the
-    // target absorbed this lane's change. Here the lane's function never
-    // reaches main, main rewrites the same file for unrelated reasons, and
-    // that rule would have silently discarded real work — the permissive
-    // twin of the destructive bug this task exists to fix.
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
     git(p, &["init", "-q", "-b", "main"]);
@@ -461,10 +416,6 @@ fn behind_target_is_never_treated_as_proof_that_content_landed() {
 
 #[test]
 fn respawn_lane_with_no_task_commits_is_never_called_stranded() {
-    // cas-5c10 shape, live: a task delivered by one worker and then
-    // administratively closed by a freshly spawned second worker gets the
-    // second lane named in the remediation too, though it authored nothing.
-    // The false-positive set otherwise grows with every respawn.
     let dir = init_epic_repo(&[("original", 1)]);
     let p = dir.path();
     git(
@@ -520,7 +471,6 @@ fn merged_per_task_lanes_ignore_shared_worker_history_cas_6d70() {
 
         let shared = format!("factory/{worker}");
         git(p, &["checkout", "-q", "-b", &shared, "main"]);
-        // Unlabelled unrelated history defeats the old attribution heuristic.
         commit_returning_sha(p, &format!("{worker}.rs"), "fn unrelated() {}\n");
         git(p, &["checkout", "-q", "main"]);
         assert_eq!(count_unmerged_factory_commits(p, &shared, "main"), 1);
@@ -529,7 +479,7 @@ fn merged_per_task_lanes_ignore_shared_worker_history_cas_6d70() {
         if id == "cas-b47c" {
             delivered.deliverables.parked_branch = Some(branch.clone());
             git(p, &["branch", "-q", "-D", &branch]);
-        } // cas-5f3b leaves the legacy bare receipt; discover its local task ref.
+        }
         children.push(delivered);
     }
     let statuses = collect_epic_branch_statuses(&children, "main", p);
@@ -641,8 +591,6 @@ fn bare_lane_foreign_task_attribution_without_task_refs_cas_b28c() {
 
 #[test]
 fn epic_close_still_blocks_a_behind_lane_rather_than_assuming_it_landed() {
-    // Fail-closed: being behind is not proof that nothing was lost. The fix
-    // must stop the destructive ADVICE without weakening the GATE.
     let dir = init_squash_landed_repo(Some(("rescue.rs", "fn rescue() {}\n")));
     let p = dir.path();
     std::fs::write(p.join("feature.rs"), "fn feature() { v2 refactored }\n").unwrap();
@@ -659,8 +607,6 @@ fn epic_close_still_blocks_a_behind_lane_rather_than_assuming_it_landed() {
 
 #[test]
 fn epic_close_never_prints_a_merge_command_for_a_behind_branch() {
-    // The whole point of cas-b192: the text an operator is handed at 05:45
-    // must not tell them to run a merge that reverts shipped work.
     let dir = init_squash_landed_repo(Some(("rescue.rs", "fn rescue() {}\n")));
     let p = dir.path();
     std::fs::write(p.join("feature.rs"), "fn feature() { v2 refactored }\n").unwrap();
@@ -688,8 +634,6 @@ fn epic_close_never_prints_a_merge_command_for_a_behind_branch() {
 
 #[test]
 fn epic_close_still_prints_the_merge_command_for_genuinely_absent_work() {
-    // Regression guard on the fix itself: real unmerged work must still get
-    // actionable remediation.
     let dir = init_epic_repo(&[("worker{a,b}!e", 1)]);
     let unmerged = child("cas-real", TaskStatus::Closed, Some("worker{a,b}!e"));
     let task = epic("cas-epic-real");
@@ -747,11 +691,8 @@ fn epic_close_rejects_unmerged_child_without_recorded_evidence() {
     );
 }
 
-// --- run_epic_close_merge_gate ------------------------------------------
-
 #[test]
 fn epic_close_rejects_when_any_child_factory_unmerged() {
-    // 3 children, 1 has stranded commits → gate Rejects with detail.
     let dir = init_epic_repo(&[("alpha", 0), ("bravo", 3)]);
     let subtasks = vec![
         child("cas-c1", TaskStatus::Closed, Some("alpha")),
@@ -1239,8 +1180,6 @@ fn epic_close_with_bypass_still_rejects_on_unmerged_child() {
 
 #[test]
 fn epic_close_gate_skips_non_epic_tasks() {
-    // Symmetrical to cas-95ce's per-task gate: this one only fires
-    // on Epic-type tasks.
     let dir = init_epic_repo(&[("alpha", 5)]);
     let subtasks = vec![child("cas-c1", TaskStatus::InProgress, Some("alpha"))];
     let task = child("cas-not-epic", TaskStatus::InProgress, None); // non-epic
@@ -1252,8 +1191,6 @@ fn epic_close_gate_skips_non_epic_tasks() {
         "non-epic task must skip this gate, got {out:?}"
     );
 }
-
-// --- snapshot test on report shape --------------------------------------
 
 #[test]
 fn epic_status_report_snapshot_shape_is_stable() {
@@ -1274,8 +1211,6 @@ fn epic_status_report_snapshot_shape_is_stable() {
             content_evolution_note: None,
             dropped_paths: Vec::new(),
             content_check_error: None,
-            // cas-2a99: the incident shape — local ref gone after worker
-            // shutdown, count read from the origin fallback.
             checked_ref_reads: vec![CheckedRefRead::Origin {
                 requested: "factory/alpha".to_string(),
                 read: "origin/factory/alpha".to_string(),
@@ -1346,11 +1281,8 @@ Epic close will be hard-blocked until they are merged.\n";
     );
 }
 
-// --- Lower-level helpers ------------------------------------------------
-
 #[test]
 fn format_unix_timestamp_is_iso_utc() {
-    // 1735689600 = 2025-01-01T00:00:00Z
     assert_eq!(format_unix_timestamp(1735689600), "2025-01-01 00:00 UTC");
 }
 

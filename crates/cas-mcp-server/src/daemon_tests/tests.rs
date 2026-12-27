@@ -75,8 +75,6 @@ fn legacy_factory_owner_accepts_its_actual_unstamped_parent_cas_b815() {
         owner.factory_session = Some("legacy-parent-factory".into());
         owner.pid = Some(std::process::id());
         stamp_pid_fingerprint(&mut owner, std::process::id());
-        // OpenCode-style legacy rows have a real MCP parent but no parent
-        // fingerprint because its name was not recognised as a harness.
         owner.ppid = Some(parent_pid);
         owner.metadata.remove(PPID_STARTTIME_KEY);
         agents.register(&owner).unwrap();
@@ -147,8 +145,6 @@ fn factory_owner_from_old_hostname_can_reregister_cas_b815() {
             Some(Agent::get_or_generate_machine_id())
         );
 
-        // A reconnecting MCP must authenticate the same owner before treating
-        // its old hostname as another machine, and refresh the persisted name.
         let mut renamed_again = agents.get(&id).unwrap();
         renamed_again.machine_id = previous.machine_id;
         agents.update(&renamed_again).unwrap();
@@ -162,9 +158,6 @@ fn factory_owner_from_old_hostname_can_reregister_cas_b815() {
     }
 }
 
-/// cas-f1fb: exercise the serve's real sync entrypoint, including the lease
-/// around queue writes and HTTP. A hub sweep already in flight must win;
-/// after it releases, the daemon must sync and keep competing holders out.
 #[tokio::test]
 async fn cas_f1fb_daemon_cloud_sync_respects_and_holds_store_lease() {
     use crate::cloud::sync_lease::SyncLease;
@@ -194,8 +187,6 @@ async fn cas_f1fb_daemon_cloud_sync_respects_and_holds_store_lease() {
         )
         .unwrap();
 
-    // Observe contention at the network boundary, while run_cloud_sync is
-    // still in flight. This also catches a lease dropped before HTTP begins.
     let excluded_competitors = Arc::new(AtomicUsize::new(0));
     for (verb, suffix, body) in [
         (
@@ -298,8 +289,6 @@ async fn cas_8095_team_only_daemon_makes_only_team_calls() {
             .mount(&server)
             .await;
     }
-    // The paced quality-ledger round is team-scoped too: with an empty local
-    // ledger it skips the push and makes one pull of the team's events.
     Mock::given(method("GET"))
         .and(path(format!("/api/teams/{team}/quality-events")))
         .respond_with(
@@ -324,7 +313,6 @@ async fn cas_8095_team_only_daemon_makes_only_team_calls() {
     queue.init().unwrap();
     queue.enqueue_for_team(EntityType::Entry, "daemon-only-entry", SyncOperation::Upsert,
         Some(r#"{"id":"daemon-only-entry","scope":"project","origin_project":"daemon-team-only","content":"queued"}"#), team).unwrap();
-    // Legacy personal rows and sessions must not cause even an empty personal request.
     queue
         .enqueue(
             EntityType::Task,
@@ -440,16 +428,9 @@ fn apply_factory_worker_metadata_records_worker_model_effort_and_clone_path() {
     );
 }
 
-/// cas-24f3: one daemon owns `.cas/daemon.sock` and receives every agent's
-/// SessionStart. Its own environment is another worker's launch recipe (here
-/// a Claude worker's), so registering a Codex worker's event must not stamp
-/// that recipe on the Codex row: recycle then looked for Codex hooks under a
-/// Claude account and clear_context searched Claude project directories.
 #[cfg(unix)]
 #[tokio::test]
 async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
-    // Bind in an isolated test process: the production binding is deliberately
-    // one-shot and must not change ownership for other tests in this binary.
     if std::env::var_os("CASSY_TEST_BOUND_FRONT").is_none() {
         let status = tokio::task::spawn_blocking(|| {
             crate::bounded_process::Command::new(std::env::current_exe().unwrap())
@@ -478,7 +459,6 @@ async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
             .unwrap(),
     );
     let mut env = TestEnvGuard::temp_home();
-    // The socket owner's environment: a Claude worker's MCP server.
     env.set("CAS_AGENT_ROLE", "worker");
     env.set("CAS_FACTORY_WORKER_CLI", "claude");
     env.set("CAS_FACTORY_WORKER_ACCOUNT_DIR", "/home/u/.claude-owner");
@@ -527,7 +507,6 @@ async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_SESSION", "front-owned-factory");
     env.set("CAS_FACTORY_SUPERVISOR_MODEL", "claude-opus-5-5");
-    // The hook commits a supervisor's start, then notifies the socket.
     register_session_start_agent(
         &cas_root, agents.as_ref(), "front-owned-supervisor", Some("front-owner"),
         Some("supervisor"), harness_pid, None,
@@ -545,8 +524,6 @@ async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
     assert_eq!(owned.factory_session.as_deref(), Some("front-owned-factory"));
     assert_eq!(owned.metadata.get("supervisor_model").map(String::as_str), Some("claude-opus-5-5"));
 
-    // Another daemon may have handled the hook: heartbeat must adopt the same
-    // validated harness PID, never the front process's immediate parent.
     *daemon.owner() = None;
     daemon.send_agent_heartbeat().await;
     assert_eq!(daemon.heartbeat_id().as_deref(), Some(owned.id.as_str()));
@@ -644,8 +621,6 @@ fn supervisor_hook_registration_rebinds_orphaned_dispatches_cas_9060() {
     assert!(recovered.deadline_at > chrono::Utc::now());
     assert_eq!(recovered.repository, dispatch.repository);
 
-    // Native MCP bootstrap also recovers a deleted owner, while a known
-    // owner from another factory keeps its exact proof and deadline.
     let mut foreign = previous.clone();
     foreign.id = "foreign-owner".into();
     foreign.factory_session = Some("another-factory".into());
@@ -695,7 +670,6 @@ fn supervisor_hook_registration_rebinds_orphaned_dispatches_cas_9060() {
             assert_eq!(after.deadline_at, boundary.deadline_at);
         }
     }
-    // A corrupt recovery candidate must not break either registration path.
     let conn = rusqlite::Connection::open(cas_root.join("cas.db")).unwrap();
     conn.execute(
         "UPDATE verification_dispatches SET repository_proof = 'invalid-json' WHERE task_id = 'cas-9060-foreign'",
@@ -761,8 +735,6 @@ fn assert_foreign_dispatch_not_adopted_cas_9060(
     } else {
         supervisor.machine_id.clone()
     };
-    // The peer's live process has a different fingerprint on its own host.
-    // Looking up this PID locally must never decide that peer's liveness.
     peer.pid = Some(std::process::id());
     peer.pid_starttime = Some(0);
     agents.register(&peer).unwrap();
@@ -799,8 +771,6 @@ fn assert_foreign_dispatch_not_adopted_cas_9060(
         serde_json::to_value(&after).unwrap(),
         serde_json::to_value(&dispatch).unwrap()
     );
-    // Even a stale caller snapshot cannot cross the transaction's own scope
-    // check. This is independent of the startup prefilter above.
     assert_eq!(
         cas_store::adopt_orphaned_verification_dispatches(
             &root,
@@ -828,14 +798,6 @@ fn deleted_owner_from_another_machine_is_not_adopted_cas_9060() {
     assert_foreign_dispatch_not_adopted_cas_9060(true, false, true);
 }
 
-/// cas-921f (P1 fix-round): the real env→register→resolve chain for a
-/// worker's harness, end to end — from a REAL `CAS_FACTORY_WORKER_CLI` env
-/// var (not injected `Agent.metadata` directly, which is what the earlier
-/// factory_ops.rs `worker_cli_from_agent` tests do and why they missed the
-/// live bug: `PtyConfig::grok` never actually set this env var, so
-/// `apply_factory_worker_metadata` never had anything to read). Proves the
-/// full path: env var → `apply_factory_worker_metadata` → `agent.metadata`
-/// → `worker_cli_from_agent` → `SupervisorCli::Grok`.
 #[test]
 fn apply_factory_worker_metadata_real_env_persists_worker_cli_grok() {
     let _env = TestEnvGuard::with_optional_vars(&[
@@ -899,10 +861,6 @@ fn stale_factory_worker_queues_exact_forced_process_tree_shutdown() {
     assert_eq!(queue_stale_factory_worker_shutdown(&cas_root, &worker).expect("dedupe queue"), None);
 }
 
-// =========================================================================
-// EmbeddedDaemonStatus tests
-// =========================================================================
-
 #[test]
 fn test_embedded_daemon_status_default() {
     let status = EmbeddedDaemonStatus::default();
@@ -920,10 +878,6 @@ fn test_embedded_daemon_status_default() {
     assert!(!status.is_idle);
     assert!(status.last_error.is_none());
 }
-
-// =========================================================================
-// EmbeddedDaemonConfig tests
-// =========================================================================
 
 #[test]
 fn test_embedded_daemon_config_default() {
@@ -962,16 +916,11 @@ fn test_get_sessions_for_sync_uses_cas_root_directory_path() {
     assert_eq!(sessions[0].session_id, "session-for-sync");
 }
 
-/// cas-8248: the automatic daemon cycle must drain the same team queue that
-/// `cas cloud sync` drains.  This is deliberately a daemon-level regression
-/// test: direct `push_team` coverage cannot detect missing scheduler wiring.
 #[tokio::test]
 async fn embedded_daemon_cloud_cycle_drains_team_queue() {
     const TEAM_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 
     let server = MockServer::start().await;
-    // cas-9b5d: a team-linked daemon pulls in team scope only (cas-421e);
-    // a personal pull from it would be refused or miss teammates' rows.
     let personal_pull_path = ["/api/sync", "pull"].join("/");
     Mock::given(method("GET"))
         .and(path(personal_pull_path))
@@ -1057,16 +1006,6 @@ async fn embedded_daemon_cloud_cycle_drains_team_queue() {
     );
 }
 
-// =========================================================================
-// Agent heartbeat liveness gate (EPIC cas-9508 / cas-2749)
-// =========================================================================
-//
-// Regression coverage: the shared `cas serve` daemon must not keep pinging
-// `store.heartbeat()` for an agent whose Claude Code client has died. Without
-// this gate, a crashed CC client (e.g. Bun/React-Ink unhandled-rejection
-// zombie) keeps the agent's `last_heartbeat` fresh forever and supervisors see
-// dead workers as "active" in `worker_status`.
-
 #[cfg(unix)]
 #[test]
 fn pid_alive_self_is_live() {
@@ -1080,14 +1019,7 @@ fn pid_alive_self_is_live() {
 #[cfg(unix)]
 #[test]
 fn pid_alive_dead_child_is_dead() {
-    // Spawn a short-lived child, wait for it to exit, then confirm its PID
-    // is reported dead. `waitpid`/`Child::wait` returning Ok guarantees the
-    // child has been reaped — the kernel removes the process synchronously
-    // at reap time, so the very next `kill(pid, 0)` sees
-    // ESRCH. No poll loop is needed (cas-8240: the prior 200ms poll was
-    // defensive against a kernel behavior that does not actually occur on
-    // post-reap; the stronger synchronous assertion catches
-    // regressions a forgiving poll would mask).
+    // Reaping a child removes it from the process table before the subsequent kill(pid, 0) probe.
     let mut child = crate::bounded_process::Command::new("true")
         .spawn()
         .expect("spawn true from PATH");
@@ -1102,32 +1034,18 @@ fn pid_alive_dead_child_is_dead() {
 #[cfg(unix)]
 #[test]
 fn pid_alive_obviously_invalid_pid_is_dead() {
-    // PID space on Linux tops out at /proc/sys/kernel/pid_max (typically
-    // 4_194_304). A PID near u32::MAX cannot be a live process. This guards
-    // the liveness gate from silently treating out-of-range PIDs as live,
-    // which would defeat the whole cas-2749 fix.
+    // Linux caps PIDs at /proc/sys/kernel/pid_max, well below u32::MAX.
     assert!(
         !crate::daemon::pid_alive(u32::MAX - 1),
         "out-of-range PID must report dead"
     );
 }
 
-// =========================================================================
-// PID-reuse-resistant fingerprint via /proc/<pid>/stat starttime (cas-ea46)
-// =========================================================================
-//
-// Regression coverage: `pid_alive(pid)` alone cannot distinguish the original
-// Claude Code client from a kernel-recycled occupant of the same PID slot.
-// The liveness gate now pairs `pid_alive` with `read_pid_starttime` (field
-// 22 of /proc/<pid>/stat) via `pid_matches_fingerprint` so PID reuse no
-// longer bypasses the gate.
+// Linux exposes process start time in field 22 of /proc/<pid>/stat.
 
 #[cfg(target_os = "linux")]
 #[test]
 fn read_pid_starttime_self_is_stable() {
-    // Our own process starttime must parse and return a positive u64.
-    // Repeated reads within a single test must yield the same value —
-    // starttime is set at exec and does not drift.
     let our_pid = std::process::id();
     let first = crate::daemon::read_pid_starttime(our_pid)
         .expect("read_pid_starttime must succeed on self");
@@ -1146,8 +1064,6 @@ fn read_pid_starttime_self_is_stable() {
 #[cfg(target_os = "linux")]
 #[test]
 fn read_pid_starttime_out_of_range_is_none() {
-    // /proc/<u32::MAX-1>/stat does not exist; the helper must return None
-    // rather than panic, so callers can fall back to pid-only liveness.
     assert_eq!(
         crate::daemon::read_pid_starttime(u32::MAX - 1),
         None,
@@ -1158,10 +1074,6 @@ fn read_pid_starttime_out_of_range_is_none() {
 #[cfg(target_os = "linux")]
 #[test]
 fn read_pid_starttime_reaped_child_is_none() {
-    // After a child has been reaped, /proc/<pid>/stat disappears. This
-    // path is the workhorse for detecting a dead CC client: the agent
-    // record's stashed starttime will never again match a live process
-    // under the same PID, because the stat file itself is gone.
     let mut child = crate::bounded_process::Command::new("/bin/true")
         .spawn()
         .expect("spawn /bin/true");
@@ -1178,8 +1090,6 @@ fn read_pid_starttime_reaped_child_is_none() {
 #[cfg(target_os = "linux")]
 #[test]
 fn pid_matches_fingerprint_true_on_self_with_correct_starttime() {
-    // Positive control: the fingerprint helper must agree with itself
-    // when fed the live PID and its just-read starttime.
     let our_pid = std::process::id();
     let st = crate::daemon::read_pid_starttime(our_pid).expect("starttime on self");
     assert!(
@@ -1191,10 +1101,6 @@ fn pid_matches_fingerprint_true_on_self_with_correct_starttime() {
 #[cfg(target_os = "linux")]
 #[test]
 fn pid_matches_fingerprint_false_on_self_with_wrong_starttime() {
-    // This is the cas-ea46 core assertion: a live PID with a *different*
-    // starttime than what was stashed at registration must be rejected as
-    // "someone else got this PID". We fake the stashed value by flipping
-    // a bit in the real starttime; the helper must return false.
     let our_pid = std::process::id();
     let real_st = crate::daemon::read_pid_starttime(our_pid).expect("starttime on self");
     let wrong_st = real_st.wrapping_add(1);
@@ -1208,8 +1114,6 @@ fn pid_matches_fingerprint_false_on_self_with_wrong_starttime() {
 #[cfg(unix)]
 #[test]
 fn pid_matches_fingerprint_false_on_dead_pid() {
-    // An out-of-range PID is dead regardless of claimed starttime; the
-    // pid_alive() short-circuit must return false before any /proc read.
     assert!(
         !crate::daemon::pid_matches_fingerprint(u32::MAX - 1, 12345),
         "dead PID must report as non-matching regardless of starttime"
@@ -1219,18 +1123,8 @@ fn pid_matches_fingerprint_false_on_dead_pid() {
 #[test]
 #[cfg(target_os = "linux")]
 fn parse_starttime_from_stat_handles_comm_with_parens_and_spaces() {
-    // Adversarial/testing review: /proc/<pid>/stat field 2 (`comm`) is wrapped
-    // in parens and may itself contain spaces and parens. The parser splits
-    // on the *last* `)` to preserve correct field indexing; flipping to the
-    // *first* `)` would silently shift every subsequent field index by the
-    // number of stray `)` inside comm. Pin the invariant with a synthetic
-    // line where comm contains both a space and a `)`.
-    //
-    // Field layout (after comm): state=R, ppid=1, pgrp=1, session=1, tty_nr=0,
-    // tpgid=-1, flags=0, minflt=0, cminflt=0, majflt=0, cmajflt=0, utime=0,
-    // stime=0, cutime=0, cstime=0, priority=20, nice=0, num_threads=1,
-    // itrealvalue=0, starttime=9876543210. That's 19 fields after state,
-    // matching field 22 = index 19 in the post-comm tail.
+    // In /proc/<pid>/stat, field 2 (comm) is parenthesized and can contain spaces and parentheses.
+    // The last closing parenthesis delimits comm. The start time is field 22.
     let synthetic =
         "1234 (weird )name with spaces) R 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9876543210 1 2 3";
     assert_eq!(
@@ -1243,7 +1137,6 @@ fn parse_starttime_from_stat_handles_comm_with_parens_and_spaces() {
 #[test]
 #[cfg(target_os = "linux")]
 fn parse_starttime_from_stat_returns_none_on_malformed_input() {
-    // Garbage input must not panic and must not fabricate a starttime.
     assert_eq!(
         crate::daemon::parse_starttime_from_stat(""),
         None,
@@ -1254,23 +1147,12 @@ fn parse_starttime_from_stat_returns_none_on_malformed_input() {
         None,
         "no `)` → None"
     );
-    // Too few fields after comm.
     assert_eq!(
         crate::daemon::parse_starttime_from_stat("1 (short) R 1 2"),
         None,
         "truncated stat → None"
     );
 }
-
-// =========================================================================
-// evaluate_liveness outcome matrix (cas-5b1c)
-// =========================================================================
-//
-// The heartbeat-gate branch selection was extracted from send_agent_heartbeat
-// so the fingerprint-vs-pid-only decision can be unit-tested without a live
-// daemon, store, or tokio runtime. These tests pin the selection logic.
-// Adding a new outcome or reordering the match arms will fail at least one
-// of these.
 
 use crate::daemon::{LivenessOutcome, PID_STARTTIME_KEY, evaluate_liveness};
 
@@ -1287,8 +1169,6 @@ fn make_test_agent(pid: Option<u32>, starttime_meta: Option<&str>) -> crate::typ
 
 #[test]
 fn evaluate_liveness_no_pid_recorded_when_agent_pid_is_none() {
-    // Legacy agent (pre-cas-2749). Neither probe should be consulted; the
-    // outcome must be NoPidRecorded so the caller can emit the legacy warn.
     let agent = make_test_agent(None, None);
     let probe_calls = std::cell::Cell::new(0u32);
     let outcome = evaluate_liveness(
@@ -1312,9 +1192,6 @@ fn evaluate_liveness_no_pid_recorded_when_agent_pid_is_none() {
 
 #[test]
 fn evaluate_liveness_alive_with_fingerprint_when_match() {
-    // Metadata contains a valid fingerprint and fingerprint_matches_fn agrees
-    // → Alive { fingerprint_checked: true }. pid_alive must not be called
-    // (the strict check is authoritative when a fingerprint is present).
     let agent = make_test_agent(Some(4242), Some("9876543210"));
     let pid_alive_called = std::cell::Cell::new(false);
     let fp_called_with = std::cell::Cell::new(None);
@@ -1349,9 +1226,6 @@ fn evaluate_liveness_alive_with_fingerprint_when_match() {
 
 #[test]
 fn evaluate_liveness_dead_when_fingerprint_mismatch() {
-    // Metadata contains a valid fingerprint but fingerprint_matches_fn
-    // returns false → Dead with fingerprint_checked=true. This is the
-    // core cas-ea46 AC in extracted form.
     let agent = make_test_agent(Some(4242), Some("9876543210"));
     let outcome = evaluate_liveness(&agent, |_| unreachable!(), |_, _| false);
     assert_eq!(
@@ -1365,9 +1239,6 @@ fn evaluate_liveness_dead_when_fingerprint_mismatch() {
 
 #[test]
 fn evaluate_liveness_alive_legacy_when_no_fingerprint_and_pid_alive() {
-    // Pre-cas-ea46 agent: pid present but no metadata key. pid_alive_fn
-    // reports alive → AliveLegacyFingerprint. fingerprint_matches_fn must
-    // not be consulted because there is no expected starttime to compare.
     let agent = make_test_agent(Some(7777), None);
     let fp_called = std::cell::Cell::new(false);
     let outcome = evaluate_liveness(
@@ -1396,9 +1267,6 @@ fn evaluate_liveness_alive_legacy_when_no_fingerprint_and_pid_alive() {
 
 #[test]
 fn evaluate_liveness_dead_when_no_fingerprint_and_pid_dead() {
-    // Pre-cas-ea46 agent with dead pid: pid_alive_fn reports dead →
-    // Dead with fingerprint_checked=false so caller tracing can
-    // distinguish pid-only from fingerprint-verified verdicts.
     let agent = make_test_agent(Some(7777), None);
     let outcome = evaluate_liveness(&agent, |_| false, |_, _| unreachable!());
     assert_eq!(
@@ -1412,11 +1280,6 @@ fn evaluate_liveness_dead_when_no_fingerprint_and_pid_dead() {
 
 #[test]
 fn evaluate_liveness_malformed_fingerprint_falls_back_to_pid_only() {
-    // If a future writer puts garbage in PID_STARTTIME_KEY (or a migration
-    // mangles it), `parse::<u64>()` yields None → behavior must be
-    // indistinguishable from "no fingerprint stashed": pid-only fallback.
-    // This pins the graceful-degradation contract surfaced in cas-ea46
-    // adversarial review.
     let agent = make_test_agent(Some(9999), Some("not-a-number"));
     let outcome = evaluate_liveness(
         &agent,
@@ -1437,19 +1300,11 @@ fn evaluate_liveness_malformed_fingerprint_falls_back_to_pid_only() {
 
 #[test]
 fn evaluate_liveness_non_linux_fallback_live_pid_unreadable_proc() {
-    // Simulates the non-Linux / unreadable-/proc case on a host where
-    // the fingerprint WAS stashed at registration but is now unverifiable.
-    // Per cas-ea46 strict semantics: fingerprint_matches_fn returns false
-    // → evaluate_liveness must report Dead, not silently trust pid_alive.
-    // This pins the "None from /proc on a fingerprinted agent = suspicious"
-    // adversarial catch.
     let agent = make_test_agent(Some(1234), Some("5555"));
     let outcome = evaluate_liveness(
         &agent,
         |_| panic!("pid_alive must not be consulted when fingerprint path is taken"),
         |pid, st| {
-            // Simulate strict: live pid, /proc unreadable → fingerprint_fn
-            // returns false (pid_matches_fingerprint's semantics).
             assert_eq!((pid, st), (1234, 5555));
             false
         },
@@ -1463,15 +1318,8 @@ fn evaluate_liveness_non_linux_fallback_live_pid_unreadable_proc() {
     );
 }
 
-// --- cas-b157: typed pid_starttime preferred, metadata fallback kept ----
-
 #[test]
 fn evaluate_liveness_prefers_typed_pid_starttime_over_metadata() {
-    // cas-b157: when BOTH the typed field and the legacy metadata key
-    // are present, the typed field wins. The fingerprint fn must be
-    // called with the TYPED value, not the metadata value — otherwise
-    // a worker that upgraded mid-flight would still rely on whatever
-    // the legacy metadata held, defeating the typed promotion.
     let mut agent = make_test_agent(Some(5555), Some("11111"));
     agent.pid_starttime = Some(22222);
 
@@ -1498,10 +1346,6 @@ fn evaluate_liveness_prefers_typed_pid_starttime_over_metadata() {
 
 #[test]
 fn evaluate_liveness_falls_back_to_metadata_when_typed_is_none() {
-    // cas-b157: legacy agents registered before the typed-field
-    // migration still carry their fingerprint in `metadata`. When
-    // `pid_starttime` is None but the metadata key parses, the gate
-    // must still perform the strict check against the metadata value.
     let mut agent = make_test_agent(Some(7777), Some("33333"));
     agent.pid_starttime = None;
 
@@ -1528,8 +1372,6 @@ fn evaluate_liveness_falls_back_to_metadata_when_typed_is_none() {
 
 #[test]
 fn evaluate_liveness_typed_none_with_malformed_metadata_pid_only() {
-    // cas-b157: neither source yields a usable fingerprint (typed is
-    // None, metadata is garbage). Gate degrades to pid-only as before.
     let mut agent = make_test_agent(Some(9999), Some("not-a-number"));
     agent.pid_starttime = None;
 
@@ -1553,9 +1395,6 @@ fn evaluate_liveness_typed_none_with_malformed_metadata_pid_only() {
 #[cfg(target_os = "linux")]
 #[test]
 fn stamp_pid_fingerprint_writes_both_typed_and_metadata_shadow() {
-    // cas-b157: stamp must populate BOTH the typed field AND the
-    // metadata shadow entry so legacy readers on an older binary that
-    // restart the daemon mid-flight still see the fingerprint.
     let mut agent = crate::types::Agent::new("a".to_string(), "a".to_string());
     let pid = std::process::id();
 
@@ -1574,29 +1413,14 @@ fn stamp_pid_fingerprint_writes_both_typed_and_metadata_shadow() {
     );
 }
 
-// =========================================================================
-// Registration-site fingerprint-stamp parity (cas-5b1c)
-// =========================================================================
-//
-// Every agent-registration code path that sets `agent.pid = Some(pid)` must
-// also stamp the pid_starttime fingerprint. A silent drift (one site omits
-// the stamp) degrades PID-reuse protection to pid-only for that site with
-// no compile-time signal. The table below enumerates the call-path shape
-// each site produces; adding a 4th site is one append. If a new site is
-// introduced without a row here, that is the review catch.
-
 #[cfg(target_os = "linux")]
 #[test]
 fn all_agent_registration_sites_stamp_pid_fingerprint() {
-    // Use this process's own PID so read_pid_starttime has a real /proc
-    // entry to observe. Each builder mirrors the pid + stamp_pid_fingerprint
-    // sequence from one of the three real registration code paths.
     let pid = std::process::id();
 
     type AgentBuilder = fn(u32) -> crate::types::Agent;
 
     fn socket_driven_register(pid: u32) -> crate::types::Agent {
-        // Mirrors daemon::register_agent (socket-driven hook path).
         let mut agent = crate::types::Agent::new("sock-driven".to_string(), "w".to_string());
         agent.pid = Some(pid);
         crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
@@ -1604,7 +1428,6 @@ fn all_agent_registration_sites_stamp_pid_fingerprint() {
     }
 
     fn self_register_hints(pid: u32) -> crate::types::Agent {
-        // Mirrors server::register_agent_with_hints (MCP bootstrap path).
         let mut agent = crate::types::Agent::new("self-hints".to_string(), "w".to_string());
         agent.pid = Some(pid);
         crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
@@ -1612,18 +1435,12 @@ fn all_agent_registration_sites_stamp_pid_fingerprint() {
     }
 
     fn re_register_missing(pid: u32) -> crate::types::Agent {
-        // Mirrors server::mod.rs re-register-missing fallback.
         let mut agent = crate::types::Agent::new("re-reg".to_string(), "w".to_string());
         agent.pid = Some(pid);
         crate::daemon::stamp_pid_fingerprint(&mut agent, pid);
         agent
     }
 
-    // CONTRACT: adding a row here is the ONLY thing you need to do when you
-    // add a new registration site. Append one (name, builder) pair; the
-    // assertions below apply uniformly — same contract, same test.
-    // (See cas-389c for the real-fn-invocation follow-up that will make
-    // this catch a real site that forgets to stamp, not just a mirror.)
     let sites: &[(&str, AgentBuilder)] = &[
         (
             "daemon::register_agent (socket-driven)",
@@ -1655,28 +1472,6 @@ fn all_agent_registration_sites_stamp_pid_fingerprint() {
     }
 }
 
-// =========================================================================
-// Source-scanning invariant: every real `agent.pid = Some(...)` must be
-// followed by a `stamp_pid_fingerprint` call (cas-389c)
-// =========================================================================
-//
-// The table-driven registration-site parity test above uses mirror builders
-// that reimplement the (pid + stamp) shape locally. If a real site drops
-// the stamp, the mirror still passes — exactly the antipattern cas-389c
-// exists to close (per MEMORY.md feedback_verify_writer_and_reader, same
-// class of gap that shipped cas-3086 with reader+tests but no writer).
-//
-// This test scans cas-cli/src recursively for every `agent.pid = Some(`
-// line in PRODUCTION code (skipping test files, doc comments, and the
-// helper itself) and asserts that `stamp_pid_fingerprint` appears within
-// a short window of lines below it. A real site that forgets to stamp
-// fails this test at compile+run time, giving us the writer-exists guard
-// the mirror test cannot provide.
-//
-// AC from cas-389c: "temporarily comment the stamp at one real site → the
-// new test must fail." Verified before ship.
-
-/// Recursively collect all .rs files under `dir`.
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -1732,8 +1527,6 @@ fn scan_production_pid_assignments(src_root: &Path) -> (usize, Vec<String>) {
     let mut sites_checked = 0usize;
 
     for path in &rs_files {
-        // Skip test modules and the source-scanning test itself — the
-        // invariant applies to production registration sites only.
         if is_test_source_file(path, src_root) {
             continue;
         }
@@ -1743,9 +1536,6 @@ fn scan_production_pid_assignments(src_root: &Path) -> (usize, Vec<String>) {
         };
         let lines: Vec<&str> = contents.lines().collect();
         for (lineno, line) in lines.iter().enumerate() {
-            // Strip leading whitespace to match indentation-invariant. Skip
-            // lines that begin with `//` so doc/comment mentions of the
-            // pattern don't trip the scan.
             let trimmed = line.trim_start();
             if trimmed.starts_with("//") {
                 continue;
@@ -1755,9 +1545,6 @@ fn scan_production_pid_assignments(src_root: &Path) -> (usize, Vec<String>) {
             }
             sites_checked += 1;
 
-            // Look at this line and the next WINDOW lines for the stamp
-            // call. This tolerates a few intervening fields being set
-            // between `agent.pid = Some(...)` and the stamp.
             let stamp_found = lines
                 .iter()
                 .skip(lineno)
@@ -1779,8 +1566,6 @@ fn scan_production_pid_assignments(src_root: &Path) -> (usize, Vec<String>) {
 #[test]
 fn source_scan_classifies_test_modules_by_relative_boundary() {
     let temp = TempDir::new().expect("create source fixture");
-    // The checkout itself contains `_tests/` to prove classification does not
-    // use an absolute-path substring that can hide the entire source tree.
     let src_root = temp.path().join("_tests").join("checkout").join("src");
     let test_module = src_root
         .join("mcp/tools/service/worker_liveness")
@@ -1814,7 +1599,6 @@ fn source_scan_classifies_test_modules_by_relative_boundary() {
 
 #[test]
 fn every_production_agent_pid_assignment_has_nearby_fingerprint_stamp() {
-    // The application and this crate both register agents.
     let workspace = crate::test_paths::workspace_root();
     let (mut sites_checked, mut violations) = (0, Vec::new());
     for src_root in ["cas-cli/src", "crates/cas-mcp-server/src"] {
@@ -1839,10 +1623,6 @@ fn every_production_agent_pid_assignment_has_nearby_fingerprint_stamp() {
 #[cfg(target_os = "linux")]
 #[test]
 fn stamp_pid_fingerprint_writes_metadata_for_self() {
-    // cas-ea46 / maintainability review: a single helper writes the
-    // pid_starttime metadata key, so every registration site gets the
-    // fingerprint without drift. Assert the helper actually populates the
-    // key with a parseable u64 matching read_pid_starttime.
     let mut agent = crate::types::Agent::new("test-stamp".to_string(), "unit".to_string());
     let pid = std::process::id();
     let expected = crate::daemon::read_pid_starttime(pid).expect("starttime on self");
@@ -1857,8 +1637,6 @@ fn stamp_pid_fingerprint_writes_metadata_for_self() {
         "stamped value must round-trip as a u64 equal to read_pid_starttime(self)"
     );
 }
-
-// ===== cas-499c: idle-preferred code-index scheduling =====
 
 /// The polite path is unchanged: an idle daemon indexes on every tick.
 #[test]

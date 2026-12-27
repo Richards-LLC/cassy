@@ -7,9 +7,6 @@ use super::transcript_evidence::transcript_mtime_age;
 pub use cas_observe::worker_git::*;
 use super::*;
 
-// =============================================================================
-// B1 (cas-844bf): worker_status git introspection
-// =============================================================================
 
 /// Git state snapshot for a factory worker.
 ///
@@ -162,20 +159,12 @@ pub(super) fn collect_worker_git_status_with_gh(
     worktree_path: &std::path::Path,
     gh_program: &std::path::Path,
 ) -> WorkerGitStatus {
-    // --- current branch -------------------------------------------------------
     let branch = run_git(worktree_path, &["rev-parse", "--abbrev-ref", "HEAD"])
         .unwrap_or_else(|_| "?".to_string());
 
-    // --- HEAD SHA (full 40 chars, cas-ea51) -----------------------------------
-    // Deliberately NOT `--short`: that returns git's dynamic abbreviation,
-    // which varies by repo size and made stored SHAs unjoinable without a
-    // variable-width prefix match. Display truncation happens at render.
     let head_sha =
         run_git(worktree_path, &["rev-parse", "HEAD"]).unwrap_or_else(|_| "?".to_string());
 
-    // --- base branch for ahead/behind ----------------------------------------
-    // Prefer origin/HEAD (most authoritative), then fall back to "main".
-    // `--short` strips the "refs/remotes/" prefix → "origin/main".
     let base_branch = run_git(
         worktree_path,
         &["symbolic-ref", "refs/remotes/origin/HEAD", "--short"],
@@ -193,9 +182,6 @@ pub(super) fn collect_worker_git_status_with_gh(
         }
     });
 
-    // --- ahead / behind -------------------------------------------------------
-    // `git rev-list --left-right --count <base>...HEAD`
-    // Output: "<behind>\t<ahead>" (the left side is commits in base not in HEAD).
     let (ahead, behind) = run_git(
         worktree_path,
         &[
@@ -213,10 +199,6 @@ pub(super) fn collect_worker_git_status_with_gh(
     })
     .unwrap_or((0, 0));
 
-    // --- worker scope changes -------------------------------------------------
-    // `MERGE_HEAD` stages clean incoming paths. `worker_scope_paths` switches
-    // to merge-base..HEAD there so another lane's incoming files do not render
-    // as this worker's dirty/drift signal (cas-d04f / cas-7a21).
     let dirty = worker_scope_paths(worktree_path)
         .ok()
         .map(|paths| !paths.is_empty());
@@ -224,9 +206,6 @@ pub(super) fn collect_worker_git_status_with_gh(
         .ok()
         .map(|list| list.lines().filter(|line| !line.trim().is_empty()).count());
 
-    // --- pushed ref -----------------------------------------------------------
-    // Check whether `refs/remotes/origin/<branch>` exists locally (i.e. has the
-    // branch been pushed and fetched at least once).
     let pushed_ref = if branch == "?" {
         "none".to_string()
     } else {
@@ -247,23 +226,15 @@ pub(super) fn collect_worker_git_status_with_gh(
         }
     };
 
-    // cas-2879: a remote ref that exists is not proof HEAD is on it.
     let upstream = (pushed_ref != "none")
         .then(|| left_right_counts(worktree_path, &pushed_ref, "HEAD"))
         .flatten()
         .map(|(remote_only, head_only)| (head_only, remote_only));
 
-    // --- open PR URL (gh, graceful degrade) -----------------------------------
-    // Keep the pushed-ref short-circuit to avoid an unnecessary ~200ms query,
-    // but report why it could not answer instead of claiming "none".
     let pr_url = collect_worker_pr_url(worktree_path, &branch, &pushed_ref, gh_program);
 
-    // --- shared checkout or linked worktree? ----------------------------------
-    // cas-5bef (GH #120). In a linked worktree `--git-dir` resolves to
-    // `<repo>/.git/worktrees/<name>` while `--git-common-dir` stays at
-    // `<repo>/.git`; in the primary checkout the two are the same path. Both
-    // must answer for the claim to be made — an unreadable/non-git path stays
-    // `false` so the loud warning below can only fire on a positive ID.
+    // In a linked worktree, --git-dir differs from --git-common-dir.
+    // In the primary checkout they resolve to the same path.
     let is_shared_checkout = match (
         run_git(worktree_path, &["rev-parse", "--git-dir"]),
         run_git(worktree_path, &["rev-parse", "--git-common-dir"]),
@@ -415,10 +386,6 @@ pub(crate) fn format_worker_git_status(gs: &WorkerGitStatus) -> String {
     let pushed_label = gs.push_state_label();
     let pr_label = gs.pr_url.to_string(); // URL, "none", or "unknown (...)"
 
-    // cas-ecf7 (GH #118): a worktree that is behind its base was the failure
-    // mode that cost an epic three workers built on 25-commit-old history. The
-    // count alone reads as background noise in a wall of status lines, so state
-    // the consequence on its own line.
     let stale_label = if gs.behind > 0 {
         format!(
             "\n    ⚠️ STALE BASE: {} commit(s) behind {} — this worktree is missing that work; \
@@ -429,9 +396,6 @@ pub(crate) fn format_worker_git_status(gs: &WorkerGitStatus) -> String {
         String::new()
     };
 
-    // cas-5bef (GH #120): a shared checkout parked on factory/* is rendered
-    // with the same loudness as STALE BASE — it is the same class of failure
-    // (the supervisor's next git command silently operates on the wrong thing).
     let parked_label =
         shared_checkout_parked_warning(gs.is_shared_checkout, &gs.branch, &gs.base_branch)
             .unwrap_or_default();

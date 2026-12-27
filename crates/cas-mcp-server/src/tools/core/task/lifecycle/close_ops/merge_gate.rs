@@ -1,10 +1,6 @@
 //! Factory-branch merge gate and unmerged-commit measurement.
 use super::*;
 
-// ---------------------------------------------------------------------------
-// cas-95ce: per-task close-time merge-state guard
-// ---------------------------------------------------------------------------
-
 /// Outcome of the cas-95ce factory-branch merge-state close gate.
 ///
 /// Exposes only `Proceed` / `Reject` because supervisor overrides cannot skip
@@ -117,12 +113,7 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         return MergeStateGateOutcome::Proceed;
     }
     let assignee = task.assignee.as_deref();
-    // cas-cf64 (P3, option-injection hardening): reject leading-`-`
-    // assignee/parent-branch names before they ever reach a git shell-out.
-    // `count_unmerged_factory_commits`/`fetch_parent_branch_best_effort`
-    // also fail closed on this independently (defense in depth for other
-    // callers), but doing it here first gives a clear, actionable error
-    // instead of a confusing "u32::MAX commits not merged" message.
+    // Git can parse a leading dash in a branch argument as an option.
     if assignee.is_some_and(|name| !is_safe_git_refname(name))
         || !is_safe_git_refname(parent_branch)
     {
@@ -159,9 +150,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
             ));
         }
     }
-    // GH #1133, #1147, #1151: a no-code task with no commit of its own is
-    // delivered by its portable proof. Resolve no branch for it, so the
-    // worker lane's other-task commits are neither counted nor parked here.
     if validated_recovery_branch.is_none()
         && no_code_task_without_own_commits(repo_path, task, parent_branch, attribution.receipt)
     {
@@ -182,13 +170,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
             Ok(None) => unreachable!("explicit no-code intent requires a proof"),
         };
     }
-    // cas-e33f (GH #1004): after a handoff the assignee (often the
-    // supervisor) has no factory branch; measure the branch that actually
-    // holds the task's commits.
-    // cas-93db: never measure another task's delivery as this one. A valid
-    // receipt still proves an integrated delivery after its branch is gone.
-    // GH #1202: retain the receipt's actual refusal. An unresolved delivery
-    // is missing evidence, not a measured branch that can be parked for merge.
     let receipt_validation = attribution.receipt.map(|receipt| {
         attribution
             .window
@@ -271,10 +252,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
     let commit_ish = trusted_anchor
         .or(branch_ref)
         .unwrap_or(factory_branch.as_str());
-    // cas-e33f (GH #1004): a task that changed hands and has no resolvable
-    // branch left is measured by its recorded delivery anchor. With neither,
-    // there are no deliverable commits to strand — the new assignee's
-    // non-existent branch is not unmerged work.
     if trusted_anchor.is_none()
         && task_changed_hands(task)
         && branch_ref.is_none()
@@ -321,10 +298,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
                 Ok(None) => unreachable!("explicit no-code intent requires a proof"),
             };
         }
-        // Preserve branch-less local-only legacy stores, including an
-        // unvalidated receipt on a per-task worktree branch (cas-8f1b).
-        // The receipt is not integration proof: later proof/verification
-        // gates still bind the delivery to that worktree's current head.
         if !origin_remote_configured(repo_path)
             && assignee.is_some()
             && task.deliverables.factory_branch_anchor.is_none()
@@ -346,8 +319,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
     }
     let local_merge = task.delivery_mode == cas_types::DeliveryMode::LocalMerge;
     let origin_parent_branch = format!("origin/{parent_branch}");
-    // cas-1cc7: a new target may exist only on origin after a retarget.
-    // Unknown local Git state is not the local-epic KnownZero exception.
     let mut stranded = match known_unmerged_factory_commits(repo_path, commit_ish, parent_branch) {
         KnownUnmergedCount::KnownZero => 0,
         KnownUnmergedCount::KnownPositive(count) => count,
@@ -440,36 +411,8 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         return MergeStateGateOutcome::Proceed;
     }
 
-    // cas-38e2: before rejecting, re-check reachability against
-    // `origin/<parent_branch>` — the closing worker's LOCAL view of
-    // `parent_branch` can be behind (a merge landed via a different
-    // checkout/session and was pushed to origin, but this repo's local
-    // ref for it hasn't caught up). A commit already reachable from
-    // `origin/<parent_branch>` is genuinely integrated and must not
-    // bounce off a stale local ref. See
-    // BUG (live repro): worker committed+pushed, supervisor merged into
-    // the epic branch and pushed it to origin, worker's close still
-    // bounced MERGE REQUIRED because ITS local `parent_branch` ref
-    // hadn't observed the merge.
-    //
-    // Best-effort `git fetch` first (refreshes `origin/<parent_branch>`
-    // if a remote is configured and reachable); any failure — no
-    // `origin` remote, offline, auth prompt suppressed via
-    // `GIT_TERMINAL_PROMPT=0` — is swallowed and we fall back to
-    // whatever `origin/<parent_branch>` already resolves to locally (or
-    // nothing, if it never existed). This mirrors the graceful-
-    // degradation posture of every other gate in this file: an
-    // unreachable/unconfigured origin is not treated as evidence of
-    // non-integration, just as "nothing extra to check."
-    //
-    // cas-f522: origin-parent *acceptance* must use the success-bearing
-    // [`known_unmerged_factory_commits`] helper — only
-    // [`KnownUnmergedCount::KnownZero`] authorizes close. The legacy
-    // `count_unmerged_factory_commits == 0` fail-open treats missing
-    // merge-base / failed rev-list as "merged" and would let unknowable
-    // origin Git state masquerade as integration. Missing origin ref
-    // simply skips this block (no rescue); KnownPositive and Unknown
-    // fall through to Reject.
+    // A local branch ref can lag a merge made in another clone.
+    // A successful Git fetch can refresh the tracking ref without advancing the local branch.
     if !local_merge {
         refresh(&mut origin_fetch_attempted);
     }
@@ -506,14 +449,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         return MergeStateGateOutcome::Proceed;
     }
 
-    // cas-fdc9 (GH #66): re-measure against BOTH target refs now that the
-    // fetch has refreshed `origin/<parent_branch>`. The count above came from
-    // the local ref alone, which a factory worktree never advances — that is
-    // how a worker with one unmerged commit was told nine were stranded. A
-    // commit reachable from either ref is merged; only what is on neither is
-    // this branch's stranded work. Unknowable git state keeps the local
-    // measurement (fail closed), and a partially-merged branch now reports the
-    // real remainder instead of stale-base arithmetic.
     let remote_aware_stranded = if local_merge || local_only_trunk_target {
         None
     } else {
@@ -547,13 +482,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
     }
     let stranded = remote_aware_stranded.unwrap_or(stranded);
 
-    // cas-2938 / cas-5485: when a trusted historical anchor still looks
-    // stranded by ancestry (squash A→B, or rebase A→A'), accept close if
-    // tip-tree, live KnownZero, or cherry-equivalent patches of the
-    // *parked anchor* are on parent. Live KnownZero alone cannot cover
-    // serial task B on the same factory branch; cherry-equivalence is
-    // task-specific to A and cannot be satisfied by B's unmerged commits.
-    // Unknown Git state never authorizes close.
     if task.status == TaskStatus::AwaitingMerge
         && task.deliverables.factory_branch_anchor.is_some()
         && commit_ish != factory_branch.as_str()
@@ -568,7 +496,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
             return MergeStateGateOutcome::Proceed;
         }
 
-        // cas-2938 P0 / cas-5485: live factory tip KnownZero after rewrite.
         if !local_merge
             && live_factory_tip_known_fully_merged(
                 repo_path,
@@ -580,9 +507,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
             return MergeStateGateOutcome::Proceed;
         }
 
-        // cas-5485 P2: rebased A' integrated while live HEAD carries later
-        // unmerged B — prove parked anchor A via patch-id equivalence on
-        // parent (not live HEAD zero-ahead). B cannot satisfy this check.
         if commit_patches_cherry_equivalent_on_parent(repo_path, commit_ish, parent_branch) {
             return MergeStateGateOutcome::Proceed;
         }
@@ -598,17 +522,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         }
     }
 
-    // cas-e74c (GH #80): a valid `commit_receipt` IS the delivery evidence.
-    // When it resolves to a commit of this work cycle that carries a
-    // non-empty diff and is already reachable from `parent_branch` (or
-    // `origin/<parent_branch>`), the task's work has landed — regardless of
-    // what else the reused lane branch is still carrying. That residue
-    // belongs to other tasks (or to a supervisor decision not to merge the
-    // lane at all); it is logged on the closing task, not made fatal.
-    // Without this, a cherry-pick delivery from a dirty lane could never
-    // close: merging the lane would land unrelated commits on the target,
-    // and the receipt path — documented for exactly this case — did not
-    // exempt the close.
     let mut receipt_rejection_reason: Option<String> = None;
     if let Some(receipt) = attribution.receipt {
         match attribution.window {
@@ -623,17 +536,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
                         ));
                     }
                     Err(reason) => {
-                        // cas-da3f (GH #382): an un-targeted child of an epic
-                        // can be squash-delivered to the configured integration
-                        // branch while its epic ref has not yet advanced. The
-                        // normal receipt validation above correctly rejects that
-                        // receipt against the epic, but the delivery is not
-                        // missing. Permit this narrow shape only when the epic
-                        // is a clean ancestor of the integration target and the
-                        // same receipt passes every existing validator there.
-                        // A divergent epic stays fail-closed: advancing it needs
-                        // an explicit conflict/authority decision, not a close
-                        // gate side effect.
                         // gate[G-57 close-after-merge integrity]: Lagging epic integration receipt
                         if let Some(note) = validate_lagging_epic_receipt_on_integration_branch(
                             repo_path,
@@ -659,13 +561,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         }
     }
 
-    // cas-e74c (GH #62 symptoms 3-4): scope the guard to commits made
-    // inside this task's own work cycle. A reused lane branch routinely
-    // carries commits from prior (already closed, already merged-elsewhere)
-    // tasks; demanding that the closing task merge them to its own target
-    // is both wrong and, for a zero-commit task, impossible to satisfy.
-    // Unknowable Git state falls back to the whole-branch count (fail
-    // closed), and commits this task actually made still reject below.
     let attributable = attribution.window.and_then(|window| {
         count_task_attributable_unmerged_commits(
             repo_path,
@@ -676,18 +571,11 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         )
     });
     if attributable == Some(0) {
-        // GH #1028: a supervisor can attach work that was committed before
-        // task creation. With no receipt there is no way to distinguish that
-        // delivery from old lane residue. Require an explicit commit identity
-        // before an override can dismiss the unmerged branch as unrelated.
         if attribution
             .window
             .is_some_and(|window| window.supervisor_override_reason.is_some())
             && attribution.receipt.is_none()
             && task.execution_note.as_deref() != Some("no-code")
-            // cas-2664: a recorded delivery anchor already merged into the
-            // target identifies this task's delivery; what remains on the
-            // lane is other work, not pre-task delivery to classify.
             && !task
                 .deliverables
                 .factory_branch_anchor
@@ -724,36 +612,10 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         ));
     }
 
-    // cas-c631: `epic/<slug>` branches are created locally by the supervisor
-    // (see cas-supervisor EPIC workflow) and the epic ships to `main` as a
-    // single PR once complete, not per-worker. Telling a worker to "open a PR
-    // targeting {parent_branch}" when `parent_branch` is an epic branch sends
-    // them at a `gh pr create --base epic/<slug>` call that is wrong even when
-    // it would succeed. Detect that case by the naming convention (cheap,
-    // deterministic, matches the same `starts_with("epic/")` check used
-    // elsewhere for epic branches, e.g. `mcp/tools/mod.rs` and
-    // `worktree/manager/epic_ops.rs`) and hand the worker a
-    // supervisor-merge-request handoff instead of PR instructions.
-    //
-    // cas-355d (GH #141): the *naming* convention selects the handoff STYLE,
-    // but it must not stand in for a *push-state* claim. The original wording
-    // asserted "{parent_branch} is a local-only epic branch (not pushed to
-    // origin) ... the PR will fail" unconditionally — and this factory does
-    // push epic branches, so workers were told to fix a push that had already
-    // happened while the real gap (their branch not merged into the epic tip)
-    // went unnamed. State only what was verified: resolve
-    // `origin/<parent_branch>` (already fetched and computed above at
-    // `origin_parent_branch`) and emit the local-only sentence only when that
-    // ref genuinely does not exist. Text-honesty only — the gate DECISION is
-    // unchanged either way.
     let parent_is_epic_branch = parent_branch.starts_with("epic/");
     let parent_published_on_origin = git_ref_exists(repo_path, &origin_parent_branch);
     let branch_tip = resolve_branch_sha(repo_path, &factory_branch)
         .unwrap_or_else(|| "unresolved at close rejection".to_string());
-    // cas-aa47 (GH #202 remainder): the observed close bounce has not yet
-    // reproduced under a test fixture, so a future rejection must state the
-    // exact ref state this invocation saw. This is diagnostic-only: all gate
-    // decisions above remain untouched.
     let local_target_tip =
         resolve_branch_sha(repo_path, parent_branch).unwrap_or_else(|| "unresolved".to_string());
     let origin_target_tip = resolve_branch_sha(repo_path, &origin_parent_branch)
@@ -818,7 +680,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         )
     };
 
-    // cas-dc1b (M03): the push step exists only for push_branch delivery.
     let durable_step = if local_merge {
         format!(
             "3. Do NOT push: delivery mode is local_merge, so {factory_branch} stays \
@@ -830,8 +691,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
              `{push}`\n"
         )
     };
-    // cas-90e8 (M73): the pieces shared across delivery shapes come from one
-    // renderer each; this site only chooses the steps.
     let caller = crate::tools::core::guidance::caller_prefix();
     let drain = gate_text::inbox_drain_step(caller);
     let merge_request =
@@ -853,10 +712,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
              {exits}"
         )
     } else if local_merge {
-        // cas-dc1b (M03): local_merge keeps the factory branch local and the
-        // PreToolUse guard denies `git push origin`, so neither a push nor a
-        // PR is a step this worker can take. The supervisor merges the local
-        // branch; the worker asks for that merge and re-closes.
         format!(
             "Remediation (delivery mode local_merge — do NOT push origin; the \
              supervisor merges your local branch):\n\
@@ -882,9 +737,6 @@ pub(super) fn run_factory_branch_merge_gate_inner(
         )
     };
 
-    // cas-e74c: when a receipt was supplied but did not validate, say why —
-    // otherwise the worker sees a bare MERGE REQUIRED and cannot tell that
-    // their receipt was even considered.
     let receipt_note = match receipt_rejection_reason {
         Some(reason) => format!(
             "\nThe supplied commit_receipt was not accepted as merge evidence: \

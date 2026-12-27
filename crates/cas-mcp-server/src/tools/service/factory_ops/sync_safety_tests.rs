@@ -47,7 +47,6 @@ fn repo_with_upstream_commit() -> (tempfile::TempDir, std::path::PathBuf) {
     (temp, repo)
 }
 
-// ---- gate decisions (pure) --------------------------------------------
 
 #[test]
 fn dirty_worktree_is_skipped_without_force() {
@@ -102,7 +101,6 @@ fn clean_idle_worktree_proceeds() {
     );
 }
 
-// ---- branch affinity (cas-5884, pure) ---------------------------------
 
 #[test]
 fn standalone_worker_is_skipped_by_an_epic_wide_sweep() {
@@ -161,7 +159,6 @@ fn worker_affinity_unifies_live_epic_lane_pins_and_tracking_epics_cas_0d51() {
     store.add(&tracking_epic).unwrap();
 
     for (id, parent, work_target, pinned, expected_branch, refused_sync_target) in [
-        // Unpinned child under lane epic follows the live epic branch (HUNT B1/S6).
         ("cas-0d51-unpinned", "cas-0d51-lane-epic", Some("main"), false, "epic/live-lane", "main"),
         // Pinned child (e.g. preserved by dep_add or explicit retarget) keeps main.
         ("cas-0d51-pinned", "cas-0d51-lane-epic", Some("main"), true, "main", "epic/live-lane"),
@@ -276,7 +273,6 @@ fn branch_refs_normalize_across_remote_and_fully_qualified_forms() {
     assert_eq!(normalize_branch_ref("  main  "), "main");
 }
 
-// ---- git-level behaviour ----------------------------------------------
 
 #[test]
 fn dirty_count_and_rebase_probe_read_real_worktree_state() {
@@ -403,7 +399,6 @@ fn stash_pop_failure_reports_the_stash_ref_and_does_not_lose_wip() {
         "the worker's WIP must be back on disk"
     );
 
-    // The stash really is still there, and really does hold the WIP.
     assert!(
         !git(&repo, &["stash", "list"]).is_empty(),
         "the stash entry must survive for recovery"
@@ -450,7 +445,6 @@ fn failed_rebase_restores_wip_and_reports_no_stranded_stash() {
     std::fs::write(repo.join("upstream.txt"), "worker version").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "worker version"]);
-    // Plus recoverable WIP on top.
     std::fs::write(repo.join("wip.txt"), "worker wip").unwrap();
 
     let failure = sync_worker_clone(&repo, "main").expect_err("conflicting rebase must fail");

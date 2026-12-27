@@ -72,8 +72,6 @@ async fn sibling_safety_block_does_not_hide_distinct_scope_cas_8bcb() {
     assert!(receipt.contains("pages/checkout.vue"), "{receipt}");
     assert!(!receipt.contains("overlapping identifiers: .env"), "{receipt}");
 
-    // Shared scope in just a pair is not epic-wide boilerplate, even
-    // when the two briefs also repeat the real safety block.
     let settlement = "Read ledgerStore in src/ledger.ts.\nRepair settlementReader in src/settlement.ts.";
     for (title, scope, should_warn) in [
         ("Inspect settlement storage", "Unique extraction scope.", false),
@@ -129,7 +127,6 @@ async fn create_supervisor_assignee_skips_worker_staleness_cas_9197() {
     let caller = Agent::new_with_role("caller-id".into(), "filing-worker".into(), AgentRole::Worker);
     agents.register(&caller).unwrap();
     core.set_agent_id_for_testing(caller.id);
-    // Same checkout and stale target: only the assignee's role differs.
     let tasks = core.open_task_store().unwrap();
     for (role, id, name, title) in [
         (AgentRole::Worker, "worker-id", "stale-worker", "Repair payment reader"),
@@ -138,7 +135,6 @@ async fn create_supervisor_assignee_skips_worker_staleness_cas_9197() {
         let mut assignee = Agent::new_with_role(id.into(), name.into(), role);
         assignee.metadata.insert("clone_path".into(), repo.to_string_lossy().into_owned());
         agents.register(&assignee).unwrap();
-        // UUID normalization must also survive the supervisor exemption.
         let mut request = plain_task_request(title);
         request.assignee = Some(id.into());
         let result = core.cas_task_create_with_target(
@@ -368,8 +364,6 @@ fn task_recall_query_leads_with_labels_and_drops_filler() {
     }
 }
 
-/// cas-dd56 item 1: a task whose title names its issue records it as
-/// external_ref; prose mentions only produce a hint.
 #[tokio::test]
 async fn task_create_records_the_title_issue_as_external_ref_cas_dd56() {
     let _env = TestEnvGuard::with_optional_vars(&[

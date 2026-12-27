@@ -62,9 +62,6 @@ pub struct MaintenanceRunRequest {
     pub force: bool,
 }
 
-// ============================================================================
-// Opinion Reinforcement Request Types
-// ============================================================================
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct OpinionReinforceRequest {

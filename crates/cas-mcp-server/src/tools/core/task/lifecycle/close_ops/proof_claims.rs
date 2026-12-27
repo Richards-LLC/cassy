@@ -49,9 +49,6 @@ fn grammar() -> &'static Grammar {
             receipt_heading: re(r"^[\s(`*]*(?:receipt|evidence|proof:|run\b|run[_-]?id\b|ci\b|artifact\b|art-[a-f0-9])"),
             negated: re(r"\b(?:(?:will|shall)\s+not|not|never|hasn't|haven't|didn't|isn't)\s+(?:yet\s+)?(?:pass(?:ed|ing)?|green|verified|validated|run|complete[ds]?)\b"),
             duration_percentage_ratio: re(r"(?i)^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:ns|us|µs|ms|s|m|h|d)/[+-]?(?:\d+(?:\.\d+)?|\.\d+)%$"),
-            // cas-d1c1: `file.rs:743`, `file.rs:10-20` and `DESIGN.md@rev` cite a
-            // source line or revision. They name no receipt file, so they are
-            // neither resolved as one nor accepted as one.
             source_citation: re(r"\.[A-Za-z0-9]+(?::[0-9]+(?:-[0-9]+)?|@[^/\s]+)$"),
         }
     })

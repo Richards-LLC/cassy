@@ -76,7 +76,6 @@ impl CasService {
         if !target.contains('@') && crate::cloud::CloudConfig::load_from_cas_dir(&root)
             .is_ok_and(|config| !config.is_logged_in())
         { return Ok(None); }
-        // Existing local messaging owns local names and its session policy.
         if !target.contains('@') && crate::store::open_agent_store(&root).ok()
             .and_then(|store| store.list(None).ok()).is_some_and(|agents| agents.iter()
                 .any(|agent| agent.name.eq_ignore_ascii_case(target)))
@@ -162,7 +161,6 @@ impl CasService {
             )
         };
 
-        // A reply to a delivered peer message goes back to its sender.
         if let Some(row_id) = in_reply_to {
             let queue = crate::store::open_prompt_queue_store(&cas_root).map_err(|error| {
                 Self::error(
@@ -209,8 +207,6 @@ impl CasService {
             if urgent {
                 return Err(refuse_urgent());
             }
-            // cas-d58d + GH #1319 + cas-6383: discover peers once for account
-            // scope validation and ended/superseded successor redirection.
             let redirect = match envelope.scope {
                 peer_mailbox::PeerScope::Project => {
                     let (root, self_id) = (cas_root.clone(), sender.id.clone());
@@ -311,11 +307,7 @@ impl CasService {
             };
             let (sender_id, sender_name) = (sender.id.clone(), sender.name.clone());
             let message = self.peer_body(message, attachment).await?;
-            // cas-2a5a: a reply across projects is advisory too.
             let blocker = blocker && envelope.scope == peer_mailbox::PeerScope::Project;
-            // cas-7dd1d: a reply completes the asker's wait, so an untyped
-            // reply is an answer and wakes it. Explicit receipts and
-            // wake=false remain quiet.
             let kind = kind.or(Some("answer"));
             let (body, summary) = (
                 peer_mailbox::attach_message_intent(&message, kind, blocker)
@@ -361,7 +353,6 @@ impl CasService {
                 .await;
         }
 
-        // A target naming a local agent stays local.
         if !qualified {
             let local = crate::store::open_agent_store(&cas_root)
                 .ok()
@@ -417,9 +408,6 @@ impl CasService {
                 ));
             }
         };
-        // cas-d58d: under `peers.same_repo_scope = own`, a name that is
-        // another account's supervisor of this repo is refused, never
-        // delivered and never tried as a cross-project or local target.
         let addressed = match crate::cloud::peers::resolve_same_repo_target(&peers, &hidden, &wanted)
             .map_err(|ambiguous| Self::error(ErrorCode::INVALID_PARAMS, ambiguous))?
         {
@@ -427,7 +415,6 @@ impl CasService {
             crate::cloud::peers::SameRepoTarget::Refused(reason) => {
                 return Err(Self::error(ErrorCode::INVALID_REQUEST, reason));
             }
-            // GH #1319: a supervisor of this repo whose session ended.
             crate::cloud::peers::SameRepoTarget::NotFound => {
                 crate::cloud::peers::ended_target(&ended, &wanted).map(|old| (old.clone(), true))
             }
@@ -448,8 +435,6 @@ impl CasService {
                 worker.name,worker.machine,owner.name,owner.machine)));
         }
         let Some(peer) = peer else {
-            // cas-2a5a: not a supervisor of this repo; perhaps one of
-            // another project of the same user. Unknown stays local.
             if urgent {
                 return Ok(None);
             }
@@ -568,9 +553,6 @@ impl CasService {
             tokio::task::spawn_blocking(move || discover_user_peers(&root, Some(&self_id)))
                 .await
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-        // GH #1319: by here the target is no local agent and no supervisor of
-        // this repo, so a failed lookup or an unknown name is the answer, not
-        // a reason to fall through to a local "no supervisor or worker" error.
         let (owner, peers, ended) = match discovery {
             Ok(UserPeerDiscovery::Found {
                 owner_user_id,

@@ -242,7 +242,6 @@ impl ServerHandler for CasService {
                 elapsed_ms = start.elapsed().as_millis() as u64,
                 "MCP tools/list DONE"
             );
-            // GH #2128: the daemon holds this worker's first wake until its tools are listed.
             crate::factory_tools_ready::note_tools_listed(&self.inner.cas_root, &context.id.to_string());
 
             Ok(ListToolsResult::with_all_items(tools))
@@ -266,8 +265,6 @@ impl ServerHandler for CasService {
             let caller_tool_use =
                 claude_tool_use_id(request.meta.as_deref()).or_else(|| claude_tool_use_id(Some(&*context.meta)));
             info!(method = "tools/call", tool = %tool_name, id = %request_id, "MCP call_tool START");
-            // cas-b1dd: the handler owns its service clone so it can outlive an
-            // early answer; a deadline never drops work past its commit.
             let service = self.clone();
             let handler = tracing::Instrument::instrument(
                 async move {
@@ -621,7 +618,6 @@ impl CasService {
         let merge = tool_name == "factory" && action == "worktree_merge";
         let merge_deadline = merge.then(|| tokio::time::Instant::now() + budget.min(std::time::Duration::from_secs(5)));
         let spawn = tool_name == "factory" && action == "spawn_workers";
-        // cas-c475 (GH #2323): a record slower than the budget answered a bare UNKNOWN.
         let record = tool_name == "factory" && action == "record_test_receipt";
         // Candidate/Git/CI waits have separate local bounds, not a bound on
         // their combined duration. Persist before starting non-cancellable work.
@@ -860,22 +856,8 @@ impl CasService {
                 }
                 let elapsed = start.elapsed();
                 let commit = receipt.commit.get();
-                // cas-cd0f (GH #2187): an uncommitted send keeps running under a
-                // continuation the caller can query, instead of being aborted
-                // mid-write behind a bare UNKNOWN with no identifier.
                 let continuation_id = continuation_id.or_else(|| (send && commit.is_none())
                     .then(|| format!("{SEND_CONTINUATION_PREFIX}{}", uuid::Uuid::new_v4())));
-                // cas-24d8: a close commits intermediate writes (a gate note,
-                // a parked anchor) long before its Closed write. Reporting
-                // those as COMMITTED told the supervisor a close was done
-                // while the task was still awaiting_merge. Only the terminal
-                // write makes a close committed; until then it is running.
-                //
-                // cas-3b81 (GH #1142): the same holds when nothing has
-                // committed yet. The close runs on the blocking pool and
-                // cannot be cancelled, so "UNKNOWN" was followed by a late
-                // Closed write or refusal nobody saw. It keeps running, and
-                // its final outcome is recorded on the task as a note.
                 let task_close = tool_name == "task"
                     && receipt.action() == "close"
                     && receipt.task_id().is_some();
@@ -896,7 +878,6 @@ impl CasService {
                 } else if commit.is_some()
                     && matches!((tool_name, receipt.action()), ("verification", "batch_receipt" | "add"))
                 {
-                    // cas-3937 review: committed, still running; keep its result.
                     self.record_post_commit_outcome(handle, receipt.clone(), arguments, start);
                 } else if commit.is_none() {
                     // Nothing committed: cancel as before, so an UNKNOWN answer
@@ -1180,7 +1161,6 @@ impl CasService {
                 }.map_err(|error| error.to_string())
             }).await;
             if matches!(&recorded, Ok(Ok(()))) {
-                // The durable notice now answers message_status for this id.
                 live_sends().remove(&recorded_id);
             } else {
                 warn!(?recorded, "MCP late mutation outcome could not be queued");
@@ -1240,8 +1220,6 @@ impl CasService {
                 _ => "factory",
             };
             log_post_commit(tool, &receipt, "finished in the background");
-            // cas-3937 review: the close's own outcome, not the merge
-            // answer's first line (always its CI block).
             let recorded_close = receipt
                 .followup
                 .lock()
@@ -1251,8 +1229,6 @@ impl CasService {
                     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
                     crate::tools::truncate_str(&text, 400).to_string()
                 });
-            // cas-3fc8: a merge that fails after its close was recorded keeps
-            // both: the close's outcome and the merge's own failure.
             let merge_failed = !matches!(&joined, Ok(Ok(result)) if result.is_error != Some(true));
             let followup = match recorded_close {
                 Some(close) if merge_failed => {
@@ -1538,9 +1514,7 @@ pub fn potentially_mutating_call(tool_name: &str, action: &str) -> bool {
                 | "worktree_status"
                 | "db_branch_show"
         ),
-        // A preview writes captures, never the theme.
         "theme" => !matches!(action, "read" | "preview" | "list"),
-        // cas-e477: `peers` only reads the cloud agent registry.
         "coordination" => !matches!(action, "show" | "list" | "status" | "members" | "peers"),
         "rule" | "skill" | "spec" | "verification" | "system" | "team" | "pattern"
         | "knowledge" | "artifact" => !matches!(action, "show" | "list" | "status" | "members"),

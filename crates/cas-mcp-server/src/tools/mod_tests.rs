@@ -8,9 +8,6 @@ mod tests {
     use crate::bounded_process::Command;
     use tempfile::TempDir;
 
-    // ========================================================================
-    // cas-06f9 (GH #104): honest truncation + priority-first default
-    // ========================================================================
 
     /// Unspecified sort means priority order on the ready/blocked surface.
     /// `TaskSortOptions`' own default is Created, which is incidental ordering
@@ -62,9 +59,6 @@ mod tests {
         assert!(truncated_list_footer(0, 0).is_empty());
     }
 
-    // ========================================================================
-    // truncate_str Tests
-    // ========================================================================
 
     #[test]
     fn truncate_str_handles_unicode_boundary() {
@@ -77,9 +71,6 @@ mod tests {
         assert_eq!(truncate_str("short", 10), "short");
     }
 
-    // ========================================================================
-    // Assignment freshness sync-ref resolution (cas-44e9)
-    // ========================================================================
 
     #[test]
     fn resolve_staleness_preferred_wins_over_upstream_and_default() {
@@ -94,8 +85,6 @@ mod tests {
 
     #[test]
     fn resolve_staleness_preferred_wins_even_when_two_epics_would_exist() {
-        // Regression: old code listed epic/* and took .last() — wrong under multi-epic.
-        // Preferred (task parent epic A) must always win; never invent from listing.
         let got = resolve_staleness_sync_ref(
             Some("epic/a-first"),
             "factory/hv-scope",
@@ -155,13 +144,11 @@ mod tests {
         git(p, &["add", "seed.txt"]);
         git(p, &["commit", "-q", "-m", "seed"]);
 
-        // epic/a: one extra commit (worker will be behind this)
         git(p, &["checkout", "-q", "-b", "epic/a"]);
         std::fs::write(p.join("a.txt"), "a\n").unwrap();
         git(p, &["add", "a.txt"]);
         git(p, &["commit", "-q", "-m", "epic a"]);
 
-        // epic/z: two extra commits off main (would be wrong multi-epic pick if .last())
         git(p, &["checkout", "-q", "main"]);
         git(p, &["checkout", "-q", "-b", "epic/z"]);
         std::fs::write(p.join("z1.txt"), "z1\n").unwrap();
@@ -171,7 +158,6 @@ mod tests {
         git(p, &["add", "z2.txt"]);
         git(p, &["commit", "-q", "-m", "epic z2"]);
 
-        // factory worker branched from main (behind both epics)
         git(p, &["checkout", "-q", "main"]);
         git(p, &["checkout", "-q", "-b", "factory/worker"]);
 
@@ -195,13 +181,6 @@ mod tests {
         assert!(check_worktree_staleness("/nonexistent/worktree/path", Some("epic/a")).is_none());
     }
 
-    // -----------------------------------------------------------------------
-    // cas-f8bc (GH #106): behindness must count only commits whose CONTENT the
-    // worktree lacks. Counting the merge of the worker's own landed lane made
-    // assignment refuse a worker for being "behind" its own work, and that
-    // refused assignment was the prerequisite for the merge that would clear
-    // it — a closed loop.
-    // -----------------------------------------------------------------------
 
     fn commit_file(p: &std::path::Path, name: &str, body: &str) {
         std::fs::write(p.join(name), body).unwrap();
@@ -233,7 +212,6 @@ mod tests {
         );
         git(&p, &["checkout", "-q", "factory/worker"]);
 
-        // Precondition: the naive measure is what produced the deadlock.
         let naive = String::from_utf8_lossy(
             &Command::new("git")
                 .args(["rev-list", "--count", "HEAD..epic/a"])
@@ -327,7 +305,6 @@ mod tests {
         git(&p, &["commit", "-q", "-m", "Squashed worker lane"]);
         git(&p, &["checkout", "-q", "factory/worker"]);
 
-        // Precondition: the commit-level measure alone would still deadlock.
         let by_commits = String::from_utf8_lossy(
             &Command::new("git")
                 .args([

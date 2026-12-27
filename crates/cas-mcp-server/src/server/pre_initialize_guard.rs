@@ -51,7 +51,6 @@ pub(crate) fn classify_pre_initialize(line: &[u8]) -> PreInitialize {
         return PreInitialize::Passthrough;
     };
     let Some(method) = message.get("method").and_then(serde_json::Value::as_str) else {
-        // A response to nothing we sent.
         return PreInitialize::Drop;
     };
     if method == "initialize" {
@@ -112,7 +111,6 @@ where
                         "[Cassy] Answered a pre-initialize request with Method not found (cas-2a49)"
                     );
                     if replies.write_all(&reply).await.is_err() || replies.flush().await.is_err() {
-                        // The client is gone; let rmcp observe EOF.
                         return;
                     }
                 }

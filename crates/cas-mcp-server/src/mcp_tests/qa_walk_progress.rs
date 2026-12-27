@@ -41,7 +41,6 @@ fn qa_output_flat_while_native_execution_continues_then_record_clears_it() {
     .unwrap();
     let busy = busy_summary(&transcript, now);
     assert_eq!(progress(&ledger, now).unwrap().1, 480);
-    // Reformatting/replacing the file (fresh mtime) is not a result.
     std::fs::write(
         &ledger,
         "# reformatted\nprogress_at: 2026-11-06T12:00:00.000Z\ncells=1; PASS=0; FAIL=1\n",

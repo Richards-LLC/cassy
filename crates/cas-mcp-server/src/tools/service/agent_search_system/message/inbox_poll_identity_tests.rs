@@ -36,7 +36,6 @@ fn recipient_receipt_separates_rendered_from_claimed() {
     assert!(rendered.contains("rendered —"), "{rendered}");
     assert!(claimed.contains("claimed, not rendered"), "{claimed}");
     assert!(super::recipient_receipt_narrative(None, None).is_empty());
-    // cas-6ccb: a settled poll receipt says why, and that it is no ack.
     let settled = super::recipient_receipt_narrative(
         Some(SurfacingSource::InboxPoll),
         Some("withheld by inbox_poll: merge request for cas-1, no longer current against task/Git state"),
@@ -277,8 +276,6 @@ fn message_report_is_enriched_only_by_target_codex_rollout_records() {
     assert!(report.wake_evidence.as_deref().is_some_and(|evidence| {
         evidence.contains("task_started") && evidence.contains("rollout-live-worker")
     }));
-    // GH #2949: rollout activity names no message, so status claims no
-    // message-specific receipt and no wake Cassy did not attempt.
     let narrative = super::wake_attempt_narrative(report.wake_attempt, report.wake);
     let verdict = super::recipient_verdict(&report, chrono::Utc::now(), 1800);
     for line in [narrative, verdict] {

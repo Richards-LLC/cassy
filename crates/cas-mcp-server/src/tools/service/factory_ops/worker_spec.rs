@@ -192,9 +192,6 @@ pub(super) fn recycle_worker_cli(agent: &cas_types::Agent) -> cas_mux::Superviso
         .metadata
         .get("worker_model")
         .and_then(|model| cas_factory::model_harness(model));
-    // cas-9153: and a row that lost `worker_cli` reads as Claude, the
-    // fallback, so a model only another harness runs (a Codex worker's
-    // gpt-6.1-sol) names the harness it was spawned on.
     match model_cli {
         Some(model_cli)
             if model_cli != recorded
@@ -248,9 +245,6 @@ pub(super) fn worker_spec_from_agent(agent: &cas_types::Agent) -> cas_mux::Worke
         cli,
         model: agent.metadata.get("worker_model").cloned(),
         effort: worker_effort_from_agent(agent),
-        // cas-24f3: a row that recorded another harness's account (written by
-        // the same foreign registration that misrecorded its cli) cannot
-        // launch this harness; inherit the default account instead.
         config_dir: agent
             .metadata
             .get("worker_account_dir")

@@ -4,8 +4,6 @@ use crate::test_fixtures::no_code_close::*;
 use cas_types::{Task, TaskStatus, TaskType};
 use crate::test_env_guard::TestEnvGuard;
 
-/// cas-b38a: a code methodology keeps the evidence measurement. A test-first
-/// task with no commit of its own is not closed on evidence alone.
 #[tokio::test]
 async fn evidence_does_not_close_a_code_task_without_its_commits_cas_b38a() {
     let mut env = TestEnvGuard::temp_home();
@@ -53,8 +51,6 @@ async fn no_code_qa_evidence_on_foreign_task_branch_measures_no_code_paths_gh117
     assert!(evidence.paths.is_empty(), "{:?}", evidence.paths);
 }
 
-/// GH #2256: a peer review keeps its original empty source when a new
-/// supervisor owns the Open task. Approval never erases reachable delivery.
 #[tokio::test]
 async fn approved_peer_review_no_delivery_missing_supervisor_lane_cas_e0ee() {
     let mut env = TestEnvGuard::temp_home();
@@ -68,8 +64,6 @@ async fn approved_peer_review_no_delivery_missing_supervisor_lane_cas_e0ee() {
         let side = "factory/earlier-review-work";
         let base = git(repo, &["rev-parse", "main"]);
         if case == "foreign-tip" {
-            // cas-f8f8: the per-task source is gone, while the reusable
-            // worker lane belongs to another task and must remain untouched.
             assert!(git(repo, &["for-each-ref", "--format=%(refname)",
                 &format!("refs/heads/{source}"), &format!("refs/remotes/origin/{source}")]).is_empty());
             assert_eq!(git(repo, &["log", "-1", "--format=%s", LANE]), OTHER);
@@ -133,7 +127,6 @@ async fn approved_peer_review_no_delivery_missing_supervisor_lane_cas_e0ee() {
         if let Some(own) = own {
             assert_eq!(f.task(id).status, TaskStatus::Open, "{case}: {response}");
             assert!(response.contains("G-47"), "{case}: {response}");
-            // SHA and ref are actionable delivery data, independent of prose.
             assert!(response.contains(&own), "{case}: {response}");
             assert!(response.contains(&format!("refs/remotes/origin/{side}")), "{case}: {response}");
         } else {

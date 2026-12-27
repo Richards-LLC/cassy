@@ -46,13 +46,7 @@ pub(crate) fn count_task_attributable_unmerged_commits(
         return None;
     }
 
-    // Git parses `@<epoch>` as an absolute timestamp, so no locale- or
-    // timezone-dependent formatting is involved.
-    // cas-fdc9 (GH #66): exclude the remote-tracking target too. Measuring
-    // this task's commits against a stale local ref alone counts work that
-    // already landed on `origin/<parent>` as stranded. Do not give rev-list
-    // `--since`: a known task receipt may predate a restart's new lease and
-    // must still be visible for attribution below.
+    // Git parses `@<epoch>` as an absolute timestamp.
     let range = format!("{merge_base}..{commit_ish}");
     let origin_parent = format!("origin/{parent_branch}");
     let origin_parent_exists = git_ref_exists(repo_path, &origin_parent);
@@ -81,11 +75,6 @@ pub(crate) fn count_task_attributable_unmerged_commits(
         .collect::<std::collections::HashSet<_>>();
     let cutoff = window.not_before.timestamp() - COMMIT_RECEIPT_CLOCK_SKEW_SECS;
     let task_id = window.identity.task_id.as_deref();
-    // cas-08f9: a merge-recovery restart moves the lease boundary past a
-    // rebase the worker already made, and the rebase gave the delivery new
-    // ids that no retained anchor matches. A commit whose message names the
-    // task is still this task's delivery, unless the target already carries
-    // an equivalent patch (the delivery landed as a cherry-pick or rebase).
     let mut integrated_patches: Option<std::collections::HashSet<String>> = None;
     let stdout = String::from_utf8_lossy(&count_out.stdout);
     stdout
@@ -102,9 +91,6 @@ pub(crate) fn count_task_attributable_unmerged_commits(
             let (timestamp, sha, message) = entry?;
             let names_task =
                 task_id.is_some_and(|task_id| message_references_task(message, task_id));
-            // cas-2664: the same worker's next task commits on this lane after
-            // this task parked. Those commits name their own task; they are
-            // not this task's stranded delivery.
             let next_task_work = !known_commits.contains(sha)
                 && task_id.is_some()
                 && message_claims_other_task(message, task_id);
@@ -185,7 +171,6 @@ pub(crate) fn task_changed_hands(task: &Task) -> bool {
         .assignee
         .as_deref()
         .map(|assignee| format!("factory/{assignee}"));
-    // cas-73b8: the assignee's own per-task branch is not a handoff.
     let own_task = task
         .assignee
         .as_deref()
@@ -236,10 +221,6 @@ pub fn close_measured_factory_branch(
     task: &Task,
     assignee: &str,
 ) -> String {
-    // cas-73b8: a worker whose `factory/<assignee>` is frozen for another
-    // task's parked delivery commits this task on its per-task branch. When
-    // that branch exists (locally, else on origin) it is the one to measure;
-    // the frozen branch holds the other task's commits.
     resolve_close_delivery_branch(repo_path, task, assignee)
         .unwrap_or_else(|_| crate::factory_isolation::worker_task_branch(assignee, &task.id))
 }
@@ -359,9 +340,6 @@ pub(super) fn recorded_parked_delivery_branch(repo: &std::path::Path, task: &Tas
     let identity = task_commit_identity(task, None);
     let holds_anchor = task.deliverables.factory_branch_anchor.as_deref()
         .is_some_and(|anchor| git_commit_is_ancestor(repo, anchor, &branch));
-    // cas-0876 preserved a completed (including squash-integrated) delivery.
-    // A historical ref that lacks the current anchor, or an unintegrated
-    // prior continuation, cannot override the active worker's receipt.
     let integrated = task.deliverables.factory_branch_anchor.as_deref()
         .zip(task.deliverables.work_target.as_ref())
         .is_some_and(|(anchor, target)| {
@@ -425,10 +403,6 @@ pub fn resolve_close_delivery_branch(
     if let Some(branch) = recorded_parked_delivery_branch(repo_path, task)? {
         return Ok(branch);
     }
-    // GH #1353: older starts recorded the reusable lane before the worker
-    // cut its own per-task branch. That lane may still back another task's
-    // open PR. Measure the task lane, keeping the original base and all
-    // start-to-delivery ownership checks on the branch actually delivered.
     if task.deliverables.factory_branch_start.as_ref().is_some_and(|start| {
         start.branch == format!("factory/{assignee}")
     }) && let Some(branch) = worker_task_branch_ref(repo_path, assignee, &task.id)
@@ -437,16 +411,10 @@ pub fn resolve_close_delivery_branch(
         let mut measured = task.clone();
         measured.deliverables.factory_branch_start.as_mut().expect("start checked above")
             .branch = branch.strip_prefix("origin/").unwrap_or(&branch).to_string();
-        // cas-f45f (GH #1888): a ref merely named for this task is not its
-        // delivery. Redirect only when it carries this start's delivered work;
-        // otherwise the recorded start lane is measured below.
         if let Some(delivery) = task_attribution::started_delivery(repo_path, &measured)? {
             return Ok(delivery.branch);
         }
     }
-    // cas-db91 (GH #1698): a lane bound by rebind (e.g. `-r2`) before its
-    // first commit is still this task's lane. The per-task name may hold the
-    // earlier build; never fall back to it while the recorded start exists.
     if let Some(delivery) = task_attribution::validated_started_delivery(repo_path, task)?
         && (!delivery.commits.is_empty()
             || task.deliverables.factory_branch_start.as_ref()
@@ -487,10 +455,6 @@ pub fn resolve_close_delivery_branch(
     else {
         return Ok(own);
     };
-    // cas-cfa5: a worker whose only commit merges `main` into its target
-    // delivers that merge on its own branch, though every commit it brings
-    // claims another task. Park and merge the real branch, never an absent
-    // per-task ref the push guard forbids.
     if let Some(target) = task
         .deliverables
         .work_target
@@ -524,10 +488,6 @@ pub fn resolve_close_delivery_branch(
             return Ok(branch.to_string());
         }
     }
-    // GH #1180: a transferred task retains its original delivery even when
-    // the recipient already has a lane for another task. Recover the recorded
-    // parked/handoff branches here as well as when the recipient has no lane.
-    // A recycled source that now belongs only to another task is not evidence.
     if task_changed_hands(task) {
         let own_task = crate::factory_isolation::worker_task_branch(assignee, &task.id);
         for candidate in task_delivery_branch_candidates(task)
@@ -551,8 +511,6 @@ pub fn resolve_close_delivery_branch(
     }
     let task_branch = crate::factory_isolation::worker_task_branch(assignee, &task.id);
     let caller = crate::tools::core::guidance::caller_prefix();
-    // GH #2357: H-40 admits a lane push only when the local and remote
-    // names match, so name the per-task branch locally before publishing it.
     let [name, push] = crate::worktree::GitOperations::git_remedies([
         &["branch", &task_branch, &own_ref],
         &["push", "origin", &task_branch],
@@ -822,10 +780,6 @@ pub(super) fn measure_no_delivery(
         }
     }
     if source_identity_mismatch || measured.is_empty() {
-        // GH #2256: an explicit supervisor declaration can prove absence after
-        // peer ownership changes. Never rewrite the start or infer absence from
-        // approval/empty diffs. The original base must be integrated in this
-        // same repository, and every reachable branch must lack task claims.
         let start = source.filter(|start| supervisor_source_recovery
             && delivery.work_target.as_ref().is_some_and(|target|
                 target.repo_selector == start.work_target.repo_selector)
@@ -989,10 +943,6 @@ pub(crate) fn task_without_own_commits_judged(
     {
         return false;
     }
-    // GH #1177: allocating a per-task branch does not create a delivery.
-    // It may still contain only inherited foreign work, including the commit
-    // an earlier false park recorded as this no-code task's anchor. Judge its
-    // history by the same ownership rules as the plain and handoff lanes.
     let lanes = task.assignee.as_deref().into_iter().flat_map(|assignee| {
         worker_task_branch_ref(repo_path, assignee, &task.id)
             .into_iter()

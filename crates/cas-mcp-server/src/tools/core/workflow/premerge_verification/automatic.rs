@@ -228,10 +228,6 @@ fn launch_accounts(
             refusals.push(format!("{} accounts could not be read", provider.name()));
             continue;
         };
-        // cas-dddb: an account whose catalogue lists no verifier model leaves
-        // this launch, so the provider's next eligible account runs before the
-        // other provider. Each refusal removes one account, bounding the
-        // passes; once one is refused, finding no other adds nothing.
         let mut catalogue_refused = false;
         loop {
             let account = match launch_account(provider, root, &accounts) {
@@ -590,10 +586,6 @@ pub fn codex_exec_args(model: &str, effort: &str, output: &Path) -> Vec<std::ffi
         "features.apps=false".into(),
         "features.plugins=false".into(),
         "features.memories=false".into(),
-        // GH #2023: `exec` runs with approval: never, which refuses every MCP
-        // call that needs approval. Pre-approve only Cassy's canonical server;
-        // its own identity checks still apply. Command and args keep the
-        // table valid when the account's config has no `cs` server.
         "mcp_servers.cs.command=\"cas\"".into(),
         "mcp_servers.cs.args=[\"serve\"]".into(),
         "mcp_servers.cs.default_tools_approval_mode=\"approve\"".into(),
@@ -759,20 +751,12 @@ pub fn recover_expired_claim_with_probes(
     let agents = core.open_agent_store().map_err(|e| e.to_string())?;
     let caller = agents.get(&core.get_agent_id().map_err(|e| e.to_string())?).map_err(|e| store_refusal(&e))?;
     let Ok(owner) = agents.get(&dispatch.owner_agent_id) else {
-        // GH #2363: a retired owner's expired hold is adopted by its claimed
-        // local successor here, before the retry reads the dispatch, so a
-        // TimedOut hold is not left to a retry that never launches it and the
-        // retry's refusal names the dispatch's real state.
         return if caller.role == cas_types::AgentRole::Supervisor {
             launch_dispatch(&core.cas_root, &dispatch.id, None)
         } else {
             Ok(dispatch.clone())
         };
     };
-    // GH #2405: one supervisor's session can hold several live identities. The
-    // owner stays the dispatch's owner; a live sibling of the same factory
-    // session on this machine may retry it, so the retry is not stranded behind
-    // an identity that never answers.
     let sibling = caller.is_alive()
         && caller.machine_id == owner.machine_id
         && caller.factory_session.is_some()
@@ -784,10 +768,6 @@ pub fn recover_expired_claim_with_probes(
         return Ok(dispatch.clone());
     }
     let Some(child) = dispatch.verifier_agent_id.as_deref().and_then(|id| agents.get(id).ok()) else {
-        // GH #2492/#2453: a hold that never bound a verifier (an expired
-        // Pending dispatch that a close retry persisted as TimedOut) has no
-        // verifier to protect, so the owner's retry reopens it. A recorded
-        // verifier that is unreadable keeps its claim.
         return if dispatch.verifier_agent_id.is_none() {
             cas_store::recover_expired_dead_verifier_dispatch(&core.cas_root, &dispatch.id, &owner, None, now)
                 .map_err(|e| store_refusal(&e))
@@ -881,7 +861,6 @@ fn launch_with_factory(
         let dispatch = dispatch.clone();
         return std::thread::Builder::new().name(format!("verifier-request-{}", task.id))
             .spawn(move || {
-                // cas-5d2e: the same retry guidance as a local launch failure.
                 if let Err((attempts, error)) = request_with_retry(
                     LAUNCH_ATTEMPTS,
                     LAUNCH_RETRY_DELAY,
@@ -977,8 +956,6 @@ pub fn launch_with_runner(
         .get(&live.owner_agent_id)
         .map_err(|e| store_refusal(&e))?
         .factory_session;
-    // One transaction: a bind lost to contention must not strand a pending
-    // handoff that refuses every later start for this owner (cas-111e).
     cas_store::issue_and_bind_server_verifier_handoff(
         &core.cas_root,
         &task.id,
@@ -1037,8 +1014,6 @@ pub fn launch_with_runner(
         let mut told = false;
         let error = result.err().map(|error| {
             let error = crate::tools::service::agent_search_system::system::redact_known_credentials(&error);
-            // GH #2930: why this attempt stopped stays beside its prompt and
-            // logs, including a prompt or startup that outlived the deadline.
             let log = output.with_file_name("failure.log");
             if let Err(write) = std::fs::write(&log, format!("{error}\n")) {
                 tracing::warn!(dispatch_id = %live.id, %error, %write, "Verifier failure log not written");
@@ -1115,7 +1090,6 @@ pub fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) -> Option
     let detail = if let Some(rejection) = recorded.filter(|verdict| verdict.status == VerificationStatus::Rejected) {
         let candidate = original_candidate_for_dispatch(&core.cas_root, dispatch).ok().flatten();
         let outcome = rejection::outcome(core, dispatch, candidate.as_ref());
-        // cas-9402: a rejection can coincide with a real move; say both, then what it found.
         let moved = candidate
             .as_ref()
             .map(|candidate| moved_since_review(candidate, delivery_mode))
@@ -1563,9 +1537,6 @@ pub fn run_harness_with_timing(
     transcript: Option<&Path>,
     timing: DispatchTiming,
 ) -> Result<std::process::Output, String> {
-    // cas-2b80b: keep what the harness printed, so a refused response can be
-    // diagnosed from the dispatch audit instead of rerunning the review. The
-    // streams go straight to these files, so a stopped review keeps them too.
     let stderr = output.with_file_name("harness.log");
     let stdout = output.with_file_name("harness.stdout");
     let file = |path: &Path| std::fs::File::create(path).map_err(|e| e.to_string());
@@ -1741,8 +1712,6 @@ fn review(
 ) -> Result<(), String> {
     let stderr_log = output.with_file_name("harness.log");
     let stdout_log = output.with_file_name("harness.stdout");
-    // GH #2141: a provider safety refusal is this dispatch's infrastructure
-    // ERROR, never a code verdict; the refused output stays in the logs.
     let (bytes, stderr, refused) = match run {
         HarnessRun::AccountsExhausted(detail) => {
             let detail = crate::tools::service::agent_search_system::system::redact_known_credentials(&detail);
@@ -2166,7 +2135,6 @@ pub async fn approved(
         .map(|gate| format!(" Its close is held; the supervisor owns this gate:\n{gate}"))
         .unwrap_or_default();
     let detail = match result {
-        // cas-25ad: a crown taken from a holder that was not live says so.
         Ok(result) if result.is_error != Some(true) => match result
             .structured_content
             .as_ref()
@@ -2182,9 +2150,6 @@ pub async fn approved(
             if let Some(superseded) = retire_superseded_approval(core, dispatch, &candidate) {
                 return Ok(superseded);
             }
-            // cas-e4d3: this merge attempt retired the approval (a replacement
-            // review, or a conflict that returned the delivery to its worker).
-            // The approval no longer stands; say what retired it.
             if let Some(retired) = notify_retired(core, dispatch) {
                 return Ok(retired);
             }
@@ -2195,9 +2160,6 @@ pub async fn approved(
                 notice(core, dispatch, &detail, &format!("{}:approved", dispatch.id), "approved", Some(reason)).map_err(fail)?;
                 return Ok(detail);
             }
-            // GH #2837: any other outcome refused the merge. A Debug dump in an
-            // "Approved" verification notice read as success for 45 minutes;
-            // report it as the manual merge does, refusal first.
             let refusal = match &other {
                 Err(error) => error.message.to_string(),
                 Ok(result) => result.content.iter().filter_map(|block| block.as_text())
@@ -2206,9 +2168,6 @@ pub async fn approved(
             return refused(core, dispatch, &candidate, Some(executor.as_str()), &refusal);
         }
     };
-    // GH #2365: this merge runs from the verdict, inside no supervisor tool
-    // call, so no merge receipt reports it. Its landing opens the supervisor's
-    // next step (promotion, notes, dependents): one wake per dispatch.
     if landed {
         let current = core.open_task_store().ok().and_then(|tasks| tasks.get(&dispatch.task_id).ok());
         let status = current.as_ref().map_or_else(|| "unknown".to_string(), |task| task.status.to_string());
@@ -2678,8 +2637,6 @@ mod tests {
             assert!(excluded.is_empty());
         }
 
-        // cas-bd5e0: direct mode (`gateway = None`) MUST NOT consult hub
-        // provider quota even when `[factory.gateway] dashboard` is set.
         assert!(
             verifier_live_quota_with(None, || {
                 panic!("direct-mode verification must never read hub provider quota")
@@ -2878,9 +2835,6 @@ mod tests {
                 .unwrap()
         };
 
-        // Case 1 (exact cas-e7ad incident): epic close opens a verification dispatch,
-        // automatic verifier approves with `"verification_type": "epic"`, verdict
-        // persists as `VerificationType::Epic`, and epic closes with 1 dispatch.
         let epic = Task {
             id: "cas-0a65-epic".into(),
             title: "Finished epic".into(),
@@ -2949,10 +2903,6 @@ mod tests {
             epic_dispatch.id
         );
 
-        // Case 2 (explicit close retry + server-derived override): even when the
-        // harness emits `"verification_type": "task"` on an epic dispatch and
-        // auto-close is inactive, the daemon persists `VerificationType::Epic`
-        // and retrying `task action=close` closes the epic without a duplicate dispatch.
         let manual_epic = Task {
             id: "cas-0a65-epic-manual".into(),
             title: "Manual retry epic".into(),
@@ -3023,8 +2973,6 @@ mod tests {
             manual_dispatch.id
         );
 
-        // Case 3 (negative control): non-epic `TaskType::Task` persists
-        // `VerificationType::Task` even if the harness output claims `"epic"`.
         let non_epic = Task {
             id: "cas-0a65-task".into(),
             title: "Regular non-epic task".into(),

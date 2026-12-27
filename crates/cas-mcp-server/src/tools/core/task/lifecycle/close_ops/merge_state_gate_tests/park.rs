@@ -122,8 +122,6 @@ pub async fn close_text(fixture: &UnpushedAnchorFixture) -> (Option<bool>, Strin
 
 
 
-// cas-44e93 AC1: cas-e460 closed with a local-only child of its pushed
-// tip checked out and parked that commit, which origin never had.
 #[tokio::test]
 async fn cas_44e93_close_refuses_local_only_tip_naming_pushed_tip() {
     let fixture = unpushed_anchor_fixture(TaskStatus::InProgress, AnchorChoice::Pushed);
@@ -144,8 +142,6 @@ async fn cas_44e93_close_refuses_local_only_tip_naming_pushed_tip() {
     );
 }
 
-// cas-176e (GH #2136): a branch origin never had parks nothing, and the
-// refusal names the push that creates it.
 #[tokio::test]
 async fn cas_176e_close_refuses_never_pushed_branch_naming_push() {
     let fixture = unpushed_anchor_fixture(TaskStatus::InProgress, AnchorChoice::Pushed);

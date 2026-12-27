@@ -319,7 +319,6 @@ fn zero_task_attributable_commits_proceeds_despite_lane_residue() {
 
     let task = worker_task("worker");
     let req = base_req(&task.id);
-    // Work cycle started long after those commits were made.
     let window = window_at(1_700_000_000, "latest task lease claim/transfer");
 
     let out = run_factory_branch_merge_gate_with_attribution(
@@ -463,10 +462,6 @@ fn commit_file_with_message_at(dir: &std::path::Path, name: &str, message: &str,
     git_at(dir, &["commit", "-q", "-m", message], date);
 }
 
-/// cas-2664: after cas-b412 merged, its worker started cas-f0a6 on the
-/// same lane. Closing cas-b412 then counted cas-f0a6's commits as its own
-/// stranded delivery. A commit naming another task is that task's work;
-/// an unlabelled commit inside the window still counts (fail closed).
 #[test]
 fn next_task_commits_on_the_same_lane_are_not_attributed_cas_2664() {
     let dir = init_factory_repo("worker");
@@ -489,8 +484,6 @@ fn next_task_commits_on_the_same_lane_are_not_attributed_cas_2664() {
         count_task_attributable_unmerged_commits(p, "factory/worker", "main", &window, None),
         Some(0)
     );
-    // Also with a supervisor override and no receipt: the merged anchor
-    // identifies the delivery, so the remainder is not pre-task work.
     window.supervisor_override_reason = Some("supervisor close of merged delivery".into());
     match run_factory_branch_merge_gate_with_attribution(
         &task,
@@ -576,7 +569,6 @@ fn message_claims_other_task_matches_only_foreign_task_ids_cas_2664() {
 fn merge_recovery_rebase_before_restart_is_still_this_tasks_delivery_cas_08f9() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
-    // Someone else's residue on the reused lane.
     commit_file_at(p, "other-1.rs", "// 1\n", "2020-01-01T00:00:00Z");
     // The rebased delivery: made before the restart, message names the task.
     commit_file_with_message_at(
@@ -869,18 +861,6 @@ fn attributable_count_is_none_when_git_state_is_unknowable() {
     );
 }
 
-// --- cas-fdc9 (GH #66 / #56): target-ref resolution ---------------------
-//
-// #66: the guard measured "N commits not on staging" against the LOCAL
-// staging ref, which a factory worktree never advances. A worker was told
-// 9 commits were unmerged when exactly one was — and the printed
-// remediation said to `git fetch`, which updates `origin/staging` and
-// never moves the local branch the guard was reading. The advice could
-// not fix the measurement, so workers chased merges that had landed.
-//
-// #56: a receipt naming a commit that does not exist in the repository
-// the close is bound to was accepted as evidence.
-
 /// Build a repo with an `origin` remote so the guard can see both a local
 /// and a remote-tracking ref for `main`. Returns (worktree, origin).
 fn init_repo_with_origin(worker: &str) -> (TempDir, TempDir) {
@@ -936,7 +916,6 @@ fn merged_work_is_zero_ahead_once_origin_is_consulted_even_with_a_stale_local_re
     std::fs::write(p.join("mine.rs"), "// mine\n").unwrap();
     git(p, &["add", "mine.rs"]);
     git(p, &["commit", "-q", "-m", "feat: mine"]);
-    // Someone else advanced origin/main 8 times and merged this branch.
     advance_origin_main(p, 8, Some("factory/worker"));
 
     assert!(
@@ -952,9 +931,6 @@ fn merged_work_is_zero_ahead_once_origin_is_consulted_even_with_a_stale_local_re
 
 #[test]
 fn reported_count_excludes_commits_already_on_the_remote_target() {
-    // The #66 shape: local ref stale by 8 commits, exactly one commit of
-    // this branch genuinely unmerged. The old measurement reported the
-    // stale-base arithmetic; the fix must report 1.
     let (dir, _origin) = init_repo_with_origin("worker");
     let p = dir.path();
     advance_origin_main(p, 8, None);
@@ -1037,8 +1013,6 @@ fn merge_required_reports_the_remote_aware_count_and_no_fetch_advice() {
 }
 
 
-// --- Lower-level coverage on count_unmerged_factory_commits -------------
-
 #[test]
 fn count_returns_zero_for_non_git_dir() {
     let dir = tempfile::tempdir().unwrap();
@@ -1052,7 +1026,6 @@ fn count_returns_zero_for_non_git_dir() {
 #[test]
 fn count_matches_committed_delta() {
     let dir = init_factory_repo("worker");
-    // 3 commits on factory/worker beyond main.
     for (i, name) in ["x.rs", "y.rs", "z.rs"].iter().enumerate() {
         std::fs::write(dir.path().join(name), format!("// {i}\n")).unwrap();
         git(dir.path(), &["add", name]);
@@ -1067,8 +1040,6 @@ fn count_matches_committed_delta() {
         "count must equal commits on factory/worker beyond main"
     );
 }
-
-// --- cas-cf64 (P3): option-injection hardening --------------------------
 
 #[test]
 fn is_safe_git_refname_rejects_leading_dash_and_empty() {
@@ -1124,7 +1095,6 @@ fn merge_gate_rejects_unsafe_assignee_or_parent_branch_with_clear_message() {
         other => panic!("unsafe parent_branch must Reject, got {other:?}"),
     }
 
-    // Unsafe assignee.
     let mut task = worker_task("-oProxyCommand=evil");
     task.assignee = Some("-oProxyCommand=evil".to_string());
     let req = base_req(&task.id);
@@ -1134,8 +1104,6 @@ fn merge_gate_rejects_unsafe_assignee_or_parent_branch_with_clear_message() {
         other => panic!("unsafe assignee must Reject with a clear message, got {other:?}"),
     }
 }
-
-// --- cas-4b3f (AC b): anchor to the task's own commits, not HEAD -------
 
 /// Reproduces BUG-close-guard-branch-head-not-task-commits.md exactly:
 /// worker commits task A's work, the gate rejects (first attempt) and
@@ -1151,7 +1119,6 @@ fn serial_second_task_on_same_branch_does_not_restrand_first_tasks_close() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
 
-    // Task A's commit.
     std::fs::write(p.join("a.rs"), "// a\n").unwrap();
     git(p, &["add", "a.rs"]);
     git(p, &["commit", "-q", "-m", "feat: task A"]);
@@ -1167,7 +1134,6 @@ fn serial_second_task_on_same_branch_does_not_restrand_first_tasks_close() {
     .trim()
     .to_string();
 
-    // Supervisor merges factory/worker (task A's tip) into main.
     git(p, &["checkout", "-q", "main"]);
     git(p, &["merge", "-q", "--no-ff", "factory/worker"]);
     git(p, &["checkout", "-q", "factory/worker"]);
@@ -1188,11 +1154,6 @@ fn serial_second_task_on_same_branch_does_not_restrand_first_tasks_close() {
         "precondition: branch HEAD carries exactly task B's 1 unmerged commit"
     );
 
-    // Task A's close, anchored to the tip captured at its first
-    // rejection (simulating what `park_task_awaiting_merge` recorded).
-    // Status must be AwaitingMerge too — cas-cf64 only trusts the
-    // anchor in that status, matching what park_task_awaiting_merge
-    // actually persists (both fields together, in the same update).
     let mut task_a = worker_task("worker");
     task_a.status = TaskStatus::AwaitingMerge;
     task_a.deliverables.factory_branch_anchor = Some(task_a_tip);

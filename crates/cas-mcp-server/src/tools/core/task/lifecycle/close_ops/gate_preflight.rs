@@ -163,9 +163,6 @@ impl CasCore {
         let id = &task.id;
         let mut lines = Vec::new();
 
-        // GH #2182: a reused lane reset to a target whose recent commits claim
-        // other tasks resolves to no branch yet. H-40 admits pushes only to the
-        // lane start recorded, so name that one, never a synthetic per-task ref.
         let branch = resolve_close_delivery_branch(&repo, task, assignee).unwrap_or_else(|_| {
             task.deliverables.factory_branch_start.as_ref()
                 .filter(|start| start.assignee == assignee && is_safe_git_refname(&start.branch))
@@ -181,7 +178,6 @@ impl CasCore {
             target.as_ref().map(|target| format!(" to {target}")).unwrap_or_default(),
             base.map(|base| format!(" Scoped proof base {}.", &base[..base.len().min(12)])).unwrap_or_default(),
         ));
-        // cas-c730 / GH #1912: the same tips H-40 will keep, named before proof work.
         let git = crate::worktree::GitOperations::new(repo.clone());
         let returned = [branch.clone(), format!("origin/{branch}")].iter()
             .find_map(|name| git.resolve_commit(name))

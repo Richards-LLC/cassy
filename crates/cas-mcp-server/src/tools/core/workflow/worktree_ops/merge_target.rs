@@ -42,8 +42,6 @@ pub(super) fn identity_belongs_to_worker(
     if let Ok(agent) = agent_store.get(token) {
         return worker_name_token_matches(&agent.name, worker) || agent.id == worker;
     }
-    // Or a name that maps to a registered agent whose id equals worker
-    // (rare; worker is almost always a display name).
     if let Ok(agents) = agent_store.list(None) {
         return agents.iter().any(|a| {
             cas_types::task_assignee_matches(Some(token), &a.id, &a.name)
@@ -377,9 +375,6 @@ pub(super) fn effective_task_merge_target(
             if let Some(lane) =
                 epic_lane_bypassed_by_trunk_target(task, epic, &target.branch, &trunk)
             {
-                // cas-7305: `task update target_branch=<trunk>` pins the
-                // target, so it is the supervisor's choice, not a stale
-                // standalone default. The merge still reports its trunk push.
                 let explicit = task.deliverables.work_target_pinned;
                 if !allow_trunk && !explicit {
                     return Err(McpError {
@@ -495,8 +490,6 @@ pub fn resolve_system_b_merge_target(
         );
     }
 
-    // No task_id: infer only from current assignee tasks. Session focus is a
-    // display concern and must never redirect code (cas-b86e).
     let all_tasks = task_store.list(None).map_err(|e| McpError {
         code: ErrorCode::INTERNAL_ERROR,
         message: Cow::from(format!("Failed to list tasks for merge target: {e}")),
@@ -504,12 +497,8 @@ pub fn resolve_system_b_merge_target(
     })?;
 
     let trunk = trunk();
-    let mut assignee_epic_branches: Vec<(String, String, String)> = Vec::new(); // epic, branch, task
-    // cas-c85e: epic children whose declared target is trunk, not the epic lane.
-    // task, epic, lane, and whether a supervisor explicitly retargeted it (cas-7305)
+    let mut assignee_epic_branches: Vec<(String, String, String)> = Vec::new();
     let mut trunk_pinned_children: Vec<(String, String, String, bool)> = Vec::new();
-    // Branches reached through an epic's own lane; only these may be receipted
-    // as "epic branch" (cas-c85e).
     let mut epic_lane_branches: std::collections::BTreeSet<String> =
         std::collections::BTreeSet::new();
     let mut standalone_tasks: Vec<String> = Vec::new();
@@ -524,8 +513,6 @@ pub fn resolve_system_b_merge_target(
         if !assignee_task_is_merge_relevant(task.status) {
             continue;
         }
-        // P2: surface get_parent_epic errors; reject branchless parents —
-        // never silently fall through to trunk/focus (cas-0b32 review).
         let parent = if task.task_type == cas_types::TaskType::Epic {
             Ok(Some(task.clone()))
         } else {
@@ -603,9 +590,6 @@ pub fn resolve_system_b_merge_target(
         });
     }
 
-    // Any branchless active parent is a hard reject — even when another
-    // parent has a branch (mixed case must not silently pick the branchful
-    // one; cas-0b32 second-review residual AC).
     if !branchless_parent_epics.is_empty() {
         let branchful = if assignee_epic_branches.is_empty() {
             String::new()
@@ -632,9 +616,6 @@ pub fn resolve_system_b_merge_target(
         });
     }
 
-    // cas-c85e (GH #997): an epic child that still declares trunk would
-    // bypass its epic's lane (and its PR/CI gate). Never take that silently.
-    // cas-7305: a supervisor's explicit retarget to trunk is not stale.
     if trunk_pinned_children.iter().any(|(_, _, _, explicit)| !explicit) && !allow_trunk {
         let list = trunk_pinned_children
             .iter()
@@ -655,7 +636,6 @@ pub fn resolve_system_b_merge_target(
         });
     }
 
-    // Dedup by branch name for uniqueness checks.
     let unique_branches: Vec<String> = {
         let mut seen = std::collections::BTreeSet::new();
         assignee_epic_branches
@@ -677,8 +657,6 @@ pub fn resolve_system_b_merge_target(
             .map(|(_, _, task)| task.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        // cas-c85e: name the destination for what it is. Trunk is never an
-        // "epic branch", and a task-declared lane is a task WorkTarget.
         let pinned = trunk_pinned_children
             .iter()
             .filter(|(task, _, _, _)| task_ids.split(", ").any(|id| id == task))

@@ -106,9 +106,6 @@ fn format_index_counts(
 }
 
 impl CasCore {
-    // ========================================================================
-    // System Tools (5)
-    // ========================================================================
 
     /// Get session context
     pub async fn cas_context(
@@ -129,7 +126,6 @@ impl CasCore {
                 .context_limit()
         });
 
-        // Create a minimal HookInput for context building
         let hook_input = HookInput {
             model: None,
             from_model: None,
@@ -423,7 +419,6 @@ impl CasCore {
             })
             .unwrap_or_default();
 
-        // Auto-detect branch for worktree scoping
         let branch = self.current_worktree_branch();
 
         let entry = Entry {
@@ -479,9 +474,6 @@ impl CasCore {
         )))
     }
 
-    // ========================================================================
-    // Additional Memory Tools
-    // ========================================================================
 
     /// Set memory tier
     pub async fn cas_set_tier(
@@ -508,9 +500,6 @@ impl CasCore {
         Ok(Self::success(format!("Set {} to {:?} tier", req.id, tier)))
     }
 
-    // ========================================================================
-    // Additional System Tools
-    // ========================================================================
 
     /// Run diagnostics
     pub async fn cas_doctor(&self) -> Result<CallToolResult, McpError> {
@@ -518,7 +507,6 @@ impl CasCore {
         let mut issues = Vec::new();
         let mut expected_index = StoreBackedIndexCounts::default();
 
-        // Check store
         match self.open_store() {
             Ok(store) => match store.list() {
                 Ok(entries) => {
@@ -544,7 +532,6 @@ impl CasCore {
             checks.push("Memory decay: last cycle unavailable (daemon not running)".to_string());
         }
 
-        // Check task store
         match self.open_task_store() {
             Ok(store) => match store.list(None) {
                 Ok(tasks) => {
@@ -559,7 +546,6 @@ impl CasCore {
             Err(e) => issues.push(format!("Task store open failed: {e}")),
         }
 
-        // Check rule store
         match self.open_rule_store() {
             Ok(store) => match store.list() {
                 Ok(rules) => {
@@ -574,7 +560,6 @@ impl CasCore {
             Err(e) => issues.push(format!("Rule store open failed: {e}")),
         }
 
-        // Check skill store
         match self.open_skill_store() {
             Ok(store) => match store.list(None) {
                 Ok(skills) => {
@@ -589,7 +574,6 @@ impl CasCore {
             Err(e) => issues.push(format!("Skill store open failed: {e}")),
         }
 
-        // Check search index
         match self.open_search_index() {
             Ok(search) => {
                 let mut indexed = StoreBackedIndexCounts::default();
@@ -672,7 +656,6 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let task_store = self.open_task_store()?;
 
-        // Get the task
         let task = task_store.get(&req.task_id).map_err(|e| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!("Task not found: {e}")),
@@ -683,10 +666,8 @@ impl CasCore {
         let mut tokens_used = 0usize;
         let max_tokens = req.max_tokens;
 
-        // Estimate tokens helper
         let estimate = |s: &str| s.len().div_ceil(4);
 
-        // 1. Task header with full details
         let header = format!(
             "# Task: {}\n\n**ID:** {}\n**Type:** {:?}\n**Priority:** {}\n**Status:** {:?}\n",
             task.title,
@@ -698,7 +679,6 @@ impl CasCore {
         context_parts.push(header.clone());
         tokens_used += estimate(&header);
 
-        // 2. Task description (if exists)
         if !task.description.is_empty() {
             let desc = format!("## Description\n\n{}\n", task.description);
             if tokens_used + estimate(&desc) < max_tokens {
@@ -707,7 +687,6 @@ impl CasCore {
             }
         }
 
-        // 3. Task notes (valuable working context)
         if !task.notes.is_empty() {
             let notes = format!("## Working Notes\n\n{}\n", task.notes);
             if tokens_used + estimate(&notes) < max_tokens {
@@ -716,7 +695,6 @@ impl CasCore {
             }
         }
 
-        // 4. Dependencies (blocking tasks)
         if let Ok(deps) = task_store.get_dependencies(&task.id) {
             if !deps.is_empty() {
                 let mut dep_section = "## Dependencies\n\n".to_string();
@@ -735,7 +713,6 @@ impl CasCore {
             }
         }
 
-        // 5. Related applicable memories (if enabled and budget allows)
         if req.include_memories
             && tokens_used < max_tokens.saturating_sub(200)
             && let Ok(search) = self.open_search_index()

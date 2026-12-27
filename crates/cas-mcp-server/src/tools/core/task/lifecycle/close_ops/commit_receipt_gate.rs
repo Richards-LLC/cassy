@@ -3,16 +3,6 @@ use super::*;
 
 pub use cas_landing::landed_commit::{commit_is_merged_into_parent, find_squash_tree_match};
 
-// ---------------------------------------------------------------------------
-// cas-8f8f: epic-close per-child merge-state gate + diagnostic
-// ---------------------------------------------------------------------------
-
-/// One row in the epic_status diagnostic / epic-close gate report.
-///
-// ---------------------------------------------------------------------------
-// cas-ee2b: zero-commit close gate (case 3)
-// ---------------------------------------------------------------------------
-
 /// Outcome of the cas-ee2b zero-commit ambiguity gate (case 3).
 #[derive(Debug)]
 pub enum ZeroCommitCloseOutcome {
@@ -325,12 +315,6 @@ pub fn validate_task_commit_receipt(
         .trim()
         .parse::<i64>()
         .map_err(|_| "git returned an invalid commit timestamp".to_string())?;
-    // cas-9596 (GH #82 step 6): an administrative restart — supervisor clears a
-    // note, worker re-`start`s, no new commits — moves the work-cycle bound past
-    // a delivery that is already merged and ancestry-verified above. That
-    // receipt is still this task's own work, so the cycle bound yields when the
-    // commit is attributable to the task and postdates the task itself. A
-    // foreign commit, or one older than the task, is still refused.
     let earliest_allowed = window.not_before.timestamp() - COMMIT_RECEIPT_CLOCK_SKEW_SECS;
     let mut prior_cycle_basis = None;
     if commit_epoch < earliest_allowed {
@@ -1051,7 +1035,6 @@ pub(super) fn resolve_merge_evidence(
     commit_receipt: Option<&str>,
     commit_receipt_window: Option<&TaskCommitReceiptWindow>,
 ) -> Option<ZeroCommitCloseOutcome> {
-    // cas-127f: merge-satisfied — parked tip is now on the parent.
     if let Some(anchor) = factory_branch_anchor {
         if delivery_is_proven_on_parent(worker_worktree_path, anchor, parent_branch, Some(task_id)) {
             return Some(ZeroCommitCloseOutcome::Proceed);
@@ -1153,23 +1136,16 @@ pub fn check_zero_commit_close(
     commit_receipt_window: Option<&TaskCommitReceiptWindow>,
 ) -> ZeroCommitCloseOutcome {
     // gate[G-82 park integrity]: Zero-commit / no-diff ambiguity on a code task
-    // Not a code-expecting task type → no ambiguity.
     if !matches!(
         task_type,
         TaskType::Bug | TaskType::Feature | TaskType::Task
     ) {
         return ZeroCommitCloseOutcome::Proceed;
     }
-    // execution_note is set → worker explicitly signalled the no-code intent.
     if execution_note.is_some() {
         return ZeroCommitCloseOutcome::Proceed;
     }
-    // Count commits: if > 0, this MAY be case 1 (docs-only) — but it can
-    // also be a sync-only merge/fast-forward-forced commit (cas-9eae
-    // "sync ≠ work"): `git merge --no-ff <parent>` on a branch with no
-    // unique work produces a commit that advances the count while
-    // contributing an empty diff. "Did HEAD move / is there a commit" is
-    // not sufficient; require an actual non-empty diff vs `parent_branch`.
+    // `git merge --no-ff <parent>` can create a commit on a branch with no unique work.
     let commit_count = count_worker_branch_commits(worker_worktree_path, parent_branch);
     if commit_count > 0 {
         let has_diff = !get_worker_diff_stat(worker_worktree_path, parent_branch)
@@ -1178,16 +1154,6 @@ pub fn check_zero_commit_close(
         if has_diff {
             return ZeroCommitCloseOutcome::Proceed;
         }
-        // Case 3b: commit(s) exist but the diff vs parent is empty — a
-        // sync/merge-only close.
-        //
-        // cas-cab3 (GH #128): "sync-only" is ALSO the shape of a successful
-        // post-merge close. Once the supervisor merges the factory branch and
-        // the worker syncs with the epic tip, the branch legitimately holds
-        // nothing but a zero-diff merge commit — the work is in the parent,
-        // which is where it belongs. Consult the merge evidence (anchor /
-        // receipt) FIRST, exactly as the zero-commit path below does; the
-        // heuristic only decides the cases evidence cannot.
         if let Some(outcome) = resolve_merge_evidence(
             worker_worktree_path,
             task_id,
@@ -1251,7 +1217,6 @@ pub fn check_zero_commit_close(
     ) {
         return outcome;
     }
-    // Case 3: ambiguous zero-commit close.
     let task_type_str = format!("{task_type:?}").to_lowercase();
     let wt_display = worker_worktree_path.display();
     ZeroCommitCloseOutcome::AmbiguousCodeTask(crate::gates::tag("G-82", format!(

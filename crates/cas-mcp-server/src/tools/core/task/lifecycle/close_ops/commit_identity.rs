@@ -154,7 +154,7 @@ pub(crate) struct UncommittedEntry {
 ///   * If the worker *did* intend to commit them, they would have run
 ///     `git add` first, which promotes them to the `A ` status and the
 ///     gate catches them.
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(crate) fn check_uncommitted_work(project_root: &std::path::Path) -> Vec<UncommittedEntry> {
     clean_tree_receipt(project_root).tracked_dirty
 }
@@ -192,7 +192,7 @@ pub(crate) struct CleanTreeReceipt {
 impl CleanTreeReceipt {
     /// True only when git actually answered and reported no tracked changes.
     /// An unavailable receipt is NOT clean — it is unknown.
-    #[cfg(test)] // cas-38e7: test-only delegate to the live gate
+    #[cfg(test)]
     pub(crate) fn is_clean(&self) -> bool {
         self.unavailable.is_none() && self.tracked_dirty.is_empty()
     }
@@ -206,7 +206,7 @@ impl CleanTreeReceipt {
     /// This is the "everything the old code passed over in silence" path:
     /// an unavailable check, stray untracked files, and a HEAD that is not
     /// the commit the worker claims to have delivered.
-    #[cfg(test)] // cas-38e7: test-only delegate to the live gate
+    #[cfg(test)]
     pub(crate) fn discrepancy_note(&self, claimed_commit: Option<&str>) -> Option<String> {
         self.discrepancy_note_with_provenance(claimed_commit, &ReceiptProvenance::Unknown)
     }
@@ -268,8 +268,6 @@ impl CleanTreeReceipt {
 
         if let Some(claimed) = claimed_commit.map(str::trim).filter(|c| !c.is_empty()) {
             match self.head.as_deref() {
-                // cas-8aba: the receipt carries this worker's tip and is
-                // integrated — that is delivery evidence, not divergence.
                 Some(_) if provenance.is_merge_of_worker_tip() => {}
                 Some(head) if !commit_ids_match(head, claimed) => {
                     parts.push(format!(
@@ -385,11 +383,9 @@ pub(crate) fn classify_commit_receipt(
     else {
         return ReceiptProvenance::Unknown;
     };
-    // 1. Does the receipt actually carry this worker's work?
     if !git_commit_is_ancestor(worker_worktree, head, &resolved) {
         return ReceiptProvenance::Unknown;
     }
-    // 2. Is it integrated? Prefer naming the target ref it landed on.
     let target = target_branch.trim();
     let candidates = [target.to_string(), format!("origin/{target}")];
     for candidate in candidates.iter().filter(|c| !c.trim().is_empty()) {

@@ -28,16 +28,11 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
         agent.metadata.insert("clone_path".to_string(), path);
     }
 
-    // Persist the supervisor's own CLI, never its default worker harness.
-    // This is additive evidence for cross-process recipient rendering.
     if agent.role == AgentRole::Supervisor {
         if let Ok(cli) = std::env::var("CAS_FACTORY_SUPERVISOR_CLI") {
             agent
                 .metadata
                 .insert("supervisor_cli".to_string(), cli.clone());
-            // Capture this process's selector while registering. A hub serves
-            // several accounts and must never substitute its own environment.
-            // Remove old provider evidence if a registered role changes CLI.
             agent.metadata.remove("supervisor_account_dir");
             agent.metadata.remove("supervisor_account_harness");
             let selector = match crate::harness_policy::parse_harness(&cli) {
@@ -69,14 +64,11 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
                 }
             }
         }
-        // cas-8604: New session's home gateway carries this supervisor; the catalog shows it.
         if std::env::var(cas_mux::gateway::TRANSPORT_ENV).is_ok_and(|route| route == "gateway") {
             agent.metadata.insert("supervisor_transport".into(), "gateway".into());
         }
     }
 
-    // Never reset a native /model observation to the original launch recipe
-    // during repeated MCP registration, SessionStart or compaction.
     if let Some(prefix) = crate::agent_model::metadata_prefix(agent.role) {
         for suffix in ["model", "effort"] {
             if !agent.metadata.contains_key(&format!("{prefix}_{suffix}_observed"))
@@ -104,13 +96,6 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
         return;
     }
 
-    // cas-058f (EPIC cas-8888 Phase 4): persist which harness this worker
-    // runs so a separate process (`cas factory is-wedged`/`kill`, which only
-    // has the agent-store row to go on) can pick the right transcript
-    // resolver. Same env var `worker_harness_from_env` (harness_policy.rs)
-    // reads in-process for tool-prefix selection — this just also writes it
-    // to the durable agent record, mirroring the worker_model/worker_effort
-    // pattern above.
     if let Ok(cli) = std::env::var("CAS_FACTORY_WORKER_CLI") {
         agent.metadata.insert("worker_cli".to_string(), cli);
     }
@@ -120,7 +105,6 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
             .insert("worker_account_dir".to_string(), account_dir);
     }
     let launch_value = |key| std::env::var(key).ok().filter(|value| !value.trim().is_empty());
-    // cas-d3d9: the lane this spawn resolved from, for turn spend to carry.
     let lane = launch_value("CAS_FACTORY_WORKER_LANE");
     if let Some(lane) = &lane {
         agent.metadata.insert("worker_lane".to_string(), lane.clone());
@@ -145,7 +129,6 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
     if let Ok(transport) = std::env::var(cas_mux::gateway::TRANSPORT_ENV) {
         agent.metadata.insert("worker_transport".to_string(), transport);
     }
-    // cas-f157: which tasks this launch's sandbox profile grants.
     crate::worker_sandbox_profile::record_launched_tasks(agent);
 }
 
@@ -202,7 +185,6 @@ pub fn ensure_factory_process_owner(
         Err(crate::store::StoreError::NotFound(_)) => return Ok(()),
         Err(error) => return Err(error),
     };
-    // SessionStart supplies the harness itself and no incoming parent.
     let reconnect = prior.role == AgentRole::Supervisor && incoming_ppid.is_some();
     if reconnect && (!prior.is_alive() || !same_factory_session(prior.factory_session.as_deref()))
     {
@@ -222,9 +204,7 @@ pub fn ensure_factory_process_owner(
             .get(PPID_STARTTIME_KEY)
             .and_then(|value| value.parse().ok())
             .is_some_and(|starttime| pid_matches_fingerprint(pid, starttime))
-            // Legacy/unknown harness names (including OpenCode) may have no
-            // parent stamp. The live fingerprinted MCP child can still prove
-            // its exact current parent, without trusting a bare/recycled PPID.
+            // Legacy harness registrations, including OpenCode, may lack a parent stamp.
             || (!prior.metadata.contains_key(PPID_STARTTIME_KEY)
                 && verified
                 && prior.pid.and_then(crate::agent_id::get_parent_of_pid) == Some(pid))
@@ -238,8 +218,6 @@ pub fn ensure_factory_process_owner(
     {
         return Ok(());
     }
-    // A matching process above owns this identity even after a hostname
-    // change. Only a non-matching caller can be refused as another machine.
     if prior
         .machine_id
         .as_deref()
@@ -265,8 +243,6 @@ pub fn ensure_factory_process_owner(
     {
         return Ok(());
     }
-    // A provisioned row with no process yet can bind its first MCP. Once it
-    // had an owner, losing the backend never establishes a new owner's rights.
     if reconnect && prior.pid.is_none() && prior.ppid.is_none() && prior.machine_id.is_none() {
         return Ok(());
     }
@@ -308,9 +284,6 @@ pub(crate) fn prepare_registration(
         && prior.role == agent.role
         && let Some(prefix) = crate::agent_model::metadata_prefix(agent.role)
     {
-        // cas-9153: a re-registration from a process that lacks the launch
-        // recipe (a hook or `cas` command in the pane) keeps the original
-        // spawn's harness, model, effort and account instead of erasing them.
         if agent.role == AgentRole::Worker {
             for key in [
                 "worker_cli",
@@ -432,15 +405,8 @@ pub fn register_session_start_agent(
     )
 }
 
-/// `caller_env` is false when this process is not the registering harness:
-/// the daemon that owns `.cas/daemon.sock` receives every agent's SessionStart,
-/// and its environment is its own pane's launch recipe. Stamping that recipe on
-/// another agent's row turned a Codex worker into `cli=claude` on a Claude
-/// account (cas-24f3). The hook already registered with its own environment.
-///
-/// `notified` is true for that socket message. The hook commits the start
-/// before it sends one, so the message can be handled after the session it
-/// announced has ended: it is never a second start of a supervisor.
+/// The daemon socket receives SessionStart from every harness, so notified starts must not use the daemon environment.
+/// Claude Code runs SessionStart again after /clear, and its delayed socket notice can arrive after SessionEnd.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn register_session_start_identity(
     cas_root: &std::path::Path,
@@ -455,18 +421,12 @@ pub(super) fn register_session_start_identity(
 ) -> crate::store::Result<(Agent, bool)> {
     let configured_role = agent_role.and_then(AgentRole::named);
     let requested_worker = configured_role == Some(AgentRole::Worker);
-    // cas-ec5f (GH #1215): a supervisor's `/clear` keeps its row (see
-    // `cleanup_agent_leases_for_end`), so its post-clear SessionStart must
-    // rebind that row by live PID and name rather than mint a second identity.
+    // Claude Code invokes SessionStart after /clear in the same harness process.
     let rebind_role = match configured_role {
         Some(role @ (AgentRole::Worker | AgentRole::Supervisor)) => Some(role),
         _ => None,
     };
     let reusable = if let Some(rebind_role) = rebind_role {
-        // clear_context records the post-reset transcript id on the existing
-        // worker row before Claude emits SessionEnd for the old session.  This
-        // exact correlation is stronger than a name/PID hint and also works
-        // when the new hook does not provide a name.
         store
             .get_by_cc_session_id(session_id)
             .ok()
@@ -487,18 +447,10 @@ pub(super) fn register_session_start_identity(
                         {
                             return false;
                         }
-                        // A supervisor row whose session end was recorded is a
-                        // retired predecessor awaiting cleanup: its successor
-                        // takes a new identity and the handoff (cas-9735).
                         if supervisor_session_ended(cas_root, existing).unwrap_or(true) {
                             return false;
                         }
 
-                        // Socket registration records the Claude Code PID directly.
-                        // Eager MCP registration records the MCP process and the
-                        // Claude Code PID as its parent. Both describe the same
-                        // durable worker identity, but the direct form can use its
-                        // stronger start-time fingerprint check.
                         existing.pid == Some(cc_pid)
                             && matches!(
                                 evaluate_liveness(existing, pid_alive, pid_matches_fingerprint),
@@ -513,11 +465,6 @@ pub(super) fn register_session_start_identity(
     };
 
     let reused = reusable.is_some();
-    // The hook commits its own registration before it notifies the socket.
-    // The daemon reads a supervisor's committed row and never writes it: a
-    // write after that session's terminal end would begin an epoch no harness
-    // started. It also reads another harness's row of any role, because its
-    // environment would replace the factory and launch metadata.
     if notified {
         let id = reusable.as_ref().map_or(session_id, |existing| existing.id.as_str());
         let committed = match store.get(id) {
@@ -525,8 +472,6 @@ pub(super) fn register_session_start_identity(
             Err(crate::store::StoreError::NotFound(_)) => None,
             Err(error) => return Err(error),
         };
-        // A stamped supervisor's start carries no role, and its end deletes
-        // the row: the end receipt is then the only record of what it was.
         let supervisor = configured_role == Some(AgentRole::Supervisor)
             || match &committed {
                 Some(row) => row.role == AgentRole::Supervisor,
@@ -539,8 +484,6 @@ pub(super) fn register_session_start_identity(
                 && row.is_alive()
                 && row.pid == Some(cc_pid)
                 && row.cc_session_id.as_deref() == Some(session_id)
-                // The recorded PID may have exited or been recycled, and a
-                // failed cleanup can leave an ended row active.
                 && (!supervisor
                     || (matches!(
                         evaluate_liveness(&row, pid_alive, pid_matches_fingerprint),
@@ -562,14 +505,9 @@ pub(super) fn register_session_start_identity(
         .or_else(|| agent_name.map(str::to_owned))
         .unwrap_or_else(friendly_names::generate);
     let mut agent = reusable.unwrap_or_else(|| Agent::new(session_id.to_string(), name.clone()));
-    // A matched row owns the durable worker name.  In particular, do not let
-    // a missing/generic post-reset hook hint rename the row that still owns
-    // the worker's task leases.
     if !reused {
         agent.name = name;
     }
-    // An explicit start ends the epoch a transport recovery carried over,
-    // so a SessionEnd still in flight for that epoch cannot retire this one.
     let recovered = agent.metadata.remove("recovered_session_end").is_some();
     if agent.status == AgentStatus::Shutdown || recovered {
         agent.registered_at = Utc::now();
@@ -603,8 +541,6 @@ pub(super) fn register_session_start_identity(
         }
     }
 
-    // A failed delete/shutdown, revive, or automatic upsert can leave an
-    // active row for an ended incarnation. Its status is not a resume receipt.
     let ended = match store.get(&agent.id) {
         Ok(prior) => (recovered || prior.metadata.contains_key("recovered_session_end")
             || supervisor_session_ended(cas_root, &prior)?
@@ -615,9 +551,6 @@ pub(super) fn register_session_start_identity(
         Err(_) => None,
     };
     let mut persisted = register_with_role_reconciliation(store, &agent, configured_role)?;
-    // The registering write already took a new epoch where it dropped a
-    // recovery marker or replaced a recorded end. This covers an end only the
-    // Cloud queue knows: the epoch must move even when the clock did not.
     if let Some(epoch) = ended.filter(|epoch| persisted.registered_at <= *epoch) {
         let read = persisted.clone();
         persisted.registered_at = Utc::now().max(epoch + chrono::Duration::milliseconds(1));

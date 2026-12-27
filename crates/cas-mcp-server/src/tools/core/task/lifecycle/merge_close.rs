@@ -146,8 +146,6 @@ impl CassyMergeClose {
                 format!("\nCassy closed task {task_id} after the published merge; {notice}.")
             }
             Self::AlreadyClosed => format!("\nTask {task_id} was already closed."),
-            // cas-46ea: the verification gate is Cassy's own next hop, not a
-            // worker turn; say so where the supervisor reads the merge.
             Self::Held(text) if text.contains("VERIFICATION REQUIRED") => format!(
                 "\nCassy close of {task_id} is waiting on its verification dispatch. Run the verifier on it; \
                  a PASS closes {task_id} and a FAIL returns it to the worker. Do not message the worker.\n{text}"
@@ -324,7 +322,6 @@ impl CasCore {
             let agents = crate::store::open_agent_store(&self.cas_root).map_err(|e| e.to_string())?;
             let session = super::supervisor_push::resolve_lifecycle_factory_session(
                 agents.as_ref(), task.assignee.as_deref().unwrap_or("cassy"));
-            // GH #2485: a peer's delivery is its own supervisor's notice.
             let Some(recipient) = crate::supervisor_notices::delivery_recovery_recipient(
                 &self.cas_root, task, session.as_deref(),
             ).map_err(|e| e.to_string())? else { return Ok(None) };
@@ -454,7 +451,6 @@ impl CasCore {
         {
             tracing::warn!(%task_id, %error, "lease release after Cassy lane park failed");
         }
-        // cas-e9d6: the worker just lost its lease; tell it why, once.
         if let Err(error) = super::supervisor_push::queue_merged_lane_parked_notice(
             &self.cas_root,
             &parked,
@@ -543,8 +539,6 @@ impl CasCore {
             stranded_branch_override: None, supervisor_override: None, search_manifest: None, commit_receipt: None,
         };
         let close = crate::async_runtime::heap_future(|| self.cas_task_close(Parameters(request)));
-        // GH #2383: the verifier recorded the verdict; Cassy closes for the
-        // dispatch owner, which is the train owner a train delivery requires.
         let owner = latest.as_ref().map(|dispatch| dispatch.owner_agent_id.clone()).unwrap_or_default();
         let result = super::close_ops::as_verdict_owner_close(owner, close).await;
         let text = match result {
@@ -659,7 +653,6 @@ impl CasCore {
             supervisor_override: None,
             search_manifest: None,
             commit_receipt: task.deliverables.factory_branch_anchor.clone().or_else(|| {
-                // GH #1641: a PR merge recorded no anchor; close on the resolved delivery.
                 let (repo, target) = crate::qa_batch::task_context(&self.cas_root, &task).ok()?;
                 crate::qa_batch::resolved_delivery_anchor(&repo, &task, &target)
             }),
@@ -719,8 +712,6 @@ impl CasCore {
             Ok(None) => "no live assigned worker to notify".to_string(),
             Err(error) => format!("worker notice failed: {error}"),
         } };
-        // cas-43d2: the supervisor reads this receipt; a record that failed
-        // after the close committed belongs in it, not only in a warn log.
         for failure in unrecorded {
             notice.push_str(&format!("; NOT RECORDED: {failure}"));
         }
@@ -879,7 +870,6 @@ impl CasCore {
                     continue;
                 }
             };
-            // cas-bc15: after request_changes the retired anchor is the delivery.
             let anchor = crate::qa_batch::resolved_delivery_anchor(&repo, &task, &target).unwrap_or_default();
             let verdict = match crate::qa_batch::satisfying_release_verdict(&self.cas_root, &task, &repo, &target, &anchor) {
                 Ok(Some(verdict)) => Some(verdict),
@@ -1172,7 +1162,6 @@ pub mod tests {
 
     #[test]
     fn batch_hold_note_is_bounded_and_not_a_bundle_citation_cas_dd05() {
-        // Condensed cas-6faf refusal and command hint with a fixture artifact root.
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();

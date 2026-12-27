@@ -101,9 +101,6 @@ async fn merged_amendment_reopens_and_reassigned_worker_can_start() {
     .expect("merged amendment has a sanctioned exit");
     assert_eq!(outcome.boundary, cas_store::RequestChangesBoundary::Merged);
 
-    // Model the supervisor's explicit reassignment after the audited
-    // reopen, then prove the replacement worker reaches InProgress via
-    // the real MCP start handler rather than a forced status update.
     let mut reopened = task_store.get(&task.id).expect("reopened task");
     assert_eq!(reopened.status, TaskStatus::Open);
     assert_eq!(reopened.assignee.as_deref(), Some("original-worker"));

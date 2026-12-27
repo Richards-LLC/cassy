@@ -170,13 +170,6 @@ pub fn render_close_diff_stat(
     window: Option<&TaskCommitReceiptWindow>,
     explicit_receipt: Option<&str>,
 ) -> String {
-    // cas-0908: when an explicit commit_receipt is provided, use it to filter
-    // and augment the identity's known_commits. This fixes the contaminated-
-    // anchor bug where MERGE REQUIRED on a shared lane captures a sibling's
-    // commit as the anchor. The receipt represents THIS task's delivery point;
-    // any known_commit that is NOT an ancestor of (or equal to) the receipt is
-    // contamination from a sibling's later work and must be excluded.
-    //
     // The receipt also joins known_commits so that multi-commit tasks work
     // correctly: all commits attributable to this task (via task_id in message
     // OR via ancestry to the receipt) are included in the range.
@@ -192,13 +185,11 @@ pub fn render_close_diff_stat(
                 .iter()
                 .chain(&window.identity.superseded_commits)
                 .filter(|known| {
-                    // Keep if it's the receipt itself or an ancestor of the receipt.
                     known.trim().eq_ignore_ascii_case(full_sha.trim())
                         || git_commit_is_ancestor(repo_path, known, &full_sha)
                 })
                 .cloned()
                 .collect();
-            // Add the receipt if not already present.
             let mut filtered_commits = filtered_commits;
             if !filtered_commits
                 .iter()
@@ -222,7 +213,6 @@ pub fn render_close_diff_stat(
             });
             augmented_window.as_ref()
         } else {
-            // Receipt resolution failed — use original window.
             Some(window)
         }
     } else {

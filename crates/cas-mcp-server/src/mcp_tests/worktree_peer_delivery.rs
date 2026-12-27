@@ -51,8 +51,6 @@ fn pushed_identity_merge_uses_live_tip_without_an_anchor() {
     }
 }
 
-/// cas-a13b: a worker that kept working while parked (commits ahead of the pushed
-/// tip, tracked and untracked files unsaved) must not refuse the approved merge.
 #[test]
 fn approved_tip_merges_over_a_worker_checkout_that_kept_working_cas_a13b() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -105,12 +103,6 @@ fn approved_tip_merges_over_a_worker_checkout_that_kept_working_cas_a13b() {
     assert!(told.iter().any(|prompt| prompt.target == "worker" && prompt.prompt.contains(&side)), "{told:?}");
 }
 
-/// cas-06f53, replaying cas-6a3e at 8:08 PM ET Nov 7: the pre-merge path
-/// merged the delivery and moved the worker's local branch to the merged
-/// target, then request-changes reopened the task with its anchor declined
-/// and its start base at the merged tip. Local and origin tips differ, yet
-/// both are in the target: already merged, not unresolved. A new unpushed
-/// commit on top is still a real tip conflict.
 #[test]
 fn an_already_merged_delivery_resolves_as_merged_cas_06f53() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -130,8 +122,6 @@ fn an_already_merged_delivery_resolves_as_merged_cas_06f53() {
     git(&repo, &["add", "purge.rs"]);
     git(&repo, &["commit", "-qm", "test(cas-6a3e): assert ids"]);
     git(&repo, &["push", "-q", "origin", branch]);
-    // The pre-merge path merges the delivery and moves the worker branch
-    // to the merged target; origin keeps the delivered tip.
     git(&repo, &["checkout", "-q", "main"]);
     git(&repo, &["merge", "-q", "--no-ff", "-m", "merge cas-6a3e", branch]);
     git(&repo, &["push", "-q", "origin", "main"]);
@@ -153,8 +143,6 @@ fn an_already_merged_delivery_resolves_as_merged_cas_06f53() {
         repo_selector: "project:cas-src".into(),
         target_branch: "main".into(),
     };
-    // Reopened by request-changes: in progress, anchor declined, start
-    // base at the merged tip.
     let mut task = cas_types::Task::new("cas-6a3e".into(), "Purge wording pins".into());
     task.status = cas_types::TaskStatus::InProgress;
     task.assignee = Some("warm-cobra-73".into());
@@ -171,8 +159,6 @@ fn an_already_merged_delivery_resolves_as_merged_cas_06f53() {
         resolved.is_some()
     );
 
-    // Another task started on the same reused lane, local at its base and
-    // origin at the prior task's merged tip, has delivered nothing.
     let mut next = task.clone();
     next.id = "cas-0b0e".into();
     assert!(
@@ -183,8 +169,6 @@ fn an_already_merged_delivery_resolves_as_merged_cas_06f53() {
         "a prior task's merged work is not this task's delivery"
     );
 
-    // A freshly started task still at its base (= the target tip), with
-    // nothing pushed, delivered nothing and is never reported as merged.
     let fresh = "factory/warm-cobra-73-cas-fresh";
     git(&repo, &["branch", fresh, "main"]);
     let mut started = task.clone();
@@ -207,10 +191,6 @@ fn an_already_merged_delivery_resolves_as_merged_cas_06f53() {
     );
 }
 
-/// GH #2103 (G-96), replaying two prowl deliveries: this machine merged a
-/// peer delivery once (leaving a local ref at the parked tip T1), the task
-/// was returned and the peer pushed T2 on top. The stale local ref is an
-/// ancestor of the live origin tip: follow it. Real divergence still refuses.
 #[test]
 fn a_stale_local_ref_behind_the_live_origin_tip_is_followed_gh_2103() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -232,7 +212,6 @@ fn a_stale_local_ref_behind_the_live_origin_tip_is_followed_gh_2103() {
     git(&repo, &["commit", "-qm", "fix(cas-2103): first park"]);
     git(&repo, &["push", "-q", "origin", branch]);
     git(&repo, &["checkout", "-q", "main"]);
-    // The peer reworks and re-parks at T2 on origin.
     let publisher = dir.path().join("peer");
     git(dir.path(), &["clone", "-q", "-b", branch, origin.to_str().unwrap(), publisher.to_str().unwrap()]);
     std::fs::write(publisher.join("two.rs"), "second\n").unwrap();
@@ -265,7 +244,6 @@ fn a_stale_local_ref_behind_the_live_origin_tip_is_followed_gh_2103() {
         work_target, assignee: "calm-heron-12".into(), branch: branch.into(), base_sha: base,
     });
 
-    // This machine's ref was left at T1 by the earlier merge attempt.
     let stale = git(&repo, &["rev-parse", branch]);
     assert_ne!(stale, reparked);
     let resolved = core.started_task_merge_source(&repo, Some(&task), branch)
@@ -276,7 +254,6 @@ fn a_stale_local_ref_behind_the_live_origin_tip_is_followed_gh_2103() {
     );
     assert_eq!(git(&repo, &["rev-parse", branch]), reparked, "stale ref fast-forwarded");
 
-    // Independent local work is real divergence: refuse and keep it.
     git(&repo, &["checkout", "-q", branch]);
     std::fs::write(repo.join("local.rs"), "local\n").unwrap();
     git(&repo, &["add", "local.rs"]);

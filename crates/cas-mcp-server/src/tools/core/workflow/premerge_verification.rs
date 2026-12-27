@@ -207,9 +207,6 @@ pub fn candidate_preparation_notice(
             .map_err(|e| e.to_string())?;
         let owner = core.get_agent_id().map_err(|e| e.to_string())?;
         let recipient = crate::supervisor_notices::resolve(&agents, Some(&owner), None);
-        // Each failed attempt is its own occurrence: a retry resolves the
-        // same build key, and the idempotent queue dropped every failure
-        // after the first, so the held retry never resolved (GH #2106).
         crate::supervisor_notices::enqueue_with_context(&core.cas_root, &recipient, "premerge_candidate_failed",
             &format!("Merge candidate for {} failed: {}. Resolve the failure, then retry {retry}.", task.id,
                 crate::tools::service::agent_search_system::system::redact_known_credentials(&failure)),
@@ -489,8 +486,7 @@ fn git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .output()
         .map_err(|error| format!("PREMERGE_GIT_IO: git at {}: {error}", repo.display()))?;
     if !output.status.success() {
-        // cas-c5db: `merge-base --is-ancestor` answers "no" with an empty
-        // stderr; name the whole command and its exit so a refusal is actionable.
+        // Git merge-base --is-ancestor exits 1 with no stderr for a non-ancestor.
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let detail = if stderr.is_empty() {
             format!("exited with {} and no stderr", output.status)
@@ -752,8 +748,6 @@ pub fn refresh_review_target_status(
         Ok(None) => return Ok(TargetRefresh::Resolved(local_commit())),
         Err(error) => return Ok(TargetRefresh::FetchFailed(error.to_string())),
     };
-    // cas-bfa8: a train created on another machine has no local branch until
-    // the merge creates it. Origin is then the only copy, so nothing diverges.
     let Ok(local) = git(
         repo,
         &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{target}^{{commit}}")],
@@ -1154,7 +1148,6 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
     }
     ids.into_iter().map(|id| {
         let unavailable = |error: anyhow::Error| format!("Parent plan {} artifact {id} unavailable: {error:#}", parent.id);
-        // Which task owns the ID, if any in scope: an unresolvable mention is context, not a defect.
         let owned = crate::artifacts::proof::lookup_metadata(root, None, &id)
             .map_err(|error| format!("{error:#}"))
             .and_then(|artifact| match tasks.get(&artifact.task_id) {
@@ -1184,7 +1177,6 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
 
 pub fn materialize_parent_plan_artifacts(root: &Path, task: &Task) -> Result<Vec<serde_json::Value>, String> {
     referenced_parent_artifacts(root, task)?.into_iter().map(|artifact| match artifact {
-        // A resolved artifact still proves its bytes before the verifier reads them.
         ParentArtifact::Found { record, local_path } => {
             let (record, path) = match local_path {
                 Some(path) => (record, path),
@@ -1498,17 +1490,11 @@ impl Candidate {
 
     fn standing_on(&self, target: &str) -> Result<Standing, String> {
         let stands = |tree: String| Standing::Stands { target: target.to_string(), tree };
-        // cas-4af9: the approval covers (source tip, candidate tree). A target
-        // move that recomputes the exact reviewed tree, such as a ref fast-
-        // forward or a queue merge of commits the source already carries,
-        // changes no reviewed content, whatever the path overlap says.
         if target == self.target_sha {
             return Ok(stands(self.tree.clone()));
         }
         let tree = match regenerated_merge_tree(&self.repository, target, &self.source_sha) {
             Ok(tree) => tree,
-            // cas-e4d3: a conflict is measured. A regeneration or git failure
-            // says nothing about the delivered patch, so it is not a change.
             Err(error) => return match crate::worktree::GitOperations::new(self.repository.clone())
                 .preflight_merge_conflicts(target, &self.source_sha)
             {
@@ -1529,25 +1515,13 @@ impl Candidate {
             &self.repository,
             &["merge-base", &self.target_sha, &self.source_sha],
         )?;
-        // cas-c5db (cas-c9ec): commits the target gained that the source
-        // already carries are target content, not delivered paths. Deliveries
-        // are measured from the current merge base; target movement stays
-        // measured from the reviewed target (cas-192b0).
         let delivered_base = git(&self.repository, &["merge-base", target, &self.source_sha])?;
-        // cas-9888: the clean merge above is the mechanical re-check. A delivered
-        // file the target also moved keeps its review when the delivered patch,
-        // with its three lines of context, is identical on the reviewed and on
-        // the current target: the moved hunks miss the delivery's own lines.
-        // Only a hunk that reaches them (a conflict was refused above) needs a
-        // new review. Shared docs and hot sources are compared hunk by hunk,
-        // never waived by file.
         let moved = repository_proof::delivery_paths_changed(
             &self.repository, &delivered_base, &self.source_sha, &self.target_sha, target,
         )?;
         for path in &moved {
             let reviewed = path_patch_id(&self.repository, &self.target_sha, &self.tree, &[path.as_str()])?;
             let current = path_patch_id(&self.repository, target, &tree, &[path.as_str()])?;
-            // An empty patch on either side is content the target took: changed (cas-4045).
             if reviewed.is_none() || reviewed != current {
                 return Ok(patch_changed());
             }
@@ -2042,9 +2016,6 @@ impl CasCore {
         else {
             return Ok(());
         };
-        // cas-b811: a parked anchor inside the reviewed source (a correction
-        // pushed after park) is this delivery, as is a landed batch member's
-        // tip that a batch receipt names; any other anchor is not.
         if !task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor| {
             git(&candidate.repository, &["merge-base", "--is-ancestor", anchor, &candidate.source_sha]).is_ok()
         }) && !crate::tools::core::task::lifecycle::close_ops::verified_delivery::batch_landed_anchor_carries_review(
@@ -2226,13 +2197,9 @@ impl CasCore {
             }
             if receipt.repair_cycle == task.deliverables.delivery_cycle { return Ok(None); }
         }
-        // cas-fd7b: recorded failing tests need a class audit, which only the
-        // supervisor's request_changes can name; the hold notice says so.
         if crate::tools::core::task::repair_class::class_audit_gap(&self.cas_root, &task.id).is_some() {
             return Ok(None);
         }
-        // cas-1909: every blocking rejection restarts its owner on the finding;
-        // a dead owner is relaunched. A second rejection still holds.
         let blocking = verdict.is_some_and(|row| row.status == VerificationStatus::Rejected
             && row.issues.iter().any(|issue| issue.severity == IssueSeverity::Blocking));
         if !blocking || !matches!(task.status, TaskStatus::AwaitingMerge | TaskStatus::Blocked)
@@ -2492,9 +2459,6 @@ impl CasCore {
                 });
             let transactional_proof = || receipt.transaction().is_some()
                 && repository_proof::verify_repository_proof(&candidate.proof).is_ok();
-            // cas-e4d3: only a measured change or conflict retires the review.
-            // A re-check that could not be measured keeps it: a pending review
-            // keeps holding the merge, and an approval holds it below.
             let unmeasured = match &standing {
                 Some(Err(error)) if !transactional_proof() => Some(error.clone()),
                 _ => None,
@@ -2541,8 +2505,6 @@ impl CasCore {
                 ) && self.emit_premerge_review_handoff(task, dispatch)?.is_some()
                     && dispatch.state == cas_types::VerificationDispatchState::Pending
                 {
-                    // GH #2023: a retry after a failed attempt starts one
-                    // replacement; say so rather than "finish this verdict".
                     let mut error = premerge_verification_refusal(format!(
                         "task {}: merge held on verification dispatch {}. An automatic verifier replacement is scheduled on this exact dispatch. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier",
                         task.id, dispatch.id
@@ -2562,8 +2524,6 @@ impl CasCore {
                         task.id,
                     )));
                 }
-                // GH #2405: an expired hold names the supervisor's route; the
-                // retry already tried to reclaim it.
                 let live = dispatch.deadline_at > chrono::Utc::now();
                 let route = if live {
                     String::new()
@@ -2632,9 +2592,6 @@ impl CasCore {
             )));
         }
         let tests = test_receipts::require(self, task, repo, source, target)?;
-        // cas-c896 / cas-80a2: bounded preparation or a failed build (including
-        // a conflict first observed during preparation) must not retire the
-        // prior dispatch before the caller handles recovery.
         let candidate = self.build_verification_candidate(
             task,
             repo,
@@ -2698,9 +2655,6 @@ impl CasCore {
         if let Err(error) = carryover::record_scope(&self.cas_root, task, &candidate) {
             tracing::warn!(task_id = %task.id, %error, "plan scope not recorded; a merge-only re-park will dispatch a new review");
         }
-        // GH #2837: the merge after approval runs the production batch-QA gate
-        // on this candidate. Name it now so the browser walk is staffed while
-        // the review runs, not after the approved merge is refused.
         let release_walk_owns = task.task_type != cas_types::TaskType::Epic
             && crate::qa_batch::production::release_owns_visual(&self.cas_root);
         let batch_qa = (!release_walk_owns).then(|| crate::qa_batch::production::admit(&self.cas_root, repo, target,
@@ -2780,10 +2734,6 @@ impl CasCore {
         digest: String,
         inherited_supervisor_call: Option<InheritedSupervisorCall>,
     ) -> Result<Candidate, McpError> {
-        // Coalescing only schedules work. The unchanged builder's resolved
-        // source/target/context key and file lock still own immutable authority.
-        // cas-2c75: key on the resolved SHAs, so a retry after the target
-        // moves never joins a build for the old target.
         let source_sha = git(repo, &["rev-parse", source]).map_err(fail)?;
         let target_sha = review_target_for_mode(repo, target, task.delivery_mode).map_err(fail)?;
         let identity = serde_json::to_vec(&(&self.cas_root, &task.id,

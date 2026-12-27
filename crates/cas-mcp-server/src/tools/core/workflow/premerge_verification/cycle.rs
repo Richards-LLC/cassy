@@ -250,11 +250,6 @@ pub fn approved(
                 }
             }
             None => {
-                // cas-bd17: a task that never minted a delivery cycle (an
-                // explicit no-code report, cas-2ecc) has no cycle to bind; its
-                // receipt-less dispatch approves the head it reviewed, as
-                // before c8b54ca9fd. Cycle-bound tasks never take this path,
-                // except a verdict that predates every cycle (cas-692a7).
                 if (cycle.is_none() || predates_cycles(&conn, task, &dispatch, anchor)?)
                     && dispatch.repository.as_ref().is_some_and(|r| {
                         r.head_commit == anchor || r.anchor_commits.iter().any(|head| head == anchor)
@@ -291,10 +286,6 @@ pub fn approved(
             }
         }
     }
-    // cas-ed55: a proof-scope correction or a reopen is administrative, not a
-    // review rejection. While the open cycle still carries this exact,
-    // undeclined anchor, its newest verdict keeps approving it when stamped
-    // for the dispatch's own cycle.
     if cycle.is_some()
         && !task.deliverables.declined_factory_anchors().iter().any(|tip| tip == anchor)
         && let Some(stamp) = retained(&conn, task, anchor)?

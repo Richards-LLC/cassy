@@ -1,4 +1,3 @@
-//! cas-cfa5: a worker whose only commit merges main into the epic.
 use super::*;
 use crate::bounded_process::Command;
 
@@ -121,7 +120,6 @@ fn cas_cfa5_merge_that_changes_nothing_or_sits_on_own_work_is_not_merge_only() {
     commit_file(p, "other.rs", "feat: another task's work (cas-2222)");
     git(p, &["merge", "-q", "--no-ff", "-m", "Merge main", "main"]);
     assert!(!merge_only_delivery(p, "factory/other", "epic/x"));
-    // The real merge-only shape.
     assert!(merge_only_delivery(p, "factory/worker", "epic/x"));
     // Unknown targets and non-merge tips are never merge-only.
     assert!(!merge_only_delivery(p, "factory/worker", "epic/missing"));

@@ -561,7 +561,6 @@ pub(crate) fn epic_owner_transfer_audit_note(
     )
 }
 
-/// Non-empty branch string from a task, if present.
 fn task_branch_if_set(task: &Task) -> Option<String> {
     task.branch
         .as_ref()
@@ -816,8 +815,6 @@ impl CasCore {
             .map(str::trim)
             .filter(|reason| !reason.is_empty())
             .map(ToOwned::to_owned);
-        // GH #2278: only a live supervisor holds a parked delivery for an
-        // external review; Cassy stamps who recorded it and for which anchor.
         let state_patch = match state_patch {
             Some(mut patch) if patch.get("merge_hold").is_some_and(|hold| !hold.is_null()) => {
                 patch["merge_hold"] = self.stamp_merge_hold(&mut task, &patch["merge_hold"])?;
@@ -1065,8 +1062,6 @@ impl CasCore {
                 }
             } else {
                 let replacement: Vec<_> = labels.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
-                // Replace user labels without erasing finding provenance or
-                // omitted triage axes used to derive the finding's priority.
                 triaged_labels.retain(|label| label == "from-finding"
                     || ["severity:", "reach:", "journey:"].iter().any(|axis| label.starts_with(axis)));
                 for axis in ["severity:", "reach:", "journey:"] {
@@ -1088,8 +1083,6 @@ impl CasCore {
             crate::finding_triage::normalize_labels(&main_journeys, &mut triaged_labels,
                 &format!("{}\n{}", task.notes, req.notes.as_deref().unwrap_or_default()))
         } else { None };
-        // Normalization drops an unknown axis word and a reach without a
-        // recorded repro; reporting that as success hid the refusal (cas-857a).
         let dropped = req.labels.as_deref().unwrap_or_default().split(',').map(str::trim)
             .filter(|label| !label.is_empty() && !triaged_labels.iter().any(|kept| kept == label))
             .collect::<Vec<_>>();
@@ -1165,12 +1158,6 @@ impl CasCore {
                 ));
             }
         }
-        // Resolving an existing work target is necessary only when this call
-        // changes its branch. Unrelated task fields (notably the first
-        // external_ref proof on a parked no-code task) must not be rejected
-        // merely because a stale code anchor is no longer resolvable.
-        // cas-c85e: an explicit target in this same call outranks the
-        // WorkTarget an epic move would otherwise inherit.
         let resulting_tracking_only = task.task_type == TaskType::Epic
             && triaged_labels
                 .iter()
@@ -1290,9 +1277,6 @@ impl CasCore {
             changes.push("acceptance_criteria");
         }
 
-        // cas-5c38 (GH #999): a demo_statement is what made many deliveries
-        // user-facing. Clearing it (or declaring the task no-code) must not
-        // leave a pending independent QA round that still gates the close.
         let demo_statement_cleared = req
             .demo_statement
             .as_deref()
@@ -1379,11 +1363,6 @@ impl CasCore {
             {
                 self.refuse_divergent_unparked_target(&task, target)?;
             }
-            // cas-7305 / cas-0d51: an explicit retarget off the parent epic's
-            // lane, such as to trunk, is the task's own delivery authority, and
-            // worktree_merge accepts it without allow_trunk. Explicitly targeting
-            // the epic's live lane clears any prior pin so it follows a lane
-            // rename (cas-1cc7).
             if let Some(target) = task.deliverables.work_target.as_ref()
                 && let Some(epic) = task_store.get_parent_epic(&task.id).ok().flatten()
             {
@@ -1394,7 +1373,6 @@ impl CasCore {
             changes.push("work_target");
         }
 
-        // Track warnings to include in response
         let mut warnings: Vec<String> = Vec::new();
         if changes.contains(&"risk") || changes.contains(&"title") {
             warnings.extend(crate::factory_build_routing::platform_prefix_warning(&task.title, &task.risk));
@@ -1416,9 +1394,6 @@ impl CasCore {
         let mut assignee_override_audit = None;
 
         if let Some(ref assignee_raw) = req.assignee {
-            // cas-bf98: empty/whitespace = explicit clear (unassign). Must run
-            // before factory session-id normalization — `Some("")` is still Some
-            // and was previously stored as empty or remapped to a live worker.
             match normalize_assignee_update_value(assignee_raw) {
                 None => {
                     task.assignee = None;
@@ -1451,8 +1426,6 @@ impl CasCore {
                             .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
                     }
 
-                    // cas-e33f (GH #1004): a reassignment leaves the prior
-                    // assignee's commits on their factory branch.
                     if let Some(prior) = task
                         .assignee
                         .clone()
@@ -1509,9 +1482,6 @@ impl CasCore {
             }
         }
 
-        // cas-cc74: epic_verification_owner is an authorized transfer, not a
-        // free-form field. Unauthorized callers must not silently take over
-        // owner-routed notifications / epic-close authorization.
         if let Some(owner_raw) = req.epic_verification_owner {
             let new_owner = match normalize_epic_verification_owner(&owner_raw) {
                 Some(o) => o,
@@ -1618,7 +1588,6 @@ impl CasCore {
             }
         }
 
-        // cas-062d: track status transition for supervisor lifecycle push.
         let mut lifecycle_status_change: Option<(TaskStatus, TaskStatus)> = None;
         let mut direct_close_hook_evidence = None;
         let mut closing_report = super::lifecycle::report_proof::ReportGate::Exempt;
@@ -1797,8 +1766,6 @@ impl CasCore {
             }
         }
 
-        // Captured before `req.epic` is consumed below — the blocked_by guard
-        // (cas-d45f) needs to know the epic this same call is establishing.
         let epic_update_supplied = req.epic.is_some();
         let req_epic_for_blocker_guard: Option<String> = req
             .epic
@@ -1807,7 +1774,6 @@ impl CasCore {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        // Handle epic association change
         if let Some(epic_id) = req.epic {
             let epic_id = epic_id.trim();
             let existing_parent_deps: Vec<Dependency> = task_store
@@ -1861,9 +1827,6 @@ impl CasCore {
                     created_by: self.get_agent_id().ok(),
                 })
             };
-            // cas-c85e / cas-6fb6: the delivery target a move into this
-            // epic implies, decided before any edge changes so a refusal
-            // leaves the task graph untouched.
             let retarget = if !epic_id.is_empty() && !work_target_supplied {
                 let epic_task = task_store.get(epic_id).map_err(|e| McpError {
                     code: ErrorCode::INTERNAL_ERROR,
@@ -1931,13 +1894,6 @@ impl CasCore {
                 changes.push("epic");
             }
 
-            // cas-c85e (GH #997): moving a task into an epic must move its
-            // delivery target too, exactly as dep_add parent-linking and
-            // create under an epic do. Otherwise a task created on trunk keeps
-            // its trunk WorkTarget and worktree_merge publishes straight to
-            // trunk, bypassing the epic's PR/CI gate. Runs even when the edge
-            // already exists so a task moved before this fix can be repaired
-            // by repeating `epic=`. A distinct explicit target is kept.
             if let Some(target) = retarget {
                 if let Some(audit) = source_rebind {
                     rebind_empty_source(&mut task, &target, &audit);
@@ -1956,10 +1912,6 @@ impl CasCore {
             }
         }
 
-        // cas-d45f (GH #98): honour `blocked_by` on update instead of silently
-        // dropping it. Ordering is correctness-critical, so a supplied value
-        // must either create the Blocks edge or fail loudly — never report
-        // "No changes specified".
         if let Some(raw_blocked_by) = req.blocked_by.as_deref() {
             let mut blocker_ids: Vec<String> = Vec::new();
             for candidate in raw_blocked_by
@@ -1998,8 +1950,6 @@ impl CasCore {
                 data: None,
             })?;
 
-            // Same guard as create (cas-6009): a task must not be both a child
-            // of and blocked by the same task.
             let effective_epic = req_epic_for_blocker_guard.clone().or_else(|| {
                 existing_deps
                     .iter()
@@ -2231,10 +2181,6 @@ impl CasCore {
         } else {
             None
         };
-        // cas-ec74: adopt the store-owned stamp so the lifecycle occurrence
-        // pushed below matches the persisted row.
-        // Parent/dependency edits above can change which phase this transition
-        // depends on. Re-evaluate against the final graph before persisting status.
         if let Some((_, status)) = lifecycle_status_change
             && matches!(status, TaskStatus::InProgress | TaskStatus::Closed | TaskStatus::AwaitingMerge)
         {
@@ -2327,10 +2273,6 @@ impl CasCore {
         }
 
 
-        // cas-ea9c (GH #1005): an assignment attaches the GitHub issues the
-        // task cites, so a worker without GitHub credentials reads them from
-        // disk. Only a credentialed caller (supervisor or operator) fetches;
-        // the fetch runs in the background and never delays the update.
         if task.assignee.is_some()
             && task.assignee != prior_assignee
             && !crate::harness_policy::is_worker_from_env()
@@ -2466,7 +2408,6 @@ impl CasCore {
             }
         }
 
-        // cas-062d: push blocked / closed transitions.
         if let Some((old_st, new_st)) = lifecycle_status_change {
             use crate::tools::core::task::lifecycle::supervisor_push::LifecycleTransition;
             let kind = match new_st {
@@ -2522,7 +2463,6 @@ impl CasCore {
             );
         }
 
-        // Build response message with warnings if any
         let mut response = format!("Updated task {}: {}", req.id, changes.join(", "));
         if !warnings.is_empty() {
             response = format!("{}\n\n{}", response, warnings.join("\n"));

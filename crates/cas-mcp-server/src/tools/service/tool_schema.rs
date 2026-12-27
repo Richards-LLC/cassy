@@ -75,7 +75,6 @@ pub(crate) const COORDINATION_FIELDS: &[&str] = &[
     "remind_id",
     "remind_ttl_secs",
     "cross_session",
-    // cas-2a5a: `peers scope=all` lists the account's supervisors.
     "scope",
     "peer",
 ];
@@ -472,8 +471,6 @@ mod tests {
         for param in &coordination_params {
             assert!(COORDINATION_FIELDS.contains(&param.as_str()), "{param}");
         }
-        // cas-b1e7: role contracts tell workers to send FYIs with wake=false;
-        // a strict-schema client rejects any parameter the tool does not publish.
         assert!(coordination["properties"].as_object().unwrap().contains_key("wake"));
         assert!(coordination["properties"].as_object().unwrap().contains_key("full"));
         assert_eq!(coordination["properties"]["notification_ids"]["type"], "array");
@@ -552,7 +549,6 @@ mod tests {
             assert_eq!(worker_kind_refusal(published), None, "worker offered refused kind {published}");
         }
         assert_eq!(operator, OPERATOR_MESSAGE_KINDS);
-        // Negative control: the operator-only kind is refused to a worker.
         assert!(worker_kind_refusal("secret").is_some());
         assert!(!worker.iter().any(|kind| kind == "secret"));
 

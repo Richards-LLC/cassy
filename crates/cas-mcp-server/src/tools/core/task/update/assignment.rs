@@ -107,8 +107,6 @@ fn clean_idle_assignment_note(
     {
         return None;
     }
-    // cas-8aa1: only a started task holds the worktree. A queued Open task
-    // gets its own branch from its target at start, like this one.
     let active = task_store
         .ids_by_assignees_and_statuses(
             &[&worker.name, &worker.id],
@@ -143,10 +141,6 @@ fn clean_idle_assignment_note(
     let tip = git.ref_sha("HEAD").ok()?;
     let target = git.ref_sha(target_branch).ok()?;
     if !git.is_ancestor(&tip, &target) {
-        // cas-dd0e: the branch still holds an earlier PR (open, or squash-
-        // merged so its commits never reach the target). This fresh task
-        // starts on its own branch beside it, so staleness is not a reason
-        // to make it wait.
         return Some(format!(
             "ℹ️ Worker '{name}' has no active task; {branch} has tracked files unchanged and holds work \
              outside {target_branch}. `task start` will leave it unchanged and cut \
@@ -155,8 +149,6 @@ fn clean_idle_assignment_note(
             task_id = task.id,
         ));
     }
-    // cas-ff6c/cas-dd0e: start never resets another task's per-task branch;
-    // a fresh task gets its own branch beside it.
     if let Some(owner_task) =
         crate::factory_isolation::own_task_branch_task_id(&worker.name, &branch).filter(|owner_task| {
             *owner_task != task.id && !owner_task.starts_with(&format!("{}-", task.id))

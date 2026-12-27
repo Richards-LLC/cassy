@@ -29,7 +29,6 @@ fn test_9fff_unknown_caller_identity_fail_closed() {
     let err = epic_close_owner_gate("cas-epic", "owner-id", None, None, None).unwrap_err();
 }
 
-/// cas-cc74: close compare trims owner + identity facets.
 #[test]
 fn test_cc74_close_owner_gate_trims_whitespace() {
     assert!(

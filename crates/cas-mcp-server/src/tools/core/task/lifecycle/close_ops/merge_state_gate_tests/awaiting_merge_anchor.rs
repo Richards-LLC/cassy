@@ -28,8 +28,6 @@ fn stale_anchor_that_no_longer_resolves_falls_back_to_branch_head() {
 
 #[test]
 fn no_anchor_recorded_uses_branch_head_unchanged() {
-    // First-attempt behavior (no anchor recorded yet) must be byte-for-
-    // byte identical to before cas-4b3f: use the live branch HEAD.
     let dir = init_factory_repo("worker");
     std::fs::write(dir.path().join("a.rs"), "// a\n").unwrap();
     git(dir.path(), &["add", "a.rs"]);
@@ -104,7 +102,6 @@ fn squash_merged_awaiting_merge_with_live_ref_aligned_to_integration_proceeds() 
     let dir = init_factory_repo("worker");
     let p = dir.path();
 
-    // Task work as commit A on factory/worker.
     std::fs::write(p.join("a.rs"), "// a\n").unwrap();
     git(p, &["add", "a.rs"]);
     git(p, &["commit", "-q", "-m", "feat: task A"]);
@@ -216,7 +213,6 @@ fn squash_then_serial_second_task_does_not_restrand_first_close() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
 
-    // Task A tip.
     std::fs::write(p.join("a.rs"), "// a\n").unwrap();
     git(p, &["add", "a.rs"]);
     git(p, &["commit", "-q", "-m", "feat: task A"]);
@@ -318,7 +314,6 @@ fn live_ref_fallback_rejects_when_live_factory_ref_missing() {
         !git_ref_exists(p, "factory/worker"),
         "precondition: live factory ref is gone"
     );
-    // Legacy helper fail-opens to 0 — pins the bug class under test.
     assert_eq!(
         count_unmerged_factory_commits(p, "factory/worker", "main"),
         0,
@@ -428,7 +423,6 @@ fn live_ref_fallback_rejects_when_merge_base_unknowable() {
 fn known_unmerged_count_distinguishes_known_zero_from_unknown() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
-    // factory tip == main tip after init (no extra commits) → KnownZero.
     assert!(
         matches!(
             known_unmerged_factory_commits(p, "factory/worker", "main"),
@@ -457,8 +451,6 @@ fn known_unmerged_count_distinguishes_known_zero_from_unknown() {
     );
 }
 
-// --- cas-5485: stale pre-rebase factory SHA ----------------------------
-
 /// Reproduces BUG-factory-close-stale-pre-rebase-sha.md:
 /// park with tip A, parent advances, rebase A→A', integrate A'.
 /// Historical anchor A is no longer an ancestor of parent; close must
@@ -468,7 +460,6 @@ fn rebased_awaiting_merge_anchor_proceeds_after_post_rebase_tip_integrated() {
     let dir = init_factory_repo("worker");
     let p = dir.path();
 
-    // Task work as commit A on factory/worker.
     std::fs::write(p.join("a.rs"), "// a\n").unwrap();
     git(p, &["add", "a.rs"]);
     git(p, &["commit", "-q", "-m", "feat: task A"]);
@@ -480,7 +471,6 @@ fn rebased_awaiting_merge_anchor_proceeds_after_post_rebase_tip_integrated() {
     git(p, &["add", "other.rs"]);
     git(p, &["commit", "-q", "-m", "feat: other worker"]);
 
-    // Rebase factory/worker onto advanced main → A' (new SHA).
     git(p, &["checkout", "-q", "factory/worker"]);
     git(p, &["rebase", "-q", "main"]);
     let tip_a_prime = rev_parse_local(p, "HEAD");
@@ -498,7 +488,6 @@ fn rebased_awaiting_merge_anchor_proceeds_after_post_rebase_tip_integrated() {
         "precondition: pre-rebase A must not be an ancestor of main yet"
     );
 
-    // Integrate post-rebase tip A' into main.
     git(p, &["checkout", "-q", "main"]);
     git(
         p,
@@ -531,10 +520,6 @@ fn rebased_awaiting_merge_anchor_proceeds_after_post_rebase_tip_integrated() {
     );
 }
 
-/// Characterization of the false reject: evaluating *only* the stale
-/// pre-rebase anchor (primary ancestry path) reports stranded after a
-/// successful rebase+integrate of A'. Pins the bug class so the full
-/// gate's Proceed cannot pass for the wrong reason.
 #[test]
 fn stale_pre_rebase_anchor_alone_is_stranded_after_rebase_integrate() {
     let dir = init_factory_repo("worker");
@@ -734,8 +719,6 @@ fn cherry_equivalent_fails_closed_on_missing_ref() {
     );
 }
 
-// --- cas-38e2: stale local parent-branch ref vs. origin ----------------
-
 fn rev_parse(dir: &std::path::Path, refname: &str) -> String {
     let out = crate::bounded_process::Command::new("git")
         .args(["rev-parse", refname])
@@ -746,12 +729,6 @@ fn rev_parse(dir: &std::path::Path, refname: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// Reproduces the exact live incident (cas-38e2 AC): the worker's
-/// commit was merged into the epic branch and PUSHED to origin (so
-/// `origin/<parent_branch>` genuinely contains it), but this repo's
-/// LOCAL `<parent_branch>` ref is still at the pre-merge tip — the gate
-/// must not bounce off that stale local view when origin already has
-/// the work.
 #[test]
 fn stale_local_parent_branch_falls_back_to_origin_and_proceeds() {
     let bare = tempfile::tempdir().unwrap();
@@ -882,8 +859,6 @@ fn no_origin_remote_configured_degrades_to_existing_behavior() {
     );
 }
 
-// --- cas-f522: origin-parent ancestry fallback fail-closed on Unknown ---
-
 /// AC1: origin/<parent> KnownZero is the only origin-ancestry signal that
 /// may authorize close when local parent still looks stranded. Pins the
 /// success-bearing helper (not fail-open count==0) for the happy path.
@@ -981,7 +956,6 @@ fn origin_parent_unknown_merge_base_rejects_cas_f522() {
         .args(["rm", "-rf", "--cached", "."])
         .current_dir(p)
         .output();
-    // Clear the worktree so the orphan commit is pure.
     for entry in std::fs::read_dir(p).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name();

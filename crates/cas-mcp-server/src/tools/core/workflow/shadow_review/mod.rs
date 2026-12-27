@@ -287,7 +287,6 @@ impl CasCore {
         let payload = payload
             .filter(|s| s.len() <= 512 * 1024)
             .ok_or("shadow requires review JSON of at most 512 KiB")?;
-        // Unknown fields and malformed reports fail before locks or mutations.
         let request: Request = serde_json::from_str(payload).map_err(|_| {
             "invalid typed shadow review operation; see cas-shadow-review".to_string()
         })?;

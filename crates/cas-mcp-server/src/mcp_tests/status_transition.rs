@@ -97,8 +97,6 @@ async fn task_update_reopen_fixture(unwind: bool) {
         assert_eq!(store.get("cas-anchor").unwrap().status, TaskStatus::Closed);
     }
 
-    // The attributed supervisor-only reopen path remains the sanctioned
-    // way to start a fresh close cycle.
     env.set("CAS_AGENT_ROLE", "supervisor");
     core.cas_task_reopen(Parameters(TaskReopenRequest {
         id: "cas-anchor".into(),

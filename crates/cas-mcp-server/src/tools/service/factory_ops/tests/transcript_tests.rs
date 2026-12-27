@@ -318,7 +318,6 @@ fn registered_agy_worker_transcript_scans_usage_limit_auth_failure_and_recovery_
         crate::factory_auth_health::AuthFailureEvidence::Unavailable
     );
 
-    // Real harness usage-limit refusal records first_evidence from created_at.
     let refusal = r#"{"step_index":2,"source":"MODEL","type":"ERROR_MESSAGE","status":"ERROR","created_at":"2026-12-18T14:01:00Z","content":"RESOURCE_EXHAUSTED: quota exceeded"}"#;
     let repeat = refusal.replace("14:01:00Z", "14:02:00Z");
     std::fs::write(&transcript, format!("{refusal}\n{repeat}\n")).unwrap();
@@ -329,7 +328,6 @@ fn registered_agy_worker_transcript_scans_usage_limit_auth_failure_and_recovery_
         }
     );
 
-    // Real harness auth refusal is detected through worker_auth_failure_evidence.
     let auth_err = r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"ERROR","created_at":"2026-12-18T14:03:00Z","error":"401 Unauthorized: invalid credentials"}"#;
     std::fs::write(&transcript, format!("{auth_err}\n")).unwrap();
     assert!(
@@ -411,19 +409,14 @@ fn recycle_of_a_misrecorded_claude_worker_relaunches_on_claude_cas_033a() {
     cas_factory::validate_explicit(&spec, &cas_factory::CapabilitySnapshot::default())
         .expect("the repaired recipe relaunches");
 
-    // A record that agrees with its model is kept as recorded.
     agent.metadata.insert("worker_cli".into(), "codex".into());
     agent.metadata.insert("worker_model".into(), "gpt-6-luna".into());
     assert_eq!(worker_spec_from_agent(&agent).cli, cas_mux::SupervisorCli::Codex);
 
-    // cas-9153: a Codex worker whose row lost `worker_cli` (read as the
-    // Claude fallback) still relaunches on Codex.
     agent.metadata.remove("worker_cli");
     agent.metadata.insert("worker_model".into(), "gpt-6.1-sol".into());
     let spec = worker_spec_from_agent(&agent);
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
-    // cas-24f3: the Claude account came from the same foreign
-    // registration; Codex has no hooks.json there, so the launch refused.
     assert_eq!(spec.config_dir, None, "a Codex relaunch must not use a Claude account");
     cas_factory::validate_explicit(&spec, &cas_factory::CapabilitySnapshot::default())
         .expect("the repaired Codex recipe relaunches");
@@ -558,8 +551,6 @@ fn render_transcript_block_synthesized_labels_likely_and_surfaces_session() {
 
 #[test]
 fn render_transcript_block_synthesized_no_home_notes_skipped_glob() {
-    // cas-900b adversarial P3: distinguish home-dir failure from
-    // clone-path failure.
     let synth = synthesized_unknown_clone_path(TEST_SESSION);
     let got = render_transcript_block(
         &TranscriptResolution::Synthesized(synth),

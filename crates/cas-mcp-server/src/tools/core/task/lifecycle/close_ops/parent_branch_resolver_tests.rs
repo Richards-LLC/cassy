@@ -1,16 +1,7 @@
-//! cas-7efe: unit tests for the single close-time parent-branch
-//! resolution policy, and cas-e093 tests for the success-message
-//! ordering that makes the "Closed task" confirmation survive
-//! truncation/spilling.
 use super::*;
-
-// ── cas-e093: success message ordering ──────────────────────────────────
 
 #[test]
 fn success_message_puts_closed_task_line_first() {
-    // Even with every optional suffix populated (the worst case that
-    // used to spill ~110KB via the diff stat), the confirmation must
-    // be the literal first text of the result.
     let msg = format_close_success_message(
         "cas-e093",
         "Bound the close-time diff stat",

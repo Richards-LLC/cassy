@@ -48,8 +48,6 @@ pub fn wake_attempt_narrative(
 ) -> String {
     use cas_store::{ObservationStatus, WakeAttempt};
     let line = match (attempt, wake) {
-        // GH #2949: the observation may be a hook receipt or harness activity
-        // that names no message; only `wake_attempt` says what Cassy did.
         (WakeAttempt::Fired, ObservationStatus::Observed) => {
             "wake evidence: Cassy nudged this recipient, and recipient activity was observed \
              (see wake_evidence)."
@@ -91,8 +89,6 @@ pub fn recipient_verdict(
     escalate_after_secs: u64,
 ) -> String {
     use cas_store::{CommanderReceipt, DeliveryStage, SurfacingSource};
-    // GH #2949: a hook receipt proves a turn showed the message, not that the
-    // message started that turn, so it is read before the wake observation.
     let how = if report.recipient_receipt == Some(SurfacingSource::HookSurfaced) {
         Some("this message was shown in its own turn")
     } else if report.wake == cas_store::ObservationStatus::Observed {
@@ -166,8 +162,6 @@ pub(crate) fn recipient_receipt_narrative(
     poll_settled: Option<&str>,
 ) -> String {
     use cas_store::SurfacingSource;
-    // cas-6ccb: an inbox_poll that withheld the row, did not replay it, or
-    // showed it as a redelivery settled it; the recipient confirmed nothing.
     if let (Some(SurfacingSource::InboxPoll), Some(reason)) = (receipt, poll_settled) {
         return format!(
             "recipient_receipt: {reason} (poll_settled; not an acknowledgement, and not repeated \

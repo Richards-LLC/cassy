@@ -220,8 +220,6 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
     } else {
         status
     };
-    // cas-a791: beside a real blocker an unrated theoretical finding is a warning too.
-    // An approved verdict keeps the severity its reviewer gave it.
     if normalized == VerificationStatus::Rejected {
         for issue in content.issues.iter_mut().filter(|issue| theoretical(issue)) {
             issue.severity = IssueSeverity::Warning;
@@ -481,9 +479,6 @@ impl CasCore {
         &self,
         Parameters(req): Parameters<VerificationAddRequest>,
     ) -> Result<CallToolResult, McpError> {
-        // cas-619f: an unknown verification_type used to fall through to a
-        // task verdict silently. Only task and epic verdicts live here; the
-        // independent QA verdict has its own action and record.
         if let Some(vtype) = req.verification_type.as_deref() {
             match vtype.trim().to_ascii_lowercase().as_str() {
                 "" | "task" | "epic" => {}
@@ -529,7 +524,6 @@ impl CasCore {
         let task_store = self.open_task_store()?;
         let agent_store = self.open_agent_store()?;
 
-        // Verify task exists
         let task = task_store.get(&req.task_id).map_err(|e| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!("Task not found: {e}")),
@@ -552,8 +546,6 @@ impl CasCore {
         if matches!(review_status, VerificationStatus::Approved | VerificationStatus::Skipped) && !task.is_terminal() {
             crate::tools::core::task::repeat_review::refuse_past_limit(&self.cas_root, &task.id)?;
         }
-        // cas-b269: refuse verification against an already-closed task so
-        // stale post-close guidance cannot restart the verify/re-close loop.
         if crate::tools::core::task::lifecycle::stale_close_guard::is_terminal_closed(
             task.status,
         ) {
@@ -923,19 +915,6 @@ impl CasCore {
         // an unchanged proof boundary to the current pending dispatch.
         let mut answered_question = None;
 
-        // cas-b269: urgent stop halt blocks verification MCP.
-        //
-        // cas-3894: same owned-task exemption as `task action=close`
-        // (`halt_exempt_for_owned_task`). Recorded incident: a worker's own
-        // InProgress task is halted by an unrelated informational urgent,
-        // and the documented escape (start a new task) is itself refused by
-        // the verification jail until THIS task is verified — spawning the
-        // task-verifier (which calls this endpoint) was as stuck as closing.
-        // The exemption only skips the halt flag; it does not fabricate a
-        // verification verdict.
-        //
-        // cas-1145: if an older assignment halt names a task that was never
-        // created, clear it durably before applying the normal halt gate.
         let mut cleared_metadata = caller.metadata.clone();
         match crate::tools::core::task::lifecycle::stale_close_guard::clear_missing_task_halt(
             &mut cleared_metadata,
@@ -1027,17 +1006,12 @@ impl CasCore {
                 },
             )?,
         };
-        // cas-aa157: judge the repair scope against the dispatch this verdict resolves.
         let authored_content = review_content(self, &req, Some(&proof_dispatch))
             .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         let status = authored_content.status;
         let receipt_source = proof_dispatch.clone();
         let proof_receipt = receipt_source.receipt()
             .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
-        // cas-5c33: the boundary that matters is the delivered commit
-        // identity. A branch that moved on to the next task keeps the verdict
-        // valid while every delivered commit is still reachable; the moved
-        // tree is recorded on the verdict instead of refusing it.
         let mut repository_drift_note: Option<String> = None;
         if let Some(repository) = proof_dispatch.repository.as_ref() {
             match crate::tools::core::task::lifecycle::repository_proof::evaluate_repository_proof(
@@ -1139,8 +1113,6 @@ impl CasCore {
         let mut verification = Verification::new(id.clone(), req.task_id.clone());
         verification.status = status;
         verification.summary = match repository_drift_note.as_deref() {
-            // The verdict record carries both digests so a reviewer can see
-            // that the tree moved between dispatch and verdict (cas-5c33).
             Some(note) => format!("{}\n\n{note}", authored_content.summary),
             None => authored_content.summary,
         };
@@ -1149,22 +1121,12 @@ impl CasCore {
         if let Some(confidence) = req.confidence {
             verification.set_confidence(confidence);
         }
-        // Set verification type if specified (default is Task)
         if let Some(vtype) = &req.verification_type {
             if vtype.trim().eq_ignore_ascii_case("epic") {
                 verification.verification_type = VerificationType::Epic;
             }
         }
 
-        // Supervisor-direct calls can be retried after a lost response or a
-        // process restart. The exact dispatch remains the authorization
-        // boundary: an identical verdict from the same registered supervisor
-        // is idempotent. Only a supervisor-call question allows a new answer;
-        // a conflicting terminal retry fails closed.
-        // cas-beaf: a verifier that is still running owes this dispatch its verdict.
-        // A supervisor verdict (including an answer to some other call) must not
-        // resolve the dispatch under it, or that verdict could never be recorded.
-        // A question the verifier itself raised is its hand-off, so that stays open.
         if supervisor_direct
             && status != VerificationStatus::SupervisorCall
             && matches!(
@@ -1176,8 +1138,6 @@ impl CasCore {
         {
             let existing = cas_store::get_verification_for_dispatch(&self.cas_root, &requested_dispatch_id)
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
-            // cas-d8cd5: the verifier also owes nothing when this tip only merges the
-            // target into one an earlier dispatch of the same cycle already approved.
             let verifier_asked = existing.as_ref().is_some_and(|call| {
                 call.status == VerificationStatus::SupervisorCall && call.agent_id.as_deref() == Some(verifier)
             }) || (status == VerificationStatus::Approved
@@ -1290,25 +1250,14 @@ impl CasCore {
                 message: Cow::from(format!("Failed to open database: {e}")),
                 data: None,
             })?;
-            // GH #1165: the pool's budget-aware busy handler.
             cas_store::shared_db::install_busy_handler(&conn).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
                 message: Cow::from(format!("Failed to set busy timeout: {e}")),
                 data: None,
             })?;
 
-            // BEGIN IMMEDIATE, not the DEFERRED default. The block below reads
-            // (the dispatch, the capability) before it writes, so a deferred
-            // transaction would hold a read snapshot and have to UPGRADE to a
-            // writer — and SQLite refuses that upgrade with SQLITE_BUSY without
-            // ever calling the busy handler, because waiting there could
-            // deadlock. That is why four consecutive verification writes failed
-            // in milliseconds with a 5s busy_timeout configured, while
-            // single-statement writes in the same seconds succeeded (cas-759f).
-            // Taking the write lock up front puts the wait where the busy
-            // handler applies; the retry inside covers a holder that outlives
-            // one timeout window, and stops before the body runs, so nothing
-            // here is executed twice.
+            // SQLite can reject a deferred read-to-write upgrade with SQLITE_BUSY without
+            // calling the busy handler. BEGIN IMMEDIATE acquires the write lock up front.
             let tx =
                 cas_store::shared_db::begin_immediate_with_retry(&conn).map_err(|e| McpError {
                     code: ErrorCode::INTERNAL_ERROR,
@@ -1487,9 +1436,6 @@ impl CasCore {
             })?;
 
             if let Some(question) = answered_question.as_deref() {
-                // cas-d5bb: the question spent the child's authority. Release
-                // only that exact claim, atomically with its supervisor answer;
-                // the existing launcher supplies a fresh sealed child handoff.
                 let now = chrono::Utc::now();
                 let deadline = (now + chrono::Duration::minutes(10))
                     .min(dispatch.requested_at + chrono::Duration::minutes(60));
@@ -1607,8 +1553,6 @@ impl CasCore {
             let event = super::premerge_verification::cycle::event(&tx, &self.cas_root, &task,
                 &dispatch, &verification).map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e))?
                 .with_session(&caller_id);
-            // cas-c8ae: an approval stamped for this delivery travels with the
-            // task row, so a release cut on another machine can admit it.
             if let Some(anchor) = event.metadata.as_ref()
                 .and_then(|metadata| metadata.get("approved_anchor"))
                 .and_then(|anchor| anchor.as_str())
@@ -1662,11 +1606,6 @@ impl CasCore {
 
         let status_emoji = verification_status_emoji(verification.status);
 
-        // Queue recovery only after the verdict transaction commits, so its
-        // supervisor can always observe the exact approval. A transactional delivery still
-        // needs its merge transition before close and is excluded here.
-        // cas-46ea: a merged delivery is closed or returned by its verdict;
-        // the merge fact plus this dispatch-bound verdict are the authority.
         let cassy_merged = task.deliverables.green_merge_commit.is_some()
             && task.deliverables.effective_merge_ci_admission()
                 != cas_types::MergeCiAdmission::Override;
@@ -1716,18 +1655,12 @@ impl CasCore {
             if let Some(outcome) = self.close_no_delivery_after_verdict(&req.task_id, &requested_dispatch_id).await? {
                 outcome
             } else {
-                // cas-eda0: a delivery Cassy merged green is closed by Cassy now;
-                // the supervisor owns recovery when a gate still holds.
                 use crate::tools::core::task::lifecycle::merge_close::{CassyMergeClose, held_gate};
                 let cassy_close = self
                     .close_green_merged_delivery_after_verdict(&req.task_id, Some(&verification.id))
                     .await;
                 let recovery = match &cassy_close {
                     CassyMergeClose::Closed { .. } | CassyMergeClose::AlreadyClosed => String::new(),
-                    // cas-e9d6: Cassy's close of a merged delivery runs the
-                    // worker close's gates on the same evidence, so a worker
-                    // retry cannot pass where it held. The gate is the
-                    // supervisor's to resolve; never relay it to the worker.
                     CassyMergeClose::Held(_) if cassy_merged => {
                         let queued = match (
                             held_gate(&cassy_close.receipt(&req.task_id)),
@@ -1749,8 +1682,6 @@ impl CasCore {
                             &proof_dispatch,
                         ) {
                             Ok(crate::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::Queued) => "\nSupervisor close recovery queued for the exact dispatch; no worker retry is permitted.".to_string(),
-                            // cas-7fc3 (GH #1388): name the actual reason instead
-                            // of claiming no live worker exists.
                             Ok(crate::tools::core::task::lifecycle::supervisor_push::ApprovedCloseRecovery::NotQueued(reason)) => format!("\nNo supervisor recovery was queued: {reason}. The supervisor owns ordinary task close."),
                             Err(error) => format!("\nSupervisor recovery notice failed after the verdict was recorded: {error}. The supervisor must retry ordinary task close; do not ask the worker."),
                         },
@@ -2185,9 +2116,6 @@ impl CasCore {
         .map_err(|error| refuse(error.to_string()))
     }
 
-    // ========================================================================
-    // Worktree Operations
-    // ========================================================================
 }
 
 const VERIFICATION_RECEIPT_BYTES: usize = 1_000;

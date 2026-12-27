@@ -54,8 +54,6 @@ impl CasCore {
         let opts = SearchOptions {
             query: query.chars().take(600).collect(),
             limit: RELATED_RECALL_LIMIT * 3,
-            // cas-3e41: standing rules (golden test data, brand voice)
-            // are domain context too, not only memories and past epics.
             doc_types: vec![DocType::Entry, DocType::Rule, DocType::Task],
             ..Default::default()
         };

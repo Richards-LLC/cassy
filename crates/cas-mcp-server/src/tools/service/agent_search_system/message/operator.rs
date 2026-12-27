@@ -191,18 +191,12 @@ impl CasService {
                 ),
             )
         })?;
-        // cas-1996: a secret request names the credential in `summary`,
-        // which becomes its file name. Commander saves the pasted value
-        // on this machine and replies with the path only.
         if kind == "secret" && !valid_secret_name(summary.trim()) {
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
                 "kind=secret needs summary=<NAME>: 1-64 letters, digits, '_', '.' or '-', not starting with '.' (it becomes the file name); put what it is for and how to create it in message",
             ));
         }
-        // cas-207e: an ask may carry a deadline (remind_delay_secs) and the
-        // default action it proceeds with (remind_message). At the
-        // deadline a blocker-class wake tells the supervisor to proceed.
         let ask_deadline = match (
             req.remind_delay_secs,
             req.remind_message.as_deref().map(str::trim),
@@ -248,11 +242,6 @@ impl CasService {
         } else {
             None
         };
-        // cas-e829: a turn belongs to the session it is sent from. The
-        // answered row may come from another session, including one that
-        // has ended; `in_reply_to` then only refers to it. Inheriting its
-        // session would write into a thread nobody is viewing, or queue
-        // to a dead session that can never deliver.
         let factory_session = route
             .factory_session
             .filter(|session| !session.trim().is_empty())
@@ -463,8 +452,6 @@ impl CasService {
             })?;
         let reply_id = reply.id();
         crate::tools::service::mutation_receipt::message_committed(reply_id);
-        // cas-2f55: replying to the hub's "saved" message confirms use of
-        // a secret the operator chose to delete after use.
         let used = match req.in_reply_to.map(|answered| {
             crate::host::host().confirm_secret_use(&self.inner.cas_root, factory_session, answered)
         }) {

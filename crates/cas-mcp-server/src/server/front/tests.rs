@@ -75,8 +75,6 @@ impl Drop for Fixture {
     fn drop(&mut self) { self.front.abort(); }
 }
 
-// Real byte transports at the process boundary, with controlled backend
-// responses. The front's framing, negotiation, draining and routing are live.
 fn backend(version: &str, fails: bool, calls: Arc<Mutex<Vec<(String, Value)>>>,
     started: Arc<Notify>, finish: Arc<Notify>) -> Backend {
     let (front_in, server_in) = tokio::io::duplex(4096);
@@ -236,7 +234,7 @@ async fn deferred_binary_is_not_respawned_until_install_changes_cas_81c4() {
         Ok(backend("schema", false, Arc::default(), Arc::default(), Arc::default()))
     }));
     let first = incoming.recv().await.expect("first installed candidate");
-    drop(first); // The relay rejected this image; the old one keeps serving.
+    drop(first);
     tokio::time::advance(Duration::from_secs(90)).await;
     tokio::task::yield_now().await;
     assert!(incoming.try_recv().is_err(), "deferred binary must not spawn every 30 seconds");
@@ -248,8 +246,6 @@ async fn deferred_binary_is_not_respawned_until_install_changes_cas_81c4() {
     watcher.abort();
 }
 
-/// GH #2128: every backend the front starts names the front, so a worker's
-/// tools-listed record outlives a hot update that swaps the backend.
 #[cfg(unix)]
 #[test]
 fn backend_command_names_the_front_for_the_readiness_record_gh_2128() {
@@ -487,8 +483,6 @@ async fn additive_schema_swap_activates_and_emits_tools_list_changed_cas_bb74() 
     let caps = json!({"tools": {"listChanged": true}});
     let mut f = start_custom_fixture(caps.clone(), baseline_tools()).await;
 
-    // Additive swap: new optional param, new enum value, relaxed required,
-    // prose/title edits, nested optional property + $defs union branch, and new tool.
     f.updates.send(backend_from_spec(
         MockSpec {
             version: "v2".into(),
@@ -505,7 +499,6 @@ async fn additive_schema_swap_activates_and_emits_tools_list_changed_cas_bb74() 
     assert_eq!(notification["method"], "notifications/tools/list_changed");
     assert!(notification.get("id").is_none());
 
-    // Client refreshes tools/list from the newly activated backend and calls a tool.
     send(&mut f.output, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await;
     let listed = receive(&mut f.input).await;
     assert_eq!(listed["id"], 2);
@@ -519,7 +512,6 @@ async fn additive_schema_swap_activates_and_emits_tools_list_changed_cas_bb74() 
     assert_eq!(reply["id"], 3);
     assert_eq!(reply["result"]["version"], "v2");
 
-    // Identical tools/list on a subsequent swap must NOT emit a spurious notification.
     f.updates.send(backend_from_spec(
         MockSpec {
             version: "v3".into(),
@@ -536,7 +528,6 @@ async fn additive_schema_swap_activates_and_emits_tools_list_changed_cas_bb74() 
     assert_eq!(reply["id"], 4, "unchanged tools/list must not emit notifications/tools/list_changed");
     assert_eq!(reply["result"]["version"], "v3");
 
-    // Without negotiated tools.listChanged, additive swap still succeeds without emitting.
     let no_list_changed = json!({"tools": {}});
     let mut f2 = start_custom_fixture(no_list_changed.clone(), baseline_tools()).await;
     f2.updates.send(backend_from_spec(
@@ -616,7 +607,6 @@ async fn breaking_schema_changes_defer_hot_swap_and_keep_serving_cas_bb74() {
             matches!(&event, Event::Deferred(reason) if reason.contains(expected_reason)),
             "{label}: expected Deferred containing {expected_reason:?}, got {event:?}"
         );
-        // Old backend keeps serving and no notifications/tools/list_changed was emitted.
         f.call(9).await;
         let reply = receive(&mut f.input).await;
         assert_eq!(reply["id"], 9, "{label}: deferred swap must not emit tools/list_changed");

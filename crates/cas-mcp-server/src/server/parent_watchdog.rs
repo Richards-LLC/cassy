@@ -125,13 +125,9 @@ pub(crate) fn observe(
     current_parent: ParentState,
 ) -> Observation {
     if current_ppid == original_ppid {
-        // Not re-parented: the process that spawned us is still alive. This is
-        // the branch that protects a healthy long-lived session, however idle.
         return Observation::Owned;
     }
     match current_parent {
-        // Re-parented onto a real, live process — a wrapper we do not model,
-        // not an orphan. Refuse to act without both facts.
         ParentState::Alive => Observation::Owned,
         ParentState::Reaped | ParentState::Gone => Observation::Orphaned,
     }
@@ -240,10 +236,6 @@ pub(crate) fn spawn() -> ParentWatchdog {
             tripped.store(true, Ordering::SeqCst);
             notify.notify_waiters();
 
-            // The cooperative path releases agent tasks and stops the daemon.
-            // If it cannot finish — the likeliest reason being the database
-            // contention this bug causes — exiting hard is still strictly
-            // better than squatting write-side fds for another 36 hours.
             tokio::time::sleep(GRACEFUL_SHUTDOWN_GRACE).await;
             serve_stderr!("[Cassy] Graceful shutdown did not complete in time; exiting.");
             std::process::exit(0);
@@ -259,8 +251,6 @@ mod tests {
 
     #[test]
     fn an_unchanged_ppid_is_always_owned() {
-        // The healthy-session guarantee: an idle client changes nothing, so no
-        // amount of idleness can be read as orphanhood.
         for parent in [ParentState::Alive, ParentState::Reaped, ParentState::Gone] {
             assert_eq!(observe(4242, 4242, parent), Observation::Owned);
         }
@@ -268,8 +258,6 @@ mod tests {
 
     #[test]
     fn reparenting_onto_a_live_process_is_not_enough() {
-        // Both facts are required; a wrapper topology we do not model must not
-        // be mistaken for a dead harness.
         assert_eq!(observe(4242, 99, ParentState::Alive), Observation::Owned);
     }
 

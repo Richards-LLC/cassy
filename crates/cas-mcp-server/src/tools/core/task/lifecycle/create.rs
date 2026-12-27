@@ -26,8 +26,6 @@ pub(crate) fn resolve_factory_epic_owner(
     agent_name: Option<String>,
     session_id: Option<String>,
 ) -> Result<String, String> {
-    // cas-cc74: normalize/trim at the create write boundary so close gating
-    // and owner-routed compares never see padded owner strings.
     let trim_nonempty = |s: Option<String>| {
         s.and_then(|v| {
             let t = v.trim();
@@ -114,10 +112,6 @@ fn description_similarity(left: &str, right: &str) -> f64 {
     left.intersection(&right).count() as f64 / union as f64
 }
 
-// Generic planning language is not a code identifier merely because it is
-// uppercase, quoted, or joined with a prose slash (GH #1108). Underscores,
-// extensions and line numbers remain technical markers; quoted domain names
-// such as Inbox/ideas are retained for the GH #679 duplicate contract.
 pub(super) fn is_generic_task_token(token: &str) -> bool {
     let lower = token.to_ascii_lowercase();
     lower.split(['/', '-']).all(|part| matches!(part,

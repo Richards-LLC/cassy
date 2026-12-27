@@ -771,11 +771,6 @@ pub(super) fn scoped_proof_note_receipt(notes: &str) -> Option<ScopedProofReceip
             if !lower.contains("scoped_proof") || !lower.contains("result=pass") {
                 return None;
             }
-            // cas-2664: `run-scoped-tests.sh --proof` prints two passing
-            // lines: the surface checker's `targets=` line and its own
-            // `command=… result=PASS base=… head=…` line. Accept either; the
-            // command's `--test` arguments name the targets it ran, and the
-            // script prints it only after surface validation passed.
             let targets = line
                 .split_once("targets=")
                 .or_else(|| line.split_once("command="))?

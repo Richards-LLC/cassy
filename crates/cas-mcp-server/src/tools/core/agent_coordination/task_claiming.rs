@@ -9,7 +9,6 @@ impl CasCore {
         let agent_store = self.open_agent_store()?;
         let task_store = self.open_task_store()?;
 
-        // Verify task exists and is claimable
         let task = task_store.get(&req.task_id).map_err(|e| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!("Task not found: {e}")),
@@ -51,9 +50,6 @@ impl CasCore {
         };
         agent_store.preview_task_claim(&task.id, &agent_id).map_err(claim_error)?;
 
-        // cas-a0d2: adopt an unattributed row into this project. Unlike
-        // `start`, claim has no later write of its own, so persist the
-        // adoption here or the next ownership check would ask again.
         let mut task = task;
         if let Some(adopted) = super::super::task::ensure_task_origin(&task, &self.cas_root, "claim")?
         {
@@ -72,8 +68,6 @@ impl CasCore {
         super::super::task::ensure_no_open_blockers(task_store.as_ref(), &req.task_id, "claim")?;
         super::super::task::ensure_no_external_blockers(&self.cas_root, &req.task_id, "claim")?;
 
-        // Check assignee restriction - task MUST be assigned to this agent
-        // Exception: supervisors can claim unassigned tasks (auto-assigns to them)
         let agent = agent_store.get(&agent_id).ok();
         let agent_name = agent
             .as_ref()
@@ -106,7 +100,6 @@ impl CasCore {
                     .map(|a| !cas_runtime::agent_liveness::holds_its_work(&a))
                     .unwrap_or(true) // assignee not found → treat as inactive
             } else {
-                // No assignee at all → treat as orphaned
                 true
             };
 
@@ -128,7 +121,6 @@ impl CasCore {
             }
         }
 
-        // Auto-assign to supervisor if task is unassigned (epics or orphaned tasks)
         let mut task = task;
         if task.assignee.is_none() && is_supervisor {
             super::super::task::repeat_review::require_review(&self.cas_root, &task.id)?;
@@ -172,7 +164,6 @@ impl CasCore {
 
                 if can_reclaim {
                     super::super::task::repeat_review::require_review(&self.cas_root, &task.id)?;
-                    // Re-assign orphaned task to supervisor
                     task.assignee = Some(agent_name.clone());
                     task.updated_at = chrono::Utc::now();
                     let timestamp = task.updated_at.format("%Y-%m-%d %H:%M");
@@ -186,7 +177,6 @@ impl CasCore {
                     }
                     save(&task)?;
 
-                    // Release stale lease held by dead worker
                     let lease_owner = super::super::task::resolve_agent_identity(
                         agent_store.as_ref(),
                         &prev_assignee,
@@ -215,12 +205,6 @@ impl CasCore {
             _ => {} // Assigned to this agent - allow claim
         }
 
-        // cas-5f28: mirror the claim into Cassy Cloud first; a peer on another
-        // machine that holds this task refuses the claim before anything here
-        // changes. Epics are shared: their overlap is only reported.
-        // cas-0078: a claim another agent of this database holds is left with
-        // it until the local lease below decides, and every round trip runs
-        // off the async runtime within one budget.
         let lease_duration = self.load_config().lease().clamp_duration_secs(req.duration_secs);
         let peer_claims = crate::cloud::peer_claims::PeerClaims::for_project(&self.cas_root);
         let peer_budget = crate::cloud::peer_claims::PeerBudget::default();
@@ -310,10 +294,6 @@ impl CasCore {
             req.reason.as_deref(),
         );
 
-        // cas-0078: the cloud claim follows the local lease. The winner takes
-        // a claim another local agent held; a refused claimant leaves behind
-        // no claim of its own, including when the local write fails, and
-        // never touches anyone else's.
         if let Some(claims) = peer_claims {
             let won = match &result {
                 Ok(ClaimResult::Success(_)) => true,
@@ -331,7 +311,6 @@ impl CasCore {
                         .await;
                 }
                 (false, _) if cloud_claimed => {
-                    // cas-da31: fenced until the release really ends.
                     let fence = peer_claim_fence.take();
                     let _ = peer_budget
                         .run(move || {
@@ -350,7 +329,6 @@ impl CasCore {
         let result = result.map_err(claim_error)?;
         match result {
             ClaimResult::Success(lease) => {
-                // Update task to in_progress if it's open
                 if task.status == TaskStatus::Open {
                     let mut updated = task.clone();
                     updated.status = TaskStatus::InProgress;
@@ -372,7 +350,6 @@ impl CasCore {
                                 if parent.task_type == crate::types::TaskType::Epic {
                                     let _ = agent_store.add_working_epic(&agent_id, &parent.id);
 
-                                    // Fetch sibling task notes for epic context
                                     if let Ok(sibling_notes) =
                                         task_store.get_sibling_notes(&parent.id, &req.task_id)
                                     {
@@ -389,12 +366,10 @@ impl CasCore {
                                         }
                                     }
 
-                                    // Look up the parent epic's worktree and claim exclusive lock
                                     if let Some(ref worktree_id) = parent.worktree_id {
                                         if let Ok(wt_store) = self.open_worktree_store() {
                                             if let Ok(worktree) = wt_store.get(worktree_id) {
                                                 if worktree.path.exists() {
-                                                    // Try to claim the worktree lease for exclusive access
                                                     let wt_claim_result = agent_store
                                                         .try_claim_worktree(
                                                             worktree_id,
@@ -514,12 +489,8 @@ impl CasCore {
         let agent_store = self.open_agent_store()?;
         let task_store = self.open_task_store()?;
 
-        // Get the registered agent ID (matches how claim works)
         let agent_id = self.get_agent_id()?;
 
-        // GH #1098: a registered live supervisor can return a worker's
-        // task to the pool without waiting for its exhausted conversation.
-        // Environment roles and force=true do not grant this authority.
         let caller = agent_store.get(&agent_id).ok();
         let is_live_supervisor = caller.as_ref().is_some_and(|agent| {
             agent.role == cas_types::AgentRole::Supervisor && agent.is_alive()
@@ -550,10 +521,8 @@ impl CasCore {
                 let qa_warning = self.release_qa_claim_on_task_release(
                     &req.task_id, &agent_id, reviewer_name, is_live_supervisor,
                 );
-                // cas-5f28: release the Cassy Cloud claim beside the lease.
                 crate::cloud::peer_claims::release_task_claim_off_runtime(&self.cas_root, &req.task_id)
                     .await;
-                // cas-c55f: and the file leases taken for the task.
                 crate::cloud::file_leases::release_for_task(&self.cas_root, &req.task_id);
                 let mut task = task_store.get(&req.task_id).map_err(|e| McpError {
                     code: ErrorCode::INTERNAL_ERROR,
@@ -563,13 +532,6 @@ impl CasCore {
                     data: None,
                 })?;
 
-                // cas-8cff: a successful release used to delete only the
-                // lease, leaving a normally-started task InProgress with no
-                // active worker. That phantom state is excluded from the
-                // ready pool and makes a later start report the nonsensical
-                // InProgress → InProgress transition. Returning a started
-                // task to the pool is part of release semantics, so persist
-                // the matching lifecycle state and clear its assignee.
                 if task.status == TaskStatus::InProgress {
                     let prior_assignee = task.assignee.clone();
                     task.status = TaskStatus::Open;
@@ -622,11 +584,6 @@ impl CasCore {
 
                 if is_not_found {
                     if let Ok(mut task) = task_store.get(&req.task_id) {
-                        // cas-6e4c: PSR tasks must be excluded from orphan-recovery.
-                        // The work is already complete — only supervisor review is
-                        // pending. Resetting a PSR task to Open would silently erase
-                        // the worker's completed close and remove it from the
-                        // parked merge queue.
                         if !task.is_terminal()
                             && task.status != TaskStatus::Open
                             && task.status != TaskStatus::AwaitingMerge
@@ -764,9 +721,6 @@ impl CasCore {
             });
         }
 
-        // GH #1362: a fresh old supervisor row is not proof its daemon is
-        // alive. Cross-session recovery still requires an authenticated epic
-        // owner and positive evidence that the original daemon is dead.
         let caller_id = self.get_registered_agent_id_read_only().ok();
         let caller_session = caller_id
             .as_deref()
@@ -828,16 +782,6 @@ impl CasCore {
             }
         }
 
-        // cas-86c5: Alive-worker safety guard.
-        //
-        // A live assignee may be mid-turn, so a reset would orphan its in-flight
-        // work (observed incident: cas-2fb6/happy-fox-41 reset during an xhigh
-        // investigation phase). A long turn sends no heartbeat, so a live
-        // process counts as well as a fresh heartbeat (cas-9f8e). Refuse unless
-        // the caller explicitly passes `force=true`.
-        //
-        // An orphaned task (no assignee, or a dead one) is unaffected: this is
-        // the intended dead-session recovery path.
         // gate[G-134 reset]: Live worker reset safety guard
         let live_assignee = task
             .assignee
@@ -872,18 +816,14 @@ impl CasCore {
         let lease_released = agent_store
             .release_lease_for_task(&req.task_id, "Task reset")
             .unwrap_or(false);
-        // cas-5f28: and its Cassy Cloud claim, so peers may start it.
         crate::cloud::peer_claims::release_task_claim_off_runtime(&self.cas_root, &req.task_id).await;
-        // cas-c55f: and the file leases taken for it.
         crate::cloud::file_leases::release_for_task(&self.cas_root, &req.task_id);
 
         let prior_status = task.status;
         let prior_assignee = task.assignee.clone();
         task.status = TaskStatus::Open;
         task.assignee = None;
-        // cas-47a2: history only; the next holder binds its own branch.
         crate::factory_isolation::retire_branch_binding(&mut task.deliverables);
-        // cas-86c5: note whether the reset was forced (live worker override).
         let recovery_kind = if req.force.unwrap_or(false) {
             "forced reset (alive-worker guard bypassed)"
         } else {
@@ -905,9 +845,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // A QA work item carries a separate claim on its delivery's pass.
-        // Clearing only the task lease leaves a dead reviewer's claim there,
-        // so the replacement worker cannot start the reset task (cas-1aef3).
         cas_store::release_qa_claim_for_task(&self.cas_root, &req.task_id).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("reset: failed to release QA pass claim: {e}")),
@@ -947,7 +884,6 @@ impl CasCore {
         let task_store = self.open_task_store()?;
         let agent_store = self.open_agent_store()?;
 
-        // Get ready tasks (open, not blocked)
         let (ready_tasks, _) = super::super::task::list_ready_tasks(&self.cas_root, task_store.as_ref()).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to list tasks: {e}")),
@@ -994,13 +930,6 @@ impl CasCore {
             })
             .collect();
 
-        // cas-61d3 (GH #111): `sort`/`sort_order` are accepted by this action's
-        // schema and were routed all the way into the handler, which then
-        // ignored them — an agent asking for a different order got the default
-        // one back with no error and no way to tell. Honour them with the same
-        // semantics `ready`/`blocked` use (cas-06f9 / GH #104): unspecified
-        // means priority, and an unrecognised field means unspecified rather
-        // than silently falling back to creation order.
         let sort_opts = crate::tools::ready_blocked_sort_options(
             req.sort.as_deref(),
             req.sort_order.as_deref(),
@@ -1016,15 +945,6 @@ impl CasCore {
             return Ok(Self::success(output));
         }
 
-        // cas-e163 (GH #109): the total here was already honest, but nothing
-        // said the list had been cut — so a worker scanning for claimable work
-        // could read 20 rows, see a larger total it had no reason to connect to
-        // its own view, and never learn which call shows the rest. Same footer
-        // as `ready`/`blocked` (cas-06f9 / GH #104), same surface behaviour.
-        // The tail withheld here is the tail of whatever ordering was applied
-        // just above — lower-priority work by default, but the alphabetical
-        // tail under sort=title. The footer makes no ordering claim; the
-        // header names the order so the two cannot disagree.
         let limit = req.limit.unwrap_or(20);
         let total = available.len();
         let shown = total.min(limit);
@@ -1068,7 +988,6 @@ impl CasCore {
         let agent_store = self.open_agent_store()?;
         let task_store = self.open_task_store()?;
 
-        // Use registered agent ID (fail if not registered)
         let agent_id = self
             .agent_id
             .get()
@@ -1094,7 +1013,6 @@ impl CasCore {
             ));
         }
 
-        // cas-bb45: another team member's agent's delivery is not ours to adopt.
         if req.adopt_branch.unwrap_or(false)
             && let Some(refusal) = crate::peer_ask_gate::foreign_delivery_refusal(&self.cas_root, &agent_id, &task)
         {
@@ -1152,9 +1070,6 @@ impl CasCore {
             }
         };
 
-        // Verify the target agent exists and is active. `to_agent` may be an
-        // agent id or a worker name (cas-6cfe7, GH #987): a name resolves to
-        // the live registration carrying it, the newest if there are several.
         let target_agent = resolve_transfer_target(agent_store.as_ref(), &req.to_agent)
             .ok_or_else(|| {
                 // Discovery is descriptive only: a peer row never becomes a
@@ -1208,17 +1123,13 @@ impl CasCore {
             None
         };
 
-        // cas-1638: notes and the receipt name the worker; an id given as
-        // `to_agent` stays visible beside the name it resolved to.
         let target_label = if target_agent.name == req.to_agent.trim() {
             target_agent.name.clone()
         } else {
             format!("{} (given as {})", target_agent.name, req.to_agent.trim())
         };
-        // Add handoff note (plus supervisor-override audit entry when applicable) to task
         let timestamp = chrono::Utc::now().format("%Y-%m-%d %H:%M");
         let handoff_note = if let Some(prior_holder) = &prior_lease_holder {
-            // Supervisor force-transfer: include audit information.
             let note_suffix = req
                 .note
                 .as_deref()
@@ -1256,13 +1167,7 @@ impl CasCore {
         } else {
             task.notes = format!("{}\n\n{}", task.notes, handoff_note);
         }
-        // cas-1638: assignees are display names (cas-dbbb). Close builds
-        // factory/<assignee>-<task> and factory/<assignee>, so a session or
-        // agent id stored here names a branch that never exists.
         let target_name = target_agent.name.clone();
-        // cas-e33f (GH #1004): the task's commits stay on the handing-off
-        // agent's factory branch. Record it so a close by the new assignee
-        // measures that branch instead of a non-existent factory/<to_agent>.
         // not ownership: the stored form names the handoff branch
         if let Some(prior) = task.assignee.clone().filter(|prior| *prior != target_name) {
             task.deliverables
@@ -1273,7 +1178,6 @@ impl CasCore {
                 &mut task, adoption, &target_agent.name, &agent_id, "transfer adopt_branch",
             );
         }
-        // Update assignee to the target agent
         task.assignee = Some(target_name);
         task.deliverables.split_takeover = None;
         task.updated_at = chrono::Utc::now();
@@ -1303,9 +1207,7 @@ impl CasCore {
                     data: None,
                 })?;
         }
-        // cas-5f28: the receiver's start takes the cloud claim afresh.
         crate::cloud::peer_claims::release_task_claim_off_runtime(&self.cas_root, &req.task_id).await;
-        // cas-978d: and the previous holder's file leases end with its work.
         crate::cloud::file_leases::release_for_task(&self.cas_root, &req.task_id);
 
         // Try to claim for target agent (best effort - they may need to claim themselves)
@@ -1396,7 +1298,6 @@ impl CasCore {
         let agent_store = self.open_agent_store()?;
         let task_store = self.open_task_store()?;
 
-        // Use the current Cassy agent identity (session-based in factory/Codex mode).
         let agent_id = self.get_agent_id()?;
         let agent_name = agent_store
             .get(&agent_id)
@@ -1430,10 +1331,6 @@ impl CasCore {
             .list(None)
             .unwrap_or_default()
             .into_iter()
-            // cas-a0d2: match the board (`ready`/`list`/`blocked`) — an
-            // unattributed row is this project's work until some other project
-            // claims it, and hiding it from `mine` left an assigned worker
-            // with nothing to act on.
             .filter(|t| project_scope.shows(t))
             .filter(|t| {
                 if t.is_terminal() {
@@ -1443,7 +1340,6 @@ impl CasCore {
             })
             .collect();
 
-        // Show highest-priority tasks first.
         assigned.sort_by(|a, b| a.priority.0.cmp(&b.priority.0));
         let limit = req.limit.unwrap_or(20);
 
@@ -1551,8 +1447,6 @@ fn resolve_transfer_target(
     if let Ok(agent) = agent_store.get(token) {
         return Some(agent);
     }
-    // A name, or (cas-1638) the harness session id a registration now
-    // carries after a context reset moved it off its registration id.
     agent_store
         .list(None)
         .ok()?

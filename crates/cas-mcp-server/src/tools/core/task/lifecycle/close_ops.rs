@@ -44,8 +44,6 @@ use lightweight_lint::{comment_run_is_commented_out_code, parse_hunk_new_start};
 pub(crate) use lightweight_lint::LightweightLintOutcome;
 #[cfg(test)]
 pub(crate) use lightweight_lint::{run_lightweight_structural_lint, run_lightweight_structural_lint_with_scope};
-// cas-269ab: the Git evidence probes and the epic-measurement deadline live
-// in `crate::git_evidence`; these re-exports keep every existing path valid.
 use crate::git_evidence::measurement as epic_measurement;
 use epic_measurement::CommandExt as _;
 pub(crate) use crate::git_evidence::{
@@ -244,8 +242,6 @@ pub(crate) fn epic_close_owner_gate(
     caller_name: Option<&str>,
     caller_session: Option<&str>,
 ) -> Result<(), TaskLifecycleGateError> {
-    // cas-cc74: trim owner + identity facets so write-boundary normalize and
-    // close compare stay consistent (exact match after trim).
     let owner = owner.trim();
     let matches_owner = [caller_id, caller_name, caller_session]
         .into_iter()
@@ -631,11 +627,6 @@ impl CasCore {
         task.deliverables.no_delivery_close_intent = None;
         task.status = TaskStatus::Open;
         if matches!(old_status, TaskStatus::Closed | TaskStatus::Cancelled) {
-            // cas-cd24: closed-specific resets stay gated to the closed
-            // path so Closed→Open behavior is byte-for-byte unchanged
-            // (AC2) — a Blocked task was never closed, so `closed_at` is
-            // already `None` and clearing `factory_branch_anchor` here
-            // would be a no-op at best, dead code at worst.
             task.closed_at = None;
             task.terminal_outcome = None;
             // A reopened task starts a fresh delivery cycle. Do not let the
@@ -644,13 +635,6 @@ impl CasCore {
             task.deliverables.delivery_pr_merge_commit = None;
             task.deliverables.delivery_pr_merged_at = None;
             task.deliverables.factory_branch_start = None;
-            // cas-cf64 (P2, anchor freshness — Scenario B): a stale
-            // `factory_branch_anchor` from a PRIOR close/park cycle must not
-            // survive a reopen as active authority. Preserve it as historical
-            // task identity so an unmerged prior delivery cannot be relabeled
-            // lane residue after a fresh lease, while
-            // `park_task_awaiting_merge` starts the new cycle without an active
-            // anchor.
             task.deliverables
                 .retain_factory_branch_anchor_as_history();
         }

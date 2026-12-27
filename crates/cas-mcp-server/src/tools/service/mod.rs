@@ -53,7 +53,6 @@ fn service_ui_host() -> &'static dyn ServiceUiHooks {
         .expect("Cassy MCP service UI host is not installed")
 }
 
-// Re-export types from cas-mcp for MCP tool parameters
 pub use cas_mcp::{
     AgentRequest, ArtifactRequest, CoordinationRequest, ExecuteRequest, FactoryRequest,
     KnowledgeRequest, MemoryRequest, PatternRequest, RuleRequest, SearchContextRequest,
@@ -61,9 +60,6 @@ pub use cas_mcp::{
     VerificationRequest,
 };
 
-// ============================================================================
-// Git Blame Helper Types
-// ============================================================================
 
 /// A single line from git blame output
 pub(super) struct GitBlameLine {
@@ -88,7 +84,6 @@ pub(super) fn parse_git_blame_porcelain(content: &str) -> Vec<GitBlameLine> {
 
         let commit_hash = parts[0].to_string();
 
-        // Read metadata lines until we hit the content line (starts with \t)
         let mut author = String::new();
 
         while let Some(line) = lines_iter.peek() {
@@ -102,7 +97,6 @@ pub(super) fn parse_git_blame_porcelain(content: &str) -> Vec<GitBlameLine> {
             }
         }
 
-        // Read content line (prefixed with tab)
         if let Some(content_line) = lines_iter.next() {
             line_number += 1;
             let content = content_line.strip_prefix('\t').unwrap_or(content_line);
@@ -141,9 +135,6 @@ pub struct WorktreeRequest {
     pub reason: Option<String>,
 }
 
-// ============================================================================
-// Tool Router Implementation
-// ============================================================================
 
 use rmcp::handler::server::router::tool::ToolRouter;
 
@@ -351,9 +342,6 @@ impl CasService {
 
 #[tool_router]
 impl CasService {
-    // ========================================================================
-    // cas_memory - All memory operations
-    // ========================================================================
 
     #[tool(
         description = "Memory and opinions. RFC3339 validity dates."
@@ -418,7 +406,6 @@ impl CasService {
                 this.inner.notify_resources_changed().await;
             }
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("memory", &action, succeeded);
 
             result
@@ -426,9 +413,7 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
     // cas_task - All task operations
-    // ========================================================================
 
     #[tool(
         description = format!("Tasks and dependencies. Default note cap: {} characters.", crate::config::DEFAULT_NOTE_MAX_CHARS)
@@ -438,7 +423,6 @@ impl CasService {
         Parameters(req): Parameters<TaskRequest>,
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
-        // cas-1567: box the action match once, as in coordination_dispatch.
         panic_catch::dispatch_with_guidance("task", this.inner.clone(), Box::pin(async move {
             cas_sessions::session_metadata::record_supervisor_mcp_call();
             let mut req = req;
@@ -561,7 +545,6 @@ impl CasService {
                 }
             }
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("task", &action, result.is_ok());
 
             result
@@ -569,9 +552,7 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
     // cas_rule - All rule operations
-    // ========================================================================
 
     #[tool(
         description = "Project rules; drafts become proven through helpful."
@@ -621,7 +602,6 @@ impl CasService {
                 this.inner.notify_resources_changed().await;
             }
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("rule", &action, result.is_ok());
 
             result
@@ -629,9 +609,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // cas_skill - All skill operations
-    // ========================================================================
 
     #[tool(
         description = "Skills. list shows enabled skills only, list_all shows every skill; sync writes enabled skills to .claude/skills/."
@@ -676,7 +653,6 @@ impl CasService {
                 this.inner.notify_resources_changed().await;
             }
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("skill", &action, result.is_ok());
 
             result
@@ -684,9 +660,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // cas_coordination - Agent identity, messaging and reminders
-    // ========================================================================
 
     #[tool(
         description = "Agent identity, messages, reminders. Fleet and Slack use factory."
@@ -696,11 +669,7 @@ impl CasService {
         Parameters(req): Parameters<CoordinationRequest>,
     ) -> Result<CallToolResult, McpError> {
         let action = canonical_coordination_action(&req.action).to_string();
-        // Only agent actions dispatch here; retired factory routes fail before mutation.
         let result = match action.as_str() {
-            // cas-269ab: one action registry (`cas_mcp::actions`) drives the
-            // published enum, this routing and the invalid-action message.
-            // Aliases are canonicalized above.
             agent if cas_mcp::actions::COORDINATION_ACTIONS.contains(&agent) => {
                 self.coordination_dispatch(req).await
             }
@@ -736,7 +705,6 @@ impl CasService {
         normalize_factory_aliases(&req.action, &mut req.target, &mut req.worker_names);
         let action = req.action.clone();
         let result = match action.as_str() {
-            // cas-269ab: routed from the same registry as the published enum.
             fleet if cas_mcp::actions::FACTORY_ACTIONS.contains(&fleet) => {
                 self.coordination_dispatch(req).await
             }
@@ -752,9 +720,6 @@ impl CasService {
         result
     }
 
-    // ========================================================================
-    // cas_search - Search, context, and entity operations
-    // ========================================================================
 
     #[tool(
         description = "Cassy context, code, history and retrieval. Use rg for exact text."
@@ -792,7 +757,6 @@ impl CasService {
                 )),
             };
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("search", &action, result.is_ok());
 
             result
@@ -800,9 +764,7 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
     // cas_system - System and maintenance operations
-    // ========================================================================
 
     #[tool(
         description = "Cassy version, diagnostics, stats, index maintenance, configuration reference, bug reports and upstream MCP proxy servers."
@@ -814,8 +776,6 @@ impl CasService {
         let this = self.clone();
         panic_catch::dispatch_with_catch("system", async move {
             cas_sessions::session_metadata::record_supervisor_mcp_call();
-            // cas-3b51 regression seam: double-underscore action cannot
-            // collide with real input; only a unit-test process honors it.
             #[cfg(any(test, feature = "test-support"))]
             if req.action == "__panic_for_test__" && cas_runtime::in_unit_test_process() {
                 panic!("forced test panic from system handler (cas-3b51 regression)");
@@ -853,7 +813,6 @@ impl CasService {
                 )),
             };
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("system", &action, result.is_ok());
 
             result
@@ -861,9 +820,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // cas_verification - Verification operations (task quality gates)
-    // ========================================================================
 
     #[tool(
         description = "Task quality gates: verification verdicts, batch receipts and QA records."
@@ -904,7 +860,6 @@ impl CasService {
                 )),
             };
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("verification", &action, result.is_ok());
 
             result
@@ -912,9 +867,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // cas_artifact - Publish durable task artifacts (cassy#910)
-    // ========================================================================
 
     #[tool(
         description = "Artifacts: publish a local path; runtime hashes, measures, records and uploads when Cloud is live, returning artifact_id even offline. Never compute digests or handle upload URLs. post: SHA-256-checked Slack share via Violet. publish notes/note_type: portable proof receipt. fetch task_id/id: download and verify on any machine."
@@ -986,9 +938,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // cas_knowledge - Distilled project wiki (pages, not opinions)
-    // ========================================================================
 
     #[tool(
         description = "Distilled project knowledge: the repo wiki built by `cas knowledge build`. This is repo knowledge, distinct from the memory tool's personal entries and opinions."
@@ -1028,9 +977,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // theme - Commander themes the agent sees before it applies them
-    // ========================================================================
 
     #[tool(
         description = "Commander themes and the Cloud team library. Read cas-commander-themes before changing a theme."
@@ -1070,9 +1016,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // cas_team - Team operations for multi-user collaboration
-    // ========================================================================
 
     #[tool(
         description = "Team membership and sync: teams you belong to, team details, members and roles."
@@ -1099,7 +1042,6 @@ impl CasService {
                 )),
             };
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("team", &action, result.is_ok());
 
             result
@@ -1107,9 +1049,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // cas_pattern - Personal patterns (cross-project conventions)
-    // ========================================================================
 
     #[tool(
         description = "Personal patterns: cross-project conventions, plus team suggestions (team_* actions require team_id)."
@@ -1149,7 +1088,6 @@ impl CasService {
                 )),
             };
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("pattern", &action, result.is_ok());
 
             result
@@ -1157,9 +1095,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // cas_spec - All spec operations
-    // ========================================================================
 
     #[tool(
         description = "Specs: create, review (approve, reject, supersede), link to tasks and sync."
@@ -1212,7 +1147,6 @@ impl CasService {
                 this.inner.notify_resources_changed().await;
             }
 
-            // Track MCP tool usage
             crate::telemetry::track_mcp_tool("spec", &action, result.is_ok());
 
             result
@@ -1220,9 +1154,6 @@ impl CasService {
         .await
     }
 
-    // ========================================================================
-    // mcp_search - Search across all connected MCP servers
-    // ========================================================================
 
     #[tool(
         description = "Search across all tools from connected MCP servers. Pass a keyword query to filter by tool name and description (case-insensitive); use 'server:name' to filter by server. Builds without mcp-proxy return a rebuild instruction."
@@ -1267,9 +1198,6 @@ impl CasService {
         ))
     }
 
-    // ========================================================================
-    // mcp_execute - Execute tool calls across connected MCP servers
-    // ========================================================================
 
     #[tool(
         description = "Execute calls across connected MCP servers after registered-caller policy enforcement. Use JSON dispatch: {\"server\":\"name\",\"tool\":\"tool_name\",\"args\":{...}} or dot-call syntax. To retrieve a full previewed response, pass its cas-output: handle as code. Builds without mcp-proxy return a rebuild instruction."
@@ -1292,9 +1220,6 @@ impl CasService {
                 return self.proxy_originals.read(&caller, &req.code);
             }
 
-            // cas-53ce (GH #1168): proxy_health reads the published project
-            // snapshot. Republish it when this call dropped or reconnected an
-            // upstream, so health shows the execute path's live state.
             let health_epoch = proxy.health_epoch();
             let preview = proxy_preview::Preview::new(self, Some(caller.clone()), req.max_length);
             let outcome = proxy.execute(&caller, &req.code, preview.upstream_limit()).await;
@@ -1370,10 +1295,6 @@ fn coordination_params_not_in(req: &CoordinationRequest, allowed: &[&str]) -> Ve
     unsupported
 }
 
-// ============================================================================
-// Backwards-compatible wrapper methods for tests
-// These are not exposed as MCP tools; use the matching public tool instead.
-// ============================================================================
 
 impl CasService {
     /// Shared dispatch behind the `coordination` and `factory` tools. Each
@@ -1384,11 +1305,8 @@ impl CasService {
         req: CoordinationRequest,
     ) -> Result<CallToolResult, McpError> {
         let this = self.clone();
-        // cas-1567: this match's debug-build future is the sum of its ~50 arm
-        // futures (~100 KB). Moved by value through dispatch_with_guidance,
-        // dispatch_with_catch and tokio::spawn, each frame kept its own copy
-        // on the caller's 2 MiB test/request thread. Box it once here so the
-        // wrappers move a pointer.
+        // Each Tokio wrapper moves the debug-build future by value. Boxing here
+        // keeps the dispatch future inside the request thread’s stack budget.
         panic_catch::dispatch_with_guidance("coordination", this.inner.clone(), Box::pin(async move {
             cas_sessions::session_metadata::record_supervisor_mcp_call();
             let mut req = req;
@@ -1407,11 +1325,6 @@ impl CasService {
             let capacity_assistance = matches!(action.as_str(), "message" | "interrupt")
                 && req.blocker == Some(true);
 
-            // Destructive operations fail closed on fields that belong to
-            // another action in this unified request. Serde catches unknown
-            // JSON keys; this catches known union fields that the selected
-            // action would otherwise silently discard (the GH #197 incident
-            // was exactly `shutdown_workers id=...` falling through to ALL).
             let allowed: Option<&[&str]> = match action.as_str() {
                 "recycle_worker" => Some(&["action", "target"]),
                 "restart_supervisor" => Some(&["action"]),
@@ -1452,8 +1365,6 @@ impl CasService {
             if let Some(allowed) = allowed {
                 let unsupported = coordination_params_not_in(&req, allowed);
                 if !unsupported.is_empty() {
-                    // cas-07f4: claim_status is a read; name its lookup key
-                    // instead of calling it destructive.
                     let (kind, hint) = match action.as_str() {
                         "claim_status" => ("read-only lookup", " claim_status looks up a claim by the request_id its claim was sent with; pass that request_id."),
                         _ => ("destructive action", ""),
@@ -1468,17 +1379,12 @@ impl CasService {
                 }
             }
 
-            // cas-6a57: a debug-build poll frame reserves space for every arm it
-            // could await. Unboxed, these arms made this frame 452 KB of the
-            // stack every merge nests its close under.
             let result = match action.as_str() {
-                // ---- Agent domain ----
                 "register" | "unregister" | "whoami" | "heartbeat" | "session_start"
                 | "session_end" | "loop_start" | "loop_cancel" | "loop_status"
                 | "lease_history" | "queue_notify" | "queue_poll" | "queue_peek"
                 | "queue_ack" | "inbox_poll" | "message" | "interrupt" | "message_ack"
                 | "message_status" => {
-                    // `interrupt` is sugar for `message` with urgent=true.
                     let agent_req = if action == "interrupt" {
                         let mut r = req.to_agent_request("message");
                         r.urgent = Some(true);
@@ -1486,14 +1392,6 @@ impl CasService {
                     } else {
                         req.to_agent_request(&action)
                     };
-                    // cas-15f2: `cross_session` is a reminder parameter.
-                    // `AgentRequest` has no such field, so serde dropped it
-                    // silently here and a supervisor who set it reasonably
-                    // believed it had asked for cross-session delivery. Since
-                    // cas-15f2 every message routes by the recipient's session
-                    // unconditionally, so the flag is redundant rather than
-                    // wrong — warn, do not reject, so existing callers keep
-                    // working.
                     let cross_session_notice = matches!(
                         action.as_str(),
                         "message" | "interrupt"
@@ -1543,15 +1441,12 @@ impl CasService {
                     heap_future(|| this.agent_cleanup(agent_req)).await
                 }
 
-                // cas-e477: read-only peer supervisor discovery.
                 "peers" => heap_future(|| this.coordination_peers(req)).await,
                 "peer_transcript" => heap_future(|| this.coordination_peer_transcript(req)).await,
 
-                // cas-72d3: journaled external Slack-thread authority.
                 "claim" | "claim_status" | "release_claim" | "transfer_claim" | "accept_claim"
                 | "renew_claim" | "reply_intent" => heap_future(|| this.external_work(req)).await,
 
-                // ---- Disposable database branches (cas-0033) ----
                 "db_branch_create" => heap_future(|| this.db_branch_create(&req)).await,
                 "db_branch_show" => heap_future(|| this.db_branch_show(&req)).await,
                 "db_branch_delete" => heap_future(|| this.db_branch_delete(&req)).await,
@@ -1577,9 +1472,6 @@ impl CasService {
                         ErrorCode::INVALID_PARAMS, "record_test_receipt requires task_id"))?;
                     let payload = req.payload.as_deref().ok_or_else(|| Self::error(
                         ErrorCode::INVALID_PARAMS, "record_test_receipt requires payload"))?;
-                    // cas-c475 (GH #2323): Git and Cargo work that can outlast the response
-                    // budget runs on the blocking pool, so the deadline answers on time and
-                    // the write it committed is recorded on this request's receipt.
                     let recording = this.clone();
                     let (task_id, payload) = (task_id.to_string(), payload.to_string());
                     mutation_receipt::spawn_blocking(move || {
@@ -1592,7 +1484,6 @@ impl CasService {
                         .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))
                 }
 
-                // ---- Factory domain ----
                 "spawn_workers" | "shutdown_workers" | "recycle_worker" | "hold_worker" | "release_worker"
                 | "worker_status" | "worker_activity" | "worker_queue"
                 | "clear_context" | "my_context" | "sync_all_workers" | "gc_report"
@@ -1614,25 +1505,17 @@ impl CasService {
                         "sync_all_workers" => heap_future(|| this.factory_sync_all_workers(factory_req)).await,
                         "gc_report" => heap_future(|| this.factory_gc_report(factory_req)).await,
                         "gc_cleanup" => heap_future(|| this.factory_gc_cleanup(factory_req)).await,
-                        // cas-8f8f: per-child branch merge-state diagnostic.
-                        // Same data source as the epic-close gate so report
-                        // and gate cannot disagree.
                         "epic_status" => heap_future(|| this.factory_epic_status(factory_req)).await,
                         "focus_epic" => heap_future(|| this.factory_focus_epic(factory_req)).await,
-                        // cas-4736: split an epic with a peer supervisor.
                         "epic_split" => heap_future(|| this.factory_epic_split(factory_req)).await,
                         "remind" => heap_future(|| this.factory_remind(factory_req)).await,
                         "remind_list" => heap_future(|| this.factory_remind_list(factory_req)).await,
                         "remind_cancel" => heap_future(|| this.factory_remind_cancel(factory_req)).await,
-                        // cas-7c93 (GH #87): sanctioned lifecycle for servers
-                        // that must outlive a task or be shared across workers.
                         "server_start" => heap_future(|| this.factory_server_start(factory_req)).await,
                         "server_stop" => heap_future(|| this.factory_server_stop(factory_req)).await,
                         "server_list" => heap_future(|| this.factory_server_list(factory_req)).await,
                         "candidate_request" => heap_future(|| this.factory_candidate_request(factory_req)).await,
-                        // cas-94a0: park the session with its workers stopped, or status=resume.
                         "standby" => heap_future(|| this.factory_standby(factory_req)).await,
-                        // cas-73b5 (GH #970): unwedge the spawn queue in place.
                         "restart_spawn_queue" => {
                             heap_future(|| this.factory_restart_spawn_queue(factory_req)).await
                         }
@@ -1641,59 +1524,10 @@ impl CasService {
                     }
                 }
 
-                // ---- Worktree domain (prefixed with worktree_) ----
                 "worktree_create" | "worktree_list" | "worktree_show" | "worktree_cleanup"
                 | "worktree_merge" | "worktree_status" => {
                     let wt_action = action.strip_prefix("worktree_").unwrap();
 
-                    // Gate: require System A (`worktrees.enabled`) for mutating or
-                    // detail operations, but let `status`, `list`, and `merge`
-                    // through always.
-                    //
-                    // `status` reports configuration — must work regardless.
-                    // `list` must reflect reality: factory (System B) worktrees are
-                    // created by `spawn_workers isolate=true` independently of the
-                    // System A flag, and the handler distinguishes both systems in
-                    // its output (cas-af86). Blocking `list` here was the bug:
-                    // it returned a misleading "disabled" message even when workers
-                    // were actively running in real git worktrees.
-                    //
-                    // `merge` is exempt for the same reason (cas-1d11): spawn's
-                    // `isolate=true` never checks this flag (it gates on the
-                    // separate `--worktrees` factory CLI flag instead, default
-                    // on), so System-B worker worktrees exist and need merging
-                    // regardless of `worktrees.enabled`. Blocking `merge` here
-                    // left supervisors with no Cassy-tracked way to fold a spawned
-                    // worker's branch back in — the reported fallback was manual
-                    // `git worktree add` + merge + push, bypassing factory
-                    // tracking/lease/cleanup entirely. `worktree_merge`'s own
-                    // handler resolves System A first, then falls back to the
-                    // System B `<cas_root>/worktrees/<assignee>` convention, and
-                    // returns an accurate "not found" for neither — so removing
-                    // this gate never masks a genuine absence, only the false
-                    // "disabled" refusal for worktrees that demonstrably exist.
-                    //
-                    // `cleanup` is exempt for the same reason (cas-f102,
-                    // GH #140). cas-1d11 kept it gated on the premise that
-                    // cleanup is "pure WorktreeStore CRUD with no System-B
-                    // analogue". That premise is false for RETIRED workers: a
-                    // System-B worktree outlives its worker unless `cleanup=true`
-                    // was passed at merge time, and merge is the only action that
-                    // ever removes one — so a worker that finished without it
-                    // leaves a worktree with no Cassy-tracked removal path at all,
-                    // and the reported workaround was a manual `git worktree
-                    // remove` that bypasses tracking exactly like the manual merge
-                    // cas-1d11 fixed. `worktree_cleanup`'s own handler resolves
-                    // System A first, then the System-B
-                    // `<cas_root>/worktrees/<assignee>` convention, and returns an
-                    // accurate "not found" for neither — so removing this gate
-                    // never masks a genuine absence, only the false "disabled"
-                    // refusal for worktrees that demonstrably exist on disk.
-                    //
-                    // create / show still genuinely require System A — they are
-                    // pure WorktreeStore CRUD with no System-B analogue (nothing
-                    // creates a System-B row to show, and `create` is the System-A
-                    // constructor itself).
                     if wt_action != "status"
                         && wt_action != "list"
                         && wt_action != "merge"
@@ -1756,9 +1590,6 @@ impl CasService {
                 { tracing::warn!(%error, "capacity assistance queued but wait stamp failed"); }
             }
 
-            // cas-0033: the supervisor's calls retry queued branch deletions
-            // and delete branches whose task ended or whose worktree is gone
-            // (for example right after worktree_cleanup). A no-op otherwise.
             if matches!(action.as_str(), "message" | "interrupt") {
                 // A queued message must not wait for unrelated provider cleanup.
                 // The durable cleanup state is retried on subsequent calls.
@@ -1789,7 +1620,6 @@ impl CasService {
                 );
             }
 
-            // Track with domain-specific tool name for backwards-compatible telemetry
             let domain = if action.starts_with("worktree_") {
                 "worktree"
             } else if matches!(
@@ -1889,9 +1719,6 @@ impl CasService {
     }
 }
 
-// ============================================================================
-// Implementation methods - delegate to inner CasService
-// ============================================================================
 
 pub mod agent_liveness;
 pub mod agent_search_system;

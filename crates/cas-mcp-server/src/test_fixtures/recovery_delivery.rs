@@ -99,9 +99,6 @@ pub fn fixture_with_surface(env: &mut TestEnvGuard, surface: &str, evidence_gate
         ],
     );
     let predecessor = git(repo, &["rev-parse", "HEAD"]);
-    // The last commit merges unrelated, already-integrated epic content;
-    // the delivered web tree stays identical to the predecessor, but QA
-    // must still bind to the explicit final receipt, never that predecessor.
     git(repo, &["checkout", "-q", "main"]);
     std::fs::write(repo.join("epic.txt"), "current epic\n").unwrap();
     git(repo, &["add", "epic.txt"]);
@@ -122,7 +119,6 @@ pub fn fixture_with_surface(env: &mut TestEnvGuard, surface: &str, evidence_gate
         ],
     );
     let final_tip = git(repo, &["rev-parse", "HEAD"]);
-    // Remote refs provide a pushed delivery without any network dependency.
     git(
         repo,
         &[
@@ -143,8 +139,6 @@ pub fn fixture_with_surface(env: &mut TestEnvGuard, surface: &str, evidence_gate
     open_rule_store(&cas_dir).unwrap().init().unwrap();
     open_skill_store(&cas_dir).unwrap().init().unwrap();
     open_worktree_store(&cas_dir).unwrap().init().unwrap();
-    // A real linked worker worktree is required for close's execution-root
-    // validation; using the main checkout would test a different failure.
     git(repo, &["checkout", "-q", "main"]);
     let worker_path = cas_dir.join("worktrees").join(WORKER);
     std::fs::create_dir_all(worker_path.parent().unwrap()).unwrap();
@@ -191,8 +185,6 @@ pub fn fixture_with_surface(env: &mut TestEnvGuard, surface: &str, evidence_gate
         repo_selector: "project:cas-c6e1-fixture-project".into(),
         target_branch: "main".into(),
     });
-    // Exactly the incident: stale old-worker branch and new worker's
-    // commit-hook predecessor anchor coexist before close with final receipt.
     task.deliverables.parked_branch = Some(OLD_BRANCH.into());
     task.deliverables.factory_branch_anchor = Some(predecessor.clone());
     task.deliverables

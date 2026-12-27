@@ -41,10 +41,6 @@ impl CasService {
         &self,
         req: WorktreeRequest,
     ) -> Result<CallToolResult, McpError> {
-        // cas-f102 (GH #140): `id` is now honoured. Absent, this stays the
-        // System-A orphan sweep it always was; present, it targets one
-        // worktree and resolves it System A first, System B second — the same
-        // order `worktree_merge` uses.
         self.inner
             .worktree_cleanup(
                 req.id.as_deref(),
@@ -82,7 +78,6 @@ impl CasService {
         self.inner.worktree_status().await
     }
 
-    // Verification implementations
     pub(super) async fn verification_add(
         &self,
         req: VerificationRequest,
@@ -117,7 +112,6 @@ impl CasService {
         let id = req
             .id
             .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, "id required for show"))?;
-        // cas-6048: batch QA receipts, local or synced from a peer machine.
         if id.starts_with("qab-") {
             return match cas_store::get_qa_batch_receipt(&self.inner.cas_root, &id)
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?
@@ -167,7 +161,6 @@ impl CasService {
             .await
     }
 
-    // Team implementations
     pub(super) async fn team_list(&self, _req: TeamRequest) -> Result<CallToolResult, McpError> {
         {
             use crate::cloud::CloudConfig;
@@ -189,7 +182,6 @@ impl CasService {
                 ));
             }
 
-            // Shows the currently configured team from local config
             let mut output = String::from("Configured Team:\n\n");
 
             if let (Some(team_id), Some(team_slug)) =
@@ -249,7 +241,6 @@ impl CasService {
                 .as_ref()
                 .ok_or_else(|| Self::error(ErrorCode::INTERNAL_ERROR, "Missing auth token"))?;
 
-            // Call team status API to get real counts
             let status_url = format!(
                 "{}/api/teams/{}/sync/status",
                 cloud_config.endpoint, team_id
@@ -401,7 +392,6 @@ impl CasService {
                 .or(cloud_config.team_id.clone())
                 .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, "team_id required"))?;
 
-            // Open stores
             let store = open_store(&self.inner.cas_root).map_err(|e| {
                 Self::error(
                     ErrorCode::INTERNAL_ERROR,
@@ -427,7 +417,6 @@ impl CasService {
                 )
             })?;
 
-            // Create sync queue and syncer
             let queue = Arc::new(SyncQueue::open(&self.inner.cas_root).map_err(|e| {
                 Self::error(
                     ErrorCode::INTERNAL_ERROR,
@@ -445,7 +434,6 @@ impl CasService {
                 &self.inner.cas_root,
             );
 
-            // Push first, then pull
             let mut output = format!("Team sync for {team_id}\n\n");
 
             output.push_str("Pushing local changes...\n");
@@ -461,10 +449,6 @@ impl CasService {
             ));
 
             output.push_str("\nPulling team data...\n");
-            // cas-53d5: pull_team now takes project_id explicitly for
-            // per-(team, project) watermark scoping. Resolve at the
-            // caller; bail if we're not inside a Cassy project (same
-            // contract as the syncer's prior internal resolve).
             let pull_result = syncer
                 .pull_team(
                     &team_id,

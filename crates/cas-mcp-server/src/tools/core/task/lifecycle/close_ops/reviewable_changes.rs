@@ -1,11 +1,6 @@
 //! Search-manifest gate and reviewable-change detection.
 use super::*;
 
-// ---------------------------------------------------------------------------
-// cas-49f1: zero-hit search-manifest guardrail for investigation (Spike)
-// task closes
-// ---------------------------------------------------------------------------
-
 /// Outcome of the investigation-task (`Spike`) search-manifest gate
 /// (cas-49f1). This gate never rejects a close — it is a guardrail, not a
 /// framework: the loudest it gets is a

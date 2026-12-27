@@ -879,7 +879,6 @@ fn delivery_merge_in_progress(holder: &crate::worktree::target_lock::LockHolder,
 fn system_b_merge_source(id: &str, task_id: Option<&str>) -> (String, String) {
     let token = id.strip_prefix("factory/").unwrap_or(id);
     let branch = format!("factory/{token}");
-    // cas-dc08: the worker is the name whose own task ref is the known task.
     if let Some(worker) = task_id
         .and_then(|task_id| token.strip_suffix(task_id)?.strip_suffix('-'))
         .filter(|worker| crate::factory_isolation::own_task_branch_task_id(worker, &branch) == task_id)
@@ -968,9 +967,6 @@ fn contained_merge_receipt(
             None => return Containment::NotContained,
         },
         Err(error) => {
-            // cas-d8ab: merging an already-integrated source again cannot
-            // prove anything either; it only ends in a failed push. Say what
-            // is actually unknown.
             let local = git.resolve_commit(target);
             return match local {
                 Some(local) if git.is_ancestor(&source_tip, &local) => Containment::Unverified(format!(
@@ -1020,10 +1016,6 @@ fn record_published_merge(
     target: &str,
     outcome: &crate::worktree::git::TargetPushOutcome,
 ) {
-    // cas-3937 review: a published merge (pushed, already current, or a
-    // target that is local-only by design) is the request's terminal
-    // mutation. An unpublished one records nothing, so its NOT PUSHED next
-    // step reaches the caller.
     use crate::worktree::git::TargetPushOutcome;
     if !outcome.is_published() {
         return;

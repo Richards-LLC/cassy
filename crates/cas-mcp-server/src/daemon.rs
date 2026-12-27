@@ -19,7 +19,6 @@ use chrono::DateTime;
 use chrono::Utc;
 use tokio::sync::RwLock;
 
-// Import types from cas-mcp
 pub use cas_mcp::{ActivityTracker, EmbeddedDaemonConfig, EmbeddedDaemonStatus};
 
 #[cfg(all(test, target_os = "linux"))]
@@ -63,17 +62,8 @@ pub(crate) use registration::{
     recover_supervisor_verification_dispatches, same_factory_session,
 };
 
-/// Longest the symbol index may go un-refreshed before the daemon stops waiting for an idle
-/// window and indexes anyway (cas-499c).
-///
-/// The original design hard-gated code indexing on `ActivityTracker::is_idle()`. On a busy
-/// factory daemon that window never arrives, so the job never fired and the symbol index stayed
-/// empty on every install that ever existed. This ceiling turns idleness from a *precondition*
-/// into a *preference*: quiet moments are still preferred, but politeness may only defer the
-/// work, never cancel it.
 pub(crate) const CODE_INDEX_MAX_STALENESS_SECS: u64 = 300;
 
-/// Cadence of the canonical daemon's telemetry-event retention pass (cas-e193).
 const EVENT_RETENTION_INTERVAL_SECS: u64 = 15 * 60;
 /// Delay before the first retention pass, so startup work goes first.
 const EVENT_RETENTION_FIRST_DELAY_SECS: u64 = 60;
@@ -123,25 +113,23 @@ impl EmbeddedDaemonConfigExt for EmbeddedDaemonConfig {
             min_idle_minutes: self.min_idle_secs / 60,
             batch_size: self.batch_size,
             process_observations: self.process_observations,
-            consolidate_memories: false, // Don't run AI consolidation in background
-            auto_prune: false,           // Safe default
+            consolidate_memories: false,
+            auto_prune: false,
             apply_decay: self.apply_decay,
             curated_importance_floor: self.curated_importance_floor,
             promote_on_access: self.promote_on_access,
             model: crate::light_lane::default_model(),
-            update_entity_summaries: false, // Disable for MCP embedded daemon
-            // Code indexing - pass through from config
+            update_entity_summaries: false,
             index_code: self.index_code,
             code_watch_paths: self.code_watch_paths.clone(),
             code_index_interval_secs: self.code_index_interval_secs,
-            agent_purge_age_hours: 24, // Delete stale agents after 24 hours
+            agent_purge_age_hours: 24,
             archive_max_bytes: self.archive_max_bytes,
             archive_retention_days: self.archive_retention_days,
-            // BM25 indexing
             index_bm25: true,
             index_batch_size: 32,
             index_max_per_run: 200,
-            index_interval_secs: 120, // 2 minutes
+            index_interval_secs: 120,
             relevance_sampling_enabled: self.relevance_sampling_enabled,
             relevance_sampling_interval_secs: self.relevance_sampling_interval_secs,
             relevance_sampling_sample_size: self.relevance_sampling_sample_size,
@@ -149,7 +137,6 @@ impl EmbeddedDaemonConfigExt for EmbeddedDaemonConfig {
     }
 }
 
-// None in a batch schedules only the durable shutdown drain.
 pub type PresenceBatch = Vec<Option<Arc<Agent>>>;
 
 /// Background daemon runner for the MCP server
@@ -163,9 +150,6 @@ pub struct EmbeddedDaemon {
     activity: Arc<ActivityTracker>,
     status: Arc<RwLock<EmbeddedDaemonStatus>>,
     shutdown: Arc<AtomicBool>,
-    /// Cloud syncer (if user is logged in)
-    /// Rebuilt when the project's login changes (cas-66c7); read it through
-    /// [`Self::fresh_cloud_syncer`] or [`Self::cached_cloud_syncer`].
     cloud_syncer: std::sync::RwLock<Option<Arc<CloudSyncer>>>,
     /// Cloud coordinator for real-time agent registration/heartbeat
     cloud_coordinator: RwLock<Option<CloudCoordinator>>,
@@ -208,18 +192,12 @@ impl EmbeddedDaemon {
     ) -> Self {
         let activity = Arc::new(ActivityTracker::new(config.min_idle_secs));
 
-        // Initialize cloud syncer if logged in and enabled
         let cloud_syncer = if config.cloud_sync_enabled {
             init_cloud_syncer(&config.cas_root)
         } else {
             None
         };
 
-        // Cloud coordinator for agent presence (registration + heartbeat).
-        // cas-f707: an explicit `cloud.auto_sync = false` opts the project
-        // out, so agent names, hostnames and branches stay on the machine
-        // (peers then show "Cloud presence: disabled"); otherwise it follows
-        // the project's login.
         let cloud_coordinator = if config.cloud_sync_enabled
             && !crate::cloud::presence::opted_out(&config.cas_root)
         {
@@ -228,7 +206,6 @@ impl EmbeddedDaemon {
             None
         };
 
-        // Initialize code watcher if code indexing is enabled
         let code_watcher = if config.index_code {
             init_code_watcher(&config)
         } else {
@@ -280,7 +257,7 @@ impl EmbeddedDaemon {
                 return;
             }
             if !agent.is_alive() {
-                None // Drain shutdown intents without reactivating the placeholder.
+                None
             } else {
                 if agent.role == AgentRole::Supervisor && !self.can_adopt_heartbeat(&agent) {
                     return;
@@ -307,10 +284,6 @@ impl EmbeddedDaemon {
             .filter(CloudConfig::is_logged_in)
     }
 
-    /// The cloud coordinator for presence, rebuilt from cloud.json when the
-    /// project logged in after `cas serve` started, or its token, endpoint or
-    /// team changed since the cached one was built (cas-66c7). A rebuild also
-    /// makes every failing presence record due now. `None` while logged out.
     async fn fresh_cloud_coordinator(&self) -> Option<CloudCoordinator> {
         let login = self.current_cloud_login();
         let mut guard = self.cloud_coordinator.write().await;
@@ -342,8 +315,6 @@ impl EmbeddedDaemon {
             .clone()
     }
 
-    /// The cloud syncer, rebuilt from cloud.json when the project logged in
-    /// after start or its token, endpoint or team changed (cas-66c7).
     fn fresh_cloud_syncer(&self) -> Option<Arc<CloudSyncer>> {
         let login = self.current_cloud_login();
         let mut guard = self.cloud_syncer.write().unwrap_or_else(|e| e.into_inner());
@@ -376,8 +347,6 @@ impl EmbeddedDaemon {
             let mut pending = self.presence_pending.lock().expect("presence pending");
             let running = slot.as_ref().is_some_and(|task| !task.is_finished());
             let was_pending = pending.is_some();
-            // None is a cleanup-only pass. Coalesce only identical owners:
-            // a late kick for a predecessor must not erase its successor.
             let queue = pending.get_or_insert_default();
             if !queue.iter().any(|entry| match (entry, &owner) {
                 (Some(a), Some(b)) => cas_store::same_registration(a, b),
@@ -389,8 +358,6 @@ impl EmbeddedDaemon {
             if was_pending && running {
                 return;
             }
-            // A failed/panicked pass has a finished handle. Preserve coalesced
-            // ids and start a new worker instead of trusting its abandoned set.
         }
         let cas_root = self.config.cas_root.clone();
         let pending = Arc::clone(&self.presence_pending);
@@ -400,8 +367,6 @@ impl EmbeddedDaemon {
                     let mut state = pending.lock().expect("presence pending");
                     let queue = state.as_mut().expect("presence worker owns pending");
                     if queue.is_empty() {
-                        // Clearing and observing idle use the same mutex as kicks:
-                        // a kick at worker exit must start a new worker, not vanish.
                         *state = None;
                         break;
                     }
@@ -470,7 +435,6 @@ impl EmbeddedDaemon {
     /// Set the proxy engine for hot-reload watching
     #[cfg(feature = "mcp-proxy")]
     pub async fn set_proxy(&self, proxy: Arc<cmcp_core::ProxyEngine>) {
-        // Record initial mtime so we don't reload on first check
         let proxy_path = self.config.cas_root.join("proxy.toml");
         if let Ok(metadata) = std::fs::metadata(&proxy_path) {
             if let Ok(mtime) = metadata.modified() {
@@ -502,7 +466,6 @@ impl EmbeddedDaemon {
         }
     }
 
-    /// Check if proxy.toml has changed since last check, reload if so
     #[cfg(feature = "mcp-proxy")]
     async fn check_proxy_config_reload(&self) {
         let proxy_path = self.config.cas_root.join("proxy.toml");
@@ -514,7 +477,6 @@ impl EmbeddedDaemon {
             return;
         };
 
-        // Check mtime
         let new_mtime = match std::fs::metadata(&proxy_path) {
             Ok(m) => m.modified().ok(),
             Err(_) => None,
@@ -542,7 +504,6 @@ impl EmbeddedDaemon {
             return;
         }
 
-        // Update stored mtime
         if let Ok(mut guard) = self.proxy_config_mtime.lock() {
             *guard = new_mtime;
         }
@@ -555,10 +516,6 @@ impl EmbeddedDaemon {
             Ok(cfg) => {
                 let server_count = cfg.servers.len();
                 let snapshot_config = cfg.clone();
-                // Close the dispatch gate before mutating upstreams. Reload may
-                // await connection setup, and a removed route must not remain
-                // usable during that window. A failed reload deliberately
-                // leaves the proxy deny-all until a valid snapshot arrives.
                 proxy
                     .set_policy(std::sync::Arc::new(
                         cmcp_core::ExternalToolAllowlistPolicy::default(),
@@ -629,7 +586,6 @@ impl EmbeddedDaemon {
         status.idle_seconds = self.activity.idle_seconds();
         status.is_idle = self.activity.is_idle();
 
-        // Update cloud sync status
         {
             let syncer = self.cached_cloud_syncer();
             status.cloud_sync_available = syncer.is_some();
@@ -655,10 +611,8 @@ impl EmbeddedDaemon {
             crate::tools::service::close_continuation::recover(&root);
         });
 
-        // Create shutdown channel
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
-        // Store shutdown sender for external shutdown signals
         let shutdown_flag = Arc::clone(&self.shutdown);
         tokio::spawn(async move {
             loop {
@@ -670,7 +624,6 @@ impl EmbeddedDaemon {
             }
         });
 
-        // Mark as running
         {
             let mut status = self.status.write().await;
             status.running = true;
@@ -683,18 +636,11 @@ impl EmbeddedDaemon {
             );
         }
 
-        // Register daemon instance for statusline tracking (DB-based, not PID file)
         let daemon_id = format!("daemon-{:08x}", std::process::id());
         if let Ok(store) = open_agent_store(&self.config.cas_root) {
             let _ = store.register_daemon(&daemon_id, "mcp_embedded");
         }
 
-        // Record the binary epoch this process opens (EPIC cas-6212 / cas-8d2a,
-        // spec §9). Without it, "is symptom X fixed" can only be answered
-        // against tag dates — the mistake cas-9d92 had to retract, because a
-        // pre-install daemon kept serving the old binary for 34 minutes after
-        // the new one landed. Best-effort: a daemon must never fail to start
-        // because the history index is unavailable.
         {
             use cas_store::{HistoryStore, SqliteHistoryStore};
             let started_at = Utc::now().to_rfc3339();
@@ -710,20 +656,8 @@ impl EmbeddedDaemon {
             }
         }
 
-        // Unix socket for hook communication.
-        //
-        // cas-eabe (GH #163): this is an *election*, not a one-shot bind. If
-        // another `cas serve` already owns `daemon.sock` we stand by and retry,
-        // so when that owner dies a survivor takes the role over within a
-        // bounded interval instead of the project going daemonless. If our own
-        // binary is replaced on disk while we hold the role, we hand it back so
-        // a current-binary serve can pick it up. Spawned as its own task so the
-        // accept loop is never blocked by maintenance/sync/indexing below.
         let election =
             socket::ElectionConfig::new(self.config.cas_root.clone(), Arc::clone(&self.shutdown));
-        // cas-e193: the election winner is the project's canonical daemon;
-        // only it runs event retention, so concurrent `cas serve` processes
-        // never race each other's delete batches.
         let owns_socket = Arc::clone(&election.owns_socket);
         let socket_task = {
             let daemon = Arc::clone(&self);
@@ -738,7 +672,6 @@ impl EmbeddedDaemon {
             }))
         };
 
-        // Create interval timers
         let mut cloud_sync_interval =
             tokio::time::interval(Duration::from_secs(self.config.cloud_sync_interval_secs));
         let mut maintenance_interval =
@@ -748,22 +681,16 @@ impl EmbeddedDaemon {
         ));
         let mut code_index_interval =
             tokio::time::interval(Duration::from_secs(self.config.code_index_interval_secs));
-        // Structural git-history index (EPIC cas-6212 / cas-7a21, spec §4.3).
         let mut history_index_interval = tokio::time::interval(Duration::from_secs(
             self.config.history_index_interval_secs.max(1),
         ));
-        // GitHub + CHANGELOG docs (EPIC cas-6212 / cas-9a38, spec §8).
         let mut history_docs_interval = tokio::time::interval(Duration::from_secs(
             self.config.history_docs_interval_secs.max(1),
         ));
-        // Automagic embedding drain (EPIC cas-6212 / cas-db6e, spec §4.4, §7).
         let mut embed_drain_interval = tokio::time::interval(Duration::from_secs(
             self.config.embed_drain_interval_secs.max(1),
         ));
-        // cas-499c: the max-staleness half of the idle-preferred scheduler. Starts "now" so a
-        // freshly-started daemon still waits out one full ceiling before overriding idleness.
         let mut last_code_index = tokio::time::Instant::now();
-        // Proxy config hot-reload interval (no-op when mcp-proxy feature is disabled)
         let proxy_config_secs = if cfg!(feature = "mcp-proxy") {
             3
         } else {
@@ -777,7 +704,6 @@ impl EmbeddedDaemon {
         );
         event_retention_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-        // Skip the first immediate tick for maintenance tasks
         cloud_sync_interval.tick().await;
         maintenance_interval.tick().await;
         relevance_sampling_interval.tick().await;
@@ -787,9 +713,6 @@ impl EmbeddedDaemon {
         embed_drain_interval.tick().await;
         proxy_config_interval.tick().await;
 
-        // Check if agent was already registered directly (fallback path in SessionStart hook)
-        // This happens when the hook runs before the daemon socket exists
-        // The agent's PID is Claude Code's PID (our parent), not the MCP server's PID
         let cc_pid = crate::agent_id::get_cc_pid_for_mcp();
 
         let expected_owner = self.owner().clone();
@@ -798,7 +721,6 @@ impl EmbeddedDaemon {
         {
             let mut pid_sessions = self.pid_sessions.write().await;
             let agent = Arc::new(agent);
-            // A concurrent hook's mapping and binding take precedence.
             let adopted = {
                 let mut owner = self.owner();
                 let unchanged = match (&*owner, &expected_owner) {
@@ -824,12 +746,9 @@ impl EmbeddedDaemon {
             }
         }
 
-        // Liveness starts before any network work. A replacement backend must
-        // heartbeat even while its first sync or a maintenance cycle is pending.
         let mut heartbeat_worker = tokio::task::JoinSet::new();
         heartbeat_worker.spawn(Arc::clone(&self).run_heartbeat_worker(shutdown_rx.clone()));
 
-        // Initial cloud sync: push any stale items from previous sessions, then pull
         if self.fresh_cloud_syncer().is_some() {
             serve_stderr!("[Cassy] Running initial cloud sync (push stale + pull)...");
             match self.run_cloud_sync().await {
@@ -853,8 +772,6 @@ impl EmbeddedDaemon {
             }
         }
 
-        // Own this task so cancelling the daemon also cancels its scheduler.
-        // The per-store entity lease still excludes competing serve/hub jobs.
         let mut cloud_worker = tokio::task::JoinSet::new();
         let daemon = Arc::clone(&self);
         let cloud_shutdown = shutdown_rx.clone();
@@ -870,20 +787,16 @@ impl EmbeddedDaemon {
 
         loop {
             tokio::select! {
-                // Shutdown signal
                 _ = shutdown_rx.changed() => {
                     if *shutdown_rx.borrow() {
                         break;
                     }
                 }
 
-                // Quality telemetry is best-effort maintenance. Its network
-                // work must not delay the independent entity-sync worker.
                 _ = quality_sync_interval.tick() => {
                     self.run_cloud_quality_sync().await;
                 }
 
-                // Full maintenance - only when idle
                 _ = maintenance_interval.tick() => {
                     if self.activity.is_idle() {
                         if let Err(e) = self.run_maintenance().await {
@@ -891,7 +804,6 @@ impl EmbeddedDaemon {
                             status.last_error = Some(format!("Maintenance failed: {e}"));
                         }
 
-                        // Update next maintenance time
                         let mut status = self.status.write().await;
                         status.next_maintenance = Some(
                             Utc::now()
@@ -900,10 +812,6 @@ impl EmbeddedDaemon {
                     }
                 }
 
-                // Injected-relevance evaluation is a separate, weekly-scale
-                // job. It samples only while idle and leaves unlabeled rows
-                // untouched when no receiving-agent/scheduled judge is
-                // attached, so evaluation never blocks interactive traffic.
                 _ = relevance_sampling_interval.tick(), if self.config.relevance_sampling_enabled => {
                     if self.activity.is_idle() {
                         match self.run_relevance_sampling().await {
@@ -927,18 +835,6 @@ impl EmbeddedDaemon {
                     }
                 }
 
-                // Code indexing - idle-PREFERRED, with a max-staleness override.
-                //
-                // cas-499c (operator ruling, amended): this used to be a hard `is_idle()` gate,
-                // and that gate is precisely why the symbol index had never run anywhere — a
-                // busy factory daemon is never idle, so the gated job never fired and
-                // `code_files` stayed at 0 forever. "Automatic but polite" must not degrade
-                // into "never runs".
-                //
-                // So: index whenever the daemon is idle (the polite path, unchanged), and if it
-                // has not managed an idle window for CODE_INDEX_MAX_STALENESS_SECS, index anyway.
-                // The ceiling is what converts politeness into a deferral rather than a refusal.
-                // `cas doctor` reports the resulting lag; `cas index code` forces it now.
                 _ = code_index_interval.tick() => {
                     if self.code_watcher.is_some() {
                         let stale_for = last_code_index.elapsed();
@@ -951,8 +847,6 @@ impl EmbeddedDaemon {
                                     stale_for.as_secs()
                                 );
                             }
-                            // Stamped regardless of outcome: a cycle that fails must not spin the
-                            // override every tick.
                             last_code_index = tokio::time::Instant::now();
                             if let Err(e) = self.run_code_index_cycle().await {
                                 let mut status = self.status.write().await;
@@ -962,19 +856,6 @@ impl EmbeddedDaemon {
                     }
                 }
 
-                // Structural git-history indexing (EPIC cas-6212 / cas-7a21).
-                //
-                // Not gated on `activity.is_idle()` at all (spec §4.3). Both
-                // arms are answering the same lesson from opposite ends: a hard
-                // idleness gate on a daemon that is never idle means the job
-                // never runs, which is why `code_files` read 0 on a repo with
-                // thousands of commits. The code-index arm above solves it with
-                // idle-preferred scheduling plus a max-staleness ceiling
-                // (cas-499c), because indexing every source file is expensive
-                // enough to be worth deferring. A history delta pass is not: it
-                // is a `rev-list` plus two `git log` reads over the day's
-                // commits, so it is cheap enough to be rate-limited by its
-                // interval alone and needs no politeness machinery.
                 _ = history_index_interval.tick() => {
                     if self.config.index_history {
                         if let Err(e) = self.run_history_index_cycle().await {
@@ -984,16 +865,6 @@ impl EmbeddedDaemon {
                     }
                 }
 
-                // GitHub + CHANGELOG doc indexing (EPIC cas-6212 / cas-9a38).
-                //
-                // Ungated like the git arm above, but on a fifteen-minute
-                // interval rather than five: this half is bounded by a third
-                // party's rate limits and by how fast humans write issues, not
-                // by local work (spec §8). Absent `gh`, an unset history source
-                // or a missing CHANGELOG are declared boundaries recorded on
-                // the ledger rows — they must never surface as a daemon error,
-                // or every repository without GitHub configured would report a
-                // permanently unhealthy daemon.
                 _ = history_docs_interval.tick() => {
                     if self.config.index_history_docs {
                         if let Err(e) = self.run_history_docs_cycle().await {
@@ -1003,24 +874,7 @@ impl EmbeddedDaemon {
                     }
                 }
 
-                // Automagic embedding drain (EPIC cas-6212 / cas-db6e, spec §4.4).
-                //
-                // Vectors used to be computed only inside `cas cloud sync`, which
-                // made "is my corpus embedded?" a question about whether a human
-                // had recently typed a command — and a 107-page knowledge backlog
-                // duly sat un-embedded until someone ran sync by hand. That manual
-                // step is the defect this arm removes.
-                //
-                // Ungated on idleness, for the reason the history arms are: a
-                // daemon in a busy factory is never idle, and a gate that never
-                // opens is indistinguishable from a feature that was never built.
-                // The work is bounded instead — DRAIN_BATCH units per tick, chunked
-                // at the endpoint's 32-input cap and paced under its 120 req/60 s
-                // limit — so ungated does not mean unbounded.
-                //
-                // Logged out, or an endpoint with no `/api/embeddings`, is a
-                // declared boundary: the drain returns capability_absent, creates
-                // no LMDB environment and makes no request.
+                // The embedding endpoint allows up to 32 inputs per request and 120 requests per minute.
                 _ = embed_drain_interval.tick() => {
                     if self.config.embed_drain {
                         if let Err(e) = self.run_embedding_drain_cycle().await {
@@ -1030,14 +884,6 @@ impl EmbeddedDaemon {
                     }
                 }
 
-                // Telemetry event retention (cas-e193).
-                //
-                // Ungated on idleness for the reason the history arms are: a
-                // busy factory is never idle, and the events table grew to
-                // ~1.08 M rows (~450 MB with indexes) because the only prune
-                // sat behind both the idle gate and auto_prune=false. Bounded
-                // instead: <=1,000-row IMMEDIATE batches with a lock-free pause
-                // between them, and a per-run batch budget.
                 _ = event_retention_interval.tick() => {
                     if owns_socket.load(Ordering::SeqCst) {
                         self.run_event_retention_cycle().await;
@@ -1045,7 +891,6 @@ impl EmbeddedDaemon {
                     }
                 }
 
-                // Proxy config hot-reload - check .cas/proxy.toml for changes
                 _ = proxy_config_interval.tick() => {
                     #[cfg(feature = "mcp-proxy")]
                     self.check_proxy_config_reload().await;
@@ -1055,19 +900,13 @@ impl EmbeddedDaemon {
 
         drop(heartbeat_worker);
 
-        // cas-2c75: the worker sees the shutdown on its watch channel. Let an
-        // in-flight sync finish so its store lease is free for the final sync;
-        // aborting would leave the blocking body holding it.
         if tokio::time::timeout(CLOUD_WORKER_STOP_WAIT, cloud_worker.join_next()).await.is_err() {
             tracing::warn!("cloud sync worker still running after {CLOUD_WORKER_STOP_WAIT:?}; aborting it");
             cloud_worker.shutdown().await;
         }
 
-        // Final cloud sync: drain any pending items before shutdown
         if self.fresh_cloud_syncer().is_some() {
             serve_stderr!("[Cassy] Running final cloud sync before shutdown...");
-            // Quality telemetry runs after, outside this bound, so a slow
-            // telemetry round cannot discard a finished entity sync.
             let entity = tokio::time::timeout(Duration::from_secs(10), self.run_cloud_sync()).await;
             self.run_cloud_quality_sync().await;
             match entity {
@@ -1093,9 +932,6 @@ impl EmbeddedDaemon {
             }
         }
 
-        // Stop the socket election. It polls the shutdown flag (already set to
-        // get us here) and removes the socket file itself if it owns it, so
-        // give it a moment to exit cleanly before aborting.
         {
             let mut task = socket_task;
             if tokio::time::timeout(Duration::from_secs(2), &mut task)
@@ -1106,53 +942,29 @@ impl EmbeddedDaemon {
             }
         }
 
-        // Mark as stopped and unregister daemon
         {
             let mut status = self.status.write().await;
             status.running = false;
         }
 
-        // Unregister daemon instance
         if let Ok(store) = open_agent_store(&self.config.cas_root) {
             let _ = store.unregister_daemon(&daemon_id);
         }
 
-        // Socket cleanup belongs exclusively to the election lease.  If the
-        // task had to be aborted, its listener and lease are dropped together;
-        // a stale pathname is safe for the next lease to reclaim, whereas an
-        // out-of-band unlink here could remove a successor's live socket.
-
         Ok(())
     }
 
-    /// Run one structural git-history indexing pass (EPIC cas-6212 / cas-7a21).
-    ///
-    /// Backfills on first run, then walks only `watermark..HEAD`. Shells out to
-    /// git and writes SQLite, so it runs on the blocking pool. A repo-less or
-    /// git-less environment is a no-op, not an error: the daemon must keep
-    /// ticking for every other subsystem.
+    /// Git subprocesses and SQLite writes run on the blocking pool. A missing repository or Git executable skips the pass.
     async fn run_history_index_cycle(&self) -> Result<(), CasError> {
         let cas_root = self.config.cas_root.clone();
 
         let outcome = tokio::task::spawn_blocking(move || {
             let repo_root = match crate::history::repo_root_for(&cas_root) {
                 Ok(root) => root,
-                // Not a git repo — nothing to index, and nothing to complain
-                // about on every tick.
                 Err(_) => return Ok::<_, anyhow::Error>(None),
             };
             let walked = crate::history::run_index_pass(&cas_root, &repo_root)?;
 
-            // The commit → session spine repair (EPIC cas-6212 / cas-519f,
-            // spec §5.3). It runs after indexing, on the same tick, but it is
-            // NOT gated on this pass having found commits: the pass is driven
-            // by "indexed commits with no link", so it also drains the backlog
-            // that existed before the repair did.
-            //
-            // A repair failure must not fail the index pass. Indexing is the
-            // load-bearing half — the query surface works without a spine, and
-            // it did for all of M4 — so a broken edge is reported and dropped
-            // rather than allowed to stop the walker on every tick.
             let repaired = match crate::history::provenance::repair_commit_links(
                 &cas_root,
                 &repo_root,
@@ -1196,13 +1008,7 @@ impl EmbeddedDaemon {
         Ok(())
     }
 
-    /// Run one GitHub + CHANGELOG doc indexing pass (EPIC cas-6212 / cas-9a38).
-    ///
-    /// Returns `Ok` for every *declared boundary* — no git repo, no `gh`, no
-    /// `history.github_repo` or GitHub origin, no CHANGELOG — because those are states of the world, not
-    /// daemon failures, and each has already been recorded on its own
-    /// `history_index_state` row where `cas history status` will report it
-    /// (spec §10.2). Only a local store failure reaches the caller.
+    /// A missing Git repository, GitHub CLI, GitHub source, or CHANGELOG skips indexing.
     async fn run_history_docs_cycle(&self) -> Result<(), CasError> {
         let cas_root = self.config.cas_root.clone();
 
@@ -1237,17 +1043,8 @@ impl EmbeddedDaemon {
         Ok(())
     }
 
-    /// Drain every pending vector — knowledge pages AND code history — without
-    /// anyone having to run `cas cloud sync` (EPIC cas-6212 / cas-db6e).
-    ///
-    /// Problems are put where a human will find them: the drain's own report
-    /// fields, the `history_index_state('embeddings')` ledger row that
-    /// `cas doctor` reads, and `status.last_error`. Deliberately not a
-    /// `tracing::warn!` and nothing else — that is the shape that let cas-a924's
-    /// permanent `400` read as a cheerful "0 embedded" for weeks.
     async fn run_embedding_drain_cycle(&self) -> Result<(), CasError> {
         let cas_root = self.config.cas_root.clone();
-        // cas-ba66: only the canonical code-index writer drains code vectors.
         let code = crate::cloud::CodeVectorDrain::for_writer(self.config.drain_code_vectors);
 
         let report = tokio::task::spawn_blocking(move || {
@@ -1256,7 +1053,6 @@ impl EmbeddedDaemon {
         .await
         .map_err(|e| CasError::Other(format!("Task join error: {e}")))??;
 
-        // No capability is a state of the installation, not news. Say nothing.
         if report.capability_absent {
             return Ok(());
         }
@@ -1284,7 +1080,6 @@ impl EmbeddedDaemon {
         Ok(())
     }
 
-    /// Run code indexing cycle
     async fn run_code_index_cycle(&self) -> Result<(), CasError> {
         let watcher = match &self.code_watcher {
             Some(w) => Arc::clone(w),
@@ -1294,7 +1089,6 @@ impl EmbeddedDaemon {
 
         #[cfg(any(test, feature = "test-support"))]
         self.code_index_started.notify_one();
-        // Run in blocking task since it's CPU intensive
         let result = tokio::task::spawn_blocking(move || {
             let watcher_guard = watcher
                 .lock()
@@ -1310,10 +1104,6 @@ impl EmbeddedDaemon {
                 result.files_indexed, result.files_deleted, result.symbols_indexed,
             );
 
-            // EPIC cas-7d31 (cas-c9be): the code index just told us something
-            // moved, which is exactly when distilled knowledge goes stale.
-            // Opt-in only — a distillation pass spends tokens, so it never
-            // starts from a background cycle unless the operator asked for it.
             if crate::knowledge::auto_distill_enabled() {
                 self.run_knowledge_distillation().await;
             }
@@ -1338,15 +1128,8 @@ impl EmbeddedDaemon {
                 .parent()
                 .map(std::path::Path::to_path_buf)
                 .ok_or_else(|| anyhow::anyhow!("cannot resolve project root"))?;
-            // The source set MUST be the complete one: `run_distillation`
-            // tombstones every ledger path missing from it, so handing it a
-            // set with no `code://` module sources would cascade-delete every
-            // module page the CLI had built (and re-bill them next pass).
             let (symbols, truncated) = loader.load_knowledge_symbols(&cas_root);
             let scan = crate::knowledge::scan_sources(&project_root, &symbols);
-            // A source that could not be decoded is named here rather than
-            // dropped: its page will be missing from the wiki either way, and a
-            // silent hole is the one an operator never chases (cas-c736).
             for note in scan.skip_notes() {
                 tracing::warn!(%note, "Knowledge distillation skipped a source");
             }
@@ -1381,10 +1164,6 @@ impl EmbeddedDaemon {
         }
     }
 
-    /// One bounded telemetry-retention pass on a blocking thread (cas-e193).
-    /// cas-49163: reclaim idle worker targets and resolved review walks on
-    /// the canonical daemon's retention tick, before disk pressure refuses
-    /// build admission. Skips quietly while another cleanup holds the GC lock.
     async fn run_target_cache_idle_reclaim(&self) {
         let cas_root = self.config.cas_root.clone();
         match tokio::task::spawn_blocking(move || {
@@ -1427,9 +1206,6 @@ impl EmbeddedDaemon {
         self.run_prompt_table_retention_cycle().await;
     }
 
-    /// One bounded pass over the prompt, prompt-queue and supervisor-queue
-    /// tables (cas-f207), on the same canonical-daemon tick as telemetry
-    /// retention: <=1,000-row IMMEDIATE batches with a lock-free pause between.
     async fn run_prompt_table_retention_cycle(&self) {
         let cas_root = self.config.cas_root.clone();
         let outcome = tokio::task::spawn_blocking(move || {
@@ -1467,18 +1243,15 @@ impl EmbeddedDaemon {
         }
     }
 
-    /// Run full maintenance cycle
     async fn run_maintenance(&self) -> Result<DaemonRunResult, CasError> {
         let daemon_config = self.config.to_daemon_config();
         let cas_root = self.config.cas_root.clone();
 
-        // Run in blocking task
         let mut result =
             tokio::task::spawn_blocking(move || cas_factory_ops::daemon::run_maintenance(&daemon_config))
                 .await
                 .map_err(|e| CasError::Other(format!("Task join error: {e}")))??;
 
-        // Prune old failed items from sync queue (7 days, max 5 retries)
         if let Ok(queue) = SyncQueue::open(&cas_root) {
             if queue.init().is_ok() {
                 if let Err(e) = queue.prune_failed(7, 5) {
@@ -1489,11 +1262,7 @@ impl EmbeddedDaemon {
             }
         }
 
-        // Agent cleanup: mark stale agents dead, reclaim expired leases,
-        // and (cas-2e81) park orphaned InProgress tasks + emit worker_died.
         if let Ok(agent_store) = open_agent_store(&cas_root) {
-            // Mark agents with no heartbeat in 600s (10 min) as stale
-            // This is only for crash detection - normal cleanup via SessionEnd hook
             if let Ok(stale_agents) = agent_store.list_stale(600) {
                 for agent in stale_agents {
                     if cas_factory_ops::daemon::newest_agent_for_identity(agent_store.as_ref(), &agent)
@@ -1549,7 +1318,6 @@ impl EmbeddedDaemon {
                     }
                 }
             }
-            // Reclaim expired leases (+ orphan recovery for dead holders)
             let expired: Vec<(String, String)> = agent_store
                 .list_active_leases()
                 .unwrap_or_default()
@@ -1571,7 +1339,6 @@ impl EmbeddedDaemon {
             }
         }
 
-        // Update status
         let mut status = self.status.write().await;
         status.last_maintenance = Some(Utc::now());
         status.observations_processed += result.observations_processed;
@@ -1646,8 +1413,6 @@ impl EmbeddedDaemon {
                     agent_role,
                     cc_pid
                 );
-                // Register agent immediately with name, role, and PID from hook's
-                // environment. It maps the PID only to a registration it accepts.
                 self.register_agent(session_id, agent_name, agent_role, cc_pid, clone_path)
                     .await;
                 DaemonResponse::Ok
@@ -1657,10 +1422,6 @@ impl EmbeddedDaemon {
                     "[Cassy] Socket: SessionEnd for {}",
                     session_id.chars().take(8).collect::<String>()
                 );
-                // The hook ends its own registration before it reports the end.
-                // A supervisor that is still registered is a later transcript
-                // or backend of that harness: it keeps its mapping, on any
-                // harness of a shared socket, and this daemon's own binding.
                 if let Some(pid) = cc_pid {
                     let mut pid_sessions = self.pid_sessions.write().await;
                     if !pid_sessions.get(&pid).is_some_and(|id| {
@@ -1693,12 +1454,10 @@ impl EmbeddedDaemon {
                 description,
                 entity_id,
             } => {
-                // Store worker activity in EventStore for Activity tab visibility
                 use cas_store::{EventStore, SqliteEventStore};
                 use cas_types::{Event, EventEntityType, EventType as CasEventType};
 
                 if let Ok(event_store) = SqliteEventStore::open(&self.config.cas_root) {
-                    // Map string event_type to EventType enum
                     let cas_event_type = match event_type.as_str() {
                         "worker_subagent_spawned" => CasEventType::WorkerSubagentSpawned,
                         "worker_subagent_completed" => CasEventType::WorkerSubagentCompleted,
@@ -1711,7 +1470,7 @@ impl EmbeddedDaemon {
                         "verification_added" => CasEventType::VerificationAdded,
                         "epic_subtasks_complete" => CasEventType::EpicSubtasksComplete,
                         "audit_trail_gap" => CasEventType::AuditTrailGap,
-                        _ => CasEventType::WorkerSubagentSpawned, // Fallback
+                        _ => CasEventType::WorkerSubagentSpawned,
                     };
 
                     let event = Event::new(
@@ -1749,15 +1508,10 @@ impl EmbeddedDaemon {
         cc_pid: u32,
         clone_path: Option<String>,
     ) {
-        // Determine if this registration belongs to OUR Claude Code instance.
-        // In factory mode, all agents share .cas/daemon.sock — only the first
-        // daemon to start owns the socket, so it receives SessionStart events
-        // from ALL agents. We must only set the heartbeat owner for our own agent
-        // (matching the validated harness PID) to avoid stealing another's heartbeat.
+        // A shared daemon socket receives SessionStart from every harness.
         let our_cc_pid = crate::agent_id::get_cc_pid_for_mcp();
         let is_our_agent = cc_pid == our_cc_pid;
 
-        // Quick check: already registered with same ID
         if is_our_agent && self.owner().as_ref().is_some_and(|agent|
             agent.id == session_id && !agent.metadata.contains_key("recovered_session_end")
                 && agent.cc_session_id.as_deref() == Some(session_id.as_str())
@@ -1767,11 +1521,6 @@ impl EmbeddedDaemon {
             return;
         }
 
-        // The hook registered before it sent this. A supervisor's committed
-        // row is read back, never written. Other roles are registered again,
-        // which first reconciles a factory worker with a live same-PID row
-        // created by either prior socket handling or eager MCP bootstrap,
-        // rather than minting a fresh session-id row.
         if let Ok(store) = open_agent_store(&self.config.cas_root) {
             if let Ok((agent, reused)) = registration::register_session_start_identity(
                 &self.config.cas_root,
@@ -1784,8 +1533,6 @@ impl EmbeddedDaemon {
                 is_our_agent,
                 true,
             ) {
-                // A shared socket also receives other harnesses' starts. A
-                // row replaced between registration and readback is not theirs.
                 if agent.role == AgentRole::Supervisor
                     && (agent.pid != Some(cc_pid)
                         || agent.cc_session_id.as_deref() != Some(session_id.as_str())
@@ -1801,18 +1548,12 @@ impl EmbeddedDaemon {
                     is_our_agent,
                 );
 
-                // Force an immediate heartbeat so the agent doesn't start the
-                // stale countdown waiting for the next 30s daemon tick.
                 match store.heartbeat_registration(&agent) {
                     Ok(false) => return,
                     Err(e) => tracing::warn!(agent_id = %agent.id, error = %e,
                         "Immediate post-registration heartbeat failed"),
                     Ok(true) => {}
                 }
-                // Map the PID only to the canonical durable identity of a
-                // registration that is still current. A refused notice leaves
-                // the mapping as it was, so GetSession never feeds a discarded
-                // or ended id back into MCP.
                 self.pid_sessions
                     .write()
                     .await
@@ -1821,7 +1562,6 @@ impl EmbeddedDaemon {
                 if is_our_agent {
                     *self.owner() = Some(agent.clone());
                 }
-                // Cloud work is owned by the daemon, off the socket reply path.
                 self.kick_cloud_presence(Some(agent)).await;
             }
         }
@@ -1945,10 +1685,6 @@ impl EmbeddedDaemon {
     pub async fn send_agent_heartbeat(&self) {
         let mut presence = None;
         if let Ok(store) = open_agent_store(&self.config.cas_root) {
-            // If we don't have an agent_id yet, try to adopt one by PID.
-            // This handles the factory case where another daemon owns the
-            // shared socket and received our SessionStart event — the agent
-            // was registered in the DB but this daemon never got notified.
             if self.owner().is_none() {
                 let our_cc_pid = crate::agent_id::get_cc_pid_for_mcp();
 
@@ -1967,7 +1703,6 @@ impl EmbeddedDaemon {
                 }
             }
 
-            // Lookup by the bound identity, never by a replacement's name or lane.
             let bound = self.owner().clone();
             if let Some(mut bound) = bound {
                 if let Some(newest) = cas_factory_ops::daemon::newest_agent_for_identity(store.as_ref(), &bound)
@@ -1994,8 +1729,6 @@ impl EmbeddedDaemon {
                         return;
                     }
                 };
-                // Workers can be rehomed by a supervisor restart. Supervisors
-                // require the exact backend and factory, including at commit.
                 if agent.role != bound.role || (agent.role == AgentRole::Supervisor
                     && (!cas_store::same_registration(&bound, &agent)
                         || !Self::owns_supervisor_process(&agent)))
@@ -2004,18 +1737,7 @@ impl EmbeddedDaemon {
                     self.kick_cloud_presence(None).await;
                     return;
                 }
-                // Liveness gate (EPIC cas-9508 / cas-2749): before heartbeating,
-                // verify the Claude Code client process our agent record belongs
-                // to is still alive. In factory mode a shared `cas serve` daemon
-                // can outlive a crashed CC client (e.g. Bun/React-Ink unhandled
-                // rejection keeps the event loop running while the UI is dead),
-                // which previously kept the worker's last_heartbeat fresh
-                // forever — supervisors saw "heartbeat: 13s ago" for zombie
-                // workers and couldn't tell the worker had died.
-                //
-                // If the registered CC pid has exited (ESRCH), mark the agent
-                // stale, clear our local agent_id, and skip heartbeat. Next
-                // tick will no-op.
+                // The MCP server can outlive its client harness.
                 {
                     let ended = supervisor_session_ended(&self.config.cas_root, &agent);
                     if !matches!(ended, Ok(false)) {
@@ -2028,9 +1750,6 @@ impl EmbeddedDaemon {
                     let short_id = id.chars().take(8).collect::<String>();
                     match evaluate_liveness(&agent, pid_alive, pid_matches_fingerprint) {
                         LivenessOutcome::NoPidRecorded => {
-                            // Legacy agents (pre-cas-2749) have no pid. warn! so
-                            // ops investigators see the cohort drain; clears
-                            // naturally as sessions cycle.
                             tracing::warn!(
                                 agent_id = %short_id,
                                 "Agent has no registered CC pid — liveness gate skipped \
@@ -2042,17 +1761,12 @@ impl EmbeddedDaemon {
                             cc_pid,
                             fingerprint_checked: true,
                         } => {
-                            // Strict pid+starttime check passed; gate cleared.
                             let _ = cc_pid;
                         }
                         LivenessOutcome::Alive {
                             cc_pid,
                             fingerprint_checked: false,
                         } => {
-                            // Pre-cas-ea46 agent: pid is tracked but no starttime
-                            // fingerprint stashed. warn! per supervisor feedback on
-                            // cas-ea46 so ops investigators can see PID-reuse
-                            // protection is NOT active for this agent.
                             tracing::warn!(
                                 agent_id = %short_id,
                                 cc_pid = cc_pid,
@@ -2066,11 +1780,7 @@ impl EmbeddedDaemon {
                             cc_pid,
                             fingerprint_checked,
                         } => {
-                            // cas-3e56: registered pid may be wrong (pre-fix
-                            // SessionStart only matched "claude" and walked to
-                            // grandparent for Grok). Before mark_stale, scan the
-                            // live process table for this agent name — if the
-                            // real harness is mid-turn, keep heartbeating.
+                            // Legacy Grok sessions can record an intermediary PID instead of the harness PID.
                             let live_pid = (agent.role != AgentRole::Supervisor)
                                 .then(|| find_worker_pid(&RealProcessTable, &agent.name)).flatten();
                             if let Some(resolved) = live_pid {
@@ -2083,8 +1793,6 @@ impl EmbeddedDaemon {
                                      process found by agent name — continuing heartbeat \
                                      (cas-3e56)"
                                 );
-                                // Best-effort: re-stamp the correct pid so
-                                // subsequent ticks use the strict path.
                                 if let Some(start) = read_pid_starttime(resolved)
                                     && matches!(store.restamp_worker(&agent, resolved, start), Ok(true))
                                 {
@@ -2120,7 +1828,6 @@ impl EmbeddedDaemon {
                         }
                         Err(e) => {
                             if attempt < 2 {
-                                // Backoff: 100ms, 300ms
                                 let delay = std::time::Duration::from_millis(
                                     100 * (1 + attempt as u64 * 2),
                                 );
@@ -2145,10 +1852,6 @@ impl EmbeddedDaemon {
                     );
                 }
 
-                // cas-5f28: keep this agent's Cassy Cloud task claims alive
-                // while it works; once it stops, they run out on their own.
-                // Claims and crown use the current login independently of the
-                // coordinator cached for agent presence.
                 if succeeded {
                     presence = Some(Arc::new(agent));
                 }
@@ -2163,9 +1866,6 @@ impl EmbeddedDaemon {
                         crate::cloud::peers::notify_idle_peer_capacity(&cas_root, &agent.id, || {
                             crate::tools::core::task::has_staffable_ready_work(&cas_root)
                         });
-                        // cas-0078: a claim this agent lost and a peer took
-                        // cannot be taken back. Renewal queued a notice to
-                        // the owning supervisor; the log keeps a trace.
                         for (task, hold) in &report.conflicts {
                             tracing::warn!(
                                 task = %task,
@@ -2179,13 +1879,11 @@ impl EmbeddedDaemon {
                 }
             }
 
-            // Send daemon heartbeat (best-effort, not critical for worker liveness)
             let daemon_id = format!("daemon-{:08x}", std::process::id());
             if let Err(e) = store.daemon_heartbeat(&daemon_id) {
                 tracing::debug!(error = %e, "Daemon heartbeat failed");
             }
         }
-        // Exactly one pass per tick, also when no live identity is owned.
         self.kick_cloud_presence(presence).await;
     }
 
@@ -2199,8 +1897,6 @@ impl EmbeddedDaemon {
                 _ = shutdown.changed() => break,
                 _ = interval.tick() => {
                     if self.shutdown.load(Ordering::SeqCst) { break; }
-                    // Keep stamping the binary epoch even after the harness dies.
-                    // A surviving daemon still defines the mixed-binary window.
                     self.touch_binary_epoch();
                     self.send_agent_heartbeat().await;
                     let root = self.config.cas_root.clone();
@@ -2210,7 +1906,6 @@ impl EmbeddedDaemon {
                             tracing::debug!(%error, "Train park re-seal deferred");
                         }
                     });
-                    // cas-1163: this process holds the credential to fulfill workers' requests.
                     let root = self.config.cas_root.clone();
                     tokio::spawn(async move { crate::db_branch::fulfil_pending(&root).await });
                     drop(self.spawn_artifact_retention());
@@ -2271,7 +1966,6 @@ impl EmbeddedDaemon {
         }
     }
 
-    /// Run cloud sync cycle
     async fn run_cloud_sync(&self) -> Result<SyncResult, CasError> {
         let syncer = self
             .fresh_cloud_syncer()
@@ -2279,11 +1973,8 @@ impl EmbeddedDaemon {
 
         let cas_root = self.config.cas_root.clone();
 
-        // Run in blocking task (ureq is synchronous)
+        // ureq performs synchronous network I/O.
         tokio::task::spawn_blocking(move || {
-            // cas-f1fb: one background sync per store. Another serve in this
-            // project, or the hub's idle-store sweep, may be mid-sync; skip
-            // this tick rather than race it on the same queue.
             let _lease = match crate::cloud::sync_lease::SyncLease::try_acquire(&cas_root) {
                 Ok(Some(lease)) => lease,
                 Ok(None) => {
@@ -2310,25 +2001,16 @@ impl EmbeddedDaemon {
                 }
             }
 
-            // cas-7fbb: open_*_local skips Syncing* / SyncQueue wrappers so
-            // pull apply does not re-enqueue remote rows (which would feed
-            // push → pull forever). Local edits still use open_store (etc.)
-            // and correctly enqueue.
             let store = open_store_local(&cas_root)?;
             let task_store = open_task_store_local(&cas_root)?;
             let rule_store = open_rule_store_local(&cas_root)?;
             let skill_store = open_skill_store_local(&cas_root)?;
-            // cas-bba4: extra stores for the extended pull surface (specs +
-            // events + prompts + file_changes + commit_links). The auto-sync
-            // path now imports the full content set just like `cas cloud pull`.
-            // These kinds are not wrapped by Syncing* openers today.
             let spec_store = open_spec_store(&cas_root)?;
             let event_store = open_event_store(&cas_root)?;
             let prompt_store = open_prompt_store(&cas_root)?;
             let file_change_store = open_file_change_store(&cas_root)?;
             let commit_link_store = open_commit_link_store(&cas_root)?;
 
-            // Get sessions to sync (sessions are stored directly, not queued)
             let sessions = get_sessions_for_sync(&cas_root, syncer.queue());
 
             syncer.sync_with_sessions(
@@ -2359,7 +2041,6 @@ impl EmbeddedDaemon {
 /// How long shutdown waits for the entity-sync worker's in-flight cycle.
 const CLOUD_WORKER_STOP_WAIT: Duration = Duration::from_secs(15);
 
-/// Initialize cloud syncer if user is logged in
 fn init_cloud_syncer(cas_root: &std::path::Path) -> Option<Arc<CloudSyncer>> {
     let cloud_config = CloudConfig::load_from_cas_dir(cas_root).ok()?;
     cloud_config.validate_team_only().ok()?;
@@ -2388,13 +2069,11 @@ fn init_cloud_coordinator(cas_root: &std::path::Path) -> Option<CloudCoordinator
     })
 }
 
-/// Initialize code watcher if code indexing is enabled
 fn init_code_watcher(config: &EmbeddedDaemonConfig) -> Option<Arc<std::sync::Mutex<CodeWatcher>>> {
     if !config.index_code {
         return None;
     }
 
-    // Build watch paths - use configured paths or default to project root
     let watch_paths = if config.code_watch_paths.is_empty() {
         vec![cas_factory_ops::daemon::indexing::code_project_root(&config.cas_root)]
     } else {
@@ -2426,28 +2105,24 @@ fn init_code_watcher(config: &EmbeddedDaemonConfig) -> Option<Arc<std::sync::Mut
     Some(Arc::new(std::sync::Mutex::new(watcher)))
 }
 
-/// Get sessions that need to be synced to cloud
 fn get_sessions_for_sync(
     cas_root: &std::path::Path,
     queue: &SyncQueue,
 ) -> Vec<crate::types::Session> {
-    // Get last session push timestamp from metadata
     let since = queue
         .get_metadata("last_session_push_at")
         .ok()
         .flatten()
         .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
         .map(|dt| dt.with_timezone(&Utc))
-        .unwrap_or_else(|| Utc::now() - chrono::Duration::days(30)); // Default: last 30 days
+        .unwrap_or_else(|| Utc::now() - chrono::Duration::days(30));
 
-    // Open SqliteStore directly to access session-specific methods.
     // SqliteStore::open expects the Cassy directory path, not cas.db.
     let sqlite_store = match SqliteStore::open(cas_root) {
         Ok(store) => store,
         Err(_) => return Vec::new(),
     };
 
-    // Get sessions since last push
     sqlite_store.list_sessions_since(since).unwrap_or_default()
 }
 

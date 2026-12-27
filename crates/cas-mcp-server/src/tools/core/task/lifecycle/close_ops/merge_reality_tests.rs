@@ -1,22 +1,3 @@
-//! cas-762e / B2: regression tests for the factory branch merge reality gate.
-//!
-//! Root cause: `run_factory_branch_merge_gate` (cas-95ce) returns PROCEED
-//! whenever `count_unmerged_factory_commits == 0`. Zero commits is
-//! ambiguous: it can mean "merged via PR" (correct) or "the worker never
-//! committed to factory/<name> at all and put their work somewhere else"
-//! (the bug cas-073f tracks).
-//!
-//! `check_factory_branch_merge_reality` disambiguates the 0-commit case:
-//! if the factory branch exists locally, carries 0 commits beyond the
-//! parent branch, AND was never pushed to origin (no remote tracking ref),
-//! the close is refused.
-//!
-//! Tests cover:
-//! - AC1: branch exists, 0 commits, no remote → REFUSE
-//! - AC3a: branch has ≥1 unmerged commit → PROCEED (cas-95ce already
-//!         handles the stranded case; B2 must not double-reject)
-//! - AC3b: branch exists, 0 commits, remote tracking ref present → PROCEED
-//! - AC4: factory branch absent locally (push+merge+prune) → PROCEED
 use super::*;
 use std::path::Path;
 use crate::bounded_process::Command;
@@ -61,12 +42,10 @@ fn init_repo_worker_branch_empty() -> TempDir {
     git(p, &["add", "seed.txt"]);
     git(p, &["commit", "-q", "-m", "seed"]);
     git(p, &["checkout", "-q", "-b", "factory/test-worker"]);
-    // switch back to main so factory/test-worker has 0 commits beyond main
     git(p, &["checkout", "-q", "main"]);
     dir
 }
 
-/// Same as above but also adds one commit ON `factory/test-worker`.
 fn init_repo_worker_branch_with_commit() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
@@ -81,10 +60,6 @@ fn init_repo_worker_branch_with_commit() -> TempDir {
     dir
 }
 
-// -------------------------------------------------------------------------
-// AC1: branch exists, 0 commits beyond parent, no remote → REFUSE
-// -------------------------------------------------------------------------
-
 /// The core bug scenario: worker ran in an isolated worktree but
 /// committed to the wrong place. `factory/test-worker` exists with
 /// 0 commits beyond `main` and was never pushed. Close must be refused.
@@ -98,7 +73,6 @@ fn ac1_empty_branch_no_remote_is_refused() {
     );
 }
 
-/// Verify the refusal message names the factory branch and parent branch.
 #[test]
 fn ac1_refusal_message_names_branches() {
     let dir = init_repo_worker_branch_empty();
@@ -223,7 +197,6 @@ fn merged_per_task_delivery_closes_while_the_base_branch_is_unpushed_cas_8606() 
         "a merged, pushed per-task delivery must not be judged by the unpushed base branch"
     );
 
-    // Only the pushed copy remains (local per-task branch pruned).
     git(p, &["branch", "-D", "factory/test-worker-cas-8606"]);
     let pruned = check_factory_branch_merge_reality_with_delivery_mode(
         p,
@@ -234,8 +207,6 @@ fn merged_per_task_delivery_closes_while_the_base_branch_is_unpushed_cas_8606() 
     );
     assert!(matches!(pruned, MergeRealityOutcome::Proceed));
 
-    // A task with no per-task branch is still measured on the base
-    // branch, so the cas-762e wrong-branch guard keeps its bite.
     let base = check_factory_branch_merge_reality_with_delivery_mode(
         p,
         "factory/test-worker",
@@ -278,10 +249,6 @@ fn pre_close_worktree_accepts_any_own_worker_branch_cas_8606() {
         );
     }
 }
-// -------------------------------------------------------------------------
-// AC3a: branch has ≥1 unmerged commit → PROCEED
-// (cas-95ce already guards this; B2 must not double-reject)
-// -------------------------------------------------------------------------
 
 #[test]
 fn ac3a_branch_with_unmerged_commit_proceeds() {
@@ -294,17 +261,11 @@ fn ac3a_branch_with_unmerged_commit_proceeds() {
     );
 }
 
-// -------------------------------------------------------------------------
-// AC3b: branch exists, 0 commits, remote tracking ref present → PROCEED
-// (push+merge path; origin/factory/<name> proves a PR existed)
-// -------------------------------------------------------------------------
-
 /// Simulate "was pushed to origin" by creating the remote tracking ref
 /// directly via `git update-ref`. This avoids needing a real remote.
 #[test]
 fn ac3b_remote_ref_present_proceeds() {
     let dir = init_repo_worker_branch_empty();
-    // Manually create origin/factory/test-worker pointing to HEAD of main
     let head_sha = git_output(dir.path(), &["rev-parse", "main"]);
     git(
         dir.path(),
@@ -352,10 +313,6 @@ fn local_merge_branch_merged_without_remote_ref_proceeds_gh_887() {
     );
 }
 
-// -------------------------------------------------------------------------
-// AC4: factory branch absent locally → PROCEED (push+merge+prune path)
-// -------------------------------------------------------------------------
-
 /// Worker pushed, PR was merged, and both local + remote refs were pruned.
 /// `factory/test-worker` does not exist. The gate must not reject the close.
 #[test]
@@ -366,7 +323,6 @@ fn ac4_branch_absent_locally_proceeds() {
     std::fs::write(p.join("seed.txt"), "seed\n").unwrap();
     git(p, &["add", "seed.txt"]);
     git(p, &["commit", "-q", "-m", "seed"]);
-    // No factory/test-worker branch at all
     let outcome = check_factory_branch_merge_reality(p, "test-worker", "main");
     assert!(
         matches!(outcome, MergeRealityOutcome::Proceed),

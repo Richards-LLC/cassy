@@ -85,7 +85,6 @@ async fn named_consent_mcp_route_is_narrow_and_dry_by_default() {
     }
 
     let (_env, cas, target, _task, _policy) = fixture();
-    // The real request handler loads policy, rather than the unit test policy.
     let config = fs::read_to_string(cas.join("config.toml")).unwrap();
     fs::write(
         cas.join("config.toml"),

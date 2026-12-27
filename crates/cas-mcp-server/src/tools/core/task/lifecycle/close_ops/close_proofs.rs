@@ -234,8 +234,6 @@ pub(super) fn epic_build_proof_basis(
                     "epic tip {tip} is not contained in refreshed {target} at {sha}"
                 ));
             }
-            // cas-c46f: main's tip moves with every factory merge while its
-            // CI still runs, so proof binds to where the deliveries landed.
             let mut candidates = epic_ci_candidates(repo, &sha, deliveries);
             if candidates.is_empty() {
                 candidates = epic_ci_candidates(repo, &sha, &[tip.to_string()]);
@@ -255,8 +253,6 @@ pub(super) fn epic_build_proof_basis(
             let read = &candidates[..candidates.len().min(EPIC_CI_READS)];
             let ci = crate::tools::core::workflow::epic_tip_ci_proof(read, &default, repo)
                 .map_err(|reason| {
-                    // GH #2825: name the SHA and receipt the gate would accept,
-                    // and where a recorded proof covers a different SHA, say so.
                     let recorded = assembly_proof_line(&task.notes)
                         .and_then(|line| scoped_proof_receipt_field(&line, "head="))
                         .map(|head| format!("; the latest passing ASSEMBLY_PROOF on the epic covers {head}"))
@@ -401,11 +397,6 @@ pub(super) fn close_task_delivery_tip(
     ops_only_epic: bool,
 ) -> Result<Option<String>, String> {
     if task.task_type == TaskType::Epic {
-        // cas-04c6: planning/ops epics have no Git delivery window. A
-        // declared branch, receipt or durable parent/child delivery must
-        // still resolve; absence is never permission to measure HEAD.
-        // GH #2411: an approved operations-only epic (GH #2384) keeps its
-        // branch but delivers nothing, so the branch is no delivery claim.
         if (task.branch.is_none() || ops_only_epic)
             && receipt.is_none()
             && merged_anchor.is_none()
@@ -479,7 +470,7 @@ pub(super) fn close_build_proofs(
     }
 }
 
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(super) fn validate_risk_close_proofs(
     task: &Task,
     changed_paths: &[String],
@@ -499,7 +490,7 @@ pub(super) fn validate_risk_close_proofs(
     )
 }
 
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(super) fn validate_risk_close_proofs_with_base(
     task: &Task,
     changed_paths: &[String],
@@ -515,7 +506,7 @@ pub(super) fn validate_risk_close_proofs_with_base(
     )
 }
 
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(super) fn validate_risk_close_proofs_with_base_and_head(
     task: &Task,
     changed_paths: &[String],
@@ -580,8 +571,6 @@ pub(super) fn validate_risk_close_proofs_with_base_and_target_and_cache(
              the missing evidence is recorded on the task.",
             id = task.id,
         );
-        // cas-b4cc: lead with the mismatch when the diff is web-only, so the
-        // correction is read before anyone chases a macOS receipt.
         let implausible = platform_risk_implausibility(task, changed_paths)
             .map(|warning| format!("{warning}\n\n"))
             .unwrap_or_default();
@@ -608,12 +597,6 @@ pub(super) fn validate_risk_close_proofs_with_base_and_target_and_cache(
     if !required_targets.is_empty() {
         if let Some(expected_base) = expected_base {
             let actual_base = scoped_proof_note_base(&task.notes);
-            // cas-a9a1: the gate's base comes from the task's attributed
-            // delivery window, which a worker cannot see and which can take in
-            // a neighbour's commit, so honest receipts from another base were
-            // refused ("base None" / a different SHA). A receipt that names
-            // the exact delivered tip and covers every target the gate's own
-            // diff requires proves the same thing, whatever base it measured.
             let proves_delivered_tip = delivery_head.is_some_and(|delivered| {
                 scoped_proof_note_head(&task.notes)
                     .as_deref()

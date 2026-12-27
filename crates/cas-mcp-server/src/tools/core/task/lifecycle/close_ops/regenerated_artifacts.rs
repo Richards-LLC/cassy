@@ -310,8 +310,6 @@ pub(super) fn without_promoted_changelog_fragments_uncached(
                 .map(str::trim_end)
                 .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
                 .collect();
-            // Default path simplification hides the release when the train is
-            // merged into a target that never held the fragment (cas-2fe8).
             let Some(release) = git_text(&["log", "--full-history", "-1", "--format=%H", "--diff-filter=D", &target_ref, "--", path])
                 .map(|sha| sha.trim().to_string())
                 .filter(|sha| !sha.is_empty())

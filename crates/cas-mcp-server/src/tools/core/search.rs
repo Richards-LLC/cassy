@@ -108,9 +108,6 @@ fn query_family(query: &str, document_filter: Option<&str>) -> String {
 }
 
 impl CasCore {
-    // ========================================================================
-    // Search Tools (1) - Use doc_type param for filtering
-    // ========================================================================
 
     /// Unified search
     pub async fn cas_search(
@@ -190,14 +187,12 @@ impl CasCore {
             None
         };
 
-        // Parse scope filter
         let scope_filter: ScopeFilter = match req.scope.to_lowercase().as_str() {
             "global" => ScopeFilter::Global,
             "project" => ScopeFilter::Project,
             _ => ScopeFilter::All,
         };
 
-        // Parse tags filter (comma-separated, case-insensitive matching)
         let tags_filter: Vec<String> = req
             .tags
             .as_ref()
@@ -209,7 +204,6 @@ impl CasCore {
             })
             .unwrap_or_default();
 
-        // Helper to check if item tags match the filter (all filter tags must be present)
         let matches_tags = |item_tags: &[String]| -> bool {
             if tags_filter.is_empty() {
                 return true;
@@ -312,7 +306,6 @@ impl CasCore {
         let mut count = 0;
         let mut provenance_hits = Vec::new();
 
-        // Track seen qualified_names for code symbol deduplication
         let mut seen_qualified_names = std::collections::HashSet::new();
 
         for result in results.iter() {
@@ -320,7 +313,6 @@ impl CasCore {
                 break;
             }
 
-            // Get preview and check scope/tags filters
             let (preview, matches_filters, metadata) = match result.doc_type {
                 DocType::Entry => {
                     let accepted = accepted_by_id.get(result.id.as_str()).copied();
@@ -561,7 +553,6 @@ impl CasCore {
                     let tags_ok = tags_filter.is_empty();
                     if let Some(ref code_store) = code_store {
                         if let Ok(sym) = code_store.get_symbol(&result.id) {
-                            // Deduplicate by qualified_name (same symbol indexed from different paths)
                             if !seen_qualified_names.insert(sym.qualified_name.clone()) {
                                 continue; // Skip duplicate
                             }
@@ -615,7 +606,6 @@ impl CasCore {
                     )
                 }
                 DocType::Spec => {
-                    // Specs are project-scoped
                     let scope_ok = scope_filter != ScopeFilter::Global;
                     let tags_ok = tags_filter.is_empty();
                     (

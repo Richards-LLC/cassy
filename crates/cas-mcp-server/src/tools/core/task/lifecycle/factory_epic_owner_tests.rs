@@ -33,7 +33,6 @@ fn test_9fff_factory_epic_create_rejects_when_identity_unresolvable() {
         resolve_factory_epic_owner(Some("  ".into()), Some("".into()), None).unwrap_err();
 }
 
-/// cas-cc74: create write boundary trims owner identity before store.
 #[test]
 fn test_cc74_factory_epic_owner_trims_whitespace() {
     let owner =

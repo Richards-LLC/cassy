@@ -212,9 +212,6 @@ pub(super) fn apply_task_delivery_git_status_with_gh(
     let Some((behind, ahead)) = left_right_counts(repo, &base, &tip) else {
         return;
     };
-    // cas-2879: the real HEAD, dirty state and push state stay on the git:
-    // line. On the delivery branch, ahead/behind follow HEAD against the
-    // task target; the anchor is reported beside it, never instead of it.
     if branch == status.branch {
         if let Some((behind, ahead)) = left_right_counts(repo, &base, "HEAD") {
             status.base_branch = base.clone();

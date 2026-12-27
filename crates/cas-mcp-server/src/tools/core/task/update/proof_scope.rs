@@ -208,10 +208,6 @@ impl CasCore {
         let parked_anchor = task.deliverables.factory_branch_anchor.clone()
             .or_else(|| task.deliverables.historical_factory_branch_anchors.last().cloned());
 
-        // cas-d6eb: a widening that only adds crate-qualified modules the
-        // worker's test receipts at the parked delivery already cover
-        // changes nothing the close gate accepts, so it keeps the
-        // reviewed proof cycle instead of reopening the task.
         if proof_targets_fix
             && let Some(anchor) = parked_anchor.as_deref()
             && let Some(context) = task.deliverables.work_target.as_ref()
@@ -370,8 +366,6 @@ impl CasCore {
         task.deliverables.work_target = corrected_target.clone();
         refresh_epic_lane_binding(&mut task);
         if !proof_targets_fix && !risk_fix && !methodology_fix {
-            // cas-3b42: only this explicit clear makes a missing target
-            // a reviewed one (GH #1167); a new target ends it.
             task.deliverables.work_target_cleared = corrected_target.is_none();
             task.deliverables.work_target_pinned = corrected_target.is_some();
         }
@@ -428,10 +422,6 @@ impl CasCore {
         } else {
             format!("{}\n\n{}", task.notes, note)
         };
-        // cas-46c2: an authenticated supervisor may have merged the
-        // parked immutable SHA directly after the worker lane moved.
-        // Observe that Git fact on the task's exact WorkTarget before
-        // asking the store to invalidate the old proof cycle.
         if let (Some(anchor), Some(target)) =
             (parked_anchor.as_deref(), corrected_target.as_ref())
             && let Ok(context) = repo_context::resolve_repo_context(&self.cas_root, target)
@@ -469,8 +459,6 @@ impl CasCore {
                 reason,
             )
         } else {
-            // cas-cc3a: the parent move commits in the retarget's own
-            // transaction, so a failure leaves both unchanged.
             cas_store::correct_parked_delivery_proof_scope_with_parent_move(
                 &self.cas_root,
                 &task,

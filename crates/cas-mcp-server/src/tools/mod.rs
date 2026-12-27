@@ -20,11 +20,9 @@ use crate::types::{
 
 pub use cas_review_facts::epic_branch::epic_branch_name;
 
-// Include all request types
 pub mod types;
 pub use types::*;
 
-// CAS MCP service (7 meta-tools)
 pub mod service;
 pub use service::CasService;
 
@@ -85,15 +83,8 @@ impl Application {
 
 pub(crate) mod traffic_limits;
 
-// ============================================================================
-// Tool Implementations - All in one impl block to satisfy the macro
-// ============================================================================
 
-// ============================================================================
-// Sort Helper Functions
-// ============================================================================
 
-/// Sort any slice by task sort options, using a key function to extract the Task
 fn sort_by_task_opts<T>(items: &mut [T], opts: &cas_types::TaskSortOptions, key: impl Fn(&T) -> &Task) {
     use cas_types::{SortOrder, TaskSortField};
 
@@ -109,12 +100,6 @@ fn sort_by_task_opts<T>(items: &mut [T], opts: &cas_types::TaskSortOptions, key:
             SortOrder::Asc => cmp,
             SortOrder::Desc => cmp.reverse(),
         };
-        // cas-06f9 (GH #104): break ties deterministically. `list_ready` /
-        // `list_blocked` carry an ORDER BY, but `get_subtasks` (the epic-
-        // filtered path) does not, so equal-priority rows arrived in
-        // SQLite-plan order — two identical calls could show different tasks
-        // inside a capped window, which is precisely the kind of "it moved and
-        // I don't know why" that truncation honesty is meant to remove.
         cmp.then_with(|| b.created_at.cmp(&a.created_at))
             .then_with(|| a.id.cmp(&b.id))
     });
@@ -138,11 +123,6 @@ pub(super) fn ready_blocked_sort_options(
     order: Option<&str>,
 ) -> cas_types::TaskSortOptions {
     use cas_types::TaskSortField;
-    // An unparseable `sort=` must NOT silently fall back to created/desc —
-    // that is the exact pre-fix ordering, so `sort=p0` or `sort=highest`
-    // (neither is a valid field) would hand the caller the incident behaviour
-    // back with no error. Unrecognised means unspecified, and unspecified means
-    // priority here.
     cas_types::TaskSortOptions::new(
         sort.and_then(|s| s.parse().ok())
             .unwrap_or(TaskSortField::Priority),
@@ -212,21 +192,8 @@ pub(super) fn sort_blocked_tasks(
     sort_by_task_opts(blocked, opts, |(t, _)| t);
 }
 
-// ============================================================================
-// Branch Name Helper
-// ============================================================================
 
-// ============================================================================
-// Epic Merge Check Helper
-// ============================================================================
 
-/// Check for unmerged worker branches for an epic
-///
-/// In factory mode, workers may push branches in format `{epic-id}/{worker-name}` to a remote.
-/// This function checks remote branches first, then falls back to local branches when no
-/// matching remote branches exist.
-///
-/// Returns a list of unmerged branch names, or empty if all merged.
 fn check_unmerged_epic_branches(
     repo_path: &std::path::Path,
     epic_id: &str,
@@ -342,7 +309,6 @@ fn check_worktree_staleness_with_fetch(
         return None;
     }
 
-    // Auto-detect target branch by checking current branch
     let branch_output = Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(path)
@@ -370,7 +336,6 @@ fn check_worktree_staleness_with_fetch(
         &default_branch,
     );
 
-    // Fetch latest refs when sync target is a remote-tracking ref.
     if fetch && let Some(remote) = remote_for_ref(path, &sync_ref) {
         let _ = Command::new("git")
             .args(["fetch", &remote])
@@ -410,15 +375,6 @@ fn check_worktree_staleness_with_fetch(
 pub fn count_unheld_behind(path: &std::path::Path, sync_ref: &str) -> Option<u32> {
     use crate::bounded_process::Command;
 
-    // Content check first, and it is the authoritative one: if the worktree's
-    // tree is identical to the sync target's, there is by definition nothing
-    // to sync, whatever the commit topology says.
-    //
-    // This is what catches a SQUASH-merged lane. A squash collapses N of the
-    // worker's commits into one new commit whose patch-id matches none of the
-    // originals, so the commit-level rules below still count it and the GH #106
-    // deadlock returns. Comparing trees is immune to how the lane was landed —
-    // merge, rebase, cherry-pick or squash.
     match Command::new("git")
         .args(["diff", "--quiet", "HEAD", sync_ref, "--"])
         .current_dir(path)
@@ -452,16 +408,10 @@ pub fn count_unheld_behind(path: &std::path::Path, sync_ref: &str) -> Option<u32
         .filter(|line| !line.is_empty())
         .map(str::to_string)
         .collect();
-    // GH #1006 item 3: a lane landed as one new commit (a squash, or a
-    // rebase that resolved a conflict) matches none of the worker's patch-ids,
-    // and the rest of the target keeps the trees apart, so the worker read as
-    // behind its own delivery seconds after the supervisor merged it. A commit
-    // whose every touched path already reads the same on HEAD brings the
-    // worker nothing, so it is not counted. Only checked for a short list: a
-    // worktree that far behind is stale whichever commits it holds.
     if commits.len() > CONTENT_HELD_CHECK_LIMIT {
         return u32::try_from(commits.len()).ok();
     }
+    // A squashed commit can have a different patch ID from each original commit.
     let unheld = commits
         .iter()
         .filter(|commit| !commit_content_held_by_head(path, commit))

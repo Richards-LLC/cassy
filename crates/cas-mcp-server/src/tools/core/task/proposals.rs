@@ -96,7 +96,6 @@ impl CasCore {
             ));
         }
         let local = self.explicit_local_project()?;
-        // cas-3556: any spelling in this project's alias class names it.
         let named = crate::cloud::canonical_project_id(requested).is_some_and(|requested| {
             requested == local
                 || crate::cloud::project_aliases_from_config_toml(&self.cas_root).contains(&requested)
@@ -577,11 +576,8 @@ pub fn materialize_accepted_proposal(
         .as_object_mut()
         .expect("Task serializes as a JSON object");
     for (key, value) in object {
-        // cas-2b9f (GH #1043): clients 3.4.2 and 3.15.7 sent explicit nulls
-        // (`delivery_mode: null`) and the cloud stores and echoes the task
-        // verbatim. A null where Task accepts one (an Option) still means
-        // "none"; a null for a defaulted, non-optional field means "not
-        // given", so the default stays instead of failing the whole accept.
+        // Older clients send explicit nulls, which Cloud stores and echoes.
+        // Treat null for a defaulted non-optional field as absent.
         if value.is_null() && !task_field_accepts_null(&defaults, key) {
             continue;
         }

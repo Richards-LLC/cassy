@@ -25,8 +25,6 @@ pub fn fixture() -> Fixture {
         assert!(status.success(), "git {args:?}");
     }
     let root = crate::store::init_cas_dir(&repo).unwrap();
-    // A harness with no account probe, so the spawn body does not depend on
-    // which CLIs this machine is logged in to.
     let path = root.join("config.toml");
     let mut config = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(!config.contains("[project]"), "fixture config already names a project");
@@ -62,7 +60,6 @@ impl Fixture {
                 .unwrap();
         edit(&mut task);
         crate::store::open_task_store(&self.root).unwrap().add(&task).unwrap();
-        // Distinct created_at order for the oldest-first tie break.
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 

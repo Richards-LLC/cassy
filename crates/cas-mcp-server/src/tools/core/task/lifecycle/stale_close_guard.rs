@@ -625,15 +625,12 @@ mod tests {
             scoped,
             vec!["staging-sync".to_string(), "other-worker".to_string()]
         );
-        // all_workers only session-a workers
         let targets = halt_targets_for_urgent("all_workers", &scoped);
         assert_eq!(targets.len(), 2);
         assert!(targets.contains(&"staging-sync".to_string()));
         assert!(targets.contains(&"other-worker".to_string()));
-        // direct target: only session-scoped list (one staging-sync)
         let direct = halt_targets_for_urgent("staging-sync", &scoped);
         assert_eq!(direct, vec!["staging-sync".to_string()]);
-        // session-b scoped list would not include session-a other-worker
         let scoped_b = session_scoped_worker_names(&workers, Some("session-b"));
         assert_eq!(scoped_b, vec!["staging-sync".to_string()]);
     }
@@ -684,7 +681,6 @@ mod tests {
         ));
     }
 
-    /// Review 2: start must not clear a newer concurrent urgent halt gen.
     #[test]
     fn test_b269_start_does_not_clear_newer_halt_generation() {
         let clear_ceiling = 1_000u64;
@@ -740,7 +736,7 @@ mod tests {
     #[test]
     fn test_126b_close_guidance_without_awaiting_merge_task_not_exempt() {
         let close_text =
-            "task action=close id=cas-9999 reason=\"done\""; // cas-9999 not AwaitingMerge
+            "task action=close id=cas-9999 reason=\"done\"";
         // Referenced task is not among the AwaitingMerge ids.
         assert!(!is_merge_reclose_exempt_urgent(
             close_text,
@@ -807,9 +803,7 @@ mod tests {
             true,
             "MERGE DONE — task action=close id=cas-5c02 reason=merged"
         ));
-        // Ordinary urgent stop from supervisor → DO halt.
         assert!(net_halt(true, "STOP and stand by for re-scope"));
-        // Non-urgent never halts regardless of text.
         assert!(!net_halt(false, "STOP and stand by for re-scope"));
     }
 
@@ -872,8 +866,6 @@ mod tests {
             false,
         ));
     }
-
-    // --- cas-3894: InProgress carve-out --------------------------------
 
     /// AC1: the recorded deadlock shape — a worker's own `InProgress` task,
     /// halted by an unrelated urgent (checkpoint nudge / task briefing, not a

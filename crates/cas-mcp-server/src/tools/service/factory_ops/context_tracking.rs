@@ -3,9 +3,6 @@
 use super::*;
 pub use cas_observe::context_usage::*;
 
-// ============================================================================
-// cas-573c: Context-usage indicator for worker_status
-// ============================================================================
 
 /// Classify live prompt occupancy against the worker's effective checkpoint
 /// decision (`cas_workflow::worker_lifecycle::checkpoint_decision`).

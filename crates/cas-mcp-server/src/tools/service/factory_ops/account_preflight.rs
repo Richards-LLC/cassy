@@ -214,8 +214,6 @@ pub(super) const ACCOUNT_PREFLIGHT_BUDGET: std::time::Duration = std::time::Dura
 /// spawn: a preflight that fails closed on its own unreliability would ground
 /// the factory over a slow binary.
 pub fn preflight_account_auth(specs: &[cas_mux::WorkerSpec]) -> Result<(), String> {
-    // cas-c8de: the account probes and the codex version probe share one
-    // budget, so the whole preflight stays within it.
     let deadline = crate::bounded_process::Deadline::after(ACCOUNT_PREFLIGHT_BUDGET);
     let default_codex_home = dirs::home_dir().map(|home| home.join(".codex"));
     let needs_default = specs.iter().any(|spec| {
@@ -384,9 +382,6 @@ pub(super) fn preflight_codex_model_support(
 ) -> Result<(), String> {
     use crate::factory_auth_health::{CodexModelSupport, codex_account_model_support};
     let mut seen = std::collections::BTreeSet::new();
-    // cas-49d3: the codex that will run the worker, judged against the
-    // catalogue. cas-c8de: probed at most once, and only when a catalogue
-    // would otherwise refuse.
     let installed_codex: std::cell::OnceCell<Option<String>> = std::cell::OnceCell::new();
     let installed = || installed_codex.get_or_init(codex_version).clone();
     for spec in specs {

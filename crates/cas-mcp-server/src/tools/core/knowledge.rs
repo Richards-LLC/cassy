@@ -60,7 +60,6 @@ fn snippet_from_body(body: &str) -> String {
     String::new()
 }
 
-/// Split a comma-separated provenance list into non-empty trimmed paths.
 fn parse_sources(raw: &str) -> Vec<String> {
     raw.split(',')
         .map(str::trim)
@@ -69,7 +68,6 @@ fn parse_sources(raw: &str) -> Vec<String> {
         .collect()
 }
 
-/// One index line describing a page.
 fn page_line(page: &KnowledgePage) -> String {
     format!(
         "{} [{}] {} — {} ({})",
@@ -82,9 +80,6 @@ fn page_line(page: &KnowledgePage) -> String {
 }
 
 impl CasCore {
-    // ========================================================================
-    // Knowledge page tools (distilled project wiki)
-    // ========================================================================
 
     /// Full-text search across distilled page titles, snippets and bodies.
     pub async fn knowledge_search(
@@ -304,9 +299,6 @@ impl CasCore {
             })
             .unwrap_or_else(|| vec![MANUAL_SOURCE.to_string()]);
 
-        // cas-caae (skills audit M83): a page naming another registered
-        // project belongs in that project's store, unless a
-        // `project:<slug>` source declares the cross-project scope.
         let project_root = self.cas_root.parent().unwrap_or(&self.cas_root);
         if let Some(refusal) =
             crate::store::foreign_project_guard::ForeignProjectGuard::for_project_root(project_root)

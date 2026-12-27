@@ -55,13 +55,6 @@ impl CasService {
             ));
         }
 
-        // Use the exact explicit repository/branch authority the epic close
-        // path uses. An epic branch can be a useful coordination branch while
-        // the project intentionally lands every child directly on the task's
-        // declared target (typically `main`). Reporting against the former
-        // while close evaluates the latter creates a false hard-block and
-        // trains operators to fast-forward cosmetic epic branches merely to
-        // silence this diagnostic (cas-50fe).
         let declared_repo_context = epic
             .deliverables
             .work_target
@@ -121,10 +114,6 @@ impl CasService {
         let retained_tasks: Vec<String> = subtasks.iter()
             .filter(|task| retained.entries.iter().any(|entry| entry.matches_task(task)))
             .map(|task| task.id.clone()).collect();
-        // cas-aae6 (GH #110): an epic stacked on other unlanded epic branches
-        // cannot land alone. Show that here, where the supervisor decides
-        // merge order, rather than only in the creation message that scrolled
-        // away hours ago.
         let stacked_on = {
             use crate::worktree::GitOperations;
             // "Landed" is only meaningful against the trunk this epic is
@@ -172,8 +161,6 @@ impl CasService {
         let mut report =
             render_epic_status_collection(epic_id, parent_branch, &collection, &stacked_on, &retained_tasks, retained.is_partial());
         report.push_str(&retained.render());
-        // cas-9452: merged-to-epic is not shipped. Same determination epic
-        // close refuses on, printed as one token.
         let shipping = crate::tools::core::task::lifecycle::close_ops::epic_shipping(
             &close_project_root, &epic,
             declared_repo_context.as_ref().map(|context| context.target_branch.as_str()),
@@ -183,8 +170,6 @@ impl CasService {
         if let Some(gain) = crate::tools::core::task::lifecycle::review_loop::epic_loop_gain(&self.inner.cas_root, epic_id) {
             report.push_str(&gain.status_line());
         }
-        // cas-fd4c: a successor stacked on an open predecessor epic must not
-        // silently fall behind it until the predecessor lands.
         let mut stale_base = String::new();
         if let Some(branch) = epic.branch.as_deref().filter(|branch| !branch.trim().is_empty()) {
             use crate::tools::core::task::lifecycle::epic_lane;
@@ -213,15 +198,10 @@ impl CasService {
                 report.push_str(&format!("- {}: {}@{} (delivery {})\n", task.id, batch.branch, batch.tip, batch.delivered_head));
             }
         }
-        // cas-619f: independent QA state per child, including supervisor
-        // waivers and their reasons. Omitted entirely when no child has a
-        // round, so epics without user-facing work render as before.
         report.push_str(&crate::qa_pass::render_epic_qa_section(
             &self.inner.cas_root,
             &subtasks,
         ));
-        // cas-da4b: measured ETA from queued CI rounds and reviews, rendered once for
-        // whichever view is returned. Local reads only.
         let default_view = req.full != Some(true) && req.limit.is_none() && req.offset.is_none() && req.summary.is_none();
         let eta = crate::epic_eta::render_epic_eta(
             &self.inner.cas_root,
@@ -302,11 +282,6 @@ impl CasService {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, "focus_epic requires `id=<epic-id>` or `clear=true`"));
         }
 
-        // cas-566b: the body is the operator facade the Commander hub also
-        // calls; this arm keeps MCP's request parsing and error codes.
-        // cas-5f28: a pinned focus is also a Cassy Cloud claim on the epic,
-        // so a supervisor of this repository on another machine sees it, and
-        // this one is told when such a peer already works it. Never refused.
         let pinned_epic = (!clear).then(|| epic_id.map(str::to_string)).flatten();
         let cas_root = self.inner.cas_root.clone();
         // The caller's registration, read once: a later reload by ID could
@@ -333,18 +308,12 @@ impl CasService {
                 }
             },
         )?;
-        // cas-f707: peers see the new focus now, not at the next heartbeat.
-        // In the background: a slow cloud never delays the focus reply, and
-        // the daemon's heartbeat carries a focus change it missed.
         if let Some(agent) = registration.clone() {
             let cas_root = cas_root.clone();
             drop(tokio::task::spawn_blocking(move || {
                 crate::cloud::presence::push_agent(&cas_root, &agent)
             }));
         }
-        // cas-0078: the focus claim is recorded on the agent, so the daemon
-        // renews it while the focus stands; clearing the focus releases it.
-        // Both run off the async runtime within a budget.
         let budget = crate::cloud::peer_claims::PeerBudget::default();
         let shared = match (pinned_epic, registration) {
             (Some(epic), Some(agent)) => {

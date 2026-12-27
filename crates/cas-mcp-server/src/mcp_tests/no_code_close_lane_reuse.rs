@@ -7,8 +7,6 @@ use crate::store::{open_agent_store, open_task_store};
 use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Dependency, DependencyType};
 
-/// GH #2022: read-only work in artifacts does not own the shared checkout.
-/// Starting it must preserve another worker's branch and uncommitted edits.
 #[tokio::test]
 async fn no_code_start_preserves_the_shared_checkout_gh2022() {
     for (branch, no_code) in [("main", true), ("factory/other-cas-2022", true), ("factory/other-cas-2022", false)] {
@@ -50,8 +48,6 @@ async fn no_code_start_preserves_the_shared_checkout_gh2022() {
     }
 }
 
-/// GH2022: queue admission reads the declared task before judging a shared
-/// checkout. A no-code task never acquires or mutates that checkout.
 #[test]
 fn shared_queue_checkout_rebinds_only_executable_work_gh2022() {
     let mut env = TestEnvGuard::temp_home();
@@ -88,10 +84,6 @@ fn shared_queue_checkout_rebinds_only_executable_work_gh2022() {
     }
 }
 
-/// GH #2384: an operations-only epic whose branch is the repository's root
-/// commit has no structural range to lint. Its approved epic verification and
-/// code-free children close it by the ordinary path; a child code delivery
-/// keeps the pre-close hook and its refusal.
 #[tokio::test]
 async fn ops_only_epic_on_root_commit_closes_by_ordinary_path_gh2384() {
     use cas_types::{Verification, VerificationStatus, VerificationType};
@@ -129,7 +121,6 @@ async fn ops_only_epic_on_root_commit_closes_by_ordinary_path_gh2384() {
     assert!(refused.contains("G-41"), "a child code delivery keeps the hook: {refused}");
     assert_ne!(f.task(&epic.id).status, TaskStatus::Closed);
 
-    // cas-9b06: an integration batch alone is a recorded delivery too.
     child.deliverables.commit_hash = None;
     child.deliverables.integration_batch = Some(cas_types::IntegrationBatchEvidence {
         branch: "batch/ops".into(), tip: root.clone(), base: root.clone(), delivered_head: root.clone(),
@@ -143,9 +134,6 @@ async fn ops_only_epic_on_root_commit_closes_by_ordinary_path_gh2384() {
     child.deliverables.integration_batch = None;
     f.put(&child);
 
-    // GH #2411: the repository is on GitHub with no merge queue and no
-    // declared required checks. The root-commit epic has no delivery, so no
-    // CI authority is owed for it.
     let gh = env.home().join("gh");
     crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
 case "$1 $2" in

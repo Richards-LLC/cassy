@@ -208,8 +208,6 @@ fn listed_park_refusals(
         ));
     }
     let caller = crate::tools::core::guidance::caller_prefix();
-    // A receipt minted on the machine that can build a platform-gated test
-    // travels on the task row (cas-289b), so park reads it too.
     let passing = PassingTests::new(cas_root, proof_repo, head).with_target(target)
         .with_synced(&task.deliverables.test_receipts);
     if crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(proof_repo) {
@@ -230,17 +228,11 @@ fn listed_park_refusals(
                 Default::default()
             }
         };
-        // GH #2355: a deleted file owes nothing and is no package input.
         let present: Vec<String> = changed_paths.iter().filter(|path| crate::bounded_process::Command::new("git")
             .args(["cat-file", "-e", &format!("{head}:{path}")]).current_dir(proof_repo)
             .output().is_ok_and(|output| output.status.success())).cloned().collect();
         let mut missing = stability::missing(&passing, &tests);
-        // GH #2369: a selection that could not run a test ran its package.
         missing.retain(|test| !widen::package_proves(&passing, &test.path));
-        // GH #2320: a test gated to another OS selects nothing here, so this
-        // host can never run it. Lane CI's Rust test job, green at this tip,
-        // proves the lane OS's tests; any other OS needs one pass recorded
-        // on that OS.
         let gates = stability::rust::platform_gates(proof_repo, head, &missing).unwrap_or_default();
         let (foreign, missing): (Vec<_>, Vec<_>) = missing.into_iter()
             .partition(|test| gates.get(test).is_some_and(|os| !os.contains(park_host_os())));
@@ -283,9 +275,6 @@ fn listed_park_refusals(
             )));
         }
     }
-    // cas-bc25, cas-6803: a repair verdict that named failing tests also named
-    // their class; park needs non-widened passing receipts in each owning
-    // package and Cargo target at this tip.
     if let Some(class) = recorded_class_audit(cas_root, &task.id) {
         let targets = if crate::tools::core::task::lifecycle::repository_proof::is_git_worktree(proof_repo) {
             match crate::factory_worker_check::stability::rust::class_target_operands(
@@ -352,8 +341,6 @@ fn listed_park_refusals(
         )));
         return refusals;
     }
-    // cas-d6eb: a blast-radius module neither declared nor covered by a
-    // receipt, while proof_targets can still be widened (parking locks them).
     if !task.risk.contains(&TaskRisk::BlastRadius) {
         return refusals;
     }
@@ -515,7 +502,6 @@ fn untested_changed_crates(repo: &Path, changed_paths: &[String], tested: &[Stri
     untested
 }
 
-/// The root and member manifests of the workspace at `repo`.
 fn workspace_manifests(repo: &Path) -> Vec<std::path::PathBuf> {
     let Some(root) = read_manifest(&repo.join("Cargo.toml")) else {
         return Vec::new();
@@ -884,8 +870,6 @@ mod tests {
         record("cas", "test(auth)");
         assert!(park_refusal(&root, repo.path(), &task, &changed, &head, "main", None).is_none());
 
-        // cas-8a5c (cas-b36f): a class registered only in an integration
-        // harness gets that harness's command, which --lib cannot run.
         let git_repo = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
             let output = crate::bounded_process::Command::new("git").current_dir(git_repo.path())
@@ -931,9 +915,6 @@ mod tests {
         assert!(class.contains("-p cas --test integration_factory -E"), "{class}");
         assert!(!class.contains("--lib"), "{class}");
 
-        // cas-6803: a --lib receipt matching the exact filter text (even with a
-        // same-named lib test), a wrong-package receipt, or a widened whole-crate
-        // receipt cannot satisfy a class registered in --test integration_factory.
         let class_filter = "test(factory_mcp_ops_test::test_assignment_) | test(factory_mcp_ops_test::)";
         crate::factory_worker_check::record_passing_test_for_tests(&root, git_repo.path(), &head, "cas", class_filter);
         crate::factory_worker_check::record_passing_harness_test_for_tests(
@@ -1024,7 +1005,6 @@ mod tests {
             let repo = changelog_fixture();
             let root = tempfile::tempdir().unwrap();
             let rust = runner == "nextest";
-            // GH #2243: the reported Vitest proof covered one `.each` template.
             let each = matches!(runner, "vitest" | "jest");
             let path = if rust { "src/child.rs" } else { "owned.test.js" };
             if rust {
@@ -1062,8 +1042,6 @@ mod tests {
             let scope = if rust { widened::Scope::Crate("fixture".into()) } else { widened::Scope::Package(String::new()) };
             widened::record(root.path(), repo.path(), &head, widened::Proof { runner: runner.into(),
                 scope: scope.clone(), reason: "widened:unclassified".into(), configs: Default::default() }, 1).unwrap();
-            // GH #2243/#2288: the docs-only child a close itself asks for,
-            // replayed from cas-e705's be8ba51e0c.
             for (fragment, body) in [("changelog.d/cas-9e02e.md", "### Fixed\n- fixture\n"),
                 ("docs/product-overview.d/cas-9e02e.md", "fixture\n"),
                 ("docs/qa/bug-families/fixture-family.yaml", "tasks:\n  - cas-9e02e\nsummary: fixture\n")] {
@@ -1163,7 +1141,6 @@ test('renders an example', async ({ page }) => {
         use crate::factory_worker_check::stability::{self, Identity, Proof};
         let mut env = crate::test_env_guard::TestEnvGuard::new();
         assert_eq!(park_host_os(), std::env::consts::OS);
-        // The incident (a Linux-only test parked from macOS), then its mirror.
         for (host, other) in [("macos", "linux"), ("linux", "macos")] {
             PARK_HOST_OS.set(host);
             let repo = changelog_fixture();
@@ -1452,8 +1429,6 @@ test('renders an example', async ({ page }) => {
             assert_eq!(widened::missing(&PassingTests::new(root.path(), &repo, &failed), &scopes, &Default::default()), scopes);
             assert!(!park_refusals(root.path(), &repo, &task, &paths, &failed, "main", Some(&[(base, failed.clone())])).is_empty());
         }
-        // GH #2175: the widened Playwright producer feeds the same park reader.
-        // Only an identical failure at the immutable base may carry a repair link.
         for inherited in [true, false] {
             let root = tempfile::tempdir().unwrap();
             let repo = root.path().join("worktrees/web");
@@ -1642,7 +1617,6 @@ raise SystemExit(1 if failed else 0)
         let task = Task::new("cas-5afc".into(), "covering spec proof".into());
         let (_, scopes) = stability::requirements(&repo, &head, "main", &paths, None).unwrap();
         let package = widened::Scope::Package("apps/backend".into());
-        // GH #2221: the changed catalogue also owes its importing spec a whole-file run.
         assert_eq!(scopes, [widened::Scope::File(specs[0].into()), package.clone()]);
         let covering = widened::covering(&repo, &head, &paths, &scopes, |_| false);
         let found = covering.get(&package).unwrap();
@@ -1759,8 +1733,7 @@ sys.exit(0 if ok else 1)
         env.set("CAS_FACTORY_BUILD_GUARD", "off");
         env.remove("CAS_SESSION_ID");
         let root = tempfile::tempdir().unwrap();
-        // cas-253d: the fixture runner reports resolved paths; macOS temp
-        // roots (/tmp, /var) are symlinks, so keep the checkout physical.
+        // On macOS, /tmp and /var are symlinks. The runner reports physical paths.
         let repo = root.path().canonicalize().unwrap().join("worktrees/worker");
         let write = |path: &str, body: &str| {
             let file = repo.join(path);

@@ -25,8 +25,6 @@ fn init_repo() -> tempfile::TempDir {
     dir
 }
 
-// --- cas-895d: check_uncommitted_work ---------------------------------
-
 #[test]
 fn uncommitted_non_git_dir_is_empty() {
     let dir = tempdir().unwrap();
@@ -52,9 +50,6 @@ fn uncommitted_untracked_file_is_ignored() {
 
 #[test]
 fn uncommitted_staged_new_file_is_caught() {
-    // cas-895d core scenario: the worker wrote a new file and staged
-    // it, but never committed. This is EXACTLY the cas-953d miss —
-    // the work exists on disk but would be GC'd with the worktree.
     let dir = init_repo();
     std::fs::write(dir.path().join("new.rs"), "fn main() {}\n").unwrap();
     git(dir.path(), &["add", "new.rs"]);
@@ -119,8 +114,6 @@ fn uncommitted_renamed_tracked_file_is_caught() {
     assert_eq!(v[0].path, "renamed.txt");
 }
 
-// --- cas-40c9 (GH #143): clean-tree receipt ---------------------------
-
 /// The whole point of the receipt: "clean" and "could not be checked"
 /// must not be the same value. `check_uncommitted_work` returns an empty
 /// vec for both, which is what let the cas-f102 divergence pass silently.
@@ -149,7 +142,6 @@ fn clean_tree_receipt_separates_clean_from_unknowable() {
     );
 }
 
-/// An unavailable receipt must say so loudly rather than pass as clean.
 #[test]
 fn clean_tree_receipt_names_an_unavailable_check() {
     let non_git = tempdir().unwrap();
@@ -194,7 +186,6 @@ fn clean_tree_receipt_names_head_claim_mismatch() {
     let receipt = clean_tree_receipt(repo.path());
     let head = receipt.head.clone().expect("HEAD must resolve");
 
-    // A full-length SHA that is not HEAD.
     let bogus = "0".repeat(head.len());
     let note = receipt
         .discrepancy_note(Some(&bogus))
@@ -202,16 +193,10 @@ fn clean_tree_receipt_names_head_claim_mismatch() {
     assert!(note.contains(&head), "note must name the real HEAD: {note}");
     assert!(note.contains(&bogus), "note must name the claim: {note}");
 
-    // The exact SHA, and an abbreviation of it, both match.
     assert_eq!(receipt.discrepancy_note(Some(&head)), None);
     assert_eq!(receipt.discrepancy_note(Some(&head[..8])), None);
 }
 
-// --- cas-8aba: merge-then-close receipts are evidence, not divergence -
-
-/// Build the exact shape the guard used to false-alarm on: a worker
-/// branch with a commit, merged into `main` by the supervisor with a
-/// real merge commit. Returns (repo, worker_tip, merge_sha).
 fn init_repo_with_supervisor_merge() -> (tempfile::TempDir, String, String) {
     let dir = init_repo();
     let p = dir.path();
@@ -275,7 +260,6 @@ fn merge_receipt_carrying_worker_tip_is_evidence_not_discrepancy() {
         "the merge-then-close cycle must not stamp a discrepancy note"
     );
 
-    // The positive fact is recorded instead of silence.
     let note = provenance
         .merge_evidence_note(&merge_sha)
         .expect("merge evidence must be named");
@@ -283,7 +267,6 @@ fn merge_receipt_carrying_worker_tip_is_evidence_not_discrepancy() {
     assert!(note.contains("cas-8aba"), "{note}");
     assert!(note.contains(&worker_tip), "note must name the tip: {note}");
 
-    // An abbreviated receipt is the same fact.
     let abbrev =
         classify_commit_receipt(repo.path(), Some(&worker_tip), &merge_sha[..8], "main");
     assert!(abbrev.is_merge_of_worker_tip(), "{abbrev:?}");
@@ -311,7 +294,6 @@ fn receipt_not_carrying_worker_tip_still_reports_discrepancy() {
         .expect("a receipt that drops the worker's work must still be named");
     assert!(note.contains("CLEAN-TREE RECEIPT DISCREPANCY"), "{note}");
 
-    // A SHA that does not resolve at all cannot be upgraded to evidence.
     let bogus = "0".repeat(worker_tip.len());
     let bogus_provenance =
         classify_commit_receipt(repo.path(), Some(&worker_tip), &bogus, "main");
@@ -341,7 +323,6 @@ fn receipt_behind_worker_head_keeps_firing() {
     git(p, &["commit", "-q", "-m", "delivered work"]);
     let delivered = resolve_branch_sha(p, "HEAD").expect("delivered tip");
 
-    // The worker keeps going after the receipt was earned.
     std::fs::write(p.join("correction.txt"), "later fix\n").unwrap();
     git(p, &["add", "correction.txt"]);
     git(p, &["commit", "-q", "-m", "correction after delivery"]);

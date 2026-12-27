@@ -262,7 +262,6 @@ async fn rule_drift_reports_generated_and_peer_status_without_mutating_policy() 
             r
         }).collect::<Vec<_>>()
     });
-    // Bind fixture project identity for cross-machine snapshots.
     std::fs::write(
         dir.path().join(".cas/config.toml"),
         "[project]\ncanonical_id='policy-fixture'\n",

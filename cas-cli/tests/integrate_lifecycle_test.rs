@@ -80,7 +80,6 @@ args = ["{}"]
     {
         let client = vercel::default_client();
 
-        // list_projects round-trip ---------------------------------------------------
         let projects = client
             .list_projects()
             .expect("list_projects against fixture must succeed");
@@ -95,14 +94,12 @@ args = ["{}"]
         // accountId comes through as team_id (fs.rs parser maps both fields).
         assert!(projects.iter().all(|p| p.team_id.as_deref() == Some("team_F")));
 
-        // get_project happy path -----------------------------------------------------
         let hit = client
             .get_project("prj_FIXTURE_FRONT")
             .expect("get_project on existing id must not error");
         let hit = hit.expect("existing id must resolve to Some");
         assert_eq!(hit.id, "prj_FIXTURE_FRONT");
 
-        // get_project not-found path -------------------------------------------------
         let miss = client
             .get_project("prj_DOES_NOT_EXIST")
             .expect("get_project on missing id must return Ok(None), not Err");

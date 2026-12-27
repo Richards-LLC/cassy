@@ -21,9 +21,6 @@ fn setup_temp_dir() -> TempDir {
     tempfile::tempdir().expect("Failed to create temp dir")
 }
 
-// =============================================================================
-// SqliteStore (Entry) Integration Tests
-// =============================================================================
 
 #[path = "sqlite_integration_cases/tests.rs"]
 mod tests;

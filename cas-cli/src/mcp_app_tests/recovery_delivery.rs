@@ -1551,7 +1551,6 @@ async fn supervisor_direct_verdict_binds_delivery_not_checkout_head_gh2240() {
     })).unwrap());
     let recorded = supervisor.cas_verification_add(review).await.unwrap();
     assert_ne!(recorded.is_error, Some(true), "{recorded:?}");
-    // The pre-close hook names the delivered commit, as GH2240's retry did.
     let closed = text(supervisor.cas_task_close(close(Some(f.final_tip.clone()))).await.unwrap());
     assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::Closed, "{closed}");
 }

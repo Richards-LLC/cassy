@@ -892,6 +892,7 @@ mod tests {
             ("movie.avif", b"\0\0\0\x10ftypavif\0\0\0\0\0\0\0\x08moov"),
             ("motion.bin", b"GIF89a\0"),
             ("script.bin", b"alert(1)"),
+            ("style.bin", b"body { color: red }"),
             ("script.svg", b"<svg><script>alert(1)</script></svg>"),
             ("style.css", b"p{color:red}"),
             ("script.js", b"alert(1)"),
@@ -902,10 +903,17 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             refuse(asset(name, &path));
         }
+        for text in ["\u{feff}<!doctype html><title>reef</title>", "alert(1)", "a{color:red}"] {
+            for encode in [u16::to_le_bytes, u16::to_be_bytes] {
+                std::fs::write(&bin, text.encode_utf16().flat_map(encode).collect::<Vec<_>>()).unwrap();
+                refuse(asset("mesh", &bin));
+            }
+        }
 
         let mut files = json!({});
         for (name, bytes) in [
             ("sun.jpg", b"\xff\xd8\xff\xe0".as_slice()),
+            ("triangle.bin", &[32, 32, 96, 32, 32, 96]),
             ("sea.webp", b"RIFF\x0e\0\0\0WEBPVP8L\x02\0\0\0ab"),
             ("sky.avif", b"\0\0\0\x14ftypmif1\0\0\0\0avif"),
             ("reef.ktx2", b"\xabKTX 20\xbb\r\n\x1a\n"),
@@ -919,7 +927,7 @@ mod tests {
         }
         let spec = input(&json!({"scene": "<canvas>", "scene_assets": files}));
         let preview = themes.preview_with(spec, at(0), |_, _| Ok(shots(vec![]))).unwrap();
-        assert_eq!(preview.theme.scene_assets.len(), 7);
+        assert_eq!(preview.theme.scene_assets.len(), 8);
         assert_eq!(preview.theme.scene_assets["fin.glb"].media_type, "model/gltf-binary");
 
         // The same valid paths are never meaningful in a library entry.
@@ -928,6 +936,42 @@ mod tests {
             let remote = LibrarySpec { spec, background_image: None };
             assert!(remote.solve().is_err());
             assert!(crate::theme::library::portable_spec(remote.spec).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_previews_release_only_unreferenced_files() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let project = env.home().join("project");
+        let root = project.join(".cas");
+        std::fs::create_dir_all(&root).unwrap();
+        let themes = Themes::new(&env.home().join("hub")).in_project(&root);
+        let path = project.join("mesh.bin");
+        let mut spec = forest();
+        spec["scene"] = json!("<canvas>");
+        spec["scene_assets"] = json!({"mesh": path});
+        std::fs::write(&path, [0, 1]).unwrap();
+        let seen = themes.preview_with(spec.clone(), at(0), |_, _| Ok(shots(vec![]))).unwrap();
+        let folder = themes.store.dir().join("assets");
+        let shared = folder.join(&seen.theme.scene_assets["mesh"].id);
+        let other = project.join("other.bin");
+        spec["scene_assets"]["extra"] = json!(other);
+        for i in [2, 3] {
+            std::fs::write(&other, [0, i]).unwrap();
+            let failure = themes.preview_with(spec.clone(), at(i.into()), |previews, choice| {
+                if i == 2 {
+                    let mut pair = seen.report.pairs[0].clone();
+                    pair.pass = false;
+                    return Ok(shots(vec![pair]));
+                }
+                // A report write can also fail after all assets were copied.
+                std::fs::write(previews.join(choice.id()), b"occupied").unwrap();
+                Ok(shots(vec![]))
+            }).unwrap_err();
+            assert_eq!(failure.code, if i == 2 { RefusalCode::RenderUnreadable } else { RefusalCode::HubStateUnwritable });
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+            assert_eq!(std::fs::read(&shared).unwrap(), [0, 1]);
         }
     }
 

@@ -12,7 +12,9 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     use crate::theme::store::{Author, Intent, RevertTo, ThemeChoice, ThemeStore};
     let f = ops_fixture([Scope::MachineRead].into_iter().collect());
     let project = f.cas_dir.parent().unwrap();
-    let source = "<!doctype html><title>scene</title><script>window.ready = window.sceneAssets['mesh.bin'].bytes[1]</script>";
+    // Each `<title>` before the real one is in a comment or an attribute value.
+    let prologue = "<!-- <title> --!><!doctype html><?x <title?><HTML lang=en data-a='><title>'><head data-backend = \"webgl2><title>\" data-b=it's>";
+    let source = &format!("{prologue}<title>scene</title><script>window.ready = window.sceneAssets['mesh.bin'].bytes[1]</script>");
     let texture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC";
     let mesh = b"\x89GEO\x0c\0\0\0\0\x2a\xff</script>";
     for (file, bytes) in [("reef.html", source.as_bytes()), ("tex.png", &STANDARD.decode(texture).unwrap()), ("buffer.bin", mesh)] {
@@ -36,7 +38,7 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
         Ok(Shots { captures: vec![], unreadable: vec![] })
     }).unwrap();
     let id = preview.preview_id;
-    assert_eq!(preview.theme.scene.as_deref(), Some(source));
+    assert_eq!(preview.theme.scene.as_deref(), Some(source.as_str()));
     let report = std::fs::read_to_string(&preview.report_path).unwrap();
     assert!(!report.contains(&*project.to_string_lossy()) && !report.contains(texture));
     let draft = themes.library_spec(Some(&id)).unwrap();
@@ -88,7 +90,9 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     let live = String::from_utf8(to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
     assert_eq!(live, specimen);
     assert!(live.contains(texture) && live.contains(&STANDARD.encode(mesh)) && !live.contains(&*project.to_string_lossy()));
-    assert!(live.find("window.sceneAssets =").unwrap() < live.find("window.ready").unwrap());
+    // The asset scripts sit whole before the first authored element, and nothing else changes.
+    let added = live.strip_prefix(prologue).unwrap().strip_suffix(&source[prologue.len()..]).unwrap();
+    assert!(added.starts_with("<script type=") && added.contains("window.sceneAssets =") && added.ends_with("</script>"));
     assert_eq!(get(url.replace("wrapper", "assets/reef.png")).await.unwrap().status(), StatusCode::NOT_FOUND);
 
     // The ticket opens that scene alone, and no visual-reply page.

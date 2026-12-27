@@ -313,3 +313,12 @@ fn the_demo_skin_theme_solves_to_the_fixture_the_captures_serve() {
     let solved = solve(&spec).unwrap_or_else(|refusal| panic!("{refusal}")).theme;
     assert_eq!(json!(solved), fixture);
 }
+
+/// A shared theme can put thousands of comments ahead of a full asset bundle.
+/// Reading to the end of the document for each one stalls every preview.
+#[test]
+fn comments_before_a_full_scene_are_scanned_once() {
+    let prologue = "<!---->".repeat(8_000) + "<!-- --! <p> --!><!-->";
+    let html = format!("{prologue}<canvas>{}", " ".repeat(assets::MAX_BYTES));
+    assert_eq!(assets::script_point(html.as_bytes()), Some(prologue.len()));
+}

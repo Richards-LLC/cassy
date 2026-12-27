@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 
 use crate::theme::capture::{self, Capture, CapturesUnavailable, Shots};
-use crate::theme::library::{LibrarySpec, ThemeLibrary};
+use crate::theme::library::LibrarySpec;
 use crate::theme::ops::*;
 use crate::theme::store::{Author, ThemeChoice};
 use crate::theme::{PairCheck, PairKind, PerScheme, Refusal, RefusalCode, Scheme, ThemeSpec, default_colourway, solve};
@@ -268,9 +268,8 @@ fn a_light_and_dark_pair_is_kept_whole_or_refused() {
         assert_eq!(std::fs::read(hub.join("theme/images").join(id)).unwrap(), *bytes);
     }
 
-    // The team library holds one image, so a pair is refused before anything is sent.
-    let library = ThemeLibrary::new("http://127.0.0.1:1", "token".into(), "team-a").unwrap();
-    assert_eq!(library.save(themes.library_spec(None).unwrap(), None, None, "here").unwrap_err().code, RefusalCode::ImageRefused);
+    // A draft rebuilt without a preview still keeps paths out of the spec.
+    assert!(themes.library_spec(None).unwrap().spec.background_image.is_none());
 
     themes.revert(agent("supervisor"), None, at(3)).unwrap();
     let reverted = themes.read(at(3)).unwrap();

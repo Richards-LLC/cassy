@@ -7,7 +7,7 @@ metadata:
 
 # Commander themes
 
-A theme is a set of Strata token values, optional surface knobs beyond colour (shape, type, density, depth, motion, icons), and optional CSS and one background image of your own. Code solves every colour for contrast, you see rendered captures before anything changes, and every paired browser repaints live. Start from the tokens; add CSS when the request needs something tokens cannot say, such as a gradient or a moving backdrop.
+A theme is a set of Strata token values, optional surface knobs beyond colour (shape, type, density, depth, motion, icons), and optional CSS and one or two background images of your own. Code solves every colour for contrast, you see rendered captures before anything changes, and every paired browser repaints live. Start from the tokens; add CSS when the request needs something tokens cannot say, such as a gradient or a moving backdrop.
 
 Any session can `read` and `preview`. Supervisors and interactive sessions can `set`, `revert`, `rename`, `delete`, `celebrate` and `play_show`. A factory worker gets `role_refused` for those actions, so ask the supervisor.
 
@@ -32,7 +32,7 @@ The Cloud theme library uses the active team of the Cassy project. Sign in to Cl
 4. To rename in place, call `theme action=rename name="<old name>" new_name="<new name>"`. Use one line of 1 to 40 characters. Cloud refuses an occupied name with `library_name_taken`. The applied theme on this machine keeps its appearance and shows the new name.
 5. To remove a saved theme, call `theme action=delete name="<name>"`. This removes the entry from the team's library. A machine already using the theme keeps its applied look.
 
-Cloud accepts up to 2,000 characters per description. See Spec bounds for the JSON size limit. Saving a theme uploads its still PNG, JPEG or WebP background so other machines can preview and apply it.
+Cloud accepts up to 2,000 characters per description. Explicit saves and autosaves share scene files and both backgrounds with the team. Cassy uploads verified copies from the hub, reuses identical files within the team and keeps local paths private. The destination verifies every download before capturing its own preview.
 
 ## Spec bounds
 
@@ -274,7 +274,7 @@ The operator has their own routes: Revert on the Commander header chip or Appear
 | `mood_rate_limited` | Wait until `retry_at` |
 | `hub_state_unwritable` | Nothing was saved. The machine's theme folder cannot be written; tell the operator |
 | `library_not_found` | List the active team's library and pick an existing name |
-| `library_spec_too_large` | Shorten the scene or the whole spec to fit the team library limits in Spec bounds |
+| `library_spec_too_large` | Shorten the scene or the rest of the spec to fit the team library limits in Spec bounds |
 | `library_unavailable` | Follow the message to check the Cloud login, team access or connection |
 
 A preview without captures is not a refusal: its `captures_unavailable` names the cause and a `fix` (a headless browser, or `CAS_THEME_BROWSER`). Apply the fix and preview again. Set unseen only for a requested change, and say you could not see it. A theme with `css`, an image or a scene cannot be set unseen at all (`preview_required`), because nothing checked that its text reads. A set that reports `hub_running: false` is saved and shows when Commander next connects.

@@ -75,7 +75,7 @@ pub struct EpicStatusOptions {
 }
 
 impl EpicStatusOptions {
-    #[cfg(any(test, feature = "test-support"))] // cas-38e7: test-only delegate to the live gate
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) const fn full_unbounded() -> Self {
         Self {
             offset: 0,
@@ -525,7 +525,7 @@ pub fn reanchored_delivery_content_in_parent(
 /// `blocks_epic_close()` so a valid anchor still blocks when its content proof
 /// reports a real drop or an unknown result even if the live branch count is
 /// zero.
-#[cfg(any(test, feature = "test-support"))] // cas-38e7: test-only delegate to the live gate
+#[cfg(any(test, feature = "test-support"))]
 pub fn collect_epic_branch_statuses(
     subtasks: &[Task],
     parent_branch: &str,
@@ -818,9 +818,6 @@ pub fn collect_epic_branch_statuses_with_options(
         .unwrap_or(total_children.saturating_sub(offset));
     let mut statuses = Vec::with_capacity(page_len.min(total_children.saturating_sub(offset)));
     let mut budget_exhausted = false;
-    // cas-b412: full-fidelity verdicts persist across calls, so a large epic
-    // resumes where the previous budget ran out instead of restarting at the
-    // first child. Summary rows are ancestry-only and are never cached.
     let mut verdict_cache = if options.summary || total_children == 0 {
         epic_verdict_cache::EpicVerdictCache::disabled()
     } else {
@@ -842,22 +839,13 @@ pub fn collect_epic_branch_statuses_with_options(
     // direction is measured once rather than once per child.
     let mut direction_memo: std::collections::HashMap<(String, String), BranchContentDirection> =
         std::collections::HashMap::new();
-    // cas-0a27: whether each delivery lane is already released (contained in
-    // the default branch), measured once per lane rather than per child.
     let mut released_lanes: std::collections::HashMap<String, Option<ReleasedLane>> =
         std::collections::HashMap::new();
     let mut contained_anchors: std::collections::HashMap<String, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
 
     for t in subtasks.iter().skip(offset).take(page_len) {
-        // GH #1038: retargeting the epic for a follow-up does not retarget
-        // children already delivered to their own recorded WorkTarget.
         let parent_branch = child_delivery_target(t, parent_branch);
-        // cas-6c50: a measured negative result deliberately has no
-        // delivery to integrate. Its structured supervisor receipt is
-        // durable close evidence, so neither the historical parked branch
-        // nor the assignee's reusable live lane belongs in parent-epic
-        // delivery accounting for this child.
         let has_delivery = t.has_delivery_to_integrate();
         let parked_branch = has_delivery
             .then(|| t.deliverables.parked_branch.clone())
@@ -872,15 +860,9 @@ pub fn collect_epic_branch_statuses_with_options(
         let recorded_anchor = has_delivery
             .then_some(t.deliverables.factory_branch_anchor.as_deref())
             .flatten();
-        // cas-ba4a: a recorded anchor this checkout lacks (the worker lane
-        // was force-pushed or deleted) is fetched by SHA before the gate
-        // falls back to measuring live lanes that no longer hold it.
         let mut resolved_anchor =
             recorded_anchor.filter(|anchor| git_snapshot.commit_exists(anchor));
 
-        // cas-6d70: per-task lanes isolate this delivery from the worker's
-        // reused bare branch. Resolve against the same local/origin snapshot
-        // as measurement, including a parked task lane after reassignment.
         let task_branch_suffix = format!("-{}", t.id);
         let mut fallback_branches = if has_delivery {
             task_delivery_branch_candidates(t)
@@ -894,9 +876,6 @@ pub fn collect_epic_branch_statuses_with_options(
         } else {
             Vec::new()
         };
-        // cas-2b10: a reset retires a dead holder's old-style shared lane into
-        // handoff history (cas-47a2); it is still a lane this child may have
-        // stranded work on, judged by the same cas-dbbf attribution below.
         let handoff_shared_lanes: Vec<&str> = if has_delivery {
             t.deliverables
                 .handoff_branches
@@ -911,8 +890,6 @@ pub fn collect_epic_branch_statuses_with_options(
         } else {
             Vec::new()
         };
-        // cas-b28c: reassignment can leave work on multiple task lanes.
-        // Measure them all; the loop below takes the highest unmerged count.
         if fallback_branches.is_empty() {
             if let Some(branch) = parked_branch.as_ref() {
                 fallback_branches.push(branch.clone());
@@ -932,13 +909,6 @@ pub fn collect_epic_branch_statuses_with_options(
             .chain(additional_factory_branches.iter())
             .cloned()
             .collect::<Vec<_>>();
-        // cas-0a27: once a closed child's lane is released (contained in the
-        // default branch) and the child's recorded anchor is contained there
-        // too, its delivery is shipped. The lane check runs once per lane
-        // and every anchor is checked in one batched `rev-list`, so a
-        // 41-child released epic costs two Git calls instead of re-running
-        // each child's content proof. A child whose anchor is not contained
-        // (a squash, or a rebase that dropped work) keeps the full proof.
         if !options.summary && t.status == TaskStatus::Closed && has_delivery {
             let released = released_lanes
                 .entry(parent_branch.to_string())
@@ -1033,11 +1003,6 @@ pub fn collect_epic_branch_statuses_with_options(
                 break;
             }
         }
-        // cas-4151: killing the first proof at the soft call deadline causes
-        // every retry to discard the same child. Finish one unchecked child
-        // under a separate hard cap; all later children retain the call
-        // deadline. Fetch above stays on the original budget. Zero-budget
-        // requests and summary views never opt into this progress allowance.
         let _child_scope = first_proof.then(|| {
             #[cfg(test)]
             let cap = epic_measurement::test_load::child_cap();
@@ -1065,12 +1030,6 @@ pub fn collect_epic_branch_statuses_with_options(
         } else {
             fallback_branches.iter().map(String::as_str).collect()
         };
-        // cas-2a99 (GH #131): resolve each commit-ish through the dual-ref
-        // read before measuring anything. A merged child whose worker
-        // shutdown deleted the local `factory/<worker>` ref must be counted
-        // against `origin/factory/<worker>`, and a commit-ish that resolves
-        // NOWHERE must not fail open to `0` — that reported a vanished
-        // branch as merged.
         let mut unmerged_count = 0;
         let mut latest_commit_unix = None;
         let mut checked_ref_reads = Vec::new();
@@ -1091,13 +1050,6 @@ pub fn collect_epic_branch_statuses_with_options(
                     .unwrap_or_else(|| {
                         count_unmerged_factory_commits(repo_path, refname, parent_branch)
                     });
-                // cas-dbbf: the assignee's bare `factory/<assignee>` lane (or a
-                // retired holder's, cas-2b10) is
-                // reused for later tasks. When every commit it holds beyond
-                // the target claims another task, none of them is this
-                // child's work, so they strand nothing here (cas-73b8 and
-                // cas-93db applied the same rule to a single task's close).
-                // An unnamed commit, or one naming this child, still counts.
                 let count = if count > 0
                     && (live_factory_branch.as_deref() == Some(commit)
                         || handoff_shared_lanes.contains(&commit))
@@ -1221,9 +1173,6 @@ pub fn collect_epic_branch_statuses_with_options(
                     }
                 }
                 DeliveryContentPresence::Superseded { paths, commits } => {
-                    // cas-ba4a: a merged, intentionally evolved delivery is
-                    // integrated exactly like a present one; later commits on
-                    // the reusable live lane are another task's work.
                     unmerged_count = 0;
                     content_evolution_note.get_or_insert_with(|| format!(
                         "decision: recorded factory_branch_anchor `{anchor}` for child task `{}` \
@@ -1238,7 +1187,6 @@ pub fn collect_epic_branch_statuses_with_options(
                 }
                 DeliveryContentPresence::Dropped { paths } => {
                     if let Some(note) = regenerated_artifact_drop_note(repo_path, anchor, &paths) {
-                        // cas-baf7: rebuilt bundle output, source present.
                         unmerged_count = 0;
                         content_evolution_note = Some(format!(
                             "decision: recorded factory_branch_anchor `{anchor}` for child task `{}`: {note}.",
@@ -1276,14 +1224,6 @@ pub fn collect_epic_branch_statuses_with_options(
                     None => live_summaries.push(format!("{branch} unresolved")),
                 }
             }
-            // cas-2a99 / cas-65e0 (GH #288): apply the existing
-            // task-specific content proof to every stranded anchor before
-            // emitting hard-block wording. A squash leaves the source ref
-            // non-ancestral by design, so requiring that ref to become
-            // KnownZero recreated ancestry loss after content was already
-            // proven. The cherry arm still excludes only inherited
-            // trunk-reachable commits; a dropped WORK commit remains a
-            // positive `+` and poisons the proof.
             let origin_parent = format!("origin/{parent_branch}");
             let content_parent = [parent_branch, origin_parent.as_str()]
                 .into_iter()
@@ -1309,15 +1249,7 @@ pub fn collect_epic_branch_statuses_with_options(
                 ));
             }
         }
-        // A GitHub squash loses the original anchor's ancestry. If a
-        // later first-parent commit then evolves the same files, neither
-        // an exact anchor tree nor cherry patch remains on the current
-        // target. Re-anchor the child at the earliest target commit where
-        // its own effect is proven, then reuse the child-close content
-        // checker from that accepted integration point. That checker
-        // includes cas-fe81's zero-context hunk-survival proof and its
-        // fail-closed distinction between ordinary evolution and a merge
-        // resolution that dropped delivery content.
+        // A GitHub squash loses the original anchor’s ancestry. Subsequent commits can also obscure its patch.
         if let Some(anchor) = resolved_anchor
             && !commit_is_merged_into_parent(repo_path, anchor, parent_branch)
             && unmerged_count == 0
@@ -1357,14 +1289,6 @@ pub fn collect_epic_branch_statuses_with_options(
                 None => {}
             }
         }
-        // cas-edba: the current worker lane is useful operational context,
-        // but a reset/reused lane at the parent tip cannot prove that this
-        // child's *recorded* delivery landed.  cas-32ee deliberately
-        // measures the live lane for the status count, then reconciles a
-        // non-ancestral anchor through task-specific direct or re-anchored
-        // content proof above.  If neither proof succeeds, preserve a
-        // positive sentinel for the close gate instead of allowing the
-        // lane's zero-ahead count to erase a dropped child delivery.
         if let Some(anchor) = resolved_anchor
             && !commit_is_merged_into_parent(repo_path, anchor, parent_branch)
             && dropped_paths.is_empty()
@@ -1374,15 +1298,6 @@ pub fn collect_epic_branch_statuses_with_options(
         {
             unmerged_count = unmerged_count.max(1);
         }
-        // cas-b192: the reconciliation above proves content only through
-        // BYTE-IDENTICAL patch equivalence against a recorded anchor. That
-        // fails the moment later lanes refactor the same files, which is
-        // the normal shape of an epic that squash-landed and then evolved —
-        // and it never runs at all for a child with no resolvable anchor.
-        // Both cases then read as "stranded" purely because ancestry was
-        // lost, which is what produced a hard block plus a destructive
-        // merge instruction on five live lanes.
-        //
         // So fall back to the same question one level down: does the branch
         // still deliver anything the target does not already have? Only a
         // positive CONTENT-PRESENT answer clears the child. BehindTarget
@@ -1619,7 +1534,7 @@ pub(super) fn memoized_branch_content_direction(
 /// Render the per-child branch statuses as a Markdown report for the
 /// supervisor-facing `factory_epic_status` action. Stable shape; the
 /// snapshot test in `epic_status_gate_tests` pins the exact layout.
-#[cfg(any(test, feature = "test-support"))] // cas-38e7: test-only delegate to the live gate
+#[cfg(any(test, feature = "test-support"))]
 pub fn render_epic_status_report(
     epic_id: &str,
     parent_branch: &str,
@@ -1634,7 +1549,7 @@ pub fn render_epic_status_report(
 /// `stacked_on` is trunk-first, so the landing order is that list followed by
 /// this epic's own branch. An empty slice renders exactly the pre-existing
 /// report, which is why the plain [`render_epic_status_report`] delegates here.
-#[cfg(any(test, feature = "test-support"))] // cas-38e7: test-only delegate to the live gate
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn render_epic_status_report_with_stack(
     epic_id: &str,
     parent_branch: &str,
@@ -1758,9 +1673,6 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
             None => "—".to_string(),
         };
         let branch = s.factory_branches_label();
-        // cas-2a99 (GH #131): a row whose refs resolve nowhere has no
-        // measurement to report. Saying so beats printing `0`, which reads as
-        // "merged" and previously produced a false all-clear.
         let unmerged = if !s.dropped_paths.is_empty() || s.content_check_error.is_some() {
             let count = if s.refs_unresolved {
                 "?".to_string()
@@ -1856,9 +1768,6 @@ pub(super) fn render_epic_status_report_with_stack_and_view(
             );
         }
     }
-    // cas-2a99 (GH #131): unresolved-ref rows are reported separately. They
-    // are not stranded (no measurement says so) and they are not proven merged
-    // either, so they must not be folded into the all-clear.
     let unresolved: Vec<&EpicChildBranchStatus> =
         statuses.iter().filter(|s| s.refs_unresolved).collect();
     if !unresolved.is_empty() {

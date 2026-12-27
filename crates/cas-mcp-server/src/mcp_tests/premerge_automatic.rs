@@ -14,8 +14,7 @@ use crate::tools::core::workflow::premerge_verification::automatic::{
 };
 use crate::test_env_guard::TestEnvGuard;
 
-/// GH #2023: Codex `exec` runs with approval: never, so the verifier's
-/// Cassy server must be pre-approved and launchable from its own overrides.
+/// Codex exec uses approval: never, so its verifier MCP server needs a pre-approved launch configuration.
 #[test]
 fn codex_verifier_preapproves_only_the_cassy_server_gh_2023() {
     let args = codex_exec_args("model", "high", Path::new("/out/verdict.json"));
@@ -82,7 +81,6 @@ fn daemon_bound_owner_is_a_live_supervisor_even_when_its_process_is_another_harn
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
     env.set("CAS_ROOT", &root);
-    // The supervisor's own harness process, alive and not this daemon.
     let mut harness = Command::new("sleep").arg("30").spawn().unwrap();
     let mut owner = cas_types::Agent::new("supervisor-owner-d824".into(), "supervisor-owner".into());
     owner.role = cas_types::AgentRole::Supervisor;
@@ -92,7 +90,6 @@ fn daemon_bound_owner_is_a_live_supervisor_even_when_its_process_is_another_harn
     let bound = CasCore::with_daemon(root.clone(), None, None);
     bound.bind_agent_identity(owner.id.clone(), crate::AgentIdentitySource::ServerInternal).unwrap();
     let resolved = bound.resolve_live_supervisor_authority();
-    // An identity inherited from the environment is still refused.
     let inherited = CasCore::with_daemon(root.clone(), None, None);
     env.set("CAS_SESSION_ID", &owner.id);
     let refused = inherited.resolve_live_supervisor_authority();
@@ -116,13 +113,10 @@ fn automatic_context_carries_configured_qa_mode_cas_8f8b() {
         &cas_types::VerificationProofBoundary::task(),
         chrono::Utc::now() + chrono::Duration::minutes(10), false,
     ).unwrap();
-    // cas-ac975: the criteria-only switch (default on) drops the Quality phase; off restores it.
     const QUALITY_SECTIONS: [&str; 5] = ["## Phase 2: Quality", "PLAN-FIT", "RULING-FIT", "MODEL-BOUNDARY", "SIMPLICITY"];
     for (mode, criteria_only) in [(crate::config::QaMode::Batch, None), (crate::config::QaMode::PerTask, Some(false))] {
         let switch = criteria_only.map(|on| format!("[verification]\ncriteria_only = {on}\n")).unwrap_or_default();
         std::fs::write(root.join("config.toml"), format!("[qa]\nmode = '{mode}'\n{switch}")).unwrap();
-        // Each configured server loads its mode once; this is not a
-        // hot-reload contract for an already-running server.
         let core = CasCore::with_daemon(root.clone(), None, None);
         let input = prompt(&core, &task, &dispatch).unwrap();
         let present = QUALITY_SECTIONS.map(|section| input.contains(section));
@@ -132,8 +126,7 @@ fn automatic_context_carries_configured_qa_mode_cas_8f8b() {
             .find(|value| value.get("qa").is_some())
             .unwrap_or(serde_json::Value::Null);
         assert_eq!(context["qa"]["mode"], serde_json::to_value(mode).unwrap());
-        // GH #2047: repair history must not exceed the harness's 1 MiB input
-        // limit. Keep the full source available rather than dropping criteria.
+        // The harness limits verification input to 1 MiB.
         let mut large = task.clone();
         large.notes = "history 🦀\n".repeat(120_000);
         large.acceptance_criteria = "Keep the caller's result exactly.".into();
@@ -150,9 +143,6 @@ fn automatic_context_carries_configured_qa_mode_cas_8f8b() {
     }
 }
 
-/// cas-3857 (2026-12-07): the verifier crashed with model_not_found on a
-/// ChatGPT account whose catalogue lacks its model. It now runs the next
-/// listed registry model and names the model it replaced.
 #[test]
 fn verifier_runs_the_next_listed_model_when_the_account_lacks_its_recipe_cas_3857() {
     let home = tempfile::tempdir().unwrap();

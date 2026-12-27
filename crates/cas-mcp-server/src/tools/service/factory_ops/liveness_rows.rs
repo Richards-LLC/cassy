@@ -155,9 +155,6 @@ pub(super) fn render_transcript_block(
             path.display()
         ),
         TranscriptResolution::Synthesized(path) => {
-            // Distinguish home-dir-unresolvable from "glob returned 0
-            // matches" so a supervisor triaging the output knows which
-            // failure mode to chase (adversarial cas-900b P3).
             if home_resolved {
                 format!("\n    Likely transcript: {path}\n    Session: {session_id}")
             } else {

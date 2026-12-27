@@ -1,9 +1,3 @@
-//! cas-1932 (GH #62 symptom 2): a zero-diff spike closed in a dirty shared
-//! checkout could read inherited WIP as the task's diff.
-//! - Symptom 2: `CODE_REVIEW_REQUIRED` fired because reviewable-change
-//!   detection read the shared checkout's pre-existing WIP as the task's
-//!   diff. Detection is now scoped to commits attributable to this task's
-//!   work cycle for tasks whose own spec declares no-code work.
 use super::*;
 use crate::bounded_process::Command;
 use tempfile::TempDir;
@@ -36,17 +30,11 @@ fn window() -> TaskCommitReceiptWindow {
         supervisor_override_reason: None,
         not_before: cycle_start,
         basis: "latest task lease claim/transfer",
-        // cas-9596: these tests exercise cycle-scoped attribution only —
-        // the task floor sits at the cycle start and no durable task
-        // commit identity is recorded.
         task_floor: cycle_start,
         identity: TaskCommitIdentity::default(),
     }
 }
 
-/// Shared main checkout on `main` with one old commit, then N dirty
-/// (uncommitted) reviewable files — the pre-existing prior-factory WIP
-/// from the incident.
 fn init_shared_checkout_with_dirty_wip() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
@@ -54,14 +42,9 @@ fn init_shared_checkout_with_dirty_wip() -> TempDir {
     std::fs::write(p.join("seed.rs"), "// seed\n").unwrap();
     git(p, &["add", "seed.rs"], PRIOR_CYCLE);
     git(p, &["commit", "-q", "-m", "seed"], PRIOR_CYCLE);
-    // Prior-factory WIP left dirty in the shared checkout: an uncommitted
-    // edit to a tracked source file, which is what `has_reviewable_changes`
-    // sees and what the incident's ~64 dirty files looked like.
     std::fs::write(p.join("seed.rs"), "// seed\n// someone else's WIP\n").unwrap();
     dir
 }
-
-// --- symptom 2: task-attributable reviewable detection -------------------
 
 #[test]
 fn dirty_shared_checkout_with_no_task_commits_is_not_task_attributable() {
@@ -71,7 +54,6 @@ fn dirty_shared_checkout_with_no_task_commits_is_not_task_attributable() {
         Some(false),
         "pre-existing dirty WIP in a shared checkout is not this task's diff"
     );
-    // The unscoped check is what used to drive CODE_REVIEW_REQUIRED.
     assert!(
         has_reviewable_changes(dir.path()),
         "precondition: the unscoped checkout check still sees the dirty WIP"
@@ -161,8 +143,6 @@ fn attributable_detection_is_unknown_outside_a_git_repo() {
     );
 }
 
-// --- symptom 2: the shared-checkout routing decision ---------------------
-
 fn scope(
     task_type: TaskType,
     execution_note: Option<&'static str>,
@@ -179,8 +159,6 @@ fn scope(
 
 #[test]
 fn zero_commit_spike_in_dirty_shared_checkout_has_no_reviewable_changes() {
-    // The GH #62 incident shape: characterization-only spike, no commits,
-    // shared main checkout carrying ~64 files of prior-factory WIP.
     assert!(
         !scope(TaskType::Spike, None, Some(false), true),
         "a zero-commit spike must not inherit the checkout's dirty state"

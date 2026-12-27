@@ -25,8 +25,6 @@ fn init_repo() -> tempfile::TempDir {
     dir
 }
 
-// --- cas-895d: check_uncommitted_work ---------------------------------
-
 #[test]
 fn uncommitted_non_git_dir_is_empty() {
     let dir = tempdir().unwrap();
@@ -52,9 +50,6 @@ fn uncommitted_untracked_file_is_ignored() {
 
 #[test]
 fn uncommitted_staged_new_file_is_caught() {
-    // cas-895d core scenario: the worker wrote a new file and staged
-    // it, but never committed. This is EXACTLY the cas-953d miss —
-    // the work exists on disk but would be GC'd with the worktree.
     let dir = init_repo();
     std::fs::write(dir.path().join("new.rs"), "fn main() {}\n").unwrap();
     git(dir.path(), &["add", "new.rs"]);
@@ -119,8 +114,6 @@ fn uncommitted_renamed_tracked_file_is_caught() {
     assert_eq!(v[0].path, "renamed.txt");
 }
 
-// --- cas-40c9 (GH #143): clean-tree receipt ---------------------------
-
 /// The whole point of the receipt: "clean" and "could not be checked"
 /// must not be the same value. `check_uncommitted_work` returns an empty
 /// vec for both, which is what let the cas-f102 divergence pass silently.
@@ -149,7 +142,6 @@ fn clean_tree_receipt_separates_clean_from_unknowable() {
     );
 }
 
-/// An unavailable receipt must say so loudly rather than pass as clean.
 #[test]
 fn clean_tree_receipt_names_an_unavailable_check() {
     let non_git = tempdir().unwrap();
@@ -207,11 +199,6 @@ fn clean_tree_receipt_names_head_claim_mismatch() {
     assert_eq!(receipt.discrepancy_note(Some(&head[..8])), None);
 }
 
-// --- cas-8aba: merge-then-close receipts are evidence, not divergence -
-
-/// Build the exact shape the guard used to false-alarm on: a worker
-/// branch with a commit, merged into `main` by the supervisor with a
-/// real merge commit. Returns (repo, worker_tip, merge_sha).
 fn init_repo_with_supervisor_merge() -> (tempfile::TempDir, String, String) {
     let dir = init_repo();
     let p = dir.path();

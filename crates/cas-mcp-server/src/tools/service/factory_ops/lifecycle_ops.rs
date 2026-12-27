@@ -226,8 +226,6 @@ impl CasService {
             })
             .map(|worker| worker.id.clone())
             .collect();
-        // Every registered worker, before scope/ownership filtering. Used only
-        // to tell "unknown" apart from "refused" in the error path (cas-2c05).
         let all_registry_workers: Vec<cas_types::Agent> = all_agents
             .iter()
             .filter(|agent| agent.role == AgentRole::Worker)
@@ -263,9 +261,6 @@ impl CasService {
                 .into_iter()
                 .collect()
         } else if !requested_names.is_empty() {
-            // cas-2c05: name OR agent id OR session id, through the one shared
-            // definition. Matching names only here — while the id selector
-            // accepted both — is why a session id was reported as unknown.
             requested_names
                 .iter()
                 .filter_map(|name| {
@@ -332,11 +327,6 @@ impl CasService {
                         .map(|name| format!("{name} (launched; spawn request {})", spawn.id))
                 }))
                 .collect::<Vec<_>>();
-            // cas-2c05: never assert that a target is unknown while listing it
-            // as known in the same breath. A target that IS in the registry but
-            // was not selectable was refused by a policy (scope/ownership), and
-            // saying so is the difference between a fixable message and one that
-            // costs a supervisor an investigation.
             let refused: Vec<String> = missing
                 .iter()
                 .filter(|target| {
@@ -352,9 +342,6 @@ impl CasService {
                 .cloned()
                 .collect();
             if !refused.is_empty() {
-                // cas-bebc: name the session (and its supervisor) that owns
-                // each refused worker, so the operator knows which pane can
-                // act on it.
                 let owners: Vec<String> = refused
                     .iter()
                     .map(|target| {
@@ -451,8 +438,6 @@ impl CasService {
             ));
         }
 
-        // cas-2879: force never discards work silently. Unpushed commits and
-        // uncommitted files go to a pushed rescue ref before anything stops.
         let rescue_lines: Vec<String> = if force {
             unsafe_snapshots
                 .iter()
@@ -836,18 +821,8 @@ impl CasService {
             local_merge_delivery,
             pinned_epic_branch.as_deref(),
         );
-        // cas-a622: a recycle keeps the worktree and every task binding (the
-        // daemon respawns the same name and re-delivers the in-progress
-        // brief), so holding work is no reason to refuse. For a live harness,
-        // work that exists only in this checkout still requires a checkpoint.
-        // A dead harness cannot checkpoint its unpublished work. Recovery
-        // retains the checkout and task bindings, so it must be able to resume
-        // that work. A stale heartbeat alone never grants this exception:
-        // process liveness still protects a running harness's unsaved work.
         let recovering_dead_worker = factory_session.is_some()
             && !cas_runtime::agent_liveness::evaluate_supervision_liveness(&worker).is_live();
-        // GH #2185: commits that are only local survive a recycle in the kept
-        // worktree and branch; only uncommitted files need the worker's checkpoint.
         let only_commits_unpushed = snapshot
             .clone_path
             .as_deref()
@@ -898,9 +873,6 @@ impl CasService {
             ));
         }
 
-        // cas-033a: the daemon stops the worker before it relaunches it, so a
-        // recipe the routing policy refuses must be refused here, while the
-        // worker is still running, not after it is gone.
         let spec = resolve_worker_relaunch_spec(&worker).map_err(|error| {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -912,10 +884,6 @@ impl CasService {
                 ),
             )
         })?;
-        // GH #1870: a relaunch on an account or Codex install that cannot run
-        // commands only advertises another dead worker; refuse it like a spawn.
-        // Unlike a spawn, the recorded account is not re-selected: only an
-        // affirmative probe verdict refuses.
         let deadline = crate::bounded_process::Deadline::after(ACCOUNT_PREFLIGHT_BUDGET);
         let specs = std::slice::from_ref(&spec);
         let preflight = if cas_mux::gateway::routes_worker_client(&self.inner.cas_root, spec.cli.backend().name()) {
@@ -1275,12 +1243,6 @@ impl CasService {
             ));
         };
 
-        // cas-73b89: a hold suspends the worker's reminders and release
-        // re-arms them. Cancelling them left a released worker with no wake:
-        // kind-hound-79 sat idle for about an hour after a one-minute hold.
-        // cas-c5ab: the hold state is persisted first, so a failed write
-        // leaves the reminders untouched; a failed reminder update rolls the
-        // hold state back.
         let reminders = open_reminder_store(&self.inner.cas_root).map_err(|error| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,

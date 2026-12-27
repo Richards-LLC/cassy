@@ -244,7 +244,6 @@ fn format_git_status_calls_out_a_stale_base_loudly() {
     );
 }
 
-// ── cas-5bef (GH #120): shared checkout parked on factory/* ──────────
 
 /// AC1 (cas-5bef): the shared primary checkout sitting on a `factory/*`
 /// branch must be called out by name, with the trunk it is NOT on and the
@@ -335,7 +334,6 @@ fn collect_git_status_flags_the_gh120_shared_checkout_repro() {
     let shared = tmp.path().join("repo");
     let shared = shared.as_path();
 
-    // The GH #120 escape: refused on main, the worker branches in place.
     run_git_ok(shared, &["checkout", "-b", "factory/bright-eagle-91"]);
 
     let shared_status = collect_worker_git_status(shared);
@@ -577,8 +575,6 @@ fn format_git_status_dirty_not_pushed() {
         "unpushed state must be visible in output: {out}"
     );
 
-    // cas-2879: an unanswered git status is unknown, never "[clean]",
-    // and an unanswered stash list says so too.
     let unknown = WorkerGitStatus {
         dirty: None,
         stash_count: None,
@@ -589,7 +585,6 @@ fn format_git_status_dirty_not_pushed() {
     assert!(out.contains("stash: unknown"), "{out}");
 }
 
-// --- cas-f53c: sync_all_workers clone_path resolution -----------------
 
 /// GH #255 round 2: a Codex edit can leave no WorkerFileEdited event at
 /// all. The query-time snapshot is therefore an activity floor, not a

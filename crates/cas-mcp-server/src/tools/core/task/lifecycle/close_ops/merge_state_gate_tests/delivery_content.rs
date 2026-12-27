@@ -69,9 +69,6 @@ fn worker_merge_resolution_supersedes_earlier_content_without_drop_gh_840() {
         ],
     );
 
-    // Keep a later ordinary task commit in the same worker branch, then
-    // merge another target-only change to make the recorded anchor a
-    // merge tip, matching the delivery shape from GH #840.
     std::fs::write(p.join("follow-up.rs"), "pub fn follow_up() {}\n").unwrap();
     git(p, &["add", "follow-up.rs"]);
     git(
@@ -370,8 +367,6 @@ fn reviewed_drop_before_delivery_anchor_closes_cas_f091() {
         matches!(outcome(&window), MergeStateGateOutcome::Reject(_)),
         "every dropped path needs a covering commit"
     );
-    // cas-90d8: the migration's lines survive both renames, so only the
-    // retired analytics file is dropped and needs the reviewed commit.
     window.supervisor_override_reason = Some(format!(
         "reviewed-drop: {reverted} -- reviewed analytics retirement"
     ));
@@ -385,8 +380,6 @@ fn reviewed_drop_before_delivery_anchor_closes_cas_f091() {
     let MergeStateGateOutcome::ProceedWithNote(accepted) = result else {
         unreachable!()
     };
-    // GH #1401: a closed child's epic row must consume the accepted
-    // decision, including when a prior read cached the unreviewed loss.
     task.status = TaskStatus::Closed;
     let report = |task: &Task| {
         let rows = collect_epic_branch_statuses(std::slice::from_ref(task), "main", p);
@@ -556,11 +549,6 @@ fn content_gate_past_its_budget_refuses_instead_of_guessing_cas_24d8() {
     );
 }
 
-/// cas-24d8: the cas-cee5 shape. A delivered line followed by a long
-/// ancestry of commits that never touch its file (built with one
-/// fast-import) is proven present well inside a tight measurement budget.
-/// Before the fix every edge spawned `git show` and `git diff`, about 2k
-/// processes here, which exhausts the budget.
 #[test]
 fn long_unrelated_ancestry_is_measured_inside_a_tight_budget_cas_24d8() {
     let dir = init_factory_repo("worker");

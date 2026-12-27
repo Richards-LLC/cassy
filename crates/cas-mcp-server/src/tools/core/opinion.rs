@@ -1,9 +1,6 @@
 use crate::tools::core::imports::*;
 
 impl CasCore {
-    // ========================================================================
-    // Opinion Tools (Hindsight-inspired epistemic memory)
-    // ========================================================================
 
     /// Reinforce an opinion with supporting evidence
     pub async fn cas_opinion_reinforce(
@@ -14,7 +11,6 @@ impl CasCore {
 
         let mut entry = Self::resolve_memory_entry(store.as_ref(), &req.id)?;
 
-        // Verify it's an opinion or hypothesis
         if entry.belief_type == BeliefType::Fact {
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -145,9 +141,6 @@ impl CasCore {
         Ok(Self::success(msg))
     }
 
-    // ========================================================================
-    // Entity Tools (Knowledge Graph)
-    // ========================================================================
 
     /// List entities in the knowledge graph
     pub async fn cas_entity_list(
@@ -210,14 +203,12 @@ impl CasCore {
                 data: None,
             })?;
 
-            // Parse scope filter
             let scope_filter: ScopeFilter = req
                 .scope
                 .as_deref()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(ScopeFilter::All);
 
-            // Parse tags filter
             let tag_filter: Vec<String> = req
                 .tags
                 .as_ref()
@@ -254,7 +245,6 @@ impl CasCore {
                 }
             }
 
-            // Get entity IDs mentioned in the filtered entries
             let mut allowed_entity_ids: HashSet<String> = HashSet::new();
             for entry_id in &filtered_entry_ids {
                 if let Ok(mentions) = entity_store.get_entry_mentions(entry_id) {
@@ -264,7 +254,6 @@ impl CasCore {
                 }
             }
 
-            // Filter entities to only include those mentioned in matching entries
             entities.retain(|e| allowed_entity_ids.contains(&e.id));
         }
 
@@ -416,27 +405,23 @@ impl CasCore {
             data: None,
         })?;
 
-        // Parse scope filter
         let scope_filter: ScopeFilter = req
             .scope
             .as_deref()
             .and_then(|s| s.parse().ok())
             .unwrap_or(ScopeFilter::All);
 
-        // Parse tags filter
         let tag_filter: Vec<String> = req
             .tags
             .as_ref()
             .map(|t| t.split(',').map(|s| s.trim().to_lowercase()).collect())
             .unwrap_or_default();
 
-        // Parse entity type filter
         let entity_type_filter = req
             .entity_type
             .as_ref()
             .and_then(|t| t.parse::<crate::types::EntityType>().ok());
 
-        // Parse query filter
         let query_filter = req.query.as_ref().map(|q| q.to_lowercase());
 
         let limit = req.limit.unwrap_or(100);
@@ -538,9 +523,6 @@ impl CasCore {
         )))
     }
 
-    // ========================================================================
-    // System Info Tools
-    // ========================================================================
 
     /// Get ML/embedding system information (deprecated - local ML removed)
     pub async fn cas_system_info(&self) -> Result<CallToolResult, McpError> {
@@ -566,7 +548,6 @@ impl CasCore {
         output.push_str("\nSemantic Search:\n");
         output.push_str("  Status: Cloud-only (requires API)\n");
 
-        // Check for API keys
         let has_openai = std::env::var("OPENAI_API_KEY").is_ok();
         let has_voyage = std::env::var("VOYAGE_API_KEY").is_ok();
 

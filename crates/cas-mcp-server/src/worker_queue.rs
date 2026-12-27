@@ -71,7 +71,6 @@ impl WorkflowContext for CasCore {
     }
 }
 
-// Preserve the existing entry points and the exact core bound to each caller.
 impl CasCore {
     pub fn inspect_worker_task_queue(&self, name: &str) -> Result<String, McpError> {
         WorkerQueue(self).inspect_worker_task_queue(name)

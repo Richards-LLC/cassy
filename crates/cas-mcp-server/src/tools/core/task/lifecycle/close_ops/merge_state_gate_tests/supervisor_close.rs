@@ -679,9 +679,7 @@ async fn epic_close_requires_exact_main_ci_without_queue_cas_7e91e() {
 #[cfg(unix)]
 #[tokio::test]
 async fn epic_close_green_main_and_queue_controls_cas_7e91e() {
-    // GH #2269 / #2150: the actual epic-close path, with authenticated
-    // API boundaries and real merge trees. Required check identities are
-    // protocol data; no job-name vocabulary grants CI authority.
+    // The required check identity comes from GitHub’s post-merge API data.
     for case in [
         "equivalent", "arbitrary-green", "different-tree", "different-config",
         "source-failed", "source-cancelled", "source-budget-blocked", "source-missing",
@@ -1278,8 +1276,6 @@ fn untransferred_task_keeps_measuring_own_branch_cas_e33f() {
     assert!(matches!(out, MergeStateGateOutcome::Reject(_)), "got {out:?}");
 }
 
-// --- cas-73b8: a per-task branch while factory/<worker> is frozen -------
-
 /// `factory/worker` carries another task's parked delivery (frozen, one
 /// unmerged commit). This task's commits live on the worker's per-task
 /// branch `factory/worker-<task-id>`. The gate measures that branch: it
@@ -1787,7 +1783,6 @@ fn merging_released_main_into_an_epic_lane_is_upstream_but_unreleased_work_is_fo
     for (merged, foreign, shadow, octopus) in [
         ("main", false, false, false),
         ("factory/other-cas-0e2b", true, false, false),
-        // cas-77b81: a branch cannot impersonate the released remote.
         ("factory/other-cas-0e2b", true, true, false),
         // Each side parent may independently belong to target or trunk.
         ("main", false, false, true),

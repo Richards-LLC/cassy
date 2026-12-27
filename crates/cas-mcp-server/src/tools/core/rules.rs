@@ -293,9 +293,6 @@ impl CasCore {
         Ok(())
     }
 
-    // ========================================================================
-    // Rule Tools (10)
-    // ========================================================================
 
     /// A durable external reference makes repeat creation/tagging/promotion
     /// and a retry after partial failure resolve to the same backlog item,
@@ -736,9 +733,6 @@ impl CasCore {
             })
             .unwrap_or_default();
 
-        // cas-caae (skills audit M27/M83): a rule naming another registered
-        // project belongs in that project's store, unless tagged
-        // `project:<slug>` as a deliberate cross-project rule.
         let project_root = self.cas_root.parent().unwrap_or(&self.cas_root);
         if let Some(refusal) =
             ForeignProjectGuard::for_project_root(project_root).check_rule(&req.content, &tags)
@@ -815,9 +809,6 @@ impl CasCore {
             req.review_after,
         )?;
 
-        // cas-5372 (GH #990): only the operator or a registered supervisor
-        // can make a hard rule take effect before promotion. Anyone else's
-        // "HARD RULE" text is an ordinary draft.
         let hard_rule_author = rule
             .looks_like_hard_rule()
             .then(|| self.operator_hard_rule_author());
@@ -1145,9 +1136,6 @@ impl CasCore {
         )))
     }
 
-    // ========================================================================
-    // Additional Rule Tools
-    // ========================================================================
 
     /// Update a rule
     pub async fn cas_rule_update(
@@ -1251,8 +1239,6 @@ impl CasCore {
             return Ok(Self::success("No changes specified"));
         }
 
-        // cas-caae: the M27 rule reached its store as an edit of an existing
-        // row, so a content or tag edit gets the same guard as create.
         if changes.contains(&"content") || changes.contains(&"tags") {
             let project_root = self.cas_root.parent().unwrap_or(&self.cas_root);
             if let Some(refusal) = ForeignProjectGuard::for_project_root(project_root)
@@ -1266,9 +1252,6 @@ impl CasCore {
             }
         }
 
-        // cas-5372: an authorised caller's edit re-authorises the hard rule
-        // for its new text. Anyone else's content edit leaves the old
-        // authorisation bound to the old text, which no longer matches.
         let was_hard_rule = before.is_operator_hard_rule();
         let author = rule
             .looks_like_hard_rule()
@@ -1758,7 +1741,6 @@ mod tests {
         let mut legacy = rule.clone();
         legacy.id = "rule-held".into();
         raw.add(&legacy).unwrap();
-        // Only an explicit prior hold is held; a missing file alone re-projects (cas-4248).
         let receipt = crate::store::SyncingRuleStore::receipt_path(temp.path(), &legacy.id);
         std::fs::create_dir_all(receipt.parent().unwrap()).unwrap();
         std::fs::write(receipt, serde_json::to_vec(&("held", "")).unwrap()).unwrap();

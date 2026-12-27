@@ -869,18 +869,6 @@ fn attributable_count_is_none_when_git_state_is_unknowable() {
     );
 }
 
-// --- cas-fdc9 (GH #66 / #56): target-ref resolution ---------------------
-//
-// #66: the guard measured "N commits not on staging" against the LOCAL
-// staging ref, which a factory worktree never advances. A worker was told
-// 9 commits were unmerged when exactly one was — and the printed
-// remediation said to `git fetch`, which updates `origin/staging` and
-// never moves the local branch the guard was reading. The advice could
-// not fix the measurement, so workers chased merges that had landed.
-//
-// #56: a receipt naming a commit that does not exist in the repository
-// the close is bound to was accepted as evidence.
-
 /// Build a repo with an `origin` remote so the guard can see both a local
 /// and a remote-tracking ref for `main`. Returns (worktree, origin).
 fn init_repo_with_origin(worker: &str) -> (TempDir, TempDir) {
@@ -952,9 +940,6 @@ fn merged_work_is_zero_ahead_once_origin_is_consulted_even_with_a_stale_local_re
 
 #[test]
 fn reported_count_excludes_commits_already_on_the_remote_target() {
-    // The #66 shape: local ref stale by 8 commits, exactly one commit of
-    // this branch genuinely unmerged. The old measurement reported the
-    // stale-base arithmetic; the fix must report 1.
     let (dir, _origin) = init_repo_with_origin("worker");
     let p = dir.path();
     advance_origin_main(p, 8, None);
@@ -1037,8 +1022,6 @@ fn merge_required_reports_the_remote_aware_count_and_no_fetch_advice() {
 }
 
 
-// --- Lower-level coverage on count_unmerged_factory_commits -------------
-
 #[test]
 fn count_returns_zero_for_non_git_dir() {
     let dir = tempfile::tempdir().unwrap();
@@ -1067,8 +1050,6 @@ fn count_matches_committed_delta() {
         "count must equal commits on factory/worker beyond main"
     );
 }
-
-// --- cas-cf64 (P3): option-injection hardening --------------------------
 
 #[test]
 fn is_safe_git_refname_rejects_leading_dash_and_empty() {
@@ -1135,8 +1116,6 @@ fn merge_gate_rejects_unsafe_assignee_or_parent_branch_with_clear_message() {
     }
 }
 
-// --- cas-4b3f (AC b): anchor to the task's own commits, not HEAD -------
-
 /// Reproduces BUG-close-guard-branch-head-not-task-commits.md exactly:
 /// worker commits task A's work, the gate rejects (first attempt) and
 /// the caller snapshots the branch tip as `factory_branch_anchor`, the
@@ -1188,11 +1167,6 @@ fn serial_second_task_on_same_branch_does_not_restrand_first_tasks_close() {
         "precondition: branch HEAD carries exactly task B's 1 unmerged commit"
     );
 
-    // Task A's close, anchored to the tip captured at its first
-    // rejection (simulating what `park_task_awaiting_merge` recorded).
-    // Status must be AwaitingMerge too — cas-cf64 only trusts the
-    // anchor in that status, matching what park_task_awaiting_merge
-    // actually persists (both fields together, in the same update).
     let mut task_a = worker_task("worker");
     task_a.status = TaskStatus::AwaitingMerge;
     task_a.deliverables.factory_branch_anchor = Some(task_a_tip);

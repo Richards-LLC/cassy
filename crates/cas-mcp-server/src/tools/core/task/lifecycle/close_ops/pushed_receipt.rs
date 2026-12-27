@@ -209,8 +209,6 @@ pub(crate) fn validate_pushed_task_receipt(
             parked_anchor_advance_with_target_is_attributable(
                 &context.repo_root, anchor, &tip, &task.id, None, &target)
         });
-        // cas-d9d38: a rebound lane is attributed the way rebind approved it,
-        // by its validated start-to-tip delivery, not a parked anchor.
         let started = !attributed && !correction
             && task.deliverables.factory_branch_start.as_ref().is_some_and(|start| start.branch == branch)
             && task_attribution::started_delivery(&context.repo_root, task).ok().flatten()
@@ -263,10 +261,6 @@ pub(crate) fn run_declared_pre_close_hook(
     supervisor_override: bool,
 ) -> Result<cas_types::PreCloseHookEvidence, String> {
     let receipt_repo = worker_worktree_path.unwrap_or(&repo_context.repo_root);
-    // cas-92da (#272 cherry-pick variant) and GH #818: refresh the declared
-    // target before every context decision. A worker's local target ref can
-    // remain behind a supervisor merge, while origin/<target_branch> carries
-    // the live delivery. The resolver below then prefers origin/ when present.
     fetch_parent_branch_best_effort(receipt_repo, &repo_context.target_branch);
     task_attribution::started_delivery(receipt_repo, task)?;
     let (live_target_ref, live_target_source) = preferred_live_target_ref_for_delivery(
@@ -308,8 +302,6 @@ pub(crate) fn run_declared_pre_close_hook(
                     .flatten()
                 })
         } else if task.is_tracking_only_epic() {
-            // cas-0d51: a tracking-only epic has no epic branch; its delivered
-            // children land directly on its declared target branch (typically main).
             resolve_branch_sha(receipt_repo, &live_target_ref)
         } else {
             None
@@ -323,12 +315,6 @@ pub(crate) fn run_declared_pre_close_hook(
                 "PRE-CLOSE HOOK CONTEXT REJECTED: task worktree has detached or unreadable HEAD"
                     .to_string()
             })?;
-            // cas-a7ed: a parked task is measured on its own delivery branch.
-            // While it awaits merge the worker's shared worktree may already
-            // be on its next task's per-task branch; that checkout is neither
-            // this task's evidence nor a history rewrite, and its tip is
-            // never offered as this task's receipt.
-            // A task that names no delivery branch keeps measuring HEAD.
             let candidates = task_delivery_branch_candidates(task);
             let own_ref: Option<String> = if task.status == TaskStatus::AwaitingMerge
                 && !candidates.is_empty()
@@ -488,10 +474,6 @@ pub(crate) fn run_declared_pre_close_hook(
                     live_target_source,
                 ));
             }
-            // cas-f1f4 (GH #1087): an unmerged parked anchor is still the
-            // task's delivery when the worker's HEAD or a delivery branch
-            // carries it, e.g. under a later stacked task's commits. The close
-            // then parks it for merge; the merge gate still measures it.
             let anchor_is_unmerged_delivery = || {
                 normalized_receipt.is_none()
                     && derived_epic_anchor.is_none()
@@ -716,9 +698,6 @@ pub(super) fn parked_anchor_advance_with_upstream_is_attributable(
     else {
         return false;
     };
-    // cas-3d57: a sync merge of the released trunk after park is upstream,
-    // under the same rule cas-985f applies before park.
-    // An anchor reachable only through a side parent is a different delivery.
     commits.last().is_some_and(|(_, parents, _, _)| {
         parents
             .first()

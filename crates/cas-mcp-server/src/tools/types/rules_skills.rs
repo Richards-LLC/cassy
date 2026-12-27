@@ -60,9 +60,6 @@ pub struct RuleCreateRequest {
     pub auto_approve_paths: Option<String>,
 }
 
-// ============================================================================
-// Skill Create Request
-// ============================================================================
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SkillCreateRequest {

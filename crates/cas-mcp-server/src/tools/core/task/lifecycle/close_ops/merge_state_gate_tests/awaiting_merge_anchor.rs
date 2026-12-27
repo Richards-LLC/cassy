@@ -28,8 +28,6 @@ fn stale_anchor_that_no_longer_resolves_falls_back_to_branch_head() {
 
 #[test]
 fn no_anchor_recorded_uses_branch_head_unchanged() {
-    // First-attempt behavior (no anchor recorded yet) must be byte-for-
-    // byte identical to before cas-4b3f: use the live branch HEAD.
     let dir = init_factory_repo("worker");
     std::fs::write(dir.path().join("a.rs"), "// a\n").unwrap();
     git(dir.path(), &["add", "a.rs"]);
@@ -318,7 +316,6 @@ fn live_ref_fallback_rejects_when_live_factory_ref_missing() {
         !git_ref_exists(p, "factory/worker"),
         "precondition: live factory ref is gone"
     );
-    // Legacy helper fail-opens to 0 — pins the bug class under test.
     assert_eq!(
         count_unmerged_factory_commits(p, "factory/worker", "main"),
         0,
@@ -457,8 +454,6 @@ fn known_unmerged_count_distinguishes_known_zero_from_unknown() {
     );
 }
 
-// --- cas-5485: stale pre-rebase factory SHA ----------------------------
-
 /// Reproduces BUG-factory-close-stale-pre-rebase-sha.md:
 /// park with tip A, parent advances, rebase A→A', integrate A'.
 /// Historical anchor A is no longer an ancestor of parent; close must
@@ -531,10 +526,6 @@ fn rebased_awaiting_merge_anchor_proceeds_after_post_rebase_tip_integrated() {
     );
 }
 
-/// Characterization of the false reject: evaluating *only* the stale
-/// pre-rebase anchor (primary ancestry path) reports stranded after a
-/// successful rebase+integrate of A'. Pins the bug class so the full
-/// gate's Proceed cannot pass for the wrong reason.
 #[test]
 fn stale_pre_rebase_anchor_alone_is_stranded_after_rebase_integrate() {
     let dir = init_factory_repo("worker");
@@ -734,8 +725,6 @@ fn cherry_equivalent_fails_closed_on_missing_ref() {
     );
 }
 
-// --- cas-38e2: stale local parent-branch ref vs. origin ----------------
-
 fn rev_parse(dir: &std::path::Path, refname: &str) -> String {
     let out = crate::bounded_process::Command::new("git")
         .args(["rev-parse", refname])
@@ -746,12 +735,6 @@ fn rev_parse(dir: &std::path::Path, refname: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// Reproduces the exact live incident (cas-38e2 AC): the worker's
-/// commit was merged into the epic branch and PUSHED to origin (so
-/// `origin/<parent_branch>` genuinely contains it), but this repo's
-/// LOCAL `<parent_branch>` ref is still at the pre-merge tip — the gate
-/// must not bounce off that stale local view when origin already has
-/// the work.
 #[test]
 fn stale_local_parent_branch_falls_back_to_origin_and_proceeds() {
     let bare = tempfile::tempdir().unwrap();
@@ -881,8 +864,6 @@ fn no_origin_remote_configured_degrades_to_existing_behavior() {
         "no-origin-remote case must still reject on the real stranded commit, got {out:?}"
     );
 }
-
-// --- cas-f522: origin-parent ancestry fallback fail-closed on Unknown ---
 
 /// AC1: origin/<parent> KnownZero is the only origin-ancestry signal that
 /// may authorize close when local parent still looks stranded. Pins the

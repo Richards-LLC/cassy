@@ -40,9 +40,6 @@ async fn queued_spawn_time_supervisor_message_is_surfaced_before_preassigned_sta
     task.assignee = Some(worker_name.into());
     task_store.add(&task).expect("pre-assign task");
 
-    // Registration completes only after the correction is durable. The
-    // daemon-generated task brief arrives later and must not itself defer
-    // the normal start path.
     register_agent(
         agent_store.as_ref(),
         "worker-agent",
@@ -103,7 +100,6 @@ async fn queued_spawn_time_supervisor_message_is_surfaced_before_preassigned_sta
         task_store.get(&task.id).unwrap().status,
         TaskStatus::InProgress
     );
-    // cas-3e412: the supervisor assigned this work; a start is not relayed back.
     assert!(
         prompt_queue
             .peek_unseen_for_recipient(supervisor_name, Some(factory_session), 10)
@@ -119,9 +115,6 @@ async fn queued_spawn_time_supervisor_message_is_surfaced_before_preassigned_sta
     );
 }
 
-/// Communication contract v2, P3.7 (cas-ee68 with cas-6853): an ordinary
-/// broadcast sent before a worker registered never defers its task start.
-/// Standing policy marked sticky is still delivered before the start.
 #[tokio::test]
 async fn ct2_p3_pre_registration_broadcast_never_gates_start() {
     let temp = TempDir::new().expect("temp project");

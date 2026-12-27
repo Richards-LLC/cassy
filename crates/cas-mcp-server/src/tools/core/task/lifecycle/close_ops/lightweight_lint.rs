@@ -25,7 +25,7 @@ pub(crate) enum LightweightLintOutcome {
 /// Prefer [`run_lightweight_structural_lint_with_scope`] for isolated factory
 /// workers (cas-dc5d) so lint evaluates the committed task range inside the
 /// worker worktree rather than shared main-checkout WIP.
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(crate) fn run_lightweight_structural_lint(
     project_root: &std::path::Path,
 ) -> LightweightLintOutcome {
@@ -56,7 +56,7 @@ pub(crate) fn run_lightweight_structural_lint(
 /// - `committed_range_parent = None` — legacy working-tree `git diff HEAD`
 ///   (then `--cached`) in `project_root`, for non-isolated closes. Empty
 ///   diff still Passes (graceful degradation).
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(crate) fn run_lightweight_structural_lint_with_scope(
     project_root: &std::path::Path,
     committed_range_parent: Option<&str>,
@@ -227,7 +227,6 @@ fn narrowest_parent_merge_base(
 /// negative costs a reviewer a comment, a false positive blocks a close.
 pub(super) fn comment_run_is_commented_out_code(comment_lines: &[String]) -> bool {
     fn is_rule_line(body: &str) -> bool {
-        // `-----`, `=====`, `#####`, `~~~~~`, `*****`, mixed box drawing.
         body.len() >= 4 && body.chars().all(|c| "=-*#~_/+ ".contains(c))
     }
 
@@ -318,10 +317,6 @@ pub(super) fn run_lightweight_structural_lint_at_tip(
 ) -> LightweightLintOutcome {
     use crate::bounded_process::Command;
 
-    // GH #1171: a parent epic branch that was merged and deleted (on origin
-    // and locally) used to fail the close outright. Lint against the default
-    // branch instead and say so: the lint still runs, never a silent pass.
-    // With nothing to fall back to, the scoped path below still fails closed.
     if let Some(parent) = committed_range_parent
         && is_safe_git_refname(parent)
         && !lint_parent_resolves(project_root, parent)
@@ -343,29 +338,15 @@ pub(super) fn run_lightweight_structural_lint_at_tip(
         };
     }
 
-    // Collect the diff text.
     //
-    // Isolated workers (cas-dc5d): committed range only — merge-base..HEAD
-    // inside the worker worktree. Never `git diff HEAD` against a shared
-    // main checkout that may carry unrelated WIP.
-    //
-    // Non-isolated: try `HEAD` (working tree + staged vs last commit) then
-    // `--cached`. `--unified=0` keeps the consecutive-comment heuristic
-    // free of context lines. Only one diff source is used.
+    // `--unified=0` keeps context lines out of the consecutive-comment check.
     let diff_text = if let Some(parent) = committed_range_parent {
-        // cas-dc5d P2: committed-range proof must fail closed. Passing on
-        // unsafe/missing parent or failed merge-base/diff would silently
-        // skip lint for isolated workers (worse than scanning wrong root).
         if !is_safe_git_refname(parent) {
             return LightweightLintOutcome::Fail(format!(
                 "Cannot scope structural lint: parent branch name {parent:?} is not a safe git \
                  ref (empty or starts with '-'). Fix the task's parent epic branch and retry."
             ));
         }
-        // cas-d0c0: accept the parent if EITHER the local branch or its
-        // remote-tracking counterpart resolves. Requiring the local ref made a
-        // worktree that only ever fetched (never checked main out) fail closed
-        // on a ref it had no reason to hold.
         let remote_parent = (!parent.contains('/')).then(|| format!("origin/{parent}"));
         let parent_resolves = git_ref_exists(project_root, parent)
             || remote_parent
@@ -493,10 +474,6 @@ pub(super) fn run_lightweight_structural_lint_at_tip(
     // Check 3: commented-out code blocks > 5 consecutive comment lines.
     // Heuristic: 6 or more consecutive lines that (a) start with '//',
     // (b) are not doc comments ('///' / '//!') or copyright headers, and
-    // (c) look like code rather than prose (cas-d0c0 — see
-    // `comment_run_is_commented_out_code`; a long explanatory comment or a
-    // `// =====` section banner is documentation, not a leftover block).
-    // Applied across all languages (// comments exist in Rust, TS, JS, etc.).
     {
         fn flush_comment_run(
             violations: &mut Vec<String>,

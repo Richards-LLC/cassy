@@ -210,7 +210,6 @@ impl CasService {
             .get(&id)
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, format!("Spec not found: {e}")))?;
 
-        // Check if we should create a new version
         if req.new_version.unwrap_or(false) {
             let new_id = store.generate_id().map_err(|e| {
                 Self::error(
@@ -285,7 +284,6 @@ impl CasService {
             )));
         }
 
-        // Update in place
         if let Some(title) = req.title {
             spec.title = title;
         }
@@ -365,7 +363,6 @@ impl CasService {
             )
         })?;
 
-        // Get spec info before deleting
         let spec = store
             .get(&id)
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, format!("Spec not found: {e}")))?;
@@ -461,8 +458,6 @@ impl CasService {
 
         spec.status = SpecStatus::Approved;
         spec.approved_at = Some(Utc::now());
-        // cas-3c26: an MCP approval is an agent's; stamp it as one, with the
-        // registry's role, so it never reads as the operator's sign-off.
         let approver = self.inner.get_agent_id().ok();
         let role = approver.as_deref().and_then(|id| {
             crate::store::open_agent_store(&self.inner.cas_root)

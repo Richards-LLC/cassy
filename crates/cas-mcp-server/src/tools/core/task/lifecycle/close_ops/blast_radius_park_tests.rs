@@ -1,8 +1,3 @@
-//! cas-d6eb: a blast-radius delivery learns at park, while its worker can
-//! still widen proof_targets, which delivered modules its declaration and
-//! test receipts miss; and a supervisor widening that only names modules the
-//! worker's receipts already cover keeps the parked delivery instead of
-//! reopening it for a fresh verification round.
 use super::*;
 use crate::CasService;
 use crate::store::{open_agent_store, open_store, open_task_store, open_worktree_store};
@@ -217,8 +212,6 @@ fn declared_parent_covers_only_real_sibling_test_mounts_cas_ba56() {
     )
     .expect("mounted tests remain covered without a changed parent");
 
-    // cas-087d: a single close may change several mounted siblings whose
-    // filenames describe their scope rather than repeat their parent's name.
     let named = repo.path().join("cas-cli/src/named");
     std::fs::create_dir(&named).unwrap();
     let mut changed = Vec::new();
@@ -226,8 +219,6 @@ fn declared_parent_covers_only_real_sibling_test_mounts_cas_ba56() {
     for (parent, tests, target) in [
         ("peers", "peers_scope_tests", "named::peers"),
         ("peer_mailbox", "peer_mailbox_user_scope_tests", "named::peer_mailbox"),
-        // cas-623f: match a tested child through the actual adjacent parent,
-        // not just the physical directory's already-covered ancestor path.
         ("close_ops", "close_ops/blast_radius_park_tests", "named::close_ops::tests"),
     ] {
         let test_file = named.join(format!("{tests}.rs"));
@@ -270,7 +261,6 @@ fn declared_parent_covers_only_real_sibling_test_mounts_cas_ba56() {
     ).expect("an explicit physical module target resolves ambiguous parent aliases");
 }
 
-/// An early metadata refusal must retain the uncited proof claim collected first.
 #[tokio::test]
 async fn close_reports_collected_and_later_refusals_cas_8f6e() {
     let mut env = TestEnvGuard::temp_home();

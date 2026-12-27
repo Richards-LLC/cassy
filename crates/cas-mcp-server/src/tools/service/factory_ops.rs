@@ -60,8 +60,6 @@ pub use worker_git::*;
 /// name.
 pub(crate) use cas_runtime::agent_liveness::{WORKER_DEAD_SECS, WORKER_STALE_SECS};
 
-// Process-alive probes live in `agent_liveness` (cas-e98e). Re-export so
-// existing call sites and tests keep compiling.
 pub(crate) use cas_runtime::agent_liveness::agent_process_is_alive;
 
 fn read_session_metadata(session: &str) -> Option<SessionMetadata> {
@@ -269,8 +267,6 @@ impl CasService {
             .as_deref()
             .map(parse_worker_name_list)
             .unwrap_or_default();
-        // cas-ee68 (communication contract v2, P3.7): a spawn brief rides on
-        // the pre-assigned task, so the worker reads it before task start.
         let spawn_brief = req
             .spawn_brief
             .as_deref()
@@ -302,18 +298,6 @@ impl CasService {
             }
         }
 
-        // cas-6913: task_id pre-assigns a task to the (single) spawned
-        // worker. Reject anything that would make "the spawned worker"
-        // ambiguous — a task can't be assigned to N workers at once — so a
-        // supervisor gets a clear error instead of silent no-op or a
-        // surprising assignment to whichever worker happens to finish
-        // spawning first.
-        //
-        // cas-549c (GH #96): this runs BEFORE the epic gate, because a
-        // dispatchable task_id is itself sufficient authorization to spawn.
-        // `None` = a task_id was supplied but may not stand in for an epic; the
-        // string says why, and is only surfaced when there is also no epic, so
-        // epic-present behaviour is unchanged.
         let mut task_id_authorization: Option<Result<(), String>> = None;
         let mut preassigned_task: Option<cas_types::Task> = None;
         let mut stale_assignee_notice = String::new();
@@ -350,9 +334,6 @@ impl CasService {
             let task = task_store.get(task_id).map_err(|e| {
                 Self::error(
                     ErrorCode::INVALID_PARAMS,
-                    // cas-549c: `get` cannot distinguish "no such row" from a
-                    // store fault, and this is now the first fallible read on
-                    // the task_id path — so do not assert "not found".
                     format!(
                         "task_id {task_id} could not be read (no such task, or the task store is \
                          unavailable): {e}"
@@ -375,7 +356,6 @@ impl CasService {
                     return Err(error);
                 }
             }
-            // cas-bc25: a repair for recorded failing tests needs its class audit.
             if let Some(class) = crate::tools::core::task::repair_class::require_class(
                 task_store.as_ref(),
                 task_id,
@@ -408,11 +388,6 @@ impl CasService {
                 ));
             }
 
-            // cas-2327 (GH #170): a display-name assignee can outlive its
-            // worker session. Apply the same dual liveness rule that the
-            // factory roster uses: a fresh heartbeat OR a live harness process
-            // owns the task; a missing/dead row is stale and will be reset at
-            // pre-assignment time. Never boot a worker just to discover this.
             let stale_holder = match task.assignee.as_deref() {
                 Some(assignee) => {
                     let agents = open_agent_store(&self.inner.cas_root).map_err(|e| {
@@ -481,10 +456,6 @@ impl CasService {
             });
         }
 
-        // cas-0078: ask Cassy Cloud about peers before anything is queued. A
-        // live peer claim on the pre-assigned task refuses the spawn unless
-        // force=true; a peer on the worker's epic is reported; an unreachable
-        // cloud is said, not hidden. Off the async runtime, within a budget.
         let peer_epics: Vec<String> = match req.task_id.as_deref() {
             Some(task_id) => task_store
                 .get_dependencies(task_id)
@@ -572,13 +543,6 @@ impl CasService {
             }
         }
 
-        // The epic gate exists to stop *unscoped* spawning — workers summoned
-        // with no stated work, which is how a factory ends up with idle panes
-        // and no plan. A concrete open task_id already states the work, so it
-        // satisfies that intent on its own (cas-549c, GH #96). Requiring an
-        // epic anyway forced a ceremonial single-child epic for every
-        // post-epic follow-up, which distorts epic reporting and the
-        // "all subtasks closed → verify and close the epic" flow.
         let queue = open_spawn_queue_store(&self.inner.cas_root).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -725,7 +689,6 @@ impl CasService {
         let live_workers = crate::factory_build_routing::live_workers(&self.inner.cas_root)
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error))?;
         if !force_build_guard && let Some(refusal) = live_workers.refusal(&config, slots) {
-            // cas-2f10: name an idle own-account peer that can take the work.
             let (root, me) = (self.inner.cas_root.clone(), self.inner.get_registered_agent_id_read_only().ok());
             let hint = tokio::task::spawn_blocking(move || crate::cloud::peers::idle_peer_hint_for(&root, me.as_deref()))
                 .await
@@ -1055,10 +1018,6 @@ impl CasService {
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
         }
 
-        // cas-3857: a registry-default model the chosen account cannot run
-        // moves to the next registry recipe it can, instead of refusing.
-        // Gateway-routed Codex workers use the hub's catalogue, never local
-        // models_cache.json.
         let direct_registry_model: Vec<bool> = specs
             .iter()
             .zip(&registry_model)
@@ -1237,9 +1196,6 @@ impl CasService {
             "\nWARNING — NON-ISOLATED SHARED-CHECKOUT RISK: every spawned worker uses the same working directory and mutable HEAD. Another worker can switch HEAD between tool calls, causing commits to land on a foreign factory branch; an explicit HEAD:<mine> push can graft that worker's commits onto the caller's remote branch; and SKILL.md guidance can change on disk mid-session. Prefer isolate=true. Commit/merge/push guards will refuse unless the checkout is still on the calling worker's exact factory/<name> branch.".to_string()
         };
 
-        // cas-bebc (GH #1023 finding 9): registering a worker under a name
-        // another live session's worker holds supersedes, and so reaps, that
-        // worker. Refuse the name instead of warning after the fact.
         if let Some(refusal) = worker_names.iter().find_map(|name| {
             crate::factory_session_scope::foreign_owner_in_store(
                 &self.inner.cas_root,
@@ -1257,14 +1213,6 @@ impl CasService {
             ));
         }
 
-        // GH #699: spawning while a second supervisor session is live on this
-        // clone puts two fleets on one `.cas/` state, where either supervisor's
-        // reset/merge/shutdown can reap the other's workers. Say so in the
-        // receipt, before the workers exist rather than after one is reaped.
-        //
-        // A warning, not a refusal: an operator may deliberately run two panes
-        // on one checkout, and grounding their spawn on a heuristic would be a
-        // worse failure than an unmissable notice.
         let shared_clone_notice = open_agent_store(&self.inner.cas_root)
             .ok()
             .and_then(|store| store.list(None).ok())
@@ -1306,8 +1254,6 @@ impl CasService {
         let requester_secure_storage_dir = (specs.len() == 1)
             .then(|| specs[0].requester_secure_storage_dir.as_deref())
             .flatten();
-        // cas-ee68: store the brief on the task before the worker exists, so
-        // the spawn message can quote it and task show/start list it.
         let triage_notice = crate::finding_triage::staffing_notice(&self.inner.cas_root, &source_ids);
         let capability_notice = preassigned_task.as_ref().map(|task| {
             crate::task_assignment::privileged_production_note(&self.inner.cas_root, task, spawn_brief.as_deref())
@@ -1354,9 +1300,6 @@ impl CasService {
             })?;
         super::mutation_receipt::spawn_queued(request_id, &connector_notice);
 
-        // cas-ea9c (GH #1005): prefetch the issues the pre-assigned task
-        // cites while the worker boots. The supervisor holds the GitHub
-        // credentials the worker is spawned without.
         if let Some(task) = req
             .task_id
             .as_deref()
@@ -1372,7 +1315,6 @@ impl CasService {
                 format!("\nTask: {id} will be pre-assigned once the worker boots{stale_assignee_notice}")
             })
             .unwrap_or_default();
-        // cas-0078: peer findings, measured before the queue row existed.
         task_id_note.push_str(&peer_notice);
         if let Some(notice) = retarget_notice {
             task_id_note.push_str(&format!("\n{notice}"));
@@ -1408,21 +1350,11 @@ impl CasService {
             ],
         );
 
-        // GH #60: the receipt confirms queue insertion and NOTHING about
-        // liveness — it had the same shape whether a worker registered or the
-        // queue was never consumed at all. Say so, and name the request id as
-        // the handle to resolve it with, so a caller cannot read "Queued" as
-        // "dispatched".
         let liveness_note = format!(
             "\nNOT YET CONFIRMED: this only means the request was queued. Call worker_status \
              to resolve request {request_id} to a worker and a state (registered / FAILED); \
              do not report dispatch complete until it shows registered."
         );
-        // Recall is response-only and adds nothing when the shared BM25 index
-        // has no useful project-local rule, memory or epic result. cas-3e41
-        // (GH #993): recall for the work being spawned — the pre-assigned
-        // task, else the session's pinned epic — not whichever open epic the
-        // store happens to list first.
         let recall_subject = req
             .task_id
             .as_deref()
@@ -1727,13 +1659,8 @@ impl CasService {
             ));
         }
 
-        // Codex's `/clear` resets in place but leaves no record Cassy can
-        // attribute to a worker until its next turn (cas-c3f3), and OpenCode's
-        // `/new` starts a session its plugin does not follow. A lone worker of
-        // either is recycled, which Cassy can confirm. Mixed `all_workers`
-        // calls refuse those recipients below.
-        // cas-24f3: resolve the harness exactly as the recycle recipe does, so
-        // a Codex row misrecorded as Claude is not sent down the Claude path.
+        // Codex /clear leaves no attributable record until the next turn.
+        // The OpenCode plugin does not follow sessions created by /new.
         if recipients.len() == 1
             && recipients[0].role == AgentRole::Worker
             && resets_by_recycling(context_reset_cli(&recipients[0]))
@@ -1752,10 +1679,6 @@ impl CasService {
         })?;
         let caller = self.inner.get_agent_id().ok();
         let source = caller.clone().unwrap_or_else(|| "unknown".to_string());
-        // cas-d9a8: stamp the reset control row with the registry id of the
-        // caller CAS actually resolved. `source` above falls back to the string
-        // "unknown", which is not an identity, so the stamp is taken from a
-        // real agent row or omitted entirely.
         let source_agent = agent_store.get(&source).ok();
         let resume_source =
             resume_brief_sender(source_agent.as_ref(), &live_agents, factory_session.as_deref());
@@ -1923,14 +1846,8 @@ impl CasService {
                 .id();
         }
 
-        // Wait for the post-condition. Polling the filesystem is what makes the
-        // result verifiable: the daemon can only prove it typed bytes into a
-        // pane, and "bytes typed" is precisely the evidence that was never
-        // enough (GH #145).
         let deadline = std::time::Instant::now() + reset::confirmation_timeout();
         let mut confirmed: Vec<(String, reset::ContextResetEvidence, String)> = Vec::new();
-        // cas-e9fc: resets whose worker row was gone once the new session
-        // appeared, and whether Cassy could restore the registration.
         let mut lost: Vec<(String, reset::ContextResetEvidence, Result<(), String>)> = Vec::new();
         let mut outstanding: Vec<PendingReset> = pending;
         loop {
@@ -1964,9 +1881,6 @@ impl CasService {
                             .cc_session_id
                             .clone()
                             .unwrap_or_else(|| item.agent.id.clone());
-                        // Point Cassy's transcript resolution at the live session
-                        // so worker_status/worker_activity/is-wedged stop
-                        // reading the pre-reset file (AC4).
                         let registration = match &item.watch {
                             reset::ResetWatch::Agy { state, .. } => {
                                 match cas_pty::record_agy_conversation_in(state, &previous, &evidence.session_id) {
@@ -2221,7 +2135,6 @@ pub mod test_fixtures {
             )
             .expect("write session metadata");
         }
-        // cas-cef2: the daemon's pinned provisioner, reporting `pinned_build`.
         #[cfg(unix)]
         if let Some(pinned_build) = pinned_build {
             use std::os::unix::fs::PermissionsExt;
@@ -2285,16 +2198,6 @@ mod tests {
     mod transcript_tests;
     mod git_status_tests;
 
-    // -----------------------------------------------------------------
-    // cas-2c05: shutdown_workers target resolution.
-    //
-    // Reproduced by the cas-src supervisor against an idle worker with no
-    // assigned task: shutdown by name AND by session id both returned
-    // "Worker target(s) not found", and the same error printed that worker in
-    // its known list. Three different notions of identity were in play — the
-    // id selector matched name-or-id, the names selector matched name only,
-    // and the message was built from a third filtered set.
-    // -----------------------------------------------------------------
 
     fn worker_named(name: &str, id: &str) -> cas_types::Agent {
         let mut agent = cas_types::Agent::new(id.to_string(), name.to_string());
@@ -2319,7 +2222,6 @@ mod tests {
         serde_json::from_str(json).expect("valid WorkerSpec JSON")
     }
 
-    // --- cas-e728 (GH #105): STALLED is only honest when silence is evidence.
 
     /// An inbox with nothing but plain unread mail — no reminder in play.
     fn inbox(unread: usize, oldest_unread_secs: Option<i64>) -> WorkerInbox {
@@ -2330,7 +2232,6 @@ mod tests {
         }
     }
 
-    // --- cas-f08d (GH #147): the mandated wait pattern is not a wedge.
 
     fn at(offset_secs: i64) -> chrono::DateTime<chrono::Utc> {
         chrono::DateTime::parse_from_rfc3339("2026-08-07T12:00:00Z")
@@ -2353,7 +2254,6 @@ mod tests {
         }
     }
 
-    // --- cas-86c5: last_worker_activity_secs helper -------------------------
 
     fn make_event(
         event_type: cas_types::EventType,
@@ -2372,7 +2272,6 @@ mod tests {
         e
     }
 
-    // ---- cas-844bf: worker_status git introspection -------------------------
 
     /// Helper: create a minimal git repo in a temp dir and return the TempDir.
     /// Initialises `main`, adds an initial commit, then creates and checks out
@@ -2412,7 +2311,6 @@ mod tests {
             .output()
             .unwrap();
 
-        // Create factory branch and make one commit
         let branch = format!("factory/{worker}");
         Command::new("git")
             .args(["checkout", "-b", &branch])
@@ -2431,7 +2329,6 @@ mod tests {
             .output()
             .unwrap();
 
-        // Get the short SHA for assertions
         let sha_out = Command::new("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(dir)

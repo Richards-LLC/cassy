@@ -55,7 +55,6 @@ pub(super) fn admit_branch_ci(state: &BranchCiState) -> Result<(), String> {
             url.as_deref().unwrap_or("run URL unavailable")
         )));
     }
-    // cas-775e: an unfinished run can still fail, even on a docs-only tip.
     if let BranchCiState::Pending { sha, url, waiting_for_rerun }
         | BranchCiState::CodePending { sha, url, waiting_for_rerun } = state
     {
@@ -106,8 +105,6 @@ pub fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, delivery
             BranchCiState::Pending { waiting_for_rerun: false, .. } | BranchCiState::CodePending { waiting_for_rerun: false, .. })
             && tracked(&shared));
     let lookup = if waiting { shared } else { read() };
-    // GH #1899: a timed-out or failed gh api call is no CI answer. Stay armed
-    // for the next watch pass; the two-hour cap still bounds the wait.
     if lookup.gh_failed {
         tracing::warn!(%sha, state = ?lookup.state, "CI merge retry lookup failed; still waiting");
         return CiStatus::Pending;
@@ -439,8 +436,6 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
                     .flatten();
                 let own = settled
                     .unwrap_or_else(|| classify_code_ci_response(branch, &code_sha, output));
-                // A pending tip replaces a cancelled run (cas-f9bf), and an
-                // earlier green run cannot clear a pending or unreadable tip.
                 if matches!(own, BranchCiState::Red { .. }) {
                     own
                 } else if matches!(tip_state, BranchCiState::Pending { .. } | BranchCiState::CodePending { .. }) {

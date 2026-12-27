@@ -58,10 +58,8 @@ where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    // cas-5dc9e: every wrapper below and Tokio's block_on move their future
-    // by value, and each debug frame keeps its own copy. Unboxed, those
-    // copies took 1.2 MB of the blocking thread's 2 MiB before a close
-    // body began. Boxed, each layer moves a pointer.
+    // Tokio’s block_on moves the future by value. Boxing bounds the stack cost
+    // across blocking-thread wrapper frames.
     let future = Box::pin(future);
     let receipt = current();
     let caller = crate::tools::core::guidance::current_caller_context();
@@ -256,7 +254,6 @@ pub fn merge_followup(outcome: &str) {
         && receipt.action() == "worktree_merge"
         && let Ok(mut followup) = receipt.followup.lock()
     {
-        // cas-3fc8: a close that answered no text still gets a named outcome.
         let outcome = outcome.trim();
         *followup = Some(if outcome.is_empty() {
             "the close returned no text".to_string()

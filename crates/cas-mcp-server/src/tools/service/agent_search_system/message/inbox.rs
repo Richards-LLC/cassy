@@ -64,34 +64,13 @@ impl CasService {
         })?;
         crate::qa_post_release::refresh_batch_notices(&self.inner.cas_root, queue.as_ref(), &recipient, factory_session.as_deref())
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, format!("Batch notice revalidation deferred: {error}")))?;
-        // The store records recipient-seen state in the same transaction that
-        // selects the rows, before this MCP response is handed back. That
-        // prevents concurrent duplicate delivery; a later poll does not replay
-        // a row. cas-6ccb (GH #1215): a row polled but never acknowledged with
-        // message_ack is shown once more by the next turn's hook (the
-        // `inbox_poll` receipt, older than that turn, with no ack), so a row
-        // polled mid-turn and not acted on is not lost. Daemon transport state
-        // remains independent.
-        // cas-3bf1 (GH #176): poll every alias this agent answers to, not just
-        // its registered pane name. A supervisor answers to two, and rows
-        // addressed to the logical `supervisor` alias were previously
-        // UNREACHABLE from here — the unseen predicate matches
-        // `q.target = ?alias OR q.target = 'all_workers'`, and `supervisor` was
-        // never passed as an alias, so supervisor-addressed mail was visible
-        // only via the turn-start hook. Measured on the live queue before this
-        // change: 40 of 50 `supervisor`-addressed rows never receipted, against
-        // 15 of 59 for the pane name.
         let aliases = crate::harness_policy::inbox_aliases(
             &recipient,
             registered_agent
                 .as_ref()
                 .is_some_and(|agent| agent.role == cas_types::AgentRole::Supervisor),
         );
-        // cas-ad92: a pointer wake names its notification id. Hand that row
-        // over even while the daemon's transport still holds it claimed:
-        // Claude Code shows the teams copy only at the next turn boundary,
-        // and without hooks (cas-0f5b) this poll is the woken agent's only
-        // way to read the body now. Only rows addressed to this caller match.
+        // Claude Code exposes the teams inbox copy at the recipient’s next turn boundary.
         let named: Vec<i64> = req.notification_id.into_iter().collect();
         let mut messages: Vec<cas_store::QueuedPrompt> = Vec::new();
         for alias in aliases.iter().filter(|_| !named.is_empty()) {
@@ -109,18 +88,6 @@ impl CasService {
                 }
             }
         }
-        // cas-8cbe (GH #123): named reads are the recipient's explicit request
-        // for a retained row. Surface that id before the stale quarantine
-        // sweep; otherwise the sweep terminally abandons it before the
-        // store's NamedRead eligibility can return it. Automatic polling
-        // below still has its own stale cutoff, and the sweep quarantines
-        // every other stale pending row before that automatic drain.
-        // cas-d047 (GH #69): a freshly spawned worker must never be handed a
-        // months-old item addressed to a recycled name. The daemon sweeps
-        // these too, but a worker can poll in a session with no daemon tick
-        // yet (or none at all), so quarantine on the read path as well — the
-        // store keeps the row and its forensics, it just stops being
-        // deliverable, and every withheld row is named in the log.
         match queue.expire_stale_pending(cas_store::PROMPT_QUEUE_STALE_TTL_SECS) {
             Ok(stale) => {
                 for row in &stale {
@@ -177,11 +144,6 @@ impl CasService {
             return Ok(Self::success(format!("No unread messages for {recipient}")));
         }
 
-        // cas-99d2 (GH #127): a row the daemon already handed to this
-        // recipient's transport is not new mail, and the poll used to render it
-        // byte-identically with no way to tell. Classify each row before
-        // rendering: withhold one whose solicited transition already happened,
-        // and mark the rest as repeats.
         let task_store = crate::store::open_task_store_local(&self.inner.cas_root).ok();
         let mut rendered = 0usize;
         // Every withholding path below follows one policy: first identify the
@@ -193,8 +155,6 @@ impl CasService {
         let mut shown_redeliveries: Vec<i64> = Vec::new();
         let mut sent_in_full: Vec<i64> = Vec::new();
         let mut rendered_named: Vec<i64> = Vec::new();
-        // cas-098d (GH #904): older transport deliveries are claimed and named,
-        // not replayed.
         let mut replays: Vec<(i64, String)> = Vec::new();
         let now = chrono::Utc::now();
         let mut body = String::new();
@@ -368,9 +328,6 @@ impl CasService {
                 message.processed_at.is_some(),
                 solicited_action_observed,
             );
-            // cas-bfef: a hook that showed only a wake line wrote the same
-            // receipt as one that showed the body. This poll is the body's
-            // first showing; the next one is the replay.
             if redelivery == InboxRedelivery::MarkRedelivery
                 && queue
                     .take_wake_line_only(message.id, &aliases)
@@ -420,12 +377,7 @@ impl CasService {
                     replays.push((message.id, format!("delivered {age_mins} min ago")));
                     continue;
                 }
-                // GH #1799: a body too long for any hook went whole in the
-                // transport's own copy (`claude_teams_inbox_text`), which shows
-                // at the recipient's next turn boundary. A poll right after the
-                // wake names it instead of paying for the body twice.
-                // cas-02e81c1a: a body typed into the pane has no such copy;
-                // a poll for it means it did not arrive.
+                // Claude Code exposes the teams inbox copy at the recipient’s next turn boundary.
                 InboxRedelivery::MarkRedelivery
                     if !cas_store::fits_hook_surface(&message.prompt)
                         && !queue
@@ -453,7 +405,6 @@ impl CasService {
                     ));
                 }
                 InboxRedelivery::MarkRedelivery => {
-                    // cas-6ccb: shown again in full here; no third showing.
                     shown_redeliveries.push(message.id);
                     body.push_str(&format!(
                         "**[{}] From: {} — {INBOX_REDELIVERY_MARKER} (already delivered {})**\n\
@@ -487,10 +438,6 @@ impl CasService {
                 rendered_named.push(message.id);
             }
         }
-        // cas-6ccb (GH #1215): a row this poll withheld as no longer current, or
-        // named without replaying it, is settled now, so the next turn's
-        // repeat of unacknowledged polled rows never brings back its body.
-        // No ack and no stage change: the recipient confirmed none of these.
         let settled: Vec<(i64, String)> = withheld
             .iter()
             .map(|(id, reason)| (*id, format!("withheld by inbox_poll: {reason}")))
@@ -682,10 +629,6 @@ impl CasService {
             )
         })?;
 
-        // cas-85fd/cas-dcf2: a reply after an inbox drain is intentionally
-        // only `assumed_seen`, so it cannot release an urgent-stop halt. An
-        // explicit acknowledgement of the *bound* urgent is the authoritative
-        // receipt instead. Release no other (including newer) halt.
         use crate::tools::core::task::lifecycle::stale_close_guard::{
             clear_halt_metadata, halt_prompt_id,
         };
@@ -710,10 +653,6 @@ impl CasService {
             }
         }
 
-        // cas-45c4 (GH #102): say what an ack actually proves. It is the
-        // caller's claim that it received this message — not evidence Cassy
-        // observed the content being surfaced, and not a guarantee for anyone
-        // else's copy of a broadcast.
         Ok(Self::success(format!(
             "Message {notification_id} acknowledged by this session (confirmation_source: \
              explicit_ack). This records YOUR claim to have received it; Cassy does not \

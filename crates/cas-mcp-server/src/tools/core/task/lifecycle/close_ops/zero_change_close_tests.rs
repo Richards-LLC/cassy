@@ -1,19 +1,3 @@
-//! cas-ee2b: regression tests for the "no-diff close" fix.
-//!
-//! The cas-cabc incident: a researcher closed a spike task with zero code
-//! commits. The main repo had unrelated dirty files (normal during an active
-//! session). `has_reviewable_changes(close_project_root)` returned true
-//! (main repo dirty), triggering CODE_REVIEW_REQUIRED on a task that never
-//! touched code.
-//!
-//! Fix: `has_worker_committed_reviewable_changes(worker_wt, parent_branch)`
-//! checks the worker's committed diff instead of the main repo working tree.
-//!
-//! Tests cover:
-//! - Zero commits → false (the cas-cabc scenario)
-//! - Docs-only commits → false (*.md, docs/)
-//! - Code commits → true (Rust source, TypeScript, etc.)
-//! - Non-git dir → false (graceful degradation)
 use super::*;
 use std::path::Path;
 use crate::bounded_process::Command;
@@ -338,9 +322,6 @@ fn parked_anchor_on_origin_delivery_branch_passes_and_unreachable_is_refused_cas
             .expect_err("an anchor no delivery ref carries stays refused");
 }
 
-/// cas-49c0: the close receipt flags main-checkout edits that match the
-/// worker's delivery: the 2026-09-01 include_foreign incident, where the
-/// same files were edited in the supervisor's checkout during the lane.
 #[test]
 fn close_receipt_flags_stray_main_checkout_edits_matching_the_delivery_cas_49c0() {
     let dir = init_worker_repo();
@@ -896,8 +877,6 @@ fn cas06ff_rebased_unmerged_tip_names_receipt_retry_and_supervisor_path() {
     );
 }
 
-// ── has_worker_committed_reviewable_changes ──────────────────────────────
-
 /// Reproduces the cas-cabc scenario: researcher closes spike with zero
 /// code commits. Must return false so the review gate is skipped.
 #[test]
@@ -981,8 +960,6 @@ fn non_git_dir_returns_false() {
         "non-git dir must degrade to false (no false-require-review)"
     );
 }
-
-// ── check_zero_commit_close (case 1/3/4) ────────────────────────────────
 
 /// Case 1: docs-only commits (commit_count > 0, no reviewable files).
 /// Worker committed something — the reviewable check correctly saw no code.
@@ -1119,7 +1096,6 @@ fn merge_before_first_close_uses_commit_time_anchor() {
     );
 }
 
-/// Case 4a: zero commits but execution_note set → deliberate no-code signal.
 #[test]
 fn case4_zero_commits_with_execution_note_proceeds() {
     let dir = init_worker_repo();
@@ -1141,7 +1117,6 @@ fn case4_zero_commits_with_execution_note_proceeds() {
     );
 }
 
-/// Case 4b: zero commits on a Chore/Spike task → non-code-expecting type.
 #[test]
 fn case4_zero_commits_on_chore_or_spike_proceeds() {
     let dir = init_worker_repo();
@@ -1234,8 +1209,6 @@ fn case3_sync_only_merge_commit_with_empty_diff_rejects() {
     }
 }
 
-// ── cas-127f: post-MERGE-REQUIRED zero-commit false-positive ───────────
-
 /// Happy path: worker commits C, MERGE REQUIRED records C as anchor,
 /// supervisor merges C into parent, worker tip is no longer ahead →
 /// count==0 but anchor is ancestor → Proceed (not ZERO-COMMIT).
@@ -1303,7 +1276,6 @@ fn cas127f_post_merge_ancestor_anchor_proceeds() {
     );
 }
 
-/// Edge: genuine never-had-commits code task still rejects (no anchor).
 #[test]
 fn cas127f_genuine_zero_commit_without_anchor_still_rejects() {
     let dir = init_worker_repo();
@@ -1380,8 +1352,6 @@ fn cas127f_unmerged_anchor_with_empty_ahead_still_rejects() {
     );
 }
 
-// ── cas-cab3 (GH #128): merge evidence outranks the no-diff heuristic ──
-
 /// Build the exact GH #128 shape and hand back the receipt SHA:
 /// worker commits real work → supervisor merges it into the parent →
 /// worker syncs the branch with the parent tip via `git merge --no-ff`.
@@ -1406,8 +1376,6 @@ fn build_gh128_post_merge_sync(dir: &Path) -> String {
             "factory/test-worker",
         ],
     );
-    // Parent moves on (a sibling lane lands), so the worker's later sync
-    // is a genuine non-fast-forward merge, exactly as in the incident.
     std::fs::write(dir.join("sibling_lane.rs"), "pub fn sibling() {}\n").unwrap();
     git(dir, &["add", "sibling_lane.rs"]);
     git(dir, &["commit", "-q", "-m", "sibling lane work"]);
@@ -1459,7 +1427,6 @@ fn cascab3_merged_receipt_beats_no_diff_after_post_merge_sync_gh128() {
     );
 }
 
-/// Same shape, evidence supplied as the anchor instead of the receipt.
 #[test]
 fn cascab3_merged_anchor_beats_no_diff_after_post_merge_sync_gh128() {
     let dir = init_worker_repo();
@@ -2098,8 +2065,6 @@ fn cas5626_historical_receipt_is_rejected_by_both_close_gates() {
         supervisor_override_reason: None,
         not_before: chrono::Utc::now() + chrono::Duration::hours(1),
         basis: "latest task lease claim/transfer",
-        // cas-9596: the task itself is younger than the borrowed commit, so
-        // the prior-cycle relaxation cannot rescue it either.
         task_floor: chrono::Utc::now() + chrono::Duration::hours(1),
         identity: TaskCommitIdentity::default(),
     };
@@ -2405,8 +2370,6 @@ fn cas5626_accepted_receipt_note_is_persisted_once() {
     );
 }
 
-// ── cas-7efe: ZERO-COMMIT catch-22 on a non-`main`-based epic ──────────
-
 /// Regression test for BUG-zero-commit-close-gate-catch22.md.
 /// Reproduces the exact bug shape: an epic branched from a non-`main`
 /// base (here `staging`; this repo has no `main` branch at all — the
@@ -2485,9 +2448,6 @@ fn cas7efe_catch22_resolves_epic_not_main_and_proceeds() {
              old hardcoded fallback would misfire if it were still used"
     );
 
-    // The fix: resolve_close_parent_branch must select the epic
-    // branch, never guess "main", when the worktree store has
-    // nothing recorded (the common System-B factory-isolation shape).
     let resolved = resolve_close_parent_branch(None, Some("epic/foo".to_string()), None, p)
         .expect("explicit epic branch resolves");
     assert_eq!(
@@ -2500,12 +2460,6 @@ fn cas7efe_catch22_resolves_epic_not_main_and_proceeds() {
              correctly-resolved epic branch"
     );
 
-    // End to end: feeding the CORRECTLY resolved branch into the
-    // zero-commit gate must Proceed — no ZERO-COMMIT rejection after
-    // the supervisor did exactly what MERGE REQUIRED demanded. This
-    // is the assertion that fails before the cas-7efe fix (when
-    // exercised through the real close_ops.rs call sites, which used
-    // to feed a bare "main" here instead of `resolved`).
     let outcome = check_zero_commit_close(
         p,
         &resolved,
@@ -2524,10 +2478,6 @@ fn cas7efe_catch22_resolves_epic_not_main_and_proceeds() {
     );
 }
 
-/// Companion assertion: had the pre-fix code's "main" fallback still
-/// been wired into `check_zero_commit_close` for this same fixture,
-/// the close would have been wrongly rejected as ambiguous — pinning
-/// down exactly what the fix prevents.
 #[test]
 fn cas7efe_old_main_fallback_would_have_falsely_rejected() {
     let dir = tempfile::tempdir().unwrap();
@@ -2566,10 +2516,6 @@ fn cas7efe_old_main_fallback_would_have_falsely_rejected() {
     git(p, &["checkout", "-q", "factory/worker"]);
     git(p, &["reset", "--hard", "epic/foo"]);
 
-    // Simulating the OLD (pre-cas-7efe) resolution: no worktree_id,
-    // so the old code's `.unwrap_or_else(|| "main".to_string())`
-    // fired directly — this is that literal value, fed to the same
-    // gate the real call site used.
     let old_hardcoded_fallback = "main";
     let outcome = check_zero_commit_close(
         p,

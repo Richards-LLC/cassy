@@ -684,7 +684,6 @@ mod tests {
         ));
     }
 
-    /// Review 2: start must not clear a newer concurrent urgent halt gen.
     #[test]
     fn test_b269_start_does_not_clear_newer_halt_generation() {
         let clear_ceiling = 1_000u64;
@@ -740,7 +739,7 @@ mod tests {
     #[test]
     fn test_126b_close_guidance_without_awaiting_merge_task_not_exempt() {
         let close_text =
-            "task action=close id=cas-9999 reason=\"done\""; // cas-9999 not AwaitingMerge
+            "task action=close id=cas-9999 reason=\"done\"";
         // Referenced task is not among the AwaitingMerge ids.
         assert!(!is_merge_reclose_exempt_urgent(
             close_text,
@@ -872,8 +871,6 @@ mod tests {
             false,
         ));
     }
-
-    // --- cas-3894: InProgress carve-out --------------------------------
 
     /// AC1: the recorded deadlock shape — a worker's own `InProgress` task,
     /// halted by an unrelated urgent (checkpoint nudge / task briefing, not a

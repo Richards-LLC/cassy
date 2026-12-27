@@ -174,7 +174,6 @@ pub fn render_server_line(
     } else {
         " [private: dies with its worker]"
     };
-    // cas-5a88: the caller observes the process tree, so this stays pure.
     let descendant_count =
         if record.state == ServerState::Running && liveness == ServerLiveness::Live {
             live_descendants

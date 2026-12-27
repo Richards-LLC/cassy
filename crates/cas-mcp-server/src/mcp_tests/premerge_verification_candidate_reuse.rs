@@ -86,8 +86,6 @@ fn overlapping_code_still_holds_candidate_cas_e79d() {
   }
 }
 
-/// cas-bfa8: a train created on another machine exists only on origin
-/// until the first merge into it. Its first candidate must resolve.
 #[test]
 fn origin_only_train_resolves_on_the_first_candidate_cas_bfa8() {
     let dir = tempfile::tempdir().unwrap();
@@ -99,13 +97,11 @@ fn origin_only_train_resolves_on_the_first_candidate_cas_bfa8() {
     commit_file(&seed, "README.md", "base\n", "base");
     run(&seed, &["clone", "-q", "--bare", seed.to_str().unwrap(), origin.to_str().unwrap()]);
     run(&seed, &["clone", "-q", origin.to_str().unwrap(), repo.to_str().unwrap()]);
-    // The other machine creates the train after this clone was made.
     run(&seed, &["remote", "add", "origin", origin.to_str().unwrap()]);
     let train = commit_file(&seed, "train.md", "train\n", "train");
     run(&seed, &["push", "-q", "origin", "HEAD:refs/heads/epic/train"]);
     refresh_review_target(&repo, "epic/train").unwrap();
     assert_eq!(review_target(&repo, "epic/train").unwrap(), train);
-    // A local train that diverged from origin is still refused.
     run(&repo, &["switch", "-q", "-c", "epic/train", "main"]);
     commit_file(&repo, "local.md", "local\n", "local");
     let refused = refresh_review_target(&repo, "epic/train").unwrap_err();

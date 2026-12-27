@@ -246,7 +246,6 @@ impl CasService {
             .id
             .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, "id required"))?;
 
-        // Update helpful_count by fetching current and incrementing
         let show_resp = self.pattern_api_call("GET", &format!("/api/patterns/{id}"), None)?;
 
         let pattern = pattern_response_row(&show_resp)?;
@@ -319,9 +318,6 @@ impl CasService {
         )))
     }
 
-    // ========================================================================
-    // Team pattern suggestion operations
-    // ========================================================================
 
     pub(super) async fn team_suggestions(
         &self,
@@ -652,9 +648,6 @@ impl CasService {
         )))
     }
 
-    // ========================================================================
-    // Cloud API helper
-    // ========================================================================
 
     fn pattern_api_call(
         &self,
@@ -839,9 +832,6 @@ fn decode_pattern_create_response(response: ureq::Response) -> Result<serde_json
         .map_err(|_| uncertain("the response has no pattern ID"))
 }
 
-// ============================================================================
-// Formatting helpers
-// ============================================================================
 
 fn format_pattern(pattern: &serde_json::Value) -> String {
     let id = pattern.get("id").and_then(|v| v.as_str()).unwrap_or("?");

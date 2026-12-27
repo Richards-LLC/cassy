@@ -489,8 +489,6 @@ pub(super) fn run_epic_close_merge_gate_with_budget(
         )
     } else { String::new() };
     let statuses = collection.statuses;
-    // cas-7f60 (GH #1232): a lane the epic branch lacks is not stranded when
-    // the default branch already carries it, by ancestry or by patch.
     let landed_on_default =
         epic_autoclose::landed_on_default_notes(&statuses, parent_branch, repo_path);
     let stranded: Vec<&EpicChildBranchStatus> = statuses
@@ -567,11 +565,6 @@ pub(super) fn run_epic_close_merge_gate_with_budget(
             .iter()
             .chain(s.additional_factory_branches.iter())
         {
-            // cas-b192: NEVER print a merge instruction without first asking
-            // which way the branch's content points. A lane that is behind the
-            // target holds pre-refactor versions of files that have already
-            // shipped; merging it is a revert wearing a merge's clothes, and
-            // the operator reading this text is being told it is mandatory.
             let direction = s
                 .content_directions
                 .iter()
@@ -661,10 +654,6 @@ pub(super) fn run_epic_close_merge_gate_with_budget(
             }
         }
     }
-    // cas-b192: the headline and the per-child guidance must agree. When any
-    // branch's content was measured as already-landed or behind, telling the
-    // operator "each branch must be merged" is the destructive instruction
-    // itself — a supervisor at 05:45 follows the headline, not the footnotes.
     let (headline, closing_instruction, guidance_heading) = if any_merge_withheld {
         (
             "⚠️ EPIC CLOSE BLOCKED — DO NOT BLIND-MERGE",

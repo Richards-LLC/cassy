@@ -146,15 +146,6 @@ pub struct RememberRequest {
     pub personal: Option<bool>,
 }
 
-// ============================================================================
-// MemoryRememberResponse (cas-e382)
-//
-// Structured response returned by `mcp__cas__memory action=remember`. The
-// JSON payload is carried on `CallToolResult::structured_content` so that
-// agents can pattern-match on the tagged `status` field without parsing the
-// free-text message. A human-readable text block is also included for
-// legacy text-only clients.
-// ============================================================================
 
 /// Per-dimension overlap score breakdown returned inside `Blocked`.
 /// Mirrors [`cas_core::memory::DimensionScores`] but lives in the MCP

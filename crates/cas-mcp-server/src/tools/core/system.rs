@@ -106,9 +106,6 @@ fn format_index_counts(
 }
 
 impl CasCore {
-    // ========================================================================
-    // System Tools (5)
-    // ========================================================================
 
     /// Get session context
     pub async fn cas_context(
@@ -129,7 +126,6 @@ impl CasCore {
                 .context_limit()
         });
 
-        // Create a minimal HookInput for context building
         let hook_input = HookInput {
             model: None,
             from_model: None,
@@ -479,9 +475,6 @@ impl CasCore {
         )))
     }
 
-    // ========================================================================
-    // Additional Memory Tools
-    // ========================================================================
 
     /// Set memory tier
     pub async fn cas_set_tier(
@@ -508,9 +501,6 @@ impl CasCore {
         Ok(Self::success(format!("Set {} to {:?} tier", req.id, tier)))
     }
 
-    // ========================================================================
-    // Additional System Tools
-    // ========================================================================
 
     /// Run diagnostics
     pub async fn cas_doctor(&self) -> Result<CallToolResult, McpError> {
@@ -518,7 +508,6 @@ impl CasCore {
         let mut issues = Vec::new();
         let mut expected_index = StoreBackedIndexCounts::default();
 
-        // Check store
         match self.open_store() {
             Ok(store) => match store.list() {
                 Ok(entries) => {
@@ -544,7 +533,6 @@ impl CasCore {
             checks.push("Memory decay: last cycle unavailable (daemon not running)".to_string());
         }
 
-        // Check task store
         match self.open_task_store() {
             Ok(store) => match store.list(None) {
                 Ok(tasks) => {
@@ -559,7 +547,6 @@ impl CasCore {
             Err(e) => issues.push(format!("Task store open failed: {e}")),
         }
 
-        // Check rule store
         match self.open_rule_store() {
             Ok(store) => match store.list() {
                 Ok(rules) => {
@@ -574,7 +561,6 @@ impl CasCore {
             Err(e) => issues.push(format!("Rule store open failed: {e}")),
         }
 
-        // Check skill store
         match self.open_skill_store() {
             Ok(store) => match store.list(None) {
                 Ok(skills) => {
@@ -589,7 +575,6 @@ impl CasCore {
             Err(e) => issues.push(format!("Skill store open failed: {e}")),
         }
 
-        // Check search index
         match self.open_search_index() {
             Ok(search) => {
                 let mut indexed = StoreBackedIndexCounts::default();
@@ -672,7 +657,6 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let task_store = self.open_task_store()?;
 
-        // Get the task
         let task = task_store.get(&req.task_id).map_err(|e| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!("Task not found: {e}")),

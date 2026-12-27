@@ -287,9 +287,6 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     if git(&current.repository, &["merge-base", "--is-ancestor", &previous.head, &current.head]).is_err() {
         return Ok(full("source_scope_changed"));
     }
-    // GH #2930: a disjoint target advance merged into the branch puts target
-    // files in previous.head..current.head. The delta is only the paths the
-    // delivery itself changed in either round; owned paths are all UTF-8.
     let owned: std::collections::BTreeSet<&str> =
         previous.files.iter().chain(&current.files).map(String::as_str).collect();
     let changed: Vec<String> = changed_paths(&current.repository, &previous.head, &current.head)?

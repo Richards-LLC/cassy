@@ -47,7 +47,6 @@ fn repo_with_upstream_commit() -> (tempfile::TempDir, std::path::PathBuf) {
     (temp, repo)
 }
 
-// ---- gate decisions (pure) --------------------------------------------
 
 #[test]
 fn dirty_worktree_is_skipped_without_force() {
@@ -102,7 +101,6 @@ fn clean_idle_worktree_proceeds() {
     );
 }
 
-// ---- branch affinity (cas-5884, pure) ---------------------------------
 
 #[test]
 fn standalone_worker_is_skipped_by_an_epic_wide_sweep() {
@@ -276,7 +274,6 @@ fn branch_refs_normalize_across_remote_and_fully_qualified_forms() {
     assert_eq!(normalize_branch_ref("  main  "), "main");
 }
 
-// ---- git-level behaviour ----------------------------------------------
 
 #[test]
 fn dirty_count_and_rebase_probe_read_real_worktree_state() {

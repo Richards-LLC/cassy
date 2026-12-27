@@ -268,9 +268,6 @@ impl CasService {
             },
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-        // Find or file (cas-7823, cas-5edc): a finding whose wrong output an
-        // open issue or task already records adds its evidence and a +1 there
-        // and returns that identity instead of opening a twin.
         if let Some(origin) = finding_origin.as_deref()
             && let Some(fingerprint) = req
                 .repro
@@ -514,7 +511,6 @@ impl CasService {
             notes: notes_with_repro(req.notes, req.repro.as_deref(), req.affected.as_deref()),
             priority: req.priority,
             labels: req.labels,
-            // cas-d45f (GH #98): blocked_by used to be dropped on the floor here.
             blocked_by: req.blocked_by,
             description: req.description,
             design: req.design,
@@ -564,10 +560,6 @@ impl CasService {
     pub(super) async fn task_close(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
         use crate::tools::TaskCloseRequest;
         let inline_external_ref = req.external_ref.clone();
-        // cas-099d, recurring after GH #272/#294/#304/#333: the unified
-        // request schema accepts execution_note on close, so dropping it here
-        // made the documented no-code escape discoverable only after exact
-        // verification had locked the ordinary update path.
         let inline_execution_note = req.execution_note.clone();
         let evidence_only = req.evidence_only.unwrap_or(false).then(|| {
             crate::tools::EvidenceOnlyCloseRequest {
@@ -583,8 +575,6 @@ impl CasService {
         });
         let inner_req = TaskCloseRequest {
             no_delivery: req.no_delivery,
-            // cas-b192: forwarded, not dropped — this is the only path by which
-            // the unified `task` tool can reach the epic close override.
             stranded_branch_override: req.stranded_branch_override,
             id: req.id.ok_or_else(|| self.missing_id("task", "close"))?,
             reason: req.reason.or(req.notes),
@@ -592,8 +582,6 @@ impl CasService {
             search_manifest: req.search_manifest,
             commit_receipt: req.commit_receipt,
         };
-        // cas-3b81 (GH #1142): the close is synchronous Git/SQLite work; keep
-        // it off the runtime workers so parallel closes cannot starve them.
         let core = self.inner.clone();
         let completion_receipt = req.completion_receipt;
         let external_verification_receipt = req.external_verification_receipt;
@@ -1112,14 +1100,11 @@ impl CasService {
             .search_unified(&opts)
             .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, format!("Search failed: {e}")))?;
 
-        // Filter by threshold
         let similar: Vec<_> = results
             .into_iter()
             .filter(|r| r.score >= threshold as f64)
             .collect();
 
-        // cas-f0a1: candidates are matched too, so a repeat observation
-        // counts against the lesson it repeats instead of starting over.
         let candidates = cas_store::similar_rule_candidates(&self.inner.cas_root, &content)
             .unwrap_or_else(|error| {
                 tracing::warn!(%error, "Failed to read similar rule candidates");
@@ -1171,7 +1156,6 @@ impl CasService {
                 result.score * 100.0
             ));
 
-            // Fetch actual rule content
             if let Ok(rule) = rule_store.get(&result.id) {
                 let preview: String = rule.content.chars().take(200).collect();
                 let ellipsis = if rule.content.len() > 200 { "..." } else { "" };

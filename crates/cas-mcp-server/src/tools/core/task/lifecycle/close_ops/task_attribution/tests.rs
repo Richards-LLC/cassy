@@ -1053,9 +1053,6 @@ fn the_delivery_base_is_the_first_parent_of_the_earliest_task_commit() {
 
 #[test]
 fn the_delivery_base_survives_a_merge_into_the_target_before_close() {
-    // cas-9c1e: the exact shape that made the close gate unsatisfiable.
-    // `merge-base(HEAD, main)` becomes the delivery commit once the
-    // supervisor merges, which would leave an empty proof surface.
     let dir = fixture();
     let p = dir.path();
     let parent = git(p, &["rev-parse", "HEAD"]);
@@ -1111,12 +1108,6 @@ fn qa_attribution_ignores_incoming_merge_and_whitespace_only_vue_gh_1037() {
         &["merge", "-q", "--no-ff", "-m", "sync staging", "main"],
     );
     let merge_tip = git(repo, &["rev-parse", "HEAD"]);
-    // GH #1037 and cas-2664 (7) state the same fact from two gates:
-    // `incoming.vue` reached the lane through a merge of the target, so
-    // it is target content, not this task's delivery. QA must not demand
-    // evidence for it (#1037), and proof/attribution must not charge it
-    // to the task (cas-2664). This assertion used to pin the raw-path
-    // behaviour that predates cas-2664; both views now exclude it.
     assert!(
         !paths(repo, "main", &window(), Some(&merge_tip))
             .unwrap()
@@ -1205,7 +1196,6 @@ fn crate_names_are_not_foreign_task_ids() {
         "fix cas-cli build and cas-core integration",
     );
     commit(p, "foreign.rs", "foreign\n", "cas-a1b2: unrelated task");
-    // cas-26d0: squash PR numbers must not hide earlier trailing task tags.
     let squashed = commit(p, "squashed.rs", "foreign\n", "fix: unrelated delivery (cas-a1b2) (#123)");
     let bracketed = commit(p, "bracketed.rs", "foreign\n", "fix: unrelated delivery [cas-a1b2] (#124)");
     commit(
@@ -1317,8 +1307,6 @@ fn cancelled_delivery_transfers_only_to_its_successor_cas_aacc() {
         });
         previous.deliverables.work_target = Some(cas_types::WorkTarget { repo_selector: repo_selector.into(), target_branch: "main".into() });
         previous.deliverables.historical_factory_branch_anchors = vec![port.clone()];
-        // The incident's invalid old start boundary cannot be reused as
-        // the successor's boundary or prevent exact-receipt handoff.
         previous.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
             work_target: target.clone(), assignee: "old".into(), branch: "factory/old-cas-aaaa".into(), base_sha: "a".repeat(40),
         });

@@ -233,8 +233,6 @@ fn a_restarted_supervisor_keeps_the_epics_its_predecessor_owned_cas_fe25() {
     next.machine_id = old.machine_id.clone();
     agents.register(&next).unwrap();
 
-    // cas-3472: the successor never claimed the handoff; the ended session is
-    // evidence by itself, on this machine, while nothing live answers to it.
     let core = CasCore::with_daemon(dir.path().to_path_buf(), None, None);
     let evidence = core.ended_owner_evidence(&next, "old-id").expect("the ended predecessor");
     assert!(evidence.contains("old-sup"), "{evidence}");
@@ -363,8 +361,6 @@ esac
     store.init().unwrap();
     let agents = open_agent_store(&cas_dir).unwrap();
     agents.init().unwrap();
-    // cas-3472: the owner's session ended, so the registry dropped its row and
-    // left only the session-end receipt. The live supervisor never claimed it.
     let dead = Agent::new_with_role("old-sup-id".into(), "old-sup".into(), AgentRole::Supervisor);
     agents.register(&dead).unwrap();
     cas_store::SqliteAgentStore::open(&cas_dir).unwrap().record_session_end(&dead.id, Some("exit")).unwrap();
@@ -633,7 +629,6 @@ async fn tracking_only_epic_closes_without_receipt_and_pins_ci_to_child_landing_
         let moved_tip = resolve_branch_sha(p, "refs/remotes/origin/main").unwrap();
         assert_ne!(landing, moved_tip);
 
-        // Unmerged commit used to verify explicit commit_receipt fails closed.
         let unmerged_receipt = if explicit_receipt {
             git(p, &["checkout", "-q", "-b", "probe/unmerged-receipt"]);
             commit_file(p, "unmerged_receipt.rs");

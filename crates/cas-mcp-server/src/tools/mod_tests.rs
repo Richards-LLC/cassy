@@ -8,9 +8,6 @@ mod tests {
     use crate::bounded_process::Command;
     use tempfile::TempDir;
 
-    // ========================================================================
-    // cas-06f9 (GH #104): honest truncation + priority-first default
-    // ========================================================================
 
     /// Unspecified sort means priority order on the ready/blocked surface.
     /// `TaskSortOptions`' own default is Created, which is incidental ordering
@@ -62,9 +59,6 @@ mod tests {
         assert!(truncated_list_footer(0, 0).is_empty());
     }
 
-    // ========================================================================
-    // truncate_str Tests
-    // ========================================================================
 
     #[test]
     fn truncate_str_handles_unicode_boundary() {
@@ -77,9 +71,6 @@ mod tests {
         assert_eq!(truncate_str("short", 10), "short");
     }
 
-    // ========================================================================
-    // Assignment freshness sync-ref resolution (cas-44e9)
-    // ========================================================================
 
     #[test]
     fn resolve_staleness_preferred_wins_over_upstream_and_default() {
@@ -94,8 +85,6 @@ mod tests {
 
     #[test]
     fn resolve_staleness_preferred_wins_even_when_two_epics_would_exist() {
-        // Regression: old code listed epic/* and took .last() — wrong under multi-epic.
-        // Preferred (task parent epic A) must always win; never invent from listing.
         let got = resolve_staleness_sync_ref(
             Some("epic/a-first"),
             "factory/hv-scope",
@@ -195,13 +184,6 @@ mod tests {
         assert!(check_worktree_staleness("/nonexistent/worktree/path", Some("epic/a")).is_none());
     }
 
-    // -----------------------------------------------------------------------
-    // cas-f8bc (GH #106): behindness must count only commits whose CONTENT the
-    // worktree lacks. Counting the merge of the worker's own landed lane made
-    // assignment refuse a worker for being "behind" its own work, and that
-    // refused assignment was the prerequisite for the merge that would clear
-    // it — a closed loop.
-    // -----------------------------------------------------------------------
 
     fn commit_file(p: &std::path::Path, name: &str, body: &str) {
         std::fs::write(p.join(name), body).unwrap();

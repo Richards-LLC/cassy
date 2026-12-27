@@ -196,8 +196,6 @@ pub(crate) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()
     };
     let mut daemon = None;
     if !standby {
-        // Initial startup retains the eager store/schema checks and readiness
-        // banner even before a client sends initialize. Replacements stay inert.
         daemon = match switchable.activate(prepare()).await {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -259,8 +257,6 @@ pub(crate) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()
     };
     cancel.cancel();
     if let Some(daemon) = daemon { daemon.shutdown(); }
-    // Retirement is a transport replacement, never a session shutdown.
-    // A rejected standby also never owned the session's task leases.
     if !retire && switchable.active.get().is_some()
         && !crate::daemon::pid_alive(front_pid)
         && !super::runtime::live_factory_worker_harness(harness_pid, harness_starttime)
@@ -272,8 +268,6 @@ pub(crate) async fn run(fd: i32, standby: bool, hooks: ServerHooks) -> Result<()
     Ok(())
 }
 
-// The front is gone, so only this backend's recorded process lifetime can
-// identify the session that cleanup may release.
 fn owns_orphaned_backend(root: &Path, front_pid: u32) -> bool {
     super::front::reported_state(root, front_pid).is_some_and(|state| {
         state.backend_pid == std::process::id()

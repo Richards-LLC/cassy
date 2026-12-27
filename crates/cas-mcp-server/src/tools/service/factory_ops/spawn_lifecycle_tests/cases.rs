@@ -449,7 +449,6 @@ fn preassigned_task_is_shown() {
     assert!(out.contains("cas-1234"), "{out}");
 }
 
-// ===== GH #67: the roster names the assignment =====
 
 /// An in-progress assignment is named on the worker's own row, so a
 /// supervisor never has to open the task store or the worktree to learn

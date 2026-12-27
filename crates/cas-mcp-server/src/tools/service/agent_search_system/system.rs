@@ -285,7 +285,6 @@ fn current_factory_task_id(core: &crate::server::CasCore) -> Result<String, Stri
 
 fn filing_failure_reason(error: &str, task_identity_warning: Option<&str>) -> String {
     let safe_error = redact_known_credentials(error);
-    // cas-be96: a rate-limit refusal or backoff is not a credential failure.
     if crate::gh_budget::names_rate_limit(&safe_error) {
         let mut reason = format!(
             "GitHub filing failed: {safe_error}\nGitHub rate limit: the request was held by the \
@@ -387,8 +386,6 @@ fn parse_proxy_health_cache(json: &str) -> serde_json::Result<serde_json::Value>
         .and_then(serde_json::to_value)
 }
 
-// cas-1b94: the supervisor-only MCP rule lives in `config::operator_policy`,
-// shared with the `cas mcp` CLI and the PreToolUse hook.
 #[cfg(feature = "mcp-proxy")]
 use crate::config::operator_policy::{
     supervisor_only_mcp_names as supervisor_only_mcp,
@@ -691,7 +688,6 @@ impl CasService {
         let title = req.title.ok_or_else(|| {
             Self::error(ErrorCode::INVALID_PARAMS, "title required for bug report")
         })?;
-        // cas-e06d: `actual` carries the refusal; reproduction steps are optional.
         let description = req.description.unwrap_or_else(|| "Not specified".to_string());
 
         let home = std::env::var("HOME").unwrap_or_default();
@@ -848,7 +844,6 @@ impl CasService {
                 )));
             }
         };
-        // cas-87a2: filing on the Cassy tracker is the friction-ledger write.
         crate::quality_ledger::issue_filed(
             &self.inner.cas_root,
             &outcome.url,
@@ -868,9 +863,6 @@ impl CasService {
         )))
     }
 
-    // ========================================================================
-    // Proxy Management Actions (requires mcp-proxy feature)
-    // ========================================================================
 
     #[cfg(feature = "mcp-proxy")]
     pub(in crate::tools::service) async fn system_proxy_add(
@@ -942,7 +934,6 @@ impl CasService {
             }
         };
 
-        // cas-1a9d: a flag or URL scheme as the stdio command never spawns.
         if let Some(refusal) = server_config.refusal() {
             return Err(Self::error(ErrorCode::INVALID_PARAMS, refusal));
         }
@@ -1383,7 +1374,6 @@ mod tests {
         assert!(report.contains("GH_TOKEN") && report.contains("GITHUB_TOKEN"));
         assert!(!report.contains("ghp_private-token-value"));
         assert!(!report.contains("private-token-value"));
-        // cas-be96: the backoff refusal is not blamed on the credential.
         let held = filing_failure_reason(
             "GitHub rate-limit backoff: not sent; Cassy retries GitHub in 109s (after a rate-limit response on this machine)",
             None,

@@ -164,8 +164,6 @@ impl CasCore {
             .as_deref()
             .expect("missing receipt list checked reference")
             .trim();
-        // cas-3d72: this declaration belongs only to the successful evidence
-        // disposition. Negative-result references retain their exact grammar.
         let validation_reference = if flag == "evidence_only"
             && let Some(proof) = reference.strip_prefix("never-merge:")
         {
@@ -282,8 +280,6 @@ impl CasCore {
                 ),
                 None => resolve_system_b_worktree_path(&self.cas_root, assignee),
             });
-        // cas-43d2: with no worktree for the worker, close gates run in the
-        // project root; say so, since a removed worktree looks the same.
         if system_a.is_none() && system_b.is_none() && let Some(assignee) = task.assignee.as_deref() {
             tracing::info!(
                 task_id = %task.id, %assignee,
@@ -306,8 +302,6 @@ impl CasCore {
             validate_pre_close_worktree(&worktree.path, expected, Some(&worktree.branch))
                 .map_err(|error| crate::gates::tag("G-40", error.to_string()))?;
             if let Some(assignee) = task.assignee.as_deref() {
-                // cas-8606 follow-through: any of the worker's own branches,
-                // including a per-task branch, as on the System-B path.
                 let expected_branch = system_b_expected_branch(
                     assignee,
                     crate::factory_isolation::branch_at(&worktree.path).as_deref(),
@@ -398,9 +392,6 @@ impl CasCore {
                 .num_minutes()
         };
 
-        // 1) Lease-based path. TaskLease.agent_id always holds the real
-        //    session id, so this survives the name-vs-id mismatch that
-        //    broke the pre-cas-3bd4 path.
         if let Ok(Some(lease)) = agent_store.get_lease(&task.id) {
             if lease.is_valid() {
                 if let Ok(agent) = agent_store.get(&lease.agent_id) {
@@ -496,8 +487,6 @@ impl CasCore {
             )
         })?;
         if task.status == TaskStatus::Cancelled {
-            // cas-54b0: a runtime before cas-7877 cancelled QA work items
-            // without withdrawing their rounds. A retry repairs that.
             let recorded = task
                 .close_reason
                 .clone()
@@ -574,10 +563,6 @@ impl CasCore {
         crate::worker_lifecycle::retire_after_delivery(&self.cas_root, &task.id)
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
 
-        // cas-7877: cancelling a QA work item is the supervisor deciding the
-        // review will not happen. Withdraw its round too, so the delivery is
-        // no longer gated on it and the next park does not re-open it.
-        // cas-54b0: the round's own link decides, not the item's label.
         let qa_withdrawn = self.withdraw_round_of_cancelled_qa_task(&task.id, reason, now);
 
         let pointer = superseded_by
@@ -670,11 +655,6 @@ impl CasCore {
             && !already_reopened
             && !matches!(task.status, TaskStatus::AwaitingMerge | TaskStatus::Blocked)
         {
-            // cas-7305: an in-progress task has no park to decline. Its proof
-            // invalidation, anchor clearing and repair round all bind to one,
-            // and the worker already holds the task. Returning the findings
-            // is a decision note plus a wake to the assignee; a pushed PR is
-            // closed on its host. Both calls are replayable lines.
             let mut message = format!(
                 "task request_changes rejected: {} is {} rather than awaiting_merge or blocked. This action declines a recorded parked delivery.",
                 task.id, task.status
@@ -744,8 +724,6 @@ impl CasCore {
                     work_target.target_branch,
                     req.reason.trim(),
                 ));
-                // The syncing wrapper implements only the guarded update; the
-                // receipt variant refused every logged-in supervisor (cas-8144).
                 task_store.update_if_current(&granted, &task)
                     .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS,
                         format!("task merge source authorization rejected: {error}")))?;
@@ -755,10 +733,6 @@ impl CasCore {
                 task.id, source_commits.join(", "), task.status
             )));
         }
-        // cas-6ef5: an already-reopened delivery (auto-returned after rejection
-        // or returned by an earlier request_changes) accepts idempotent
-        // request_changes without advancing the cycle, clearing leases, or
-        // fabricating a second rejection.
         if already_reopened {
             super::super::super::repeat_review::refuse_past_limit(&self.cas_root, &task.id)?;
             let outcome = cas_store::record_changes_for_reopened_task(
@@ -876,7 +850,6 @@ impl CasCore {
             .map(|error| format!(" Cloud sync of this verdict failed ({error}); peer machines will not see it until the task's next write."))
             .unwrap_or_default();
 
-        // cas-cff4: tell the assignee, and report what was actually sent.
         let assignee = task.assignee.as_deref().unwrap_or("unassigned");
         let notice = task_store
             .get(&task.id)

@@ -625,9 +625,6 @@ pub(super) fn format_priority_worker_status_alert(
                     task_id, elapsed, threshold,
                 ));
             }
-            // cas-f08d (GH #147): quiet WITH a live reminder and nothing
-            // unread is the mandated wait, not an absence of news — name the
-            // reminder that will end it instead of hedging.
             if let Some(wait) = reminder_wait {
                 return Some(format_reminder_wait_status(last_activity, wait));
             }

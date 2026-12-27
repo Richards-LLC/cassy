@@ -40,9 +40,6 @@ impl CasCore {
                 external_verification_receipt, negative_result, evidence_only,
                 inline_external_ref, inline_execution_note, operator_decision)
         });
-        // This operation is thread-local: scope each poll, never an await
-        // that could resume on another executor thread. The ancestry memo
-        // (cas-9184) is carried between polls and installed within each.
         let ancestry = crate::git_evidence::ReadMemo::default();
         let mut result = std::future::poll_fn(|cx| {
             let _operation = cas_store::shared_db::connection_operation("close");
@@ -163,9 +160,6 @@ impl CasCore {
             // An override use appends an audit note; do not overwrite it later.
             task = task_store.get(&req.id).map_err(|e|Self::error(ErrorCode::INTERNAL_ERROR,e.to_string()))?;
         }
-        // cas-c202: the row every gate below is evaluated against. The terminal
-        // write refuses if another actor reopened the task or corrected its
-        // proof scope meanwhile, instead of writing this copy back over it.
         let close_snapshot = task.clone();
         // Track only this request's unpersisted suffix. Stored history may be
         // rewritten (for example to correct provenance) while gates run.
@@ -174,14 +168,6 @@ impl CasCore {
             close_notes.record(&mut task, &note);
         }
 
-        // GH #886: local `blocks` edges no longer serialize task start, but
-        // they remain a close/merge gate. Check before any close disposition,
-        // verification dispatch, or completion-receipt projection so every
-        // close path (including awaiting-merge re-close) observes the same
-        // invariant. Terminal tasks retain their existing idempotent close
-        // behavior even if a dependency was added after they closed.
-        // cas-4b22: a blocker whose own delivery is already on its target has
-        // shipped; only its bookkeeping close is missing, so it no longer holds.
         if !task.is_terminal() {
             let mut held = Vec::new();
             for blocker in super::super::super::open_blocker_ids(task_store.as_ref(), &req.id)? {
@@ -212,8 +198,6 @@ impl CasCore {
             return Ok(Self::tool_error(message));
         }
         // gate[G-164 close-after-merge integrity]: Operator recovery decision for a contained historical delivery
-        // GH #2270: the operator's recorded batch decision, not a per-task
-        // override, authorizes this recovery. The containment proof runs later.
         let operator_recovery = match operator_decision.as_deref() {
             None => None,
             Some(id) => {
@@ -256,11 +240,6 @@ impl CasCore {
             }
         }
 
-        // cas-6c50 / GH #243: a measured negative result is a completed
-        // outcome, not a delivery waiting to merge and not a changes request.
-        // Validate its supervisor authority and all three receipts before any
-        // close projection. Ordinary requests take the `None` path and retain
-        // the existing gate sequence and response text unchanged.
         if evidence_only.is_some() && (negative_result.is_some()
             || completion_receipt.is_some() || external_verification_receipt.is_some()
             || task.task_type == TaskType::Gate || task.task_type == TaskType::Epic)
@@ -367,9 +346,6 @@ impl CasCore {
             Err(message) => return Ok(Self::tool_error(crate::gates::tag("G-27", message))),
         };
 
-        // cas-6d0b / cas-b269: short-circuit already-Closed before
-        // merge/review/verification gates. Do not re-success, overwrite
-        // closed_at, or demand CODE_REVIEW_REQUIRED.
         if super::super::stale_close_guard::is_terminal_closed(task.status)
             || task.status == TaskStatus::Closed
         {
@@ -389,8 +365,6 @@ impl CasCore {
             close_disposition.requires_delivery_gates() && task.task_type != TaskType::Epic;
         let mut gate_refusals = Vec::new();
 
-        // GH #1235: a reported/future proof is not completed evidence merely
-        // because verification is disabled or another gate approves the task.
         if let Some(reason) = req.reason.as_deref() {
             let receipt_root = self
                 .resolve_worker_worktree_path(&task, None)
@@ -410,12 +384,6 @@ impl CasCore {
             }
         }
 
-        // cas-099d, recurring after GH #272/#294/#304/#333: close-time
-        // no-code intent is delivery metadata, not a separate task-scope edit.
-        // Validate the bounded correction and its paired proof before any
-        // verification dispatch or task projection can lock partial metadata.
-        // An already-approved task with no stored methodology can still apply
-        // the pair atomically in its final close write.
         if close_disposition.requires_delivery_gates()
             && let Err(message) = prepare_no_code_close_metadata(
                 &mut task,
@@ -447,9 +415,6 @@ impl CasCore {
         }
 
         // gate[G-35 park as-of]: Shipped-timeout waiver
-        // cas-4b22: supervisor policy. Shipped work may pass a timed-out
-        // verifier dispatch only on a supervisor_override close whose reason
-        // names that dispatch. Ordinary closes keep every timeout.
         let shipped_timeout_waiver = (supervisor_override
             && !report_covered
             && close_disposition.requires_delivery_gates())
@@ -548,11 +513,6 @@ impl CasCore {
                             crate::harness_policy::is_worker_from_env(),
                         )))));
                     }
-                    // cas-5c33: a dispatch whose bound proof no longer holds
-                    // can never be resolved — `verification action=add`
-                    // refuses it — so replaying its id wedges the task
-                    // forever. Retire it here and fall through to mint a
-                    // fresh cycle bound to the current state.
                     if let Some(repository) = dispatch.repository.as_ref()
                         && let Err(drift) = crate::tools::core::task::lifecycle::repository_proof::verify_repository_proof(
                             repository,
@@ -625,29 +585,9 @@ impl CasCore {
             }
         }
 
-        // cas-b269/cas-85fd: urgent stop sets halt_task_work; block close
-        // until the worker answers that exchange (or starts a new task).
-        //
-        // cas-60393 (AwaitingMerge) + cas-3894 (widened to InProgress): a
-        // pre-existing halt armed by an EARLIER, unrelated urgent stop must
-        // not obstruct re-close of the caller's OWN task. cas-a844 now lets
-        // AwaitingMerge restart and clear the halt, but forcing that redundant
-        // state transition complicates the merge hand-off. InProgress can hit
-        // a genuine *mutual* deadlock, because the documented escape
-        // ("start a new task") is itself refused by the verification jail
-        // until this very task is closed. The exemption only skips *this*
-        // check; the merge/verification/review gates below remain fully
-        // authoritative, so a task whose work is not actually done yet still
-        // bounces on those, exactly as before. Halt continues to block close
-        // for every task/status/assignee the caller does not own as
-        // AwaitingMerge or InProgress.
         if let Ok(agent_id) = self.get_agent_id() {
             if let Ok(agent_store) = self.open_agent_store() {
                 if let Ok(mut agent) = agent_store.get(&agent_id) {
-                    // cas-1145: a halt bound to a task id that was never
-                    // created must not strand a healthy worker at close. Keep
-                    // the metadata update durable before using the cleared
-                    // view for this gate; update failure remains fail-closed.
                     let mut cleared_metadata = agent.metadata.clone();
                     match super::super::stale_close_guard::clear_missing_task_halt(
                         &mut cleared_metadata,
@@ -700,17 +640,6 @@ impl CasCore {
             }
         }
 
-        // cas-9fff: refuse silent cross-session epic close when
-        // epic_verification_owner is set. Fail closed: unknown caller
-        // identity is a rejection (not a fall-through). Callers who need
-        // to take over must update epic_verification_owner first (or act
-        // as the owner). Prevents a mis-routed director completion prompt
-        // from racing the owning supervisor on `task close`.
-        // The stranded-branch override can carry a branch verdict for every
-        // child in a large epic. Keep that audit payload out of the close
-        // critical path: the compact closed row is the durable outcome the
-        // caller needs before its MCP deadline, and the full narrative is
-        // appended from a detached task after that row commits.
         let mut deferred_epic_override_note = None;
         let mut epic_issue_warning = String::new();
         if task.task_type == TaskType::Epic {
@@ -745,32 +674,8 @@ impl CasCore {
             }
         }
 
-        // cas-6538 (EPIC cas-1255 — per-task depth speed mode): a `depth=light`
-        // task is the feel-driven, fast-iteration path. The close gate skips
-        // the verification jail (no `task-verifier` dispatch /
-        // `pending_verification` arming). The skip is recorded
-        // as a decision note on the task (see `light_skip_decision_note`) so
-        // the bypass is auditable.
-        //
-        // REGRESSION GUARD: this flag is the *only* condition that diverges
-        // light from today's behavior. `Deep`/unset rows read back as `Deep`
-        // (NULL→Deep, see cas-0344), so every existing close path is byte-for-
-        // byte unchanged unless the task was explicitly created `depth=light`.
-        //
-        // SCOPE: the light skip deliberately does NOT touch the data-state
-        // guards (merge-state cas-95ce/cas-762e, uncommitted-work cas-895d,
-        // additive-only cas-bc1b). Those verify the work
-        // physically exists / is merged — orthogonal to review rigor — and a
-        // light task must still satisfy them. It also does not interact with
-        // supervisor_override, which is reserved for the documented
-        // verification and tmpfs-proof exceptions.
         let depth_light = task.depth == crate::types::TaskDepth::Light;
 
-        // cas-ede8: every factory merge-enforcement gate must bind to the same
-        // verified repository. `cas_root.parent()` is only correct for the
-        // conventional `<repo>/.cas` layout; nested/custom Cassy roots otherwise
-        // make the gates query a non-repository and silently proceed.
-        //
         // Cassy also supports non-git stores (including verification-only MCP
         // usage) that never enter factory merge enforcement. Preserve that
         // behavior outside factory mode; once factory enforcement is active,
@@ -817,8 +722,6 @@ impl CasCore {
         {
             context.target_branch = target;
         }
-        // GH #2307: a child whose epic target is retired closes against the
-        // trunk that already carries its receipt; the persisted target stays.
         if task.task_type != TaskType::Epic
             && task.delivery_mode != cas_types::DeliveryMode::LocalMerge
             && let Some(context) = declared_repo_context.as_mut()
@@ -937,19 +840,6 @@ impl CasCore {
             );
         }
 
-        // Resolve the worker checkout before the branch target so a degraded
-        // close (where Cassy's own root is not inside a repository) can still
-        // discover the standalone task's configured or detected trunk from
-        // the task-owned System-A/System-B worktree.
-        // Gates close as supervisor-authored Decisions, not worker deliveries.
-        // Do not resolve or validate an assigned worker checkout for this
-        // disposition: a detached, stale, or already-retired worker worktree
-        // must not make the supervisor's recorded decision unclosable. Worker
-        // delivery dispositions retain the resolution and branch gate below.
-        // cas-46c2: once the immutable parked SHA is already on the declared
-        // target, a supervisor's override close concerns that merged delivery.
-        // The assignee may now be on another task's branch in the same
-        // checkout; validating its current branch would reject the old task.
         let supervisor_closing_merged_anchor = declared_repo_context.as_ref().is_some_and(|context| {
             supervisor_merged_anchor_close(
                 supervisor_override,
@@ -958,11 +848,6 @@ impl CasCore {
                 &context.target_branch,
             )
         });
-        // cas-258f: an authenticated supervisor's explicit merged receipt
-        // identifies this delivery independently of the assignee's mutable
-        // checkout. This is repository evidence, not a review-gate waiver:
-        // no supervisor_override is needed, and every normal close gate still
-        // runs. Workers and unknown/stale callers retain checkout validation.
         let supervisor_closing_merged_receipt = req
             .commit_receipt
             .as_deref()
@@ -972,10 +857,6 @@ impl CasCore {
                 fetch_parent_branch_best_effort(&context.repo_root, &context.target_branch);
                 receipt_is_on_target(context, receipt)
             });
-        // cas-9ffa: after request_changes a retired implementer's checkout
-        // can belong to another task. A live supervisor may recover the
-        // exact pushed correction through its declared WorkTarget instead.
-        // This identifies code to lint/park; it never proves integration.
         let retired_receipt = if supervisor_override
             && published_delivery.is_none()
             && !supervisor_closing_merged_receipt
@@ -1025,16 +906,6 @@ impl CasCore {
                 .unwrap_or_else(|| close_project_root.clone())
         };
 
-        // cas-e74c: resolve the work-cycle identity before the later
-        // delivery/review gates. cas-a699 needs the same current-cycle
-        // boundary used by the delivery and verification gates below.
-        // GH #1370: absence must use this task's actual start source, just
-        // as branch resolution does for legacy starts recorded before the
-        // worker switched away from an earlier parked delivery (GH #1353).
-        // A derived ref is not authority: first prove that neither local
-        // nor origin recorded source holds this task's or unnamed work.
-        // Keep the durable start untouched and use this view only for the
-        // explicit no_delivery attempt, in both attribution and measurement.
         let no_delivery_task = no_delivery_declared.then(|| {
             let mut measured = task.clone();
             if let Some(start) = measured.deliverables.factory_branch_start.as_mut()
@@ -1112,8 +983,6 @@ impl CasCore {
                 &lease_history,
                 task_commit_identity.clone(),
             );
-            // GH #2270: an operator recovery decision authorizes only a
-            // reviewed drop; the drop proof itself still runs.
             if supervisor_override || operator_recovery.as_ref().is_some_and(|decision| decision.waives("G-56"))
                 && req.reason.as_deref().is_some_and(|reason| reviewed_delivery_drop_reason(Some(reason)).is_some())
             {
@@ -1122,12 +991,7 @@ impl CasCore {
             (Some(window), has_recorded_boundary)
         };
 
-        // cas-7f60: set when the epic's branch is gone and its children were
-        // proven on the default branch; that branch's tip then stands in for
-        // the hand-supplied commit_receipt the delivery-tip gate needs.
         let mut gone_epic_branch_receipt: Option<String> = None;
-        // cas-c46f: when that tip only stands in, the children's anchors are
-        // the deliveries the epic's CI proof must contain.
         let mut epic_ci_deliveries: Vec<String> = Vec::new();
         let mut published_epic_proof = None;
         let mut epic_squash_target = None;
@@ -1208,14 +1072,6 @@ impl CasCore {
                 ))))));
             }
 
-            // cas-8f8f: per-child factory-branch merge-state guard for
-            // epic close. The check above (`check_unmerged_epic_branches`)
-            // operates on the epic's own branch namespace; this gate
-            // walks every child task's `factory/<assignee>` branch and
-            // rejects when any has stranded commits relative to the
-            // epic branch. Bypass-immune (data-state guard, not a
-            // review gate). Diagnostic surface for in-flight queries
-            // is `mcp__cas__factory action=epic_status id=<epic>`.
             let subtasks = if crate::qa_batch::release_close::parent_authority(&self.cas_root, &task.id).is_some() {
                 subtasks.into_iter().map(|mut child| {
                     if let Some(target) = child.deliverables.work_target.as_mut() { target.target_branch = target_branch.clone(); }
@@ -1236,9 +1092,6 @@ impl CasCore {
             .filter(|row| row.verification_type == VerificationType::Epic && row.status == VerificationStatus::Approved)
             .map(|row| row.id);
             ops_only_epic_note = ops_only_epic_close_note(&task, &subtasks, approved_epic_verdict.as_deref());
-            // cas-9452: closed children prove the content reached the epic
-            // branch, not the default branch. Release closes carry their own
-            // batch receipt, so only a close outside one is measured here.
             let unshipped = if crate::qa_batch::release_close::target(&self.cas_root, &task.id).is_none() {
                 let task = recovered_epic.as_ref().unwrap_or(&task);
                 let destination = declared_repo_context.as_ref().map(|context| context.target_branch.as_str());
@@ -1279,11 +1132,6 @@ impl CasCore {
                 EpicCloseGateOutcome::ProceedWithNote(note) => {
                     close_notes.record(&mut task, &note);
                 }
-                // cas-b412: the store fact "every child is terminal" is
-                // cheap and checked first. Only then may a live supervisor
-                // (authenticated by validate_supervisor_override above) waive
-                // the children the budget left unproven. Measured stranded
-                // children never reach this arm; they reject below.
                 EpicCloseGateOutcome::Incomplete(msg)
                     if supervisor_override
                         && req.stranded_branch_override.is_none()
@@ -1300,14 +1148,6 @@ impl CasCore {
                     ));
                 }
                 EpicCloseGateOutcome::Reject(msg) | EpicCloseGateOutcome::Incomplete(msg) => {
-                    // cas-b192: the gate is legitimately unsatisfiable for an
-                    // epic whose lanes all landed by squash and were then
-                    // refactored. Without a designed door supervisors improvise
-                    // one — a real session reached for execution_note=no-code to
-                    // escape this block and created a second defect that needed
-                    // proof_scope_fix to unwind. The door is explicit,
-                    // supervisor-only, and audited, and it only exists once the
-                    // gate has actually blocked.
                     let Some(reason) = req.stranded_branch_override.as_deref() else {
                         let msg = crate::gates::tag("G-125", msg);
                         // The refusal was measured against the gone-branch fallback target.
@@ -1347,12 +1187,6 @@ impl CasCore {
                             }))));
                         }
                     };
-                    // The waived gate output is stored verbatim, but not before
-                    // the close commit. A large epic can have dozens of verdicts;
-                    // synchronously copying the resulting multi-kilobyte task
-                    // notes row made the MCP response miss its 55s deadline
-                    // (GH #515). The detached append below is idempotent and runs
-                    // only after the Closed row is durable.
                     deferred_epic_override_note = Some(format!(
                         "decision: supervisor `{caller_name}` (role {caller_role}) overrode \
                              the epic stranded-branch gate for `{epic_id}`.\n\
@@ -1387,9 +1221,6 @@ impl CasCore {
                     ),
                 );
             }
-            // cas-c46f / cas-0d51: when the epic has no own lane (retired branch
-            // or branchless tracking-only epic) and closes without commit_receipt,
-            // bind CI to the subtasks' landed deliveries rather than moving main.
             if (gone_epic_branch.is_some() || task.is_tracking_only_epic())
                 && req.commit_receipt.is_none()
             {
@@ -1417,9 +1248,6 @@ impl CasCore {
                     })
                     .collect();
             }
-            // cas-dd56: name the issues the children reference that are
-            // still open, so a shipped epic does not leave them behind.
-            // Bounded and offline-tolerant; it never blocks the close.
             epic_issue_warning = crate::issue_reconcile::epic_open_issue_warning(
                 &subtasks,
                 crate::github_issue_attach::default_repo_for(&self.cas_root).as_deref(),
@@ -1428,54 +1256,6 @@ impl CasCore {
             .unwrap_or_default();
         }
 
-        // cas-95ce / cas-4b3f / cas-cf64: per-task close-time merge-state
-        // guard. Mirrors the shape of the epic check above, but at the
-        // worker scope: when a non-epic task with an assignee is being
-        // closed, reject if `factory/<assignee>` carries commits that
-        // haven't landed on the real integration target. Runs BEFORE the
-        // verification policy and the supervisor override —
-        // `supervisor_override=true` cannot skip this guard because it is a
-        // data-state check, not a review gate. See
-        // `run_factory_branch_merge_gate` for the full skip matrix and EPIC
-        // cas-754b for context.
-        //
-        // cas-cf64 fix (standalone-task backstop gap): cas-4b3f's fix for
-        // BUG-close-guard-nonepic-task-targets-main over-corrected in two
-        // ways: (a) it exempted Chore/Spike task types from this gate
-        // outright, and (b) it skipped the gate entirely whenever no
-        // parent-epic branch resolved. Both left a real hole: a standalone
-        // Bug/Chore/Spike task that commits real code to
-        // `factory/<assignee>` and never merges it closed cleanly — this
-        // gate never ran, and the B2 "merge-reality" gate
-        // (`check_factory_branch_merge_reality`) only refuses the
-        // zero-commit case, so N>0 committed-unmerged commits sailed
-        // through untouched.
-        //
-        // Fix: run this DATA-STATE check unconditionally for every
-        // non-epic task with an assignee — dropping the type exemption.
-        // Genuine review/docs/zero-commit tasks of ANY type are still
-        // unaffected: `count_unmerged_factory_commits` naturally returns 0
-        // when `factory/<assignee>` has nothing to strand, so
-        // `run_factory_branch_merge_gate` still Proceeds for them exactly
-        // as before — "review/docs tasks close on notes alone" holds
-        // without needing a type-based carve-out. When no parent epic
-        // branch resolves, resolve the REAL integration target
-        // (`resolve_standalone_merge_target`: configured
-        // `epic_base_branch`, falling back to git's detected default
-        // branch) instead of skipping the gate or guessing `"main"`.
-        // cas-7efe: single, authoritative parent-branch resolution for
-        // every close-time gate below (merge gate, commit-claim gate,
-        // additive-only gate, zero-commit gate, diff stat). Resolved once
-        // and reused — previously four of these five sites independently
-        // resolved via `task.worktree_id -> worktree_store.get(..).parent_branch`
-        // with a silent `.unwrap_or_else(|| "main".to_string())` fallback,
-        // which on an epic based on a non-`main` branch (e.g. `staging`)
-        // evaluated every downstream gate against the wrong branch — the
-        // root cause of the ZERO-COMMIT catch-22
-        // (BUG-zero-commit-close-gate-catch22.md) and the 110KB diff-stat
-        // overflow (BUG-task-close-returns-110kb-diffstat-overflowing-token-limit.md).
-        // See `resolve_close_parent_branch` for the resolution order; it
-        // never falls back to a bare `"main"` literal.
         let worktree_store_parent_branch = task.worktree_id.as_deref().and_then(|wt_id| {
             self.open_worktree_store()
                 .ok()
@@ -1560,8 +1340,6 @@ impl CasCore {
                 Ok(None) => {}
                 Err(error) => return Ok(Self::tool_error(gate_preflight::refusal_reply(gate_refusals, error))),
             }
-            // cas-6c33: retire a review of an unrelated head; this close
-            // then answers as a delivery with no reusable verdict.
             if let Some(foreign) = reviewed.as_ref()
                 .filter(|reviewed| reviewed.bound_foreign_head(repo, &task, &resolved_parent_branch))
             {
@@ -1616,10 +1394,6 @@ impl CasCore {
         }
         let parked_head = (task.status == TaskStatus::AwaitingMerge).then(|| branch_head.clone()).flatten();
         let delivery_receipt = req.commit_receipt.as_deref();
-        // cas-a94f: empty attribution alone is ambiguous (cas-6b46). Only
-        // an explicit fresh declaration plus positive absence measurements
-        // can exempt a helper from delivery gates. Audit notes grant nothing
-        // on the next attempt, and no methodology or synthetic receipt is set.
         // gate[G-47 park integrity]: No delivery close rejected (declaration and absence measurement)
         let empty_delivery = if no_delivery_declared {
             if recovery_branch.is_some() || !(close_repo_verified || worker_worktree_path.is_some()) {
@@ -1665,14 +1439,6 @@ impl CasCore {
             false
         };
 
-        // cas-0cd5: the implementer's QA evidence must be valid for the
-        // delivered head before the delivery may park for merge (and before
-        // its post-merge re-close can finish). Runs ahead of the merge gate
-        // so an unevidenced user-facing delivery never parks. A live
-        // supervisor's override (already validated above) waives it with a
-        // logged reason.
-        // cas-38e7: epics no longer need a full-suite journey receipt; the
-        // merge queue runs the journeys once.
         let mut registry_upkeep_notices = Vec::new();
         let mut fast_lane_receipt_passed = false;
         let mut visual_park_files = Vec::new();
@@ -1699,13 +1465,6 @@ impl CasCore {
                     .clone()
                     .unwrap_or_else(|| close_project_root.clone())
             };
-            // cas-bde8 (GH #978): judge only this task's own delivery, the
-            // same task-attributed commits the close diff stat reports,
-            // measured against the live (origin) target. A reused factory
-            // branch otherwise charged an earlier, already-merged task's UI
-            // commits to a backend-only task.
-            // GH #1144: a batch-squash receipt carries sibling tasks' files;
-            // judge this task's recorded delivery anchor instead.
             let squash_anchor = commit_receipt_window.as_ref().and_then(|window| {
                 task_attribution::squash_receipt_qa_anchor(
                     &evidence_repo,
@@ -1742,8 +1501,6 @@ impl CasCore {
                     qa_receipt,
                 )
             });
-            // cas-5ea7: the hotfix fast lane defers upkeep and QA evidence at
-            // park and owes a post-merge receipt instead of the QA evidence gate.
             let fast_lane_stage = fast_lane_gate::classify(
                 &mut close_notes, &mut task, &self.cas_root, &evidence_repo,
                 &resolved_parent_branch, qa_receipt,
@@ -1755,11 +1512,6 @@ impl CasCore {
                 close_notes.record(&mut task, &note);
                 registry_upkeep_notices.push(note);
             }
-            // cas-4b33: journey registry upkeep runs as the lane lint
-            // and CODEMAP/PRODUCT_OVERVIEW are regenerated at release prep, so
-            // park no longer re-judges shared docs (G-50 removed).
-            // cas-5d07: a report reaches the operator only as the report the
-            // skill describes; not deferred by the fast lane.
             // gate[G-51 park as-of]: Report not ready for the operator (report quality)
             match report_quality::at_park(
                 &mut close_notes, &mut task, &evidence_repo,
@@ -1861,8 +1613,6 @@ impl CasCore {
             }
         }
 
-        // GH #2270: the operator decision covers only measured non-Tier-2
-        // deliveries; an unmeasurable tier keeps every check.
         let operator_recovery_below_tier_two = operator_recovery.is_some()
             && super::super::review_tier::tier_for_delivery(&task, &close_project_root).is_some_and(|decision| {
                 decision.tier != super::super::review_tier::VerificationTier::Adversarial
@@ -1895,9 +1645,6 @@ impl CasCore {
             }
             match merge_outcome {
                 MergeStateGateOutcome::Proceed => {}
-                // cas-e74c: the delivery is proven integrated (or nothing on
-                // the lane belongs to this task) — record the residue note
-                // on the task and let the close continue.
                 MergeStateGateOutcome::ProceedWithNote(note) => {
                     close_notes.record(&mut task, &note);
                 }
@@ -1947,17 +1694,6 @@ impl CasCore {
                     });
                     let merge_conflicted = conflict_refusal.is_some();
 
-                    // cas-627f: a worker looping `close` before the
-                    // supervisor merges (the documented #1 worker failure
-                    // mode) used to re-run `park_task_awaiting_merge` on
-                    // EVERY retry — appending a duplicate audit note to
-                    // `task.notes` and emitting a duplicate
-                    // `WorkerVerificationBlocked` close-rejection activity
-                    // event each time, unboundedly. Park (and record the
-                    // rejection activity) only the first time a task
-                    // transitions into `AwaitingMerge`; once it's already
-                    // parked, a retry gets the same rejection message unless
-                    // a new branch tip requires the delivery anchor to move.
                     let anchor = measured_branch.as_deref()
                         .and_then(|branch| delivery_branch_tip(&close_project_root, &task, branch));
                     // A parked delivery already integrated into the target has
@@ -1980,10 +1716,6 @@ impl CasCore {
                         }
                         return Ok(Self::tool_error(msg));
                     }
-                    // cas-44e93: the merge reads the pushed branch, so a
-                    // commit origin lacks can never be the delivery anchor.
-                    // The anchor checks below judge a pushed tip, so they wait
-                    // for the push; the tip's receipts can be read already.
                     // gate[G-59 park integrity]: Unpushed delivery tip (close refused at park)
                     let unpushed_refusal = measured_branch.as_deref().zip(anchor.as_deref()).and_then(|(branch, tip)| {
                         let pushed = unpushed_delivery_tip(&close_project_root, branch, tip, task.delivery_mode);
@@ -2011,14 +1743,6 @@ impl CasCore {
                         gate_refusals.push(crate::gates::tag("G-55", refusal));
                         return Ok(Self::tool_error(gate_preflight::park_reply(gate_refusals)));
                     }
-                    // Focused-test receipts at this
-                    // exact tip, read (never run) while the worker can still
-                    // fix them; cas-d6eb: the blast-radius module check before
-                    // parking locks the proof scope.
-                    // Proof follows the accepted delivery boundary. An
-                    // unattributed continuation cannot borrow its own receipt
-                    // to prove the retained checkpoint. A genuine restoration
-                    // merge has already advanced that boundary to the tip.
                     let receipt_tip = if tip_is_pushed && gate_refusals.is_empty() {
                         park_anchor.as_deref()
                     } else { anchor.as_deref() };
@@ -2052,8 +1776,6 @@ impl CasCore {
                         });
                         gate_refusals.extend(receipt_refusals);
                     }
-                    // Every park must make cited proof portable before a peer
-                    // verifier can be asked to review the delivery (cas-dae1).
                     let evidence_warning = if gate_refusals.is_empty() {
                         let mut evidence_task = task.clone();
                         evidence_task.deliverables.parked_close_reason = req.reason.clone();
@@ -2095,8 +1817,6 @@ impl CasCore {
                     if let Some(warning) = &allocation_warning {
                         parking.notes.push_str(&format!("\n\n{warning}"));
                     }
-                    // cas-289b: carry this machine's passing receipts at the
-                    // parked tip, so a close on another machine can count them.
                     let portable = exported_test_receipts(
                         &self.cas_root,
                         worker_worktree_path.as_deref().unwrap_or(close_project_root.as_path()),
@@ -2107,16 +1827,6 @@ impl CasCore {
                         parking.deliverables.test_receipts = portable.clone();
                     }
                     if task.status != TaskStatus::AwaitingMerge {
-                        // cas-00eb: a commit-time anchor recorded earlier in
-                        // this cycle survives the park (`record_park`). When
-                        // the measured tip descends from it through this
-                        // task's own commits only, the tip is the delivery:
-                        // advance first, so the park and its
-                        // merge request all name the tip.
-                        // cas-4b3f: snapshot the factory branch's current
-                        // tip so later retries anchor to THIS task's own
-                        // commit range, not whatever HEAD drifts to if a
-                        // second task starts on the same branch.
                         #[cfg(any(test, feature = "test-support"))]
                         lifecycle_race_hook::fire_before_park(&task.id);
                         if let Err(error) = self.park_task_awaiting_merge(
@@ -2135,11 +1845,6 @@ impl CasCore {
                             return Ok(Self::tool_error(format!("PARK REFUSED: {error}")));
                         }
                     } else {
-                        // GH #744 / #743: a worker may push again after the
-                        // first park. Re-anchor before the retry returns its
-                        // merge-required refusal so the queued request and
-                        // supervisor status describe the current tip.
-                        // cas-e571: evidence publication only appended notes.
                         let current = task_store.get(&task.id).ok()
                             .filter(|current| same_except_close_audit(&task, current));
                         if let Err(error) = self.advance_awaiting_merge_anchor(
@@ -2169,7 +1874,6 @@ impl CasCore {
                         }
                     }
 
-                    // cas-0b77: where CI runs only on a pull request, park starts it.
                     if tip_is_pushed
                         && task.delivery_mode == cas_types::DeliveryMode::PushBranch
                         && !resolved_parent_branch.is_empty()
@@ -2245,14 +1949,6 @@ impl CasCore {
             return Ok(Self::tool_error(gate_preflight::park_reply(gate_refusals)));
         }
 
-        // cas-87e7 (GH #382): a child delivery that is already proven on an
-        // epic's declared integration branch is the authority to advance the
-        // epic base.  The worker is not selecting a merge target here: the
-        // parent epic declared both refs, and the ordinary merge gate above
-        // already accepted this delivery.  Advancement is deliberately
-        // best-effort.  A network failure, concurrent pusher, or divergent
-        // epic must never turn a valid child close back into a deadlock; each
-        // outcome is instead preserved on the child's audit trail.
         if close_disposition.requires_delivery_gates()
             && task.task_type != TaskType::Epic
             && close_repo_verified
@@ -2291,7 +1987,6 @@ impl CasCore {
 
         // A trusted fast-lane receipt replaces batch QA, never its own approval.
         let depth_light = depth_light && !fast_lane_receipt_passed && !report_covered;
-        // Check verification status if enabled
         let is_factory_worker = crate::harness_policy::is_worker_from_env()
             && std::env::var("CAS_FACTORY_MODE").is_ok();
         let verification_enabled = verification_configured
@@ -2346,10 +2041,6 @@ impl CasCore {
                     ..
                 }))
         );
-        // GH #2226/#2244: the prescribed historical override must not loop
-        // merely because a completed reviewer failed before giving a verdict.
-        // Only the exact recorded delivery already on its target can recover;
-        // pending/rejected reviews and unintegrated work retain their authority.
         let historical_error_recovery = (verification_enabled
             && !report_covered
             && matches!(skip_reason, VerificationSkipReason::SupervisorBypass)
@@ -2395,24 +2086,11 @@ impl CasCore {
             && task.task_type != TaskType::Epic
             && self.caller_is_task_assignee(&task);
 
-        // cas-6538: `depth_light` short-circuits the verification jail. The
-        // jail arms `pending_verification=true` and demands a `task-verifier`
-        // verdict before close; light tasks skip it entirely. For `Deep`/unset
-        // (`!depth_light`) the condition is unchanged, so the jail arms exactly
-        // as today.
-        // cas-1b4d: a migration delivery under an open rapid-response window
-        // keeps every gate and also needs the operator's human review.
         if close_disposition.requires_delivery_gates()
             && let Some(refusal) = crate::rapid_response::migration_review_refusal(&self.cas_root, &task)
         {
             return Ok(Self::tool_error(refusal));
         }
-        // cas-1b4d: in an operator's rapid-response window close verification
-        // is sampled: an unsampled task does not dispatch a new verifier, and
-        // the skip back-fills when the window closes. A verdict or typed
-        // dispatch already on record keeps the block below (its VERIFICATION
-        // FAILED refusal and dispatch authority). Data-state guards are
-        // unaffected.
         let no_verification_on_record = exact_dispatch_allows_skip
             && cas_store::get_latest_verification_dispatch(&self.cas_root, &req.id)
                 .is_ok_and(|dispatch| dispatch.is_none())
@@ -2436,9 +2114,6 @@ impl CasCore {
                     "close verification not sampled (one task in four runs it)",
                 )
             });
-        // cas-5207: a delivery that changes nothing that runs has no independent
-        // verifier. An existing dispatch or verdict keeps its authority, and the
-        // delivery, CI and QA gates all sit outside this decision.
         let verification_tier = delivery_verification_tier.filter(|_| !skip_verification);
         let tier_skips_verifier = verification_tier.as_ref().is_some_and(|decision| {
             decision.tier == super::super::review_tier::VerificationTier::Mechanical

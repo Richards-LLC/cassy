@@ -1283,8 +1283,6 @@ fn emit_task_lifecycle_transition_in_project(
         };
     }
 
-    // cas-ecff: with an owning supervisor, prompt delivery store is required.
-    // Missing/failed open must leave durable pending (no stamp) and surface repair.
     let Some(pq) = prompt_queue else {
         record_outbox_hold(supervisor_queue, notification_id, "prompt_queue unavailable");
         return Err(format!(
@@ -1410,7 +1408,6 @@ pub fn reconcile_blocked_task_alert(
             && now >= dispatch.resolved_at.unwrap_or(dispatch.requested_at)
                 + chrono::Duration::minutes(5)
         {
-            // GH #2383: a held automatic close names the gate it recorded.
             let held = super::merge_close::no_delivery_close_hold(&task.notes, &dispatch.id)
                 .map(|gate| format!("Verification was approved, but Cassy's automatic no-delivery close is held by: {gate} Resolve that gate, then finish its close."));
             let reason = if let Some(held) = held.as_deref() {
@@ -1791,8 +1788,6 @@ fn deliver_lifecycle_outbox_row_with_agents(
             notification.id
         )
     })?;
-    // cas-3e412: started/ready relays were retired; settle legacy pending rows
-    // without prompting the supervisor.
     if matches!(
         payload.get("transition").and_then(|v| v.as_str()),
         Some("task_started" | "task_ready")

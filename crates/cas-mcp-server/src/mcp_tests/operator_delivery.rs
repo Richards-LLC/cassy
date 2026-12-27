@@ -6,9 +6,6 @@ use crate::tools::service::agent_search_system::message::response_text;
 use crate::tools::service::AgentRequest;
 use crate::test_env_guard::TestEnvGuard;
 
-/// cas-e829: a supervisor with no session of its own cannot borrow the
-/// answered row's session; the answer is refused rather than queued to a
-/// session it was not sent from.
 #[tokio::test(flavor = "current_thread")]
 async fn sessionless_supervisor_answer_does_not_borrow_the_answered_session() {
     let _env = TestEnvGuard::with_optional_vars(&[
@@ -70,8 +67,6 @@ async fn sessionless_supervisor_answer_does_not_borrow_the_answered_session() {
     );
 }
 
-/// cas-207e: an ask with a deadline and a default schedules the
-/// supervisor's proceed wake; half a deadline is refused before any write.
 #[tokio::test(flavor = "current_thread")]
 async fn operator_ask_with_deadline_schedules_the_proceed_wake_cas_207e() {
     let _env = TestEnvGuard::with_optional_vars(&[

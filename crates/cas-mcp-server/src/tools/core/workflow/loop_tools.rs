@@ -14,7 +14,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Check if there's already an active loop for this session
         if let Ok(Some(existing)) = loop_store.get_active_for_session(&req.session_id) {
             return Err(McpError {
                 code: ErrorCode::INVALID_REQUEST,
@@ -177,7 +176,4 @@ impl CasCore {
         }
     }
 
-    // ========================================================================
-    // Verification Tools (Task Quality Gates)
-    // ========================================================================
 }

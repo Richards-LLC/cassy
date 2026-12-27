@@ -6,9 +6,6 @@ pub(super) const BLOCKS_LIFECYCLE: &str =
     "Their preparation may start; their close waits for this task to finish.";
 
 impl CasCore {
-    // ========================================================================
-    // Additional Task Tools
-    // ========================================================================
 
     /// Delete a task
     pub async fn cas_task_delete(
@@ -17,7 +14,6 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let task_store = self.open_task_store()?;
 
-        // Verify task exists
         task_store.get(&req.id).map_err(|e| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!("Task not found: {e}")),

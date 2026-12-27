@@ -167,8 +167,6 @@ impl CasCore {
         if let Some(Ok((task, _))) = implicit_delivery.as_ref() {
             scoped_task = Some(task.clone());
         }
-        // cas-bebc (GH #1023 finding 9): never integrate another live factory
-        // session's worker or task. Asked once, after inference, before effects.
         // gate[G-93 merge-admission integrity]: Foreign factory-session owner
         if let Some((owner, caller)) = crate::factory_session_scope::foreign_owner_in_store(
             &cas_root,
@@ -193,17 +191,12 @@ impl CasCore {
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
             crate::phase_outcome::check(&cas_root, tasks.as_ref(), task_id, true)
                 .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-            // cas-bddf9: the merging supervisor's own unanswered ask to a
-            // peer about this task or its PR holds the merge until answered or
-            // visibly overridden.
             let pr = scoped_task.as_deref().and_then(|task| task.deliverables.delivery_pr_number);
             if let Some(refusal) = self.peer_ask_merge_refusal(Some(task_id), pr, accepted_override_codes) {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, refusal));
             }
         }
 
-        // cas-9c34: the supervisor is acting on this task's merge request,
-        // whatever this attempt's outcome; it is read.
         if let Some(task_id) = task_id
             && let Ok(caller) = self.get_agent_id()
             && let Some(supervisor) =
@@ -344,8 +337,6 @@ impl CasCore {
                     (wt, false, source_worktree_live, String::new(), false)
                 }
                 None => {
-                    // A per-task delivery branch shares the worker's worktree
-                    // path, but has its own Git ref (GH #1040).
                     let (assignee, source_branch) = remote_source.as_ref()
                         .map(|source| (source.assignee.clone(), source.branch.clone()))
                         .or_else(|| task_source.as_ref().map(|source| (source.assignee.clone(), source.branch.clone())))
@@ -359,8 +350,6 @@ impl CasCore {
                         return Err(missing_merge_worktree(id, &path, scoped_task.as_deref(), refresh_task));
                     }
                     let task_store = self.open_task_store()?;
-                    // cas-bd5f: agent store needed to bind explicit task_id to the
-                    // System-B worker (assignee name and/or active lease holder).
                     let agent_store =
                         crate::store::open_agent_store(&cas_root).map_err(|e| McpError {
                             code: ErrorCode::INTERNAL_ERROR,
@@ -378,14 +367,9 @@ impl CasCore {
                         task_id,
                         &assignee,
                         remote_source.as_ref().filter(|source| source.parked_recovery),
-                        allow_trunk, // NOT force — dirty bypass stays separate (cas-0b32 review P1)
+                        allow_trunk,
                         || trunk,
                     )?;
-                    // cas-c85e (GH #997): the resolver is the sole merge
-                    // authority. The declared WorkTarget binds the repository
-                    // (cwd above), but it must not override the branch: a
-                    // stale trunk target on a task moved into an epic used to
-                    // replace the epic lane here and push straight to trunk.
                     let target_reason = resolved_target.reason;
                     let parent_branch = resolved_target.branch;
                     (
@@ -408,8 +392,6 @@ impl CasCore {
         worktree.parent_branch = crate::tools::core::task::repo_context::effective_epic_ref(
             &self.cas_root, &worktree.parent_branch,
         );
-        // An unknown default branch refuses: guessing one skipped both the
-        // lead-only and the PR requirement (cas-7412).
         let default_target = merge_target::lead_only_branch(manager.git(), &worktree.parent_branch)
             .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, format!("worktree_merge refused before any merge: {error}")))?;
         let crown_takeover = if default_target {
@@ -446,10 +428,6 @@ impl CasCore {
                 ))),
                 data: None,
             })?;
-            // GH #1689/#1692: the declared WorkTarget binds the repository only.
-            // The merge branch has one source, the resolver above; comparing it
-            // with the raw task target refused an epic child that targets the
-            // epic's own base (its lane is the resolved destination).
             let expected = crate::tools::core::task::repo_context::RepoContext {
                 target_branch: worktree.parent_branch.clone(),
                 ..expected.clone()
@@ -478,10 +456,6 @@ impl CasCore {
             && let Err(error) = crate::qa_post_release::arm_on_merge(&cas_root,epic,&actor)
         { tracing::warn!(%error,epic=%epic.id,"could not arm post-release fallback at merge request"); }
 
-        // cas-7ce6: a stacked worker moves its branch on to the next task, so
-        // the branch tip is not the parked task's reviewed SHA. Merge the
-        // task's own delivery branch when it holds that SHA, and refuse rather
-        // than merge another task's work under this task's name.
         if let Some(task_id) = task_id
             && let Ok(store) = self.open_task_store()
             && let Ok(task) = store.get(task_id)
@@ -543,15 +517,6 @@ impl CasCore {
             )?);
         }
 
-        // The existing task verifier runs on a disposable merge candidate,
-        // outside the target lock. Pending/rejected reviews hold only this lane.
-        // A previously published source is a receipt/reconciliation request,
-        // not another delivery review. This local hint never authorizes a
-        // mutation: the existing fresh containment check below must confirm it.
-        // cas-a8dd: a candidate binds the review only while it can still be
-        // reused: its source is the parked anchor or the branch tip, or it is
-        // transactional. An earlier round's candidate would only be replaced
-        // by a fresh review, so it must not hide a delivery already merged.
         let deferred_contained_review = if let Some(task) = scoped_task.as_deref() {
             let branch_tip = manager.git().resolve_commit(&worktree.branch);
             let bound = match cas_store::get_latest_verification_dispatch(&cas_root, &task.id)
@@ -624,10 +589,6 @@ impl CasCore {
             ) {
                 Ok(approval) => approval,
                 Err(refusal) => {
-                    // cas-80a2: a conflict first observed during preparation
-                    // returns the delivery to its worker using the same
-                    // delivery-mode target resolver (never stale origin after
-                    // a failed fetch).
                     let conflict = (matches!(
                         refreshed_target,
                         Some(super::super::premerge_verification::TargetRefresh::Resolved(_))
@@ -751,7 +712,6 @@ impl CasCore {
         // origin containment, or the existing fallback when origin is absent.
         // gate[G-110 merge-admission integrity]: Fresh target from the merge's one origin read (containment, prepare, diverged)
         let mut target_fetched = false;
-        // cas-46b9: the origin tip this merge fetched; local target may lag it.
         let fetched_target_tip: Option<String>;
         {
             let refreshed = if local_merge { Ok(None) } else {
@@ -785,11 +745,6 @@ impl CasCore {
                         }
                         format!("{receipt}{}", close.receipt(&task.id))
                     } else { receipt };
-                    // Preserve the existing behind-local checkout repair, but only
-                    // after origin has proved that this source needs no CI/merge.
-                    // cas-8315: judged against the local target (no origin, or
-                    // origin lacks the branch), there is nothing to repair from
-                    // origin, and a sync attempt would only report its failure.
                     if !origin_verified {
                         return Ok(Self::success(receipt));
                     }
@@ -834,7 +789,6 @@ impl CasCore {
                 data: None,
             });
         }
-        // cas-a047: a branch red the same way twice takes only its fix.
         let red_hold_fix = match crate::deterministic_red::merge_admission(
             &cas_root, &cwd, &worktree.parent_branch, &worktree.branch,
             scoped_task.as_deref().map(|task| task.id.as_str()).or(task_id),
@@ -844,8 +798,6 @@ impl CasCore {
         };
 
 
-        // cas-369f: force (dirty) ≠ cleanup (remove). System-B factory
-        // workers default to preserving the worktree mid-session.
         let mut do_cleanup =
             resolve_worktree_merge_cleanup(cleanup, is_system_b, wt_config.cleanup_on_close);
         let publish_before_ref = manager.git().has_origin_remote() && !local_merge;
@@ -859,8 +811,6 @@ impl CasCore {
             .map(|source| source.anchor.as_str())
             .or(parked_source_tip.as_deref())
             .unwrap_or(worktree.branch.as_str());
-        // cas-5ea7: an eligible hotfix merges on the lane's merge checks alone;
-        // its deferred checks become the post-merge receipt at close.
         let fast_lane = scoped_task.as_deref()
             .and_then(|task| Some((task, crate::fast_lane::configured(&cas_root)?)))
             .and_then(|(task, lane)| {
@@ -904,13 +854,8 @@ impl CasCore {
         let mut ci_prefix = format!("{unparked_notice}{fast_lane_notice}{}",
             describe_branch_ci_lookup(&worktree.branch, &branch_ci_lookup));
         let mut branch_ci_state = branch_ci_lookup.state;
-        // cas-46b9: on a receipt-policy target the landing receipt is the one
-        // answer to "may this land"; it replaces every advisory CI reading,
-        // including the verdict continuation's (cas-775e).
         let mut landing_refusal = None;
-        // cas-8ac3: what the landing queue found, as the refusal's reason.
         let mut landing_code = None;
-        // cas-8ac3: on a receipt target nothing is published without an admitted candidate.
         let mut receipt_owed = false;
         let proven_landing = if publish_before_ref {
             let _phase = crate::tools::service::mutation_receipt::phase("landing_receipt");
@@ -922,8 +867,6 @@ impl CasCore {
                     None
                 }
                 Ok(None) => None,
-                // cas-8ac3: the receipt is the landing candidate's, the merge
-                // of this delivery onto the fetched target, never its own tip's.
                 Ok(Some(policy)) => {
                     receipt_owed = true;
                     match manager.git().resolve_commit(landing_target).zip(landing_member.clone()) {
@@ -965,8 +908,6 @@ impl CasCore {
         } else {
             None
         };
-        // cas-fd0a: CI state alone admits the merge; the daemon's red-epic
-        // integration gate (cas-6f48) is retired with the rolling sweep.
         let branch_ci_admission = admit_branch_ci(&branch_ci_state)
             .and_then(|()| landing_refusal.map_or(Ok(()), Err))
             .and_then(|()| {
@@ -997,10 +938,6 @@ impl CasCore {
                 link: None,
                 actor: None,
             });
-            // cas-d1eb: CI refuses before Git runs. Withdraw the durable
-            // intent, including one stranded by an earlier attempt, while
-            // retaining the approved receipt for a supervisor retry.
-            // An already-merged reconciliation must never be downgraded.
 
             let mut retry_notice = String::new();
             let mut data = None;
@@ -1042,8 +979,6 @@ impl CasCore {
                 &self.get_agent_id().unwrap_or_else(|_| "unregistered".to_string()),
             );
         }
-        // GH #2833: a push into a branch cancels the gate run on its main-bound
-        // PR. Queue the merge until that run (or a QA walk on its head) ends.
         // gate[G-178 merge-admission integrity]: Merge into a branch whose main-bound PR gate run or QA walk is in flight is queued
         if publish_before_ref
             && !gate_released
@@ -1159,18 +1094,8 @@ impl CasCore {
                 &worktree.parent_branch,
             )?;
 
-            // cas-0a21: final compare-and-swap read of the target ref, taken
-            // under the target lock immediately before Git runs. Any drift
-            // that landed since preflight is refused here, so the common case
-            // never reaches Git at all and needs no rollback.
 
 
-            // cas-42e1 (GH #703): reconcile the local target with origin
-            // BEFORE merging. Merging into a target whose origin has already
-            // advanced produces a push that can only be rejected, and the
-            // operator is then left holding a merge commit they did not ask
-            // for on a branch they must now unpick. Refusing here costs
-            // nothing; refusing after the merge costs a recovery.
             let reconcile = if local_merge {
                 crate::worktree::git::TargetReconcile::NoRemote
             } else if target_fetched {
@@ -1315,9 +1240,6 @@ impl CasCore {
             // A confirmed default-branch queue requires a PR. Route it before
             // target mutation, after the same review/CI/source admission as a merge.
             production_batch_checked = production_batch.is_some();
-            // cas-662e: no slug is "not GitHub" only when origin says so. A
-            // GitHub origin whose canonical lookup (or the CI walk before it)
-            // failed never asked the queue; merging locally hit GH013.
             // gate[G-111 merge-admission integrity]: Protected default branch requires a PR
             if publish_before_ref && default_target
                 && branch_ci_lookup.repo.is_none()
@@ -1471,8 +1393,6 @@ impl CasCore {
 
             let pushed_anchor = remote_source.as_ref().map(|source| source.anchor.as_str())
                 .or(dirty_pushed_anchor);
-            // GH #2151: a local_merge delivery integrates its exact local
-            // anchor; only a pushed delivery owes origin source-ref proof.
             let source_proof = if local_merge {
                 crate::worktree::SourceProof::LocalAnchor
             } else {
@@ -1487,12 +1407,8 @@ impl CasCore {
             let merge_result = if publish_before_ref || production_batch.is_some() {
                 let branch = worktree.parent_branch.clone();
                 let publication_source = parked_source_tip.as_deref().unwrap_or(&worktree.branch).to_string();
-                // cas-8a0b: a live delivery checkout lends the installed
-                // dependencies its pre-push hook runs. A remote-only delivery
-                // has none, so a leftover directory there lends nothing.
                 let delivery_checkout = source_worktree_live.then(|| worktree.path.clone());
                 let mut publish = |head: &str, base: &str| {
-                    // cas-46b9: publish only the exact tree the receipt proved, on its base.
                     match proven_landing.as_ref().map(|landing| &landing.proven.receipt) {
                         Some(receipt) => receipt.admit_landing(&cwd, head, base)
                             .map_err(|mismatch| crate::worktree::GitError::CommandFailed(receipt.explain(&mismatch)))?,
@@ -1510,8 +1426,6 @@ impl CasCore {
                     }
 
                     if let Some(approval) = premerge_approval.as_ref() {
-                        // cas-8ac3: in a candidate the reviewed landing is this
-                        // delivery's own commit, which a batch keeps below the head.
                         let landed = proven_landing.as_ref().map_or(head, |landing| landing.proven.commit.as_str());
                         approval.verify_landing(landed).map_err(crate::worktree::GitError::CommandFailed)?;
                     }
@@ -1545,8 +1459,6 @@ impl CasCore {
                         Err(crate::worktree::GitError::CommandFailed(push_state.into()))
                     }
                 };
-                // cas-8ac3: a proven candidate takes the same path as a merge,
-                // with every check of it; the target fast-forwards to it.
                 let proven = proven_landing.as_ref().map(|landing| landing.proven.receipt.head.as_str());
                 if let Some(anchor) = pushed_anchor {
                     let result = manager.merge_parked_delivery_preserving_worktree(&mut worktree, anchor, source_proof, Some(&mut publish), proven);
@@ -1592,10 +1504,6 @@ impl CasCore {
             } else {
                 manager.merge_and_cleanup(&mut worktree, force, do_cleanup)
             };
-            // cas-0f04: fold the stale-checkout notes into the same receipt
-            // text. This is a single call rather than an inline loop so the
-            // seam is testable: append_stale_checkout_notes is what the
-            // operator's receipt is built from.
             append_stale_checkout_notes(&mut reconcile_note, &manager);
             // gate[G-112 merge-admission integrity]: Publication confirmation (not pushed, push not confirmed)
             if let Some((branch, outcome)) = early_target_push.as_ref()
@@ -1610,11 +1518,6 @@ impl CasCore {
             }
             match merge_result {
                 Ok(commit) => commit,
-                // cas-4702: the ephemeral-worktree merge lost its
-                // compare-and-swap because the target ref moved while Git was
-                // running. That is target drift, not a content conflict — it
-                // must reach the supervisor as the recoverable TipChanged
-                // state, exactly like drift caught before the merge.
                 Err(crate::worktree::WorktreeError::Git(
                     crate::worktree::GitError::TargetTipChanged { .. },
                 )) => {
@@ -1656,9 +1559,6 @@ impl CasCore {
             })?;
         }
 
-        // Always surface the resolved target for System-B merges — the
-        // wrong-target-to-trunk defect (cas-0938) was invisible precisely
-        // because the tool didn't say which branch it actually used.
         let target_suffix = if is_system_b {
             format!(" [resolved via: {target_reason}]")
         } else {
@@ -1690,10 +1590,6 @@ impl CasCore {
         } else { None };
         let (push_branch, push_outcome) = early_target_push.unwrap_or_else(|| {
             let branch = worktree.parent_branch.clone();
-            // cas-80a2: LocalMerge lands on its local target ref without
-            // pushing to or reconciling against origin. Peer reconciliation
-            // would change the reviewed tree; a reviewed PushBranch candidate
-            // publishes exactly once and holds its lane on race.
             let outcome = if local_merge {
                 crate::worktree::git::TargetPushOutcome::NoRemote
             } else if premerge_approval.is_some() || production_batch_checked {
@@ -1724,7 +1620,6 @@ impl CasCore {
         if let (Some(approval), Some(landing)) = (premerge_approval.as_ref(), proven_landing.as_ref())
             && landing.proven.batch() && push_outcome.is_published()
         {
-            // cas-8ac3: a batch keeps this delivery's reviewed landing below the published head.
             approval.promote_batch_landing(&landing.proven.commit)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
         }
@@ -1795,7 +1690,6 @@ impl CasCore {
             describe_target_push_state(&push_branch, &push_outcome)
         };
         let trunk_notice = if trunk_fallback {
-            // cas-7305: without allow_trunk, a pinned task retarget authorized it.
             let authorization = if allow_trunk { "allow_trunk=true" } else { "the task's explicit retarget to trunk" };
             if push_outcome.is_published() {
                 format!(

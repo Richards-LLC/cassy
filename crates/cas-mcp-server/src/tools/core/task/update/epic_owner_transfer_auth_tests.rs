@@ -124,7 +124,6 @@ fn test_cc74_current_owner_may_transfer() {
         )
         .is_ok()
     );
-    // Match by display name
     assert!(
         authorize_epic_owner_transfer_caller(
             Some("owner-sup"),

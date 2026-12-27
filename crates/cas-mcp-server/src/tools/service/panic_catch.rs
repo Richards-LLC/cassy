@@ -171,10 +171,6 @@ mod tests {
         })
         .await;
         let ok = result.expect("expected Ok");
-        // Strengthened: verify the handler's own payload is forwarded
-        // intact rather than replaced by the wrapper. A regression that
-        // swapped the Ok arm would still have returned Ok(...) with
-        // different content; this assertion catches that.
         let text = ok
             .content
             .iter()
@@ -251,10 +247,6 @@ mod tests {
                 Ok(CallToolResult::success(vec![]))
             })
             .await;
-            // Strengthened: verify the per-iteration error is specifically
-            // an INTERNAL_ERROR that carries this iteration's payload. A
-            // bug that returned the wrong error code or dropped the
-            // payload would pass the old `result.is_err()` check.
             let err = result.unwrap_err();
             assert_eq!(
                 err.code,

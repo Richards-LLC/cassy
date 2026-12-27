@@ -1,9 +1,6 @@
 use crate::tools::core::imports::*;
 
 impl CasCore {
-    // ========================================================================
-    // Skill Tools (10)
-    // ========================================================================
 
     /// List enabled skills
     pub async fn cas_skill_list(&self) -> Result<CallToolResult, McpError> {
@@ -80,9 +77,6 @@ impl CasCore {
 
         let skill_store = self.open_skill_store()?;
 
-        // GH #1702: the caller's own checkout comes first. This MCP process
-        // runs in its caller's cwd, so a worker worktree's edited SKILL.md is
-        // served over the database copy and the main checkout's file.
         let caller_file = match caller_checkout(&self.cas_root) {
             Some(checkout) => read_skill_from_file(&checkout, &req.id).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
@@ -92,7 +86,6 @@ impl CasCore {
             None => None,
         };
 
-        // Then the database, then the main checkout's file
         let (skill, served_from_project_file) = match caller_file {
             Some(s) => (s, true),
             None => match skill_store.get(&req.id) {
@@ -470,9 +463,6 @@ impl CasCore {
         )))
     }
 
-    // ========================================================================
-    // Additional Skill Tools
-    // ========================================================================
 
     /// Update a skill
     pub async fn cas_skill_update(
@@ -740,14 +730,12 @@ impl CasCore {
 
         let skill_store = self.open_skill_store()?;
 
-        // Get database skills
         let db_skills = skill_store.list(None).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to list: {e}")),
             data: None,
         })?;
 
-        // Get file-based skills from .claude/skills/
         let project_root = self.cas_root.parent().unwrap_or(&self.cas_root);
         let file_skills = read_skills_from_files(project_root).unwrap_or_default();
 
@@ -774,7 +762,6 @@ impl CasCore {
             return Ok(Self::success("No skills found"));
         }
 
-        // Sort by name
         all_skills.sort_by(|a, b| a.name.cmp(&b.name));
 
         let limit = req.limit.unwrap_or(50);

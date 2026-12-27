@@ -92,7 +92,6 @@ pub async fn detached_assignee_close_cas_258f(supervisor: bool, self_close: bool
 
     env.set("CAS_ROOT", &cas_dir);
     env.set("XDG_CONFIG_HOME", env.home().join(".config"));
-    // A role string cannot authorize the receipt-only path for a worker.
     env.set("CAS_AGENT_ROLE", "supervisor");
     open_store(&cas_dir).unwrap().init().unwrap();
     open_rule_store(&cas_dir).unwrap().init().unwrap();

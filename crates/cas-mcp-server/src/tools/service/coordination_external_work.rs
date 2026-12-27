@@ -316,7 +316,6 @@ fn command_from_request(request: &CoordinationRequest) -> Result<ExternalWorkCom
                 .ok_or_else(|| "renew_claim requires expected_generation".to_string())?,
             request_id,
         }),
-        // cas-f869 (GH #1272): the result carries the exact violet_post fields.
         "reply_intent" => Ok(ExternalWorkCommand::ReplyIntent {
             resource_id: required(request.resource_id.as_deref(), "resource_id")?,
             expected_generation: request

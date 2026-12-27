@@ -4,8 +4,6 @@ use cas_types::{Task, TaskStatus, TaskType};
 use crate::test_env_guard::TestEnvGuard;
 use crate::test_fixtures::no_code_close::*;
 
-/// cas-3d72: throwaway native-proof workflows are explicitly non-delivery;
-/// neither their stale anchor nor the worker's next task may become a merge.
 #[tokio::test]
 async fn never_merge_workflow_proof_closes_without_foreign_delivery_cas_3d72() {
     let mut env = TestEnvGuard::temp_home();
@@ -14,8 +12,6 @@ async fn never_merge_workflow_proof_closes_without_foreign_delivery_cas_3d72() {
     let id = "cas-3d72";
     let proof_branch = "factory/native-macos-proof";
     let standby_branch = "factory/native-macos-standby";
-    // Allocating this task's lane inherits the preceding task's content;
-    // its only unmerged subject must remain cas-a0b1, never this task's.
     let task_lane = format!("{LANE}-{id}");
     git(repo, &["branch", &task_lane, LANE]);
     assert_eq!(git(repo, &["log", "--format=%s", &format!("main..{task_lane}")]), OTHER);
@@ -37,8 +33,6 @@ async fn never_merge_workflow_proof_closes_without_foreign_delivery_cas_3d72() {
     std::fs::write(repo.join("product.rs"), "pub fn product() {}\n").unwrap();
     git(repo, &["add", "product.rs"]);
     git(repo, &["commit", "-q", "-m", "fix(cas-3d72): product content"]);
-    // Never-merge workflow proofs still inspect intermediate commits, even
-    // though ordinary evidence deliveries are judged by their net diff.
     git(repo, &["rm", "product.rs"]);
     git(repo, &["commit", "-q", "-m", "revert(cas-3d72): product content"]);
     git(repo, &["checkout", "-q", "main"]);
@@ -64,8 +58,6 @@ async fn never_merge_workflow_proof_closes_without_foreign_delivery_cas_3d72() {
     assert!(refused.contains("supervisor"), "{refused}");
     assert_eq!(f.task(id).status, TaskStatus::Blocked, "{refused}");
 
-    // Exercise the ordinary close handler too: its hook must not advertise
-    // this shared checkout's other-task HEAD as a recovery commit receipt.
     let refused = call(&f.worker, serde_json::json!({
         "action": "close", "id": id, "reason": "Native proof recorded",
     })).await;
@@ -104,9 +96,6 @@ async fn never_merge_workflow_proof_closes_without_foreign_delivery_cas_3d72() {
     assert_eq!(unchanged.deliverables.factory_branch_anchor, foreign.deliverables.factory_branch_anchor);
 }
 
-/// GH #1167 (2): the supervisor's evidence_only close of an artifact-only
-/// no-code spike succeeds even when the worker lane holds an unnamed commit.
-/// The supervisor reviewed the artifact; the lane is not measured.
 #[tokio::test]
 async fn evidence_only_closes_an_artifact_only_no_code_spike_gh1167() {
     let mut env = TestEnvGuard::temp_home();
@@ -130,8 +119,6 @@ async fn evidence_only_closes_an_artifact_only_no_code_spike_gh1167() {
     assert!(evidence.paths.is_empty(), "{:?}", evidence.paths);
 }
 
-/// cas-b38a: the same parked operations task closes by the supervisor's
-/// evidence_only review, citing the pull request, with no paths measured.
 #[tokio::test]
 async fn parked_ops_task_closes_by_evidence_on_its_pull_request_cas_b38a() {
     let mut env = TestEnvGuard::temp_home();

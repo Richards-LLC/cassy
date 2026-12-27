@@ -8,10 +8,6 @@ use rmcp::handler::server::wrapper::Parameters;
 use crate::CasCore;
 use crate::tools::core::task::lifecycle::close_ops::task_attribution;
 
-/// GH #1988 (cas-f45f): a replacement lane imports the task's reviewed
-/// hotfix with `--no-ff`. One imported commit is another task's reused red
-/// test, which the supervisor granted. The rebind's delivery read must find
-/// the merge, not drop it for that granted commit.
 #[tokio::test]
 async fn granted_commit_inside_no_ff_import_keeps_the_merge_gh1988() {
     let mut env = TestEnvGuard::temp_home();
@@ -40,7 +36,6 @@ async fn granted_commit_inside_no_ff_import_keeps_the_merge_gh1988() {
     let granted = tasks.get(TASK).unwrap();
     let delivery = task_attribution::started_delivery(repo, &granted).unwrap().unwrap();
     assert_eq!(delivery.commits, vec![merge.clone()]);
-    // Exercise rebind itself, including its branch/checkout/lease fences.
     let replacement = format!("{BRANCH}-{TASK}-recovery");
     git(&f.worker_path, &["switch", "-qc", &replacement]);
     supervisor.rebind_task_branch(TASK, &replacement, "Approve the authorized merged repair").unwrap();
@@ -49,10 +44,6 @@ async fn granted_commit_inside_no_ff_import_keeps_the_merge_gh1988() {
     assert_eq!(git(&f.worker_path, &["rev-parse", "HEAD"]), merge);
 }
 
-/// GH #1888 (cas-f45f): the returned task's start records the worker lane,
-/// while task start cut an empty `factory/<worker>-<task>` ref at the target
-/// tip and checked it out. A ref merely named for the task is not its
-/// delivery: close checks measure the recorded lane.
 #[tokio::test]
 async fn empty_per_task_ref_does_not_replace_the_recorded_lane_gh1888() {
     let mut env = TestEnvGuard::temp_home();

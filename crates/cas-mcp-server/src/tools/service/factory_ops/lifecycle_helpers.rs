@@ -86,14 +86,6 @@ pub(super) fn format_assigned_task_info(
                 truncate(title)
             )
         }
-        // cas-e728 (GH #105): finished and waiting on the SUPERVISOR. This
-        // rendered as "none assigned" — identical to a worker with nothing to
-        // do — so the one state that genuinely needs supervisor action looked
-        // like the one that needs none. It is also why the stall flag "missed
-        // the real anomaly": there was nothing in the row to miss.
-        // cas-7fc3 (GH #1381): a merged delivery, or a worker in the
-        // documented verification wait, is waiting on its verifier. Cassy
-        // closes it on a PASS, so the worker is not the next action owner.
         (None, None, Some((id, title, status)))
             if pending_verification.is_some()
                 && ((status == cas_types::TaskStatus::AwaitingMerge
@@ -189,8 +181,6 @@ pub(super) fn format_undelivered_relay_detail_at(
     now: chrono::DateTime<chrono::Utc>,
     detail: bool,
 ) -> String {
-    // cas-5871: a relay older than a day is counted with the action that
-    // clears it; listing it on every call buried the live ones.
     let stale_before = now - chrono::Duration::hours(24);
     let actionable = rows
         .iter()
@@ -546,11 +536,7 @@ pub(super) fn factory_provision_build_compatibility(
     let Some(daemon_build) = known_factory_build_id(metadata.daemon_build_hash.as_deref()) else {
         return FactoryProvisionBuildCheck::Skipped("daemon build ID unavailable");
     };
-    // cas-cef2 (GH #1242): a daemon that pinned its executable provisions from
-    // that pin, never from the installed binary `cas update` may have replaced.
-    // Judge the file that will actually run; an unreadable pin falls back to
-    // the installed probe below. On Linux the pin links the daemon's process
-    // image, so it is only probed while that exact daemon is alive.
+    // On Linux the executable pin links the running daemon’s process image.
     if cas_delivery::factory_wire::session::daemon_identity_is_live(&metadata)
         && let Some(Ok(pinned)) = cas_sessions::provisioner::pinned_provisioner_build_hash(session)
     {

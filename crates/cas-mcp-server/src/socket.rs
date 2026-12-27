@@ -137,9 +137,7 @@ impl SocketLease {
 
 impl Drop for SocketLease {
     fn drop(&mut self) {
-        // Closing the descriptor would also release flock, but make the
-        // happens-before boundary explicit.  The descriptor close remains the
-        // fallback should unlocking fail.
+        // Closing the descriptor releases the flock if explicit unlock fails.
         let _ = fs2::FileExt::unlock(&self.lock);
     }
 }
@@ -182,26 +180,20 @@ fn create_listener(cas_root: &Path) -> std::io::Result<SocketLease> {
         ensure_private_runtime_dir(path.parent().expect("socket has a runtime directory"))?;
     }
 
-    // Check if socket exists and has an active listener
     if path.exists() {
-        // Try to connect - if successful, another daemon is listening
         match StdUnixStream::connect(&path) {
             Ok(_) => {
-                // Another daemon is already listening - don't steal the socket
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::AddrInUse,
                     "Another daemon is already listening on this socket",
                 ));
             }
             Err(e) => {
-                // Connection failed - socket is stale
-                // Only remove if it's a connection refused or not found error
                 if e.kind() == std::io::ErrorKind::ConnectionRefused
                     || e.kind() == std::io::ErrorKind::NotFound
                 {
                     std::fs::remove_file(&path)?;
                 } else {
-                    // Some other error - try to remove anyway but don't fail hard
                     let _ = std::fs::remove_file(&path);
                 }
             }
@@ -218,23 +210,6 @@ fn create_listener(cas_root: &Path) -> std::io::Result<SocketLease> {
         path,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Daemon-role election (cas-eabe / GH #163)
-//
-// `create_listener` deliberately refuses to steal a live socket, which keeps
-// exactly one owner at a time but historically meant the losers warned once at
-// startup and never tried again. Two failure modes followed from that:
-//
-//   1. When the owner died, no survivor ever re-bound — the project went
-//      daemonless until a brand-new `cas serve` happened to start.
-//   2. An owner whose on-disk binary had been deleted/replaced kept the role
-//      forever, so every session silently got old-binary daemon behavior.
-//
-// The election loop below fixes both while preserving the bind refusal: losers
-// retry on a bounded interval, and an owner that notices its own executable was
-// replaced hands the role over to a current-binary survivor.
-// ---------------------------------------------------------------------------
 
 /// How often a `cas serve` that lost the `daemon.sock` bind retries it.
 ///
@@ -319,8 +294,6 @@ where
             return;
         }
 
-        // A binary that is already stale should not claim the role at all while
-        // a healthy process might; wait out the grace first.
         match create_listener(&config.cas_root) {
             Ok(lease) => {
                 deferral_logged = false;
@@ -332,9 +305,7 @@ where
 
                 let reason = serve_socket(&config, &lease.listener, handler.clone()).await;
 
-                // Cleanup precedes lease release.  A successor cannot bind
-                // until after the prior owner has unlinked its pathname and
-                // dropped the listener, which closes the split-brain window.
+                // Unlink the socket before unlocking so the next listener keeps its pathname.
                 lease.cleanup();
                 config.owns_socket.store(false, Ordering::SeqCst);
                 drop(lease);
@@ -386,7 +357,7 @@ where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
     let mut staleness_probe = tokio::time::interval(config.staleness_probe_interval);
-    staleness_probe.tick().await; // skip the immediate tick
+    staleness_probe.tick().await;
     let mut shutdown_poll = tokio::time::interval(SHUTDOWN_POLL_INTERVAL);
     shutdown_poll.tick().await;
 
@@ -441,17 +412,14 @@ pub fn send_event(cas_root: &Path, event: &DaemonEvent) -> std::io::Result<Daemo
     let path = socket_path(cas_root);
     let mut stream = StdUnixStream::connect(&path)?;
 
-    // Set timeout for hook context (don't block too long)
     stream.set_read_timeout(Some(std::time::Duration::from_millis(500)))?;
     stream.set_write_timeout(Some(std::time::Duration::from_millis(500)))?;
 
-    // Send event as JSON line
     let json = serde_json::to_string(event)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
     writeln!(stream, "{json}")?;
     stream.flush()?;
 
-    // Read response
     let mut reader = std::io::BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -468,7 +436,7 @@ pub async fn read_event(stream: &mut UnixStream) -> Option<DaemonEvent> {
     let mut line = String::new();
 
     match reader.read_line(&mut line).await {
-        Ok(0) => None, // EOF
+        Ok(0) => None,
         Ok(_) => match serde_json::from_str::<DaemonEvent>(&line) {
             Ok(event) => Some(event),
             Err(e) => {
@@ -609,7 +577,6 @@ mod tests {
         assert!(!identity.is_stale(), "untouched binary is not stale");
         assert!(identity.staleness_reason().is_none());
 
-        // Replaced in place with a different inode (what an install does).
         let replacement = dir.path().join("cas.new");
         std::fs::write(&replacement, b"v2").unwrap();
         std::fs::rename(&replacement, &exe).unwrap();
@@ -618,7 +585,6 @@ mod tests {
                 .staleness_reason()
                 .expect("reason");
 
-        // Deleted outright.
         std::fs::remove_file(&exe).unwrap();
         assert!(identity.is_stale());
         let _ = identity
@@ -647,14 +613,12 @@ mod tests {
         let interval = config.election_interval;
         tokio::spawn(run_socket_election(config, pong_handler()));
 
-        // The survivor must defer while the owner is alive.
         tokio::time::sleep(interval * 4).await;
         assert!(
             !owns.load(Ordering::SeqCst),
             "survivor must not steal a live socket"
         );
 
-        // Owner dies, leaving its socket file behind.
         drop(owner);
 
         assert!(
@@ -662,7 +626,6 @@ mod tests {
             "survivor must claim the vacant role without a new process starting"
         );
 
-        // ...and it actually serves hook traffic.
         let root = dir.path().to_path_buf();
         let response = tokio::task::spawn_blocking(move || send_event(&root, &DaemonEvent::Ping))
             .await
@@ -685,8 +648,6 @@ mod tests {
         std::fs::remove_file(&exe).unwrap();
         assert!(stale_identity.is_stale());
 
-        // Stale owner: slow probe so we can observe it holding the role first,
-        // and a long grace so it cannot race the healthy survivor to re-claim.
         let mut stale = test_config(dir.path());
         stale.exe = Some(stale_identity);
         stale.staleness_probe_interval = Duration::from_millis(400);
@@ -700,7 +661,6 @@ mod tests {
             "stale process should take a vacant socket rather than leave it empty"
         );
 
-        // A healthy current-binary serve is standing by.
         let healthy = test_config(dir.path());
         let healthy_owns = Arc::clone(&healthy.owns_socket);
         let healthy_shutdown = Arc::clone(&healthy.shutdown);
@@ -731,10 +691,6 @@ mod tests {
     async fn concurrent_election_resolves_to_exactly_one_owner() {
         use tokio::sync::Barrier;
 
-        // The default is one deterministic election round for the normal
-        // suite.  The same test can be stressed in CI/triage without a retry
-        // loop by setting `CAS_SOCKET_ELECTION_STRESS_ITERATIONS`; each round
-        // still releases five contenders on the same barrier.
         let rounds = std::env::var("CAS_SOCKET_ELECTION_STRESS_ITERATIONS")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
@@ -746,10 +702,6 @@ mod tests {
             let mut flags = Vec::new();
             let mut shutdowns = Vec::new();
             let mut contenders = Vec::new();
-            // Do not measure whether Tokio happened to schedule every task inside
-            // an arbitrary wall-clock window. Releasing all contenders together
-            // makes this an actual election test, even on an oversubscribed CI
-            // runner where a fixed 600ms sleep can observe zero owners.
             let start = Arc::new(Barrier::new(6));
 
             for _ in 0..5 {
@@ -768,9 +720,6 @@ mod tests {
                 wait_for_any_owner(&flags, Duration::from_secs(5)).await,
                 "one concurrent contender must claim daemon.sock"
             );
-            // Observe a full scheduling turn after the winner publishes
-            // ownership.  The assertion remains exactly-one and now catches a
-            // contender that unlinks and rebinds after the first observation.
             for _ in 0..10 {
                 let owners = flags.iter().filter(|f| f.load(Ordering::SeqCst)).count();
                 assert_eq!(

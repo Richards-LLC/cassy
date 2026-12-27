@@ -19,8 +19,6 @@ pub fn configure_allocator() {
 pub(crate) async fn reclaim_when_idle() {
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        // Scanning arenas must not occupy an async scheduler thread. The
-        // server wrapper owns this future, so disconnect cancels the loop.
         let _ = tokio::task::spawn_blocking(|| reclaim_if_idle(Instant::now())).await;
     }
 }
@@ -83,8 +81,6 @@ mod tests {
     #[test]
     fn idle_serve_returns_free_pages_without_trimming_active_calls() {
         let call = Call::started();
-        // Small live allocations pin the arena between freed blocks, matching
-        // a long-lived server. No RSS ceiling depends on the runner's baseline.
         let blocks: Vec<_> = (0..512)
             .map(|_| (vec![42u8; 64 * 1024], Box::new(42u64)))
             .collect();

@@ -42,7 +42,6 @@ impl CasService {
         super::mutation_receipt::batch_receipt_committed(label, &receipt.id, &receipt.staging_sha);
         crate::quality_ledger::intervention(&self.inner.cas_root, cas_store::InterventionKind::ManualReceipt,
             format!("manual_receipt|{}", receipt.id), None, Some(&recorder.id), Some(label));
-        // cas-6048: the peer machine's close gate learns it through task sync.
         crate::qa_pass::sync::record_batch(&self.inner.cas_root, &receipt)
             .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, format!("batch receipt sync note failed: {e}")))?;
         for (task_id, head) in &receipt.task_heads {
@@ -107,15 +106,8 @@ impl CasService {
                 crate::gates::tag("G-118", format!("qa_record: ledger_path {ledger_path} is not a file; write the ledger first")),
             ));
         }
-        // cas-e371 (GH #1023 finding 1): unrelated pre-existing issues become
-        // linked follow-ups. If one violates the delivery's purpose, criteria,
-        // demo statement, or a journey invariant the diff adds or edits, report
-        // it without this scope.
         let (mut pre_existing, delivery_issues) = crate::qa_pass::split_qa_issues(req.issues.as_deref())
             .map_err(|problem| Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-118", format!("qa_record rejected: {problem}"))))?;
-        // cas-2849: a pre-existing issue takes its text from the ledger's
-        // "F10 NORMAL: <text>" line when issues gave only its id; one with no
-        // text anywhere is refused before anything is recorded.
         let ledger_text = std::fs::read_to_string(ledger_path).unwrap_or_default();
         crate::qa_pass::complete_pre_existing_issues(&mut pre_existing, &ledger_text)
             .map_err(|problem| Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-118", format!("qa_record rejected: {problem}"))))?;
@@ -143,8 +135,6 @@ impl CasService {
         let claimed = cas_store::claim_qa_pass(&cas_root, task_id, &reviewer, now).map_err(|error| {
             Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-118", format!("qa_record rejected: {error}")))
         })?;
-        // The verdict must be backed by the round's evidence bundle, built
-        // against exactly the tip under review (cas-c3b8 contract v1).
         let (citation, bundle) = crate::qa_pass::validate_round_evidence(&cas_root, std::path::Path::new(ledger_path), &claimed, verdict)
             .map_err(|reason| Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-118", format!("qa_record rejected: {reason}"))))?;
         if verdict == QaVerdict::Approved {
@@ -171,7 +161,6 @@ impl CasService {
         crate::qa_pass::sync::record(&cas_root, task_id)
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, format!("QA sync receipt failed: {error}")))?;
         crate::quality_ledger::qa_recorded(&cas_root, &pass, verdict, &ledger_text, &reviewer_id);
-        // cas-2ee2: the verdict turns the GitHub required check green or red.
         crate::qa_pass::github_gate::publish_pass_status(&cas_root, &pass);
 
         // Keep the round's evidence on the delivery with its own citation
@@ -234,26 +223,15 @@ impl CasService {
         crate::cloud::peer_mailbox::train_parks::authorize(&self.inner.cas_root,&task,&actor)
             .map_err(|error| Self::error(ErrorCode::INVALID_REQUEST,error))?;
         let implementer = crate::qa_pass::delivery_implementer(&self.inner.cas_root, &task);
-        // cas-5c38 (GH #999): a no-code task delivers no tip; any round an
-        // earlier close opened for it is withdrawn rather than waived.
         if crate::qa_pass::is_no_code(&task) && task.deliverables.factory_branch_anchor.is_none() {
             return self.withdraw_no_code_qa(task_id, &supervisor, reason);
         }
-        // cas-5c38 (GH #999): a delivery that never parked has no anchor.
-        // Waive the tip the open (or latest) round was bound to, then any
-        // commit Cassy recorded for the delivery.
-        // cas-6c75 (GH #1048, #1078): worktree_merge checks the branch's
-        // current tip. After a rebase the waiver binds to that tip when the
-        // open round is bound to it or it is a rebased copy of the recorded
-        // one, not to the stale pre-rebase anchor no merge can accept.
         let passes = cas_store::list_qa_passes(&self.inner.cas_root, task_id).unwrap_or_default();
         let repo = crate::qa_pass::github_gate::task_repo(&self.inner.cas_root, &task);
         let branch = crate::qa_pass::delivery_branch(&task, &passes, &implementer, |candidate| {
             crate::qa_pass::branch_tip(&repo, candidate).is_some()
                 || crate::qa_pass::pushed_branch_tip(&repo, candidate).is_some()
         });
-        // Read origin once for validation, selection and the receipt. Local refs
-        // can lag a push from another checkout (GH #1200).
         let pushed_tip = crate::qa_pass::pushed_branch_tip(&repo, &branch);
         let current_tip = pushed_tip
             .clone()
@@ -335,8 +313,6 @@ impl CasService {
                 _ => String::new(),
             },
         };
-        // cas-2ee2: a waiver satisfies the GitHub required check too, and its
-        // status description carries the logged reason.
         crate::qa_pass::github_gate::publish_pass_status(&self.inner.cas_root, &pass);
         // Same shape as `task action=notes note_type=decision`, so the waiver
         // reads as a decision in every note view.
@@ -542,8 +518,6 @@ impl CasService {
         };
         let mut filed = Vec::new();
         let mut failed = Vec::new();
-        // cas-1980: follow-ups join the delivery's epic, so their closes
-        // target its branch instead of main.
         let epic = match crate::qa_pass::follow_up_epic(store.as_ref(), &delivery.id) {
             Ok(epic) => epic,
             Err(error) => {
@@ -556,10 +530,6 @@ impl CasService {
         let mut tracked = Vec::new();
         let mut backlog = Vec::new();
         for issue in issues {
-            // cas-2849: a finding that names its existing follow-up is linked,
-            // not filed again.
-            // cas-7823, cas-5edc: so is one whose wrong output an open issue
-            // or task records; it gets the evidence and a +1.
             let existing = match crate::qa_pass::tracked_follow_up(issue, delivery_id, |id| store.get(id).is_ok()) {
                 Some(id) => Some(id),
                 None => match matched(issue) {

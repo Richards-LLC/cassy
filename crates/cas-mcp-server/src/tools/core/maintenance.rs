@@ -1,9 +1,6 @@
 use crate::tools::core::imports::*;
 
 impl CasCore {
-    // ========================================================================
-    // Maintenance Tools (for embedded daemon)
-    // ========================================================================
 
     /// Get maintenance daemon status
     pub async fn cas_maintenance_status(&self) -> Result<CallToolResult, McpError> {

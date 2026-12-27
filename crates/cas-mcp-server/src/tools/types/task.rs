@@ -522,9 +522,6 @@ pub struct TaskUpdateRequest {
     pub depth: Option<String>,
 }
 
-// ============================================================================
-// Task Show Request
-// ============================================================================
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct TaskReadOptions {
@@ -615,9 +612,6 @@ pub struct TaskNotesRequest {
     pub reason: Option<String>,
 }
 
-// ============================================================================
-// Sub-Agent Context Request
-// ============================================================================
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubAgentContextRequest {

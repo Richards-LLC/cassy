@@ -227,11 +227,9 @@ fn cancelled_code_run_under_a_green_docs_tip_waits_for_validation() {
     let lingering = job("Scoped Validation (fast)", "in_progress", None);
     let cancelled = job("Scoped Validation (factory/PR)", "completed", Some("cancelled"));
     for (jobs, workflow_conclusion, expected) in [
-        // The incident: one job passed; GitHub still lists another as running.
         (vec![validated.clone(), lingering.clone()], "\"cancelled\"", "green"),
         (vec![cancelled], "\"cancelled\"", "replacement"),
         (vec![lingering.clone()], "\"cancelled\"", "replacement"),
-        // That job's own run is still going, so this is genuinely pending.
         (vec![validated, lingering], "null", "pending"),
     ] {
         let (repo, code_sha, _tip) = delivery_ci_fixture_with(
@@ -284,7 +282,6 @@ fn retry_rebinds_to_the_tip_run_that_cancelled_the_watched_run_cas_f9bf() {
         (r#"{"check_runs":[{"name":"Classify CI diff","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/cas/actions/runs/41910920188/job/2"}]}"#, cancelled.as_str(), CiStatus::Pending),
         (r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, cancelled.as_str(), CiStatus::Red { sha: tip.clone(), detail: None }),
         (r#"{"check_runs":[]}"#, r#"{"check_runs":[{"name":"Fast Validation","status":"completed","conclusion":"failure"}]}"#, CiStatus::Red { sha: code_sha.clone(), detail: None }),
-        // cas-fef6: no newer run; the armed retry gets the run to re-run.
         (r#"{"check_runs":[]}"#, cancelled.as_str(), CiStatus::Cancelled { sha: code_sha.clone(), repo: "acme/cas".into(), runs: vec!["41910660428".into()], checks: vec![501] }),
     ] {
         crate::test_paths::warm_stub(&fake_gh, &format!(
@@ -1217,10 +1214,6 @@ fn cas_5132_cancelled_runs_are_superseded_and_classifier_only_is_pending() {
     assert!(matches!(state(&format!("{cancelled},{success}")), BranchCiState::Green { .. }));
     assert!(matches!(state(cancelled), BranchCiState::Pending { .. }));
     assert!(matches!(state(&format!("{cancelled},{success},{failure}")), BranchCiState::Red { .. }));
-    // cas-53bb: publishing a second ref at the same SHA can register a
-    // queued duplicate after this check already completed. The newest
-    // completed conclusion remains the verdict; other check names still
-    // owe their own completion.
     let queued = r#"{"id":4,"name":"Fast Validation","status":"queued","conclusion":null}"#;
     assert!(matches!(state(&format!("{success},{queued}")), BranchCiState::Green { .. }));
     assert!(matches!(state(&format!("{success},{failure},{queued}")), BranchCiState::Red { .. }));
@@ -1400,9 +1393,6 @@ fn mocked_branch_ci_lookup_redacts_tokens_but_keeps_first_stderr_line() {
     assert!(!receipt.contains("second detail is omitted"), "{receipt}");
 }
 
-// -----------------------------------------------------------------
-// cas-5ee0 (GH #137): the merge receipt must state push state.
-// -----------------------------------------------------------------
 
 /// cas-42e1 (GH #703): when origin has MOVED, the receipt used to announce
 /// the exact opposite of reality — "origin/<target> ... is BEHIND" — and
@@ -1777,7 +1767,6 @@ fn path_is_under_matches_prefix() {
     assert!(!path_is_under(Path::new("/proj/other"), base));
 }
 
-// --- cas-369f: force ≠ cleanup; System-B default preserve -------------
 
 #[test]
 fn resolve_merge_cleanup_system_b_defaults_to_preserve() {
@@ -1890,8 +1879,6 @@ fn pre_existing_checkout_residue_error_names_original_state() {
     assert!(dirty_message.contains("PRE-EXISTING TARGET CHECKOUT RESIDUE"));
     assert!(dirty_message.contains("src/staged.rs"));
     assert!(dirty_message.contains("force=true"));
-    // cas-4702 / GH #73: the refusal must say it is scoped to the
-    // intersecting paths and name the sanctioned fallback.
     assert!(dirty_message.contains("paths this merge would write"));
     assert!(dirty_message.contains("does NOT touch is ignored"));
     assert!(dirty_message.contains("git worktree add --detach"));
@@ -1925,11 +1912,6 @@ fn pre_existing_checkout_residue_error_names_original_state() {
     }
 }
 
-// -----------------------------------------------------------------------
-// cas-f8bc (GH #106): the deadlock's exit depends on rule 2 — an assignee
-// match authorizes the merge with NO lease. The behindness fix is only a
-// real exit if that stays true, so pin it.
-// -----------------------------------------------------------------------
 
 fn agent_store_with_worker(
     cas_dir: &Path,

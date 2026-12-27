@@ -416,14 +416,10 @@ fn recycle_of_a_misrecorded_claude_worker_relaunches_on_claude_cas_033a() {
     agent.metadata.insert("worker_model".into(), "gpt-6-luna".into());
     assert_eq!(worker_spec_from_agent(&agent).cli, cas_mux::SupervisorCli::Codex);
 
-    // cas-9153: a Codex worker whose row lost `worker_cli` (read as the
-    // Claude fallback) still relaunches on Codex.
     agent.metadata.remove("worker_cli");
     agent.metadata.insert("worker_model".into(), "gpt-6.1-sol".into());
     let spec = worker_spec_from_agent(&agent);
     assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
-    // cas-24f3: the Claude account came from the same foreign
-    // registration; Codex has no hooks.json there, so the launch refused.
     assert_eq!(spec.config_dir, None, "a Codex relaunch must not use a Claude account");
     cas_factory::validate_explicit(&spec, &cas_factory::CapabilitySnapshot::default())
         .expect("the repaired Codex recipe relaunches");
@@ -558,8 +554,6 @@ fn render_transcript_block_synthesized_labels_likely_and_surfaces_session() {
 
 #[test]
 fn render_transcript_block_synthesized_no_home_notes_skipped_glob() {
-    // cas-900b adversarial P3: distinguish home-dir failure from
-    // clone-path failure.
     let synth = synthesized_unknown_clone_path(TEST_SESSION);
     let got = render_transcript_block(
         &TranscriptResolution::Synthesized(synth),

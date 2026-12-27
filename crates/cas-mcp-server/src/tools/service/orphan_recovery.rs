@@ -672,8 +672,6 @@ mod cas_3dcb_death_relay_tests {
         task.status = TaskStatus::InProgress;
         task.assignee = Some("twin-worker".to_string());
         tasks.add(&task).expect("add task");
-        // The old row holds the lease, already expired, and the maintenance
-        // pass has reclaimed it, as in the reported incident.
         assert!(
             fixture
                 .agent_store

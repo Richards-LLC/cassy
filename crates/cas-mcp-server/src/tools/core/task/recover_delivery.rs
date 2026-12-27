@@ -65,7 +65,6 @@ impl CasCore {
         let (repo, target) =
             crate::qa_batch::task_context(&self.cas_root, &expected).map_err(reject)?;
         let head = close_ops::resolve_task_commit_receipt_sha(&repo, receipt).map_err(reject)?;
-        // GH #2307: a retired target is measured on the trunk carrying the receipt.
         let target = if expected.delivery_mode == cas_types::DeliveryMode::LocalMerge {
             target
         } else {

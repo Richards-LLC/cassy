@@ -87,9 +87,6 @@ impl ShutdownWorkerSnapshot {
         let Some(path) = self.clone_path.as_deref() else {
             return Some(format!("{worker}: no rescue ref was written; {}", self.worktree_state));
         };
-        // GH #2515: the project's own checkout holds the operator's and the
-        // supervisor's files too, and shutdown never removes it. A rescue ref
-        // would publish all of them to origin, so the work stays where it is.
         if self.shared_checkout {
             return Some(format!(
                 "{worker}: shared project checkout {} is kept on disk; no rescue ref was written or pushed",

@@ -17,8 +17,6 @@ impl CasService {
                 format!("Failed to open prompt queue: {error}"),
             )
         })?;
-        // cas-cd0f (GH #2187): a send answered IN_PROGRESS at its deadline is
-        // reconciled by its continuation id, never by resending it.
         if req.notification_id.is_none()
             && let Some(id) = req.id.as_deref().map(str::trim)
                 .filter(|id| id.starts_with(crate::tools::service::server_handler::SEND_CONTINUATION_PREFIX))
@@ -36,12 +34,6 @@ impl CasService {
                          or id=<peer message id> for a message sent to a peer supervisor",
                     ));
                 };
-                // cas-f9c7: `id` names a message sent to a peer supervisor on
-                // another machine; its receipt lives in the Cassy Cloud peer
-                // mailbox. cas-6021: a number this queue holds is its own
-                // message, answered here rather than as a peer 404.
-                // cas-6021 review: a local read error is reported as one,
-                // not hidden behind a peer lookup's unrelated failure.
                 let local = match given.trim().parse::<i64>() {
                     Ok(id) => queue
                         .message_delivery_report(id)
@@ -75,18 +67,6 @@ impl CasService {
                 // The store's only wake observation is the hook receipt.
                 let hook_surfaced_at = r.wake_observed_at;
                 enrich_report_from_harness_artifact(&self.inner.cas_root, &mut r);
-                // cas-893c AC2: `delivered_at` is only transport handoff (the
-                // teams-inbox write / PTY inject succeeding). cas-4fb9 adds
-                // artifact-backed wake/reaction observations where the
-                // recipient harness exposes them; a missing artifact remains
-                // `Unobserved`. `confirmed_at` is still the only field that means
-                // "the recipient told us it got this" (an explicit
-                // `message_ack`), which most recipients never call. So the
-                // honest "how long has this been undelivered" clock runs
-                // from `enqueued_at` until `confirmed_at`, not until
-                // `delivered_at` — a message can sit "delivered" (transport
-                // succeeded) but functionally unread for a long time, which
-                // is exactly the failure mode this task exists to surface.
                 let now = chrono::Utc::now();
                 let undelivered_after_secs = if r.confirmed_at.is_none() {
                     Some((now - r.enqueued_at).num_seconds().max(0))
@@ -126,11 +106,6 @@ impl CasService {
                          transport handoff succeeding is not the same as the recipient \
                          reading it; escalate if this is climbing and the target is idle)\n"
                     ),
-                    // cas-45c4 (GH #102): an ack inferred from a later reply is
-                    // evidence the recipient took a turn, NOT that this
-                    // message's content was surfaced to it. Reporting both the
-                    // same way is what let status claim a confirmation the
-                    // recipient never made.
                     None => format!(
                         "undelivered_after: n/a (confirmation_source: {}{})\n",
                         r.confirmation_source,
@@ -142,35 +117,17 @@ impl CasService {
                         }
                     ),
                 };
-                // cas-ac7e (GH #130): stage=delivered used to be the writer's
-                // unchecked claim about itself. Say out loud when the
-                // recipient side cannot corroborate it, instead of reporting
-                // "delivered" and leaving the operator to discover from the
-                // recipient that nothing arrived.
                 let transport_line = recipient_transport_warning(
                     r.stage,
                     &r.target,
                     r.recipient_transport_at.is_some(),
                 )
                 .unwrap_or("");
-                // cas-7a01 (GH #155): `wake: unobserved` used to be a
-                // hardcoded constant with no backing column — three incidents
-                // read it and learned nothing, because it could not tell "Cassy
-                // never nudged this recipient" from "Cassy nudged it and the
-                // harness started a turn without surfacing the message".
-                // `wake_attempt` is the daemon's own record of which of those
-                // happened; `wake` remains recipient-side evidence.
                 let wake_attempt_line = wake_attempt_narrative(r.wake_attempt, r.wake);
                 let receipt_line = recipient_receipt_narrative(
                     r.recipient_receipt,
                     r.recipient_poll_settled.as_deref(),
                 );
-                // cas-15f2: a row that no daemon can select used to read
-                // "awaiting_delivery" for a full 15 minutes and then flip to
-                // abandoned, so the operator watching it had no way to tell
-                // "in flight" from "already doomed" — two supervisors waited on
-                // exactly this. State the deadline while it is still pending,
-                // and say the reason out loud once it is terminal.
                 let handoff = if r.stage == cas_store::DeliveryStage::Gated
                     && r.pending_reason == Some(cas_store::PendingReason::GatedNotReady)
                 {
@@ -215,8 +172,6 @@ impl CasService {
                 let wake_target = supervisor.clone().unwrap_or_else(|| r.target.clone());
                 let wake_cost_line = crate::supervisor_message_wakes::report(&self.inner.cas_root, &wake_target)
                     .unwrap_or_else(|error| format!("directed_message_wake_cost: unavailable ({error})\n"));
-                // GH #2949: what the sender asked for, what Cassy did and a
-                // later turn's hook showing the row are separate facts.
                 let wake_request_line = supervisor.as_deref().and_then(|supervisor| {
                     let row = queue.queued_prompt(notification_id).ok().flatten()?;
                     crate::supervisor_message_wakes::wake_request(&row, supervisor, &agents,
@@ -445,8 +400,6 @@ pub(super) fn pending_deadline_narrative(
     handoff: cas_store::InboxHandoffState,
 ) -> String {
     use cas_store::DeliveryStage;
-    // cas-d1659: a row parked for a busy recipient is neither doomed nor on
-    // the 15-minute selection deadline. Say what will actually happen to it.
     if stage == DeliveryStage::Gated
         && pending_reason == Some(cas_store::PendingReason::AwaitingBusyRecipient)
     {

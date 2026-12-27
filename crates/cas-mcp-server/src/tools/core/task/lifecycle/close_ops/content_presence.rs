@@ -510,9 +510,6 @@ pub(super) fn delivery_content_presence_on_target_for_paths_raw(
     let mut dropped = Vec::new();
     let mut evolved = Vec::new();
     let mut commits = Vec::new();
-    // cas-bdd2: each path's ownership walk is independent of the others.
-    // Measure them concurrently, then decide in the original order: the first
-    // path that cannot be measured still decides the answer, as before.
     let proofs = measure_in_parallel(&paths, |path| {
         let delivery_evolution::WalkProof { presence, target_path } = delivery_evolution::line_content_proof(
             repo_path, &delivery_parent, delivery_commit, &target, path, &[], resolution_only,

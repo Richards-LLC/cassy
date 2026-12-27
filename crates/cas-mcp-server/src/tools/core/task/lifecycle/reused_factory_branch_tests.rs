@@ -287,7 +287,6 @@ fn parked_tip_on_another_target_is_kept_and_the_branch_moves() {
     );
     assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), git(repo.path(), &["rev-parse", "main"]));
     assert_eq!(git(repo.path(), &["rev-parse", "parked/cas-park"]), parked_tip);
-    // cas-7ce6: the parked SHA keeps a delivery branch of its own.
     assert_eq!(git(repo.path(), &["rev-parse", "factory/test-worker-cas-park"]), parked_tip);
 }
 

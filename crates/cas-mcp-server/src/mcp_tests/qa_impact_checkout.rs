@@ -66,13 +66,11 @@ async fn cas_598f_show_and_start_read_assigned_checkout_metadata() {
             assert_eq!(invariant.get("statement").is_some(), raw);
         }
     }
-    // A genuinely missing worker registry must not borrow the primary's.
     std::fs::remove_file(worker.join("docs/qa/journeys.yaml")).unwrap();
     let answer = service.task(Parameters(serde_json::from_value(serde_json::json!({
         "action":"show", "id":task.id, "full":true,
     })).unwrap())).await.unwrap();
     assert_eq!(answer.structured_content.unwrap()["qa_impact"]["registry"]["present"], false);
-    // Even a registered worker cannot substitute a different repository.
     let foreign = tempfile::tempdir().unwrap();
     git(foreign.path(), &["init", "-qb", "main"]);
     registry(foreign.path(), "PRIMARY-J");

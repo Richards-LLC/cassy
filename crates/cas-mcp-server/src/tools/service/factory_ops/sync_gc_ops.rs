@@ -161,10 +161,6 @@ impl CasService {
         use crate::store::open_agent_store;
         use cas_types::{AgentRole, AgentStatus};
 
-        // cas-bfa5: resolve and validate the complete target before inspecting
-        // or mutating any worker clone. In particular, an invalid explicit id
-        // must not fall through to a focused/ready epic and a stale session
-        // focus must not select an epic from another project.
         let sync_ref = resolve_sync_all_workers_target(&self.inner.cas_root, &req)
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
 
@@ -214,15 +210,9 @@ impl CasService {
         let mut failed = Vec::new();
         let mut notified = Vec::new();
 
-        // cas-0a6f (GH #103): sync is a bulk, supervisor-initiated rewrite of
-        // other agents' working directories. Live WIP and in-flight tasks are
-        // never collateral without explicit consent.
         let force = req.force.unwrap_or(false);
         let bindings = worker_task_bindings(&self.inner.cas_root);
 
-        // cas-5884: a fleet sweep must not rebase a worker onto a branch its
-        // task does not integrate into. `worker_names=` targeting is the
-        // documented override; `force=` deliberately is not.
         let explicitly_targeted = req
             .worker_names
             .as_deref()
@@ -240,13 +230,7 @@ impl CasService {
                 .find(|(assignee, _)| cas_types::task_assignee_matches(Some(assignee), &worker.id, &worker.name))
                 .map(|(_, binding)| binding);
 
-            // cas-6cdc (GH #884/#885): `sync_worker_clone` runs `git rebase`
-            // in the registered worker path. Git temporarily detaches HEAD
-            // while rebasing, so even a force sync that appears successful can
-            // race the worker's commit/push and leave its worktree parked at a
-            // merge-base. A live worker owns its checkout; Cassy must never
-            // initiate a checkout/rebase there. Force only overrides the WIP
-            // and in-progress-task gates for stale/offline worker records.
+            // Git can temporarily detach HEAD during rebase, racing a live worker’s commit or push.
             if cas_runtime::agent_liveness::is_live_factory_worker(&worker) {
                 skipped.push(format!(
                     "{} (live worker owns this worktree — refusing Cassy-driven rebase/checkout, even with force=true)",
@@ -255,8 +239,6 @@ impl CasService {
                 continue;
             }
 
-            // cas-5884: branch affinity first — it is decided from task state
-            // alone and is the most decisive reason not to touch a worktree.
             let affinity_override=explicitly_targeted && matches!(sync_affinity_gate(
                 &worker.name, binding.map(|b|b.label.as_str()), binding.map_or(&BranchAffinity::Unknown,|b|&b.affinity),
                 &sync_ref,&default_branch,false),SyncGate::Refuse(_));
@@ -272,9 +254,6 @@ impl CasService {
                 continue;
             }
 
-            // cas-f53c: same path resolution as worker_status — do not require
-            // clone_path metadata when the convention worktree already exists
-            // (common race right after isolate spawn).
             let resolve = resolve_worker_clone_path(&self.inner.cas_root, &worker);
             if let Some(reason) = sync_skip_reason_for_clone_resolve(&worker.name, &resolve) {
                 skipped.push(reason);
@@ -455,12 +434,8 @@ impl CasService {
             )
         };
         let host_registry_pids = crate::store::known_repos::host_registry_open_pids();
-        // cas-b7dd (GH #88): processes still alive inside a worktree with no
-        // live owner, plus registered servers whose session is gone.
         let orphan_processes = scan_orphan_processes(&self.inner.cas_root, &live_workers);
-        // GH #529: a pnpm virtual-store link can survive after its worktree
-        // does not. Surface that false-green condition in the regular factory
-        // report instead of relying on a later JS test runner to notice it.
+        // A pnpm virtual-store link can outlive its worktree.
         let primary_checkout = self.inner.cas_root.parent().unwrap_or(&self.inner.cas_root);
         let dangling_node_modules =
             crate::worktree::scan_dangling_node_modules_symlinks(primary_checkout);
@@ -482,8 +457,6 @@ impl CasService {
             orphan_processes.servers.len(),
             orphan_processes.reapable_count(),
         ));
-        // cas-c634: reminders whose issuer and recipient are both gone; no
-        // live agent would otherwise see them held or expiring.
         out.push_str(&format!(
             "Orphaned reminders (issuer and recipient gone): {}\n",
             cas_notices::reminders::orphaned_reminder_count(
@@ -516,14 +489,9 @@ impl CasService {
                 "  Remediation: run the repository's locked package-manager install from the primary checkout before relying on JS/TS tests.\n",
             );
         }
-        // cas-fe7d: host-wide scans (processes, scratch, artifacts, temp roots,
-        // simulators) can change between two detail-page requests. Rendered
-        // after the store-backed inventories, they can no longer shift the
-        // line offsets of those inventories' rows from one page to the next.
         let mut host = String::new();
         host.push_str(&orphan_processes.render());
         host.push_str(&crate::factory_target_cache::scratch::render_until(&self.inner.cas_root, false, Some(report_deadline)));
-        // cas-baa8: caches factory.scratch_root moved off the checkout.
         host.push_str(&crate::factory_scratch::render_relocated_until(
             &self.inner.cas_root, target_cache_report.as_ref().ok(), Some(report_deadline)));
         host.push_str(&crate::factory_review_scratch::unmanaged_large_until(&self.inner.cas_root, Some(report_deadline)));
@@ -539,9 +507,6 @@ impl CasService {
             }
         }
 
-        // GH #704: leaked disposable roots under $TMPDIR filled a 32 GB tmpfs
-        // and broke every live session's shell output. Name them here, with
-        // age and size, before the filesystem fills. Read-only by contract.
         host.push_str(
             &crate::temp_hygiene::scan_stale_temp_roots(
                 &std::env::temp_dir(),
@@ -554,8 +519,6 @@ impl CasService {
             )
             .render(),
         );
-        // Same incident, other half: a Cassy root that itself sits on RAM.
-        // Reported, never enforced here — gc_report is read-only.
         if let Some(message) = crate::temp_hygiene::inspect_isolated_root(
             &self.inner.cas_root,
             crate::temp_hygiene::root_holds_bulk_dirs(&self.inner.cas_root),
@@ -566,7 +529,6 @@ impl CasService {
             host.push_str(&format!("Active Cassy root placement: {message}\n"));
         }
 
-        // cas-75a8 (GH #1296): task-named simulators, read-only here.
         if crate::task_simulators::supported() {
             let cas_root = self.inner.cas_root.clone();
             // simctl and isolated ownership children wait synchronously (up
@@ -680,8 +642,6 @@ impl CasService {
             )),
         }
 
-        // Task cas-a9ab: surface uncommitted files in the main worktree as
-        // "likely prior-factory WIP". Informational only — we never auto-delete.
         if let Some((worktree, entries)) =
             crate::host::host().wip_candidates(&self.inner.cas_root)
         {
@@ -713,7 +673,6 @@ impl CasService {
             }
         }
 
-        // cas-0033: disposable database branches past their task, worktree or TTL.
         out.push_str(&self.db_branch_gc_section());
 
         Ok(Self::success(render_gc_report_response(
@@ -904,8 +863,6 @@ impl CasService {
                     .abandon_pending_older_than(older_than_secs)
                     .unwrap_or(0);
             } else {
-                // cas-9d8a: retention, not an all-history clear. Recent
-                // forensics, pending rows and relay episode keys survive.
                 let retention_days = crate::config::Config::load(&self.inner.cas_root)
                     .map(|config| config.factory().prompt_retention_days)
                     .unwrap_or_else(|_| crate::config::default_prompt_retention_days());
@@ -942,13 +899,6 @@ impl CasService {
         let target_cache_mutation_authorized =
             req.force.unwrap_or(false) && req.dry_run == Some(false);
 
-        // cas-b7dd (GH #88): orphan processes use that same double gate, and
-        // for a stronger reason — this path sends SIGKILL to processes Cassy did
-        // not start. A killed dev server cannot be un-killed, so `force=true`
-        // alone stays a preview here exactly as it does for warm caches.
-        // The scan is re-run now rather than reusing the report's snapshot, and
-        // each kill revalidates its own fingerprint again immediately before
-        // signalling (see `Application::cleanup_orphans`).
         let orphan_processes = scan_orphan_processes(&self.inner.cas_root, &live_workers);
         let orphan_process_summary = Application::cleanup_orphans(
             &self.inner.cas_root,
@@ -993,8 +943,6 @@ impl CasService {
                 "\nJourney recordings: removed_files={traces} reclaimed_bytes={trace_bytes}\nCandidate binaries: removed_files={binaries} reclaimed_bytes={binary_bytes}\n")),
             Err(error) => output.push_str(&format!("\nRegenerable artifacts preserved: {error}\n")),
         }
-        // cas-75a8 (GH #1296): task-named simulators share the artifacts=true
-        // opt-in; without it they are listed, never deleted.
         if crate::task_simulators::supported() {
             let cas_root = self.inner.cas_root.clone();
             // Keep inventory, ownership probes and any authorized simctl

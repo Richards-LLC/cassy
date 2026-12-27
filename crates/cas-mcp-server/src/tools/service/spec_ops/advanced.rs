@@ -33,7 +33,6 @@ impl CasService {
             )
         })?;
 
-        // Get the new spec
         let mut new_spec = store.get(&id).map_err(|e| {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -41,7 +40,6 @@ impl CasService {
             )
         })?;
 
-        // Get the old spec
         let mut old_spec = store.get(&supersedes_id).map_err(|e| {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -49,7 +47,6 @@ impl CasService {
             )
         })?;
 
-        // Update new spec to reference old one
         new_spec.previous_version_id = Some(supersedes_id.clone());
         new_spec.version = old_spec.version + 1;
         new_spec.updated_at = Utc::now();
@@ -181,7 +178,6 @@ impl CasService {
             )
         })?;
 
-        // Get all specs (syncer handles filtering by approved status)
         let specs = store.list(None).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -250,7 +246,6 @@ impl CasService {
             )));
         }
 
-        // Sort specs: approved first, then by version descending
         let mut sorted_specs = specs;
         sorted_specs.sort_by(|a, b| {
             use cas_types::SpecStatus;

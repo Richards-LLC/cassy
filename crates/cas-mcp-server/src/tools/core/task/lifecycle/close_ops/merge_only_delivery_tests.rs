@@ -1,4 +1,3 @@
-//! cas-cfa5: a worker whose only commit merges main into the epic.
 use super::*;
 use crate::bounded_process::Command;
 

@@ -178,7 +178,6 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         && qa.visual_gate == crate::config::QaVisualGate::Delivery).and_then(|candidate| {
         let repo = &candidate.repository;
         let head = &candidate.source_sha;
-        // cas-7c9e: park's own answer. An unattributable delivery is measured whole, so nothing is hidden.
         let paths = core.delivery_own_paths(task, repo, &candidate.target_sha, head).or_else(|| {
             let (base, tip) = crate::qa_evidence::delivery_range(repo, head, &candidate.target_sha, None)?;
             crate::qa_evidence::range_paths(repo, &base, &tip)

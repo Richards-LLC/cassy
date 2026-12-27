@@ -163,7 +163,6 @@ impl CasService {
             return Ok(Self::success(hold));
         }
 
-        // cas-6853: broadcast audience policy applies to all_workers only.
         let broadcast_supersede_key = req
             .supersede_key
             .take()
@@ -280,17 +279,12 @@ impl CasService {
             return Err(Self::error(ErrorCode::INVALID_REQUEST,
                 "kind=respawn requires a registered worker messaging its same-session supervisor"));
         }
-        // cas-e06d: the schema publishes kind=blocker to workers; it is the
-        // blocker=true flag, so it gets the blocker cap, envelope and wake.
         if role == "worker" && req.kind.as_deref() == Some("blocker") {
             req.kind = None;
             req.blocker = Some(true);
         }
         // Reply IDs and CAS envelopes are transport metadata, not a new ask.
         let blocker_question = req.blocker.unwrap_or(false).then(|| message.trim().to_owned());
-        // cas-6ee6 (GH #1006 item 1): an over-cap body is refused below unless
-        // a supervisor sends it to a factory agent, in which case it spills
-        // to an artifact.
         let over_cap_refusal = crate::tools::traffic_limits::validate_message_body(
             &source,
             &message,
@@ -308,11 +302,6 @@ impl CasService {
         if quiet_message && role != "worker" {
             message = format!("{}\n{message}", crate::supervisor_message_wakes::QUIET);
         }
-        // Resolve cross-machine peers before applying the local inbox cap.
-        // Their Cloud body must be readable on the receiving machine: spilling
-        // first sent a path on the sender's disk instead of the full text
-        // (communication contract P3.6, cas-5c2c). Local messages retain their
-        // existing cap/spill policy; peer urgency and identity checks still run.
         if role == "supervisor"
             && let Some(sender) = agent_from_store.as_ref()
             && let Some(sent) = self
@@ -636,17 +625,7 @@ impl CasService {
             ));
         }
 
-        // cas-4a27 (GH #334): reply inference intentionally requires a
-        // recipient-surfacing receipt, so it cannot turn an unrelated later
-        // message into proof that an escalation was read. A supervisor that
-        // DID read an escalation needs a precise way to say so. Link this
-        // reply to the durable notification explicitly, validate the two
-        // endpoints, and render the reference on the worker-facing message.
-        // This is strong evidence for exactly one row; the conservative
-        // generic reply-inference rule below remains unchanged.
         let explicit_reply_to = req.in_reply_to;
-        // Direct replies settle their addressed copy; a broadcast answer
-        // settles only this recipient, never the shared row (cas-009c).
         let mut explicit_reply_settles = false;
         let mut explicit_reply_answers_ask = false;
         let mut replied_blocker = None;
@@ -665,9 +644,6 @@ impl CasService {
                         format!("in_reply_to notification {notification_id} does not exist"),
                     )
                 })?;
-            // cas-009c: both parties under every name a row may carry. A
-            // supervisor's rows are stored as the logical `supervisor`
-            // (display_name above), whatever name the other side typed.
             let counterparty_is_supervisor = addressed_logical_supervisor
                 || resolved_target_agent
                     .as_ref()
@@ -794,8 +770,6 @@ impl CasService {
         } else {
             None
         };
-        // cas-fc42: the worker's own words, before the wake envelope, so a
-        // ready return contract can be recorded on its task below.
         let ready_contract = (worker_action_kind
             == Some(crate::prompt_revalidation::WorkerActionKind::Ready))
         .then(|| message.clone());
@@ -835,11 +809,6 @@ impl CasService {
                 req.task_id.as_deref(),
             );
         }
-        // cas-922d: a worker's ask or answer is the conversation; keep its
-        // kind on the row so the supervisor's wake cap and debounce skip it.
-        // cas-6c32 (GH #1780 part 1): a linked worker answer gets authority
-        // only when its first settlement of a supervisor ask commits below.
-        // Persist supervisor ask intent so instructions cannot mint exemptions.
         if role == "supervisor" && req.kind.as_deref() == Some("ask") {
             message = crate::supervisor_message_wakes::attach_waking_kind(&message, "ask");
         }
@@ -856,14 +825,6 @@ impl CasService {
             message = crate::supervisor_message_wakes::attach_waking_kind(&message, kind);
         }
 
-        // cas-bc8c: a genuine merge request receives an immutable envelope so
-        // transport can suppress it once its requested tip has landed. That
-        // envelope is a message type, not a property of the sender's task
-        // state: workers must still be able to report a blocker or rejected
-        // close after their only parked branch lands (cas-89e1 / GH #328).
-        // Therefore an unmarked worker message remains free-form even if it
-        // names the one AwaitingMerge task; only an explicit merge request is
-        // eligible for revalidation and suppression.
         if role == "worker" && req.merge_request.unwrap_or(false) {
             use crate::tools::core::task::repo_context::{
                 resolve_repo_context, resolve_repo_context_from_local_root,
@@ -971,10 +932,6 @@ impl CasService {
                     }
                 }
             {
-                // GH #986: the envelope's target tip must describe origin,
-                // not whatever this shared repository last saw. Refresh the
-                // remote-tracking ref first (bounded, best effort; a repo with
-                // no origin just keeps its local ref).
                 crate::tools::core::task::lifecycle::close_ops::fetch_parent_branch_best_effort(
                     &repo.repo_root,
                     &repo.target_branch,
@@ -1017,11 +974,6 @@ impl CasService {
                     // suppression and automatic anchor advancement below.
                     None
                 } else { branch };
-                // GH #703: use the live branch tip for a continued unmerged
-                // delivery. A parked task's anchor is immutable once its
-                // delivery lands or the worker starts another task on this
-                // mutable branch; revalidating the live tip then would claim
-                // the other task's commits for this one.
                 let recorded_anchor = task.deliverables.factory_branch_anchor.clone();
                 let other_task_active = active_task
                     .as_deref()
@@ -1064,10 +1016,6 @@ impl CasService {
                         let expected = format!("factory/{assignee}-{}", task.id);
                         branch.as_deref() == Some(expected.as_str())
                     });
-                // cas-ba4a: on shared worker branches, the live tip replaces
-                // a parked anchor only when it descends from it with this
-                // task's commits alone. A sibling task that is Open or Blocked
-                // (no active lease) could otherwise be requested as this delivery.
                 let live_tip_continues_delivery = task.status
                     == cas_types::TaskStatus::AwaitingMerge
                     && recorded_anchor.is_some()
@@ -1094,8 +1042,6 @@ impl CasService {
                         || (!live_tip_continues_delivery && !rebased_task_scoped_branch)))
                     .then(|| recorded_anchor.clone())
                     .flatten();
-                // GH #1022: only a landed anchor with no other active task can
-                // hide same-task commits pushed after the merge.
                 let frozen_on_landed_anchor =
                     frozen_anchor.is_some() && anchor_integrated && !other_task_active;
                 if let Some(branch) = branch
@@ -1105,9 +1051,6 @@ impl CasService {
                             &branch,
                             recorded_anchor.as_deref(),
                         )?;
-                        // cas-afa9: a parked delivery is judged by a live tip
-                        // only when that tip contains it; a recorded branch
-                        // from an earlier cycle is not this delivery.
                         Some(match recorded_anchor.as_deref() {
                             Some(anchor)
                                 if task.status == cas_types::TaskStatus::AwaitingMerge
@@ -1176,10 +1119,6 @@ impl CasService {
                             )));
                         }
                         MergeRequestDecision::Pending { target_tip } => {
-                            // cas-749f: composing an envelope does not advance
-                            // the durable park or prove the new tip's checks.
-                            // The merge gate reads the persisted anchor, so
-                            // require close to reconcile it before queueing.
                             if task.status == cas_types::TaskStatus::AwaitingMerge
                                 && let Some(anchor) = recorded_anchor.as_deref()
                                 && anchor != branch_tip
@@ -1226,10 +1165,6 @@ impl CasService {
                                     }
                                 }
                             }
-                            // cas-8b0e: the in-band review shows the worker's
-                            // proof:/ci: lines and renders unsupplied fields
-                            // neutrally; a missing merge base keeps the task
-                            // metadata with the comparison error.
                             let review = crate::review_body::merge_request_review(
                                 &repo.repo_root,
                                 &task,
@@ -1277,13 +1212,6 @@ impl CasService {
             }
         }
 
-        // cas-8725: a blocker is the other message whose whole purpose is to
-        // unblock the supervisor, and it was free text — so it stayed
-        // inbox-only and was found by polling. CAS frames it here, on the same
-        // terms as the merge request above: the envelope is attached by the
-        // SERVER for an explicit message type, so the wake gate never has to
-        // read the sender's words. Sending the word "BLOCKER" without the flag
-        // still reaches the inbox and still does not wake a pane.
         if req.blocker.unwrap_or(false) {
             message = crate::prompt_revalidation::attach_blocker_envelope(
                 &message,
@@ -1396,17 +1324,6 @@ impl CasService {
             }
         }
 
-        // cas-6913: a message addressed to a not-yet-registered worker name
-        // (the common spawn-then-immediately-assign sequence) sits in the
-        // queue until that name shows up in the agent store. Check
-        // registration state so the compact receipt can add this exception.
-        // `all_workers` is a broadcast, not a single-target claim.
-        //
-        // cas-73c8: `director` is a permanent team member (TeamsManager
-        // init_team_config) and the source of inbound teammate messages, but
-        // is not an agent_store registration. Treat it as always registered
-        // so outbound replies after an inbound director message are not
-        // reported as "not yet registered".
         let urgent = req.urgent.unwrap_or(false);
         // Urgent messages break the target's in-flight turn, so they must jump
         // the queue ahead of any backlog: force Critical priority when urgent
@@ -1431,12 +1348,6 @@ impl CasService {
             ));
         }
 
-        // cas-b269 review 2: halt fan-out is session-scoped, authorized by
-        // AgentRole::Supervisor|Director (and display fallback), fail-closed
-        // on store errors, generation-stamped, and all-or-none with enqueue
-        // (compensate halt writes if enqueue fails).
-        // Rows as read before a halt write that landed. Undoing one is
-        // conditional on that same registration, never on a reload.
         let mut halt_compensation: Vec<crate::types::Agent> = Vec::new();
         let mut halt_bindings: Vec<(String, u64)> = Vec::new();
         {
@@ -1490,13 +1401,6 @@ impl CasService {
                 let session_workers =
                     session_scoped_worker_names(&worker_candidates, factory_session.as_deref());
 
-                // cas-1145: an urgent assignment/recovery message is also a
-                // halt request, so its named task must be real and owned by
-                // the addressed worker before either metadata or queue state
-                // is touched. This closes the reserved-but-never-created id
-                // race while preserving ordinary urgent stop messages.
-                // The caller's task_id argument is the binding when the target
-                // is a single worker; prose is only the fallback.
                 let explicit_task_id = req
                     .task_id
                     .as_deref()
@@ -1565,21 +1469,6 @@ impl CasService {
                     }
                 }
 
-                // cas-126b: an urgent "MERGE DONE → re-close now" hand-off both
-                // wakes the parked worker AND (before this guard) armed
-                // halt_task_work — deadlocking the very re-close it asks for.
-                // Skip the halt fan-out when this urgent send is close/verify
-                // guidance that references, as a bounded token, a task that is
-                // (a) currently AwaitingMerge AND (b) assigned to THIS urgent's
-                // target worker. The assignee binding is a scope/authorization
-                // gate: an urgent to worker B must not skip halt because its
-                // text happens to name worker A's parked task. The exemption
-                // only skips the halt flag — the message is still
-                // enqueued+injected, and the factory-branch merge gate in
-                // close_ops remains the sole authority on close success, so a
-                // re-close sent before the merge is visible still rejects with
-                // MERGE REQUIRED (never a false success). Fail closed — if the
-                // task store can't be read, keep the original halt behavior.
                 let reclose_exempt = match open_task_store(&self.inner.cas_root)
                     .ok()
                     .and_then(|ts| ts.list(Some(TaskStatus::AwaitingMerge)).ok())
@@ -1667,28 +1556,12 @@ impl CasService {
             }
         }
 
-        // cas-f9e8 telemetry: measure the wall-clock spent inside the DB
-        // insert and log it alongside the caller-visible message id, so a
-        // future investigator can bisect whether stalls live in send-side
-        // persistence, daemon wake, daemon poll, or downstream inject. Logged
-        // at debug so normal sessions stay quiet; enable via
-        // `RUST_LOG=cas::coordination=debug`.
-        // cas-d9a8: the server-stamped sender. This is the REGISTRY ID of the
-        // agent CAS resolved from this MCP session — deliberately not
-        // `display_name`, not `row_source`, and not `source`'s "unknown"
-        // fallback, all of which are labels a caller can influence or a failed
-        // lookup can invent. When no registered row resolves, the row goes out
-        // unstamped and keeps today's inbox-only behaviour: failing to
-        // identify a sender must never be worth a pane wake.
         let queue_origin =
             agent_from_store
                 .as_ref()
                 .map(|agent| cas_store::QueueOrigin::RegisteredAgent {
                     agent_id: agent.id.clone(),
                 });
-        // Local cap/spill and reply framing must not discard the sender's opt-out.
-        // cas-7dd1d: an untyped message to a peer supervisor on this machine
-        // wakes it like a Cloud peer ask; only an explicit opt-out is quiet.
         if quiet_message
             && !crate::supervisor_message_wakes::quiet(&message) {
             message=format!("{}\n{message}",crate::supervisor_message_wakes::QUIET);
@@ -1723,15 +1596,11 @@ impl CasService {
                     }
                 }
             } else {
-                // cas-15f2: stamp the row with the RECIPIENT's session, not the
-                // sender's, so the recipient's daemon and inbox can select it.
                 let row_session = row_factory_session(
                     &resolved_target,
                     resolved_target_agent.as_ref(),
                     factory_session.as_deref(),
                 );
-                // cas-5087: and stamp it with a source the recipient's wake
-                // gate can resolve — see `row_source`.
                 let row_source = row_source(
                     &display_name,
                     agent_from_store.as_ref(),
@@ -1818,8 +1687,6 @@ impl CasService {
         if req.merge_request.unwrap_or(false) && let Some(task) = req.task_id.as_deref() {
             crate::factory_delivery_wake::arm_task_id(&self.inner.cas_root, task, &source);
         }
-        // cas-fc42: a worker's typed ready message is its completion claim;
-        // record it on its own task, where the director reads readiness.
         if let (false, Some(contract), Some(task_id), Some(sender)) = (
             duplicate_suppressed,
             ready_contract.as_deref(),
@@ -1855,9 +1722,6 @@ impl CasService {
         if let Err(error) = wait_receipt {
             tracing::warn!(message_id, %error, "message committed but answered-blocker receipt unavailable; retain alerts");
         }
-        // cas-6853 (communication contract v2, P2.4/P3.7): a broadcast's
-        // audience policy. Stamped on the committed row; older same-key
-        // broadcasts still awaiting transport are withdrawn.
         if broadcast_supersede_key.is_some() || broadcast_sticky {
             queue
                 .stamp_broadcast_policy(
@@ -1896,10 +1760,6 @@ impl CasService {
             })?;
         }
 
-        // cas-85fd: an urgent halt is a course-correction exchange, not a
-        // permanent worker state. Once the row exists, bind every halt this
-        // send armed to its exact prompt id. A later urgent has a newer
-        // generation and is deliberately left untouched by this write.
         if !halt_bindings.is_empty() {
             use crate::tools::core::task::lifecycle::stale_close_guard::bind_halt_to_prompt_if_generation;
             use crate::store::open_agent_store;
@@ -1985,24 +1845,6 @@ impl CasService {
             }
         }
 
-        // cas-6ad2: sending a response is a recipient-side consumption signal
-        // for prior messages from that counterparty. The old explicit
-        // message_ack API was never invoked by factory prompts, leaving every
-        // acted-on message stuck at Delivered/AwaitingAck.
-        //
-        // cas-99d2 (GH #126): "a reply happened" is NOT on its own evidence
-        // that any particular earlier message was consumed. The store now
-        // requires the reply to post-date the message's transport handoff AND a
-        // surfacing receipt to exist for it — so this call needs the reply's
-        // own enqueue instant, read back from the row just written rather than
-        // sampled as "now" (which would drift past the true enqueue time by
-        // however long the surrounding bookkeeping takes and could sweep in a
-        // message delivered in that window).
-        //
-        // Supervisors have two queue identities: outbound source
-        // `"supervisor"` and their generated pane/display name as an inbound
-        // target. Workers use their display name both ways. Include both alias
-        // shapes and advance only already transport-delivered rows.
         let mut recipient_aliases = vec![display_name.as_str()];
         if let Some(name) = env_agent_name.as_deref()
             && !recipient_aliases
@@ -2047,14 +1889,6 @@ impl CasService {
             );
         }
 
-        // cas-85fd: release only the halt bound to the urgent this reply
-        // answers. cas-4a8e1 (GH #1064): any reply to the supervisor written
-        // after that urgent reached the worker discharges it — an interrupt
-        // is usually answered with an ordinary message, not message_ack, and
-        // requiring `Confirmed` left the halt to veto an unrelated close long
-        // after the exchange ended. Do not clear a legacy/unbound halt, a
-        // newer halt that replaced this exchange, or one whose urgent the
-        // worker could not yet have seen.
         if role == "worker" && target_is_supervisor {
             use crate::tools::core::task::lifecycle::stale_close_guard::{
                 clear_halt_metadata, halt_prompt_id, reply_discharges_halt,
@@ -2128,27 +1962,12 @@ impl CasService {
             }
         }
 
-        // cas-71d9 (GH #269): an urgent write to a Claude teammate is not a
-        // successful interrupt until the daemon's pane-output probe records a
-        // recipient-side transport receipt. Wait through that bounded probe
-        // window and fail explicitly when no observation arrives. The queue
-        // row remains durable, so a late retry is still possible, but the
-        // caller can no longer mistake enqueue success for a broken wait state.
         if urgent && resolved_target_cli == Some(cas_mux::SupervisorCli::Claude) {
             wait_for_claude_interrupt_delivery(&*queue, message_id)
                 .await
                 .map_err(|message| Self::error(ErrorCode::INTERNAL_ERROR, message))?;
         }
 
-        // P1.6: the send result is a compact current-stage receipt. The
-        // detailed delivery report stays available through message_status;
-        // only actionable exceptions expand the send result.
-        // cas-d5ab: with a daemon listening, give it its first pass so a busy
-        // recipient's deferral is named at send time, not 50 ms later. A
-        // native-extension recipient's row is never decided by the daemon,
-        // so it is not waited on. A backlog is not a reason to skip: the wait
-        // is bounded and says "no decision yet" when it runs out (review N1:
-        // a project-wide pending count skipped every real send).
         let native_recipient = resolved_target_agent.as_ref().is_some_and(|agent| {
             agent.metadata.get("native_extension").is_some_and(|value| value == "true")
         });
@@ -2229,7 +2048,6 @@ impl CasService {
             )
         } else {
             match delivery_stage {
-                // cas-d5ab (P1.6): name the deferral and where it surfaces.
                 cas_store::DeliveryStage::Gated => format!(
                     "deferred #{message_id} → {resolved_target}: {}{supervisor_copy_suffix}",
                     deferral_reason(
@@ -2260,7 +2078,6 @@ impl CasService {
                      Check message_status notification_id={message_id} for details.\
                      {supervisor_copy_suffix}"
                 ),
-                // GH #2949: a worker waiting on this status must know nobody was woken.
                 _ if passive_status => format!(
                     "queued #{message_id} → {resolved_target}: no wake requested; read at its next turn. \
                      If the supervisor must act, send that step with kind=ask{supervisor_copy_suffix}"

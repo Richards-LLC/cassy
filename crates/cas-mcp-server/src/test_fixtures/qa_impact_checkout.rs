@@ -38,8 +38,6 @@ pub fn fixture(env: &mut crate::test_env_guard::TestEnvGuard) -> (tempfile::Temp
     std::fs::write(worker.join("app/feature.rs"), "pub fn feature() {}\n").unwrap();
     git(&worker, &["add", "."]);
     git(&worker, &["commit", "-qm", "worker metadata"]);
-    // Start creates its lane from the declared target, whose metadata is
-    // newer than the primary checkout's currently checked-out main.
     git(&worker, &["branch", "epic/metadata"]);
     env.set("CAS_ROOT", &root);
     env.set("CAS_CLONE_PATH", &worker);

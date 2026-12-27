@@ -70,7 +70,6 @@ impl CasCore {
             return Ok(Self::success(super::super::SYSTEM_A_WORKTREES_DISABLED_MESSAGE));
         }
 
-        // Verify epic exists
         let task_store = open_task_store(&cas_root).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to open task store: {e}")),
@@ -103,7 +102,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Get agent ID from registered agent (flatten Option<&Option<String>>)
         let agent_id = self.agent_id.get().and_then(|o| o.as_ref());
 
         let worktree = manager
@@ -225,7 +223,6 @@ impl CasCore {
             ));
         }
 
-        // Filter orphans if requested
         let worktrees: Vec<_> = if orphans_only {
             worktrees
                 .into_iter()
@@ -416,7 +413,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Find orphans
         let orphans: Vec<_> = active_worktrees
             .into_iter()
             .filter(|wt| {
@@ -570,7 +566,6 @@ impl CasCore {
                 let assignee = id.strip_prefix("factory/").unwrap_or(id);
                 let path = manager.worktree_path_for_worker(assignee);
                 if !is_git_worktree(&path) {
-                    // Accurate not-found, never the "disabled" text (AC2).
                     return Err(McpError {
                         code: ErrorCode::INVALID_PARAMS,
                         message: Cow::from(format!(
@@ -752,7 +747,6 @@ impl CasCore {
             }
         }
 
-        // Live git reconcile — same Cassy-pattern rules as worktree_list (cas-d1a0).
         let factory_base = resolve_factory_worktree_base(&cas_root);
         let untracked = collect_untracked_git_worktrees(
             &cas_root,

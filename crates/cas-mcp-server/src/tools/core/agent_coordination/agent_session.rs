@@ -105,9 +105,6 @@ impl CasCore {
             crate::server::AgentIdentitySource::PublicRegistration,
         )?;
 
-        // cas-6913: surface any prompt_queue messages that were queued to
-        // this agent's name before it existed in the agent store — see
-        // `pending_mail_for_registration` for the full rationale.
         let pending_mail = self.pending_mail_for_registration(&agent_name);
 
         Ok(Self::success(format!(
@@ -201,12 +198,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // SessionStart is the only variant handle_session_start can legitimately
-        // produce on its context-injection path. Match exhaustively so the
-        // compiler forces a decision if a new variant is ever added — a
-        // wildcard `_` arm here would silently drop context on a future
-        // mis-wire, which is exactly the class of bug cas-e55b was meant to
-        // eliminate.
         use cas_core::hooks::HookSpecificOutput;
         let context = match output.hook_specific_output {
             Some(HookSpecificOutput::SessionStart {
@@ -255,11 +246,6 @@ impl CasCore {
             response.push_str(&context);
         }
 
-        // cas-6913: surface any prompt_queue messages queued to this agent's
-        // name before it existed in the agent store (the "first-claim
-        // stall" gap — see `pending_mail_for_registration`). This is the
-        // codex-worker session_start path, the exact repro in the source
-        // bug doc (BUG-worker-first-claim-stall-2026-07-07.md).
         response.push_str(&self.pending_mail_for_registration(&agent_name));
 
         Ok(Self::success(response))

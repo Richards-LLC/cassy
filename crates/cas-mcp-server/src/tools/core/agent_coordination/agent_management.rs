@@ -170,9 +170,6 @@ impl CasCore {
             format!("Agents ({} total):\n\n", agents.len())
         };
 
-        // cas-e98e: status token comes from authoritative supervision
-        // liveness (heartbeat + OS process), not the raw registry row alone
-        // — so process-alive mid-turn workers agree with worker_status.
         use crate::tools::service::agent_liveness::{
             agent_list_status_label, is_live_factory_worker,
         };
@@ -204,7 +201,6 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let store = self.open_agent_store()?;
 
-        // Verify agent exists
         let _agent = store.get(&req.id).map_err(|e| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!("Agent not found: {e}")),
@@ -230,7 +226,6 @@ impl CasCore {
 
         let threshold_secs = req.stale_threshold_secs.unwrap_or(120);
 
-        // Find stale agents
         let stale_agents = store.list_stale(threshold_secs).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to list stale agents: {e}")),
@@ -240,8 +235,6 @@ impl CasCore {
         let mut marked_stale = 0;
         let mut tasks_recovered = 0usize;
         let mut tasks_preserved = 0usize;
-        // cas-2e81: before mark_stale revokes leases, capture held task IDs and
-        // park orphaned InProgress work + emit worker_died to supervisors.
         for agent in &stale_agents {
             let held: Vec<String> = store
                 .list_agent_leases(&agent.id)

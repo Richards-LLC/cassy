@@ -1,12 +1,3 @@
-//! cas-8f8f: per-child branch merge-state report + epic-close gate.
-//!
-//! Layered on top of the cas-95ce per-task gate. The report
-//! rendering is a pure function of `Vec<EpicChildBranchStatus>`,
-//! and the gate is a thin filter on top of `collect_epic_branch_statuses`
-//! that rejects when any child has stranded factory commits.
-//! Bypass-immunity is structural (the gate signature does not consume
-//! supervisor_override), and this gate runs before the review queue
-//! transition — same shape as cas-95ce.
 use super::*;
 use crate::bounded_process::Command;
 use tempfile::TempDir;
@@ -994,8 +985,6 @@ fn epic_verdict_cache_invalidates_on_moved_refs_and_skips_active_children_cas_b4
     assert!(after_target.budget_exhausted);
 }
 
-// --- collect_epic_branch_statuses ---------------------------------------
-
 #[test]
 fn factory_epic_status_returns_clean_report_when_all_merged() {
     // All workers fully merged → all children show 0 unmerged.
@@ -1315,13 +1304,6 @@ fn cancelled_child_satisfies_epic_branch_close_gate_without_counting_delivery() 
     ));
 }
 
-// --- cas-2a99 (GH #131): dual-ref reads + spawn-base-aware anchor proof --
-//
-// Incident shape: a child's work merged into the epic, then the worker shut
-// down and its worktree cleanup deleted the local `factory/<worker>` ref.
-// `origin/factory/<worker>` still named the exact merged tip, yet the row
-// reported stranded commits and the report threatened a close hard-block.
-
 /// Give `p` a real `origin` remote (a bare repo in `bare`) so
 /// `origin/<branch>` remote-tracking refs exist for the dual-ref read and
 /// for trunk classification.
@@ -1330,7 +1312,6 @@ fn add_origin(p: &std::path::Path, bare: &std::path::Path) {
     git(p, &["remote", "add", "origin", bare.to_str().unwrap()]);
 }
 
-/// Commit `name` on the current branch of `p` and return its SHA.
 fn commit_returning_sha(p: &std::path::Path, name: &str, body: &str) -> String {
     std::fs::write(p.join(name), body).unwrap();
     git(p, &["add", name]);
@@ -1370,7 +1351,6 @@ fn merged_child_with_deleted_local_ref_reads_origin_and_reports_zero() {
     );
     git(p, &["branch", "-q", "-D", "factory/alpha"]);
 
-    // Precondition: exactly the incident shape.
     assert!(
         !git_ref_exists(p, "factory/alpha"),
         "local factory ref must be gone for this test to mean anything"
@@ -1559,10 +1539,6 @@ fn unresolvable_trunk_falls_back_to_strict_whole_range_proof() {
              the proof rather than being excluded as 'inherited'"
     );
 }
-
-// cas-aae6 (GH #110): a stacked epic cannot land alone, and epic_status is
-// where the supervisor decides merge order — so the chain belongs here, not
-// only in a creation message that scrolled away hours ago.
 
 #[test]
 fn epic_status_names_the_full_stack_and_landing_order() {

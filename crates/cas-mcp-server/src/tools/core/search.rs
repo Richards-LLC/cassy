@@ -108,9 +108,6 @@ fn query_family(query: &str, document_filter: Option<&str>) -> String {
 }
 
 impl CasCore {
-    // ========================================================================
-    // Search Tools (1) - Use doc_type param for filtering
-    // ========================================================================
 
     /// Unified search
     pub async fn cas_search(
@@ -190,14 +187,12 @@ impl CasCore {
             None
         };
 
-        // Parse scope filter
         let scope_filter: ScopeFilter = match req.scope.to_lowercase().as_str() {
             "global" => ScopeFilter::Global,
             "project" => ScopeFilter::Project,
             _ => ScopeFilter::All,
         };
 
-        // Parse tags filter (comma-separated, case-insensitive matching)
         let tags_filter: Vec<String> = req
             .tags
             .as_ref()
@@ -320,7 +315,6 @@ impl CasCore {
                 break;
             }
 
-            // Get preview and check scope/tags filters
             let (preview, matches_filters, metadata) = match result.doc_type {
                 DocType::Entry => {
                     let accepted = accepted_by_id.get(result.id.as_str()).copied();

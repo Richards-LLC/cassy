@@ -1916,10 +1916,6 @@ fn walk_finish(
             owners.iter().any(Option::is_none)
         }
     };
-    // cas-90d8: a later ordinary commit may rename the delivered file (for
-    // example `release: vX` moving a dated release-notes draft). The
-    // per-path walk reads that edge as a whole-file deletion, so carry the
-    // owners across the rename's own hunks and keep walking the new path.
     let mut start = delivery.to_string();
     let mut current = path.to_string();
     for _ in 0..RENAME_FOLLOW_LIMIT {

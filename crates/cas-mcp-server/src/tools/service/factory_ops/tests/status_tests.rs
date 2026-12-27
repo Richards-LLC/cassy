@@ -1,6 +1,5 @@
 use super::*;
 
-// --- cas-8240: two-band stale/dead threshold constants ------------------
 
 /// AC anchor: `WORKER_STALE_SECS` is pinned at 30. The supervisor-facing
 /// footer embeds this value as a literal ("30s heartbeat age") and the
@@ -119,7 +118,6 @@ fn claude_turn_watermark_participates_in_stall_classification() {
 }
 
 
-// --- cas-8240: liveness_label_for branch matrix -------------------------
 
 #[test]
 fn liveness_label_fresh_worker_is_empty() {
@@ -147,9 +145,6 @@ fn liveness_label_past_dead_is_hard_dead() {
 
 #[test]
 fn liveness_label_distinguishes_stale_from_dead() {
-    // The cas-8240 core behavior: stale and DEAD are distinct bands.
-    // A mutation that collapsed the stale branch into " [DEAD]"
-    // would fail here.
     let stale = liveness_label_for(WORKER_STALE_SECS);
     let dead = liveness_label_for(WORKER_DEAD_SECS);
     assert_ne!(
@@ -158,7 +153,6 @@ fn liveness_label_distinguishes_stale_from_dead() {
     );
 }
 
-// --- cas-9829: is_worker_stalled helper ----------------------------------
 
 #[test]
 fn is_worker_stalled_false_without_in_progress_task() {
@@ -218,8 +212,6 @@ fn test_c14e4_worker_status_stall_wins_over_assigned_unstarted_banner() {
         Some((310, "activity")),
         300,
         Some(("cas-unstarted", 600, 300)),
-        // Turn-observable harness: the STALLED verdict is unchanged there
-        // (cas-e728 only replaces it for turn-unobservable workers).
         true,
         0,
         inbox(0, None),
@@ -774,13 +766,6 @@ fn is_worker_stalled_compares_against_threshold() {
     assert!(is_worker_stalled(true, Some(301), 300, false));
 }
 
-// --- cas-d165: is_worker_stalled in-flight-tool-call suppression --------
-//
-// Live no-fire fixture that motivated this: agile-puma-14 held an
-// in-progress task, `cas factory is-wedged` reported
-// `in-flight tool call: true` (it had dispatched a research subagent),
-// yet the OLD 3-arg `is_worker_stalled` had no way to know that and
-// would have kept reporting `⚠ STALLED` on old/absent checkpoint data.
 
 #[test]
 fn is_worker_stalled_suppressed_by_in_flight_tool_call_even_with_no_activity() {
@@ -798,9 +783,6 @@ fn is_worker_stalled_suppressed_by_in_flight_tool_call_past_threshold() {
 
 #[test]
 fn is_worker_stalled_still_fires_without_in_flight_evidence() {
-    // Safety property (mirrors cas-7e85 AC2): absence of an in-flight
-    // call must NOT itself suppress — a genuinely cold worker with no
-    // outstanding call still stalls exactly as before.
     assert!(is_worker_stalled(true, Some(301), 300, false));
     assert!(is_worker_stalled(true, None, 300, false));
 }
@@ -876,17 +858,6 @@ fn last_worker_activity_returns_freshest_event() {
     );
 }
 
-// --- cas-a653 / cas-c2c2: last_worker_activity_secs_with_transcript -----
-//
-// Reproduction of the reported defect: a worker whose last Cassy event is
-// far in the past (frozen clock) but whose transcript is being actively
-// written. Before cas-a653, `worker_status` fed ONLY the event-store age
-// into the "last activity" line — indistinguishable from a genuinely
-// dead worker. cas-a653 fixed this for hook-less harnesses (Codex) only;
-// cas-c2c2 (below, after the Codex-specific tests) widened it to every
-// harness after the same freeze reproduced live on a Claude worker —
-// see the superseding-tests block further down for why "hook-capable"
-// was never the right gate.
 
 /// Codex, no Cassy events at all, but a transcript that was JUST written —
 /// must report the transcript's freshness, not `None`. This is the
@@ -989,29 +960,6 @@ fn last_worker_activity_with_transcript_codex_no_transcript_falls_back_to_events
     assert_eq!(phase, "editing");
 }
 
-// --- cas-c2c2: deliberately SUPERSEDES the cas-a653 AC5 guard tests ----
-//
-// cas-a653 originally pinned "Claude/Grok must ignore the transcript
-// signal entirely, hook-capable harnesses are always covered by the
-// event store" (`*_ignores_fresh_transcript`, asserting `is_none()`/a
-// stale age even with a fresh transcript present). That assumption was
-// falsified live on this factory: a Claude worker (`interrupt-fixer`,
-// hooks fully wired) was reported `⚠ STALLED` at 401s while its own
-// transcript had a record 2 seconds prior — because the Cassy event store
-// only gets a row when a hook translates a SPECIFIC tool-use shape
-// (Edit/Write → WorkerFileEdited, git commit → WorkerGitCommit, ...)
-// into an event; a worker whose whole stretch is e.g. `Bash`-driving a
-// nested TUI produces transcript-visible activity that never reaches
-// the event store, hooks or not. So "hook-capable ⇒ event store is
-// trustworthy" was the wrong invariant.
-//
-// These two tests are intentionally REWRITTEN (not deleted) to assert
-// the new, correct behavior: transcript freshness is now folded in for
-// every harness, and a fresh transcript must be able to rescue a
-// stale/absent Cassy-event reading for Claude and Grok exactly as it
-// already did for Codex. The old assertions (`is_none()` / stale-wins)
-// would now be WRONG, not merely obsolete — keeping them would silently
-// pin the cas-c2c2 defect back in place.
 
 /// Was `last_worker_activity_with_transcript_claude_ignores_fresh_transcript`
 /// (asserted `is_none()`). Now asserts the opposite on purpose: this is
@@ -1130,9 +1078,6 @@ fn test_worker_status_format_includes_session_uuid() {
     const NAME: &str = "worker-backfill";
     const UUID: &str = "0a7f2802-e977-493b-965b-c620e99f04ef";
 
-    // Reproduce the format! call from factory_worker_status (cas-85bf +
-    // cas-573c + cas-844bf): git_info is the 4th positional arg,
-    // context_info is the 6th, transcript_info is the 5th.
     let output = format!(
         "  • {} (heartbeat: {}){}{}{}{}{}{}{}\n    session: {}\n",
         NAME, "5s ago", "", "", "", "", "\n    model: sonnet\n    effort: medium", "", "", UUID
@@ -1156,7 +1101,6 @@ fn test_worker_status_format_includes_session_uuid() {
     );
 }
 
-// ---- cas-1ec7: active-IO stale suppression ----------------------------
 
 /// AC: a stale-heartbeat worker with a recent WorkerFileEdited event is
 /// NOT reported as having no recent I/O.
@@ -1253,9 +1197,7 @@ fn has_recent_worker_io_activity_no_session_id_does_not_match() {
     );
 }
 
-// Process-alive unit tests live in agent_liveness::tests (cas-e98e).
 
-// ---- cas-573c: context-usage band + tail reader -----------------------
 
 #[test]
 fn worker_status_names_a_fresh_compacting_checkpoint_as_heads_down() {
@@ -1624,7 +1566,6 @@ fn read_context_usage_from_tail_takes_last_entry() {
     let tmp = tempfile::NamedTempFile::new().expect("tempfile");
     let path = tmp.path();
 
-    // First entry: total 1000. Second entry: total 9000 → should win.
     writeln!(
         tmp.as_file(),
         r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10}}}}}}"#
@@ -1636,7 +1577,6 @@ fn read_context_usage_from_tail_takes_last_entry() {
     )
     .unwrap();
 
-    // cas-36ded6aa: one large tool result after the usage record hid it from an 8 KB read.
     writeln!(tmp.as_file(), r#"{{"type":"user","message":{{"content":"{}"}}}}"#, "x".repeat(100_000)).unwrap();
 
     let total = read_context_usage_from_tail(path).expect("should parse usage");

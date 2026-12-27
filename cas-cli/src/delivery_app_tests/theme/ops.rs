@@ -9,7 +9,7 @@ use crate::theme::capture::{self, Capture, CapturesUnavailable, Shots};
 use crate::theme::library::LibrarySpec;
 use crate::theme::ops::*;
 use crate::theme::store::{Author, ThemeChoice};
-use crate::theme::{PairCheck, PairKind, Refusal, RefusalCode, Scheme, ThemeSpec, default_colourway, solve};
+use crate::theme::{PairCheck, PairKind, PerScheme, Refusal, RefusalCode, Scheme, ThemeSpec, default_colourway, solve};
 
 fn at(minute: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 12, 6, 17, minute, 0).unwrap()
@@ -23,7 +23,7 @@ fn agent(role: &str) -> Author {
 fn shots(unreadable: Vec<PairCheck>) -> Shots {
     let captures = capture::Viewport::ALL
         .into_iter()
-        .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")) }))
+        .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")), graphics: Default::default() }))
         .collect();
     Shots { captures, unreadable }
 }
@@ -156,7 +156,7 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
     let target = Themes::new(target_dir.path());
     let without_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
     let preview = source.preview_with(forest(), at(0), without_browser).unwrap();
-    let spec = source.library_spec(Some(&preview.preview_id)).unwrap();
+    let spec = source.library_spec(Some(&preview.preview_id)).unwrap().spec;
     assert_eq!(spec, serde_json::from_value::<ThemeSpec>(forest()).unwrap());
 
     let apply = |spec: ThemeSpec, id: &str| {
@@ -165,6 +165,8 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
             LibrarySpec {
                 spec,
                 background_image: None,
+                scene_assets: Default::default(),
+                scene_source: None,
             },
             None,
             id.into(),
@@ -182,10 +184,10 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
     assert_eq!(code(apply(changed, &unseen.preview_id)), RefusalCode::PreviewRequired);
     assert_eq!(target.read(at(1)).unwrap()["revision"], 0);
     assert_eq!(apply(spec.clone(), &local.preview_id).unwrap()["id"], local.preview_id);
-    assert_eq!(target.library_spec(None).unwrap(), spec);
+    assert_eq!(target.library_spec(None).unwrap().spec, spec);
 
     std::fs::remove_file(local.report_path).unwrap();
-    let restored = solve(&target.library_spec(None).unwrap()).unwrap();
+    let restored = solve(&target.library_spec(None).unwrap().spec).unwrap();
     assert_eq!(restored.theme, local.theme);
 }
 
@@ -206,4 +208,76 @@ fn revert_goes_back_one_step_for_everyone_but_workers() {
     let home = themes.revert(Author::operator(), Some("default"), at(3)).unwrap();
     assert_eq!(home["name"], default_colourway());
     assert_eq!(code(themes.revert(agent("supervisor"), Some("sideways"), at(4))), RefusalCode::OutOfBounds);
+}
+
+/// A pair is kept, applied, read back and reverted whole, and one bad half keeps nothing.
+#[test]
+fn a_light_and_dark_pair_is_kept_whole_or_refused() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let themes = Themes::new(&hub);
+    let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(Vec::new()));
+    let still = |name: &str, bytes: &[u8]| {
+        let path = temp.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let pixel = |colour: [u8; 3]| {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.write_header().unwrap().write_image_data(&colour).unwrap();
+        bytes
+    };
+    let (noon_bytes, dusk_bytes) = (pixel([200, 230, 250]), pixel([8, 24, 48]));
+    let (noon, dusk) = (still("noon.png", &noon_bytes), still("dusk.png", &dusk_bytes));
+    let preview = |images: Value| {
+        let mut spec = forest();
+        spec["css"] = json!(":root .conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }");
+        spec["background_image"] = images;
+        themes.preview_with(spec, at(0), looked)
+    };
+
+    for (images, code) in [
+        (json!({"light": noon, "dark": still("moving.gif", b"GIF89a")}), RefusalCode::ImageRefused),
+        (json!({"light": noon, "dark": still("header-only.jpg", b"\xff\xd8\xff\xe0")}), RefusalCode::ImageRefused),
+        (json!({"light": noon}), RefusalCode::OutOfBounds),
+    ] {
+        assert_eq!(preview(images).unwrap_err().code, code);
+    }
+    assert!(!hub.join("theme/images").exists() && !hub.join("theme/previews").exists(), "a refused pair leaves nothing behind");
+
+    let kept = preview(json!({"light": noon, "dark": dusk})).unwrap();
+    let report = std::fs::read_to_string(&kept.report_path).unwrap();
+    assert!(!report.contains(temp.path().to_str().unwrap()), "{report}");
+    let Some(PerScheme::Each(pair)) = &kept.theme.background else { panic!("the theme carries a pair") };
+    let kept_dusk = hub.join("theme/images").join(&pair.dark.id);
+    std::fs::write(&kept_dusk, &noon_bytes).unwrap();
+    assert_eq!(code(themes.set(agent("supervisor"), requested(&kept.preview_id), at(1))), RefusalCode::ImageRefused);
+    assert_eq!(themes.read(at(1)).unwrap()["revision"], 0, "a swapped half applies nothing");
+    std::fs::write(&kept_dusk, &dusk_bytes).unwrap();
+    themes.set(agent("supervisor"), requested(&kept.preview_id), at(1)).unwrap();
+    // With its preview gone, only the applied theme keeps the images through the next preview's pruning.
+    std::fs::remove_dir_all(hub.join("theme/previews")).unwrap();
+    themes.preview_with(forest(), at(2), looked).unwrap();
+    let read = Themes::new(&hub).read(at(2)).unwrap();
+    let applied = &read["current"]["choice"]["custom"]["background"];
+    for (scheme, bytes) in [("light", &noon_bytes), ("dark", &dusk_bytes)] {
+        let id = applied[scheme]["id"].as_str().unwrap();
+        assert_eq!(std::fs::read(hub.join("theme/images").join(id)).unwrap(), *bytes);
+    }
+
+    // A draft rebuilt without a preview still keeps paths out of the spec.
+    assert!(themes.library_spec(None).unwrap().spec.background_image.is_none());
+
+    themes.revert(agent("supervisor"), None, at(3)).unwrap();
+    let reverted = themes.read(at(3)).unwrap();
+    assert!(reverted["current"]["choice"]["custom"].is_null());
+
+    std::fs::remove_file(&kept_dusk).unwrap();
+    let from_history = SetRequest { history_id: Some(kept.preview_id.clone()), intent: Some("requested".into()), ..SetRequest::default() };
+    assert_eq!(code(themes.set(agent("supervisor"), from_history, at(4))), RefusalCode::ImageRefused);
+    assert_eq!(code(themes.revert(agent("supervisor"), None, at(4))), RefusalCode::ImageRefused);
+    assert_eq!(themes.read(at(4)).unwrap(), reverted, "a lost half leaves the current theme alone");
 }

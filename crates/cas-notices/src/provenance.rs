@@ -56,6 +56,13 @@ pub fn operator_class(message: &cas_store::QueuedPrompt) -> Option<OperatorClass
 pub const COMMANDER_REPLY_CONTRACT_POINTER: &str =
     "Reply contract, with the diagram, callout, table and colored-code forms Commander renders: see `cas-supervisor/references/operator-reply.md`.";
 
+/// On the turn itself: a first reply is written before the guide above is read.
+const COMMANDER_IMAGE_FORMS: &str = "\
+Asked for a picture or a before/after? Put the image files in the reply, not a page, link or clipboard copy unless one is requested. Two consecutive lines with no text between them become one swipe comparison:
+![Before](/absolute/before.png)
+![After](/absolute/after.png)
+For one image, describe it in the alt text. Use real files inside the project; copy others into its Cassy artifacts directory.";
+
 /// A verified question needs one answer. The daemon owns attachment evidence,
 /// including account selection and the ownership check for unbound Codex.
 pub fn commander_reply_framing(root: Option<&std::path::Path>, message: &cas_store::QueuedPrompt) -> Option<String> {
@@ -73,7 +80,7 @@ pub fn commander_reply_framing(root: Option<&std::path::Path>, message: &cas_sto
         format!("Reply once via `coordination action=message target=operator in_reply_to={} summary=<summary> message=<answer>`. \
             Do not repeat the answer in this pane.", message.id)
     };
-    Some(format!("{directive}\n{COMMANDER_REPLY_CONTRACT_POINTER}\n"))
+    Some(format!("{directive}\n{COMMANDER_REPLY_CONTRACT_POINTER}\n{COMMANDER_IMAGE_FORMS}\n"))
 }
 
 /// Non-waking counterpart of [`LIFECYCLE_WAKE_SOURCE_PREFIX`].

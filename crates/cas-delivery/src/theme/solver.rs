@@ -9,7 +9,7 @@
 use super::color::{Hex, Oklch, ratio};
 use super::contrast::{self, ContrastTable, Paint, SchemeTable};
 use super::{
-    Adjustment, Background, ContrastReport, PairCheck, PairKind, Refusal, RefusalCode, Role,
+    Adjustment, Background, ContrastReport, PairCheck, PairKind, PerScheme, Refusal, RefusalCode, Role,
     SOLVER_VERSION, Scheme, Solved, SolvedTheme, ThemeSpec,
 };
 
@@ -70,7 +70,7 @@ pub fn solve(spec: &ThemeSpec) -> Result<Solved, Refusal> {
 
 pub(super) fn solve_with_background(
     spec: &ThemeSpec,
-    background: Option<Background>,
+    background: Option<PerScheme<Background>>,
 ) -> Result<Solved, Refusal> {
     if background.is_some() && spec.css.is_none() {
         return Err(background_needs_css());
@@ -107,6 +107,7 @@ pub(super) fn solve_with(spec: &ThemeSpec, table: &ContrastTable) -> Result<Solv
             surface: spec.surface.clone(),
             parts: spec.parts.clone(),
             scene: spec.scene.clone(),
+            scene_assets: Default::default(),
         },
         report,
     })
@@ -127,10 +128,11 @@ fn reserved_hue(colour: Oklch) -> bool {
 }
 
 fn background_needs_css() -> Refusal {
-    out_of_bounds("background_image needs css to show it, such as `.conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }`".into())
+    out_of_bounds("background_image needs css to show it, such as `:root .conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }`".into())
 }
 
 fn validate(spec: &ThemeSpec) -> Result<SeedColours, Refusal> {
+    super::assets::require_resolved(spec)?;
     let length = spec.name.chars().count();
     if !(1..=40).contains(&length) || spec.name.chars().any(char::is_control) {
         return Err(out_of_bounds("name must be 1 to 40 characters on one line".into()));

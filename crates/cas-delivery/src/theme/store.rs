@@ -11,7 +11,8 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Refusal, RefusalCode, SolvedTheme, colourways, default_colourway};
+use super::library::kept_image;
+use super::{PerScheme, Refusal, RefusalCode, SolvedTheme, colourways, default_colourway};
 
 mod report;
 pub(super) mod autosave;
@@ -128,7 +129,7 @@ pub enum RevertTo {
 #[derive(Debug, Clone)]
 pub struct ThemeStore {
     dir: PathBuf,
-    project: Option<PathBuf>,
+    pub(super) project: Option<PathBuf>,
 }
 
 fn unwritable(error: impl std::fmt::Display) -> Refusal {
@@ -166,14 +167,20 @@ impl ThemeStore {
         }
     }
 
-    /// The scene of the custom theme `id` in the history, which holds the current theme.
+    fn scene_theme(&self, id: &str) -> Option<SolvedTheme> {
+        let entry = self.read().ok()?.history.into_iter().find(|entry| entry.id == id)?;
+        let ThemeChoice::Custom(theme) = entry.choice else { return None };
+        theme.scene.is_some().then_some(theme)
+    }
+
+    /// Tickets and trusted wrappers only need to know whether the scene exists.
+    pub fn has_scene(&self, id: &str) -> bool {
+        self.scene_theme(id).is_some()
+    }
+
+    /// Build the opaque child document only after the hub has checked access.
     pub fn scene(&self, id: &str) -> Option<String> {
-        let state = self.read().ok()?;
-        let entry = state.history.iter().find(|entry| entry.id == id)?;
-        match &entry.choice {
-            ThemeChoice::Custom(theme) => theme.scene.clone(),
-            ThemeChoice::Colourway(_) => None,
-        }
+        super::assets::document(&self.dir, &self.scene_theme(id)?).ok()?
     }
 
     /// Applies `choice`. A manual or requested choice makes the operator the
@@ -208,8 +215,7 @@ impl ThemeStore {
         } else {
             state.theme.owner = Owner::Operator;
         }
-        self.apply(state, entry);
-        Ok(())
+        self.apply(state, entry)
     }
 
     /// Goes back one step (the entry keeps its author and intent), or to the
@@ -228,8 +234,7 @@ impl ThemeStore {
                     AppliedTheme { id: choice.id(), choice, library_id: None, library_save: None, author, intent: Intent::Manual, set_at: now }
                 }
             };
-            self.apply(state, entry);
-            Ok(())
+            self.apply(state, entry)
         })
     }
 
@@ -249,9 +254,25 @@ impl ThemeStore {
         })
     }
 
-    fn apply(&self, state: &mut StoredState, mut entry: AppliedTheme) {
+    /// Every way a theme becomes current ends here. The page shows a pair whole
+    /// or not at all, so a pair with a lost or altered half changes nothing.
+    fn apply(&self, state: &mut StoredState, mut entry: AppliedTheme) -> Result<(), Refusal> {
+        if let ThemeChoice::Custom(theme) = &entry.choice {
+            super::assets::verified(&self.dir, theme, |_, _, _| {})?;
+            if let Some(PerScheme::Each(pair)) = &theme.background {
+                for (scheme, background) in [("light", &pair.light), ("dark", &pair.dark)] {
+                    if !kept_image(&self.dir, &background.id).is_some_and(|(_, media_type)| media_type == background.media_type) {
+                        return Err(Refusal::new(
+                            RefusalCode::ImageRefused,
+                            format!("the {scheme} background image of `{}` is missing or changed on this machine; preview the theme again with its background_image", theme.name),
+                        ));
+                    }
+                }
+            }
+        }
         self.queue_save(state, &mut entry);
         apply(&mut state.theme, entry);
+        Ok(())
     }
 
     fn update_choice(&self, change: impl FnOnce(&mut StoredState) -> Result<(), Refusal>) -> Result<ThemeState, Refusal> {

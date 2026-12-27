@@ -3,7 +3,7 @@
 //! files of a known type beneath project write roots after canonicalization, then
 //! open the canonical relative path with O_NOFOLLOW to prevent symlink races.
 //! A local page's sibling files pass the same checks. Files stream at any size.
-use super::composer_upload::open_beneath;
+use crate::artifacts::paths::{open_beneath, open_project_file};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cas_store::PublishedArtifact;
@@ -158,40 +158,8 @@ pub(crate) fn open_page_sibling(cas_root: &Path, page: &str, path: &str) -> anyh
     open_reply_file(cas_root, &directory.join(relative), path, Some(&directory.canonicalize()?))
 }
 
-/// The same grants as the write guard, without granting session transcripts.
-/// With `within`, a canonical directory, the real target must also lie inside
-/// it, so a symlink cannot lead out of it to another admitted file.
 fn open_reply_file(cas_root: &Path, written: &Path, reference: &str, within: Option<&Path>) -> anyhow::Result<(PublishedArtifact, File)> {
-    anyhow::ensure!(written.is_absolute() && written.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_))), "file unavailable");
-    let resolved = written.canonicalize()?;
-    anyhow::ensure!(within.is_none_or(|directory| resolved.starts_with(directory)), "file unavailable");
-    let project = cas_root.parent().ok_or_else(|| anyhow::anyhow!("file unavailable"))?.canonicalize()?;
-    let config = crate::config::Config::load(cas_root)?;
-    let factory = config.factory();
-    let mut roots = crate::config::operator_policy::effective_write_roots(&factory.write_roots, &crate::config::operator_policy::user_write_roots(), cas_root);
-    let artifacts = crate::config::resolved_factory_artifacts_root(factory.artifacts_root.as_deref());
-    let scoped = crate::config::project_factory_artifacts_root(cas_root, &artifacts);
-    let scoped = crate::config::canonical_factory_task_artifact_dir(&artifacts, &scoped);
-    if let Ok(base) = artifacts.canonicalize() {
-        // An operator grant cannot widen the artifact namespace. Also check
-        // the written path so an aliased project slice cannot escape the base.
-        if resolved.starts_with(&base) || written.starts_with(&base) || written.starts_with(&artifacts) {
-            anyhow::ensure!(scoped.as_ref().is_some_and(|root| resolved.starts_with(root)), "file unavailable");
-        }
-    }
-    roots.extend(scoped);
-    let checkout = crate::artifacts::paths::registered_checkout_root(&resolved, &project)
-        .unwrap_or_else(|| project.clone());
-    roots.push(checkout);
-    anyhow::ensure!(!resolved.components().any(|part| matches!(part, Component::Normal(name) if name == "transcripts" || name == "sessions")), "file unavailable");
-    let base = roots.into_iter().filter_map(|root| root.canonicalize().ok())
-        .filter(|root| resolved.starts_with(root)).max_by_key(|root| root.components().count())
-        .ok_or_else(|| anyhow::anyhow!("file unavailable"))?;
-    let relative = resolved.strip_prefix(&base)?;
-    // Granted roots may themselves live under .cas (artifacts and worktrees).
-    // Private components below the matched root are forbidden for every grant.
-    anyhow::ensure!(!relative.components().any(|part| matches!(part, Component::Normal(name) if name.to_str().is_some_and(|name| name.eq_ignore_ascii_case(".cas") || name.eq_ignore_ascii_case(".git")))), "file unavailable");
-    let mut file = open_beneath(&base, relative)?;
+    let (resolved, mut file) = open_project_file(cas_root, written, within)?;
     let metadata = file.metadata()?;
     anyhow::ensure!(metadata.is_file() && metadata.len() > 0, "file unavailable");
     // Gate on the real target's extension and bytes, never the symlink's name.

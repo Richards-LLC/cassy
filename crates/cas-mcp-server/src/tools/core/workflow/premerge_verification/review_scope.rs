@@ -237,6 +237,16 @@ fn record(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Verific
     Ok(current)
 }
 
+/// Keep an independent rejection's scope under the dispatch it committed with,
+/// where the next review of the repair looks for it.
+pub(crate) fn record_independent(core: &CasCore, task: &Task, review: &str, dispatch: &VerificationDispatch) -> Result<(), String> {
+    let parent = core.open_task_store().map_err(|e| e.message.to_string())?
+        .get_parent_epic(&task.id).map_err(|e| e.to_string())?;
+    record(core, task, parent.as_ref(), dispatch)?;
+    let _ = std::fs::remove_file(path(&core.cas_root, review));
+    Ok(())
+}
+
 pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<serde_json::Value, String> {
     let current = record(core, task, parent, dispatch)?;
     let history = reviewed_history(core, task, &dispatch.id)?;

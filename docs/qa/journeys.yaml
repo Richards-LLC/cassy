@@ -4015,6 +4015,38 @@ bug_families:
     tasks: [cas-d994f611]
     invariants: [HUB-J22-GOAL]
     journeys: [HUB-J22]
+  preview-contrast-stale-frame:
+    title: A theme preview measures contrast where text used to be
+    statement: The preview reads text positions with the thread at its newest message and entrances finished, so they match the photographs even when a heavy scene delays the frames that do both.
+    tasks: [cas-cf0ffaae]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  reply-image-first-answer:
+    # docs/qa/bug-families/reply-image-first-answer.yaml
+    title: A before/after request was answered with a link to a local page
+    statement: >-
+      Every verified operator message, on both reply routes, carries a literal
+      Before and After image pair that Commander draws as one comparison with
+      Before first. An unverified message carries no reply framing.
+    tasks: [cas-a754cb25]
+    invariants: [HUB-J22-REPLY-COMPARE]
+    journeys: [HUB-J22]
+  reply-image-write-roots:
+    # docs/qa/bug-families/reply-image-write-roots.yaml
+    title: A lone reply image outside the artifacts directory showed as Markdown text
+    statement: >-
+      The same absolute path under a project write root shows as a lone image, a
+      file card and a Before and After pair, before and after a reload. An escaping
+      symlink stays the reply's text.
+    tasks: [cas-9564712d]
+    invariants: [HUB-J22-REPLY-IMAGES, HUB-J22-REPLY-COMPARE]
+    journeys: [HUB-J22]
+  tank-mode-hidden-state:
+    title: Tank Mode hides Commander too early or loses what arrived behind it
+    statement: Tank Mode starts only over a loaded scene. A reply to the open conversation stays unread until that conversation is on screen, not behind Tank Mode, Team or a hidden tab, and the click that wakes Commander never dismisses a notice.
+    tasks: [cas-f5d50c6d]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts
@@ -4785,8 +4817,8 @@ invariants:
     check: 'Walk HUB-J24 in hub-web/e2e/journeys/paste-content.journey.ts on desktop and phone; read back the accepted message paths and upload identities after a lost response. Verify host MIME sniffing, size and type refusals, and idempotent storage with hub::tests::composer_upload_is_authenticated_bounded_and_idempotent; the real-hub screenshot walk proves the supervisor can describe the stored image. The native real-hub HUB-J24 part must decode a pending raster object URL under the actual embedded document CSP with no img-src violations, while SVG stays a named file without a preview.'
     bug: {task: cas-e1ee}
   HUB-J22-REPLY-IMAGES:
-    statement: A supervisor reply's `![alt](artifact:<id>)` or `![alt](<path>)` image renders inline only when its machine re-proves it through the session media ticket (a PNG, JPEG, WebP or GIF under the project's artifacts directory, at most 10 MiB, no symlinks or traversal); remote URLs and refused references stay the reply's text, and a tap enlarges it.
-    check: Run the HUB-J22 inline reply images cases at 1280x800 and 390x844 in light and dark; confirm the decoded inline image, the literal outside-root and remote references, the Stage and focus return, and the local_image allow-list unit test.
+    statement: A supervisor reply's `![alt](artifact:<id>)` or `![alt](<path>)` image renders inline only when its machine re-proves it through the session media ticket (an absolute path by the file-card rules, under any project write root, or a path relative to the project's artifacts directory; no escaping symlinks or traversal); an https image loads from its own address, and other URLs and refused references stay the reply's text, and a tap enlarges it.
+    check: Run the HUB-J22 inline reply images cases at 1280x800 and 390x844 in light and dark; confirm the decoded inline image, the literal outside-root and http references, the Stage and focus return, and the local_image allow-list unit tests.
     bug: {task: cas-85bfb}
   HUB-J22-SYNTAX-SOURCE:
     statement: Tagged code loads color after plain source, preserves selection across coloring and message repaint, and remains readable and copyable when the color chunk fails or source exceeds its budget. Rust lifetimes stay plain beside colored characters; JSX word apostrophes and script single-quoted strings never color subsequent lines as strings; shell single quotes retain entire multi-line programs and literal backslashes. Uncacheable source preserves existing cache entries.
@@ -6001,6 +6033,36 @@ journeys:
   - A real status refresh observes the merge and the cat walks — the actual producer drives the nested scene and its animation is captured
   - Evening changes the sky and reduced motion stills the cat — hidden tabs pause it and reduced motion stills it
   - Foreign window and port pongs cannot keep a silent scene alive — the watchdog removes the frame despite forged telemetry
+  - Commander stays while the scene is still loading — with the scene's response held, Ctrl+Alt+A leaves Commander on screen and Tank Mode is not offered
+  - The look control offers Tank Mode while a scene plays — a Tank Mode button that names its shortcut sits in the
+    look control, beside a draft in the composer
+  - Ctrl+Alt+A hides Commander and the scene has the whole page — the app fades out and goes inert, the scene is told
+    `ambient`, the exit button takes focus and the draft is kept
+  - A held key wakes Commander once, with the draft and focus where they were — the key that wakes it types and sends
+    nothing, however long it is held and whatever other key is pressed meanwhile
+  - The look control starts it and a double-click wakes without pressing what is under it — both clicks over Send, and
+    then over another conversation's row, are spent on waking, so the draft is not sent, no other conversation opens and
+    focus returns to the Tank Mode button
+  - Idle time chosen in Appearance starts it — off until chosen, then one minute without input hides Commander
+  - A reply and a failure notice from behind the scene are both there on waking — the reply stays unread until Commander is back, and a double-click over the notice's Dismiss wakes Commander with the notice still up
+  - A reply stays unread behind Team or in a hidden tab until its conversation is on screen — waking onto Team keeps the badge until the Conversation tab opens, and a hidden tab keeps it until the tab is shown
+  - The shortcut and a modifier alone each wake Commander — Ctrl+Alt+A brings Commander back and does not start the mode again, and so does Shift pressed alone
+  - A new request wakes Commander onto it — focus lands on the request's Needs you shortcut
+  - A request already waiting stays in sight and idle never hides it — the exit button carries the count for as long as
+    the request waits, also when a search has taken the Needs you section off the list
+  - A request that takes another's place wakes Commander with the count unchanged — one history page settles the waiting
+    request and opens another, the search that hid it is cleared and focus lands on its shortcut
+  - Another conversation's request wakes Commander onto its own shortcut — focus lands on the conversation that asked,
+    not on the first one waiting, and the search that hid it is cleared
+  - On a phone a request leaves another conversation's thread for its shortcut — the open thread gives way to the list
+    and focus lands on the asking conversation's shortcut
+  - On a phone the open conversation's request lands on its thread, or on its shortcut when Team hides the thread — with
+    the thread in view it takes focus and the conversation stays open; behind Team the phone goes back to the list,
+    focus lands on the asking shortcut and the draft is kept
+  - On a phone a tap wakes it and reduced motion drops the fade — the scene stands still and focus returns to the Tank
+    Mode button
+  - Losing the scene wakes Commander and Tank Mode is no longer offered — forced colours turned on mid-mode and an
+    agent's theme without a scene each bring the panels back, and Ctrl+Alt+A does nothing
   owner_groups:
   - commander_runtime
   - commander_dependencies
@@ -6014,6 +6076,7 @@ journeys:
   - hub-web/src/theme-surface.ts
   - hub-web/src/theme-skin.ts
   - hub-web/src/scene-layer.ts
+  - hub-web/src/tank-mode.ts
   - hub-web/scenes/merge-cat.html
   - crates/cas-hub/src/scene_wrapper.js
   - crates/cas-hub/src/scene_wrapper.html

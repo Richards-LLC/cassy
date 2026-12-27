@@ -90,20 +90,35 @@ it("applies each revision once and lets the newest set_at across machines win", 
   expect(themes.snapshot().look?.id).toBe("newer");
 });
 
-it("keeps a theme's CSS for the next boot and fetches its background from the machine that holds the theme", async () => {
+it("keeps a theme's CSS for the next boot and fetches its backgrounds from the machine that holds the theme", async () => {
   const css = ".conversation-shell { background-image: var(--theme-background-image); }";
   const waves = applied("waves", "#222222", LATE);
-  Object.assign((waves.choice as { custom: SolvedTheme }).custom, { css, background: { id: "0123456789abcdef", media_type: "image/webp" } });
+  Object.assign((waves.choice as { custom: SolvedTheme }).custom, { css, background: { light: { id: "0123456789abcdef", media_type: "image/webp" }, dark: { id: "fedcba9876543210", media_type: "image/png" } } });
   const { host, calls } = fakeHost({ a: hubState(1, applied("older", "#111111", EARLY)), b: hubState(1, waves) });
+  const image = host.image;
+  let failing = true;
+  host.image = async (hub, id) => { const blob = await image(hub, id); if (failing && id === "fedcba9876543210") throw new Error("HTTP 500"); return blob; };
   // jsdom has no object URLs.
-  Object.assign(URL, { createObjectURL: () => "blob:waves", revokeObjectURL: () => undefined });
+  let made = 0;
+  Object.assign(URL, { createObjectURL: () => `blob:waves-${++made}`, revokeObjectURL: () => undefined });
   const themes = new ThemeController(host);
   await themes.sync("a");
   await themes.sync("b");
-  await vi.waitFor(() => expect(root.style.getPropertyValue("--theme-background-image")).toBe('url("blob:waves")'));
-  expect(calls.filter(call => call.startsWith("image"))).toEqual(["image b 0123456789abcdef"]);
+  const shown = () => ["light", "dark"].map(scheme => root.style.getPropertyValue(`--theme-background-image-${scheme}`));
+  await vi.waitFor(() => expect(calls).toContain("image b fedcba9876543210"));
+  await new Promise(resolve => setTimeout(resolve));
+  expect(shown(), "one failed half shows neither").toEqual(["", ""]);
+  failing = false;
+  await themes.sync("b");
+  await vi.waitFor(() => expect(shown()).toEqual(['url("blob:waves-1")', 'url("blob:waves-2")']));
+  expect(calls.filter(call => call.startsWith("image"))).toEqual(Array(2).fill(["image b 0123456789abcdef", "image b fedcba9876543210"]).flat());
+  await themes.sync("b");
+  expect(calls.filter(call => call.startsWith("image")), "a loaded pair is not fetched again").toHaveLength(4);
   expect(JSON.parse(localStorage.getItem("commander.theme.css")!)).toEqual({ css, still: false });
 
+  const halfPair = structuredClone(waves);
+  Object.assign((halfPair.choice as { custom: SolvedTheme }).custom, { background: { light: { id: "0123456789abcdef", media_type: "image/webp" } } });
+  expect(parseThemeState(hubState(2, halfPair))).toBeUndefined();
   (waves.choice as { custom: SolvedTheme }).custom.css = "a".repeat(100_001);
   expect(parseThemeState(hubState(2, waves))).toBeUndefined();
 });
@@ -176,8 +191,9 @@ it("names an operator's pick \"you\" in the header chip and an unset look \"defa
 it("puts a theme's scene behind the panels, and any other look, Revert included, takes it away", async () => {
   const channels = stubSceneChannels();
   const dusk = applied("dusk", "#222222", LATE);
-  Object.assign((dusk.choice as { custom: SolvedTheme }).custom, { scene: "<!doctype html><title>dusk</title>" });
-  expect(parseThemeState(hubState(1, dusk))?.current?.choice).toMatchObject({ custom: { scene: "<!doctype html><title>dusk</title>" } });
+  const scene = "<!doctype html><title>dusk</title>";
+  Object.assign((dusk.choice as { custom: SolvedTheme }).custom, { scene, scene_assets: { mesh: { id: "1234567890abcdef", media_type: "application/octet-stream", bytes: 14 } } });
+  expect(parseThemeState(hubState(1, dusk))?.current?.choice).toMatchObject({ custom: { scene, hasSceneAssets: true } });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   const { host, calls } = fakeHost({ a: hubState(1, dusk) });
   const themes = new ThemeController(host);

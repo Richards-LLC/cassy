@@ -14,9 +14,9 @@ let frame: HTMLIFrameElement;
 let sent: Record<string, unknown>[];
 let channels: ReturnType<typeof stubSceneChannels>;
 
-function mount(still = false): void {
+function mount(still = false, bundled = false): void {
   channels = stubSceneChannels();
-  layer = mountScene("https://hub.test/v1/scenes/t/id/wrapper", { still, onSuspend: suspended });
+  layer = mountScene("https://hub.test/v1/scenes/t/id/wrapper", { still, bundled, onSuspend: suspended });
   frame = document.querySelector<HTMLIFrameElement>("iframe.scene-frame")!;
   sent = [];
   vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {
@@ -61,11 +61,12 @@ it("holds the scene in an inert script-only frame and tells it when to stand sti
   expect(frame.getAttribute("allow")).toBe("");
   expect(frame.getAttribute("aria-hidden")).toBe("true");
   expect(frame.tabIndex).toBe(-1);
-  expect(root.hasAttribute("data-scene")).toBe(true);
+  expect(root.hasAttribute("data-scene")).toBe(false);
 
   loaded();
+  expect(root.hasAttribute("data-scene")).toBe(true);
   expect(frame.contentWindow!.postMessage).toHaveBeenCalledExactlyOnceWith({ scene: "hello", version: 1 }, "https://hub.test", [channels[0]!.port2]);
-  expect(lastState()).toEqual({ scene: "state", still: false, lite: false, paused: false, dark: false });
+  expect(lastState()).toEqual({ scene: "state", still: false, lite: false, paused: false, dark: false, ambient: false });
   const change = () => listeners.forEach(listener => listener());
   media.reduced = true; change();
   expect(lastState()).toMatchObject({ still: true });
@@ -76,6 +77,13 @@ it("holds the scene in an inert script-only frame and tells it when to stand sti
   root.dataset.scheme = "dark";
   await vi.advanceTimersByTimeAsync(0);
   expect(lastState()).toMatchObject({ dark: true });
+  // Tank Mode hides the panels: the scene is told it has the whole page, and told again when they return.
+  root.toggleAttribute("data-ambient", true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(lastState()).toMatchObject({ ambient: true });
+  root.removeAttribute("data-ambient");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(lastState()).toMatchObject({ ambient: false });
 
   layer!.remove();
   expect(document.querySelector("iframe.scene-frame")).toBeNull();
@@ -144,6 +152,26 @@ it("ignores a scene trying to drive Commander with messages to its parent", asyn
   expect(sent).toEqual(messages);
   expect(stored).not.toHaveBeenCalled();
   expect(suspended).not.toHaveBeenCalled();
+});
+
+it("allows a 16 MiB bundle to load over a paired link, then enforces the normal heartbeat", () => {
+  mount(false, true);
+  // 16 MiB as base64 over 20 Mbit/s takes about nine seconds.
+  vi.advanceTimersByTime(10_000);
+  expect(suspended).not.toHaveBeenCalled();
+  loaded();
+  beat(5);
+  vi.advanceTimersByTime(2_000);
+  expect(suspended).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1_000);
+  expect(suspended).toHaveBeenCalledOnce();
+});
+
+it("takes down a bundled scene that never loads", () => {
+  mount(false, true);
+  vi.advanceTimersByTime(30_000);
+  expect(suspended).toHaveBeenCalledOnce();
+  expect(channels).toHaveLength(0);
 });
 
 it("takes away a scene that stops answering, and does not judge a hidden tab", () => {

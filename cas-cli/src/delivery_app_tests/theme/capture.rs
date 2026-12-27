@@ -31,7 +31,9 @@ fn listener_serves_only_the_assets_under_commander() {
     assert!(wrapper.ends_with(&crate::hub::scene_wrapper()));
     let scene = get("/commander/preview-scene/scene");
     let policy = scene.lines().find(|line| line.starts_with("content-security-policy: ")).unwrap_or_default();
-    assert!(scene.ends_with("<p>scene</p>") && policy.contains("sandbox allow-scripts;") && !policy.contains("allow-same-origin") && policy.ends_with(&format!("frame-ancestors http://{} 'self'", server.addr)), "{scene}");
+    assert!(scene.ends_with("<p>scene</p>"), "{scene}");
+    let expected = crate::hub::scene_csp(&format!("http://{} 'self'", server.addr));
+    assert_eq!(policy, format!("content-security-policy: {expected}"));
     assert!(get("/commander/../etc/passwd").starts_with("HTTP/1.1 404"));
     assert!(get("/theme-specimen.html").starts_with("HTTP/1.1 404"));
 }

@@ -703,7 +703,7 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
     await expect(insideScene(page)).toHaveAttribute("data-time", "afternoon");
     await expect(insideScene(page)).toHaveAttribute("data-needs-you", "0");
     await expect(sceneFrame(page)).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
-    expect(scenePolicy).toBe(`sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${new URL(page.url()).origin} 'self'`);
+    expect(scenePolicy).toBe(`sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; worker-src blob:; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${new URL(page.url()).origin} 'self'`);
     await expect(insideScene(page)).not.toHaveClass(/\bwalking\b/);
     resting = await position();
     await testInfo.attach("scene-before-merge.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });

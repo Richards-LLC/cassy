@@ -148,23 +148,13 @@ impl CasCore {
                 "Cross-project task proposals require an explicit target project; nothing is inferred from cwd.",
             ));
         }
-        let task_type: TaskType = req.task_type.parse().unwrap_or(TaskType::Task);
-        let labels = req
-            .labels
-            .as_deref()
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map(ToOwned::to_owned)
-            .collect::<Vec<_>>();
         let supervisor_override = req.supervisor_override.unwrap_or(false);
         let (risk, proof_targets) = crate::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-        super::lifecycle::validate_supervisor_override(supervisor_override, crate::harness_policy::is_supervisor_from_env())
+        super::lifecycle::validate_create_override(supervisor_override, crate::harness_policy::is_supervisor_from_env())
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         let door = req.door.as_deref().map(str::parse::<cas_types::TaskDoor>)
             .transpose().map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;

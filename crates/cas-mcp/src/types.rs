@@ -508,7 +508,7 @@ pub struct TaskRequest {
 
     /// Execution note (for create, update, and no-code close) - methodology used to execute this task
     #[schemars(
-        description = "test-first|characterization-first|additive-only|value-only|no-code. value-only bars add/delete/copy/rename. no-code close needs portable external_ref and stored no-code or unset. Empty clears."
+        description = "test-first|characterization-first|additive-only|value-only|no-code. no-code close needs portable external_ref and stored no-code or unset. Empty clears."
     )]
     #[serde(default)]
     pub execution_note: Option<String>,

@@ -95,7 +95,7 @@ mod factory_epic_owner_tests;
 #[cfg(test)]
 mod reused_factory_branch_tests;
 
-pub(crate) use create::{resolve_factory_epic_owner, validate_supervisor_override};
+pub(crate) use create::{resolve_factory_epic_owner, validate_create_override};
 pub use create::{DUPLICATE_TITLE_SIMILARITY_THRESHOLD, title_similarity};
 use create::{
     is_generic_task_token, open_task_similarity, overlap_description,
@@ -169,7 +169,7 @@ impl CasCore {
             data: None,
         })?;
 
-        validate_supervisor_override(supervisor_override, crate::harness_policy::is_supervisor_from_env())
+        validate_create_override(supervisor_override, crate::harness_policy::is_supervisor_from_env())
         .map_err(|message| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(message),

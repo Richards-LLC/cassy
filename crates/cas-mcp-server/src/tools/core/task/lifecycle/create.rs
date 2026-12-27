@@ -56,7 +56,7 @@ const DUPLICATE_DESCRIPTION_SIMILARITY_THRESHOLD: f64 = 0.2;
 const MIN_SHARED_DISTINCTIVE_IDENTIFIERS: usize = 2;
 
 // gate-audit[input]: Authenticated role admits the flag; each create producer applies it.
-pub(crate) fn validate_supervisor_override(supervisor_override: bool, is_supervisor: bool) -> Result<(), String> {
+pub(crate) fn validate_create_override(supervisor_override: bool, is_supervisor: bool) -> Result<(), String> {
     if supervisor_override && !is_supervisor {
         return Err(
             "SUPERVISOR OVERRIDE REJECTED: supervisor_override=true is only available to a registered supervisor."

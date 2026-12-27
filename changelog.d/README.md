@@ -15,9 +15,8 @@ heading, then one titled line per change.
   follows each live event.
 ```
 
-The close gate accepts the fragment as the delivery's changelog entry, and the
-`changelog-and-versions` release-gate row checks its format. `scripts/release.sh`
-folds every fragment except this README into the dated version section and
+The `changelog-and-versions` release-gate row checks its format.
+`scripts/release.sh` folds every fragment except this README into the dated version section and
 deletes the files in the release commit.
 
 A delivery that removes a workflow job, or moves steps between jobs, in

@@ -271,6 +271,17 @@ pub(super) fn tracked(repo: &Path, revision: &str) -> anyhow::Result<Vec<String>
         .map(str::to_owned)
         .collect())
 }
+pub(super) fn read(
+    repo: &Path,
+    revision: &str,
+    path: &str,
+    paths: &[String],
+) -> anyhow::Result<Option<String>> {
+    if !paths.iter().any(|p| p == path) {
+        return Ok(None);
+    }
+    git(repo, &["show", &format!("{revision}:{path}")]).map(Some)
+}
 
 #[cfg(test)]
 #[path = "registry_upkeep_tests.rs"]

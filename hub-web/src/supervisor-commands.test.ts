@@ -781,4 +781,29 @@ describe("supervisor command receipts", () => {
       expect(send).toHaveBeenCalledTimes(expired);
     } finally { vi.clearAllTimers(); vi.useRealTimers(); }
   });
+
+  it.each(["finish", "standby"] as const)("keeps a running /%s requested while the daemon reports it, then unconfirmed on silence, then observed late", async command => {
+    vi.useFakeTimers();
+    try {
+      let answering = true;
+      const session: SupervisorCommandSession = new SupervisorCommandSession({ unavailable: () => undefined, control: async () => {}, changed: () => {}, send: message => {
+        const status = (message as { SupervisorCommandStatus?: { client_ref: string } }).SupervisorCommandStatus;
+        if (status && answering) session.receive({ client_ref: status.client_ref, command, phase: "submitted", detail: "Running", output: "", interactive: false });
+        return true;
+      } });
+      await session.run(command, true);
+      const ref = [...session.receipts.keys()][0]!;
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(session.receipts.get(ref)?.phase).toBe("submitted");
+      answering = false;
+      await vi.advanceTimersByTimeAsync(97_000);
+      expect(session.receipts.get(ref)?.phase).toBe("unconfirmed");
+      answering = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(session.receipts.get(ref)?.phase).toBe("submitted");
+      await session.run("exit", true);
+      session.receive({ client_ref: ref, command, phase: "observed", detail: "Done", output: "", interactive: false });
+      expect(session.visibleReceipts.map(receipt => receipt.command)).toEqual(["exit"]);
+    } finally { vi.clearAllTimers(); vi.useRealTimers(); }
+  });
 });

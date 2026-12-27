@@ -440,8 +440,8 @@ const COMMAND_OUTCOME_WINDOW_MS = 95_000;
 // Finish can outlast the short confirmation window. Keep read-only recovery
 // within the daemon's ten-minute receipt retention; never resubmit the command.
 const FINISH_OUTCOME_WINDOW_MS = 10 * 60_000;
-/** Finish and a `!` line can outlast the short window; their daemon still observes them. */
-function outlastsWindow(command: SupervisorCommand): boolean { return command === "finish" || command === "shell"; }
+/** Finish, Standby and a `!` line can outlast the short window; their daemon still observes them. */
+function outlastsWindow(command: SupervisorCommand): boolean { return command === "finish" || command === "standby" || command === "shell"; }
 function awaitsCommandOutcome(receipt: CommandReceipt): boolean {
   return receipt.phase === "queued" || receipt.phase === "submitted"
     || outlastsWindow(receipt.command) && receipt.phase === "unconfirmed";
@@ -527,6 +527,9 @@ export class SupervisorCommandSession {
    * disconnect errors until a newer per-command submission/outcome arrives. */
   private readonly queuedCommands = new Set<string>();
   private readonly exitSentAt = new Map<string, number>();
+  /** When the daemon last reported a long command submitted. It gives up on an unseen
+   * turn itself, so its continued word means the turn is running; its silence does not. */
+  private readonly runningAt = new Map<string, number>();
   /** Commands the daemon has answered with a receipt, so a later error can't mean "never ran". */
   private readonly acknowledged = new Set<string>();
   /** How many refused attempts the one visible row for each command stands for. */
@@ -542,7 +545,9 @@ export class SupervisorCommandSession {
     // Dismiss is in flight or failed has an unknown phase and still blocks.
     const replaceable = (receipt: CommandReceipt) => command === "exit" && receipt.phase === "queued" && !receipt.interactive
       && this.queuedCommands.has(receipt.client_ref) && !this.cancelling.has(receipt.client_ref);
-    const blocking = [...this.receipts.values()].find(receipt => (receipt.phase === "queued" || receipt.phase === "submitted" || receipt.interactive) && !replaceable(receipt));
+    // The daemon decides whether Exit may pass a Finish or Standby turn it reports running.
+    const running = (receipt: CommandReceipt) => command === "exit" && receipt.phase === "submitted" && this.runningAt.has(receipt.client_ref);
+    const blocking = [...this.receipts.values()].find(receipt => (receipt.phase === "queued" || receipt.phase === "submitted" || receipt.interactive) && !replaceable(receipt) && !running(receipt));
     if (blocking) throw new Error(blocking.phase === "submitted"
       ? `/${blocking.command} has been submitted. Wait for its outcome; Dismiss cannot cancel a submitted command.`
       : `/${blocking.command} is pending. Use Dismiss command status on its card to cancel it, or Close chooser to close its native view.`);
@@ -574,6 +579,7 @@ export class SupervisorCommandSession {
     else if (receipt.phase === "submitted" || receipt.phase === "observed") this.queuedCommands.delete(receipt.client_ref);
     this.receipts.set(receipt.client_ref, receipt);
     this.acknowledged.add(receipt.client_ref);
+    if (receipt.phase === "submitted" && outlastsWindow(receipt.command)) this.runningAt.set(receipt.client_ref, Date.now());
     if (settlesToToast(receipt) && !this.dismissed.has(receipt.client_ref)) {
       this.dismissed.add(receipt.client_ref); this.options.settled?.(receipt);
     }
@@ -689,7 +695,9 @@ export class SupervisorCommandSession {
       const elapsed = Date.now() - started;
       if ((cancelling || receipt.phase !== "queued") && elapsed > COMMAND_OUTCOME_WINDOW_MS) {
         if (cancelling) { this.reject(ref, "Cancellation was not confirmed; reading the command outcome."); return; }
-        if (receipt.phase !== "unconfirmed") this.reject(ref, "Harness execution was not observed. Check Raw output before running another command.");
+        const heard = this.runningAt.get(ref);
+        const running = heard !== undefined && Date.now() - heard <= COMMAND_OUTCOME_WINDOW_MS && elapsed <= FINISH_OUTCOME_WINDOW_MS;
+        if (receipt.phase !== "unconfirmed" && !running) this.reject(ref, "Harness execution was not observed. Check Raw output before running another command.");
         if (!outlastsWindow(receipt.command) || elapsed > FINISH_OUTCOME_WINDOW_MS) { this.stopPoll(ref); return; }
       }
       this.options.send({ SupervisorCommandStatus: { client_ref: ref } });

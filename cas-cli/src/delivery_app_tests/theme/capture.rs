@@ -40,38 +40,47 @@ fn listener_serves_only_the_assets_under_commander() {
 #[test]
 #[ignore = "requires sandboxed Chromium with ANGLE SwiftShader and the built Commander specimen"]
 fn scene_shader_and_fallback_reach_all_four_previews() {
-    // Binding 2D first makes the real WebGL2 request fail on the same canvas.
-    const SCENE: &str = r##"<!doctype html><style>body{margin:0}canvas{display:block;width:100vw;height:100vh}</style>
+    // The shader depends on the authored head and standards mode. Its canvas
+    // is detached until load, when it replaces the opposite kind of canvas.
+    const SCENE: &str = r##"<!-- license --><!doctype html><html lang="en"><head data-backend="webgl2">
+<style>body{margin:0}canvas{display:block;width:100vw;height:100vh}</style></head><body>
 <canvas></canvas><script>
-const canvas = document.querySelector("canvas");
-if (BIND_2D) canvas.getContext("2d");
+const fallback = BIND_2D;
+const loading = document.querySelector("canvas");
+loading.getContext(fallback ? "webgl2" : "2d");
+const canvas = document.createElement("canvas");
+// Binding 2D first makes the real WebGL2 request fail on the same canvas.
+if (fallback || document.head.dataset.backend !== "webgl2" || document.compatMode !== "CSS1Compat") canvas.getContext("2d");
 const gl = canvas.getContext("webgl2");
-if (gl) {
-  const program = gl.createProgram();
-  for (const [type, source] of [
-    [gl.VERTEX_SHADER, "void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}"],
-    [gl.FRAGMENT_SHADER, "precision highp float; out vec4 color; void main(){color=vec4(0.,1.,0.,1.);}"]
-  ]) {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, "#version 300 es\n" + source);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
+addEventListener("load", () => {
+  loading.replaceWith(canvas);
+  if (gl) {
+    const program = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, "void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}"],
+      [gl.FRAGMENT_SHADER, "precision highp float; out vec4 color; void main(){color=vec4(0.,1.,0.,1.);}"]
+    ]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, "#version 300 es\n" + source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    gl.useProgram(program);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  } else {
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "magenta";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
-  gl.linkProgram(program);
-  gl.useProgram(program);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-} else {
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "magenta";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-}
+}, {once:true});
 addEventListener("message", event => {
   const port = event.ports[0];
   port.onmessage = ({data}) => {
     if (data.scene === "ping") port.postMessage({scene:"pong",frames:0,work:0});
   };
 }, {once:true});
-</script>"##;
+</script></body></html>"##;
     let dir = tempfile::tempdir().unwrap().keep();
     let themes = crate::theme::ops::Themes::new(&dir);
     for (bind, backend, pixel) in [("false", "webgl2", [0, 255, 0]), ("true", "2d", [255, 0, 255])] {

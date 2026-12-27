@@ -149,7 +149,9 @@ pub fn capture(previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, Captu
 struct Verdict {
     views: Vec<String>,
     unreadable: Vec<PairCheck>,
-    #[serde(default)]
+    // Discard scene verdicts made by the old observer, which could alter
+    // the document mode or record a loading canvas instead of the final one.
+    #[serde(default, rename = "rendered_graphics")]
     graphics: Vec<Graphics>,
 }
 
@@ -319,21 +321,46 @@ fn unreadable(measured: Vec<Measured>) -> Vec<PairCheck> {
 /// creation through Chromium's own log, without a message or network channel.
 const OBSERVE_CANVAS: &str = r#"<script>(() => {
   const proto = HTMLCanvasElement.prototype, get = proto.getContext;
-  const report = console.info.bind(console), seen = new Set();
+  const report = console.info.bind(console), contexts = new WeakMap();
+  let last = "unknown";
+  function sample() {
+    const kinds = new Set(Array.from(document.querySelectorAll("canvas"), canvas => contexts.get(canvas)));
+    const [kind] = kinds;
+    const current = kinds.size === 1 && (kind === "webgl2" || kind === "2d") ? kind : "unknown";
+    if (last === current) return;
+    last = current;
+    report("MARKER" + current + ";");
+  }
   proto.getContext = function(kind, ...args) {
     const context = get.call(this, kind, ...args);
-    if (context && (kind === "webgl2" || kind === "2d") && !seen.has(kind)) {
-      queueMicrotask(() => {
-        if (this.isConnected && !seen.has(kind)) {
-          seen.add(kind);
-          report("MARKER" + kind);
-        }
-      });
+    if (context && !contexts.has(this)) {
+      contexts.set(this, kind);
+      if (this.isConnected) sample();
     }
     return context;
   };
   document.currentScript.remove();
+  new MutationObserver(sample).observe(document, { childList: true, subtree: true });
 })();</script>"#;
+
+/// Only insert at a known HTML boundary, after any explicit html/head start
+/// tags. Leave unfamiliar prologues byte-for-byte intact, without diagnostics.
+fn observe_canvas(scene: &mut Vec<u8>, marker: &str) {
+    let prelude = regex::bytes::Regex::new(r#"(?ix)
+        \A \x{feff}?
+        (?:
+            [\x20\t\r\n\x0c]
+          | <!-- (?:[^-]|-[^-])* -->
+          | <!doctype [\x20\t\r\n\x0c]+ html [\x20\t\r\n\x0c]* >
+          | <(?:html|head) (?:[\x20\t\r\n\x0c] (?:[^<>"']|"[^"]*"|'[^']*')*)? >
+        )*
+        ( <(?:/head|meta|title|link|style|script|body|canvas|div|main|svg) [\x20\t\r\n\x0c/>] )
+    "#).expect("scene prelude");
+    if let Some(tag) = prelude.captures(scene).and_then(|matched| matched.get(1)) {
+        let at = tag.start();
+        scene.splice(at..at, OBSERVE_CANVAS.replace("MARKER", marker).bytes());
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Browser<'a> {
@@ -359,18 +386,16 @@ impl<'a> Browser<'a> {
                 return Err(unavailable(format!("{} exited with {status}: {}", path.display(), log_tail(&log)), FIX_BROWSER));
             }
         }
-        // Keep the doctype first so observing the scene cannot change its layout mode.
-        let prefix = regex::bytes::Regex::new(r"(?i)^\x{feff}?\s*(?:<!doctype\s+[^>]*>)?").expect("doctype");
-        let at = prefix.find(scene).expect("optional prefix").end();
-        scene.splice(at..at, OBSERVE_CANVAS.replace("MARKER", marker).bytes());
+        observe_canvas(scene, marker);
         Ok(browser)
     }
 
     fn graphics(self, log: &str) -> Graphics {
         let Some(marker) = self.marker else { return Graphics::default() };
-        let gpu_backend = match (log.contains(&format!("{marker}webgl2")), log.contains(&format!("{marker}2d"))) {
-            (true, false) if !self.fallback => Some(Backend::WebGl2),
-            (false, true) => Some(Backend::Canvas2d),
+        // A later replacement, removal or mixed set supersedes earlier evidence.
+        let gpu_backend = match log.rsplit_once(marker).and_then(|(_, tail)| tail.split_once(';')) {
+            Some(("webgl2", _)) if !self.fallback => Some(Backend::WebGl2),
+            Some(("2d", _)) => Some(Backend::Canvas2d),
             _ => None,
         };
         Graphics { gpu_backend, gpu_disabled_by_sandbox: self.fallback }
@@ -418,7 +443,8 @@ fn launch(browser: Browser<'_>, configure: impl FnOnce(&mut Command)) -> Result<
         return Err(unavailable(format!("{name} did not finish a capture within {} seconds", CAPTURE_TIMEOUT.as_secs()), FIX_BROWSER));
     };
     let mut bytes = Vec::new();
-    if log.rewind().is_ok() {
+    let start = log.metadata().map_or(0, |meta| meta.len().saturating_sub(64 * 1024));
+    if log.seek(SeekFrom::Start(start)).is_ok() {
         let _ = log.take(64 * 1024).read_to_end(&mut bytes);
     }
     Ok((status, String::from_utf8_lossy(&bytes).into_owned()))

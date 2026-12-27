@@ -680,6 +680,7 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
     });
 
     await journey.stage(`Choose Dark on a light device and read the page in dark (${name})`, async () => {
+      // Playwright also overrides media in cross-origin frames. Emulate the device on the top-level target to preserve frame inheritance.
       await tab.emulateMedia({ colorScheme: null });
       const lightDevice = await tab.context().newCDPSession(tab);
       await lightDevice.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });

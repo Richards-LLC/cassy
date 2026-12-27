@@ -240,6 +240,7 @@ export async function holdPageClock(page: Page, leadMs = 250): Promise<void> {
 }
 
 export async function settle(page: Page): Promise<void> {
+  // Playwright polls native browser frames even while the page clock holds the app's animation callbacks.
   const painted = await page.waitForFunction((state) => ++state.frames === 3,
     { frames: 0 }, { polling: "raf", timeout: 250 }).catch((error: unknown) => {
       if (!(error instanceof errors.TimeoutError)) throw error;

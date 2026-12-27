@@ -1062,6 +1062,7 @@ main {
 .connection-log-technical { border-top: var(--line-width) var(--line-style) var(--line-subtle); padding-top: var(--space-2); }
 .connection-log-technical > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--text-hi); font-weight: var(--weight-medium); }
 .connection-log-technical > summary:focus-visible { outline: var(--focus-ring-width) solid var(--ink); outline-offset: 2px; }
+/* A flex summary loses its native disclosure marker. Borders in currentColor stay visible in forced colours. */
 .connection-log-technical > summary { gap: calc(10 * var(--space-unit)); list-style: none; }
 .connection-log-technical > summary::-webkit-details-marker { display: none; }
 .connection-log-technical > summary::before { content: ""; flex: none; width: 7px; height: 7px; border-inline-end: var(--icon-stroke) solid currentColor; border-block-end: var(--icon-stroke) solid currentColor; transform: rotate(-45deg); transition: transform var(--motion-chrome) var(--motion-easing); }
@@ -1177,6 +1178,8 @@ dialog:not([open]), dialog:not([open])::backdrop { pointer-events: none; }
   .palette-command { border: var(--line-width) var(--line-style) ButtonBorder; transition: none; }
   .palette-command:disabled { border-color: GrayText; opacity: 1; }
   .palette-command:hover:not(:disabled) > :first-child { text-decoration: underline; }
+  /* Forced colours repaint author outlines in Highlight, which can be translucent.
+     Opt out so the explicitly opaque system colour keeps the focus ring visible. */
   .palette-commands .palette-command:focus-visible { forced-color-adjust: none; color: CanvasText; background: Canvas; border-color: ButtonBorder; outline-color: Highlight; outline-color: color(from Highlight srgb r g b / 1); }
   .palette-commands .palette-command:focus-visible * { color: CanvasText; background: transparent; }
 }
@@ -1954,6 +1957,7 @@ button.reply-task {
 .thread .conversation-delivery { display: block; margin-top: calc(6 * var(--space-unit)); font-size: var(--fs-xs); opacity: 0.85; }
 .thread .reply-storage-receipt { display: block; margin-top: calc(6 * var(--space-unit)); color: var(--ink); font-size: var(--fs-xs); }
 .thread .obj > .reply-storage-receipt { margin: 0; padding: 0 calc(23 * var(--space-unit)) calc(14 * var(--space-unit)); background: inherit; border-radius: 0 0 var(--radius-container) var(--radius-container); }
+/* Chrome 153 computed a 1.5px border as 1px at device pixel ratios 1 and 2, so this rule uses 2px. */
 .thread .turn.you .bub:is([data-state="error"], [data-state="unconfirmed"]) { background: transparent; color: var(--ink); border: var(--state-rule-width) dashed var(--crit-bg); box-shadow: none; padding: calc(10 * var(--space-unit)) calc(17 * var(--space-unit)); }
 .thread .conversation-refused { display: flex; flex-wrap: wrap; align-items: center; gap: calc(5 * var(--space-unit)); margin-top: var(--space-2); opacity: 1; color: var(--ink); font: var(--weight-regular) var(--fs-xs)/1.35 var(--font-ui); }
 .thread .conversation-refused b { color: var(--crit-bg); font: var(--weight-semibold) var(--fs-meta)/1.3 var(--font-ui); }
@@ -1991,8 +1995,10 @@ button.reply-task {
   .thread .conversation-edit, .thread .conversation-retry, .thread .conversation-take-control, .thread .conversation-review { min-height: 44px; padding: 0 calc(18 * var(--space-unit)); }
   .thread .conversation-send-again { min-height: 44px; padding: 0 var(--space-2); }
 }
+/* A bottom border reserves space outside the clipping edge, so line-clamp cannot expose a fourth line. */
 .thread .coalesce { align-self: flex-start; max-width: 100%; background: var(--sup-bg); color: var(--ink-mid); border-radius: var(--radius-container); padding: calc(10 * var(--space-unit)) var(--space-4) 0; border-bottom: 10px solid transparent; font-size: var(--fs-meta); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .thread .coalesce[data-expanded="true"] { display: block; -webkit-line-clamp: none; line-clamp: none; overflow: visible; }
+/* Forced colours repaint the transparent border in the text colour. Canvas keeps the spacer invisible. */
 @media (forced-colors: active) {
   .thread .coalesce { border-bottom-color: Canvas; }
 }
@@ -2191,6 +2197,8 @@ button.chip:disabled { cursor: default; }
 .conversation-composer #message-keyboard { display: none; }
 .conversation-composer #message-send.send { flex: 0 1 auto; max-width: 100%; }
 .conversation-composer .send-glyph { width: 19px; height: 19px; display: block; flex: none; }
+/* System Highlight can carry alpha. Keep plain system colours before relative colours
+   for browsers below Chrome 119 or Firefox 128. */
 @media (forced-colors: active) {
   .conversation-row[aria-current="true"],
   .conversation-row[aria-current="true"]:is(:hover, :active, :focus-visible):not(:disabled) { forced-color-adjust: none; color: HighlightText; background: Highlight; background: color(from Highlight srgb r g b / 1); }

@@ -132,6 +132,7 @@ export function capacityLine(list: readonly WindowReading[]): string {
   return `${parts.join(" · ")}${soonest?.resetsIn ? ` · ${SLOT_LABEL[soonest.slot].toLowerCase()} resets ${soonest.resetsIn}` : ""}`;
 }
 
+// The hub CSP blocks inline style attributes, so bar widths go through the CSSOM.
 export function fillMeters(root: ParentNode): void {
   for (const bar of root.querySelectorAll<HTMLElement>(".meter-bar > [data-fill]")) bar.style.inlineSize = `${Number(bar.dataset.fill) || 0}%`;
 }

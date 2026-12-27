@@ -21,6 +21,7 @@ if (!Number.isInteger(port) || port <= 0) {
   console.error('serve-dist: pass the port (playwright.config.ts picks this checkout\'s own; see e2e/checkout-ports.mjs)');
   process.exit(2);
 }
+// Playwright reaps its server process group only on orderly exit. Exit when its control pipe closes.
 const stdin = fstatSync(0);
 if (stdin.isFIFO() || stdin.isSocket()) {
   process.stdin.on('end', () => process.exit(0));

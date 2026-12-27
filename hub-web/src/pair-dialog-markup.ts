@@ -66,6 +66,7 @@ function pairStatusMarkup(pairingStatus: string): string {
 }
 
 export function pairCommandMarkup(command: string): string {
+  // word-break: keep-all still allows a break after a hyphen, so keep each command word in a nowrap span.
   const words = command.split(" ").map((word) => `<span class="pair-command-word">${escapeHtml(word)}</span>`).join(" ");
   return `<div class="pair-code-actions pair-command"><code class="pair-command-token" id="pair-repair-command" data-testid="pair-repair-command">${words}</code><button type="button" class="pair-command-copy" data-pair-command="${escapeAttr(command)}" aria-describedby="pair-repair-command">Copy command</button><span class="sr-only pair-command-status" role="status" aria-label="Copy status"></span></div>`;
 }

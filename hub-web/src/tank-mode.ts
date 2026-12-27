@@ -144,6 +144,8 @@ function tankKeyup(event: KeyboardEvent): void {
   else if (tankModeActive() && loneModifier === key) { spend(event); exitTankMode("input"); }
 }
 
+// Only mousedown and click carry the double-click count. Pointerdown arrives first,
+// so cancel anything that armed itself before the second press was identified.
 function tankPress(event: MouseEvent): void {
   const counted = event.detail > 0 && (event.type === "mousedown" || event.type === "click");
   if (counted && event.detail === 1) spentClick = false;

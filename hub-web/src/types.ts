@@ -143,8 +143,8 @@ export interface OperatorReply {
   options?: string[];
   notice?: OperatorNotice | null;
   /**
-   * The session of the turn `reply_to` answers, when it is another session's
-   *. The reply belongs to this thread and only quotes that one.
+   * The session of the turn `reply_to` answers, when it is another session's.
+   * The reply belongs to this thread and only quotes that one.
    */
   reply_to_session?: string | null;
 }

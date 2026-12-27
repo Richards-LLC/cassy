@@ -58,6 +58,7 @@ export class ThreadWindow {
   get hasLater(): boolean { return this.end < this.items.length; }
 }
 
+// Detaching an iframe reloads its page. Browser support for moveBefore lets connected nodes move in place.
 export function placeBefore(parent: Element, node: Element, before: Element | null): void {
   const move = (parent as Element & { moveBefore?: (node: Element, before: Element | null) => void }).moveBefore;
   if (move && node.isConnected && parent.isConnected) move.call(parent, node, before);

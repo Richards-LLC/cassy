@@ -14,7 +14,7 @@ use super::{MAX_SCENE_BYTES, Refusal, RefusalCode, SceneAsset, SolvedTheme, Them
 use crate::artifacts::paths::{open_beneath, open_project_file};
 
 const MAX_ASSETS: usize = 32;
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 16 * 1024 * 1024;
 const GEOMETRY: &str = "application/octet-stream";
 pub(super) type Bundle = BTreeMap<String, (SceneAsset, Vec<u8>)>;
 
@@ -29,7 +29,7 @@ pub(super) fn require_resolved(spec: &ThemeSpec) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn check_names<T>(assets: &BTreeMap<String, T>) -> Result<(), Refusal> {
+pub(super) fn check_names<T>(assets: &BTreeMap<String, T>) -> Result<(), Refusal> {
     if assets.len() > MAX_ASSETS {
         return Err(refused("A scene can have at most 32 assets."));
     }
@@ -57,19 +57,25 @@ fn extension(path: &Path) -> String {
     path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase()
 }
 
+const TYPES: &[(&str, &str)] = &[
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("png", "image/png"),
+    ("webp", "image/webp"),
+    ("avif", "image/avif"),
+    ("ktx2", "image/ktx2"),
+    ("glb", "model/gltf-binary"),
+    ("woff2", "font/woff2"),
+    ("json", "application/json"),
+    ("bin", GEOMETRY),
+];
+
 fn mime(ext: &str) -> Option<&'static str> {
-    Some(match ext {
-        "jpg" | "jpeg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "ktx2" => "image/ktx2",
-        "glb" => "model/gltf-binary",
-        "woff2" => "font/woff2",
-        "json" => "application/json",
-        "bin" => GEOMETRY,
-        _ => return None,
-    })
+    TYPES.iter().find(|(suffix, _)| *suffix == ext).map(|(_, kind)| *kind)
+}
+
+pub(super) fn allowed_type(kind: &str) -> bool {
+    TYPES.iter().any(|(_, mime)| *mime == kind)
 }
 
 fn still_webp(bytes: &[u8]) -> bool {
@@ -125,7 +131,7 @@ fn still_avif(bytes: &[u8]) -> bool {
     still && boxes.is_empty()
 }
 
-fn valid(kind: &str, bytes: &[u8]) -> bool {
+pub(super) fn valid(kind: &str, bytes: &[u8]) -> bool {
     match kind {
         "image/png" | "image/jpeg" => css::still_image(bytes) == Ok(kind),
         "image/webp" => still_webp(bytes),

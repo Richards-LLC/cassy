@@ -46,10 +46,10 @@ Cloud accepts up to 2,000 characters per description. Explicit saves and autosav
 | `motion` | `pace` `still`, `brisk` or `standard`; `easing` `standard`, `gentle`, `snappy`, `springy` or `linear`; `effects` only `crossfade`. Reduced motion always wins |
 | `surface`, `parts` | optional knobs beyond colour, see Beyond colour. The vocabulary's `surface` entry lists every knob with its range and default, and every part |
 | `css` | up to 100,000 characters. It cannot load a file: no `@import`, `image-set()` or `src()`, no backslash escape outside a string, and `url()` only for `#id` or a `data:` image |
-| `background_image` | absolute path on this machine of a still PNG, JPEG or WebP, up to 16 MB, or `{"light": path, "dark": path}` for a different still in each scheme. It needs `css`, which shows the current scheme's still as `var(--theme-background-image)` |
-| `scene` | One inline HTML document up to 100,000 bytes locally. The team library accepts 32 KiB of scene HTML including inline assets and 64 KiB for the whole JSON spec. See Paint a live scene. |
+| `background_image` | absolute path on this machine of a still PNG, JPEG or WebP, up to 16 MiB each, or `{"light": path, "dark": path}` for a different still in each scheme. It needs `css`, which shows the current scheme's still as `var(--theme-background-image)` |
+| `scene` | One inline HTML document up to 100,000 bytes locally. The team library accepts 64 KiB of UTF-8 HTML including inline assets and 64 KiB of JSON for the remaining spec. Cassy transfers the HTML separately when needed. See Paint a live scene. |
 | `scene_file` | Instead of `scene`, provide the absolute path of a UTF-8 `.html` or `.htm` file within the project's write roots. The same byte limits apply. |
-| `scene_assets` | With either form of scene, map up to 32 flat names to absolute file paths within those roots, 16 MiB total. Use 1–64 ASCII letters, digits, dots, underscores or dashes. Avoid `.` and any `..` sequence. Supported files include still PNG, JPEG, WebP and AVIF images, KTX2 textures, GLB models, JSON, binary geometry (`.bin`) and WOFF2 fonts. Bundles stay local. |
+| `scene_assets` | With either form of scene, map up to 32 flat names to absolute file paths within those roots, 16 MiB total. Use 1–64 ASCII letters, digits, dots, underscores or dashes. Avoid `.` and any `..` sequence. Supported files include still PNG, JPEG, WebP and AVIF images, KTX2 textures, GLB models, JSON, binary geometry (`.bin`) and WOFF2 fonts. Each name counts toward the byte limit, even when two names share the same file. |
 
 ## Beyond colour
 

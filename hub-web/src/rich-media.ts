@@ -54,6 +54,8 @@ export function installMediaPreviews(document: Document): void {
       this.observer = new view.IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) void load(); });
       this.observer.observe(this);
     }
+    /** A move that keeps the preview's page running (moveBefore) is neither a leave nor a return. */
+    connectedMoveCallback(): void {}
     disconnectedCallback(): void { this.observer?.disconnect(); this.observer = undefined; }
   });
 }

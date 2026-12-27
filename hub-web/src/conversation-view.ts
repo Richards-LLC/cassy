@@ -13,7 +13,7 @@ import { syncReplyFold } from "./reply-fold";
 import type { ArtifactViewResult } from "./artifact-open";
 import { refusal } from "./refusal";
 import { shouldFollowTail } from "./transcript";
-import { reconcileChildren, ThreadWindow } from "./thread-window";
+import { placeBefore, reconcileChildren, ThreadWindow } from "./thread-window";
 import { bindSwipeDismiss } from "./swipe-dismiss";
 import { machineName } from "./conversation-list";
 import { BROWSER_BLOCKED, BROWSER_UNSUPPORTED, CANT_REACH_RETRYING, NEEDS_PAIRING, UNSTEADY } from "./connection-state";
@@ -1394,17 +1394,24 @@ export class ConversationView {
     const earlierQuestion = reply?.reply_to_session ? this.earlierQuestion(reply) : undefined;
     // cas-97d58 F18: a live send repaints when its confirmation cue is due.
     const confirming = turn.event.kind === "send" && turn.event.value.state === "sending" ? this.history.awaitsConfirmation(turn.event.value) : undefined;
-    const linkAnswer = reply && /reply:/i.test(reply.message) ? replyLinksAnswer(this.history.events, reply.notification_id) : undefined;
-    const taskIds = reply ? [...reply.message.matchAll(/\]\((task:[^\n)]+)\)/gi)].flatMap(match => {
+    return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming]);
+  }
+
+  /** What a reply's chips and task tags show; a change here updates them where they are. */
+  private linkSignature(turn: ThreadTurn): string {
+    const reply = turn.event.kind === "reply" ? turn.event.value : undefined;
+    if (!reply) return "";
+    const linkAnswer = /reply:/i.test(reply.message) ? replyLinksAnswer(this.history.events, reply.notification_id) : undefined;
+    const taskIds = [...reply.message.matchAll(/\]\((task:[^\n)]+)\)/gi)].flatMap(match => {
       const link = parseReplyLink(match[1]!);
       return link?.kind === "task" ? [link.id] : [];
-    }) : [];
+    });
     const tasks = taskIds.length ? this.options.tasks?.() : undefined;
     const linkTasks = [...new Set(taskIds)].map(id => {
       const task = tasks?.find(task => task.id === id);
       return [id, task?.status, task?.delivery_state];
     });
-    return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming, linkAnswer, linkTasks, reply && this.replyLinkPending(reply.notification_id)]);
+    return JSON.stringify([linkAnswer, linkTasks, this.replyLinkPending(reply.notification_id)]);
   }
 
   /**
@@ -1528,7 +1535,7 @@ export class ConversationView {
   private renderItem(node: HTMLElement, item: ThreadItem): void {
     const rows = this.options.workRows;
     const signature = item.type === "working" ? phaseSignature(this.phase)
-      : item.type === "work" ? (rows ? workSignature(item, rows) : "work") : signatureOf(item, (turn) => this.turnSignature(turn));
+      : item.type === "work" ? (rows ? workSignature(item, rows) : "work") : signatureOf(item, (turn) => this.turnSignature(turn) + this.linkSignature(turn));
     if (node.dataset.signature === signature) {
       if (item.type === "working" && this.phase) this.syncPhase(node, this.phase);
       return;
@@ -1666,7 +1673,9 @@ export class ConversationView {
       const signature = this.turnSignature(turn) + (run ? JSON.stringify(run) : "");
       let bubble = existing.get(turn.key);
       let sheets: HTMLElement[] = [];
+      const links = this.linkSignature(turn);
       if (bubble && bubble.dataset.signature === signature) {
+        if (turn.event.kind === "reply" && bubble.dataset.links !== links) hydrateLinks([bubble], turn.event.value, this.context(document, turn, turn.event.value));
         for (let index = 0; ; index += 1) { const sheet = existing.get(`${turn.key}#${index}`); if (!sheet) break; sheets.push(sheet); }
       } else {
         const previous = bubble;
@@ -1674,16 +1683,25 @@ export class ConversationView {
         if (turn.event.kind === "send") bubble = this.renderSend(document, turn, turn.event.value, run);
         else ({ bubble, sheets } = this.renderReply(document, turn, turn.event.value));
         if (previous) {
+          // Beside the bubble it replaces, so a running page can move across without reloading.
+          if (previous.parentNode === node) previous.before(bubble);
+          const fences = bubble.querySelectorAll<HTMLElement>(".code-frame");
           // Ask/blocker bodies carry their attachment nodes inside the object.
           const nested = [...previous.querySelectorAll<HTMLElement>("[data-attachment-signature]")];
           [...bubble.querySelectorAll<HTMLElement>("[data-attachment-signature]")].forEach((sheet, index) => {
             const kept = nested[index];
-            if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) sheet.replaceWith(kept);
+            if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) putInPlace(sheet, kept);
           });
           const cards = [...previous.querySelectorAll<HTMLElement>(".reply-file-card")];
           for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
             const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
-            if (kept >= 0) holder.replaceWith(...cards.splice(kept, 1));
+            if (kept >= 0) putInPlace(holder, cards.splice(kept, 1)[0]!);
+          }
+          // A drawn fence (live HTML, a diagram, a deck) stays; one that fell back to source gets another try.
+          const frames = [...previous.querySelectorAll<HTMLElement>(".code-frame:not(:has([data-rich-state='fallback']))")];
+          for (const frame of fences) {
+            const kept = frames.findIndex((drawn) => fenceIdentity(drawn) === fenceIdentity(frame));
+            if (kept >= 0) putInPlace(frame, frames.splice(kept, 1)[0]!);
           }
         }
         bubble.classList.add("conversation-turn");
@@ -1704,13 +1722,14 @@ export class ConversationView {
         });
         if (focusedClass !== undefined) refocus = { bubble, className: focusedClass };
       }
+      bubble.dataset.links = links;
       bubble.classList.toggle("group-first", turn.first);
       bubble.classList.toggle("group-last", turn.last);
       children.push(bubble, ...sheets);
     }
     if (group.time) children.push(timeElement(document, group.time, group.clockAhead));
     reconcileChildren(node, children);
-    if (refocus) landFocusIn(refocus.bubble, refocus.className);
+    if (refocus && !refocus.bubble.contains(document.activeElement)) landFocusIn(refocus.bubble, refocus.className);
   }
 
   /**
@@ -2178,6 +2197,28 @@ function paragraphs(document: Document, text: string): HTMLElement[] {
   });
 }
 
+/** Swap a fresh node for the drawn one it stands for. */
+function putInPlace(fresh: HTMLElement, drawn: HTMLElement): void {
+  placeBefore(fresh.parentElement!, drawn, fresh);
+  fresh.remove();
+}
+
+/** A fence is the same one when its name, kind and source are. */
+function fenceIdentity(frame: HTMLElement): string {
+  const pre = frame.querySelector<HTMLElement>("pre");
+  return JSON.stringify([frame.querySelector(".code-frame-label")?.textContent, pre?.dataset.fence, pre?.textContent]);
+}
+
+function hydrateLinks(nodes: readonly HTMLElement[], reply: OperatorReply, context: TurnRenderContext | undefined): void {
+  hydrateReplyLinks(nodes, {
+    answer: () => context?.history ? replyLinksAnswer(context.history.events, reply.notification_id) : undefined,
+    pending: context?.replyLinkPending,
+    respond: context?.respond ? text => context.respond!(reply, text) : undefined,
+    tasks: context?.tasks,
+    openTask: context?.openTask,
+  });
+}
+
 const markdownKeepsVisible = new WeakSet<Element>();
 
 /**
@@ -2256,13 +2297,7 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
     const selector = '.markdown-callout[data-kind="warning"], .markdown-callout[data-kind="caution"], .code-frame, .evi';
     if (node.matches(selector) || node.querySelector(selector)) markdownKeepsVisible.add(node);
   }
-  hydrateReplyLinks(nodes, {
-    answer: () => context?.history ? replyLinksAnswer(context.history.events, reply.notification_id) : undefined,
-    pending: context?.replyLinkPending,
-    respond: context?.respond ? text => context.respond!(reply, text) : undefined,
-    tasks: context?.tasks,
-    openTask: context?.openTask,
-  });
+  hydrateLinks(nodes, reply, context);
   if (options.attachments === "none") return withReplyImages(nodes, context);
   const sheet = turnRenderers.get("attachment");
   for (const attachment of reply.attachments ?? []) {

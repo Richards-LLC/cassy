@@ -233,7 +233,11 @@ function watchPageFrames(document: Document): void {
     // styles.css clamps it to the card's limit; the full-screen view ignores it.
     else if (data.type === "size" && typeof data.height === "number" && Number.isFinite(data.height) && data.height > 0) iframe.style.setProperty("--page-height", `${Math.ceil(data.height)}px`);
   });
+  let shown = document.documentElement.dataset.scheme;
   new view.MutationObserver(() => {
+    // Writing the same scheme again is a mutation too; a new ticket's URL would reload every page for it.
+    if (document.documentElement.dataset.scheme === shown) return;
+    shown = document.documentElement.dataset.scheme;
     for (const iframe of document.querySelectorAll("iframe")) {
       // A live page has no address to mint again: its bridge takes the scheme.
       if (liveDocuments.has(iframe)) scheme(iframe);

@@ -690,6 +690,21 @@ export function arrangeConversationShell(document: Document, model: Conversation
   return shell;
 }
 
+/**
+ * Redraw everything in `current` except the way down to `kept`, whose place in
+ * `next` is `slot`. `kept` never leaves the page, so the iframes, scroll and
+ * focus inside it stay as they are. The elements above it are kept too; their
+ * markup is the same in every shell with an open thread.
+ */
+export function redrawAround(current: ParentNode, next: ParentNode, kept: Element, slot: Element): void {
+  const path = [...current.children].find((child) => child.contains(kept))!;
+  const place = [...next.children].find((child) => child.contains(slot))!;
+  for (const node of [...current.childNodes]) if (node !== path) node.remove();
+  const nodes = [...next.childNodes], at = nodes.indexOf(place);
+  path.before(...nodes.slice(0, at)); path.after(...nodes.slice(at + 1));
+  if (path !== kept) redrawAround(path, place, kept, slot);
+}
+
 /* ---- Phone keyboard (cas-edc9) --------------------------------------------
  * The viewport meta asks the browser to resize the layout viewport when the
  * keyboard opens (interactive-widget=resizes-content), so 100dvh shrinks and

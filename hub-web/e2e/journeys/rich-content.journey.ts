@@ -1175,7 +1175,8 @@ for (const variant of variants) {
     test(`HUB-J22 live HTML runs in the reply behind the page wall and opens in the Stage · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
       const origin = new URL(baseURL!).origin;
       await underHubPolicy(page, origin);
-      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
+      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session })) };
+      const hub = await journey.hub({ machines: [machine], paired: ["atlas"], baseUrls: { atlas: origin } });
       const log = page.getByRole("log");
       const uploads: string[] = [];
       page.on("request", request => { if (request.method() !== "GET" && /\/artifacts\//.test(request.url())) uploads.push(`${request.method()} ${new URL(request.url()).pathname.split("/").slice(-2).join("/")} ${request.postData() ?? ""}`); });
@@ -1219,6 +1220,23 @@ for (const variant of variants) {
         expect(await fits(page)).toBe(true);
         await card.screenshot({ animations: "disabled", path: testInfo.outputPath(`live-card-${variant.width}-${variant.scheme}.png`) });
         if (process.env.REPLY_STAGE_QA) { mkdirSync(process.env.REPLY_STAGE_QA, { recursive: true }); await card.screenshot({ animations: "disabled", path: `${process.env.REPLY_STAGE_QA}/live-card-${variant.width}-${variant.scheme}.png` }); }
+      });
+      await journey.stage("The page keeps running while the thread and the shell around it change", async () => {
+        const inside = codeFrame(page, "Latency explorer").locator("iframe").contentFrame().locator("html");
+        // Only a page that was never reloaded still carries the mark.
+        await inside.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
+        const kept = () => inside.evaluate(() => (window as unknown as { kept?: boolean }).kept === true);
+        const header = page.locator(".conversation-heading");
+        await header.evaluate(node => { node.setAttribute("data-before", ""); });
+        machine.sessions.push({ ...machine.sessions[0]!, name: "calm-peer-7", supervisor: "calm-peer-7", project_dir: "/projects/peer" });
+        await hub.emitMachineEvent("atlas", "session_added", "calm-peer-7");
+        // The shell was redrawn: the header is a new one.
+        await expect(page.locator(".conversation-heading[data-before]")).toHaveCount(0);
+        await expect(header).toHaveCount(1);
+        expect(await kept()).toBe(true);
+        for (let turn = 1; turn <= 3; turn++) hub.supervisorSays(PELICAN, `Update ${turn}.`);
+        await expect(log.getByText("Update 3.")).toBeVisible();
+        expect(await kept()).toBe(true);
       });
       await journey.stage("Read its source, then open it in the Stage", async () => {
         const card = codeFrame(page, "Latency explorer");

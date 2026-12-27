@@ -253,8 +253,10 @@ describe("ConversationView (Pebble thread)", () => {
     onTestFinished(unregister);
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
-    history.reply({ ...reply(1, "answer", "Shot ready.\n\n`/repo/shot.png`"), device_persisted: false }, at(9, 44)); view.update();
+    history.reply({ ...reply(1, "answer", "Shot ready.\n\n`/repo/shot.png`\n\n```html live Explorer\n<h1>Hi</h1>\n```"), device_persisted: false }, at(9, 44)); view.update();
     await vi.waitFor(() => expect(view.element.querySelector(".reply-file-card")).not.toBeNull());
+    await vi.waitFor(() => expect(view.element.querySelector(".rich-live iframe")).not.toBeNull());
+    const frame = view.element.querySelector(".rich-live iframe");
     const card = view.element.querySelector(".reply-file-card")!;
     const bubble = view.element.querySelector(".bub")!;
     history.markReplyPersisted(1); view.update();
@@ -262,8 +264,42 @@ describe("ConversationView (Pebble thread)", () => {
     expect(view.element.querySelector(".bub")?.getAttribute("data-stored")).toBe("true");
     expect(view.element.querySelectorAll(".reply-file-card")).toHaveLength(1);
     expect(view.element.querySelector(".reply-file-card")).toBe(card);
+    expect(view.element.querySelector(".rich-live iframe")).toBe(frame);
     await Promise.resolve();
     expect(view.element.querySelector(".reply-file-pending")).toBeNull();
+  });
+  it("never takes a live HTML frame off the page when the window shifts or its reply's links change", async () => {
+    onTestFinished(registerReplyImageResolver(async (reference) => ({ ok: true, view: { artifact_id: reference, url: "https://machine.test/stage-live", name: "live", mime: "text/html" } })));
+    const history = new ConversationHistory();
+    let status = "in_progress";
+    const view = new ConversationView(document, history, { supervisor: "sup", respond: () => {}, tasks: () => status ? [{ id: "cas-1234", title: "Docs", status }] : [] });
+    onTestFinished(() => view.dispose());
+    document.body.replaceChildren(view.element);
+    const turn = (id: number, message?: string) => {
+      if (message === undefined && id % 2) { history.submit(`s${id}`, "sup", `q${id}`, at(9, id)); history.acknowledge({ client_ref: `s${id}`, notification_id: id, target: "sup", stamped: true }); }
+      else history.reply(reply(id, "answer", message), at(9, id));
+    };
+    for (let id = 1; id <= 23; id++) turn(id);
+    turn(24, "Try it ([Docs](task:cas-1234)). [Ship](reply:Ship)\n\n```html live Explorer\n<h1>Hi</h1>\n```");
+    view.update();
+    await vi.waitFor(() => expect(view.element.querySelector(".rich-live iframe")).not.toBeNull());
+    const frame = view.element.querySelector(".rich-live iframe")!;
+    const oldest = view.element.querySelector<HTMLElement>(".conversation-turn")!;
+    const removed: Node[] = [];
+    const watch = new MutationObserver(() => {}); watch.observe(document.body, { childList: true, subtree: true });
+    const tag = () => frame.closest(".conversation-turn")!.querySelector("p")!.textContent;
+    expect(tag()).toContain("(Docs · In progress).");
+    for (status of ["closed", "", "blocked"]) view.update();
+    expect(tag()).toContain("(Docs · Blocked).");
+    turn(25); view.update();
+    expect(frame.closest(".conversation-turn")!.querySelector<HTMLButtonElement>(".reply-option")!.disabled).toBe(true);
+    turn(26); turn(27); view.update();
+    expect(oldest.isConnected).toBe(false);
+    for (const record of watch.takeRecords()) removed.push(...record.removedNodes);
+    watch.disconnect();
+    expect(removed.length).toBeGreaterThan(0);
+    expect(removed.filter((node) => node.contains(frame))).toEqual([]);
+    expect(frame.isConnected).toBe(true);
   });
   it("opens a bounded tail and exposes cached older turns before fetching another page", () => {
     const history = new ConversationHistory();

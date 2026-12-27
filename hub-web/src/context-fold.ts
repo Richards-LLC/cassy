@@ -17,14 +17,18 @@ export function syncContextFold(shell: HTMLElement): void {
   button.type = "button"; button.className = "context-fold btn btn-secondary btn-icon";
   button.title = "Tasks & progress"; button.setAttribute("aria-label", button.title);
   setHtml(button, ICON);
-  const sync = () => { shell.classList.toggle("context-unfolded", unfolded); button.setAttribute("aria-expanded", String(unfolded)); };
+  const sync = () => {
+    // A shell redraw around the open thread keeps the shell and drops the button.
+    // It sits before the rail, so Tab goes from the button into what it opened.
+    if (button.parentElement !== shell) shell.querySelector(":scope > .conversation-main")?.after(button);
+    shell.classList.toggle("context-unfolded", unfolded);
+    button.setAttribute("aria-expanded", String(unfolded));
+  };
   button.onclick = () => { unfolded = !unfolded; sync(); };
   shell.addEventListener("keydown", event => {
     // A menu or confirmation inside the rail takes its own Escape first.
     if (event.key !== "Escape" || !unfolded || event.defaultPrevented || !(event.target as Element).closest(".conversation-context, .context-fold")) return;
     unfolded = false; sync(); button.focus();
   });
-  // Before the rail, so Tab goes from the button into what it opened.
-  shell.querySelector(":scope > .conversation-main")?.after(button);
   bindings.set(shell, sync); sync();
 }

@@ -119,7 +119,6 @@ pub struct Record {
     pub menu: Option<Menu>,
     /// The harness's own reload did not start a new Cassy: the supervisor restarts once its prompt is quiet.
     reload_restart: bool,
-    /// The transcript shows Finish or Standby's own turn started and has not ended.
     turn_running: bool,
 }
 
@@ -145,8 +144,6 @@ fn current_birth() -> Birth {
 }
 
 impl Record {
-    /// Submitted with no outcome in time. A turn seen running gets the whole replay window,
-    /// which bounds one whose end is never recorded.
     fn outcome_overdue(&self) -> bool {
         self.receipt.phase == Phase::Submitted
             && self.started.elapsed() > if self.turn_running { REPLAY_WINDOW } else { COMMAND_OUTCOME_DEADLINE }
@@ -713,12 +710,9 @@ fn skill_name(command: Command) -> Option<&'static str> {
     match command { Command::Finish => Some("finish"), Command::Standby => Some("standby"), _ => None }
 }
 
-/// How far the transcript shows one skill request got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SkillTurn { Unseen, Running, Completed }
 
-/// When a transcript row was written: agy's `created_at`, Grok's epoch `timestamp_us` or
-/// `timestamp`, or an RFC3339 `timestamp`/`ts`.
 fn row_time(row: &serde_json::Value) -> Option<DateTime<Utc>> {
     row["timestamp_us"].as_i64().and_then(DateTime::from_timestamp_micros)
         .or_else(|| row["timestamp"].as_i64().and_then(|secs| DateTime::from_timestamp(secs, 0)))
@@ -726,8 +720,6 @@ fn row_time(row: &serde_json::Value) -> Option<DateTime<Utc>> {
         .or_else(|| cas_observe::harness_observation::agy_step_time(row))
 }
 
-/// Agy, and Grok without `timestamp_us`, record whole seconds, so a row stamped in the second
-/// the command was typed still counts.
 fn row_since(row: &serde_json::Value, cli: cas_mux::SupervisorCli, after: DateTime<Utc>) -> bool {
     let whole = match cli {
         cas_mux::SupervisorCli::Agy => true,
@@ -739,7 +731,6 @@ fn row_since(row: &serde_json::Value, cli: cas_mux::SupervisorCli, after: DateTi
 
 /// A recorded request alone is still only submission. Observe its own native
 /// turn end; never interpret the model's prose as proof of a successful wrap-up.
-/// A wake steered into the turn is another prompt row, so only a turn boundary clears the request.
 fn skill_turn(rows: &[serde_json::Value], cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> SkillTurn {
     use cas_observe::harness_observation::{AgyStep, agy_step, claude_is_turn_end, codex_turn_end_kind};
     let typed = |text: &str| { let text = text.trim(); text.strip_prefix('/').unwrap_or(text) == skill };
@@ -762,7 +753,6 @@ fn skill_turn(rows: &[serde_json::Value], cli: cas_mux::SupervisorCli, after: Da
                     requested |= text.trim() == skill || text.trim().strip_prefix('$') == Some(skill);
                 }
                 if requested && row["type"] == "event_msg" && row["payload"]["type"] == "task_complete" { return SkillTurn::Completed; }
-                // A turn killed without an end row must not lend its request to the next one.
                 let started = row["type"] == "event_msg" && matches!(row["payload"]["type"].as_str(), Some("task_started" | "turn_started"));
                 if started || codex_turn_end_kind(row).is_some() { requested = false; }
             }
@@ -785,7 +775,6 @@ fn skill_turn(rows: &[serde_json::Value], cli: cas_mux::SupervisorCli, after: Da
                 let update = &row["params"]["update"];
                 if update["sessionUpdate"] == "user_message_chunk" { requested |= update["content"]["text"].as_str().is_some_and(typed); }
                 if update["sessionUpdate"] == "turn_completed" {
-                    // `error` is a turn the provider refused, such as an exhausted balance.
                     if requested && update["stop_reason"].as_str().is_some_and(|reason| !matches!(reason, "cancelled" | "error")) { return SkillTurn::Completed; }
                     requested = false;
                 }
@@ -913,8 +902,6 @@ fn native_turn_idle(path: &std::path::Path, cli: cas_mux::SupervisorCli) -> Opti
     else { None }
 }
 
-/// The supervisor's own transcript rows back to `after`. The window grows until it reaches a
-/// row from before then, as one turn can outgrow any tail.
 fn transcript_rows(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli, after: DateTime<Utc>) -> Option<Vec<serde_json::Value>> {
     rows_since(&supervisor_transcript(cas_dir, session, supervisor, cli)?, cli, after)
 }
@@ -931,7 +918,6 @@ fn rows_since(path: &std::path::Path, cli: cas_mux::SupervisorCli, after: DateTi
     }
 }
 
-/// `Submitted` while the skill's own turn runs, `Observed` once it completed.
 fn finish_observation(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> Option<(Phase, String)> {
     match skill_turn(&transcript_rows(cas_dir, session, supervisor, cli, after)?, cli, after, skill) {
         SkillTurn::Unseen => None,
@@ -1462,8 +1448,6 @@ impl FactoryDaemon {
         }
         result
     }
-    /// The page that sent Finish or Standby may be gone, so nothing polls its receipt: read the
-    /// turn itself before its last seen state decides whether another command is admitted.
     async fn refresh_skill_turns(&mut self) {
         let Some(cli) = self.app.mux.supervisor().map(|pane| pane.harness()) else { return };
         let pending: Vec<_> = self.supervisor_commands.records.iter()
@@ -1516,7 +1500,6 @@ impl FactoryDaemon {
             // Exit takes the place of a queued command, which typed nothing and may never be
             // typable; the operator who wants out is not sent to Dismiss first (cas-47995).
             let replaceable = |r: &Record| *command == Command::Exit && r.receipt.phase == Phase::Queued && !r.receipt.interactive;
-            // A long Finish or Standby turn never holds Exit past the ordinary deadline.
             let outlasted = |r: &Record| *command == Command::Exit && r.turn_running && r.started.elapsed() > COMMAND_OUTCOME_DEADLINE;
             if let Some(blocking) = self.supervisor_commands.records.values()
                 .find(|r| (matches!(r.receipt.phase, Phase::Queued | Phase::Submitted) || r.receipt.interactive) && !replaceable(*r) && !outlasted(*r)) {

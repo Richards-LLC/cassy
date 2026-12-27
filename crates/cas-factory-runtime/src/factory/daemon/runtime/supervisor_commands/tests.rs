@@ -806,7 +806,6 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
     std::fs::write(&path, format!("{prompt}\n")).unwrap();
     let pending = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap();
     assert!(matches!(pending, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Unconfirmed));
-    // Once the transcript shows its turn running, Finish is not uncertain, and Exit is not held.
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap()
@@ -818,7 +817,6 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
     let exit = daemon.dispatch_supervisor_command(Request::Run { command: Command::Exit, confirmed: true }, "exit-late".into(), owner.clone()).await.unwrap();
     assert!(matches!(exit, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
     daemon.dispatch_supervisor_command(Request::Cancel, "exit-late".into(), owner.clone()).await.unwrap();
-    // A turn whose end is never recorded still fails closed.
     let record = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "finish-late".into())).unwrap();
     record.started -= REPLAY_WINDOW;
     let lost = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner.clone()).await.unwrap();
@@ -835,7 +833,6 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
     let observed = daemon.dispatch_supervisor_command(Request::Status, "finish-late".into(), owner).await.unwrap();
     assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed));
     assert_eq!(String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/finish").count(), 1);
-    // The page that sent it is gone, so its last seen state is stale: the next command reads the turn.
     let late = ("device-a".to_owned(), "finish-late".to_owned());
     let record = daemon.supervisor_commands.records.get_mut(&late).unwrap();
     record.receipt.phase = Phase::Submitted;
@@ -850,7 +847,6 @@ pub async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a
 pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_reply() {
     use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
     use serde_json::json;
-    // Agy stamps whole seconds: its rows read earlier than the send in the same second.
     let at = DateTime::from_timestamp(1_798_387_274, 128_653_162).unwrap();
     let grok = |update: serde_json::Value| json!({"timestamp":at.timestamp(),"timestamp_us":at.timestamp_micros() + 1,"method":"session/update","params":{"update":update}});
     for (cli, prompt, wake, done) in [
@@ -879,7 +875,6 @@ pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_repl
         assert_eq!(skill_turn(&[prompt.clone(), done.clone()], cli, at, "standby"), SkillTurn::Unseen);
         assert_eq!(skill_turn(&[prompt, done], cli, at + chrono::Duration::seconds(1), "finish"), SkillTurn::Unseen);
     }
-    // A turn that ended or was killed without completing never lends its request to the next one.
     let codex = |kind: &str| json!({"type":"event_msg","timestamp":at,"payload":{"type":kind}});
     let asked = json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"finish"}]}});
     assert_eq!(skill_turn(&[codex("task_started"), asked, codex("task_started"), codex("task_complete")], Codex, at, "finish"), SkillTurn::Unseen);
@@ -890,7 +885,6 @@ pub fn finish_needs_its_own_completed_harness_turn_not_an_echo_or_unrelated_repl
     assert_eq!(skill_turn(&rows, Agy, at, "standby"), SkillTurn::Running, "mid-turn rows keep the request");
     rows.push(agy("PLANNER_RESPONSE", json!({})));
     assert_eq!(skill_turn(&rows, Agy, at, "standby"), SkillTurn::Completed);
-    // Older Grok rows carry only whole seconds; a cancelled or refused turn completed nothing.
     let old = |update: serde_json::Value| json!({"timestamp":at.timestamp(),"params":{"update":update}});
     for (stop, expected) in [("end_turn", SkillTurn::Completed), ("cancelled", SkillTurn::Unseen), ("error", SkillTurn::Unseen)] {
         let rows = [old(json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"/standby"}})), old(json!({"sessionUpdate":"turn_completed","stop_reason":stop}))];

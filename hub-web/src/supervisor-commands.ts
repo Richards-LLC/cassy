@@ -440,7 +440,6 @@ const COMMAND_OUTCOME_WINDOW_MS = 95_000;
 // Finish can outlast the short confirmation window. Keep read-only recovery
 // within the daemon's ten-minute receipt retention; never resubmit the command.
 const FINISH_OUTCOME_WINDOW_MS = 10 * 60_000;
-/** Finish, Standby and a `!` line can outlast the short window; their daemon still observes them. */
 function outlastsWindow(command: SupervisorCommand): boolean { return command === "finish" || command === "standby" || command === "shell"; }
 function awaitsCommandOutcome(receipt: CommandReceipt): boolean {
   return receipt.phase === "queued" || receipt.phase === "submitted"
@@ -527,8 +526,6 @@ export class SupervisorCommandSession {
    * disconnect errors until a newer per-command submission/outcome arrives. */
   private readonly queuedCommands = new Set<string>();
   private readonly exitSentAt = new Map<string, number>();
-  /** When the daemon last reported a long command submitted. It gives up on an unseen
-   * turn itself, so its continued word means the turn is running; its silence does not. */
   private readonly runningAt = new Map<string, number>();
   /** Commands the daemon has answered with a receipt, so a later error can't mean "never ran". */
   private readonly acknowledged = new Set<string>();
@@ -545,7 +542,6 @@ export class SupervisorCommandSession {
     // Dismiss is in flight or failed has an unknown phase and still blocks.
     const replaceable = (receipt: CommandReceipt) => command === "exit" && receipt.phase === "queued" && !receipt.interactive
       && this.queuedCommands.has(receipt.client_ref) && !this.cancelling.has(receipt.client_ref);
-    // The daemon decides whether Exit may pass a Finish or Standby turn it reports running.
     const running = (receipt: CommandReceipt) => command === "exit" && receipt.phase === "submitted" && this.runningAt.has(receipt.client_ref);
     const blocking = [...this.receipts.values()].find(receipt => (receipt.phase === "queued" || receipt.phase === "submitted" || receipt.interactive) && !replaceable(receipt) && !running(receipt));
     if (blocking) throw new Error(blocking.phase === "submitted"

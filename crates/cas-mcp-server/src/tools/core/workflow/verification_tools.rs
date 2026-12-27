@@ -1119,9 +1119,10 @@ impl CasCore {
             None => (status, authored_content),
         };
         if unrecorded.is_some() && status != VerificationStatus::Rejected {
-            return Err(Self::error(ErrorCode::INVALID_PARAMS, format!(
+            // gate[G-186 verification]: Independent review bound to one parked tip, rejection only
+            return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-186", format!(
                 "INDEPENDENT_REVIEW_REJECTS_ONLY: an independent review records only a rejection, and this verdict is {status} under the finding impact policy. Nothing was recorded; approval needs the merge candidate's own review.",
-            )));
+            ))));
         }
 
         let id = verification_store.generate_id().map_err(|e| McpError {
@@ -1318,7 +1319,8 @@ impl CasCore {
                 if super::premerge_verification::automatic::independent_review_id(&current).as_ref() != Some(&review.id)
                     || latest.is_some_and(|dispatch| dispatch.state != cas_types::VerificationDispatchState::Invalidated)
                 {
-                    return Err(refuse("the delivery or its review changed while this verdict was recorded; retry".into()));
+                    return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-186",
+                        "INDEPENDENT_REVIEW_STALE: the delivery or its review changed while this verdict was recorded; retry")));
                 }
                 proof_dispatch = cas_store::create_verification_dispatch_bound_with_conn(
                     &tx, &req.task_id, &caller_id, &caller_id,
@@ -2000,7 +2002,8 @@ impl CasCore {
     ) -> Result<VerificationDispatch, McpError> {
         use super::premerge_verification::{automatic, cycle, independent_rejection};
         use crate::tools::core::task::lifecycle::repository_proof::capture_parked_delivery_proof;
-        let refuse = |error: String| Self::error(ErrorCode::INVALID_PARAMS, format!("Independent rejection refused: {error}"));
+        let refuse = |error: String| Self::error(ErrorCode::INVALID_PARAMS,
+            crate::gates::tag("G-186", format!("Independent rejection refused: {error}")));
         let parked = automatic::independent_review_id(task)
             .ok_or_else(|| refuse(format!("INDEPENDENT_REVIEW_STALE: task {} is {}, not a parked delivery", task.id, task.status)))?;
         if parked != review {

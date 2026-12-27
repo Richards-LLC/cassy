@@ -289,9 +289,10 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
           expect(lines.shown).toBeLessThanOrEqual(Math.ceil(lines.line * 2));
           if (entry.name === ROSE.name) expect(lines.whole).toBeGreaterThan(lines.shown);
         }
-        await library.evaluate(element => element.scrollIntoView({ block: "nearest" }));
+        // Nine picture cards are taller than a screen: the gallery starts in view and scrolls with the sheet.
+        await library.evaluate(element => element.scrollIntoView({ block: "start" }));
         // Scrolling to an edge can leave a fractional pixel outside the dialog.
-        await expect(library).toBeInViewport({ ratio: 0.998 });
+        await expect(swatches.nth(0)).toBeInViewport({ ratio: 0.998 });
         await page.screenshot({ path: info.outputPath(`team-theme-library-${layout}-${scheme}.png`) });
       });
     }

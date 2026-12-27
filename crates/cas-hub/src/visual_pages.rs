@@ -67,10 +67,10 @@ pub(crate) const LIVE_PAGE: &str = "stage-live";
 /// A theme's scene policy (cas-0625), its own literal so the page policy can
 /// change without moving it: inline script in a sandbox with no
 /// `allow-same-origin`, popups or top navigation, and no hub origin as a
-/// source. With `default-src 'none'` the scene has no `connect-src`, so no
-/// fetch, socket or beacon, and no worker or child frame; only `data:` assets
-/// load.
-const SCENE_CSP_TEMPLATE: &str = "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestor}";
+/// source. A blob worker can draw on an OffscreenCanvas. It inherits the
+/// opaque origin and this policy, including the default denial of network
+/// connections and external scripts. Only `data:` assets load.
+const SCENE_CSP_TEMPLATE: &str = "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; worker-src blob:; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestor}";
 
 /// The CSP for a theme's scene framed by `frame_ancestor`.
 pub fn scene_csp(frame_ancestor: &str) -> String {
@@ -467,13 +467,12 @@ impl PageTickets {
 mod tests {
     use super::*;
 
-    /// A scene may run script, and nothing else the page policy withholds:
-    /// no network, no same origin, no hub assets, framed by one origin.
+    /// Only the scene's local worker code may run alongside inline script.
     #[test]
     fn a_scene_policy_adds_inline_script_and_drops_the_hub_origin() {
         assert_eq!(
             scene_csp("https://controller.example"),
-            "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"
+            "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; worker-src blob:; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"
         );
     }
 

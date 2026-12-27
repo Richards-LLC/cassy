@@ -19,7 +19,7 @@ export async function applyFixtureLook(root: HTMLElement, params: URLSearchParam
   const solved = parseSolvedTheme(served);
   const plain = params.get("look") === "plain";
   applyTheme(root, solved, plain);
-  if (!plain && served.background) paintThemeBackground(new URL("preview-background", window.location.href).href);
+  if (!plain && served.background) paintThemeBackground({ light: new URL("preview-background-light", window.location.href).href, dark: new URL("preview-background-dark", window.location.href).href });
   if (!plain && typeof served.scene === "string") await paintSceneStill();
   return solved;
 }
@@ -39,7 +39,7 @@ async function paintSceneStill(): Promise<void> {
  * Query: `scheme=light|dark` (the capture sets the scheme here, so no media
  * emulation is needed), `calm=on` for the device's Calm switch, `colourway=<key>` for a built-in colourway, and
  * `theme=served` for the solved theme the capture serves beside this page as
- * `preview-theme.json` (its image as `preview-background`, its scene as `preview-scene`), re-checked by
+ * `preview-theme.json` (its images as `preview-background-light` and `-dark`, its scene as `preview-scene`), re-checked by
  * theme-apply before any property is written. A bad theme paints nothing: the
  * page says so and the capture fails loudly instead of showing Slate as if it
  * were the theme.

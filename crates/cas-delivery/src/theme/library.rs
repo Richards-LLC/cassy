@@ -15,7 +15,7 @@ use crate::artifacts::{
 };
 use cas_cloud::{CloudConfig, auth::CloudRequestExt, mutation_request};
 
-use super::{Background, Refusal, RefusalCode, Solved, ThemeSpec, css, solver};
+use super::{Background, PerScheme, Refusal, RefusalCode, Solved, ThemeSpec, css, solver};
 use super::store::autosave::is_staging_name;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -76,7 +76,7 @@ impl LibrarySpec {
         let background = self
             .background_image
             .as_ref()
-            .map(LibraryImage::background)
+            .map(|image| image.background().map(PerScheme::Both))
             .transpose()?;
         solver::solve_with_background(&self.spec, background)
     }
@@ -173,6 +173,14 @@ impl ThemeImage {
         })
     }
 
+    /// Whether a browser could show it: the signature `read` checks says
+    /// nothing of the pixels, and CSS falls back without a word.
+    pub(super) fn check_decodes(&self) -> Result<(), Refusal> {
+        image::load_from_memory(&self.bytes)
+            .map(|_| ())
+            .map_err(|error| image_refused(format!("the background image does not decode: {error}")))
+    }
+
     fn size_bytes(&self) -> u64 {
         self.bytes.len() as u64
     }
@@ -183,6 +191,21 @@ impl ThemeImage {
             media_type: self.mime.to_owned(),
         }
     }
+
+    pub(super) fn backgrounds(images: &PerScheme<Self>) -> PerScheme<Background> {
+        let Ok(backgrounds) = images.try_map(|image| Ok::<_, std::convert::Infallible>(image.background()));
+        backgrounds
+    }
+}
+
+/// The image kept under `images/<id>` of the hub's theme folder and its media
+/// type, or `None` if it is missing or no longer the bytes `id` names.
+pub fn kept_image(theme_dir: &Path, id: &str) -> Option<(Vec<u8>, &'static str)> {
+    if id.len() != 16 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let image = ThemeImage::read(&theme_dir.join("images").join(id)).ok()?;
+    (image.background().id == id).then_some((image.bytes, image.mime))
 }
 
 #[derive(Deserialize)]
@@ -479,7 +502,12 @@ fn check_name<'a>(name: &'a str, resource: &str, has_line_break_or_control: bool
 }
 
 pub(super) fn portable_spec(mut spec: ThemeSpec) -> Result<(ThemeSpec, Option<ThemeImage>), Refusal> {
-    let background = spec.background_image.take();
+    let background = match spec.background_image.take() {
+        // The library holds one image a theme; saving one half would change the look.
+        Some(PerScheme::Each(_)) => return Err(image_refused("the team library cannot save separate light and dark background images yet; the theme stays on this machine")),
+        Some(PerScheme::Both(path)) => Some(path),
+        None => None,
+    };
     require_scene_size(&spec)?;
     let image = background.as_deref().map(Path::new).map(ThemeImage::read).transpose()?;
     Ok((spec, image))

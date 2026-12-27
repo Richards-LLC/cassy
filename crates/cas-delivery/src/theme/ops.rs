@@ -18,7 +18,7 @@ use super::library::{
 use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
-    ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, Solved, SolvedTheme,
+    ContrastReport, PerScheme, Refusal, RefusalCode, Role, RoleOverrides, Seeds, Solved, SolvedTheme,
     ThemeSpec, colourways, contrast, default_colourway, solve, surface,
 };
 use crate::host::Application;
@@ -226,9 +226,9 @@ impl Themes {
         let image = spec
             .background_image
             .take()
-            .map(|path| ThemeImage::read(Path::new(&path)))
+            .map(|paths| paths.try_map(|path| ThemeImage::read(Path::new(path))))
             .transpose()?;
-        solved.theme.background = image.as_ref().map(ThemeImage::background);
+        solved.theme.background = image.as_ref().map(ThemeImage::backgrounds);
         self.preview_solved(spec, solved, image, assets, now, shoot)
     }
 
@@ -252,7 +252,7 @@ impl Themes {
         let image = theme
             .background_image
             .as_ref()
-            .map(|image| library.download_image(image))
+            .map(|image| library.download_image(image).map(PerScheme::Both))
             .transpose()?;
         self.preview_solved(theme.spec, solved, image, Default::default(), now, shoot)
     }
@@ -274,18 +274,21 @@ impl Themes {
         &self,
         spec: ThemeSpec,
         mut solved: Solved,
-        image: Option<ThemeImage>,
+        images: Option<PerScheme<ThemeImage>>,
         assets: super::assets::Bundle,
         now: DateTime<Utc>,
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
+        for image in images.iter().flat_map(PerScheme::values) {
+            image.check_decodes()?;
+        }
         let previews = self.previews();
         std::fs::create_dir_all(&previews).map_err(unwritable)?;
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(previews.join(".lock")).map_err(unwritable)?;
         lock.lock_exclusive().map_err(unwritable)?;
 
         solved.theme.scene_assets = super::assets::keep(self.store.dir(), assets)?;
-        if let Some(image) = image {
+        for image in images.iter().flat_map(PerScheme::values) {
             self.keep_image(image)?;
         }
         let choice = ThemeChoice::Custom(solved.theme.clone());
@@ -354,7 +357,7 @@ impl Themes {
         let background_image = theme
             .background
             .as_ref()
-            .map(|background| {
+            .map(|backgrounds| backgrounds.try_map(|background| {
                 if background.id.len() != 16
                     || !background.id.bytes().all(|byte| byte.is_ascii_hexdigit())
                 {
@@ -372,7 +375,7 @@ impl Themes {
                             "the saved background location is not UTF-8",
                         )
                     })
-            })
+            }))
             .transpose()?;
         if let Some(mut spec) = spec {
             spec.name = theme.name;
@@ -413,7 +416,7 @@ impl Themes {
             return Err(Refusal::new(RefusalCode::PreviewRequired, "preview this library theme locally and look at its captures before applying it"));
         }
         if let (Some(expected), ThemeChoice::Custom(solved)) = (&theme.background_image, &choice)
-            && let Some(background) = &solved.background
+            && let Some(PerScheme::Both(background)) = &solved.background
         {
             let image = ThemeImage::read(&capture::image_path(&self.previews(), &background.id))?;
             expected.verify(&image)?;
@@ -543,7 +546,7 @@ impl Themes {
         Ok((ThemeChoice::Custom(saved.theme), saved.captured))
     }
 
-    fn keep_image(&self, image: ThemeImage) -> Result<(), Refusal> {
+    fn keep_image(&self, image: &ThemeImage) -> Result<(), Refusal> {
         let kept = capture::image_path(&self.previews(), &image.background().id);
         if !ThemeImage::read(&kept).is_ok_and(|existing| existing.bytes == image.bytes) {
             std::fs::create_dir_all(kept.parent().expect("an image has a folder")).map_err(unwritable)?;
@@ -564,7 +567,7 @@ impl Themes {
         let mut images = std::collections::BTreeSet::new();
         let mut assets = std::collections::BTreeSet::new();
         for theme in held.chain(previews) {
-            images.extend(theme.background.into_iter().map(|image| image.id));
+            images.extend(theme.background.iter().flat_map(PerScheme::values).map(|image| image.id.clone()));
             assets.extend(theme.scene_assets.into_values().map(|asset| asset.id));
         }
         for (folder, kept) in [("images", images), ("assets", assets)] {
@@ -705,7 +708,7 @@ pub fn vocabulary() -> Value {
             "scene": format!("optional, one offline HTML document of up to 100,000 bytes locally. To save to the team library, keep the scene at or below {} KiB including inline assets and the whole JSON spec at or below {} KiB. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
             "scene_file": "An absolute path to a UTF-8 .html or .htm file within the project's write roots. Use instead of scene with the same size limit.",
             "scene_assets": "For scene or scene_file, map up to 32 flat names (1–64 ASCII letters, digits, dots, underscores or dashes, no ..) to absolute paths in the project's write roots. Still PNG, JPEG, WebP, AVIF, KTX2, GLB, JSON, binary geometry (.bin) and WOFF2 files can total 16 MiB. These bundles stay local. Before your first script runs, window.sceneAssets[name] holds {mediaType, bytes} with bytes as a Uint8Array.",
-            "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB; it needs css, which shows it as var(--theme-background-image)",
+            "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB, or {light: path, dark: path} for a different still in each scheme; it needs css, which shows the right one as var(--theme-background-image)",
         },
         "surface": surface::vocabulary(),
         "css": {
@@ -810,7 +813,7 @@ mod tests {
     fn shots(unreadable: Vec<PairCheck>) -> Shots {
         let captures = capture::Viewport::ALL
             .into_iter()
-            .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")) }))
+            .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")), graphics: Default::default() }))
             .collect();
         Shots { captures, unreadable }
     }
@@ -944,12 +947,16 @@ mod tests {
             themes.preview_with(spec, at(0), looked)
         };
 
-        let preview = with(b"\xff\xd8\xff\xe0 dusk", true).unwrap();
-        let background = preview.theme.background.expect("the image is part of the theme");
+        let mut dusk = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut dusk).encode(&[8, 24, 48], 1, 1, image::ExtendedColorType::Rgb8).unwrap();
+        let preview = with(&dusk, true).unwrap();
+        let Some(PerScheme::Both(background)) = preview.theme.background else { panic!("the image is part of the theme") };
         assert_eq!(background.media_type, "image/jpeg");
-        assert_eq!(std::fs::read(temp.path().join("hub/theme/images").join(&background.id)).unwrap(), b"\xff\xd8\xff\xe0 dusk");
+        assert_eq!(std::fs::read(temp.path().join("hub/theme/images").join(&background.id)).unwrap(), dusk);
 
-        assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
-        assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
+        for unusable in [b"GIF89a".as_slice(), b"\xff\xd8\xff\xe0"] {
+            assert_eq!(with(unusable, true).unwrap_err().code, RefusalCode::ImageRefused);
+        }
+        assert_eq!(with(&dusk, false).unwrap_err().code, RefusalCode::OutOfBounds);
     }
 }

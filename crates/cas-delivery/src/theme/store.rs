@@ -11,7 +11,8 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Refusal, RefusalCode, SolvedTheme, colourways, default_colourway};
+use super::library::kept_image;
+use super::{PerScheme, Refusal, RefusalCode, SolvedTheme, colourways, default_colourway};
 
 mod report;
 pub(super) mod autosave;
@@ -253,9 +254,21 @@ impl ThemeStore {
         })
     }
 
+    /// Every way a theme becomes current ends here. The page shows a pair whole
+    /// or not at all, so a pair with a lost or altered half changes nothing.
     fn apply(&self, state: &mut StoredState, mut entry: AppliedTheme) -> Result<(), Refusal> {
         if let ThemeChoice::Custom(theme) = &entry.choice {
             super::assets::verified(&self.dir, theme, |_, _, _| {})?;
+            if let Some(PerScheme::Each(pair)) = &theme.background {
+                for (scheme, background) in [("light", &pair.light), ("dark", &pair.dark)] {
+                    if !kept_image(&self.dir, &background.id).is_some_and(|(_, media_type)| media_type == background.media_type) {
+                        return Err(Refusal::new(
+                            RefusalCode::ImageRefused,
+                            format!("the {scheme} background image of `{}` is missing or changed on this machine; preview the theme again with its background_image", theme.name),
+                        ));
+                    }
+                }
+            }
         }
         self.queue_save(state, &mut entry);
         apply(&mut state.theme, entry);

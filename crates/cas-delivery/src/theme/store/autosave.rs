@@ -641,7 +641,7 @@ impl SaveJob {
         let mut spec = Themes::new(hub).spec_for_save(&self.theme_id, self.theme.clone())?;
         spec.name = library_name(&spec.name)?.to_owned();
         let (spec, image) = portable_spec(spec)?;
-        if image.as_ref().map(ThemeImage::background) != self.theme.background {
+        if image.as_ref().map(|image| PerScheme::Both(image.background())) != self.theme.background {
             return Err(Refusal::new(
                 RefusalCode::ImageRefused,
                 "The saved photo is missing or no longer matches this theme.",

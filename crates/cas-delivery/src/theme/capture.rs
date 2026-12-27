@@ -17,8 +17,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use super::render::{self, Line};
 use super::store::ThemeChoice;
-use super::{PairCheck, PairKind, Scheme, skin};
+use super::{PairCheck, PairKind, PerScheme, Scheme, skin};
 use crate::host::Application;
 
 /// Preview folders kept under `previews/`, newest first.
@@ -84,6 +84,25 @@ pub struct Capture {
     pub viewport: Viewport,
     pub scheme: Scheme,
     pub path: PathBuf,
+    #[serde(flatten)]
+    pub graphics: Graphics,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Graphics {
+    /// A context the scene actually obtained. Omitted for absent or mixed evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_backend: Option<Backend>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gpu_disabled_by_sandbox: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Backend {
+    #[serde(rename = "webgl2")]
+    WebGl2,
+    #[serde(rename = "2d")]
+    Canvas2d,
 }
 
 /// The four captures and, for a theme with its own CSS or image, the lines of
@@ -130,10 +149,14 @@ pub fn capture(previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, Captu
 struct Verdict {
     views: Vec<String>,
     unreadable: Vec<PairCheck>,
+    // Discard scene verdicts made by the old observer, which could alter
+    // the document mode or record a loading canvas instead of the final one.
+    #[serde(default, rename = "rendered_graphics")]
+    graphics: Vec<Graphics>,
 }
 
 enum Job<'a> {
-    Still(&'a Capture),
+    Still(&'a mut Capture),
     Check { view: Option<&'a str>, viewport: Viewport, scheme: Scheme, plain: bool },
 }
 
@@ -147,13 +170,14 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
         ));
     }
     let dir = previews_dir.join(choice.id());
-    let planned: Vec<Capture> = Viewport::ALL
+    let mut planned: Vec<Capture> = Viewport::ALL
         .into_iter()
         .flat_map(|viewport| {
-            Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: dir.join(format!("{}-{}.png", viewport.name(), scheme_name(scheme))) })
+            Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: dir.join(format!("{}-{}.png", viewport.name(), scheme_name(scheme))), graphics: Graphics::default() })
         })
         .collect();
     let checked = matches!(choice, ThemeChoice::Custom(theme) if theme.paints_freely());
+    let scene = matches!(choice, ThemeChoice::Custom(theme) if theme.scene.is_some());
     let views = match choice {
         ThemeChoice::Custom(theme) => skin::sprite_views(&theme.parts),
         ThemeChoice::Colourway(_) => Vec::new(),
@@ -164,28 +188,39 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
             return Ok(Shots { captures: planned, unreadable: Vec::new() });
         }
         let saved = std::fs::read(&verdict).ok().and_then(|bytes| serde_json::from_slice::<Verdict>(&bytes).ok());
-        if let Some(Verdict { unreadable, .. }) = saved.filter(|saved| saved.views == views) {
+        // A pre-WebGL verdict or a nested sandbox's 2D fallback must not
+        // mask the shader when the same theme is previewed on the host.
+        if let Some(Verdict { unreadable, graphics, .. }) = saved.filter(|saved| {
+            saved.views == views && (!scene || (saved.graphics.len() == planned.len() && !saved.graphics.iter().any(|g| g.gpu_disabled_by_sandbox)))
+        }) {
+            for (capture, graphics) in planned.iter_mut().zip(graphics) {
+                capture.graphics = graphics;
+            }
             return Ok(Shots { captures: planned, unreadable });
         }
     }
     let no_disk = |error: std::io::Error| unavailable(format!("could not write under {}: {error}", dir.display()), "make the hub's theme folder writable");
-    std::fs::create_dir_all(&dir).map_err(no_disk)?;
     let mut served = Served { assets, theme: None, background: None, scene: None };
     let theme_query = match choice {
         ThemeChoice::Colourway(key) => format!("colourway={}", urlencoding::encode(key)),
         ThemeChoice::Custom(theme) => {
             served.theme = Some(serde_json::to_vec(theme).map_err(|error| unavailable(format!("could not encode the theme: {error}"), "report this as a bug"))?);
-            if let Some(background) = &theme.background {
-                let path = image_path(previews_dir, &background.id);
-                let bytes = std::fs::read(&path)
-                    .map_err(|error| unavailable(format!("could not read the theme's background image {}: {error}", path.display()), "preview the spec again with its background_image"))?;
-                served.background = Some((bytes, background.media_type.clone()));
+            if let Some(backgrounds) = &theme.background {
+                served.background = Some(backgrounds.try_map(|background| {
+                    let path = image_path(previews_dir, &background.id);
+                    let bytes = std::fs::read(&path)
+                        .map_err(|error| unavailable(format!("could not read the theme's background image {}: {error}", path.display()), "preview the spec again with its background_image"))?;
+                    Ok((bytes, background.media_type.clone()))
+                })?);
             }
             served.scene = scene_bytes(previews_dir, theme)?;
             "theme=served".to_owned()
         }
     };
-    let mut jobs: Vec<Job> = planned.iter().map(Job::Still).collect();
+    let marker = format!("cas-canvas-{}:", uuid::Uuid::new_v4());
+    let browser = Browser::prepare(browser, served.scene.as_mut(), &marker)?;
+    std::fs::create_dir_all(&dir).map_err(no_disk)?;
+    let mut jobs = Vec::new();
     if checked {
         for view in std::iter::once(None).chain(views.iter().map(|view| Some(view.as_str()))) {
             for capture in &planned {
@@ -198,26 +233,29 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
     let scratch = tempfile::tempdir().map_err(no_disk)?;
     let server = SpecimenServer::start(served).map_err(|error| unavailable(format!("could not open a loopback listener: {error}"), "free up local ports and retry"))?;
     let page = |scheme: Scheme| format!("http://{}/commander/{SPECIMEN}?scheme={}&{theme_query}", server.addr, scheme_name(scheme));
-    let next = AtomicUsize::new(0);
+    let count = planned.len() + jobs.len();
+    let jobs = Mutex::new(planned.iter_mut().map(Job::Still).chain(jobs));
+    let next = || jobs.lock().expect("capture jobs").next();
     let measured = Mutex::new(Vec::new());
     let failures = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for _ in 0..PARALLEL.min(jobs.len()) {
+        for _ in 0..PARALLEL.min(count) {
             scope.spawn(|| {
-                while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while let Some(job) = next() {
                     let done = match job {
-                        Job::Still(capture) => shoot(browser, &page(capture.scheme), capture.viewport.size(), &capture.path, false).map(|_| ()),
+                        Job::Still(capture) => shoot(browser, &page(capture.scheme), capture.viewport.size(), &capture.path, false).map(|log| {
+                            capture.graphics = browser.graphics(&log);
+                        }),
                         Job::Check { view, viewport, scheme, plain } => {
-                            let view = *view;
-                            let look = if *plain { "&look=plain" } else { "" };
+                            let look = if plain { "&look=plain" } else { "" };
                             let shown = view.map_or_else(String::new, |view| format!("&view={view}"));
-                            let name = format!("{}-{}{}", viewport.name(), scheme_name(*scheme), if *plain { "-plain" } else { "" });
+                            let name = format!("{}-{}{}", viewport.name(), scheme_name(scheme), if plain { "-plain" } else { "" });
                             let stem = scratch.path().join(view.map_or_else(|| name.clone(), |view| format!("{view}-{name}")));
-                            check_shots(browser, &format!("{}{look}{shown}", page(*scheme)), *viewport, &stem).map(|lines| {
-                                if let (Some(view), false) = (view, *plain) {
-                                    let _ = std::fs::copy(stem.with_extension("ink.png"), dir.join(format!("{view}-{}-{}.png", viewport.name(), scheme_name(*scheme))));
+                            check_shots(browser, &format!("{}{look}{shown}", page(scheme)), viewport, &stem).map(|lines| {
+                                if let (Some(view), false) = (view, plain) {
+                                    let _ = std::fs::copy(stem.with_extension("ink.png"), dir.join(format!("{view}-{}-{}.png", viewport.name(), scheme_name(scheme))));
                                 }
-                                measured.lock().expect("measured lines").push((view.map(str::to_owned), *viewport, *scheme, *plain, lines))
+                                measured.lock().expect("measured lines").push((view.map(str::to_owned), viewport, scheme, plain, lines))
                             })
                         }
                     };
@@ -228,6 +266,7 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
             });
         }
     });
+    drop(jobs);
     drop(server);
     if let Some(failure) = failures.into_inner().expect("capture failures").into_iter().next() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -235,14 +274,15 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
     }
     let unreadable = unreadable(measured.into_inner().expect("measured lines"));
     if checked {
-        let saved = serde_json::to_vec(&Verdict { views: views.clone(), unreadable: unreadable.clone() }).map_err(std::io::Error::other).and_then(|bytes| std::fs::write(&verdict, bytes));
+        let graphics = planned.iter().map(|shot| shot.graphics).collect();
+        let saved = serde_json::to_vec(&Verdict { views, unreadable: unreadable.clone(), graphics }).map_err(std::io::Error::other).and_then(|bytes| std::fs::write(&verdict, bytes));
         saved.map_err(no_disk)?;
     }
     prune(previews_dir);
     Ok(Shots { captures: planned, unreadable })
 }
 
-fn check_shots(browser: &Path, page: &str, viewport: Viewport, stem: &Path) -> Result<Vec<Line>, CapturesUnavailable> {
+fn check_shots(browser: Browser<'_>, page: &str, viewport: Viewport, stem: &Path) -> Result<Vec<Line>, CapturesUnavailable> {
     let (ink, ground) = (stem.with_extension("ink.png"), stem.with_extension("ground.png"));
     for _ in 0..2 {
         let seen = shoot(browser, &format!("{page}&check=ink"), viewport.size(), &ink, true)?;
@@ -279,36 +319,115 @@ fn unreadable(measured: Vec<Measured>) -> Vec<PairCheck> {
     unreadable
 }
 
-fn shoot(browser: &Path, url: &str, (width, height): (u32, u32), out: &Path, dom: bool) -> Result<String, CapturesUnavailable> {
-    let name = browser.display();
+/// Only the opaque preview frame sees this observer. Report successful context
+/// creation through Chromium's own log, without a message or network channel.
+const OBSERVE_CANVAS: &str = r#"<script>(() => {
+  const proto = HTMLCanvasElement.prototype, get = proto.getContext;
+  const report = console.info.bind(console), contexts = new WeakMap();
+  let last = "unknown";
+  function sample() {
+    const kinds = new Set(Array.from(document.querySelectorAll("canvas"), canvas => contexts.get(canvas)));
+    const [kind] = kinds;
+    const current = kinds.size === 1 && (kind === "webgl2" || kind === "2d") ? kind : "unknown";
+    if (last === current) return;
+    last = current;
+    report("MARKER" + current + ";");
+  }
+  proto.getContext = function(kind, ...args) {
+    const context = get.call(this, kind, ...args);
+    if (context && !contexts.has(this)) {
+      contexts.set(this, kind);
+      if (this.isConnected) sample();
+    }
+    return context;
+  };
+  document.currentScript.remove();
+  new MutationObserver(sample).observe(document, { childList: true, subtree: true });
+})();</script>"#;
+
+/// Only insert at a known HTML boundary, after any explicit html/head start
+/// tags. Leave unfamiliar prologues byte-for-byte intact, without diagnostics.
+fn observe_canvas(scene: &mut Vec<u8>, marker: &str) {
+    let prelude = regex::bytes::Regex::new(r#"(?ix)
+        \A \x{feff}?
+        (?:
+            [\x20\t\r\n\x0c]
+          | <!-- (?:[^-]|-[^-])* -->
+          | <!doctype [\x20\t\r\n\x0c]+ html [\x20\t\r\n\x0c]* >
+          | <(?:html|head) (?:[\x20\t\r\n\x0c] (?:[^<>"']|"[^"]*"|'[^']*')*)? >
+        )*
+        ( <(?:/head|meta|title|link|style|script|body|canvas|div|main|svg) [\x20\t\r\n\x0c/>] )
+    "#).expect("scene prelude");
+    if let Some(tag) = prelude.captures(scene).and_then(|matched| matched.get(1)) {
+        let at = tag.start();
+        scene.splice(at..at, OBSERVE_CANVAS.replace("MARKER", marker).bytes());
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Browser<'a> {
+    path: &'a Path,
+    marker: Option<&'a str>,
+    fallback: bool,
+}
+
+impl<'a> Browser<'a> {
+    fn prepare(path: &'a Path, scene: Option<&mut Vec<u8>>, marker: &'a str) -> Result<Self, CapturesUnavailable> {
+        let mut browser = Self { path, marker: None, fallback: false };
+        let Some(scene) = scene else { return Ok(browser) };
+        browser.marker = Some(marker);
+        // Only a trusted blank startup can select the legacy 2D route. A
+        // scene's console output or a failed screenshot must never select it.
+        let (status, log) = launch(browser, |command| {
+            command.args(["--dump-dom", "about:blank"]).stdout(Stdio::null());
+        })?;
+        if !status.success() {
+            if cfg!(target_os = "linux") && (log.contains("No usable sandbox!") || log.contains("The SUID sandbox helper binary was found, but is not configured correctly")) {
+                browser.fallback = true;
+            } else {
+                return Err(unavailable(format!("{} exited with {status}: {}", path.display(), log_tail(&log)), FIX_BROWSER));
+            }
+        }
+        observe_canvas(scene, marker);
+        Ok(browser)
+    }
+
+    fn graphics(self, log: &str) -> Graphics {
+        let Some(marker) = self.marker else { return Graphics::default() };
+        // A later replacement, removal or mixed set supersedes earlier evidence.
+        let gpu_backend = match log.rsplit_once(marker).and_then(|(_, tail)| tail.split_once(';')) {
+            Some(("webgl2", _)) if !self.fallback => Some(Backend::WebGl2),
+            Some(("2d", _)) => Some(Backend::Canvas2d),
+            _ => None,
+        };
+        Graphics { gpu_backend, gpu_disabled_by_sandbox: self.fallback }
+    }
+}
+
+fn launch(browser: Browser<'_>, configure: impl FnOnce(&mut Command)) -> Result<(ExitStatus, String), CapturesUnavailable> {
+    let name = browser.path.display();
     let no_file = |error: std::io::Error| unavailable(format!("could not open a browser log: {error}"), "free up disk space");
     let profile = tempfile::tempdir().map_err(|error| unavailable(format!("could not make a browser profile folder: {error}"), "free up disk space"))?;
     let mut log = tempfile::tempfile().map_err(no_file)?;
-    let mut page = tempfile::tempfile().map_err(no_file)?;
-    let mut command = Command::new(browser);
-    // The page is this build's own embedded specimen on loopback, so the
-    // sandbox buys nothing, and Linux distros that restrict user namespaces
-    // refuse to start Chrome with it.
+    let mut command = Command::new(browser.path);
+    if browser.marker.is_some() && !browser.fallback {
+        command.args(["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+    } else {
+        command.args(["--disable-gpu", "--disable-webgl", "--no-sandbox"]);
+    }
     // Reduced motion zeroes the theme's motion tokens, so the dialog is
     // already open and opaque when the page is photographed, not mid fade-in.
-    command.args(["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--force-prefers-reduced-motion", "--virtual-time-budget=5000"]);
+    command.args(["--headless=new", "--hide-scrollbars", "--no-first-run", "--force-prefers-reduced-motion", "--virtual-time-budget=5000"]);
     if cfg!(target_os = "linux") {
         command.arg("--ozone-platform=headless");
     }
-    if dom {
-        command.arg("--dump-dom").stdout(page.try_clone().map_err(no_file)?);
-    } else {
-        command.stdout(Stdio::null());
-    }
     command
         .arg(format!("--user-data-dir={}", profile.path().display()))
-        .arg(format!("--window-size={width},{height}"))
-        .arg(format!("--screenshot={}", out.display()))
-        .arg(url)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .stdin(Stdio::null())
         .stderr(log.try_clone().map_err(no_file)?);
+    configure(&mut command);
     let mut child = command.spawn().map_err(|error| unavailable(format!("could not start {name}: {error}"), FIX_BROWSER))?;
     let deadline = Instant::now() + CAPTURE_TIMEOUT;
     let status = loop {
@@ -325,10 +444,34 @@ fn shoot(browser: &Path, url: &str, (width, height): (u32, u32), out: &Path, dom
     let Some(status) = status else {
         return Err(unavailable(format!("{name} did not finish a capture within {} seconds", CAPTURE_TIMEOUT.as_secs()), FIX_BROWSER));
     };
+    let mut bytes = Vec::new();
+    let start = log.metadata().map_or(0, |meta| meta.len().saturating_sub(64 * 1024));
+    if log.seek(SeekFrom::Start(start)).is_ok() {
+        let _ = log.take(64 * 1024).read_to_end(&mut bytes);
+    }
+    Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+fn shoot(browser: Browser<'_>, url: &str, (width, height): (u32, u32), out: &Path, dom: bool) -> Result<String, CapturesUnavailable> {
+    let name = browser.path.display();
+    let no_file = |error: std::io::Error| unavailable(format!("could not open a browser log: {error}"), "free up disk space");
+    let mut page = tempfile::tempfile().map_err(no_file)?;
+    let stdout = if dom { Stdio::from(page.try_clone().map_err(no_file)?) } else { Stdio::null() };
+    let (status, log) = launch(browser, |command| {
+        if dom {
+            command.arg("--dump-dom");
+        } else if browser.marker.is_some() {
+            command.arg("--enable-logging=stderr");
+        }
+        command.stdout(stdout).arg(format!("--window-size={width},{height}")).arg(format!("--screenshot={}", out.display())).arg(url);
+    })?;
     let mut signature = [0u8; 8];
     let is_png = File::open(out).and_then(|mut file| file.read_exact(&mut signature)).is_ok() && signature == *b"\x89PNG\r\n\x1a\n";
     if !status.success() || !is_png {
-        return Err(unavailable(format!("{name} exited with {status} and wrote no screenshot: {}", log_tail(&mut log)), FIX_BROWSER));
+        return Err(unavailable(format!("{name} exited with {status} and wrote no screenshot: {}", log_tail(&log)), FIX_BROWSER));
+    }
+    if !dom {
+        return Ok(log);
     }
     let mut written = Vec::new();
     if page.seek(SeekFrom::Start(0)).is_ok() {
@@ -338,13 +481,8 @@ fn shoot(browser: &Path, url: &str, (width, height): (u32, u32), out: &Path, dom
 }
 
 /// The last 300 characters the browser wrote to its stderr.
-fn log_tail(log: &mut File) -> String {
-    let mut bytes = Vec::new();
-    if log.seek(SeekFrom::Start(0)).is_ok() {
-        let _ = log.read_to_end(&mut bytes);
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    let text = text.trim();
+fn log_tail(log: &str) -> String {
+    let text = log.trim();
     text[text.char_indices().rev().nth(299).map_or(0, |(start, _)| start)..].to_owned()
 }
 
@@ -452,7 +590,7 @@ pub fn scene_bytes(previews_dir: &Path, theme: &super::SolvedTheme) -> Result<Op
 pub struct Served {
     pub assets: Assets,
     pub theme: Option<Vec<u8>>,
-    pub background: Option<(Vec<u8>, String)>,
+    pub background: Option<PerScheme<(Vec<u8>, String)>>,
     /// The theme's scene, served as the hub serves one: see [`respond`].
     pub scene: Option<Vec<u8>>,
 }
@@ -518,13 +656,15 @@ fn respond(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
     let name = target.split('?').next().and_then(|path| path.strip_prefix("/commander/")).unwrap_or_default();
     let wrapper = Application.scene_wrapper();
     let framed = head.lines().filter_map(|line| line.split_once(':')).any(|(name, value)| name.eq_ignore_ascii_case("sec-fetch-dest") && value.trim() == "iframe");
+    let background = |scheme| served.background.as_ref().map(|images| images.get(scheme)).map(|(image, media_type)| (image.as_slice(), media_type.as_str()));
     let asset: Option<(&[u8], &str)> = match name {
         "preview-settle" => {
             std::thread::sleep(SETTLE);
             return stream.write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\ncache-control: no-store\r\nconnection: close\r\n\r\n");
         }
         "preview-theme.json" => served.theme.as_deref().map(|theme| (theme, "application/json")),
-        "preview-background" => served.background.as_ref().map(|(image, media_type)| (image.as_slice(), media_type.as_str())),
+        "preview-background-light" => background(Scheme::Light),
+        "preview-background-dark" => background(Scheme::Dark),
         "preview-scene/wrapper" if framed => served.scene.as_ref().map(|_| (wrapper.as_bytes(), "text/html; charset=utf-8")),
         "preview-scene/scene" => served.scene.as_deref().map(|scene| (scene, "text/html; charset=utf-8")),
         name => (served.assets)(name),
@@ -624,6 +764,8 @@ mod tests {
         let path = dir.join("checking-browser.sh");
         let script = format!(
             "#!/bin/sh\nfor arg in \"$@\"; do case \"$arg\" in --screenshot=*) out=\"${{arg#--screenshot=}}\" ;; http*) url=\"$arg\" ;; esac; done\n\
+             case \"$*\" in *about:blank*) if test -f '{0}/refusal'; then cat '{0}/refusal' >&2; exit 1; fi; exit 0 ;; esac\n\
+             echo \"$*\" >> '{0}'/flags.log\n\
              case \"$url\" in *look=plain*check=ink*) shot=plain-ink ;; *{1}*check=ink*) shot=themed-ink ;; *check=ink*) shot=plain-ink ;; *) shot=ground ;; esac\n\
              cp '{0}'/$shot.png \"$out\"\necho \"$url\" >> '{0}'/runs.log\n\
              printf '<html data-theme-probes=\"4 4|0 0 4 4 4.5 7 p Gate run failed\">'\n",
@@ -699,10 +841,29 @@ mod tests {
         let spec = serde_json::json!({"name": "Scene", "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"}, "scene": "<!doctype html><title>s</title>"});
         let choice = ThemeChoice::Custom(crate::theme::solve(&serde_json::from_value(spec).unwrap()).unwrap().theme);
         let dir = tempfile::tempdir().unwrap();
-        let shots = run(&checking_browser(dir.path(), [0; 3]), stub_assets, &dir.path().join("previews"), &choice).unwrap();
+        let browser = checking_browser(dir.path(), [0; 3]);
+        let preview = |name: &str| run(&browser, stub_assets, &dir.path().join(name), &choice);
+        let shots = preview("previews").unwrap();
         assert_eq!((shots.captures.len(), shots.unreadable.len()), (4, 0), "{:?}", shots.unreadable);
+        assert!(shots.captures.iter().all(|shot| shot.graphics == Graphics::default()), "no canvas, no inferred backend");
         let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
         assert_eq!(runs.lines().count(), 20, "four captures, then an ink and a ground shot of each, with the scene and without");
+        let flags = dir.path().join("flags.log");
+        for args in std::fs::read_to_string(&flags).unwrap().lines() {
+            assert!(args.contains("--use-angle=swiftshader") && !args.contains("--no-sandbox"), "{args}");
+        }
+        let refusal = dir.path().join("refusal");
+        std::fs::write(&refusal, "unrelated startup failure").unwrap();
+        assert!(preview("broken").is_err());
+        if cfg!(target_os = "linux") {
+            std::fs::write(refusal, "No usable sandbox!").unwrap();
+            std::fs::write(&flags, "").unwrap();
+            let shots = preview("nested").unwrap();
+            assert!(shots.captures.iter().all(|shot| shot.graphics.gpu_disabled_by_sandbox && shot.graphics.gpu_backend.is_none()));
+            for args in std::fs::read_to_string(flags).unwrap().lines() {
+                assert!(args.contains("--disable-gpu") && args.contains("--disable-webgl") && !args.contains("swiftshader"), "{args}");
+            }
+        }
     }
 
     /// No browser, a wrong CAS_THEME_BROWSER and no specimen page each say why

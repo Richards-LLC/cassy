@@ -1,5 +1,27 @@
 use super::*;
 
+#[test]
+fn rust_enables_fallow_for_project_sync() {
+    let fallow = "skills/fallow/SKILL.md";
+    for (harness, dir) in [
+        (SupervisorCli::Claude, ".claude"),
+        (SupervisorCli::Codex, ".codex"),
+        (SupervisorCli::Grok, ".grok"),
+        (SupervisorCli::Agy, ".agents"),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let skill = root.join(dir).join(fallow);
+        sync_all_builtins_for_project(harness, root).unwrap();
+        assert!(!skill.exists(), "{harness:?}");
+
+        std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+        sync_all_builtins_for_project(harness, root).unwrap();
+        let skill = std::fs::read_to_string(skill).unwrap();
+        assert!(skill.contains("cargo-fallow"), "{harness:?}");
+    }
+}
+
 // ----------------------------------------------------------------------
 // cas-cc8c: cross-harness required-capability parity (semantic).
 //

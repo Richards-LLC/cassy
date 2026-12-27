@@ -1,0 +1,13 @@
+{
+  "entry": [
+    "e2e/journeys/real-hub-server.mjs",
+    "preview/*",
+    "scripts/*",
+    "public/cassy-tokens.css",
+    "src/theme-bootstrap.js",
+    "test/webstorage-setup.ts",
+    "vite.*.config.ts",
+    "playwright.*.config.ts"
+  ],
+  "ignoreDependencies": ["@actions/glob"]
+}

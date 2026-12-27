@@ -6088,7 +6088,6 @@ journeys:
   - hub-web/test/scene-channel.ts
   - hub-web/src/appearance-panel.ts
   - hub-web/src/appearance-panel.css
-  - hub-web/src/appearanceFonts.ts
   - hub-web/src/cloud-brand.ts
   - hub-web/scripts/generate-tokens.mjs
   - hub-web/e2e/journeys/dark-theme.journey.ts

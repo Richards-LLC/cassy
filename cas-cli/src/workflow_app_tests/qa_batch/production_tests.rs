@@ -11,6 +11,56 @@ use crate::qa_batch::*;
 use cas_types::{Agent, AgentRole, Task, TaskStatus};
 
 #[test]
+fn raw_merge_checks_one_pr_snapshot_without_probing_each_landed_delivery() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (directory, base) = committed(&[("hub-web/src/page.html", "before")]);
+    let repo = directory.path();
+    env.set_current_dir(repo);
+    git(repo, &["checkout", "-qb", "factory/new"]);
+    std::fs::write(repo.join("hub-web/src/page.html"), "after").unwrap();
+    git(repo, &["commit", "-qam", "fix(cas-new): update page"]);
+    let source = git(repo, &["rev-parse", "HEAD"]);
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    env.set("CAS_ROOT", &root);
+    env.set("CAS_CLONE_PATH", repo);
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='candidate-fixture'\n").unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let defer = |id: String, sha: &str| {
+        let mut task = Task::new(id.clone(), id.clone());
+        task.status = TaskStatus::Closed;
+        task.origin_project = Some("candidate-fixture".into());
+        task.deliverables.factory_branch_anchor = Some(sha.into());
+        tasks.add(&task).unwrap();
+        cas_store::defer_qa_batch_evidence(&root, &id, sha).unwrap();
+    };
+    for n in 0..534 {
+        defer(format!("cas-old{n}"), &base);
+    }
+    defer("cas-new".into(), &source);
+
+    let gh = root.join("gh");
+    crate::test_paths::warm_stub(&gh, "#!/bin/sh\necho \"$*\" >> .cas/calls\ncat .cas/pr.json\n");
+    env.set("CAS_QA_GH", &gh);
+    let response = root.join("pr.json");
+    std::fs::write(&response, serde_json::json!({
+        "headRefName": "factory/new", "headRefOid": source, "baseRefName": "main",
+        "baseRefOid": base, "statusCheckRollup": [], "isDraft": false,
+    }).to_string()).unwrap();
+    let trace = root.join("git.trace");
+    env.set("GIT_TRACE", &trace);
+    let command = format!("gh pr merge 2994 --auto --merge --match-head-commit {source}");
+    let denial = || Application.raw_merge_denial(&root, repo, "worker", &command).unwrap();
+    assert!(denial().starts_with("PRODUCTION_BATCH_QA_REQUIRED"));
+    let calls = std::fs::read_to_string(root.join("calls")).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    let probes = std::fs::read_to_string(trace).unwrap().matches("built-in: git ").count();
+    assert!((1..100).contains(&probes), "{probes} git calls for one new delivery");
+
+    std::fs::write(response, "{}").unwrap();
+    assert!(denial().starts_with("PRODUCTION_BATCH_QA_SCOPE_UNRESOLVED"));
+}
+
+#[test]
 fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let directory = tempfile::tempdir().unwrap();

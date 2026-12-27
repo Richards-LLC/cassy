@@ -497,10 +497,27 @@ fn scoped_deliveries(
     let project = crate::cloud::resolve_canonical_id(root).ok_or("project identity unavailable")?;
     let store = open_task_store(root).map_err(|error| error.to_string())?;
     let since = release.then(|| last_tag(repo, base)).flatten();
+    // The tag is an ancestor of base, so tag..source already includes base..source.
+    // Before the first release, or on a failed walk, keep the per-delivery checks.
+    let lower = if release { since.as_deref() } else { Some(base) };
+    let candidates = lower
+        .and_then(|from| git_text(repo, &["rev-list", "--end-of-options", &format!("{from}..{source}"), "--"]))
+        .map(|commits| commits.lines().map(str::to_owned).collect::<BTreeSet<_>>());
     let mut deliveries = Vec::new();
     for id in deferred {
         let task = store.get(&id).map_err(|error| error.to_string())?;
         if !cas_landing::project_ownership::task_owned_by_project(&task, root, Some(&project)) {
+            continue;
+        }
+        // Only closed deliveries with a recorded anchor have no live tip or
+        // squash lookup that can supersede it (see resolved_delivery_anchor).
+        let d = &task.deliverables;
+        if task.status == cas_types::TaskStatus::Closed
+            && let Some(commits) = &candidates
+            && let Some(sha) = d.factory_branch_anchor.as_ref().or_else(|| d.historical_factory_branch_anchors.last())
+            && sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && !commits.contains(&sha.to_ascii_lowercase())
+        {
             continue;
         }
         let Some(anchor) = super::resolved_delivery_anchor(repo, &task, target) else { continue };

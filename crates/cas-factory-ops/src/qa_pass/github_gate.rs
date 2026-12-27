@@ -373,13 +373,6 @@ fn run_bounded_detailed(mut command: Command, timeout: Duration) -> Result<Vec<u
     }
 }
 
-/// The PR's head branch and commit, from GitHub.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct PrHead {
-    branch: String,
-    sha: String,
-}
-
 /// The PR number a raw merge targets, resolved the way the QA merge guard
 /// resolves its head: the explicit number, else `gh pr view` of the branch or
 /// of the checked-out branch (cas-bddf9).
@@ -412,8 +405,10 @@ pub fn merge_head_branch(cwd: &Path, merge: &GithubMerge) -> Option<String> {
     match &merge.selector {
         MergeSelector::Branch(branch) => Some(branch.clone()),
         MergeSelector::CurrentBranch => git_output(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]),
-        MergeSelector::Number(number) => {
-            gh_pr_head(cwd, merge.repo.as_deref(), Some(&number.to_string())).ok().map(|head| head.branch)
+        MergeSelector::Number(_) => {
+            let view = gh_pr_view(cwd, merge, "headRefName,headRefOid").ok()?;
+            pr_field(&view, "headRefOid")?;
+            pr_field(&view, "headRefName")
         }
         MergeSelector::Unresolvable(_) => None,
     }
@@ -440,32 +435,27 @@ pub fn repository_in_scope(target: Option<&str>, delivery: Option<&str>) -> bool
 }
 
 /// Look the PR up with `gh pr view`; the error says why it could not be.
-fn gh_pr_head(cwd: &Path, repo: Option<&str>, selector: Option<&str>) -> Result<PrHead, String> {
+fn gh_pr_view(cwd: &Path, merge: &GithubMerge, fields: &str) -> Result<serde_json::Value, String> {
     let mut command = Command::new(gh_bin());
     command.args(["pr", "view"]);
-    if let Some(selector) = selector {
-        command.arg(selector);
+    match &merge.selector {
+        MergeSelector::Number(number) => { command.arg(number.to_string()); }
+        MergeSelector::Branch(branch) => { command.arg(branch); }
+        MergeSelector::CurrentBranch => {}
+        MergeSelector::Unresolvable(why) => return Err((*why).to_string()),
     }
-    if let Some(repo) = repo {
+    if let Some(repo) = &merge.repo {
         command.args(["--repo", repo]);
     }
-    command
-        .args(["--json", "headRefName,headRefOid"])
-        .current_dir(cwd);
+    command.args(["--json", fields]).current_dir(cwd);
     let stdout = run_bounded_detailed(command, GH_LOOKUP_TIMEOUT)?;
-    let value: serde_json::Value = serde_json::from_slice(&stdout)
-        .map_err(|error| format!("`gh pr view` returned unreadable JSON: {error}"))?;
-    let field = |name: &str| {
-        value
-            .get(name)
-            .and_then(|field| field.as_str())
-            .map(|field| field.trim().to_string())
-            .filter(|field| !field.is_empty())
-    };
-    match (field("headRefName"), field("headRefOid")) {
-        (Some(branch), Some(sha)) => Ok(PrHead { branch, sha }),
-        _ => Err("`gh pr view` returned no headRefName/headRefOid".to_string()),
-    }
+    serde_json::from_slice(&stdout)
+        .map_err(|error| format!("`gh pr view` returned unreadable JSON: {error}"))
+}
+
+fn pr_field(value: &serde_json::Value, name: &str) -> Option<String> {
+    let field = value.get(name)?.as_str()?.trim();
+    (!field.is_empty()).then(|| field.to_owned())
 }
 
 /// `owner/repo`, lowercased, from `OWNER/REPO`, `HOST/OWNER/REPO`, or a remote
@@ -507,23 +497,9 @@ fn git_output(cwd: &Path, args: &[&str]) -> Option<String> {
 /// current PR head and its own rollup together, independently of QA settings.
 /// Only observed pending/failed checks refuse; missing evidence retains the
 /// existing admission policy, and API merges retain their existing QA path.
-fn pr_ci_refusal(cwd: &Path, merge: &GithubMerge) -> Option<String> {
+fn pr_ci_refusal(merge: &GithubMerge, value: &serde_json::Value) -> Option<String> {
     if merge.transport != MergeTransport::PrCommand { return None; }
-    let selector = match &merge.selector {
-        MergeSelector::Number(number) => Some(number.to_string()),
-        MergeSelector::Branch(branch) => Some(branch.clone()),
-        MergeSelector::CurrentBranch => None,
-        MergeSelector::Unresolvable(_) => return None,
-    };
-    let mut command = Command::new(gh_bin());
-    command.args(["pr", "view"]);
-    if let Some(selector) = selector { command.arg(selector); }
-    if let Some(repo) = &merge.repo { command.args(["--repo", repo]); }
-    command.args(["--json", "headRefOid,statusCheckRollup,isDraft"]).current_dir(cwd);
-    let bytes = run_bounded_detailed(command, GH_LOOKUP_TIMEOUT).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let head = value.get("headRefOid")?.as_str()?.trim();
-    if head.is_empty() { return None; }
+    let head = pr_field(value, "headRefOid")?;
     let checks = value.get("statusCheckRollup")?.as_array()?;
     let (mut pending, mut failed) = (Vec::new(), Vec::new());
     for check in checks {
@@ -558,27 +534,23 @@ fn pr_ci_refusal(cwd: &Path, merge: &GithubMerge) -> Option<String> {
     )))
 }
 
-fn verifier_hold_warning(cas_root: &Path, cwd: &Path, merge: &GithubMerge) -> Option<String> {
+fn verifier_hold_warning(
+    cas_root: &Path, cwd: &Path, merge: &GithubMerge, view: &serde_json::Value,
+) -> Option<String> {
     use cas_types::{VerificationDispatchState as State, VerificationStatus};
-    let selector = match &merge.selector {
-        MergeSelector::Number(number) => Some(number.to_string()),
-        MergeSelector::Branch(branch) => Some(branch.clone()),
-        MergeSelector::CurrentBranch => None,
-        MergeSelector::Unresolvable(_) => return None,
-    };
-    let head = gh_pr_head(cwd, merge.repo.as_deref(), selector.as_deref()).ok()?;
+    let head = pr_field(view, "headRefOid")?;
     let subject = crate::host::MergeSubject {
         pr: match merge.selector {
             MergeSelector::Number(number) => Some(number),
             _ => None,
         },
-        branch: Some(head.branch),
+        branch: Some(pr_field(view, "headRefName")?),
         repo: merge_target_slug(cwd, merge),
     };
     crate::host::host().merged_deliveries(cas_root, &subject).iter().find_map(|task| {
         let dispatch = cas_store::get_latest_verification_dispatch(cas_root, &task.id).ok()??;
         let repository = dispatch.repository.as_ref()?;
-        if repository.head_commit != head.sha && !repository.anchor_commits.contains(&head.sha) {
+        if repository.head_commit != head && !repository.anchor_commits.contains(&head) {
             return None;
         }
         let state = match dispatch.state {
@@ -594,7 +566,7 @@ fn verifier_hold_warning(cas_root: &Path, cwd: &Path, merge: &GithubMerge) -> Op
         };
         Some(format!(
             "VERIFIER_{}: task {} dispatch {} is {state} at PR head {}. The independent verifier has not approved this head, and a raw merge skips its hold. Wait for an approved verdict, or merge through worktree_merge.",
-            state.to_ascii_uppercase(), task.id, dispatch.id, head.sha,
+            state.to_ascii_uppercase(), task.id, dispatch.id, head,
         ))
     })
 }
@@ -607,28 +579,8 @@ struct PrBase {
     head_sha: String,
 }
 
-fn gh_pr_base(cwd: &Path, repo: Option<&str>, selector: Option<&str>) -> Result<PrBase, String> {
-    let mut command = Command::new(gh_bin());
-    command.args(["pr", "view"]);
-    if let Some(selector) = selector {
-        command.arg(selector);
-    }
-    if let Some(repo) = repo {
-        command.args(["--repo", repo]);
-    }
-    command
-        .args(["--json", "baseRefName,baseRefOid,headRefOid"])
-        .current_dir(cwd);
-    let stdout = run_bounded_detailed(command, GH_LOOKUP_TIMEOUT)?;
-    let value: serde_json::Value = serde_json::from_slice(&stdout)
-        .map_err(|error| format!("`gh pr view` returned unreadable JSON: {error}"))?;
-    let field = |name: &str| {
-        value
-            .get(name)
-            .and_then(serde_json::Value::as_str)
-            .map(|field| field.trim().to_string())
-            .filter(|field| !field.is_empty())
-    };
+fn pr_base(value: serde_json::Value) -> Result<PrBase, String> {
+    let field = |name| pr_field(&value, name);
     match (field("baseRefName"), field("baseRefOid"), field("headRefOid")) {
         (Some(target), Some(base_sha), Some(head_sha)) => Ok(PrBase { target, base_sha, head_sha }),
         _ => Err("`gh pr view` returned no baseRefName/baseRefOid/headRefOid".to_string()),
@@ -665,7 +617,9 @@ fn production_refusal(detail: &str) -> String {
 /// or read the base of fails closed, because it could be the production merge. Unreadable
 /// Cassy state fails open to the close backstop, like the rest of this guard.
 // gate[G-173 pre-tool]: Raw PR merge into production needs the exact-candidate browser-walk receipt or per-delivery waivers, and a head pin
-fn production_candidate_refusal(cas_root: &Path, cwd: &Path, merge: &GithubMerge) -> Option<String> {
+fn production_candidate_refusal(
+    cas_root: &Path, cwd: &Path, merge: &GithubMerge, view: Result<serde_json::Value, String>,
+) -> Option<String> {
     let Ok(deferred) = cas_store::production_qa_batch_deferrals(cas_root) else {
         return None;
     };
@@ -677,18 +631,13 @@ fn production_candidate_refusal(cas_root: &Path, cwd: &Path, merge: &GithubMerge
     {
         return None;
     }
-    let selector = match &merge.selector {
-        MergeSelector::Number(number) => Some(number.to_string()),
-        MergeSelector::Branch(branch) => Some(branch.clone()),
-        MergeSelector::CurrentBranch => None,
-        MergeSelector::Unresolvable(why) => {
-            return Some(production_refusal(&format!(
-                "PRODUCTION_BATCH_QA_SCOPE_UNRESOLVED: `{}` merges a PR Cassy cannot map to a candidate ({why}); name the PR by number.",
-                merge.statement
-            )));
-        }
-    };
-    let pr = match gh_pr_base(cwd, merge.repo.as_deref(), selector.as_deref()) {
+    if let MergeSelector::Unresolvable(why) = &merge.selector {
+        return Some(production_refusal(&format!(
+            "PRODUCTION_BATCH_QA_SCOPE_UNRESOLVED: `{}` merges a PR Cassy cannot map to a candidate ({why}); name the PR by number.",
+            merge.statement
+        )));
+    }
+    let pr = match view.and_then(pr_base) {
         Ok(pr) => pr,
         Err(error) => {
             return Some(production_refusal(&format!(
@@ -739,21 +688,22 @@ fn production_candidate_refusal(cas_root: &Path, cwd: &Path, merge: &GithubMerge
 /// PR's current head has no green CI, and, for a production-branch merge, when
 /// the exact-candidate receipt ([`production_candidate_refusal`]) is missing.
 pub fn github_merge_refusal(cas_root: &Path, cwd: &Path, command: &str) -> Option<String> {
-    let merges = github_merges_in(command);
-    if merges.is_empty() {
-        return None;
+    let (mut ci, mut hold, mut production) = (None, None, None);
+    for merge in github_merges_in(command) {
+        let view = gh_pr_view(cwd, &merge, "headRefName,headRefOid,baseRefName,baseRefOid,statusCheckRollup,isDraft");
+        if let Ok(value) = &view {
+            ci = ci.or_else(|| pr_ci_refusal(&merge, value));
+            hold = hold.or_else(|| verifier_hold_warning(cas_root, cwd, &merge, value));
+        }
+        production = production.or_else(|| production_candidate_refusal(cas_root, cwd, &merge, view));
+        if ci.is_some() && hold.is_some() && production.is_some() { break; }
     }
-    let ci = merges.iter().find_map(|merge| pr_ci_refusal(cwd, merge));
-    let hold = merges.iter().find_map(|merge| verifier_hold_warning(cas_root, cwd, merge));
     let ci = match (ci, hold) {
         (Some(ci), Some(hold)) => Some(format!("{hold} {ci}")),
         (ci, hold) => ci.or(hold),
     };
     // The CI refusal only warns, so a production refusal travels with it, not behind it.
-    if let Some(production) = merges
-        .iter()
-        .find_map(|merge| production_candidate_refusal(cas_root, cwd, merge))
-    {
+    if let Some(production) = production {
         return Some(match ci {
             Some(ci) => format!("{ci}\n\n{production}"),
             None => production,

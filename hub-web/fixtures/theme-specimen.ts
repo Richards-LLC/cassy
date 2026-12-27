@@ -86,16 +86,23 @@ export async function markProbes(root: HTMLElement, params: URLSearchParams, sco
 }
 
 /**
- * The thread pins itself to its newest message a frame or two after it renders,
- * which moves every line. The capture's listener answers `preview-settle` after
- * a tenth of a second, and the browser's virtual clock waits for a request, so
- * each round lets real frames pass; the probes are the first two rounds that agree.
+ * A frame or two after it renders, the thread pins itself to its newest
+ * message, which moves every line, and a skin's entering card fades in from
+ * nothing. A heavy scene can hold those frames back until the photograph, so
+ * each read first puts the page where they leave it. The capture's listener
+ * answers `preview-settle` after a tenth of a second; the probes are the first
+ * two rounds that agree.
  */
 async function settledProbes(scope: Element): Promise<string> {
-  let probes = textProbes(scope);
+  const read = () => {
+    for (const animation of document.getAnimations()) if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish();
+    for (const thread of scope.querySelectorAll(".conversation-reading")) thread.scrollTop = thread.scrollHeight;
+    return textProbes(scope);
+  };
+  let probes = read();
   for (let rounds = 0; rounds < 20; rounds++) {
     await fetch("preview-settle", { cache: "no-store" }).catch(() => undefined);
-    const next = textProbes(scope);
+    const next = read();
     if (next === probes) break;
     probes = next;
   }

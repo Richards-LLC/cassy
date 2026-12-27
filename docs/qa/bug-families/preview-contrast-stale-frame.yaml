@@ -1,0 +1,5 @@
+title: A theme preview measures contrast where text used to be
+statement: The preview reads text positions with the thread at its newest message and entrances finished, so they match the photographs even when a heavy scene delays the frames that do both.
+tasks: [cas-cf0ffaae]
+invariants: [HUB-J10-GOAL]
+journeys: [HUB-J10]

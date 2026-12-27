@@ -4015,6 +4015,38 @@ bug_families:
     tasks: [cas-d994f611]
     invariants: [HUB-J22-GOAL]
     journeys: [HUB-J22]
+  preview-contrast-stale-frame:
+    title: A theme preview measures contrast where text used to be
+    statement: The preview reads text positions with the thread at its newest message and entrances finished, so they match the photographs even when a heavy scene delays the frames that do both.
+    tasks: [cas-cf0ffaae]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  reply-image-first-answer:
+    # docs/qa/bug-families/reply-image-first-answer.yaml
+    title: A before/after request was answered with a link to a local page
+    statement: >-
+      Every verified operator message, on both reply routes, carries a literal
+      Before and After image pair that Commander draws as one comparison with
+      Before first. An unverified message carries no reply framing.
+    tasks: [cas-a754cb25]
+    invariants: [HUB-J22-REPLY-COMPARE]
+    journeys: [HUB-J22]
+  reply-image-write-roots:
+    # docs/qa/bug-families/reply-image-write-roots.yaml
+    title: A lone reply image outside the artifacts directory showed as Markdown text
+    statement: >-
+      The same absolute path under a project write root shows as a lone image, a
+      file card and a Before and After pair, before and after a reload. An escaping
+      symlink stays the reply's text.
+    tasks: [cas-9564712d]
+    invariants: [HUB-J22-REPLY-IMAGES, HUB-J22-REPLY-COMPARE]
+    journeys: [HUB-J22]
+  tank-mode-hidden-state:
+    title: Tank Mode hides Commander too early or loses what arrived behind it
+    statement: Tank Mode starts only over a loaded scene. A reply to the open conversation stays unread until that conversation is on screen, not behind Tank Mode, Team or a hidden tab, and the click that wakes Commander never dismisses a notice.
+    tasks: [cas-f5d50c6d]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

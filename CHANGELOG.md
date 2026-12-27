@@ -7,6 +7,111 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.31.0] - 2026-12-27
+
+### Fixed — Commander
+
+- **Theme previews paint the whole desktop page** — A desktop preview of a
+  theme with a scene and surface settings could leave out the Conversation and
+  Team tabs, and then pass a theme that made their text unreadable. The page is
+  now fully painted, and Cassy refuses a preview if any text it has to measure
+  was never painted.
+- **A single image shows from any project write root** — Was: a reply's lone
+  `![alt](/absolute/path.png)` outside the artifacts directory showed as
+  Markdown text, though the same path worked as a file card or in a Before and
+  After pair. Now: an absolute image path follows the file-card rules wherever
+  it appears, and a refused path still shows as text.
+- **See pictures in the first reply** — Every verified Commander message now shows
+  the supervisor how to answer with images. Ask for a picture or a before/after and
+  the reply is asked to carry the image itself, or one swipe comparison, instead of
+  a link to a page.
+- **Scene assets leave the page alone** — Was: attaching files to a scene
+  dropped its `<head>` attributes, so a shader chosen there fell back to 2D.
+  Now: Commander and all four previews read the scene exactly as written.
+- **Theme previews with a heavy scene measure text where it is drawn** — Was:
+  a slow scene could hold back the thread's last scroll and a project card's
+  fade-in until after the preview had recorded where each line sits. The
+  preview then refused with "did not settle into one layout", or read a
+  contrast of 1.0 where there was no text. Now: the thread is at its newest
+  message and the cards are shown before lines are recorded.
+- **Theme previews can show WebGL2 shaders** — Headless Chromium now uses
+  sandboxed SwiftShader for scenes. Each desktop and phone capture reports
+  the observed canvas backend when available and flags a sandbox startup
+  failure that forced the 2D fallback.
+- **Tank Mode keeps what you have not seen** — Was: Tank Mode could start over
+  a scene that was still loading and leave an empty page, a reply that arrived
+  in the open conversation behind the scene was marked read, and the click that
+  woke Commander could dismiss a failure notice. Now: Tank Mode starts only once
+  the scene has loaded, a reply stays unread until its conversation is
+  on screen, also behind Team or in a hidden tab, and the notice stays up. A modifier key pressed alone wakes Commander too.
+
+### Added — Commander
+
+- **Share complete scenes through the team theme library** — The library
+  used to accept 32 KiB of inline HTML and one background. Saves and autosaves
+  now carry up to 64 KiB of HTML, separate scene files and both light and dark
+  backgrounds. Cassy reuses matching files within the team and verifies each
+  download before the receiving machine previews it.
+- **Themes can use one background for light and another for dark** — Was: a
+  theme had one background image for both schemes. Now: `background_image` also
+  takes `{light, dark}` paths, the still switches with the scheme, and preview
+  checks the text over each one.
+- **Load a scene from local files** — Theme preview accepts a UTF-8 HTML file
+  and up to 16 MiB of textures, models, fonts and data. Commander keeps
+  verified copies so the same scene works offline after a reload or revert.
+- **Tank Mode** — Was: Commander's panels always covered most of a theme's
+  scene. Now: Ctrl+Alt+A, the look control's Tank Mode button, or an idle time
+  chosen in Appearance (off by default) hides Commander so the whole scene
+  shows. Any key, click or tap, a new request waiting on you, or the scene
+  going out of sight brings Commander back with focus restored; a request that
+  was already waiting stays on the exit button. The key or double-click that
+  wakes Commander presses nothing else. A new request puts focus on the asking
+  conversation's Needs you shortcut, or on its thread when a phone already has
+  that thread open and in view. A scene learns it has the page from a new
+  `ambient` flag on its state message.
+- **Offline scene workers** — Theme scenes can draw on an OffscreenCanvas in a dedicated worker in Commander and previews. The worker stays inside the scene sandbox and stops when Commander removes a silent scene.
+
+### Fixed — Review
+
+- **Reject a parked delivery without a merge** — Was: recording an independent
+  rejection was refused until `worktree_merge` prepared a candidate, which
+  starts the path to publication. Now: `verification action=review_prompt`
+  returns a `dispatch_id` for the exact delivery it covers. A supervisor
+  records the rejection on it, then returns the delivery with
+  `request_changes`. It is refused once the branch moves, merges or is parked
+  again, and it can never record an approval.
+
+### Fixed — Releases
+
+- **Check release notes while drafting** — Run `scripts/release.sh --check-notes <draft>`
+  to catch release-note wording and formatting errors before preparing a release.
+
+### Added — CI audit
+
+- **CI audit flags changes that landed before CI finished** — Was: finding a
+  merge that beat its own required checks meant comparing times by hand, and a
+  later green rerun hid it. Now: `cas ci audit` names each pull request or
+  direct merge whose required check was pending, red or missing on its exact
+  commit when it landed, and lists the landings it could not judge.
+- **Spot runs whose label disagrees with the required checks** — Was: a run
+  that read `cancelled` or `failure` because of an optional job looked red
+  even when every required check passed. Now: `cas ci audit` lists those runs
+  with the job that set the label, and green runs that skipped a required
+  check. When GitHub does not show which checks are required, it says unknown.
+- **CI audit shows what waiting costs** — Was: `cas ci audit` gave queue time
+  only on the critical path. Now: it reports median and p90 queue and run time
+  per job, peak hosted jobs beside the plan's limit (or "unknown"), and runs per
+  landed change. It warns when GitHub's run list starts late or was cut, and
+  ranks the queue as a top fix when jobs waited longer than they ran.
+
+### Fixed — Factory
+
+- **A busy database no longer reads as a missing assignment** — Was: when
+  SQLite was briefly busy as a worker registered, the supervisor was told the
+  worker was idle without its task, even though it owned it. Now: Cassy checks
+  again on the next pass and reports only an assignment that is really missing
+  or still cannot be confirmed when the boot check ends.
+
 ## [5.30.0] - 2026-12-25
 
 ### Fixed — CI

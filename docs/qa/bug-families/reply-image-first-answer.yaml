@@ -1,9 +1,0 @@
-# docs/qa/bug-families/reply-image-first-answer.yaml
-title: A before/after request was answered with a link to a local page
-statement: >-
-  Every verified operator message, on both reply routes, carries a literal
-  Before and After image pair that Commander draws as one comparison with
-  Before first. An unverified message carries no reply framing.
-tasks: [cas-a754cb25]
-invariants: [HUB-J22-REPLY-COMPARE]
-journeys: [HUB-J22]

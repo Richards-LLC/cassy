@@ -6,6 +6,7 @@ import "./appearance-panel.css";
 import { html, setHtml, type SafeHtml } from "./html";
 import { dismissModal, openModal } from "./modal";
 import { calmPreference, colourwayPreference, COLOURWAYS, setCalm, setScheme, schemePreference, type Colourway, type SchemePreference } from "./scheme";
+import { setTankIdle, TANK_IDLE_MINUTES, tankIdlePreference } from "./tank-mode";
 import { customActive } from "./theme-paint";
 import { authorLabel, choiceName, instant, themeVerdict, type AppliedTheme, type Choice, type LibraryCatalog, type LibraryEdit, type LibraryEntry, type LibraryPreview, type LibrarySave, type ThemeController } from "./theme";
 import { PHONE_MEDIA_QUERY } from "./viewport";
@@ -137,6 +138,7 @@ export class AppearanceSheet {
     if (input.name === "appearance-scheme") { setScheme(input.value as SchemePreference); this.render(); }
     else if (input.name === "appearance-colour") void this.source.chooseColourway(input.value as Colourway);
     else if (input.name === "appearance-calm") setCalm(input.checked);
+    else if (input.name === "appearance-tank") setTankIdle(Number(input.value));
     else if (input.name === "appearance-mood") void this.source.setMoodThemes(input.checked);
   }
 
@@ -327,6 +329,7 @@ export class AppearanceSheet {
         ${fieldMarkup({ kind: "radios", id: "appearance-scheme-field", label: "Scheme", name: "appearance-scheme", options: SCHEMES, value: schemeChoice })}
         ${fieldMarkup({ kind: "radios", id: "appearance-colour-field", label: "Colour", name: "appearance-colour", options: COLOURWAYS.map(({ key, name }) => [key, name] as const), value: colour })}
         ${fieldMarkup({ kind: "checkboxes", id: "appearance-calm-field", label: "Motion", name: "appearance-calm", options: [["on", "Calm: a theme's motion becomes a fade on this device"]], value: calmPreference() ? "on" : undefined })}
+        ${fieldMarkup({ kind: "radios", id: "appearance-tank-field", label: "Tank Mode when idle", name: "appearance-tank", hint: "Hides Commander on this device to show a theme’s scene. Any key or click brings it back.", options: TANK_IDLE_MINUTES.map(minutes => [String(minutes), minutes === 0 ? "Off" : minutes === 1 ? "1 minute" : `${minutes} minutes`] as const), value: String(tankIdlePreference()) })}
       </div>
       <section aria-labelledby="appearance-history"><h3 id="appearance-history">History</h3>
         ${snapshot.history.length ? html`<ol class="appearance-timeline" data-testid="appearance-history">${snapshot.history.map(entry)}</ol>` : html`<p class="appearance-reason">No themes applied yet.</p>`}

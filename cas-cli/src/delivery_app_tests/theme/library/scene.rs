@@ -170,11 +170,8 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
             .unwrap();
         let mesh = b"glTF\x02\0\0\0\x30\0\0\0\x1c\0\0\0JSON{\"asset\":{\"version\":\"2.0\"}} ";
         let geometry = b"\x89GEO\x04\0\0\0\0\x2a\x80\xff";
-        let html = format!(
-            "{:<width$}",
-            "<canvas></canvas><script>let a=window.sceneAssets</script>",
-            width = MAX_LIBRARY_SCENE_BYTES
-        );
+        let mut html = String::from("<canvas></canvas><script>let a=window.sceneAssets</script>");
+        html.push_str(&" ".repeat(MAX_LIBRARY_SCENE_BYTES - html.len()));
         // Identical bytes under a different purpose still need their own team artifact.
         let light = texture.clone();
         let dark = base64::engine::general_purpose::STANDARD

@@ -2,7 +2,8 @@
  * Inline images in supervisor replies (cas-85bfb).
  *
  * `![alt](artifact:<id>)` names a published artifact; `![alt](<path>)` names an
- * image file the supervisor saved under its project's artifacts directory.
+ * image file: an absolute path under any project write root, as a file card
+ * does, or one relative to the project's artifacts directory.
  * Both resolve only through the publishing machine's session media ticket,
  * which re-proves the file on the machine. `![alt](https://…)` loads straight
  * from its address. Any other scheme stays literal text, and an image that is
@@ -84,7 +85,8 @@ export function imageReference(url: string): string | undefined {
   if (REMOTE_IMAGE.test(value)) return value;
   // Any other scheme (http:, data:, file:, javascript:) or a protocol-relative URL is never fetched.
   if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("//") || !IMAGE_PATH.test(value)) return undefined;
-  return `local-${base64Url(value)}`;
+  // The machine admits an absolute path by the file-card rules, alone or in a comparison.
+  return fileReference(value) ?? `local-${base64Url(value)}`;
 }
 
 /** The machine path a `local-…` or `file-…` reference names. */
@@ -144,10 +146,9 @@ function watchImage(button: HTMLElement): void {
  * machine resolves it, an `https` one at once. `.markdown-image` reserves a box
  * until the image arrives with its own shape.
  */
-export function imagePlaceholder(document: Document, alt: string, reference: string, source: string, compareReference?: string): HTMLElement {
+export function imagePlaceholder(document: Document, alt: string, reference: string, source: string): HTMLElement {
   const button = document.createElement("button");
   button.type = "button"; button.className = "markdown-image"; button.dataset.imageRef = reference; button.dataset.imageSource = source;
-  if (compareReference) button.dataset.compareRef = compareReference;
   button.setAttribute("aria-label", alt ? `${alt}. Enlarge image` : "Enlarge image");
   const image = document.createElement("img");
   image.alt = alt; image.setAttribute("loading", "lazy"); image.setAttribute("decoding", "async"); image.referrerPolicy = "no-referrer"; image.draggable = false;
@@ -187,7 +188,6 @@ export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
   for (let index = 0; index < images.length; index++) {
     const before = images[index]!, after = images[index + 1];
     if (after && /^before/i.test(before.querySelector("img")!.alt) && /^after/i.test(after.querySelector("img")!.alt) && adjacent(before, after)) {
-      for (const image of [before, after]) if (image.dataset.compareRef) image.dataset.imageRef = image.dataset.compareRef;
       gather([before, after], () => imageCompare(before, after));
       loose.push([]); index++;
     } else if (loose.at(-1)?.length && adjacent(loose.at(-1)!.at(-1)!, before)) loose.at(-1)!.push(before);

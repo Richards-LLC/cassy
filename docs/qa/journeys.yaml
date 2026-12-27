@@ -6013,6 +6013,7 @@ journeys:
     focus returns to the Tank Mode button
   - Idle time chosen in Appearance starts it — off until chosen, then one minute without input hides Commander
   - A reply and a failure notice from behind the scene are both there on waking — the reply stays unread until Commander is back, and a double-click over the notice's Dismiss wakes Commander with the notice still up
+  - A reply stays unread behind Team or in a hidden tab until its conversation is on screen — waking onto Team keeps the badge until the Conversation tab opens, and a hidden tab keeps it until the tab is shown
   - The shortcut and a modifier alone each wake Commander — Ctrl+Alt+A brings Commander back and does not start the mode again, and so does Shift pressed alone
   - A new request wakes Commander onto it — focus lands on the request's Needs you shortcut
   - A request already waiting stays in sight and idle never hides it — the exit button carries the count for as long as

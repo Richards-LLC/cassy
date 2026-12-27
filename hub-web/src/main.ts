@@ -3303,7 +3303,7 @@ function releasePaneControl(machineId: string, session: string): void {
 function releaseVisiblePaneControl(): void {
   if (selectedMachineId && selectedSession) releasePaneControl(selectedMachineId, selectedSession);
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden) releaseVisiblePaneControl(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseVisiblePaneControl(); else renderConversationList(); });
 window.addEventListener("pagehide", releaseVisiblePaneControl);
 
 function startLeaseHeartbeat(machineId: string, session: string): void {
@@ -5514,8 +5514,8 @@ function renderConversationList(): void {
     // Progress notes are not unread mail.
     const replyIds = events.flatMap((event) => event.kind === "reply" && event.value.kind !== "progress" ? [event.value.notification_id] : []);
     const replies = replyIds.length;
-    // Tank Mode hides the open thread too: its replies stay unread until Commander is back.
-    if (selected && !document.documentElement.hasAttribute("data-ambient")) {
+    // Only a thread on screen is read: not behind Tank Mode or Team, nor in a hidden tab. Each one's end renders this list again.
+    if (selected && teamOpenKey !== key && !document.hidden && !document.documentElement.hasAttribute("data-ambient")) {
       readReplies.set(key, replies);
       // cas-97d58 F14: remember the newest reply read, across reloads.
       const newest = replyIds.reduce((max, id) => Number.isSafeInteger(id) && id > max ? id : max, readMarks.get(key) ?? -1);
@@ -6214,6 +6214,7 @@ function syncTeamView(status?: Record<string, unknown>, stale?: string): void {
     if (wantTeam && teamOpenKey !== key) countUsage("team.open");
     teamOpenKey = wantTeam ? key : undefined;
     syncTeamView(status, stale);
+    renderConversationList();
     (wantTeam ? team : conversation).focus();
     scheduleConversationLayout();
   };
@@ -7252,7 +7253,6 @@ initTankMode({
     // A request wakes Tank Mode from inside the list's render: reveal it once that render is done. Focus goes to
     // the request or nowhere, never back to a control that could send or answer on the next key.
     if (conversation !== undefined) { queueMicrotask(() => { landFocus([revealWaiting(conversation)]); renderConversationList(); }); return; }
-    // The open thread is on screen again, so what arrived in it is read.
     renderConversationList();
     // The operator's own wake: focus returns to where it was, or to the nearest control still on the page.
     landFocus([

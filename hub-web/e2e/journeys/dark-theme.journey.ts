@@ -1027,6 +1027,33 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     await expect(notice).toBeHidden();
   });
 
+  await journey.stage("A reply stays unread behind Team or in a hidden tab until its conversation is on screen", async () => {
+    const unread = conversationRow(page).getByLabel("1 unread");
+    await page.getByRole("tab", { name: "Team" }).click();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(PELICAN, "The kelp build is green.", { kind: "status" });
+    await expect(unread).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await back();
+    await expect(thread).toBeHidden();
+    await expect(unread, "Commander is back on Team, not on the conversation").toBeVisible();
+    await page.getByRole("tab", { name: "Conversation" }).click();
+    await expect(thread).toContainText("The kelp build is green.");
+    await expect(unread).toHaveCount(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    hub.supervisorSays(PELICAN, "The tide build is green.", { kind: "status" });
+    await expect(unread).toHaveCount(1);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(unread).toHaveCount(0);
+  });
+
   await journey.stage("The shortcut and a modifier alone each wake Commander", async () => {
     for (const key of ["Control+Alt+a", "Shift"]) {
       await page.keyboard.press("Control+Alt+a");

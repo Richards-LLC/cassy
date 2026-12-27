@@ -949,6 +949,7 @@ async fn independent_rejection_returns_a_parked_delivery_unpublished_cas_201c710
     let moved = commit_file(&f.worker_path, "crates/widget/src/gear.rs", "pub fn turn() { let _ = 2; }\n", "fix(cas-br01): turn again");
     let refused = add("rejected", Some(&review)).await.unwrap_err();
     assert!(refused.contains("INDEPENDENT_REVIEW_STALE"), "{refused}");
+    run(&f.worker_path, &["push", "-q", "origin", LANE]);
     let mut changed = original.clone();
     changed.deliverables.factory_branch_anchor = Some(moved);
     tasks.update(&changed).unwrap();

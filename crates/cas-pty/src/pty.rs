@@ -2700,6 +2700,8 @@ pub struct Pty {
     exit_status_pending: bool,
     /// Keep the brief readable until worker teardown; TempPath unlinks on drop.
     _worker_startup_prompt_file: Option<tempfile::TempPath>,
+    /// Keep the gateway's empty login location private for the life of the pane.
+    _grok_auth_dir: Option<tempfile::TempDir>,
 }
 
 /// Audit the actual executable and its provider's account environment. Do not
@@ -2940,6 +2942,7 @@ impl Pty {
         // carries it.
         cmd.env_remove(crate::gateway_key::GATEWAY_KEY_FILE_ENV);
         cmd.env_remove("CAS_FACTORY_SUPERVISOR_ROUTE");
+        let mut grok_auth_dir = None;
         if let Some(path) = config.env.iter().rev().find_map(|(key, value)| {
             (key == crate::gateway_key::GATEWAY_KEY_FILE_ENV).then_some(value)
         }) {
@@ -2956,8 +2959,33 @@ impl Pty {
                     cmd.env(crate::gateway_key::AGY_GATEWAY_KEY_ENV, key);
                 }
                 "grok" => {
-                    cmd.env_remove("XAI_API_KEY");
-                    cmd.env_remove("GROK_CODE_XAI_API_KEY");
+                    // Grok 1.0.116 uses XAI_API_KEY for the catalog but prefers
+                    // a cached login for inference. Isolate just the login,
+                    // leaving GROK_HOME (sessions, hooks and MCP) intact.
+                    let home = dirs::home_dir()
+                        .ok_or_else(|| Error::pty("Grok gateway needs a home directory"))?;
+                    let mut builder = tempfile::Builder::new();
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        builder.permissions(std::fs::Permissions::from_mode(0o700));
+                    }
+                    let dir = builder
+                        .prefix(".cas-grok-")
+                        .tempdir_in(home)
+                        .map_err(|e| Error::pty(format!("Cannot isolate Grok gateway login: {e}")))?;
+                    for name in [
+                        "GROK_AUTH",
+                        "GROK_AUTH_PROVIDER_COMMAND",
+                        "GROK_CODE_XAI_API_KEY",
+                        "GROK_DEPLOYMENT_KEY",
+                        "CURSOR_AUTH_TOKEN",
+                    ] {
+                        cmd.env_remove(name);
+                    }
+                    cmd.env("GROK_AUTH_PATH", dir.path().join("auth.json"));
+                    cmd.env("XAI_API_KEY", key);
+                    grok_auth_dir = Some(dir);
                 }
                 _ => {
                     cmd.env_remove("ANTHROPIC_API_KEY");
@@ -2996,7 +3024,9 @@ impl Pty {
         // Drop slave - the child process owns it now
         drop(pair.slave);
 
-        Self::from_handles(id, pair.master, child, is_codex, worker_startup_prompt_file, true)
+        let mut pty = Self::from_handles(id, pair.master, child, is_codex, worker_startup_prompt_file, true)?;
+        pty._grok_auth_dir = grok_auth_dir;
+        Ok(pty)
     }
 
     /// Adopt a PTY inherited from this process's previous daemon image.
@@ -3077,6 +3107,7 @@ impl Pty {
             reader_activation: None, process_group, child, master, is_codex, exit_signal: None,
             exit_status_pending: false,
             _worker_startup_prompt_file: worker_startup_prompt_file,
+            _grok_auth_dir: None,
         };
         if start_reader { pty.resume()?; } else { pty.start_reader(false)?; pty.input().pause(); }
         Ok(pty)
@@ -5082,7 +5113,7 @@ echo SMOKE_DONE
 
     #[tokio::test]
     #[cfg(unix)]
-    async fn gateway_key_reaches_an_agy_worker_as_its_enterprise_gateway_key() {
+    async fn gateway_key_reaches_agy_and_grok_without_inheriting_a_grok_login() {
         use std::os::unix::fs::PermissionsExt;
 
         let mut env = TestEnvGuard::temp_home();
@@ -5126,41 +5157,59 @@ echo SMOKE_DONE
         assert_eq!(environment, "key=fixture-gateway-key file=unset");
         assert!(!argv.contains("fixture-gateway-key"), "the key must never reach argv");
 
-        let grok_seen = temp.path().join("grok-seen");
         let grok = temp.path().join("grok");
         std::fs::write(
             &grok,
-            format!(
-                "#!/bin/sh\nprintf 'xai=%s anth=%s file=%s\\n' \"${{XAI_API_KEY-unset}}\" \"${{ANTHROPIC_AUTH_TOKEN-unset}}\" \"${{CAS_FACTORY_GATEWAY_KEY_FILE-unset}}\" > {}\n",
-                shell_quote(&grok_seen.to_string_lossy())
-            ),
+            r#"#!/bin/sh
+set -e
+[ "$XAI_API_KEY" = fixture-gateway-key ]
+[ -z "$GROK_CODE_XAI_API_KEY$GROK_AUTH$GROK_AUTH_PROVIDER_COMMAND$GROK_DEPLOYMENT_KEY$CURSOR_AUTH_TOKEN" ]
+[ -z "$ANTHROPIC_AUTH_TOKEN$CAS_FACTORY_GATEWAY_KEY_FILE" ]
+[ -n "$GROK_AUTH_PATH" ]
+[ ! -e "$GROK_AUTH_PATH" ]
+case "$*" in *fixture-gateway-key*) exit 1;; esac
+printf '%s' "$GROK_AUTH_PATH" > grok-seen
+"#,
         )
         .unwrap();
         std::fs::set_permissions(&grok, std::fs::Permissions::from_mode(0o700)).unwrap();
-        env.set("XAI_API_KEY", "ambient-xai-secret");
-        let mut grok_cfg = PtyConfig::grok(
-            "gateway-grok", "supervisor", temp.path().to_path_buf(), None, None, None, None, None, None,
-        );
-        grok_cfg.env.push((
-            crate::gateway_key::GATEWAY_KEY_FILE_ENV.into(),
-            key.to_string_lossy().into_owned(),
-        ));
-        let mut grok_pty = Pty::spawn("gateway-grok", grok_cfg).unwrap();
-        let grok_deadline = tokio::time::Instant::now() + PTY_CONTROL_EVENT_TIMEOUT;
-        loop {
-            match next_pty_event_until(&mut grok_pty, grok_deadline).await {
-                Some(PtyEvent::Exited(code)) => {
-                    assert_eq!(code, Some(0));
-                    break;
-                }
-                Some(PtyEvent::Output(_)) => {}
-                event => panic!("grok gateway launch did not complete: {event:?}"),
-            }
+        for name in [
+            "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH", "GROK_AUTH_PROVIDER_COMMAND",
+            "GROK_DEPLOYMENT_KEY", "CURSOR_AUTH_TOKEN",
+        ] {
+            env.set(name, "ambient");
         }
-        assert_eq!(
-            std::fs::read_to_string(&grok_seen).unwrap().trim(),
-            "xai=unset anth=unset file=unset"
-        );
+        env.set("GROK_AUTH_PATH", temp.path().join("login.json"));
+        std::fs::write(temp.path().join("login.json"), "ambient").unwrap();
+        let config = |role: &str| {
+            let mut config = PtyConfig::grok(
+                "gateway-grok", role, temp.path().to_path_buf(), None, None, None, Some("grok-4.5"), None, None,
+            );
+            config.env.push((crate::gateway_key::GATEWAY_KEY_FILE_ENV.into(), key.display().to_string()));
+            config.env_remove.push("XAI_API_KEY".into());
+            config
+        };
+        for role in ["supervisor", "worker"] {
+            let mut pty = Pty::spawn("gateway-grok", config(role)).unwrap();
+            let deadline = tokio::time::Instant::now() + PTY_CONTROL_EVENT_TIMEOUT;
+            loop {
+                match next_pty_event_until(&mut pty, deadline).await {
+                    Some(PtyEvent::Exited(Some(0))) => break,
+                    Some(PtyEvent::Output(_)) => {}
+                    event => panic!("grok {role} gateway launch failed: {event:?}"),
+                }
+            }
+            let auth = PathBuf::from(std::fs::read_to_string(temp.path().join("grok-seen")).unwrap());
+            let dir = auth.parent().unwrap();
+            assert!(!dir.starts_with(temp.path()));
+            assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+            drop(pty);
+            assert!(!dir.exists());
+        }
+        std::fs::write(&key, [0xff]).unwrap();
+        assert!(Pty::spawn("gateway-grok", config("worker")).is_err());
+        std::fs::remove_file(&key).unwrap();
+        assert!(Pty::spawn("gateway-grok", config("supervisor")).is_err());
     }
 
     #[tokio::test]

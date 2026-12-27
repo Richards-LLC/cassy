@@ -245,11 +245,6 @@ fn grok_default_model(listed: &[String]) -> Option<String> {
     grok.first().copied().map(str::to_string)
 }
 
-fn grok_auth_provider_command(key_file: &Path) -> String {
-    let escaped = key_file.to_string_lossy().replace('\'', "'\\''");
-    format!("cat '{escaped}'")
-}
-
 fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, listed: &[String]) {
     let transport = match plan {
         Plan::Off => return,
@@ -292,11 +287,10 @@ fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, liste
                 }
                 config.env.push(("AGY_LLM_GATEWAY_MODELS".into(), agy_catalogue(&config.args, listed)));
             } else if cli == "grok" {
+                // Pin both URLs before the PTY supplies the gateway key. An
+                // inherited list override would otherwise receive that key.
                 config.env.push(("GROK_MODELS_BASE_URL".into(), format!("{endpoint}/v1")));
-                config.env.push((
-                    "GROK_AUTH_PROVIDER_COMMAND".into(),
-                    grok_auth_provider_command(&key_file),
-                ));
+                config.env.push(("GROK_MODELS_LIST_URL".into(), format!("{endpoint}/v1/models")));
                 config.env_remove.extend(["XAI_API_KEY".into(), "GROK_CODE_XAI_API_KEY".into()]);
                 if !config.args.iter().any(|arg| arg == "--model" || arg == "-m")
                     && let Some(model) = grok_default_model(listed)

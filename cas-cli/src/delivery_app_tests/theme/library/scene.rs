@@ -1,7 +1,7 @@
 //! The source and destination use separate hub stores. Only Cloud and its
 //! object store are replaced. The latter serves the actual uploaded bytes.
 use super::*;
-use crate::theme::{Scheme, store::{Intent, ThemeChoice, ThemeStore}};
+use crate::theme::store::{Intent, ThemeChoice, ThemeStore};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -12,6 +12,7 @@ struct Cloud {
     files: BTreeMap<String, (Value, Vec<u8>)>,
     denied: bool,
     damaged: bool,
+    downloads: usize,
 }
 
 impl Cloud {
@@ -31,6 +32,7 @@ impl Cloud {
                 bytes.clone_from(&req.body);
                 return ResponseTemplate::new(200);
             }
+            self.downloads += 1;
             let mut download = bytes.clone();
             if self.damaged && metadata["mime"] == "model/gltf-binary" {
                 *download.last_mut().unwrap() ^= 1;
@@ -46,31 +48,40 @@ impl Cloud {
             let image = file["purpose"] == "theme_image";
             assert!(image || file["purpose"] == "theme_asset");
             assert_eq!(file["name"], if image { "Commander background" } else { "Commander scene" });
-            if image { assert_eq!(file["reuse"], true); }
+            if image {
+                assert_eq!(file["reuse"], true);
+            }
             file.as_object_mut().unwrap().remove("name");
             file.as_object_mut().unwrap().remove("reuse");
-            let id = file["sha256"].as_str().unwrap()[..16].to_owned();
+            let id = format!("{}-{}", file["purpose"].as_str().unwrap(), &file["sha256"].as_str().unwrap()[..16]);
             file["artifact_id"] = json!(id);
             if let Some((existing, _)) = self.files.get(&id) {
                 assert_eq!(file, *existing);
                 file["reused"] = json!(true);
+                if self.denied {
+                    file["team_id"] = json!("another-team");
+                }
                 return reply(200, file);
             }
+            let headers = json!({"Content-Type":file["mime"], "x-content-type":file["mime"]});
             self.files.insert(id.clone(), (file, vec![]));
-            return reply(201, json!({"artifact_id":id, "upload_url":signed(&id)}));
+            return reply(201, json!({"artifact_id":id, "upload_url":signed(&id), "required_headers":headers}));
         }
         if let Some(suffix) = path.strip_prefix("/api/artifacts/") {
             let (id, action) = suffix.split_once('/').unwrap();
             let (file, bytes) = &self.files[id];
             assert!(!bytes.is_empty());
             if action == "complete" {
-                assert_eq!(req.body_json::<Value>().unwrap(), json!({"sha256":file["sha256"],"size_bytes":bytes.len()}));
+                assert_eq!(
+                    req.body_json::<Value>().unwrap(),
+                    json!({"sha256":file["sha256"],"size_bytes":bytes.len()})
+                );
                 return reply(200, json!({}));
             }
             assert_eq!(action, "url");
             let mut view = file.clone();
             view["url"] = json!(signed(id));
-            if self.denied && file["mime"] == "image/png" {
+            if self.denied && file["purpose"] == "theme_asset" && file["mime"] == "image/png" {
                 view["team_id"] = json!("another-team");
             }
             return reply(200, view);
@@ -90,14 +101,14 @@ impl Cloud {
                     assert!(spec.get(key).is_none());
                 }
                 assert_eq!(row["scene_assets"]["rock.png"], row["scene_assets"]["alias.png"]);
-                let expand = |reference: &mut Value, purpose| {
+                let expand = |reference: &mut Value, purpose: &str| {
                     let id = reference["artifact_id"].as_str().unwrap();
                     assert_eq!(*reference, json!({"artifact_id":id}));
                     let file = &self.files[id].0;
                     assert_eq!(file["purpose"], purpose);
                     *reference = file.clone();
                 };
-                for scheme in ["light","dark"] {
+                for scheme in ["light", "dark"] {
                     expand(&mut row["background_image"][scheme], "theme_image");
                 }
                 for file in row["scene_assets"].as_object_mut().unwrap().values_mut() {
@@ -134,7 +145,8 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
     let api = cloud.clone();
     Mock::given(path_regex("^/(api/(artifacts|teams)|storage)/"))
         .respond_with(move |req: &Request| api.lock().unwrap().respond(req))
-        .mount(&server).await;
+        .mount(&server)
+        .await;
     let endpoint = server.uri();
     tokio::task::spawn_blocking(move || {
         let root = tempfile::tempdir().unwrap();
@@ -143,19 +155,29 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         let empty = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(&cas).unwrap();
         let config = CloudConfig {
-            endpoint: endpoint.clone(), token: Some("fixture-token".into()),
-            default_team_id: Some("team-a".into()), ..Default::default()
+            endpoint: endpoint.clone(),
+            token: Some("fixture-token".into()),
+            default_team_id: Some("team-a".into()),
+            ..Default::default()
         };
         config.save_to(&root.path().join("cloud.json")).unwrap();
         let library = ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
         let source = Themes::new(&hub).in_project(&cas);
         let target = Themes::new(empty.path());
-        let texture = base64::engine::general_purpose::STANDARD.decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC").unwrap();
+        let texture = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC")
+            .unwrap();
         let mesh = b"glTF\x02\0\0\0\x30\0\0\0\x1c\0\0\0JSON{\"asset\":{\"version\":\"2.0\"}} ";
-        let html = format!("{:<width$}", "<canvas></canvas><script>let a=window.sceneAssets</script>", width=MAX_LIBRARY_SCENE_BYTES);
-        let light = b"\xff\xd8\xff\xe0 dawn";
-        let dark = b"\xff\xd8\xff\xe0 dusk";
+        let html = format!(
+            "{:<width$}",
+            "<canvas></canvas><script>let a=window.sceneAssets</script>",
+            width = MAX_LIBRARY_SCENE_BYTES
+        );
+        // Identical bytes under a different purpose still need their own team artifact.
+        let light = texture.clone();
+        let dark = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgkbYGAACBAFu33JhiAAAAAElFTkSuQmCC")
+            .unwrap();
         let write = |name: &str, bytes: &[u8]| {
             let path = root.path().join(name);
             std::fs::write(&path, bytes).unwrap();
@@ -165,19 +187,23 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         let spec = json!({
             "name":"Reef", "seeds":{"canvas":"#EFE6EC","accent":"#C2416B"},
             "css":":root .conversation-shell { background: var(--theme-background-image); }",
-            "background_image":{"light":write("a.jpg", light), "dark":write("b.jpg", dark)},
+            "background_image":{"light":write("a.png", &light), "dark":write("b.png", &dark)},
             "scene_file":write("private.html", html.as_bytes()),
             "scene_assets":{"rock.png":rock,"alias.png":rock,"reef.glb":write("private.glb", mesh)}
         });
         let now = chrono::Utc::now();
         let looked = |_: &Path, _: &ThemeChoice| Ok(Shots { captures: vec![], unreadable: vec![] });
         let preview = source.preview_with(spec, now, looked).unwrap();
-        std::fs::remove_file(rock).unwrap();
-        let save = || library.save(source.library_spec(Some(&preview.preview_id)).unwrap(), Some("Backup"), None, "source");
+        std::fs::remove_file(&rock).unwrap();
+        let save =
+            || library.save(source.library_spec(Some(&preview.preview_id)).unwrap(), Some("Backup"), None, "source");
         assert_eq!(save().unwrap_err().code, RefusalCode::LibraryUnavailable);
         assert!(cloud.lock().unwrap().files.is_empty());
         cloud.lock().unwrap().supported = true;
         save().unwrap();
+        cloud.lock().unwrap().denied = true;
+        assert!(save().is_err());
+        cloud.lock().unwrap().denied = false;
         let store = ThemeStore::new(&hub);
         store.set(ThemeChoice::Custom(preview.theme.clone()), Author::operator(), Intent::Manual, now).unwrap();
         store.retry_library_saves().unwrap();
@@ -185,16 +211,35 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         assert_eq!(cloud.lock().unwrap().files.len(), 5);
 
         let get = || library.get("Reef").unwrap().content;
-        let import = || target.preview_library_with_for_test(&library, get(), now, looked);
-        let apply = || target.set_from_library(Author::operator(), get(), Some("saved".into()),
-            preview.preview_id.clone(), Some("requested".into()), now);
+        let import = || {
+            target.preview_library_with_for_test(&library, get(), now, |dir, choice| {
+                assert_eq!(*choice, ThemeChoice::Custom(preview.theme.clone()));
+                for asset in preview.theme.scene_assets.values() {
+                    assert!(dir.parent().unwrap().join("assets").join(&asset.id).is_file());
+                }
+                looked(dir, choice)
+            })
+        };
+        let apply = || {
+            target.set_from_library(
+                Author::operator(),
+                get(),
+                Some("saved".into()),
+                preview.preview_id.clone(),
+                Some("requested".into()),
+                now,
+            )
+        };
         let dir = empty.path().join("theme");
         let row = cloud.lock().unwrap().rows["Reef"].clone();
         for (pointer, invalid) in [
             ("/scene_assets/reef.glb/team_id", json!("another-team")),
             ("/scene_assets/reef.glb/size_bytes", json!(16777216)),
-            ("/scene_assets/rock.png/mime", json!("application/json")),
+            ("/scene_assets/reef.glb/mime", json!("text/plain")),
+            ("/scene_assets/rock.png/mime", json!("application/json")), // disagrees with alias
+            ("/scene_assets/reef.glb/sha256", json!("short")),
             ("/background_image/dark", Value::Null),
+            ("/background_image/light/purpose", json!("theme_asset")),
             ("/scene_source/size_bytes", json!(65537)),
         ] {
             let mut bad = row.clone();
@@ -202,6 +247,28 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
             cloud.lock().unwrap().rows.insert("Reef".into(), bad);
             assert!(library.get("Reef").is_err(), "{pointer}");
         }
+        for (field, value) in [
+            ("scene_file", json!(rock)),
+            ("scene_assets", json!({"rock":rock})),
+            ("background_image", json!(rock)),
+            ("scene", json!("duplicate source")),
+        ] {
+            let mut bad = row.clone();
+            bad["spec"][field] = value;
+            cloud.lock().unwrap().rows.insert("Reef".into(), bad);
+            assert!(library.get("Reef").is_err(), "{field}");
+        }
+        // The hash is right and the PNG signature survives, but there are no
+        // pixels after the IDAT header. Neither plate should reach the store.
+        let truncated = dark[..41].to_vec();
+        let mut bad = row.clone();
+        let image = &mut bad["background_image"]["dark"];
+        image["artifact_id"] = json!("broken");
+        image["size_bytes"] = json!(truncated.len());
+        image["sha256"] = json!(format!("{:x}", Sha256::digest(&truncated)));
+        cloud.lock().unwrap().files.insert("broken".into(), (image.clone(), truncated));
+        cloud.lock().unwrap().rows.insert("Reef".into(), bad);
+        assert_eq!(import().unwrap_err().code, RefusalCode::ImageRefused);
         cloud.lock().unwrap().rows.insert("Reef".into(), row);
         cloud.lock().unwrap().denied = true;
         assert!(import().is_err());
@@ -211,7 +278,9 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         assert!(!dir.join("images").exists() && !dir.join("assets").exists());
         cloud.lock().unwrap().damaged = false;
         assert!(apply().is_err());
+        let before = cloud.lock().unwrap().downloads;
         let restored = import().unwrap();
+        assert_eq!(cloud.lock().unwrap().downloads - before, 5);
         assert_eq!(restored.preview_id, preview.preview_id);
         assert_eq!(restored.theme, preview.theme);
         let assets = &restored.theme.scene_assets;
@@ -228,8 +297,14 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         assert_eq!(target.read(now).unwrap()["revision"], 0);
         std::fs::write(asset("reef.glb"), mesh).unwrap();
         assert_eq!(apply().unwrap()["id"], restored.preview_id);
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.iter().filter(|q| q.url.path() == "/api/artifacts/begin").count(), 10);
-    assert_eq!(requests.iter().filter(|q| q.method.as_str() == "PUT" && q.url.path().starts_with("/storage/")).count(), 5);
+    // Five distinct files on each save, plus one refused cross-team reuse.
+    assert_eq!(requests.iter().filter(|q| q.url.path() == "/api/artifacts/begin").count(), 11);
+    assert_eq!(
+        requests.iter().filter(|q| q.method.as_str() == "PUT" && q.url.path().starts_with("/storage/")).count(),
+        5
+    );
 }

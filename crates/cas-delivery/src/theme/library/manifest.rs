@@ -24,25 +24,29 @@ impl From<ThemeSpec> for LibraryDraft {
 impl LibraryDraft {
     pub(in crate::theme) fn prepare(&mut self, name: Option<&str>) -> Result<(), Refusal> {
         self.spec.name = super::library_name(name.unwrap_or(&self.spec.name))?.to_owned();
-        if let Some(paths) = self.spec.background_image.take() {
-            self.files.images = Some(paths.try_map(|path| ThemeFile::read(Path::new(path)))?);
+        let paths = self.spec.background_image.take();
+        let send_source = require_scene_size(&self.spec)?;
+        if let Some(paths) = paths {
+            self.files.images = Some(paths.try_map(|path| ThemeFile::read_image(Path::new(path)))?);
         }
-        require_scene_size(&self.spec)?;
-        if !self.files.assets.is_empty() && self.spec.scene.is_none() {
-            return Err(image_refused("scene assets require a scene"));
+        for image in self.files.images.iter().flat_map(PerScheme::values) {
+            image.check_decodes()?;
         }
         solver::solve_with_background(&self.spec, self.files.images.as_ref().map(ThemeFile::backgrounds))?;
+        if send_source {
+            self.files.source = self.spec.scene.take().map(|text| ThemeFile::new(text.into_bytes(), SOURCE_MIME));
+        }
         Ok(())
     }
 
+    pub(in crate::theme) fn rich(&self) -> bool {
+        self.files.source.is_some()
+            || !self.files.assets.is_empty()
+            || matches!(self.files.images, Some(PerScheme::Each(_)))
+    }
+
     pub(super) fn upload(&self, library: &ThemeLibrary, autosave: bool) -> Result<LibrarySpec, Refusal> {
-        let mut spec = self.spec.clone();
-        let source = if require_scene_size(&spec)? {
-            spec.scene.take().map(|text| ThemeFile::new(text.into_bytes(), SOURCE_MIME))
-        } else {
-            None
-        };
-        if source.is_some() || !self.files.assets.is_empty() || matches!(self.files.images, Some(PerScheme::Each(_))) {
+        if self.rich() {
             library.require_asset_support(autosave)?;
         }
 
@@ -58,14 +62,18 @@ impl LibraryDraft {
             sent.insert(key, uploaded.clone());
             Ok(uploaded)
         };
-        let background_image = self.files.images.as_ref()
-            .map(|images| images.try_map(|image| upload(ThemeArtifact::Image, image))).transpose()?;
-        let scene_source = source.as_ref().map(|file| upload(ThemeArtifact::Asset, file)).transpose()?;
+        let background_image = self
+            .files
+            .images
+            .as_ref()
+            .map(|images| images.try_map(|image| upload(ThemeArtifact::Image, image)))
+            .transpose()?;
+        let scene_source = self.files.source.as_ref().map(|file| upload(ThemeArtifact::Asset, file)).transpose()?;
         let mut scene_assets = BTreeMap::new();
         for (name, file) in &self.files.assets {
             scene_assets.insert(name.clone(), upload(ThemeArtifact::Asset, file)?);
         }
-        let manifest = LibrarySpec { spec, background_image, scene_assets, scene_source };
+        let manifest = LibrarySpec { spec: self.spec.clone(), background_image, scene_assets, scene_source };
         manifest.validate(&library.team_id)?;
         Ok(manifest)
     }
@@ -84,16 +92,14 @@ pub struct LibrarySpec {
 
 impl LibrarySpec {
     pub(super) fn rich(&self) -> bool {
-        self.scene_source.is_some() || !self.scene_assets.is_empty()
+        self.scene_source.is_some()
+            || !self.scene_assets.is_empty()
             || matches!(self.background_image, Some(PerScheme::Each(_)))
     }
 
     /// Check the entire manifest, including the sum across aliases, before
     /// requesting even the first storage URL.
     fn validate(&self, team: &str) -> Result<(), Refusal> {
-        if require_scene_size(&self.spec)? {
-            return Err(too_large(json_size(&self.spec)?, MAX_LIBRARY_SPEC_BYTES, "theme spec"));
-        }
         assets::check_names(&self.scene_assets)?;
         let mut ids = BTreeMap::new();
         let mut check = |file: &LibraryFile, kind| {
@@ -111,16 +117,19 @@ impl LibrarySpec {
         }
         if let Some(source) = &self.scene_source {
             check(source, ThemeArtifact::Asset)?;
-            if self.spec.scene.is_some() || source.mime != SOURCE_MIME || source.size_bytes > MAX_LIBRARY_SCENE_BYTES as u64 {
+            if self.spec.scene.is_some()
+                || source.mime != SOURCE_MIME
+                || source.size_bytes > MAX_LIBRARY_SCENE_BYTES as u64
+            {
                 return Err(image_refused("invalid or duplicate team scene source"));
             }
-        } else if self.spec.scene.is_none() && !self.scene_assets.is_empty() {
+        } else if self.spec.scene.as_ref().is_none_or(|s| s.trim().is_empty()) && !self.scene_assets.is_empty() {
             return Err(image_refused("team scene assets require a scene"));
         }
         let mut remaining = assets::MAX_BYTES as u64;
-        for (name, file) in &self.scene_assets {
+        for file in self.scene_assets.values() {
             check(file, ThemeArtifact::Asset)?;
-            if !assets::allowed_type(name, &file.mime) || file.size_bytes > remaining {
+            if !assets::allowed_type(&file.mime) || file.size_bytes > remaining {
                 return Err(image_refused("invalid team scene asset type or size"));
             }
             remaining -= file.size_bytes;
@@ -129,6 +138,9 @@ impl LibrarySpec {
     }
 
     pub(super) fn resolve(&mut self, library: &ThemeLibrary) -> Result<(), Refusal> {
+        if require_scene_size(&self.spec)? {
+            return Err(too_large(json_size(&self.spec)?, MAX_LIBRARY_SPEC_BYTES, "theme spec"));
+        }
         self.validate(&library.team_id)?;
         if let Some(source) = self.scene_source.take() {
             let file = library.download(&source, ThemeArtifact::Asset, false)?;
@@ -139,14 +151,21 @@ impl LibrarySpec {
 
     pub(in crate::theme) fn solve(&self) -> Result<Solved, Refusal> {
         require_scene_size(&self.spec)?;
-        let background = self.background_image.as_ref()
-            .map(|images| images.try_map(LibraryFile::background)).transpose()?;
+        if self.scene_source.is_some() {
+            return Err(image_refused("download the team scene source before previewing it"));
+        }
+        let background =
+            self.background_image.as_ref().map(|images| images.try_map(LibraryFile::background)).transpose()?;
         let mut solved = solver::solve_with_background(&self.spec, background)?;
         solved.theme.scene_assets = self.scene_assets.iter().map(|(name, file)| (name.clone(), file.asset())).collect();
         Ok(solved)
     }
 
-    pub(in crate::theme) fn download(&self, library: &ThemeLibrary) -> Result<(Option<PerScheme<ThemeFile>>, assets::Bundle), Refusal> {
+    pub(in crate::theme) fn download(
+        &self,
+        library: &ThemeLibrary,
+    ) -> Result<(Option<PerScheme<ThemeFile>>, assets::Bundle), Refusal> {
+        self.validate(&library.team_id)?;
         let mut received = BTreeMap::new();
         let mut fetch = |file: &LibraryFile, kind| -> Result<ThemeFile, Refusal> {
             if let Some(previous) = received.get(&file.artifact_id) {
@@ -156,8 +175,11 @@ impl LibrarySpec {
             received.insert(file.artifact_id.clone(), downloaded.clone());
             Ok(downloaded)
         };
-        let images = self.background_image.as_ref()
-            .map(|images| images.try_map(|image| fetch(image, ThemeArtifact::Image))).transpose()?;
+        let images = self
+            .background_image
+            .as_ref()
+            .map(|images| images.try_map(|image| fetch(image, ThemeArtifact::Image)))
+            .transpose()?;
         let mut assets = assets::Bundle::new();
         for (name, file) in &self.scene_assets {
             let downloaded = fetch(file, ThemeArtifact::Asset)?;
@@ -172,8 +194,10 @@ fn json_size(spec: &ThemeSpec) -> Result<usize, Refusal> {
 }
 
 fn too_large(bytes: usize, cap: usize, what: &str) -> Refusal {
-    Refusal::new(RefusalCode::LibrarySpecTooLarge,
-        format!("{what} is {bytes} bytes. The team library cap is {cap} bytes."))
+    Refusal::new(
+        RefusalCode::LibrarySpecTooLarge,
+        format!("{what} is {bytes} bytes. The team library cap is {cap} bytes."),
+    )
 }
 
 /// True means the bounded HTML must travel separately so JSON escaping
@@ -183,7 +207,9 @@ pub(in crate::theme) fn require_scene_size(spec: &ThemeSpec) -> Result<bool, Ref
     if spec.background_image.is_some() {
         return Err(image_refused("the team theme contains a local background image path"));
     }
-    if let Some(scene) = &spec.scene && scene.len() > MAX_LIBRARY_SCENE_BYTES {
+    if let Some(scene) = &spec.scene
+        && scene.len() > MAX_LIBRARY_SCENE_BYTES
+    {
         return Err(too_large(scene.len(), MAX_LIBRARY_SCENE_BYTES, "scene payload"));
     }
     if json_size(spec)? <= MAX_LIBRARY_SPEC_BYTES {

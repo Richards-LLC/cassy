@@ -654,6 +654,11 @@ impl ArtifactUploadClient {
                 UploadStep::Begin, "invalid reused theme artifact", "POST /api/artifacts/begin",
             ));
         }
+        if status != 201 {
+            return Err(UploadFailure::failed(
+                UploadStep::Begin, "unexpected theme upload status", format!("POST /api/artifacts/begin -> {status}"),
+            ));
+        }
         Self::upload_slot(&body).map(ThemeUpload::Pending)
     }
 

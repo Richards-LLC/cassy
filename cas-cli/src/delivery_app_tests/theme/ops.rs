@@ -156,7 +156,7 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
     let target = Themes::new(target_dir.path());
     let without_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
     let preview = source.preview_with(forest(), at(0), without_browser).unwrap();
-    let spec = source.library_spec(Some(&preview.preview_id)).unwrap();
+    let spec = source.library_spec(Some(&preview.preview_id)).unwrap().spec;
     assert_eq!(spec, serde_json::from_value::<ThemeSpec>(forest()).unwrap());
 
     let apply = |spec: ThemeSpec, id: &str| {
@@ -165,6 +165,8 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
             LibrarySpec {
                 spec,
                 background_image: None,
+                scene_assets: Default::default(),
+                scene_source: None,
             },
             None,
             id.into(),
@@ -182,10 +184,10 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
     assert_eq!(code(apply(changed, &unseen.preview_id)), RefusalCode::PreviewRequired);
     assert_eq!(target.read(at(1)).unwrap()["revision"], 0);
     assert_eq!(apply(spec.clone(), &local.preview_id).unwrap()["id"], local.preview_id);
-    assert_eq!(target.library_spec(None).unwrap(), spec);
+    assert_eq!(target.library_spec(None).unwrap().spec, spec);
 
     std::fs::remove_file(local.report_path).unwrap();
-    let restored = solve(&target.library_spec(None).unwrap()).unwrap();
+    let restored = solve(&target.library_spec(None).unwrap().spec).unwrap();
     assert_eq!(restored.theme, local.theme);
 }
 

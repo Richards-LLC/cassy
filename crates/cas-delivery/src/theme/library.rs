@@ -17,6 +17,7 @@ use super::{Refusal, RefusalCode};
 use super::store::autosave::is_staging_name;
 pub use manifest::{LibraryDraft, LibrarySpec};
 pub(super) use manifest::require_scene_size;
+pub use transfer::kept_image;
 pub(super) use transfer::{ThemeFile, ThemeFiles};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -216,18 +217,19 @@ impl ThemeLibrary {
             self.request("GET", &self.entry_url(name)).cloud_call(),
         );
         match result {
-            Ok(response) => {
-                // An older client must still respect a name occupied by a spec it cannot parse.
-                let WireEntry { metadata, content } = response.theme;
-                let mut content = serde_json::from_value::<LibrarySpec>(content).ok();
-                if let Some(spec) = content.as_mut() {
-                    spec.resolve(self)?;
-                }
-                Ok(Some(SaveCandidate { metadata, content }))
-            }
+            Ok(response) => self.candidate(response.theme).map(Some),
             Err(error) if error.code == RefusalCode::LibraryNotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    fn candidate(&self, entry: WireEntry) -> Result<SaveCandidate, Refusal> {
+        // A name is occupied even if this client cannot parse a newer spec.
+        let mut content = serde_json::from_value::<LibrarySpec>(entry.content).ok();
+        if let Some(spec) = content.as_mut() {
+            spec.resolve(self)?;
+        }
+        Ok(SaveCandidate { metadata: entry.metadata, content })
     }
 
     pub fn get(&self, name: &str) -> Result<LibraryThemeSpec, Refusal> {
@@ -245,11 +247,11 @@ impl ThemeLibrary {
         Ok(response.theme)
     }
 
-    pub(super) fn publish_save(&self, stage: &str, name: &str) -> Result<LibraryTheme, Refusal> {
-        let response: ThemeResponse<LibraryTheme> = decode_autosave(
+    pub(super) fn publish_save(&self, stage: &str, name: &str) -> Result<SaveCandidate, Refusal> {
+        let response: ThemeResponse<WireEntry> = decode_autosave(
             self.request("PATCH", &self.entry_url(stage)).cloud_send_json(json!({"name": name})),
         )?;
-        Ok(response.theme)
+        self.candidate(response.theme)
     }
 
     pub(super) fn delete(&self, name: &str) -> Result<(), Refusal> {
@@ -343,7 +345,7 @@ fn retryable_client_status(status: u16) -> bool {
 fn decode_autosave<T: DeserializeOwned>(result: Result<ureq::Response, ureq::Error>) -> Result<T, Refusal> {
     match result {
         Err(ureq::Error::Status(403, _)) => Err(Refusal::new(RefusalCode::OutOfBounds, "This Cloud account cannot save to the selected team library (HTTP 403).")),
-        Err(ureq::Error::Status(422, _)) => Err(image_refused("Cloud refused the team theme background image.")),
+        Err(ureq::Error::Status(422, _)) => Err(image_refused("Cloud refused a team theme file.")),
         Err(ureq::Error::Status(status @ 400..=499, _)) if !retryable_client_status(status) && !matches!(status, 400 | 404 | 409 | 413) => {
             Err(Refusal::new(RefusalCode::OutOfBounds, format!("Cloud refused the theme save (HTTP {status}).")))
         }

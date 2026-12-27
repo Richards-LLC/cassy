@@ -363,14 +363,6 @@ fn memory_guidance_uses_content_frontmatter_and_live_names() {
     }
 }
 
-// Call-shape surface (cas-dc1b, cas-043b)
-//
-// The call-shape lint itself is scripts/check-call-shapes.py, a no-build
-// release fast row: every suggested `<tool> action=<a> key=value …` call in the
-// shipped builtins and in runtime Rust templates must name an accepted action,
-// only published fields, and the fields its handler requires. It reads the
-// accepted surface from scripts/mcp-call-surface.json; the test below keeps
-// that snapshot equal to the live surface.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -782,7 +774,6 @@ fn worker_tool_definitions_fit_byte_budgets() {
         ("task", 7_450),
         ("memory", 1_525),
         ("search", 2_850),
-        // Grew to state each sender's kinds and peer_transcript's regex (cas-e06d).
         ("coordination", 2_475),
     ] {
         let tool = tools

@@ -142,7 +142,6 @@ async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949() {
         return;
     }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    // A fresh idle pane each: the current answer control, then the #2949 fix.
     let handoff = "status: partial\nproof: qa-evidence.md, 6 of 6 rows PASS\nneed: none\nPlease record the QA receipt for cas-21f1; only the supervisor can.";
     let actionable = [
         ("worker-id", serde_json::json!({"kind": "answer",

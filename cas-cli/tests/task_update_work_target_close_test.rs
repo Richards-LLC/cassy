@@ -464,9 +464,6 @@ async fn combined_work_target_update_and_close_uses_the_updated_branch() {
         );
     };
 
-    // The task's delivery branch factory/alice carries the anchor, so the
-    // pre-close hook accepts it (cas-f1f4, GH #1087) and the merge gate
-    // refuses the close against the updated branch, not the stored `main`.
     let before = durable_snapshot(&cas_root);
     let refused = combined_close()
         .await

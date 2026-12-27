@@ -308,8 +308,6 @@ fn test_heartbeat_prevents_stale_detection() {
     assert_eq!(agent.status, cas::types::AgentStatus::Active);
 }
 
-// These tests verify that tasks in `in_progress` status without active leases
-// (orphaned tasks) are properly detected and can be identified.
 
 /// Helper to create a task with a specific status
 fn create_task_with_status(store: &dyn TaskStore, title: &str, status: TaskStatus) -> String {

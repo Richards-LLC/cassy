@@ -752,9 +752,6 @@ fn a_nonexistent_global_store_is_never_claimed_as_merged() {
 
 #[test]
 fn a_requested_but_missing_global_store_makes_session_merge_unavailable() {
-    // The bug this guards (cas-96ae): with_global used to filter a cas.db-less
-    // path away silently, so session_merge reported Ok with project-only hits
-    // and every run went green while the global tier was never measured.
     let h = harness();
     let ctx = ParityContext::new(&h.ctx.cas_dir)
         .with_global(Some(Path::new("/nonexistent/cas").to_path_buf()));

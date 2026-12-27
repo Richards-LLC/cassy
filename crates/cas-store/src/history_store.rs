@@ -2210,10 +2210,6 @@ impl HistoryStore for SqliteHistoryStore {
         let has_events = Self::table_exists(&conn, "events")?;
         let has_links = Self::table_exists(&conn, "commit_links")?;
 
-        // OBSERVED (the PostToolUse hook watched the commit happen); merely
-        // reconstructed rows carry the indexer's own link_method and are
-        // reported at medium, so §5.3's "never confused with an observed one"
-        // holds at read time and not only at write time.
         if has_links {
             let has_method = conn
                 .prepare("SELECT 1 FROM pragma_table_info('commit_links') WHERE name = 'link_method'")?

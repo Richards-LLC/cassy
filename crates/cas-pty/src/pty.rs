@@ -1270,6 +1270,8 @@ impl PtyConfig {
         ];
 
         if role == "worker" {
+            // Claude uses this directory to associate file-history snapshots and skills.
+            // Inheriting the supervisor's path can restore a foreign snapshot over worker files.
             env.push((
                 "CLAUDE_PROJECT_DIR".to_string(),
                 cwd.to_string_lossy().to_string(),
@@ -1339,6 +1341,7 @@ impl PtyConfig {
             args.push("--model".to_string());
             args.push(m.to_string());
         }
+        // Older Claude CLIs exit without a useful diagnostic on an unrecognized flag.
         if claude_supports_effort_flag() {
             if let Some(e) = effort {
                 args.push("--effort".to_string());
@@ -1493,6 +1496,8 @@ impl PtyConfig {
         push_worker_build_cache_env(&mut env, role);
 
         let mut args = vec!["--yolo".to_string(), "--no-alt-screen".to_string()];
+        // Codex preselects "Update now" when a newer version is available.
+        // The daemon's first Enter would accept it and start a global npm install.
         args.push("-c".to_string());
         args.push("check_for_update_on_startup=false".to_string());
         if let Some(tokens) = tool_output_tokens() {
@@ -1824,9 +1829,9 @@ impl PtyConfig {
                 cwd.to_string_lossy().to_string(),
             ),
             ("IS_DEMO".to_string(), "true".to_string()),
-    // Grok has no Codex-style MCP environment override.
-    // It discovers `cas serve` via `.mcp.json` or `~/.claude.json`
-    // and inherits the launcher process environment.
+            // Grok has no Codex-style MCP environment override.
+            // It discovers `cas serve` via `.mcp.json` or `~/.claude.json`
+            // and inherits the launcher process environment.
             ("CAS_FACTORY_WORKER_CLI".to_string(), "grok".to_string()),
         ];
 
@@ -1928,6 +1933,7 @@ impl PtyConfig {
             // `None`, and `worker_cli_from_agent` would default this worker to
             // Claude and look for its transcript in the wrong place.
             ("CAS_FACTORY_WORKER_CLI".to_string(), "agy".to_string()),
+            // agy only honors the literal `true` for this switch.
             ("AGY_CLI_DISABLE_AUTO_UPDATE".to_string(), "true".to_string()),
         ];
         if let Some(root) = cas_root {
@@ -2020,6 +2026,8 @@ fn push_codex_mcp_server_args(
     cas_root: Option<&PathBuf>,
     supervisor_name: Option<&str>,
 ) {
+    // Codex reads MCP entries from TOML, not Claude's `.mcp.json`.
+    // Its `-c` values parse as TOML, so preserve string and array types here.
     // Codex 0.146's interactive code-mode catalog does not project
     // spawn-injected MCP servers into its nested `exec` tool catalog. Keep code
     // mode available, but make CAS a direct-only namespace so the native
@@ -2323,6 +2331,8 @@ fn executable_on_path(name: &str) -> bool {
 }
 
 fn push_worker_quiet_network_env(env: &mut Vec<(String, String)>, role: &str) {
+    // Claude's traffic switch disables both the updater and feature-flag evaluation.
+    // Supervisors need the latter for Remote Control.
     if role != "worker" {
         return;
     }
@@ -2373,6 +2383,8 @@ fn maybe_wrap_with_nice(command: &str, args: Vec<String>, role: &str) -> (String
 
 #[cfg(target_os = "macos")]
 fn worker_process_budget(program: String, args: Vec<String>, env: &[(String, String)]) -> (String, Vec<String>) {
+    // macOS counts every process for the user against `kern.maxprocperuid`.
+    // The lower worker limit leaves room for the operator's shells to fork.
     let worker = launch_role(env) == Some(AgentRole::Worker);
     let Some(limit) = worker.then(worker_process_limit).flatten() else {
         return (program, args);
@@ -2784,6 +2796,7 @@ impl Pty {
             .map_err(|e| Error::pty(format!("Failed to get writer: {e}")))?;
 
         let writer = Arc::new(Mutex::new(writer));
+        // Terminal replies use the queue so a blocked PTY write cannot stall the reader.
         let input = crate::input_queue::PtyInput::start(
             &id,
             Arc::clone(&writer),
@@ -2791,6 +2804,8 @@ impl Pty {
         )?;
 
         if is_codex {
+            // Codex blocks startup rendering until it receives a cursor-position (DSR) reply.
+            // This synchronous spawn path can run on a thread with no Tokio runtime.
             let input = input.input().clone();
             std::thread::spawn(move || {
                 for _ in 0..10 {
@@ -6687,10 +6702,6 @@ esac
         }
     }
 
-    // The urgent interrupt-and-redirect path breaks a worker's turn with Esc
-    // (0x1b), NOT Ctrl+C (0x03). `Pty::interrupt` sends 0x03; the Esc payload
-    // is sent at the Pane/Mux layer (`Pane::break_turn`). These tests lock the
-    // byte values against a real PTY so we never regress the payload.
 
     const PTY_CONTROL_EVENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
     const PTY_EVENT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);

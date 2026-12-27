@@ -1000,10 +1000,6 @@ async fn test_moderate_overlap_creates_with_crossref() {
     );
 }
 
-// Team auto-promote regression tests (cas-6d96)
-//
-// Verify that `cas_remember()` in a team-linked project defaults to
-// team scope, and that `personal=true` opts back out.
 
 /// In a project with an active team configured, `cas remember` with no
 /// explicit `team_id` must auto-fill `team_id` from `CloudConfig.active_team_id()`.

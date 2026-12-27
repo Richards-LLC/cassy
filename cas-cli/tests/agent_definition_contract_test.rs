@@ -57,7 +57,6 @@ fn verifier_mirrors_document_the_current_close_contract() {
             body.contains("model: inherit"),
             "{path} must inherit the caller model"
         );
-        // Audit M47 / L2 P2-60 (cas-228e): one verifier spawn costs this body.
         assert!(
             body.len() < 15_000,
             "{path} is {} bytes; keep it under 15 KB and move procedure to references",

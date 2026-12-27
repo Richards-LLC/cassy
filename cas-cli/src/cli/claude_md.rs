@@ -233,7 +233,6 @@ fn analyze(content: &str, path: &Path) -> Report {
     let at_imports = extract_at_imports(&lines);
     let mut findings = Vec::new();
 
-    // ── Size checks ──────────────────────────────────────────────────────
 
     if line_count > WARN_LINES {
         findings.push(Finding {
@@ -279,7 +278,6 @@ fn analyze(content: &str, path: &Path) -> Report {
         });
     }
 
-    // ── Large sections ───────────────────────────────────────────────────
 
     for section in &sections {
         if section.line_count > 30 {
@@ -299,7 +297,6 @@ fn analyze(content: &str, path: &Path) -> Report {
         }
     }
 
-    // ── Markdown tables ──────────────────────────────────────────────────
 
     let table_lines = count_table_lines(&lines);
     if table_lines > 10 {
@@ -316,7 +313,6 @@ fn analyze(content: &str, path: &Path) -> Report {
         });
     }
 
-    // ── @imports ─────────────────────────────────────────────────────────
 
     for imp in &at_imports {
         findings.push(Finding {
@@ -331,7 +327,6 @@ fn analyze(content: &str, path: &Path) -> Report {
         });
     }
 
-    // ── Obvious/redundant instructions ───────────────────────────────────
 
     for (i, line) in lines.iter().enumerate() {
         let lower = line.to_lowercase();
@@ -349,7 +344,6 @@ fn analyze(content: &str, path: &Path) -> Report {
         }
     }
 
-    // ── Lint/style rules that belong in tooling ──────────────────────────
 
     for (i, line) in lines.iter().enumerate() {
         let lower = line.to_lowercase();
@@ -370,7 +364,6 @@ fn analyze(content: &str, path: &Path) -> Report {
         }
     }
 
-    // ── Prohibitions without alternatives ────────────────────────────────
 
     for (i, line) in lines.iter().enumerate() {
         let lower = line.to_lowercase();
@@ -396,7 +389,6 @@ fn analyze(content: &str, path: &Path) -> Report {
         }
     }
 
-    // ── Large code blocks ────────────────────────────────────────────────
 
     let mut in_code_block = false;
     let mut code_block_start = 0;
@@ -431,7 +423,6 @@ fn analyze(content: &str, path: &Path) -> Report {
         }
     }
 
-    // ── Dense prose paragraphs ───────────────────────────────────────────
 
     let mut consecutive_prose = 0;
     let mut prose_start = 0;
@@ -467,7 +458,6 @@ fn analyze(content: &str, path: &Path) -> Report {
         }
     }
 
-    // ── Missing structure ────────────────────────────────────────────────
 
     let has_commands = sections.iter().any(|s| {
         let lower = s.name.to_lowercase();
@@ -485,11 +475,9 @@ fn analyze(content: &str, path: &Path) -> Report {
         });
     }
 
-    // ── Duplicate content detection (for hierarchy mode) ─────────────────
 
     // This is checked at the reporting level when multiple files exist
 
-    // ── Score ────────────────────────────────────────────────────────────
 
     let score = calculate_score(line_count, token_estimate, &findings);
 

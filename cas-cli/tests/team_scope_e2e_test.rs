@@ -58,7 +58,6 @@ fn project_cfg_no_team(endpoint: &str) -> CloudConfig {
     cfg
 }
 
-// ── Test 1: single-team — implicit auto-pick ─────────────────────────────────
 
 /// AC: After `/api/me` returns exactly one team, `store.add()` dual-enqueues
 /// to that team without any explicit `cas cloud team set`, provided the project
@@ -99,9 +98,6 @@ async fn e2e_single_team_auto_picks_without_team_set() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_USER_CLOUD_JSON", &user_cloud_json);
 
-    // — Create project config (no team_id, but with opt-in for user-level fallback) ——
-    // After cas-f8e3, team_auto_promote=Some(true) is required for Steps 2-3
-    // of the resolution chain to fire. Without it, the project is personal.
     let project_tmp = TempDir::new().unwrap();
     let mut pcfg = project_cfg_no_team(&server.uri());
     pcfg.team_auto_promote = Some(true);
@@ -129,7 +125,6 @@ async fn e2e_single_team_auto_picks_without_team_set() {
     server.verify().await;
 }
 
-// ── Test 2: multi-team + server default_team_id ──────────────────────────────
 
 /// AC: When `/api/me` returns 2 teams and a `default_team_id`, the resolution
 /// chain uses `default_team_id` (not the first team), provided the project has
@@ -162,7 +157,6 @@ async fn e2e_multi_team_uses_server_default_team_id() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_USER_CLOUD_JSON", &user_cloud_json);
 
-    // Add opt-in so user-level fallback fires (cas-f8e3 guard).
     let project_tmp = TempDir::new().unwrap();
     let mut pcfg = project_cfg_no_team(&server.uri());
     pcfg.team_auto_promote = Some(true);
@@ -193,7 +187,6 @@ async fn e2e_multi_team_uses_server_default_team_id() {
     server.verify().await;
 }
 
-// ── Test 3: multi-team + per-project override ────────────────────────────────
 
 /// AC: When a project-level `team_id` is set explicitly (via `cas cloud team
 /// set`), it wins over the user-level `default_team_id` from `/api/me`.
@@ -256,7 +249,6 @@ async fn e2e_per_project_override_beats_user_default() {
     server.verify().await;
 }
 
-// ── Test 4: no-team / personal-only ──────────────────────────────────────────
 
 /// AC: When `/api/me` returns `teams: []`, `store.add()` produces personal
 /// queue rows only — no team queue rows, no warning/panic.
@@ -324,7 +316,6 @@ async fn e2e_no_team_personal_only_no_queue_rows() {
     server.verify().await;
 }
 
-// ── Test 5: URL on the wire uses endpoint + /api/me path, no extra params ────
 
 /// AC: The HTTP request reaches `/api/me` — no `?team_id=` or other query
 /// params smuggled onto the path (regression guard against cas-2eb3 pattern).

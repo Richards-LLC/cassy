@@ -549,8 +549,6 @@ fn three_machines(cloud: &TestCloud) -> (TestMachine, TestMachine, TestMachine) 
     cloud.seed(&alpha.cas_dir, WIDGETS);
     cloud.seed(&beta.cas_dir, "git@github.com:acme/widgets.git");
     cloud.seed(&gamma.cas_dir, "github.com/acme/gadgets");
-    // Three simulated machines on one host: each project names its machine
-    // (cas-c7c7), as a real host's hostname would.
     for machine in [&alpha, &beta, &gamma] {
         label_machine(machine);
     }

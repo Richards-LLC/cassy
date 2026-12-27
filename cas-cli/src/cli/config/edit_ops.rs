@@ -18,10 +18,8 @@ pub(crate) fn execute_edit(
 
     // Use TUI if we're in a terminal, otherwise fall back to line-based editing
     if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && !cli.json {
-        // Use the full TUI editor
         crate::cli::config_tui::run_tui(args.section.clone(), cas_root)
     } else {
-        // Fall back to line-based editing (for non-TTY or JSON mode)
         execute_edit_line_based(args, cli, cas_root)
     }
 }
@@ -48,7 +46,6 @@ fn execute_edit_line_based_with_input(
     let original = config.clone();
     let reg = registry();
 
-    // Get all current values
     let items = crate::cli::config::editor_config_values(&config);
 
     let mut configs_to_edit: Vec<&crate::config::ConfigMeta> = Vec::new();
@@ -137,7 +134,6 @@ fn execute_edit_line_based_with_input(
 
         match input {
             "" => {
-                // Keep current value
                 fmt.write_raw("   ")?;
                 fmt.write_muted("Kept")?;
                 fmt.newline()?;
@@ -162,7 +158,6 @@ fn execute_edit_line_based_with_input(
                 }
             }
             new_value => {
-                // Validate and set
                 match meta.validate(new_value) {
                     Ok(()) => {
                         if new_value != current_value {

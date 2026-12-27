@@ -551,9 +551,6 @@ Keep reading.".into(),
                 extract_text(service.task(request("show", true)).await.unwrap())
                     .contains(&task.acceptance_criteria)
             );
-            // Cloud reconciliation places timestamped notes before undated
-            // history. Model that committed store change between the real
-            // start and notes requests (cas-0f4a).
             let mut synced = store.get(&task.id).unwrap();
             let (history, advisory) = synced.notes.split_once("\n\n[").unwrap();
             synced.notes = format!("[{advisory}\n\n{history}");
@@ -2934,7 +2931,7 @@ async fn test_tasks_available_unparseable_sort_falls_back_to_priority() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
     // Order matters: the P0 is created FIRST, so a fallback to created/desc
-    // (the trap #104 fixed) would put "low one" at the top and the row
+    // would put "low one" at the top and the row
     // assertion below would catch it — not just the header label.
     for (priority, title) in [(0u8, "critical one"), (3, "low one")] {
         service
@@ -4787,9 +4784,6 @@ async fn test_worker_rejection_names_resolved_assignee_and_caller_identities() {
 #[tokio::test]
 async fn test_standard_agent_can_start_task_assigned_to_other_worker() {
     let mut test_env = TestEnvGuard::temp_home();
-    // Standard/interactive sessions (not factory workers) are exempt from
-    // the cas-3558 assignee guard — only `AgentRole::Worker` self-dispatch
-    // is the problem this guards against.
     let (temp, service) = setup_cas(&mut test_env);
     let cas_dir = temp.path().join(".cas");
 
@@ -4837,22 +4831,6 @@ async fn test_standard_agent_can_start_task_assigned_to_other_worker() {
     assert_eq!(task.assignee.as_deref(), Some("other-worker"));
 }
 
-// cas-5572 (EPIC cas-9508): Spawn-time `action=mine` race regression
-//
-// Reproduces the factory-session friction described in
-// docs/requests/BUG-factory-session-observations-2026-04-22.md §1: after
-// `factory spawn_workers` + `task update assignee=<worker-name>`, a
-// freshly-spawned worker's first `action=mine` call was returning "no open
-// tasks" even when `task show` on the supervisor side immediately confirmed
-// the assignment.
-//
-// Root cause: `cas_tasks_mine` previously matched only `assignee == agent_id
-// || agent_name` where `agent_name` was read from the agent-store row. When
-// the worker's agent row has not yet been populated with the final friendly
-// name — or the lookup transiently falls back to `agent_id` — the filter
-// missed name-based assignments. The fix widens the match to also consider
-// `CAS_AGENT_NAME` / `CAS_SESSION_ID` env vars and compares case-insensitively
-// on trimmed values.
 
 #[tokio::test]
 async fn test_task_mine_matches_env_worker_name_during_spawn_race() {
@@ -6648,8 +6626,6 @@ async fn test_supervisor_force_transfer_live_worker_task() {
         task_after.notes
     );
 
-    // Task assignee must be updated to the target worker's registered name,
-    // not the id `to_agent` gave (cas-1638: close builds factory/<assignee>).
     assert_eq!(
         task_after.assignee.as_deref(),
         Some("target-worker"),

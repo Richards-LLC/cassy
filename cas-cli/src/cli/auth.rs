@@ -78,9 +78,6 @@ fn parse_endpoint(s: &str) -> Result<String, String> {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// DEVICE-FLOW PURE HELPERS
-// ═══════════════════════════════════════════════════════════════════════════════
 
 /// Build the URL that opens the device-authorization page in a browser.
 ///
@@ -447,9 +444,6 @@ pub fn execute(cmd: &AuthCommands, cli: &Cli) -> anyhow::Result<()> {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// LOGIN
-// ═══════════════════════════════════════════════════════════════════════════════
 
 fn execute_login(args: &LoginArgs, cli: &Cli) -> anyhow::Result<()> {
     // If token provided directly, use direct token flow
@@ -929,9 +923,6 @@ fn apply_login_team_selection(cli: &Cli) {
     print_login_team_selection(cli, &outcome);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// LOGOUT
-// ═══════════════════════════════════════════════════════════════════════════════
 
 fn execute_logout(cli: &Cli) -> anyhow::Result<()> {
     {
@@ -978,9 +969,6 @@ fn execute_logout(cli: &Cli) -> anyhow::Result<()> {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// WHOAMI
-// ═══════════════════════════════════════════════════════════════════════════════
 
 fn execute_whoami(cli: &Cli) -> anyhow::Result<()> {
     {
@@ -1036,9 +1024,6 @@ fn execute_whoami(cli: &Cli) -> anyhow::Result<()> {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// UI HELPERS
-// ═══════════════════════════════════════════════════════════════════════════════
 
 fn print_login_header(fmt: &mut Formatter) -> io::Result<()> {
     let muted_color = fmt.theme().palette.text_muted;

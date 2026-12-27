@@ -534,10 +534,6 @@ fn all_projects_migrates_a_legacy_store_before_reading_its_rules() {
         let _ = std::fs::remove_file(project.join(".cas").join(name));
     }
     {
-        // The entries/rules schema before provenance, operator authority and
-        // stakeholder migrations. Strip column definitions independently of
-        // their position: stakeholder made origin_project non-terminal (cas-c744).
-        // (SQLite's DROP COLUMN cannot rewrite this commented CREATE TABLE.)
         let legacy = cas_store::ENTRIES_RULES_SCHEMA
             .lines()
             .filter(|line| {

@@ -246,8 +246,6 @@ impl McpTestClient {
         let child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            // Piped and drained into a bounded tail, never left undrained
-            // (a full pipe would wedge the server) nor unbounded (cas-5eb9).
             .stderr(Stdio::piped())
             .spawn()
             .expect("Failed to spawn cas serve");

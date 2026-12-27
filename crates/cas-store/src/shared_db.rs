@@ -1304,7 +1304,6 @@ mod tests {
         assert!(!is_protected_db(&temp.path().join("cas.db"), ""));
     }
 
-    // ── Connection pool basics ──────────────────────────────────────
 
     #[test]
     fn shared_connection_returns_same_instance() {
@@ -1492,7 +1491,6 @@ mod tests {
         }
     }
 
-    // ── Pool poisoning recovery ─────────────────────────────────────
 
     #[test]
     fn pool_recovers_from_poisoned_mutex() {
@@ -1564,7 +1562,6 @@ mod tests {
         assert!(error.to_string().contains("holder_operation=unknown"));
     }
 
-    // ── Concurrent access ───────────────────────────────────────────
 
     #[test]
     fn concurrent_shared_connection_calls_return_same_instance() {
@@ -1691,7 +1688,6 @@ mod tests {
         }
     }
 
-    // ── ImmediateTx ────────────────────────────────────────────────
 
     #[test]
     fn immediate_tx_commits() {
@@ -2015,7 +2011,6 @@ mod tests {
         assert_eq!(limit, WAL_SIZE_LIMIT_BYTES);
     }
 
-    // ── is_busy_error ───────────────────────────────────────────────
 
     #[test]
     fn is_busy_error_detects_busy() {
@@ -2044,7 +2039,6 @@ mod tests {
         assert!(!is_busy_error(&query_err));
     }
 
-    // ── with_write_retry ────────────────────────────────────────────
 
     #[test]
     fn ensure_column_is_idempotent_and_tolerates_duplicate() {
@@ -2258,7 +2252,6 @@ mod tests {
         assert_eq!(*call_count.lock().unwrap(), 1);
     }
 
-    // ── Cross-process write contention (simulated with separate connections) ──
 
     #[test]
     fn cross_connection_write_contention() {
@@ -2317,7 +2310,6 @@ mod tests {
         assert_eq!(val, num_threads as i64);
     }
 
-    // ── ImmediateTx under contention (separate connections) ─────────
 
     #[test]
     fn immediate_tx_contention_across_connections() {
@@ -2394,7 +2386,6 @@ mod tests {
         assert_eq!(b, 1000 + (num_threads as i64 * 10));
     }
 
-    // ── Shared connection used by multiple "store-like" callers ─────
 
     #[test]
     fn multiple_stores_share_connection_and_operate_independently() {
@@ -2453,7 +2444,6 @@ mod tests {
         assert_eq!(b_count, 1);
     }
 
-    // ── Edge case: empty/unusual paths ──────────────────────────────
 
     #[test]
     fn shared_connection_works_with_nested_path() {
@@ -2467,7 +2457,6 @@ mod tests {
         assert!(Arc::ptr_eq(&conn1, &conn2));
     }
 
-    // ── Stress test: many threads, mixed reads and writes ───────────
 
     #[test]
     fn stress_mixed_read_write_through_shared_connection() {

@@ -2174,8 +2174,6 @@ async fn no_code_audit_ledger_closes_unless_it_declares_the_qa_matrix_gh1766() {
         &f.cas_dir(), config.factory().artifacts_root.as_deref(),
     ).task_dirs(id)[0];
     std::fs::create_dir_all(dir).unwrap();
-    // The two original report shapes: #1766's cost tables with source links
-    // and #1817's id-keyed audit rows (`L2`).
     let cost_report = "# Test audit\n\n| item | cost |\n|---|---|\n| [a.rs:1](https://example.test/a.rs) | 3m |\n";
     let value_report = "# Test audit\n\n| layer | cost | where |\n|---|---|---|\n| unit | 3m | ci |\n\n\
         | id | item | verdict | tests | evidence | fix | covering | confidence |\n\

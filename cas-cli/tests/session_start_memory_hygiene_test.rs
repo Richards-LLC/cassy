@@ -98,7 +98,6 @@ fn cli_session_start_telemeters_helpful_memories_with_trace_parity() {
     let cas_root = temp.path().join(".cas");
     fs::create_dir_all(&cas_root).unwrap();
 
-    // The ranked listing is opt-in at SessionStart (cas-71b2).
     fs::write(
         cas_root.join("config.toml"),
         "[hooks]\nsession_start_memories = true\n",

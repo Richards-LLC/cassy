@@ -930,8 +930,6 @@ async fn test_epic_create_states_the_gap_when_head_is_ahead_but_not_an_epic() {
     let trunk = git_in(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
     let trunk_sha = git_in(repo, &["rev-parse", &trunk]);
 
-    // An incidental worker/feature HEAD must never seed an epic (cas-dc28) —
-    // but the gap it leaves behind must be stated, not swallowed.
     git_in(repo, &["checkout", "-q", "-b", "factory/some-worker"]);
     std::fs::write(repo.join("wip.txt"), "worker wip").unwrap();
     git_in(repo, &["add", "."]);

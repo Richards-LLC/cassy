@@ -68,9 +68,6 @@ fn remember_dual_enqueues_via_user_level_default_team_id() {
     // Point active_team_id() at our controlled user-level cloud.json.
     env.set("CAS_USER_CLOUD_JSON", &user_cloud_json);
 
-    // Create a project cas_dir with a token, no team_id, but explicit opt-in
-    // so the user-level fallback (Steps 2-3) fires.  Without the opt-in, the
-    // project would stay personal (cas-f8e3 guard, Step 1.5).
     let project_temp = TempDir::new().unwrap();
     let mut project_cfg = make_project_cloud_config_no_team();
     project_cfg.team_auto_promote = Some(true); // explicit opt-in for user-level fallback

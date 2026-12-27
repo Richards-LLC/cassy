@@ -768,7 +768,7 @@ mod tests {
         for id in ["peer", "both", "other-target"] {
             git(&peer, after, &["merge", "-q", "--no-ff", "-m", id, &format!("origin/factory/{id}")]);
         }
-        // A PR whose head carries the delivery plus later work, as #2939 did.
+        // A PR whose head carries the delivery plus later work.
         git(&peer, after, &["checkout", "-q", "-b", "hotfix", "origin/factory/pr"]);
         git(&peer, after, &["commit", "-q", "--allow-empty", "-m", "more"]);
         git(&peer, after, &["checkout", "-q", "main"]);

@@ -113,13 +113,6 @@ fn init_git_repo_with_staged_changes(project_root: &std::path::Path) {
     git(&["add", "feature.rs"]);
 }
 
-// Solo (non-factory) close — verification jail branch, exercised directly on
-// `cas_task_close`.
-//
-// setup_cas() leaves verification ENABLED (no config written), so the close_ops
-// jail arms for deep and skips for light. These call the core method directly
-// (bypassing the dispatch-layer MCP jail) to isolate the close_ops gate — the
-// same convention every existing verification_flow close test uses.
 
 /// AC: closing a `depth=light` task skips the verification jail — close
 /// succeeds, `pending_verification` stays false, and a decision note records
@@ -222,8 +215,6 @@ async fn rapid_response_window_samples_close_verification() {
     let create = |mut req: TaskCreateRequest| {
         let core = &core;
         async move {
-            // cas-63b0 intentionally rejects identical sibling scopes. Each
-            // sampled delivery represents independent work in this fixture.
             req.title = format!("{} {}", req.title, uuid::Uuid::new_v4());
             let text = extract_text(core.cas_task_create(Parameters(req)).await.unwrap());
             extract_task_id(&text).expect("task id").to_string()
@@ -470,10 +461,6 @@ async fn test_unset_depth_solo_close_still_arms_verification_jail() {
     );
 }
 
-// Factory-worker close with depth policy.
-//
-// Depth controls verification rigor; it does not select a separate review
-// queue. The merge gate remains the supervisor handoff for unmerged work.
 
 /// AC: a `depth=light` factory-worker close with reviewable changes skips the
 /// verification jail and closes immediately, with the decision note recorded.
@@ -622,10 +609,6 @@ async fn test_deep_depth_factory_close_does_not_use_review_queue() {
     );
 }
 
-// shipped code, and re-close it — stomping main. These tests pin: (1) a
-// non-supervisor caller cannot reopen a Closed task, (2) a supervisor still
-// can, and (3) the start-on-closed error message no longer tells a worker
-// to reopen.
 
 /// Close a light-depth task with no factory-role env set (the same "solo"
 /// path used above) and return its id so callers can drive further

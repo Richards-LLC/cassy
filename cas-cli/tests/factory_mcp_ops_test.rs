@@ -67,7 +67,7 @@ impl FactoryTestEnv {
 
     fn with_agent_id_and_env(agent_id: &str, env_guard: Option<EnvGuard>) -> Self {
         let temp = TempDir::new().expect("Failed to create temp dir");
-        // cas-253d: macOS temp roots (/tmp, /var) are symlinks, and host
+        // macOS temp roots (/tmp, /var) are symlinks, and host
         // retention refuses symlinked ancestors; keep the project physical.
         let cas_root = init_cas_dir(&temp.path().canonicalize().expect("canonical temp dir"))
             .expect("Failed to init CAS dir");
@@ -258,12 +258,6 @@ impl FactoryTestEnv {
         agent
             .metadata
             .insert("clone_path".to_string(), clone_path.to_string());
-        // Backdate BOTH last_heartbeat and registered_at so this fixture
-        // survives any future change that adds `registered_at` to the
-        // stale-criteria set (adversarial cas-5b1c review A5). Current
-        // `list_stale(threshold_secs)` keys on last_heartbeat only, but the
-        // fixture is a test-stability anchor — backdating both is cheap
-        // insurance against silent regression of the prune criteria.
         let staleness = chrono::Duration::seconds(stale_secs);
         agent.last_heartbeat = chrono::Utc::now() - staleness;
         agent.registered_at = chrono::Utc::now() - staleness;
@@ -1915,8 +1909,6 @@ async fn test_spawn_workers_undispatchable_task_id_is_rejected_without_epic() {
     for (status, assignee, expected) in undispatchable {
         let env = FactoryTestEnv::new();
         if let Some(holder) = assignee {
-            // cas-2327 makes an unregistered holder stale and resettable, so
-            // register this fixture holder to retain its live-owner contract.
             let mut agent = Agent::new("alpha-agent-id".to_string(), holder.to_string());
             agent.role = AgentRole::Worker;
             env.agent_store()
@@ -2526,9 +2518,7 @@ async fn test_codex_exec_host_that_never_starts_refuses_spawn_and_recycle_gh_187
     assert!(error.message.contains(host.to_str().unwrap()), "{error}");
     assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
 
-    // cas-7769: after a Homebrew cask upgrade macOS held the still-quarantined
-    // host at `_dyld_start`; the refusal names the flag instead of a reinstall
-    // that writes it back.
+    // A quarantined Homebrew cask binary can stall at macOS `_dyld_start`.
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -2564,7 +2554,7 @@ async fn test_codex_exec_host_that_never_starts_refuses_spawn_and_recycle_gh_187
         assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
     }
 
-    // cas-7769: an npm install links `codex` to `@openai/codex/bin/codex.js`,
+    // An npm install links `codex` to `@openai/codex/bin/codex.js`,
     // which resolves its platform package from a sibling or, as Codex 0.174.0
     // installs it, from the codex package's own node_modules.
     let codex = home.join("fake-bin/codex");
@@ -4940,9 +4930,6 @@ async fn test_worker_status_prunes_stale_worker_and_keeps_live_one() {
         .expect("worker_status call should succeed");
     let text = get_text(&result);
 
-    // Live worker must appear; stale must not appear as an Active bullet.
-    // cas-2e81: stale workers that held no lease may be absent entirely;
-    // those that held a lease can appear under "Recently died while leased".
     assert!(
         text.contains("live-fox"),
         "live worker must appear in Active listing. Got:\n{text}"
@@ -5047,10 +5034,6 @@ async fn test_9829_worker_status_marks_stalled_worker_with_in_progress_task() {
     )
     .expect("write config.toml");
 
-    // cas-e728 (GH #105): the ⚠ STALLED verdict now belongs to harnesses that
-    // publish an authoritative turn-start artifact. Codex does, so this row
-    // keeps the original contract verbatim; the Claude case is covered by
-    // test_worker_status_reports_between_turns_not_stalled_for_claude_worker.
     let clone_path = "/tmp/cas-9829-busy-badger";
     let rollout = codex_home
         .path()
@@ -7869,7 +7852,7 @@ async fn test_gc_retains_file_written_after_dirty_probe_cas_75ae() {
     const CHILD: &str = "REVIEW_GC_RACE_CHILD_75AE";
     if std::env::var_os(CHILD).is_none() {
         let home_dir = TempDir::new().unwrap();
-        // cas-253d: host retention refuses symlinked ancestors such as macOS /tmp.
+        // Host retention refuses symlinked ancestors such as macOS /tmp.
         let home = home_dir.path().canonicalize().unwrap();
         let bin = home.join("bin");
         std::fs::create_dir(&bin).unwrap();
@@ -10278,9 +10261,6 @@ async fn test_coordination_message_to_unregistered_target_reports_queued_pending
         "pending registration expands the receipt"
     );
 
-    // The message still lands in the queue — this is about honest
-    // reporting, not blocking the send. cas-7e20/daemon polling handles
-    // eventual delivery once the name is registered.
     let prompts = env.prompt_queue().peek_all(10).expect("peek");
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0].id, id);
@@ -10939,15 +10919,6 @@ async fn test_062d_lifecycle_close_pushes_closed() {
     assert_eq!(after.status, TaskStatus::Closed, "notes={}", after.notes);
 
     let queue = cas::store::open_supervisor_queue_store(&env.cas_root).expect("queue");
-    // cas-7787 (GH #160) changed `resolve_owning_supervisor` to break ties on
-    // registration recency after liveness, so that a supervisor whose harness
-    // session restarts mid-factory-session keeps receiving relays at its
-    // SUCCESSOR identity instead of at whichever duplicate row happened to
-    // sort first on a UUID. This test registers two Supervisor rows in one
-    // session — `sup_id` first, then the calling agent below — so the relay
-    // now lands at the caller, which is what the fixture always meant by
-    // "register calling supervisor". Assert against the caller, not against
-    // the row the old lexicographic coin flip used to pick.
     assert!(
         queue.peek(&sup_id, 20).expect("peek").is_empty(),
         "the superseded identity must not capture the relay"
@@ -11838,8 +11809,6 @@ async fn test_sync_all_workers_force_syncs_dirty_worktree_and_restores_wip_cas_0
     let (env, worker_path, _guard) =
         sync_env_with_worker("session-sync-force", "sync-force-worker");
 
-    // Force still covers a stale worker record. A supervision-live worker is
-    // intentionally refused by cas-6cdc, regardless of force=true.
     env.backdate_worker_heartbeat("sync-force-worker", 90);
 
     std::fs::write(worker_path.join("wip.txt"), "precious uncommitted work").unwrap();
@@ -13556,13 +13525,6 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
 /// on the counting branch.
 #[tokio::test]
 async fn cas99d2_status_keeps_counting_when_a_reply_lacks_a_surfacing_receipt_gh126() {
-    // Pin BOTH supervisor-resolution sources (message.rs `resolve_supervisor_name`:
-    // CAS_SUPERVISOR_NAME first, then an Active/Idle Supervisor in the agent
-    // store). `FactoryTestEnv::new()` registers no supervisor and the fixture's
-    // cas_root is a fresh TempDir, so without this the worker's reply below can
-    // only resolve `target="supervisor"` from an ambient CAS_SUPERVISOR_NAME
-    // inherited from the surrounding shell — green inside a factory session,
-    // red in clean CI (GH #136).
     let _guard = EnvGuard::set(&[
         ("CAS_AGENT_ROLE", "worker"),
         ("CAS_AGENT_NAME", "watchful-koala-20"),
@@ -13648,9 +13610,6 @@ async fn cas99d2_status_keeps_counting_when_a_reply_lacks_a_surfacing_receipt_gh
 /// the undelivered clock running.
 #[tokio::test]
 async fn cas_dcf2_reply_after_an_inbox_drain_is_assumed_seen_not_confirmed_gh390() {
-    // Same deterministic supervisor pinning as the negative case above: the
-    // reply at the end of this test resolves `target="supervisor"`, which
-    // otherwise depends on an ambient CAS_SUPERVISOR_NAME (GH #136).
     let _guard = EnvGuard::set(&[
         ("CAS_AGENT_ROLE", "worker"),
         ("CAS_AGENT_NAME", "watchful-koala-20"),
@@ -14408,11 +14367,6 @@ async fn cas_5087_a_supervisor_message_crosses_sessions_and_wakes_the_recipient(
         "the sender's own daemon must not also select a row addressed elsewhere: {for_a:?}"
     );
 
-    // (3) The wake gate — the real one. Routing alone does not prove the demo:
-    // an inbox-only row is found by polling, which is the failure cas-15f2's
-    // wake slice exists to end. This drives
-    // `FactoryDaemon::supervisor_wake_decision` itself rather than restating
-    // its rules, because a copy of a gate proves nothing about the gate.
     let agents = env.agent_store().list(None).expect("unscoped roster");
     assert_eq!(
         row.source, "young-raven-93",
@@ -14461,11 +14415,6 @@ async fn cas_5087_a_supervisor_message_crosses_sessions_and_wakes_the_recipient(
         decision.reason
     );
 
-    // cas-d9a8 closes the bypass cas-15f2 shipped with. The SAME source string
-    // — a name the roster really does resolve to a supervisor — buys nothing
-    // once the row carries no server stamp, which is exactly what
-    // `cas factory message --from young-raven-93` and bridge POST /message
-    // produce. Under the old gate this call was allowed.
     let forged = cas::ui::factory::FactoryDaemon::supervisor_wake_decision(
         &director_data_for(&agents, "cas-src-vivid-sparrow-8"),
         "noble-lynx-44",
@@ -15275,7 +15224,6 @@ async fn shared_clone_supervisors_cannot_mutate_each_others_fleet_cas_bebc() {
 #[path = "../../crates/cas-core/src/test_child.rs"]
 mod child_test_evidence;
 
-// Public MCP lifecycle regressions (cas-3e3a).
 #[tokio::test]
 async fn cas_3e3a_public_recycle_and_clear_keep_clean_held_work_without_force() {
     if run_authenticated_recycle_child("cas_3e3a_public_recycle_and_clear_keep_clean_held_work_without_force") { return; }

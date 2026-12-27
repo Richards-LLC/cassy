@@ -1868,8 +1868,6 @@ fn test_config_get_set() {
         .success()
         .stdout(predicate::str::contains("false"));
 
-    // Hub policy is consumed by the host daemon, even from an initialized
-    // project with a conflicting value (cas-e3ed).
     let host = temp.path().join(".test-home/.cas");
     std::fs::create_dir_all(&host).unwrap();
     std::fs::write(
@@ -3010,7 +3008,6 @@ fn cas_root_override_of_a_differing_cwd_root_is_announced_on_stderr() {
 
     // (3) stderr only — stdout stays parseable.
 
-    // (2) cas-e1c7: refused, and neither store was written.
     assert!(
         !output.status.success(),
         "a config write across differing stores must refuse.\nstderr: {stderr}"

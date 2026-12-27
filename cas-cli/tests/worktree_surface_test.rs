@@ -1894,10 +1894,6 @@ async fn normal_close_uses_preserved_task_branch_not_newer_same_worker_or_unrela
     });
     task_store.add(&task).expect("add task");
 
-    // A real worker reaches close with a registered SessionStart identity.
-    // Seed that identity explicitly so a clean CI process with no ambient
-    // CAS_SESSION_ID exercises close/lint behavior instead of failing during
-    // agent lookup (the same rebuilt-CasCore fixture rule as cas-48e6).
     let agent_id = register_worker_agent(&cas_root_a, "frontend", None);
     let core = CasCore::with_daemon(cas_root_a, None, None);
     core.set_agent_id_for_testing(agent_id);
@@ -2963,8 +2959,6 @@ async fn cas_4af9_approval_survives_target_moves_that_keep_the_candidate_tree() 
         let candidate = &dispatch.repository.as_ref().expect("candidate proof").head_commit;
         assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", &format!("{candidate}^1")]), shared[0],
             "{landing}: the candidate is built on the fetched origin target, not the stale local ref");
-        // Port of cas-efde / GH #1835 from 1309f7b190: an answered review
-        // question must remain answered for the same approved source/tree.
         let child = "answered-reviewer";
         open_agent_store(&fixture.cas_root).unwrap().register(&Agent::new_sub_agent(
             child.into(), "task-verifier".into(), "rebound-supervisor".into(),
@@ -3266,8 +3260,6 @@ async fn approval_redispatches_only_when_target_hunks_touch_the_delivered_lines(
         run_git(&["push", "origin", "HEAD:refs/heads/epic/rebound"], &writer);
         sync_target();
         if !registry && case == "context edit" {
-            // cas-c896 / PR3: retain the old approval while immutable
-            // preparation is pending; once ready this path gets fresh review.
             use sha2::{Digest, Sha256};
             let proof = dispatch.repository.as_ref().unwrap();
             let message = git_stdout(&fixture.repo.root, &["show", "-s", "--format=%B", &proof.head_commit]);
@@ -3352,7 +3344,6 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
                 tasks.update(&task).unwrap();
             }
             "target" | "stale target" => {
-                // cas-d4b7/cas-80a2: conflicting add/add (local or only on origin before fetch) invalidates and returns to repair.
                 let writer = fixture.cas_root.join("target-writer");
                 let add: &[&str] = if change == "stale target" {
                     &["worktree", "add", "--detach", writer.to_str().unwrap(), "epic/rebound"]
@@ -6203,10 +6194,6 @@ async fn test_worktree_merge_honors_configured_base_path_not_hardcoded_conventio
     let repo = GitRepo::new();
     let mut env = test_env();
     let cas_root = init_cas_dir(&repo.root, &mut env).expect("init_cas_dir");
-    // Unique base_path under the temp parent so parallel/rerun tests don't
-    // collide on a shared /tmp/custom-worktree-loc path. GH #704: owned by a
-    // TempDir so the directory is removed when the test ends — the hand-named
-    // variant leaked 63 `custom-wt-*` directories into the operator's tmpfs.
     let base_parent = repo.root.parent().expect("temp repo has a parent");
     let base_dir = tempfile::Builder::new()
         .prefix("custom-wt-")
@@ -6228,7 +6215,6 @@ async fn test_worktree_merge_honors_configured_base_path_not_hardcoded_conventio
     // non-{project} base_path: repo_root.parent().join(base_path).
     let expected_root = repo.root.parent().unwrap().join(&unique).join("erin");
     repo.add_worktree(&expected_root, "factory/erin");
-    // A contained source is a no-op receipt (cas-4221); give erin work to merge.
     std::fs::write(expected_root.join("erin.txt"), "erin work").unwrap();
     run_git(&["add", "erin.txt"], &expected_root);
     run_git(&["commit", "-m", "erin work"], &expected_root);
@@ -6369,7 +6355,6 @@ async fn test_worktree_merge_rejects_task_without_assignee_or_lease_cas_bd5f() {
         .output()
         .unwrap();
 
-    // Intentionally no assignee — pre-cas-bd5f this would still merge to epic.
     let (_epic_id, orphan_task_id) = create_epic_and_worker_task(&cas_root, "epic/orphan", None);
 
     let wt_path = cas_root.join("worktrees").join("carol");
@@ -7765,8 +7750,6 @@ fn c85e_repo_with_alice_work() -> (GitRepo, TestEnvGuard, PathBuf, PathBuf, Temp
         &repo.root,
     );
     let cas_root = init_cas_dir(&repo.root, &mut env).expect("init_cas_dir");
-    // Keep the stable selector (cas-e718) while disabling System A. Git
-    // transport uses the retained local origin rather than the public host.
     let project_config = "[project]\ncanonical_id = \"github.com/org/c85e-target\"\n";
     std::fs::write(cas_root.join("config.toml"),
         format!("{project_config}[worktrees]\nenabled = false\n[verification]\nenabled = false\n"))
@@ -7879,8 +7862,6 @@ async fn task_moved_into_epic_merges_to_epic_lane_not_main_cas_c85e() {
 
     park_merge_fixture(&cas_root, &_wt, "alice", "cas-c85e-task");
 
-    // The first merge lands the work; the repeat (now with task_id) resolves
-    // the same epic lane and reports the source as already contained (cas-4221).
     for (task_id, expected) in [
         (None, "to epic/c85e"),
         (Some(task.id.clone()), "already in epic/c85e"),

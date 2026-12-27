@@ -2018,7 +2018,6 @@ fn run_schema_migrations(
 
     let status = check_migrations(&cas_root)?;
 
-    // Build transaction with all pending changes
     let tx = build_update_transaction(project_root, &cas_root, &status, args.keep_backup);
 
     if args.dry_run {

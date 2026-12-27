@@ -177,7 +177,7 @@ impl FakeCloud {
                 .collect();
             return (200, serde_json::json!({"status": "success", "agents": agents}));
         }
-        // Legacy one-account control fixture also serves #155's project
+        // Legacy one-account control fixture also serves the project
         // list. Direct account reads above still drive the ownership races.
         if method == "GET" && url.starts_with("/api/agents/locks?") {
             let locks: Vec<_> = state.locks.iter()
@@ -209,8 +209,7 @@ impl FakeCloud {
         let active = state.locks.get(&key).filter(|lock| lock.status == "active").cloned();
         match (method, action) {
             ("POST", "claim") => match active {
-                // The production contract (petra-stella-cloud #150, PR #153, as
-                // captured by cas-2911): a live lock refuses with the legacy
+                // The production Cloud contract: a live lock refuses with the legacy
                 // envelope, naming the holder in both owner_agent_id and
                 // agent_id; a same-agent re-claim returns the lock unextended;
                 // an expired lock is free, and a claim takes it over with the
@@ -246,7 +245,7 @@ impl FakeCloud {
                 }
             },
             ("POST", "release") => {
-                // petra-stella-cloud #164: a conditional release names the
+                // Cloud's conditional release names the
                 // lock snapshot it expects, both fields or neither; a lock
                 // reacquired or renewed since answers 409.
                 let expected = (body["expected_epoch"].as_u64(), body["expected_renewal_count"].as_u64());

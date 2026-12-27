@@ -669,7 +669,6 @@ fn now() -> chrono::DateTime<chrono::Utc> {
         .with_timezone(&chrono::Utc)
 }
 
-// ── AC1: the dry run has a concrete delete set to print ────────────────────
 
 #[test]
 fn delete_set_lists_ids_and_titles_for_every_kind() {
@@ -726,7 +725,6 @@ fn delete_set_tolerates_a_database_missing_a_table() {
     assert_eq!(set.dependencies, 0);
 }
 
-// ── AC2: the guard refuses destructive runs and names the reason ───────────
 
 #[test]
 fn fresh_pull_with_empty_queue_is_safe() {
@@ -1307,7 +1305,6 @@ fn a_readable_but_empty_sync_queue_is_still_a_pass() {
     );
 }
 
-// ── AC3: the backup is crash-safe, not an fs::copy of a live WAL DB ────────
 
 /// The regression that matters: with WAL enabled and un-checkpointed
 /// commits, `fs::copy` of `cas.db` loses committed rows. `VACUUM INTO`

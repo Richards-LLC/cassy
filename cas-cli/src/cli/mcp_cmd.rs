@@ -189,7 +189,6 @@ fn public_name_after_mutation(raw_name: &str, cas_root: &Path) -> Result<String>
         .context("mutated server is missing from the public identity projection")
 }
 
-// ── Add ──────────────────────────────────────────────────────────────
 
 /// Manually parse raw args from `cas mcp add`, matching `claude mcp add` syntax.
 ///
@@ -464,7 +463,6 @@ fn parse_envs(raw: &[String]) -> HashMap<String, String> {
     map
 }
 
-// ── Remove ───────────────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn execute_remove(name: &str, scope: &str, cli: &super::Cli, cas_root: &Path) -> Result<()> {
@@ -505,7 +503,6 @@ fn execute_remove(name: &str, scope: &str, cli: &super::Cli, cas_root: &Path) ->
     Ok(())
 }
 
-// ── List ─────────────────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 const SECRET_REDACTION: &str = "***REDACTED***";
@@ -635,7 +632,6 @@ fn execute_list(short: bool, show_secrets: bool, cli: &super::Cli, cas_root: &Pa
     Ok(())
 }
 
-// ── Import ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg(feature = "mcp-proxy")]
@@ -829,7 +825,6 @@ fn execute_import(
     Ok(())
 }
 
-// ── Import discovery ─────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn discover_servers(source_filter: Option<ImportSource>) -> Result<Vec<ImportedServer>> {
@@ -853,7 +848,6 @@ fn home_dir() -> Result<PathBuf> {
         .context("HOME not set")
 }
 
-// ── Claude discovery ─────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn discover_claude() -> Result<Vec<ImportedServer>> {
@@ -983,7 +977,6 @@ fn parse_claude_server(
     }))
 }
 
-// ── Codex discovery ──────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn discover_codex() -> Result<Vec<ImportedServer>> {
@@ -1124,7 +1117,6 @@ fn parse_codex_server(
     }))
 }
 
-// ── Helpers ──────────────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn parse_json_string_map(value: Option<&serde_json::Value>) -> HashMap<String, String> {
@@ -1172,7 +1164,6 @@ fn extract_auth_header(
     (auth, headers)
 }
 
-// ── Tests ────────────────────────────────────────────────────────────
 
 #[cfg(all(test, feature = "mcp-proxy"))]
 mod tests {

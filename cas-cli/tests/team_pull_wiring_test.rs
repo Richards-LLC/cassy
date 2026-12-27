@@ -278,13 +278,6 @@ async fn team_pull_no_op_when_no_team_configured() {
     let tmp = make_cas_root();
     let cas_root = tmp.path().to_path_buf();
 
-    // Isolate from ~/.cas/cloud.json: on machines where the developer has a
-    // default_team_id set (e.g. via `cas cloud team set`), active_team_id()
-    // falls through to user-level config and returns that team even when the
-    // project config has no team — causing a spurious team pull (cas-6ddc).
-    // Pointing CAS_USER_CLOUD_JSON at a nonexistent path makes CloudConfig::
-    // load_from() fail and return None, so active_team_id() gets no user
-    // config and correctly resolves to None for this no-team project config.
     let _user_cloud_guard = ScopedEnvVar::set(
         "CAS_USER_CLOUD_JSON",
         "/nonexistent/cas-test-isolation/cloud.json",
@@ -395,10 +388,6 @@ async fn mount_legacy_memory_negotiation(server: &MockServer, team: Option<&str>
 
 async fn mount_full_sync_mocks(server: &MockServer, team_entry_id: &str) {
     mount_legacy_memory_negotiation(server, Some(TEST_TEAM)).await;
-    // Project↔team registration check (cas-c117): `execute_sync` now verifies
-    // with the server that this project is registered before it reports any
-    // success. Answer "already registered" so these tests keep exercising the
-    // pull wiring rather than the registration write.
     Mock::given(method("GET"))
         .and(path(format!("/api/teams/{TEST_TEAM}/projects")))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -413,8 +402,6 @@ async fn mount_full_sync_mocks(server: &MockServer, team_entry_id: &str) {
         .mount(server)
         .await;
 
-    // Personal push: a team-linked project syncs in team scope only
-    // (cas-421e, GH #865), so any personal push is a failure.
     Mock::given(method("POST"))
         .and(path("/api/sync/push"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
@@ -422,15 +409,6 @@ async fn mount_full_sync_mocks(server: &MockServer, team_entry_id: &str) {
         .mount(server)
         .await;
 
-    // Personal pull: likewise never called for a team-linked project
-    // (cas-421e). `.expect(0)` fails the test on any personal pull.
-    //
-    // `query_param_is_missing("types")` is load-bearing, not decoration: the
-    // knowledge tail (T5) issues a SECOND, different request to this same
-    // path — `?types=knowledge_pages` — by design (docs/requests/
-    // 2026-08-06-cloud-knowledge-sync-and-embeddings.md §"pull"). A path-only
-    // matcher absorbs that request into this mock and reports two personal
-    // pulls where the product made one personal pull and one knowledge pull.
     Mock::given(method("GET"))
         .and(path("/api/sync/pull"))
         .and(query_param_is_missing("types"))
@@ -464,11 +442,6 @@ async fn mount_full_sync_mocks(server: &MockServer, team_entry_id: &str) {
         .mount(server)
         .await;
 
-    // Team pull: one shared entry. `.expect(1)` is the load-bearing
-    // assertion — it fails the test if execute_sync hits this endpoint
-    // zero times (the original bug) OR more than once (regression guard
-    // for the previously-rejected double-call fix).
-    // project_id injected so entity_matches_project (cas-6479) accepts the row.
     let project_id = FIXTURE_PROJECT_ID;
     let alice_entry = Entry {
         id: team_entry_id.to_string(),
@@ -570,11 +543,6 @@ async fn execute_sync_hits_each_pull_endpoint_exactly_once_when_team_configured(
         "the personal row stays queued in a team-linked sync (cas-421e)"
     );
 
-    // wiremock's expectations (mounted in `mount_full_sync_mocks`) fire on
-    // MockServer drop — they guarantee:
-    //   - personal `/api/sync/push` and `/api/sync/pull` never hit (cas-421e)
-    //   - team `/api/teams/{uuid}/sync/pull` hit exactly once
-    // Drop happens when `server` falls out of scope at function end.
 }
 
 /// AC negative: `execute_sync` MUST NOT hit the team pull endpoint when no
@@ -632,12 +600,6 @@ async fn execute_sync_does_not_hit_team_pull_when_no_team_configured() {
     cfg.token = Some("test-token".to_string());
     cfg.save_to_cas_dir(&cas_root).unwrap();
 
-    // Isolate from `~/.cas/cloud.json`: since cas-c117, `execute_sync` adopts
-    // a resolvable team automatically, so a developer machine with a real
-    // membership would legitimately turn this "no team anywhere" project into
-    // a team project and hit the endpoints this test asserts are silent.
-    // Pointing the user config at a nonexistent path is what makes "no team
-    // configured" true for the whole resolution chain.
     let _env = CasRootGuard::set_with(
         &cas_root,
         &[(

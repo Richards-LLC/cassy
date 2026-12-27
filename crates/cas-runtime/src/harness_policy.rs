@@ -469,9 +469,6 @@ mod alias_receipt_tests {
 mod tests {
     use super::*;
 
-    // Most cases don't touch the env at all — they drive agent_role on
-    // HookInput. The env-fallback tests serialize through a local mutex to
-    // avoid racing with each other within this module.
 
     fn input_with_role(role: Option<&str>) -> HookInput {
         HookInput {

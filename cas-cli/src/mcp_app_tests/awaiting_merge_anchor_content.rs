@@ -49,7 +49,7 @@ fn reachable_anchor_with_dropped_content_blocks_close_and_epic_status_cas_b278()
     );
 
     // Land the delivery first, then merge the competing branch and resolve
-    // its conflict by dropping the delivery method — the exact #324 shape.
+    // its conflict by dropping the delivery method.
     git(p, &["checkout", "-q", "main"]);
     git(p, &["merge", "-q", "--no-ff", "factory/worker"]);
     let conflict = git_command(p, &["merge", "--no-ff", "factory/other"])

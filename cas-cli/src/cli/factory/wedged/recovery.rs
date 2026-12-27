@@ -170,7 +170,7 @@ pub(crate) fn decide_post_kill_action(
 /// Poll pid liveness briefly after SIGKILL. The signal-delivery syscall
 /// returning success is not proof of death — the kernel needs a scheduling
 /// tick to reap the process. The lease reset waits for confirmed death.
-/// worked. 10 x 20ms = 200ms ceiling: generous for an already-signalled
+/// 10 x 20ms = 200ms ceiling: generous for an already-signalled
 /// process while keeping `cas factory kill` responsive.
 ///
 /// A killed process GROUP LEADER becomes a zombie under its
@@ -421,6 +421,7 @@ fn kill_verdict(pid: u32, expected_starttime: Option<u64>, force: bool) -> KillV
 }
 
 fn send_sigkill(pgid: u32) -> Result<()> {
+    // portable_pty calls setsid before exec, so the worker leads its own process group.
     // SAFETY: libc::killpg with SIGKILL has no side effects on this process.
     let rc = unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
     if rc == 0 {
@@ -838,12 +839,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn send_sigkill_terminates_the_whole_process_group_not_just_the_leader() {
-        // A
-        // bare `kill(leader_pid)` would leave a backgrounded sibling in the
-        // same process group alive. Spawn a detached session leader (own
-        // pgid, distinct from the `cargo test` process group) whose script
-        // backgrounds a second long-lived process in the same group, then
-        // confirm BOTH die from a single send_sigkill(leader_pid) call.
 
         let tmp = tempfile::tempdir().unwrap();
         let pidfile = tmp.path().join("child.pid");

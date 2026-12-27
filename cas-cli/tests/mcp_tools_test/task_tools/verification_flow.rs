@@ -1145,7 +1145,6 @@ async fn sibling_merge_into_the_epic_keeps_the_merged_delivery_verdict_cas_a32c(
     };
     let epic = "epic/a32c";
     proof_boundary_git(repo, &["branch", epic, "main"]);
-    // main moves; the lane merges it; then main moves again (PR #1465).
     commit_on(repo, "upstream-one.txt", "upstream one");
     proof_boundary_git(lane.path(), &["merge", "-q", "--no-ff", "main", "-m", "merge main"]);
     let tip = head_of(lane.path());
@@ -1241,7 +1240,6 @@ async fn close_delivery_of(path: &str, branch: &str) -> (String, String, bool) {
     let mut test_env = TestEnvGuard::temp_home();
     let (temp, service, cas_dir, task_id, worker_dir) =
         delivered_worktree_fixture(&mut test_env, branch).await;
-    // QA mode decides who reviews a Tier 1 delivery; cas-ce5e covers batch mode.
     std::fs::write(
         cas_dir.join("config.toml"),
         "[verification]\nenabled = true\n[code_review]\nowner = \"worker\"\n[qa]\nmode = \"per_task\"\n",
@@ -2139,8 +2137,6 @@ async fn test_declared_work_target_dispatch_binds_target_branch_not_primary_head
     let mut task = task_store.get(&task_id).expect("target task");
     task.worktree_id = Some(worktree_id);
     task.status = TaskStatus::AwaitingMerge;
-    // Model the post-merge retry shape from GH #821: the delivered commit is
-    // already on target B, while the primary checkout remains on unrelated A.
     task.deliverables.factory_branch_anchor = Some(target_head.clone());
     task_store.update(&task).expect("attach target worktree");
 
@@ -3467,7 +3463,6 @@ require_merge_on_epic_close = true
     );
 }
 
-// cas-6a99 helper: minimal task-create request.
 fn simple_task_req(title: &str) -> TaskCreateRequest {
     TaskCreateRequest {
         depth: None,
@@ -4896,9 +4891,6 @@ async fn test_stale_local_epic_ref_falls_back_to_origin_cas_38e2() {
         task_store.update(&task_a).expect("set A assignee");
     }
 
-    // Supervisor (simulated in the same checkout): merge + push the epic
-    // branch to origin. This is what makes `origin/epic/cas-38e2` genuinely
-    // contain the worker's commit.
     git(&["checkout", "-q", "epic/cas-38e2"]);
     git(&["merge", "-q", "--no-ff", "factory/test-agent"]);
     git(&["push", "-q", "origin", "epic/cas-38e2"]);
@@ -5126,9 +5118,6 @@ async fn test_reopened_task_does_not_reuse_stale_anchor_cas_cf64() {
         TaskStatus::Closed
     );
 
-    // Reopen the task — this must clear the stale anchor.
-    // cas-3c23: reopen is now supervisor-gated, so this "supervisor decides
-    // rework is needed" scenario must run under CAS_AGENT_ROLE=supervisor.
     let reopen_text = {
         let _sup = ScopedSupervisorEnv::new(&mut test_env);
         extract_text(
@@ -5637,8 +5626,6 @@ async fn test_task_close_blocks_on_uncommitted_worker_worktree() {
     let (temp, service) = setup_cas(&mut test_env);
     let cas_dir = temp.path().join(".cas");
 
-    // Disable verification so we isolate the cas-895d uncommitted-work
-    // gate from the task-verifier jail.
     std::fs::write(
         cas_dir.join("config.toml"),
         r#"[verification]
@@ -5841,8 +5828,6 @@ async fn test_task_close_blocks_on_uncommitted_system_b_worker_worktree_cas_4b3f
     let (temp, service) = setup_cas(&mut test_env);
     let cas_dir = temp.path().join(".cas");
 
-    // Disable verification so we isolate the cas-895d uncommitted-work
-    // gate from the task-verifier flow.
     std::fs::write(
         cas_dir.join("config.toml"),
         "[verification]\nenabled = false\n",
@@ -6120,30 +6105,6 @@ async fn test_additive_only_uses_worker_branch_not_main_worktree() {
     let (temp, service) = setup_cas(&mut test_env);
     let cas_dir = temp.path().join(".cas");
 
-    // Disable verification — we're testing the additive-only gate.
-    // Also implicitly disables cas-895d uncommitted-work gate from
-    // firing on the drift file (we want *this* test to prove the
-    // additive-only fix works independently of the cas-895d gate).
-    //
-    // Actually: cas-895d's gate fires BEFORE additive-only and rejects
-    // any dirty worker worktree. Since the simulated drift is in the
-    // same worktree, cas-895d would catch it first. To isolate the
-    // cas-bc1b fix, we intentionally leave the worker worktree clean
-    // and rely on the fact that pre-fix code would have looked at the
-    // MAIN worktree (cas_root.parent()) where unrelated drift lives.
-    // The CAS root's parent is a clean Git repository, separate from
-    // the worker worktree below. That lets the factory close path pass
-    // its repository-identity check while still proving the constrained
-    // execution-note gate reads the worker branch rather than main.
-    // We prove the fix by committing a modification on the branch and
-    // asserting the gate now catches it (which it wouldn't have
-    // under the legacy `git diff HEAD` in main path — that one is
-    // empty in tempdir because tempdir isn't a git repo).
-    //
-    // The "post-fix catches branch modifications" angle is the
-    // cleaner assertion: pre-fix, the check ran in a non-git tempdir
-    // and returned empty for every scenario; post-fix, it runs in
-    // the worker branch and sees the real commits.
     std::fs::write(
         cas_dir.join("config.toml"),
         r#"[verification]
@@ -6220,7 +6181,6 @@ enabled = false
         epic: None,
     };
 
-    //     Close must succeed.
     std::fs::write(worktree_path.join("new.rs"), "fn main() {}\n").unwrap();
     git(&["add", "new.rs"]);
     git(&["commit", "-q", "-m", "feat: add new.rs"]);
@@ -6261,10 +6221,6 @@ enabled = false
         cas::types::TaskStatus::Closed
     );
 
-    //     existing tracked file. Additive-only must now reject. Pre-fix
-    //     this would have been missed entirely — the check ran in the
-    //     main worktree (not a git repo in the test) and silently no-
-    //     oped.
     std::fs::write(worktree_path.join("existing.txt"), "worker edit\n").unwrap();
     git(&["add", "existing.txt"]);
     git(&["commit", "-q", "-m", "fix: edit existing.txt"]);
@@ -6312,8 +6268,6 @@ enabled = false
         "violation must not transition task to Closed"
     );
 
-    //     change to an existing file. It follows the ordinary close path;
-    //     no worker-supplied review envelope or queue transition is needed.
     git(&["checkout", "-q", "main"]);
     git(&["checkout", "-q", "-b", "factory/value-only"]);
     std::fs::write(worktree_path.join("existing.txt"), "localized value\n").unwrap();
@@ -6399,20 +6353,6 @@ enabled = false
     )
     .expect("write config");
 
-    // Turn the directory containing `.cas/` into a real git repo with
-    // an active session's worth of dirty state:
-    //   * one committed file on main
-    //   * one modified tracked file (simulates supervisor mid-edit)
-    //   * one staged new file (simulates another non-isolated worker)
-    //   * one modification to an existing file committed on main but
-    //     not on this task's branch (simulates cas-bc1b scenario on
-    //     a non-isolated worker — there IS no branch, so the check
-    //     must not fire)
-    //
-    // Pre-refinement cas-895d+cas-bc1b, both gates would run against
-    // this tree and reject the close because of the dirty/staged
-    // state that has nothing to do with the task. Post-refinement,
-    // both gates skip entirely because `task.worktree_id == None`.
     let project_root = temp.path();
     let git = |args: &[&str]| {
         let ok = Command::new("git")
@@ -6429,17 +6369,6 @@ enabled = false
             .success();
         assert!(ok, "git {args:?} failed");
     };
-    // Initialize with .cas ignored so the cas metadata doesn't show up
-    // as dirt (it isn't what we're testing here).
-    //
-    // The drift files are deliberately docs-only (`.md`) so they don't
-    // also trip the cas-b39f code-review gate — that gate correctly
-    // scans the main tree for reviewable changes and would require a
-    // findings envelope. It's an independent concern from the
-    // cas-895d/cas-bc1b fix this test is validating, so we pick
-    // non-reviewable content for the drift. The cas-895d gate itself
-    // checks every non-`??` status line regardless of file type, so
-    // `.md` dirt exercises it just as well as `.rs`.
     git(&["init", "-q", "-b", "main"]);
     std::fs::write(project_root.join(".gitignore"), ".cas/\n").unwrap();
     std::fs::write(project_root.join("shared.md"), "# shared\n\n- one\n").unwrap();
@@ -6453,7 +6382,6 @@ enabled = false
     std::fs::write(project_root.join("supervisor_wip.md"), "# in flight\n").unwrap();
     git(&["add", "supervisor_wip.md"]);
 
-    //     for a task with no worktree_id, even with the above drift.
     let task_store = open_task_store(&cas_dir).expect("open task store");
 
     let create_req = TaskCreateRequest {
@@ -6521,10 +6449,6 @@ enabled = false
         cas::types::TaskStatus::Closed
     );
 
-    //     non-isolated task, even with execution_note=additive-only.
-    //     For this we also commit a *modification* on main to prove
-    //     the gate isn't running a branch-diff against the working
-    //     tree's history either — the task has no branch of its own.
     git(&["add", "shared.md"]);
     git(&["commit", "-q", "-m", "main: extend shared.md"]);
 
@@ -6982,8 +6906,6 @@ async fn test_0447_halted_inprogress_with_merged_receipt_closes_without_restart(
         ))
         .expect("approve task");
 
-    // Merge while the task projection remains InProgress; this is the GH #187
-    // finishing-worker shape, where only bookkeeping remains.
     git(&["checkout", "-q", "epic/cas-0447"]);
     git(&["merge", "--no-ff", "-q", "factory/test-agent"]);
     git(&["checkout", "-q", "factory/test-agent"]);
@@ -7804,10 +7726,6 @@ async fn test_task_close_runs_verifier_or_skips_cleanly() {
         .await
         .expect("task_start should succeed");
 
-    // Close with a clean, acceptance-criteria-satisfying reason. This is the
-    // exact shape of close call that triggered the cas-7de3 regression: the
-    // handler is supposed to dispatch a verifier (or record a skip), not just
-    // print a warning and leave the task open.
     let close_req = TaskCloseRequest {
         no_delivery: None,
         stranded_branch_override: None,
@@ -8053,9 +7971,6 @@ async fn test_close_supervisor_active_worker_assignee_by_name() {
     // Flip the caller to supervisor for the close attempt.
     let _guard = ScopedSupervisorEnv::new(&mut test_env);
 
-    //     verification path (worker is alive + holding a lease), not the
-    //     bypass branch. Pre-fix this path falsely reported the worker as
-    //     inactive and closed the task.
     let close_req = TaskCloseRequest {
         no_delivery: None,
         stranded_branch_override: None,
@@ -8089,7 +8004,6 @@ async fn test_close_supervisor_active_worker_assignee_by_name() {
         "active assignee + no bypass must leave the task open"
     );
 
-    //     attempt 1. Supervisor-direct recovery must name and resolve it.
     let close_req = TaskCloseRequest {
         no_delivery: None,
         stranded_branch_override: None,
@@ -8221,9 +8135,6 @@ async fn test_close_supervisor_no_bypass_when_assignee_alive() {
         "alive assignee + supervisor must not transition task to Closed"
     );
 
-    // A dispatch-request verification row should have been persisted for the
-    // normal path (cas-7de3 regression coverage). This also confirms the
-    // close attempt exercised the dispatch branch, not the bypass branch.
     let verification_row = verification_store
         .get_latest_for_task(&id)
         .expect("verification lookup should not error")
@@ -8234,28 +8145,6 @@ async fn test_close_supervisor_no_bypass_when_assignee_alive() {
         "Dispatch markers are pending work, not failed checks"
     );
 }
-// cas-9a3a: task-verifier spawn regression
-//
-// These tests lock in the post-cas-4acd contract between the three layers
-// involved in verifier dispatch:
-//
-//   1. `authorize_agent_action` (crates/cas-mcp-server/src/server/mod.rs) — the narrowed
-//      factory-worker exemption. All mutations EXCEPT `task.close` remain
-//      exempt for workers; `task.close` falls through to
-//      `check_pending_verification`. This preserves the bba6fbf fix for the
-//      mutation-cascade problem while restoring the jail lever on the one
-//      action that actually triggers verifier dispatch.
-//   2. `cas_task_close` (close_ops.rs) — writes a durable dispatch-request
-//      Verification row and returns a warning with explicit
-//      `Task(subagent_type="task-verifier", prompt="Verify task <id>")` syntax.
-//   3. The pre_tool hook (pre_tool.rs:164-242) — on a Task/Agent spawn with
-//      subagent_type="task-verifier", clears `pending_verification` for the
-//      current agent's jailed tasks. The hook path is exercised end-to-end by
-//      `cas-cli/tests/e2e/hook_e2e/jail_core.rs::test_agent_tool_spawns_task_verifier_and_unjails`
-//      (feature-gated behind `claude_e2e`; see docs/verifier-dispatch-trace.md).
-//      The tests below simulate the post-hook state by clearing
-//      `pending_verification` directly and writing an approved Verification
-//      row, which is what the hook + task-verifier subagent would have done.
 
 /// Guard that installs Claude factory-worker env vars for the duration of a
 /// test and restores the prior environment on drop. Explicitly clears
@@ -9230,12 +9119,6 @@ owner = "worker"
     );
 }
 
-// Retired supervisor-owned review mode: workers use the standard exact
-// verification dispatch regardless of the old `[code_review]` setting.
-//
-// These tests pin the post-migration behavior for diagnostic and
-// additive-only worker closes: neither shape invokes the deleted review
-// queue, and both still receive the normal exact verification gate.
 
 #[tokio::test]
 async fn test_worker_close_zero_diff_uses_standard_verification_cas_8387() {
@@ -9346,9 +9229,6 @@ async fn test_legacy_owner_worker_still_requires_exact_close_verification_cas_8e
     let (temp, core) = setup_cas(&mut test_env);
     let cas_dir = temp.path().join(".cas");
 
-    // Opt back in to legacy `owner = "worker"` mode. This must still jail a
-    // worker close that does not submit a `code_review_findings` envelope —
-    // the legacy contract is unchanged by cas-8edb.
     std::fs::write(
         cas_dir.join("config.toml"),
         r#"[code_review]
@@ -9444,10 +9324,6 @@ async fn test_skipped_verification_row_satisfies_jail_and_close() {
     row.verification_type = VerificationType::Task;
     verification_store.add(&row).expect("add skipped row");
 
-    // Close as factory worker. Without the cas-82d6 fix this would hit the
-    // narrowed MCP jail (check_pending_verification only accepted Approved)
-    // OR the close_ops gate (only accepted Approved). With the fix, Skipped
-    // is treated as "has verification record → proceed".
     let result = service
         .task(Parameters(task_req(serde_json::json!({
             "action": "close",
@@ -9724,7 +9600,6 @@ async fn test_close_auto_escalates_stale_verification_dispatch() {
     )
     .expect("expire exact A dispatch");
 
-    // cas-afd2 replaces task-only timeout escalation with a fresh Pending cycle.
     let result = service
         .cas_task_close(Parameters(TaskCloseRequest {
             no_delivery: None,
@@ -10036,7 +9911,6 @@ async fn test_codex_worker_close_not_jailed_under_supervisor_owned_review_cas_8a
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, core) = setup_cas(&mut test_env);
 
-    // No config.toml written => default code_review.owner = "supervisor" (cas-865b).
     let service = CasService::new(core, None);
     let _env = CodexWorkerEnv::enter(&mut test_env);
 
@@ -10135,7 +10009,6 @@ async fn test_claude_worker_close_dispatch_recommends_cas_coordination_cas_8aaf(
         msg.contains("VERIFICATION REQUIRED") && msg.contains("vdispatch-"),
         "Claude worker close must create a task-scoped dispatch; got: {msg}"
     );
-    // cas-778a + cas-8aaf: Claude factory workers must use mcp__cas__coordination.
     assert!(
         msg.contains("mcp__cas__coordination"),
         "Claude worker jail must recommend mcp__cas__coordination; got: {msg}"
@@ -10303,13 +10176,6 @@ async fn test_close_verified_task_not_blocked_by_unrelated_unverified_task_cas_a
         .await
         .expect("start B");
 
-    //
-    // Pre-fix: `check_pending_verification` iterated all agent leases, found
-    // task B (unverified), returned Some((B, title)) → jail blocked close of A
-    // with "VERIFICATION_JAIL_BLOCKED" naming B, not A.
-    //
-    // Post-fix: jail passes `close_task_id = Some(A)`, so only A's lease is
-    // evaluated. A has an approved verification → no block.
     let result = service
         .task(Parameters(task_req(serde_json::json!({
             "action": "close",
@@ -10465,7 +10331,6 @@ async fn test_cdee_cas8236_sequence_close_verified_task_while_second_task_in_pro
     let service = CasService::new(core, None);
     let _env = FactoryWorkerEnv::enter(&mut test_env);
 
-    // cas-cdee analogue: completed and supervisor-verified
     let id_cdee = extract_task_id(&extract_text(
         service
             .task(Parameters(task_req(serde_json::json!({
@@ -10502,7 +10367,6 @@ async fn test_cdee_cas8236_sequence_close_verified_task_while_second_task_in_pro
             .expect("add verification for cdee analogue");
     }
 
-    // cas-8236 analogue: worker started this BEFORE closing cdee
     let id_8236 = extract_task_id(&extract_text(
         service
             .task(Parameters(task_req(serde_json::json!({
@@ -10526,9 +10390,6 @@ async fn test_cdee_cas8236_sequence_close_verified_task_while_second_task_in_pro
         .await
         .expect("start 8236");
 
-    // Now retry the close of cdee — this is where the bug was.
-    // Pre-fix: blocked with VERIFICATION_JAIL_BLOCKED naming cas-8236.
-    // Post-fix: close of cdee succeeds because cdee has approved verification.
     let result = service
         .task(Parameters(task_req(serde_json::json!({
             "action": "close",
@@ -10550,29 +10411,6 @@ async fn test_cdee_cas8236_sequence_close_verified_task_while_second_task_in_pro
     );
 }
 
-// cas-1b80: Codex VERIFICATION_JAIL_BLOCKED guidance must use mcp__cs__coordination
-//
-// Regression guard ensuring that when a Codex factory worker does hit the
-// VERIFICATION_JAIL_BLOCKED path, the emitted guidance uses the Codex MCP
-// alias mcp__cs__coordination — not mcp__cas__coordination (the Claude alias)
-// and not Task(subagent_type=...) (only valid for non-worker callers).
-//
-// The path that fires the jail for a Codex worker:
-//   - Legacy owner=worker config (jail fires at task.close)
-//   - Codex worker (CAS_FACTORY_WORKER_CLI=codex → worker_harness=Codex)
-//   - Claude supervisor (default; CAS_FACTORY_SUPERVISOR_CLI absent)
-//   - Epic task type: verification_policy(Claude, Codex).epic_required() = true
-//     because epic_mode depends on the SUPERVISOR's subagent capability, and
-//     Claude supports subagents. task_required() is false for Codex workers
-//     (non-epic tasks bypass the jail), but epic_required() is true.
-//   - No approved verification → check_pending_verification returns Some
-//     → VERIFICATION_JAIL_BLOCKED fires with worker_coordination_tool()
-//     → CAS_FACTORY_WORKER_CLI=codex → returns mcp__cs__coordination
-//
-// Without the cas-8aaf fix (CAS_FACTORY_WORKER_CLI not injected into the Codex
-// cs MCP server env), worker_harness_from_env() would return Claude, making
-// worker_coordination_tool() return mcp__cas__coordination — an alias that
-// Codex workers cannot execute.
 
 /// cas-1b80: a Codex factory worker closing an Epic task under legacy
 /// owner=worker config must receive VERIFICATION_JAIL_BLOCKED guidance that
@@ -10593,8 +10431,6 @@ async fn test_codex_worker_epic_close_jail_recommends_cs_coordination_cas_1b80()
     // verification_policy(Claude, Codex).epic_required() returning true.
     let cas_dir = temp.path().join(".cas");
 
-    // Opt into legacy owner=worker so the verification jail fires at task.close.
-    // Under owner=supervisor (default), factory workers are exempt (cas-8edb).
     std::fs::write(
         cas_dir.join("config.toml"),
         "[code_review]\nowner = \"worker\"\n",
@@ -11152,9 +10988,6 @@ async fn test_60393_owned_awaiting_merge_recloses_despite_preexisting_halt() {
         TaskStatus::AwaitingMerge
     );
 
-    // Simulate the deadlock precondition: an EARLIER, unrelated urgent stop
-    // armed halt_task_work on this worker (not the merge-done hand-off —
-    // cas-126b already covers that path; this is a halt that predates it).
     {
         let mut agent = agent_store
             .list(None)

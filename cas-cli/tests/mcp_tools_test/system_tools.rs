@@ -128,8 +128,6 @@ async fn task_focused_context_surfaces_preferences_and_task_content_matches() {
             .to_string()
     }
 
-    // These mirror the fresh #289 directives: they should beat generic learning
-    // entries even when the ambient bundle is capped to five memories.
     let html_directive = remember(
         &core,
         "preference",

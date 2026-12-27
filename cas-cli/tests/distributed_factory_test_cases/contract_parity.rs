@@ -24,7 +24,7 @@ fn contract_parity_fake_cloud_matches_production() {
     let cloud = FakeCloud::start();
     let mut replay = Replay::new(&cloud.url, "0c7c7a11");
     for mut exchange in production_order() {
-        // The immutable PR #153 capture predates migration 0036 (#155).
+        // The immutable capture predates Cloud migration 0036.
         // Overlay only its documented additive owner/scope fields; preserve
         // the recorded keys and literals for the rest of the protocol.
         amend_team_lock_shape(&mut exchange.response);

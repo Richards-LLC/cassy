@@ -192,7 +192,6 @@ pub const KNOWLEDGE_PAGE_TOMBSTONE_STATEMENTS: &[&str] = &[
         WHERE locally_authored = 1 AND pushed_at IS NULL",
 ];
 
-// ── Hashing ─────────────────────────────────────────────────────────────
 
 /// BLAKE3 content hash, lowercase hex — the canonical source-identity function
 /// for the ledger. Every producer must use this so ledger comparisons agree.
@@ -207,7 +206,6 @@ pub fn hash_source_file(path: &Path) -> Result<(String, u64)> {
     Ok((blake3_hex(&bytes), len))
 }
 
-// ── Types ───────────────────────────────────────────────────────────────
 
 /// Lifecycle state of a source file in the ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -514,7 +512,6 @@ pub struct KnowledgeHit {
     pub score: f64,
 }
 
-// ── Path canonicalization ───────────────────────────────────────────────
 
 /// Lowercase ASCII slug: alphanumerics kept, everything else collapsed to `-`.
 pub fn slugify(value: &str) -> String {
@@ -697,7 +694,6 @@ impl Drop for BodyTransaction {
     }
 }
 
-// ── Store trait ─────────────────────────────────────────────────────────
 
 /// Storage operations for distilled project knowledge.
 pub trait KnowledgeStore: Send + Sync {
@@ -798,7 +794,6 @@ pub trait KnowledgeStore: Send + Sync {
     }
 }
 
-// ── SQLite implementation ───────────────────────────────────────────────
 
 pub struct SqliteKnowledgeStore {
     conn: Arc<Mutex<Connection>>,
@@ -1619,7 +1614,6 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    // ── Pure classifier (no I/O, no store) ──────────────────────────────
 
     fn ledger_row(path: &str, hash: &str, size: u64, status: SourceStatus) -> KnowledgeSource {
         KnowledgeSource {
@@ -1735,7 +1729,6 @@ mod tests {
         assert_eq!(first.to_ingest.len() + first.skipped.len(), disk.len());
     }
 
-    // ── Slug / path canonicalization ────────────────────────────────────
 
     #[test]
     fn canonical_path_merges_equivalent_titles() {
@@ -1772,7 +1765,6 @@ mod tests {
         assert!(validate_rel_path("architecture/build-system.md").is_ok());
     }
 
-    // ── Store round-trips ───────────────────────────────────────────────
 
     fn store() -> (TempDir, SqliteKnowledgeStore) {
         let temp = TempDir::new().unwrap();
@@ -2583,7 +2575,6 @@ mod tests {
         assert!(store.mark_embedded("cas-knmissing").is_err());
     }
 
-    // ── Fault injection: force a REAL failure after the ledger write ────
 
     /// Install a trigger that aborts the next `knowledge_sources` insert, so a
     /// batch fails in phase 2 (ledger) *after* phase 1 (page row + FTS + body)
@@ -2766,7 +2757,6 @@ mod tests {
         assert!(store.search("GUESS", 10).unwrap().is_empty());
     }
 
-    // ── Locked-bit completeness ─────────────────────────────────────────
 
     #[test]
     fn distillation_cannot_lock_a_page_the_user_did_not_lock() {
@@ -2838,7 +2828,6 @@ mod tests {
         assert_eq!(store.read_body(&p.rel_path).unwrap(), "curated by hand");
     }
 
-    // ── Provenance matching ─────────────────────────────────────────────
 
     #[test]
     fn provenance_matching_handles_substrings_and_json_escaped_paths() {
@@ -2914,7 +2903,6 @@ mod tests {
         assert_eq!(survivor.sources, vec!["vendor/src/legacy.rs".to_string()]);
     }
 
-    // ── Misc guards ─────────────────────────────────────────────────────
 
     #[test]
     fn reusing_a_page_id_for_a_different_path_fails_with_a_clear_error() {
@@ -3211,7 +3199,6 @@ mod tests {
         assert_eq!(counts(&store), (0, 0, 0));
     }
 
-    // ── Parsing / fallback behaviour ────────────────────────────────────
 
     #[test]
     fn parse_helpers_have_defined_fallbacks() {

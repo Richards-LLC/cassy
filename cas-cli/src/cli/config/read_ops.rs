@@ -725,7 +725,6 @@ pub(crate) fn execute_list(
     let config = Config::load(cas_root)?;
     let reg = registry();
 
-    // Get all current values
     let mut items: HashMap<String, String> = config.list().into_iter().collect();
     let host_config = Config::load(&crate::config::host_config_dir())?;
     for (key, value) in host_config.list() {

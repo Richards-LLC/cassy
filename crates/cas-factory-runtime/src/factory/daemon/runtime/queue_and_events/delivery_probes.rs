@@ -838,8 +838,6 @@ impl FactoryDaemon {
                 UrgentProbeAction::KeepProbing => {}
                 UrgentProbeAction::ConsumeRow => {
                     self.forget_row_delivery_state(row_id);
-                    // cas-1a54 pairing; cas-786a6: QueueStamps in order on
-                    // the row's key.
                     for stamp in Self::urgent_wake_consumed_stamps() {
                         self.queue_jobs.stamp(self.app.cas_dir(), row_id, &target, stamp);
                     }
@@ -974,22 +972,11 @@ impl FactoryDaemon {
         } else {
             pane_target
         };
-        // cas-913c: every row on this path was written because its wake was
-        // DECLINED — usually for a busy pane, which keeps printing its own
-        // turn. Pane output after the write therefore proves nothing about
-        // this message (3539008 was consumed 0.86s after the write and its
-        // recipient never saw it). Only the transcript match above, or the
-        // delivered nudge the drained-awaiting-wake path sends once the wake
-        // gate allows it, may consume the row.
         let pane_turn = deferred_inbox_drain_phase(
             self.app.mux.pane_bytes_received(&written.pane).is_some(),
             written.written_at.elapsed(),
             INBOX_DRAIN_TURN_WINDOW,
         );
-        // cas-c73d: the presence check must read the SAME tree the write went
-        // to. For a `config_dir`-spawned worker that is the recipient's own
-        // config dir; checking the daemon's tree there would report "no unread
-        // copy" for a row the recipient has not seen and consume it.
         let recipient_view = self.recipient_teams_view(pane_target);
         let teams = recipient_view.as_ref().unwrap_or(teams);
         deferred_inbox_outcome(
@@ -1024,9 +1011,6 @@ impl FactoryDaemon {
         ) else {
             return false;
         };
-        // cas-913c: the matched user record is the message surfacing into a
-        // turn; with the reaction, the only evidence that consumes a deferred
-        // inbox row.
         let observed = cas_observe::harness_observation::observations_after_delivery(
             &path,
             cli,
@@ -1114,7 +1098,6 @@ impl FactoryDaemon {
         escalate: bool,
     ) -> bool {
         let self_reminder = self_addressed_reminder(queued);
-        // cas-757f: the supervisor and director aliases are not workers.
         let supervisor_recipient = [self.app.supervisor_name(), "supervisor", super::super::teams::DIRECTOR_AGENT_NAME]
             .iter()
             .any(|name| pane_target.eq_ignore_ascii_case(name));
@@ -1155,7 +1138,6 @@ impl FactoryDaemon {
         let recheck_at = chrono::Utc::now()
             + chrono::Duration::from_std(interval)
                 .unwrap_or_else(|_| chrono::Duration::minutes(2));
-        // cas-786a6 (L4): a QueueStamp on the writer.
         self.queue_jobs.stamp(
             self.app.cas_dir(),
             queued.id,
@@ -1212,11 +1194,7 @@ impl FactoryDaemon {
             CLAUDE_ACTIVE_TRANSCRIPT_WINDOW.as_secs() / 60
         );
         let summary_line = format!("Claude wake budget exhausted: {}", pane_target);
-        // cas-d1659: the starved row now stays pending and is rechecked, so
-        // the notice is keyed to it: one escalation per message, however many
-        // rechecks find the recipient still silent.
         let dedupe_key = format!("{WAKE_STARVED_DEDUPE_PREFIX}{}", queued.id);
-        // cas-786a6: enqueued by the store worker, off the loop.
         let cas_dir = self.app.cas_dir().to_path_buf();
         let supervisor = self.app.supervisor_name().to_string();
         let session = self.session_name.clone();

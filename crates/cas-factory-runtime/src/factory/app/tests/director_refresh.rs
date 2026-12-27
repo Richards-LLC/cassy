@@ -132,7 +132,6 @@ pub fn test_a91b_closed_prerequisite_epic_is_not_start_gated() {
     );
 }
 
-// ── task_belongs_to_current_session (cas-889d / cas-9eae) ────────────────
 //
 // Locks in the invariant that ultimately gates the director's "has
 // closed task" broadcast: an in-progress task must never be dropped
@@ -266,7 +265,6 @@ pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
     let new_epic_id = "epic-new";
     let new_epic_title = "New Feature Epic";
 
-    // Simulate director_data with a new Open-with-branch epic and its subtasks
     let mut data = DirectorData {
         ready_tasks: vec![TaskSummary {
             id: "task-1".to_string(),
@@ -315,7 +313,6 @@ pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
         merge_pipeline_states: Default::default(),
     };
 
-    // Start with stale epic_state pointing to old epic
     let mut epic_state = EpicState::Active {
         epic_id: old_epic_id.to_string(),
         epic_title: "Old Epic".to_string(),
@@ -324,7 +321,6 @@ pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
     // Event detector sees the new epic and fires EpicStarted
     let mut detector =
         DirectorEventDetector::new(vec!["worker-1".to_string()], "supervisor".to_string());
-    // Initialize with empty state so detector sees the new epic as new
     detector.initialize(&DirectorData {
         ready_tasks: Vec::new(),
         in_progress_tasks: Vec::new(),
@@ -342,7 +338,6 @@ pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
 
     let events = detector.detect_changes(&data, None);
 
-    // Verify EpicStarted was fired
     let epic_started = events.iter().any(
         |e| matches!(e, DirectorEvent::EpicStarted { epic_id, .. } if epic_id == new_epic_id),
     );
@@ -362,7 +357,6 @@ pub fn epic_state_update_before_filter_retains_new_epic_tasks() {
         }
     }
 
-    // Filter tasks to active epic (simulating filter_director_agents_to_current_session)
     if let Some(eid) = epic_state.epic_id() {
         let eid = eid.to_string();
         data.ready_tasks.retain(|t| t.epic.as_deref() == Some(&eid));
@@ -450,7 +444,6 @@ pub fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
         "sanity: filter should drop the other-epic task"
     );
 
-    // --- Proves the bug: feeding the STALE FILTERED snapshot on the
     // next tick (simulating db_changed=false, git_due=true leaving
     // director_data un-reloaded) fires a false TaskCompleted for the
     // other-epic task, which never actually closed.
@@ -469,7 +462,6 @@ pub fn cas_dbbe_stale_filtered_snapshot_falsely_completes_other_epic_task() {
              other-epic task when fed the stale-filtered snapshot; got {buggy_events:?}"
     );
 
-    // --- Proves the fix: feeding the PRESERVED UNFILTERED snapshot on
     // the next tick (what `unfiltered_director_data` now guarantees)
     // must not report the other-epic task as completed — it's still
     // genuinely InProgress.
@@ -588,7 +580,6 @@ pub fn branch_visible_epics_for_ahead_behind_selects_current_and_referenced_epic
         epic_tasks: vec![
             // Current epic: included even though no task references it.
             epic("epic-current", Some("epic/current")),
-            // Referenced only via a ready task's `epic` field.
             epic("epic-ready-ref", Some("epic/ready-ref")),
             // Referenced only via an in-progress task's `epic` field.
             epic("epic-inprogress-ref", Some("epic/inprogress-ref")),
@@ -822,9 +813,6 @@ pub fn session_worker_holds_reconcile_into_detector_and_clear_on_removal() {
     );
     std::fs::write(&path, serde_json::to_string_pretty(&metadata).unwrap()).unwrap();
     super::persist_session_metadata_worker_hold_at(&path, worker, true).unwrap();
-    // cas-c5ab: the held worker's reminder is suspended; removal re-arms it.
-    // cas-5f4b: its agent record is already gone; the director snapshot
-    // still names it.
     let project = tempfile::tempdir().unwrap();
     let cas_dir = crate::store::init_cas_dir(project.path()).unwrap();
     let reminders = crate::store::open_reminder_store(&cas_dir).unwrap();

@@ -277,7 +277,6 @@ pub fn refresh_ci_merge_signal(
                 .as_ref()
                 .is_some_and(|anchor| task.status == TaskStatus::AwaitingMerge && anchor != &original.factory_tip)
         {
-            // cas-3e412: a declined or replaced tip asks nothing; drop it.
             tracing::info!(target: "cas::coordination", status = "superseded",
                 task_id = %original.task_id, delivery_tip = %original.factory_tip,
                 "CI-completed merge signal superseded before release");
@@ -844,9 +843,6 @@ pub(super) fn merge_required_idle_prompt_text(
     let evidence_line = evidence
         .map(|e| merge_alert_evidence_line(e, target))
         .unwrap_or_default();
-    // cas-3d12: when a worktree_merge verification dispatch or merge pipeline
-    // state already exists for this task, report that live state and route
-    // through worktree_merge — never emit manual gh pr create/merge commands.
     if let Some(pipeline) = data.merge_pipeline_states.get(&task.task_id) {
         let pipeline_summary = merge_pipeline_state_summary(pipeline);
         let pipeline_action = merge_pipeline_action_guidance(

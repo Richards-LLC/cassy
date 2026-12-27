@@ -523,7 +523,6 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                     }
                     if input.is_some() && !answer.is_empty()
                         && value.get("parentUuid").and_then(Value::as_str) == Some(answer.as_str()) {
-                        // Stop-hook feedback is machine input inside this turn.
                         continue;
                     }
                     // Any other input proves the turn ended, even when its

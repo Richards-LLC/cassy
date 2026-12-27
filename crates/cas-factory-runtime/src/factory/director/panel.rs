@@ -93,9 +93,6 @@ impl PanelRegistry {
     }
 }
 
-// =========================================================================
-// Shared rendering helpers
-// =========================================================================
 
 /// Content description for a collapsed panel header.
 pub struct CollapsedHeader<'a> {

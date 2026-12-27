@@ -597,9 +597,6 @@ impl FactoryApp {
             }
             cancel_worker_reminders(&cas_dir, &session_name, std::slice::from_ref(&worker), &known_ids);
         };
-        // cas-5e72: a worker exit is handled inside the daemon's PTY
-        // exchange; the session-metadata write runs on the store worker, in
-        // order with the epic-focus writes.
         if self.deferred_session_metadata_writes {
             crate::factory::daemon::runtime::store_worker::global()
                 .submit("worker hold clear", clear_hold);
@@ -1273,7 +1270,6 @@ pub mod tests {
         let stamped = store.get("spawned-session").unwrap();
         assert_eq!(stamped.role, AgentRole::Supervisor);
         assert_eq!(stamped.factory_session.as_deref(), Some("factory-live"));
-        // cas-7a27: the session's own start wrote these; the stamp keeps them.
         assert_eq!((stamped.pid, stamped.machine_id.as_deref()), (Some(4242), Some("host")));
         assert_eq!(stamped.metadata.get("ppid_starttime").map(String::as_str), Some("7"));
 
@@ -1287,8 +1283,6 @@ pub mod tests {
             AgentRole::Supervisor
         );
 
-        // cas-7a27: a factory re-exec stamps again after the session ended.
-        // The stamp names a supervisor; it never brings an ended one back.
         let mut ended = store.get("spawned-session").unwrap();
         ended.status = crate::types::AgentStatus::Shutdown;
         store.update(&ended).unwrap();
@@ -1403,9 +1397,6 @@ pub mod tests {
             );
         }
         assert!(!prompt.contains("/cas-supervisor-checklist"));
-        // cas-ef39: startup triage comes from the resident core, not a full
-        // skill load that compaction would make the supervisor repeat.
-        // pin: this sentence is the routing instruction under test.
         let routes_to_core = prompt.contains("triage from the supervisor core in your developer instructions");
         assert!(routes_to_core, "Codex startup must point triage at the resident core: {prompt}");
         for skill in ["cas-supervisor", "cas-codex-supervisor-checklist"] {

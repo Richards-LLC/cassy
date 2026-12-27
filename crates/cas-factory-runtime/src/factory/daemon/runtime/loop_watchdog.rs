@@ -152,7 +152,6 @@ pub enum LoopPhase {
     Refresh,
     Render,
     Idle,
-    // cas-ee9ab: the refresh tick's steps, so a slow tick names its cause.
     RefreshSpawnVerify,
     RefreshDirector,
     RefreshDelivery,

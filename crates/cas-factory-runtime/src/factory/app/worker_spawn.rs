@@ -215,7 +215,6 @@ impl WorkerSpawnPrep {
             admit_worker_spawn(&wt.worktree_path, min_free_gib)?;
             let git = GitOperations::new(wt.repo_root.clone());
 
-            // Check if worktree already exists on disk (reuse from previous session)
             if wt.worktree_path.exists() {
                 // STEP 2 (cas-5232): Hard-error — validate that the existing path is a
                 // *properly registered* git worktree on the expected branch before reusing
@@ -256,9 +255,6 @@ impl WorkerSpawnPrep {
                             "spawn prep: worktree validated on correct branch (reuse path)"
                         );
                     }
-                    // cas-d741: `task start` moves a worker onto its own task
-                    // lane, so a kept worktree is normally there. Reuse it in
-                    // place, keeping the lane, unless it is dirty or diverged.
                     Ok(actual_branch)
                         if crate::factory_isolation::own_task_branch_task_id(
                                 &self.worker_name,
@@ -326,7 +322,6 @@ impl WorkerSpawnPrep {
                 });
             }
 
-            // Create parent directory
             if let Some(parent) = wt.worktree_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -372,8 +367,6 @@ impl WorkerSpawnPrep {
                             error = %error,
                             "spawn prep: worker Cargo target seed skipped"
                         );
-                        // cas-3f93: a split scratch layout is an operator
-                        // misconfiguration, not a routine cache miss.
                         if error
                             .downcast_ref::<crate::factory_scratch::CrossFilesystemSeed>()
                             .is_some()
@@ -432,8 +425,6 @@ impl WorkerSpawnPrep {
                 isolated = false,
                 "spawn prep: non-isolated worker — sharing process cwd"
             );
-            // cas-10c8: a non-isolated worker shares the project's store; it
-            // is rooted there so Claude MCP isolation can provision it.
             let cas_root = crate::store::find_cas_root_from(&cwd).ok();
             Ok(WorkerSpawnResult {
                 worker_name: self.worker_name,

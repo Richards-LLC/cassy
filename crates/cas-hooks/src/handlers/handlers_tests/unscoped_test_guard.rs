@@ -27,7 +27,6 @@ fn deny_reason(out: &HookOutput) -> Option<String> {
 #[test]
 fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
     for command in [
-        // cas-b538: the shapes once rewritten to the capped runner are refused too.
         "cargo check -p cas --lib",
         "cargo check -p cas --tests > target/worker-check.log 2>&1 &",
         "cargo nextest run -p cas --lib -E 'test(one)'",
@@ -105,7 +104,6 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
         "make test-release-panic",
         "bash -c 'cargo check -p cas'",
         "sh -lc \"cd cas-cli && cargo test\"",
-        // cas-cd6b: a build inside a quoted substitution, backticks, `eval` or a heredoc expansion.
         "echo \"$(cargo build)\"",
         "x=\"$(cargo test -p cas)\"",
         "echo `cargo build`",
@@ -120,7 +118,6 @@ fn worker_rust_builds_are_denied_naming_the_assembly_rule() {
         let out = handle_pre_tool_use(&input(command, "worker"), None).expect("handler ok");
         let reason = deny_reason(&out).unwrap_or_else(|| panic!("expected deny for {command:?}"));
 
-        // cas-23114: the refusal routes to the capped runner the rule names.
         assert!(reason.contains("cas-4cbb") && reason.contains(cas_types::tool_contract::WORKER_TEST_RULE), "{reason}");
     }
     // The complete provider profile does not admit identity/build overrides.
@@ -197,7 +194,6 @@ fn worker_read_only_and_non_build_commands_are_not_denied() {
 
 #[test]
 fn supervisor_retains_full_suite_authority() {
-    // cas-803f: a supervisor's long run goes in the background (H-49).
     let mut request = input("cargo nextest run -p cas", "supervisor");
     request.tool_input = Some(serde_json::json!({"command": "cargo nextest run -p cas", "run_in_background": true}));
     let out = handle_pre_tool_use(&request, None)

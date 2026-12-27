@@ -289,8 +289,6 @@ fn digest_row(notices: &[QueuedPrompt], budget: usize) -> Option<String> {
 /// time). Surfacing only the pane name would leave every supervisor-addressed
 /// message — which is nearly all of them — invisible.
 fn recipient_aliases(input: &HookInput) -> Vec<String> {
-    // cas-3bf1 (GH #176): delegated to the shared resolver so this hook and the
-    // MCP `inbox_poll` can never again disagree about who a supervisor is.
     crate::harness_policy::inbox_aliases(
         &std::env::var("CAS_AGENT_NAME").unwrap_or_default(),
         crate::harness_policy::is_supervisor(input),
@@ -567,8 +565,6 @@ fn surface_factory_inbox_with_transport_delivery(
         surfacing,
         Surfacing::TurnStart | Surfacing::TurnPrompt { notes: true, .. }
     );
-    // cas-7ce4: read before this turn's drain, so only an earlier surfacing
-    // counts as "already shown".
     let already_shown = if notes {
         already_surfaced_envelopes(&*queue, turn_prompt.unwrap_or_default(), &aliases)
     } else {
@@ -579,7 +575,6 @@ fn surface_factory_inbox_with_transport_delivery(
     let mut withheld: Vec<i64> = Vec::new();
     let mut polled_unacked: Vec<i64> = Vec::new();
     let mut carried: Vec<QueuedPrompt> = Vec::new();
-    // cas-6ccb: a turn-start hook runs as its turn begins.
     let turn_started = chrono::Utc::now();
     let mut drain_failed = false;
     for alias in &aliases {
@@ -692,10 +687,6 @@ fn surface_factory_inbox_with_transport_delivery(
                 {
                     continue;
                 }
-                // cas-7aca: so is a row whose typed wake line started it.
-                // cas-582dd, cas-eb1d: except a peer supervisor's message or a
-                // fired reminder, whose body no wake line carries and no
-                // unnamed inbox_poll would show.
                 if turn_prompt.is_some_and(|prompt| prompt.contains(&crate::state_snapshot::wake_line(&row)))
                     && !first_body_required(&row)
                     && !needs_mail_preview(&row)
@@ -713,9 +704,6 @@ fn surface_factory_inbox_with_transport_delivery(
             }
         }
     }
-    // cas-bf890: the first surfacing of a turn folds every unread digest
-    // notice into one row. The daemon never transports these, so this is
-    // their only automatic path.
     let mut digest: Vec<QueuedPrompt> = Vec::new();
     if notes {
         for alias in &aliases {
@@ -779,7 +767,6 @@ fn surface_factory_inbox_with_transport_delivery(
             .filter(|id| !rows.iter().any(|row| row.id == *id))
             .collect();
         block_notes.extend(already_shown_note(&already_shown));
-        // cas-1f0c: the wake promised this turn the body or a reason.
         let withdrawn: Vec<i64> = withheld
             .iter()
             .copied()
@@ -787,8 +774,6 @@ fn surface_factory_inbox_with_transport_delivery(
             .collect();
         block_notes.extend(withdrawn_note(&withdrawn));
         block_notes.extend(over_budget_note(&over_budget, &*queue));
-        // cas-1f0c: a named row whose full body was re-sent as a Teams copy
-        // is not rendered here (the copy carries it).
         let sent_in_full: Vec<i64> = wake_ids
             .iter()
             .copied()
@@ -813,12 +798,6 @@ fn surface_factory_inbox_with_transport_delivery(
         );
     }
     if !rows.is_empty() {
-        // cas-3bf1 (GH #176): a surfacing retires the row for the WHOLE
-        // identity, not just the alias that happened to fetch it. Without
-        // this, a row drained under `warm-jaguar-96` keeps no receipt under
-        // `supervisor`, so the other reader re-injects it on a later turn —
-        // and the in-turn dedupe above only covers duplicates WITHIN one
-        // turn, never across them.
         crate::harness_policy::mirror_receipts_across_aliases_with_source(
             &*queue,
             &rows,
@@ -826,9 +805,6 @@ fn surface_factory_inbox_with_transport_delivery(
             cas_store::SurfacingSource::HookSurfaced,
         );
     }
-    // cas-bfef: those receipts say hook_surfaced, but a wake line is not the
-    // body. Mark them, so the first inbox_poll that renders the body reads as
-    // the first delivery. A repeat of a polled row had its body from that poll.
     let compact = crate::state_snapshot::enabled(input);
     for row in carried.iter().chain(rows.iter().filter(|row| {
         !preserve_body(row) && (
@@ -842,9 +818,6 @@ fn surface_factory_inbox_with_transport_delivery(
             }
         }
     }
-    // cas-bf890: peer-supervisor and operator rows lead the block.
-    // cas-062b: operator rows keep their send order; other lanes keep
-    // their delivery order.
     let supervisor_ids = supervisor_senders(cas_root, &rows);
     rows.sort_by_key(|row| {
         let lane = inbox_lane(row, &supervisor_ids, &aliases);

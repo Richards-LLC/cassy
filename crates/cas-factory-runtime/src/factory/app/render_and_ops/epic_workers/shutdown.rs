@@ -301,10 +301,6 @@ impl FactoryApp {
         force: bool,
         preserve_worktree: bool,
     ) -> anyhow::Result<(Vec<String>, Vec<String>)> {
-        // cas-00d5 (GH #1190, #1195): the daemon runs this inside a loop pass
-        // whose store-wait budget earlier work has often spent. Every store
-        // call below then failed fast, retirement bailed, and the worker kept
-        // running. The shutdown gets its own bounded budget instead.
         let _store_budget = cas_store::wait_budget::grant_waits_for(
             crate::factory::daemon::runtime::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
         );
@@ -460,9 +456,6 @@ impl FactoryApp {
         // SIGTERM when false), ensuring the full node→codex tree is terminated,
         // not just the direct PTY child that SIGHUP-on-drop would reach.
         let process_group = self.mux.pane_process_group_id(name);
-        // GH #1363: this runs on the daemon loop. A teardown that never
-        // returned here silenced the whole factory, so it runs off the loop
-        // and a stall is named instead.
         let teardown = self
             .mux
             .kill_worker_within(name, force, WORKER_TEARDOWN_DEADLINE)
@@ -522,7 +515,6 @@ impl FactoryApp {
             },
         );
 
-        // Remove from tracking
         self.worker_names.retain(|n| n != name);
 
         // Force a DB reload next refresh; relying only on mtime can miss rapid same-second writes.
@@ -530,10 +522,8 @@ impl FactoryApp {
         // Refresh director data immediately so UI shows updated state
         let _ = self.refresh_data();
 
-        // Update event detector
         self.remove_worker_from_event_detector_with_known_ids(name, &matching_agent_ids);
 
-        // Update pane grid for navigation
         self.pane_grid = PaneGrid::new(&self.worker_names, &self.supervisor_name, self.is_tabbed);
 
         // Ensure selected tab is still valid
@@ -870,16 +860,11 @@ impl FactoryApp {
     /// worktree reclaim check, which must not run inside the daemon loop's
     /// enforced PTY exchange (C6).
     pub fn mark_worker_crashed_in_memory(&mut self, name: &str) -> CrashCleanup {
-        // cas-58a3 review H1: the name stays reserved until its cleanup is
-        // applied (or abandoned), so no respawn shares its scope or worktree.
         *self.crash_cleanups_pending.entry(name.to_string()).or_default() += 1;
-        // Remove from worker tracking
         self.worker_names.retain(|n| n != name);
 
-        // Update event detector (suppresses future events from this worker)
         self.remove_worker_from_event_detector(name);
 
-        // Update pane grid for navigation
         self.pane_grid = PaneGrid::new(&self.worker_names, &self.supervisor_name, self.is_tabbed);
 
         // Ensure selected tab is still valid
@@ -947,8 +932,6 @@ impl FactoryApp {
                 if let Some(manager) = self.worktree_manager.as_mut() {
                     manager.forget_worker(name);
                 }
-                // cas-2879: removal kept commits that were on no remote;
-                // name every one so the next session can find them.
                 let detail = format!(
                     "Worker '{name}' worktree removed; {}",
                     rescued.iter().map(RescuedWork::describe).collect::<Vec<_>>().join("; ")

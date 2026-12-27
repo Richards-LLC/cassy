@@ -77,14 +77,6 @@ pub fn render_with_focus(
         return;
     }
 
-    // cas-6185c AC2: decide once whether this frame needs the unfocused
-    // live-epics overview data — either because nothing is focused, or
-    // because the focused epic fails the source-blind/existence check and
-    // `render_epic_progress` falls back to the overview below. Computing
-    // `unfocused_live_epic_groups` (which rebuilds the clone-heavy
-    // `tasks_by_epic()` grouping) exactly once here, instead of separately
-    // inside the sizing branch AND the render branch, is the fix — same
-    // pattern cas-eb7f already applied to the TASKS panel.
     let focused_epic_is_renderable = focused_epic_id.is_some_and(|id| {
         crate::factory::director::tasks::epic_is_renderable_source_blind(data, id)
             && data.epic_tasks.iter().any(|e| e.id == id)
@@ -146,7 +138,6 @@ pub fn render_with_focus(
     frame.render_widget(Paragraph::new(sep), chunks[chunk_idx]);
     chunk_idx += 1;
 
-    // Worker list
     render_worker_list(
         frame,
         chunks[chunk_idx],
@@ -157,7 +148,6 @@ pub fn render_with_focus(
     );
     chunk_idx += 1;
 
-    // Summary bar
     render_summary_bar(frame, chunks[chunk_idx], data, theme, supervisor_name);
 }
 
@@ -200,7 +190,6 @@ fn render_epic_progress(
         return;
     };
 
-    // Count tasks for this epic
     let in_progress_count = data
         .in_progress_tasks
         .iter()
@@ -505,7 +494,6 @@ fn render_worker_list(
             styles.text_primary
         };
 
-        // Build task info
         let current_task = agent_helpers::find_agent_in_progress_task(agent, data);
         let task_info = if let Some(task) = current_task {
             format!("▸ {} {}", task.id, task.title)
@@ -586,7 +574,6 @@ fn render_summary_bar(
     let styles = &theme.styles;
     let palette = &theme.palette;
 
-    // Count agent statuses
     let status_counts = agent_helpers::count_agent_statuses(&data.agents);
     let active = status_counts.active;
     let idle = status_counts.idle;
@@ -1170,7 +1157,6 @@ pub mod tests {
         );
     }
 
-    // --- cas-6185c: plan_unfocused_epic_rows / sizing-render agreement ---
 
     /// cas-6185c AC4: exhaustive coverage of the shared row-planning
     /// predicate, including the exact boundary that used to make sizing

@@ -431,17 +431,6 @@ pub fn test_worker_idle_awaiting_merge_close_rejected_survives_revalidate_and_na
         prompt.text
     );
 
-    // cas-e48f (deliberately updated from cas-ed6c's original assertion
-    // here, which expected `retract_worker`): a MERGE-REQUIRED alert's
-    // staleness is about THIS TASK's live merge state, not the named
-    // worker's assignment state — `worker_now_has_real_assignment`
-    // would wrongly retract a still-outstanding merge alert if the
-    // worker got reassigned elsewhere, and would wrongly PRESERVE a
-    // stale one if the merge landed with the worker still idle (the
-    // literal live incident cas-e48f fixes). It must now carry
-    // `retract_task` instead, and must NOT also carry `retract_worker`
-    // (a merge alert tagged with the worker-assignment predicate would
-    // silence itself for the wrong reason).
     assert_eq!(
         prompt.retract_task.as_deref(),
         Some("cas-1234"),

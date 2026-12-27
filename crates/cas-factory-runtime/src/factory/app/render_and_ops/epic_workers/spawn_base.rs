@@ -157,9 +157,6 @@ pub fn resolve_spawn_base(
         );
     }
     if let TaskBase::NoEpic { task_id, .. } = task_base {
-        // cas-d897 (GH #146): no epic means no epic history to inherit. The
-        // operator's pinned focus is about *their* current attention, not
-        // this task, and it is routinely a stale branch.
         return (
             trunk.to_string(),
             SpawnBaseSource::TaskWithoutEpic {
@@ -443,10 +440,6 @@ pub fn task_epic_base(
         );
     }
 
-    // cas-d22d (GH #625): a child created before the task-create inheritance
-    // fix can still carry the parent's default target (usually `main`). That
-    // is implicit epic scope, not an explicit task lane; let the live epic
-    // branch win while preserving distinct task targets below.
     let child_target_is_epic_default = !task_is_epic
         && cas_repo_facts::repo_context::default_child_work_target_from_epic(&task, &epic).is_some();
 

@@ -569,9 +569,6 @@ pub fn test_in_progress_epic_takes_priority_over_open_with_branch() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// cas-177f: terminal-status guard on TaskAssigned dispatch
-// ---------------------------------------------------------------------------
 
 /// A recently-closed task must not produce a fresh TaskAssigned event, even
 /// when an idle worker happens to appear on the same refresh tick. This is
@@ -925,9 +922,6 @@ pub fn test_closed_task_with_stale_assignee_not_redispatched() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// cas-55dc: TaskCompleted edge-trigger + state-guard
-// ---------------------------------------------------------------------------
 
 /// Regression for cas-55dc facet A: TaskCompleted must fire at most ONCE per
 /// genuine completion, never re-fire on active-set churn/oscillation.

@@ -220,52 +220,17 @@ impl FactoryApp {
             worker_waits,
         } = inputs;
         let session_progress = session_progress.unwrap_or_default();
-        // cas-223f review M3: revalidation joins the fresh read's store facts
-        // with the latest git evidence. It never falls back to cached facts.
         let evidence = facts
             .as_ref()
             .map(|facts| delivery_evidence::combine(facts, &self.git_evidence.git));
-        // cas-ae6d (GH #100): the instant the snapshot backing a "no
-        // dispatchable tasks" claim was actually read. That claim is counted
-        // from `director_data` (session/epic-scoped — see the comment on
-        // `dispatchable_ready_count`'s call site), which is reloaded only on a
-        // `db_changed` tick, so this is deliberately NOT `Utc::now()`: stamping
-        // render time would assert a freshness the data may not have.
         let snapshot_at = self.director_data_loaded_at;
         let delivery_state_is_authoritative = loaded_data.is_ok();
-        // cas-223f review round 2, M3: revalidation never decides from the
-        // cache. The daemon retries a failed fresh read first; when it keeps
-        // failing, every event is delivered as detected: no event is
-        // filtered, no merge alert is checked for freshness and no inbox
-        // sweep runs.
-        //
-        // cas-3b16 (C2 review round 3, L-a/L-b): the prompts are then
-        // rendered from the cached snapshot, the latest one applied. It is
-        // never older than the snapshot an event was detected from and can be
-        // newer (a director snapshot may apply between a failed read and its
-        // retry). Rendering still drops a prompt whose own claim that snapshot
-        // contradicts; these are the only decisions the cache makes:
-        // - `TaskCompleted`: the prompt says the task is Open again. A task
-        //   the cache shows in progress or gone has no true prompt to send;
-        //   its close notice is the lifecycle relay's (GH #1124).
-        // - `EpicAllSubtasksClosed`: the prompt says every subtask is closed,
-        //   which a reopened subtask in the cache disproves (it would be false
-        //   advice to close the epic).
-        // - `WorkerIdle` with a task, `WorkerStalled` and `AgentRegistered`:
-        //   the live-session and already-busy guards, which read the
-        //   session-scoped panel data (`director_data`) on every path, fresh
-        //   read or not.
-        // `WorkerIdle` without a task never reaches rendering here (the
-        // durable attention relay delivers it below), so its busy-worker
-        // guard does not apply on this path.
         let unfiltered_data = loaded_data.unwrap_or_else(|_| self.unfiltered_director_data.clone());
         let merge_now = self.merge_alert_retries.clock();
         for event in events {
             self.merge_alert_retries.remember(event, merge_now);
         }
 
-        // cas-9fff: pass session-focused epic so EpicAllSubtasksClosed can
-        // use session-affinity routing (not just epic_verification_owner).
         let focused_epic_id = self.current_epic_id.clone();
         let delivery_events: Vec<DirectorEvent> = events
             .iter()
@@ -275,23 +240,11 @@ impl FactoryApp {
                 {
                     return None;
                 }
-                // cas-c926: a supervisor hold covers every WorkerIdle relay,
-                // not just the detector's idle streak. The merge-alert retry
-                // re-emits a remembered WorkerIdle each minute without that
-                // gate, and revalidation then rebinds it to the worker's live
-                // lease, so a held worker kept getting "pending delivery"
-                // relays until release_worker.
-                // cas-fcd5b (GH #1693): a worker being recycled is not idle;
-                // its replacement starts a fresh episode once it registers.
                 if let DirectorEvent::WorkerIdle { worker, .. } = event
                     && (self.event_detector.is_worker_held(worker) || recycling_workers.contains(worker))
                 {
                     return None;
                 }
-                // cas-06ca / cas-223f: an unavailable store snapshot is
-                // uncertainty, never positive evidence that an event is
-                // stale. Preserve every event rather than suppressing it
-                // against cached data that may itself be out of date.
                 if !delivery_state_is_authoritative {
                     return Some(event.clone());
                 }
@@ -335,8 +288,6 @@ impl FactoryApp {
             })
             .collect();
 
-        // cas-979c: an idle-factory wake that did not survive delivery never
-        // reached the supervisor, so it must not keep its ready-set key.
         let is_idle_wake = DirectorEvent::is_idle_factory_wake;
         if events.iter().any(is_idle_wake) && !delivery_events.iter().any(is_idle_wake) {
             self.release_undelivered_idle_wake();
@@ -382,11 +333,6 @@ impl FactoryApp {
             if let DirectorEvent::WorkerIdle { active_task: Some(task), .. } = event
                 && active_ready_ids.contains(&task.task_id)
             { continue; }
-            // cas-d4ae: taskless idle and escalated stall events are factory
-            // health incidents, not ordinary one-shot director chatter.  The
-            // daemon persists and wakes the owning supervisor through its
-            // durable attention relay below.  Do not also generate the old
-            // direct prompt or one incident would reach the supervisor twice.
             if matches!(
                 event,
                 DirectorEvent::WorkerIdle {
@@ -407,8 +353,6 @@ impl FactoryApp {
             } else { None };
             let merge_alert_evidence = ready.as_ref().map(|ready| &ready.evidence);
 
-            // cas-dc1b: worker-facing tool names come from the recipient
-            // worker's harness, not the session-wide spawn default.
             let worker_cli = crate::factory::director::recipient_worker_cli(event, self.worker_cli, |w| {
                 self.harness_for(w)
             });
@@ -425,10 +369,6 @@ impl FactoryApp {
                 snapshot_at,
             ) {
                 if let DirectorEvent::WorkerIdle { worker, .. } = event {
-                    // cas-223f: observed off the loop beside the delivery read
-                    // (cas-3b16: on the blocking lane). A worker it could not
-                    // observe is uncertain, and an uncertain prompt is
-                    // delivered; it is never observed here, on the loop.
                     let observation = idle_liveness.get(worker).cloned().flatten();
                     if let Some(observation) = observation {
                         if !crate::factory::director::apply_idle_liveness(&mut prompt, worker, &observation)
@@ -536,9 +476,6 @@ impl FactoryApp {
     /// work on every refresh. Removed rather than kept as a second,
     /// drift-prone prompt-generation path (cas-627f).
     pub fn refresh_data(&mut self) -> anyhow::Result<Vec<DirectorEvent>> {
-        // cas-ee9ab: the daemon loop runs the read on a background thread
-        // (`DirectorRefreshRequest::read`) and applies it on a later pass.
-        // Other callers read and apply in one go.
         let load = self
             .director_refresh_request()
             .read(self.director_stores.as_ref());
@@ -592,14 +529,9 @@ impl FactoryApp {
         use cas_store::ReminderStatus;
 
         let session = self.factory_session.as_deref()?;
-        // cas-3b16: the session metadata arrived with the snapshot job; this
-        // only looks it up. The tracker this process last computed wins over
-        // the file, whose write may not have landed yet.
         let (last_call, file_tracker) = self.session_progress.progress.clone()?;
         let mut tracker = self.supervisor_stall_tracker.clone().unwrap_or(file_tracker);
         let before = tracker.clone();
-        // cas-223f: the git, CI and task-store evidence arrived with the
-        // snapshot; this only looks it up.
         let evidence = delivery_evidence::combine(&self.parked_facts, &self.git_evidence.git);
         let actionable = if self.session_progress.awaiting_operator {
             None
@@ -688,13 +620,11 @@ impl FactoryApp {
             || *actionable_idle_secs < self.supervisor_stall_after_secs.max(60) {
             return false;
         }
-        // cas-979c: the relay would drop it; the caller releases its key.
         if session_progress.idle_wake_blocked
             && matches!(next_step, crate::factory::director::SupervisorActionableState::IdleFactoryReadyWork { .. })
         {
             return false;
         }
-        // cas-3b16: read with the fresh delivery read, off the loop.
         let Some((last_call, _)) = session_progress.progress.clone() else {
             return false;
         };
@@ -753,8 +683,6 @@ impl FactoryApp {
                 _ => true,
             }
         })
-        // cas-2f10: beside a crown holder, idle ready work still wakes this
-        // supervisor, sent to the holder for a share.
         .map(|state| match state {
             crate::factory::director::SupervisorActionableState::IdleFactoryReadyWork { tasks, .. } => {
                 crate::factory::director::SupervisorActionableState::IdleFactoryReadyWork {
@@ -762,7 +690,6 @@ impl FactoryApp {
                     crown_holder: session_progress.crown_peer.clone(),
                 }
             }
-            // cas-25ad: merges into trunk are the crown holder's (G-177).
             other => match &session_progress.crown_peer {
                 Some(holder) => crate::factory::director::beside_crown(other, holder, &session_progress.crown_merges),
                 None => other,

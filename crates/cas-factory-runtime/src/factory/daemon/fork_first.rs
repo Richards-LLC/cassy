@@ -136,7 +136,6 @@ pub fn fork_first_daemon(
                 libc::dup2(log_fd, 2); // stderr
             }
 
-            // Set up tracing
             let trace_path = daemon_trace_log_path(&session_name);
             let trace_file = super::process::open_log_file_truncate(&trace_path)?;
             let subscriber = tracing_subscriber::fmt()
@@ -221,14 +220,12 @@ impl DaemonInitPhase {
 
         tracing::info!("Parent connected, starting initialization");
 
-        // Step 1: Loading configuration
         self.send_progress("Loading configuration", 1, 6, false)?;
         let cas_dir = find_cas_root()?;
         // The worker route is fixed for this session now, not read live at each spawn.
         cas_mux::gateway::pin_at_start(&cas_dir);
         self.send_progress("Loading configuration", 1, 6, true)?;
 
-        // Step 2: Setting up worktree manager
         self.send_progress("Setting up worktree manager", 2, 6, false)?;
         // Determine worktree root: CLI flag > config file > default
         let worktree_root = self
@@ -236,7 +233,6 @@ impl DaemonInitPhase {
             .worktree_root
             .clone()
             .unwrap_or_else(|| {
-                // Load config and use worktrees.base_path if set
                 let config = Config::load(&cas_dir).unwrap_or_default();
                 config
                     .worktrees()
@@ -260,7 +256,6 @@ impl DaemonInitPhase {
         };
         self.send_progress("Setting up worktree manager", 2, 6, true)?;
 
-        // Step 3: Loading Cassy data
         self.send_progress("Loading Cassy data", 3, 6, false)?;
         let director_data = DirectorData::load_for_project(
             &cas_dir,
@@ -309,7 +304,6 @@ impl DaemonInitPhase {
         };
         self.send_progress("Loading Cassy data", 3, 6, true)?;
 
-        // Step 4: Preparing worker directories
         self.send_progress("Preparing worker directories", 4, 6, false)?;
         let mut worker_cwds = HashMap::new();
         if let Some(ref mut manager) = worktree_manager {
@@ -322,12 +316,10 @@ impl DaemonInitPhase {
         }
         self.send_progress("Preparing worker directories", 4, 6, true)?;
 
-        // Step 5: Clean up stale agents from previous sessions
         self.send_progress("Cleaning up stale agents", 5, 6, false)?;
         if let Ok(agent_store) = open_agent_store(&cas_dir) {
             if let Ok(agents) = AgentStore::list(&*agent_store, None) {
                 for agent in agents {
-                    // Only check agents that appear active/idle
                     if agent.status == cas_types::AgentStatus::Active
                         || agent.status == cas_types::AgentStatus::Idle
                     {
@@ -376,7 +368,6 @@ impl DaemonInitPhase {
                 )
             };
 
-        // Build mux config
         let mux_config = MuxConfig {
             cwd: self.factory_config.cwd.clone(),
             cas_root: Some(cas_dir.clone()),
@@ -398,12 +389,10 @@ impl DaemonInitPhase {
             resolved_worker_specs: self.factory_config.resolved_worker_specs.clone(),
         };
 
-        // Send supervisor progress (clone to avoid borrow conflicts)
         let supervisor_name = self.supervisor_name.clone();
         let worker_host = self.factory_config.worker_host.is_some();
         if !worker_host { self.send_agent_progress(&supervisor_name, true, 0.0, false)?; }
 
-        // Create mux - this spawns the selected agent PTYs.
         let mut mux = if worker_host { Mux::worker_host(mux_config)? } else { Mux::factory(mux_config)? };
         if !worker_host { mux.focus(&supervisor_name); }
         if !worker_host { crate::timings::launch_mark(&self.session_name, "harness_boot"); }
@@ -420,7 +409,6 @@ impl DaemonInitPhase {
 
         self.send_progress("Spawning agents", 6, 6, true)?;
 
-        // Create the FactoryApp (clone configs that don't implement Copy)
         let mut app = FactoryApp::from_init_result(
             cas_dir,
             mux,
@@ -449,10 +437,8 @@ impl DaemonInitPhase {
         let gui_listener = bind_factory_socket(&gui_sock_path)?;
         gui_listener.set_nonblocking(true)?;
 
-        // Remove orphaned team directories from previous crashed sessions
         super::runtime::teams::TeamsManager::cleanup_orphans();
 
-        // Initialize native Agent Teams for inter-agent messaging.
         let teams = if worker_host { None } else {
             let tm = super::runtime::teams::TeamsManager::new(&self.session_name);
             let worker_cwds: std::collections::HashMap<String, std::path::PathBuf> = app
@@ -491,7 +477,6 @@ impl DaemonInitPhase {
             tracing::warn!(error = %format!("{error:#}"), "factory provisioner pin unavailable");
         }
 
-        // Save session metadata (after teams init so team_name is included)
         let session_manager = SessionManager::new();
         let project_dir = self.factory_config.cwd.to_string_lossy().to_string();
         let mut metadata = create_metadata(
@@ -515,7 +500,6 @@ impl DaemonInitPhase {
         // Give boot screen client time to receive InitComplete before we close the socket.
         std::thread::sleep(std::time::Duration::from_millis(100));
 
-        // Close the init client (boot screen connection).
         if let Some(stream) = self.init_client.take() {
             drop(stream);
         }

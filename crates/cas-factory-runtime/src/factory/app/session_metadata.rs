@@ -205,8 +205,6 @@ pub fn stall_session_progress_named(
             cas_review_facts::assembly_proof::assembly_proof_line(&epic.notes).is_some()
         })
         .map(|epic| epic.id);
-    // cas-bff7: standby wakes the pane for lifecycle rows, and a stall relay
-    // is one, so the stall check itself must stand down.
     progress.awaiting_operator = crate::factory_standby::active(cas_dir, session)
         || crate::store::open_prompt_queue_store(cas_dir)
             .ok()

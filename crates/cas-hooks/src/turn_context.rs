@@ -366,7 +366,6 @@ pub(crate) fn fallback_context_within(
     let Some(mut receipt) = Receipt::open(root, &input.session_id) else { return snapshot; };
     let mut parts = Vec::new();
     let mut changed = false;
-    // cas-1f0c: one render budget for every block this output carries.
     let mut budget = super::handlers::handlers_middle::factory_inbox::hook_body_budget(reserved);
 
     // cas-1f0c: the rows this turn's own prompt names come first, and before
@@ -378,8 +377,6 @@ pub(crate) fn fallback_context_within(
     if let Some((key, prompt, started_at)) = &turn {
         let first_boundary = !receipt.state.delivered.contains(key);
         let pending = names_wake_pointer(prompt) && !receipt.state.pointers_resolved.contains(key);
-        // cas-6ccb: this turn's polled-but-unacknowledged rows go in the
-        // same block, so a row gets one note.
         let polled_before = (*started_at).filter(|_| !receipt.state.polled_checked.contains(key));
         if (first_boundary || pending)
             && let Some(outcome) =
@@ -409,9 +406,6 @@ pub(crate) fn fallback_context_within(
         changed = true;
     }
 
-    // GH #1924: inclusive. Mail committed after the query but stamped in its
-    // millisecond equals the cursor; re-checking is safe because the store's
-    // receipts never show a row twice.
     if let Some(signal) = signal
         && signal >= receipt.state.mail_checked_at
     {
@@ -419,8 +413,6 @@ pub(crate) fn fallback_context_within(
         // this cursor only after every selected body fits; otherwise the next
         // tool boundary must retry the overflow even without another enqueue.
         let checked_at = chrono::Utc::now().timestamp_millis();
-        // cas-a1ed: deep in a long turn its first line is outside the tail;
-        // look further back before checking mail without a turn.
         let deep;
         let turn_for_mail = if turn.is_some() {
             turn.as_ref()
@@ -450,7 +442,6 @@ pub(crate) fn fallback_context_within(
     if let Some((key, prompt, _)) = &turn
         && !receipt.state.delivered.contains(key)
     {
-        // cas-7bfa: a teammate-message turn is a delivery; record it once.
         super::handlers::handlers_middle::factory_inbox::record_turn_prompt_envelopes(
             root, input, prompt,
         );
@@ -458,8 +449,6 @@ pub(crate) fn fallback_context_within(
         receipt.state.silent_prompts = receipt.state.silent_prompts.saturating_add(1);
         changed = true;
     }
-    // cas-1f0c: a failed save must not drop mail that is already receipted;
-    // the turn is then simply re-examined at the next tool call.
     if changed && receipt.save().is_none() {
         tracing::warn!(
             target: "cas::coordination",

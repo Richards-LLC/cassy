@@ -106,8 +106,6 @@ impl FactoryDaemon {
 
     /// Process prompt queue
     pub async fn process_prompt_queue(&mut self) -> anyhow::Result<()> {
-        // cas-786a6: urgent injects whose pane has settled type their payload
-        // and apply their outcome; none is awaited inline.
         self.advance_urgent_injects().await;
         self.refresh_pane_quiet_samples();
         self.retry_ready_inline_rows();
@@ -115,8 +113,6 @@ impl FactoryDaemon {
             return Ok(());
         };
         let result = self.deliver_queue_selection(selection).await;
-        // cas-d2a2 (spec §4.5): queue the settling stamp of every inject this
-        // pass made; it lands after that row's other stamps.
         let cas_dir = self.app.cas_dir().to_path_buf();
         self.queue_jobs.settle_injects(&cas_dir);
         self.queue_jobs.apply_completions();
@@ -255,20 +251,14 @@ impl FactoryDaemon {
             self.urgent_wake_probes.retain(|_, probe| probe.pane != *name && probe.target != *name);
         }
 
-        // cas-45c4 (GH #102): advance every pane's quiet streak once per poll,
-        // before any delivery decision reads it.
         super::super::loop_watchdog::mark(super::super::loop_watchdog::Step::prompt_queue("prompt queue: probes"));
         self.refresh_pane_quiet_samples();
 
-        // cas-ac7e (GH #130): settle urgent wake probes before anything else
-        // selects a row, so an urgent row is consumed the moment its pane
-        // proves it took the turn — and never before.
         self.resolve_urgent_wake_probes();
         self.resolve_normal_delivery_probes(queue.as_ref()).await;
         super::super::loop_watchdog::mark(super::super::loop_watchdog::Step::prompt_queue("prompt queue: commander mirror"));
         if self.last_commander_mirror_scan.is_none_or(|last| last.elapsed() >= Duration::from_secs(1)) {
             self.last_commander_mirror_scan = Some(std::time::Instant::now());
-            // cas-d2a2: transcript reads and mirror writes run as a job.
             let cas_dir = self.app.cas_dir().to_path_buf();
             let project_path = self.app.project_path().to_path_buf();
             let session_name = self.session_name.clone();
@@ -293,9 +283,6 @@ impl FactoryDaemon {
         let registered_session_agents =
             registered_prompt_sweep_agents(&registered_agents, &self.session_name);
 
-        // Build target list: this session's supervisor + workers + "all_workers".
-        // This prevents us from consuming messages meant for a different factory
-        // session running in the same project directory.
         let supervisor_name = self.app.supervisor_name().to_string();
         if let Some(supervisor) = registered_agents
             .iter()
@@ -331,12 +318,6 @@ impl FactoryDaemon {
         if !prompts.is_empty() {
             tracing::info!("Processing {} prompts from queue", prompts.len());
 
-            // cas-f9e8 telemetry: record the wait each message spent in the
-            // queue before the daemon picked it up. The gap between `now`
-            // and `queued.created_at` is the queue→deliver latency, which
-            // is what the P99 SLO targets. Logged at debug; enable via
-            // `RUST_LOG=cas::coordination=debug`. QueueSelect already stamped
-            // selected_at (cas-2c5f) in the selecting transaction.
             let now = chrono::Utc::now();
             for queued in &prompts {
                 let wait_ms = (now - queued.created_at).num_milliseconds();
@@ -362,11 +343,6 @@ impl FactoryDaemon {
         self.stall_nudge_gate_checks.retain(|_, (next, _, _)| next.elapsed().as_secs() < 300);
         for selected in prompts {
             super::super::loop_watchdog::mark(super::super::loop_watchdog::Step::prompt_queue("prompt queue: row"));
-            // cas-786a6 (H3): the row is decided from the QueueSelect
-            // snapshot. The fresh check of review round 1, H2 (QA retarget,
-            // re-read, transport claim) runs as the `ClaimForInject` job just
-            // before transport, and the row is injected only on a later pass
-            // once that claim came back.
             let queued = selected;
             if queued.processed_at.is_some() { continue; }
             if cas_store::project_hold::is_action_relay(&queued.prompt)
@@ -404,7 +380,6 @@ impl FactoryDaemon {
             // cas-4272: a row whose terminal or delivered stamp has not landed
             // is settled already, even if the re-read still shows it pending.
             if self.queue_jobs.in_flight().holds_row(queued.id)
-                // cas-786a6: an urgent inject of this row is still settling.
                 || self.urgent_injects.holds_row(queued.id)
                 || self.queue_jobs.row_settling(queued.id, Instant::now())
                 || selection_submitted_at
@@ -429,10 +404,8 @@ impl FactoryDaemon {
                 );
                 continue;
             }
-            // cas-786a6: the roster QueueSelect read for this batch.
             let current_agents = &registered_agents;
             if worker_recipient_shut_down(&queued.target, &self.dead_workers, self.app.worker_names(), current_agents, &replacement_workers) {
-                // cas-786a6 (L4): a QueueStamp on the writer.
                 self.queue_jobs.stamp(
                     self.app.cas_dir(),
                     queued.id,
@@ -446,11 +419,6 @@ impl FactoryDaemon {
                 continue;
             }
             let target = &queued.target;
-            // cas-d9a8: resolve the row's server-stamped sender ONCE per row.
-            // Every wake question below — is this a wake signal at all, may it
-            // fire now, must the row stay pending until it does — is answered
-            // from this value, never from `queued.source`, which the caller
-            // sets.
             let wake_sender = self.wake_sender_for(queued.origin.as_ref());
             let lifecycle_progress = (queued.target == "supervisor" || queued.target == supervisor_name)
                 && Self::supervisor_wake_class(&wake_sender, &supervisor_name, &queued.source, &queued.prompt)
@@ -484,8 +452,6 @@ impl FactoryDaemon {
                 };
                 match self.deliver_context_reset(&target).await {
                     super::super::delivery::ContextResetDelivery::Started(ticket) => {
-                        // cas-786a6: the command is typed after the settle,
-                        // on a later pass; its bookkeeping happens then.
                         self.urgent_injects.owners.insert(
                             ticket,
                             super::super::inject_commands::UrgentInject::ContextReset {
@@ -505,22 +471,8 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // cas-bc8c: structured transition prompts are only actionable
-            // while the state they describe is still current. Revalidate at
-            // the last shared point before inbox/PTY transport, after any
-            // queue delay. Ordinary free-form messages have no envelope and
-            // deliberately bypass this block unchanged.
-            // cas-6eab (GH #61): tags the row so an unread merge request can
-            // still be retracted from the supervisor's inbox if the merge
-            // lands after this delivery. `None` for every other message.
             let mut merge_request_task: Option<String> = None;
-            // cas-e3be (GH #260): the target branch can move while a merge
-            // request waits in the durable queue. Keep the worker's prose,
-            // but replace the envelope's enqueue-time target tip with the
-            // ref resolved at this pop/injection point.
             let mut prompt_with_instructions = queued.prompt.clone();
-            // cas-7aca: a body re-rendered below no longer matches the stored
-            // copy a wake line points at, so it is delivered whole.
             let mut body_rerendered = false;
 
             if let Some(ready) = facts.director_ready.as_ref() {
@@ -556,10 +508,6 @@ impl FactoryDaemon {
                     merge_request_moot_guidance, merge_request_request_changes_guidance,
                 };
 
-                // cas-786a6 (H3): the task and the live git decision were read
-                // by QueueSelect for this row (cas-6eab: against the branch the
-                // REQUEST names; cas-b17c: the tip resolved live), so control
-                // decides without a store or a git call.
                 let (task, git) = facts.merge_request.clone().unwrap_or((
                     None,
                     crate::prompt_revalidation::MergeRequestDecision::Unverifiable,
@@ -636,10 +584,6 @@ impl FactoryDaemon {
                         "cas-6eab: withholding a merge request whose premise no longer holds; \
                          notifying the worker instead"
                     );
-                    // cas-0147 (GH #167): a withdrawal, not idle-noise
-                    // suppression. cas-786a6: one QueueStamp tells the worker
-                    // and then supersedes the row; if the guidance cannot be
-                    // queued the row stays pending and is decided again.
                     self.queue_jobs.stamp(
                         self.app.cas_dir(),
                         queued.id,
@@ -663,18 +607,7 @@ impl FactoryDaemon {
                 use crate::prompt_revalidation::{
                     LifecyclePromptDecision, LifecycleStaleOutcome, lifecycle_stale_outcome,
                 };
-                // cas-7787: what counts as "the recipient got it" for a row
-                // that is still in the queue. A row the daemon transported is
-                // stamped `transport_delivered_at` + `processed_at` by
-                // `mark_transport_delivered`, so it is no longer selectable
-                // and cannot reach this check at all — every row that does is
-                // by construction untransported. The one exception worth
-                // honouring is an explicit `message_ack`: the recipient told
-                // us it read the notification even though the delivery loop
-                // never got to consume the row, and reporting that as a lost
-                // relay would be a false alarm.
                 let queued_row_was_transported = queued.acked_at.is_some();
-                // cas-786a6 (H3): read by QueueSelect for this row.
                 let decision = match task_read {
                     LifecycleTaskRead::Found(task) => crate::prompt_revalidation::revalidate_lifecycle_prompt_against_task(
                         &queued.prompt,
@@ -692,10 +625,6 @@ impl FactoryDaemon {
                         LifecyclePromptDecision::Deliver
                     }
                 };
-                // cas-7787 (GH #160): staleness decides the PAYLOAD's fate;
-                // it must not also decide whether a failed delivery is worth
-                // mentioning. A wake-eligible relay that expires having never
-                // reached the supervisor is the exact silence this fixes.
                 match lifecycle_stale_outcome(
                     &decision,
                     Self::row_is_supervisor_wake(
@@ -708,12 +637,6 @@ impl FactoryDaemon {
                 ) {
                     LifecycleStaleOutcome::Deliver => {}
                     LifecycleStaleOutcome::SuppressDelivered { .. } => {
-                        // cas-0147 (GH #167): this branch produced ALL 397
-                        // `suppressed_idle` rows in the live queue and every
-                        // one of them was a supervisor signal, not idle
-                        // chatter. The name is now the honest one, and the
-                        // detail says which task moved on — a terminal row has
-                        // to be answerable for itself.
                         self.queue_jobs.stamp(
                             self.app.cas_dir(),
                             queued.id,
@@ -766,13 +689,6 @@ impl FactoryDaemon {
                 }
             }
 
-            // cas-8aee/cas-7c1a (GH #336/#756): assignment and spawn-intro
-            // prompts carry a `task start` imperative. They can wait in the
-            // durable queue while the task moves through InProgress,
-            // AwaitingMerge, or a terminal state, so inspect live task state at
-            // this final shared transport boundary instead of injecting stale
-            // work. Unreadable/missing tasks fail open.
-            // cas-786a6 (H3): read by QueueSelect for this row.
             if let Some((task_id, status)) = facts.assignment_stale.clone() {
                 let detail = format!(
                     "withdrawn before transport: assignment for {task_id} is stale because the task is {}",
@@ -815,10 +731,6 @@ impl FactoryDaemon {
                     .is_some_and(|(next, prior, _)| now < *next && signature == *prior) {
                     continue;
                 }
-                // Task validity precedes the busy hold: closed/reassigned work
-                // withdraws its alarm instead of spending and parking a wake budget.
-                // cas-786a6 (H3): both premise checks were read by QueueSelect;
-                // a withdrawal is a QueueStamp.
                 let nudge_read = facts.stall_nudge.clone().unwrap_or(StallNudgeRead {
                     stale_task: Ok(false),
                     resumed: Ok(false),
@@ -844,10 +756,6 @@ impl FactoryDaemon {
                 }
                 let pane = self.prepared_pane_wake_state(&queued.target);
                 if let Some(reason) = pane.veto_for_active_looking_recipient() {
-                    // cas-d5ab review H1: the stall nudge's own decline is never
-                    // activity, or the nudge would withdraw itself.
-                    // cas-786a6 (L4): QueueStamps; the count comes from the
-                    // selection snapshot.
                     self.queue_jobs.stamp(
                         self.app.cas_dir(),
                         queued.id,
@@ -912,10 +820,6 @@ impl FactoryDaemon {
             let inbox_source =
                 self.inbox_source_name(&queued.source, &worker_names, &supervisor_name);
 
-            // cas-4a27 (GH #334): preserve the durable queue facts at the
-            // last shared delivery boundary. In particular, a task brief that
-            // was queued at spawn but reaches the worker after a supervisor
-            // reply must read as old spawn boilerplate, not a fresh reassignment.
             let supervisor_label = (target == "supervisor" || target == self.app.supervisor_name())
                 .then(|| {
                     cas_notices::provenance::inbox_lane(&queued, &supervisor_senders, &supervisor_aliases).label()
@@ -943,15 +847,8 @@ impl FactoryDaemon {
             // is neither re-written nor consumed: it stays pending and retries a
             // PTY-nudge-only wake on the cadence below.
             let mut nudge_only = false;
-            // cas-366b: our earlier copy is still unread, so this pass's
-            // inbox write is a content-dedup no-op.
             let mut prior_copy_unread = false;
-            // cas-5c50 (GH #166): set when this pass observed the row as
-            // drained-but-unsurfaced; the log line is emitted only if the
-            // re-nudge cadence gate then actually grants a re-offer, so the
-            // line count is O(retries) and not O(poll ticks).
             let mut announce_drain_unsurfaced = false;
-            // cas-979e: a re-nudge Deliver grant, spent at transport admission.
             let mut renudge_granted = false;
             let pane_target = if target == "supervisor" {
                 self.app.supervisor_name()
@@ -964,8 +861,6 @@ impl FactoryDaemon {
                     self.app.harness_for(pane_target),
                     true,
                 ) == super::super::delivery::DeliveryChannel::TeamsInbox;
-            // GH #1231: bounded supervisor events have one delivery path.
-            // Preserve already-held legacy copies until their recovery settles.
             let batch_body = facts.message_batch.iter().fold(prompt_with_instructions.clone(), |mut body, member| {
                 body.push_str(&batch_member_body(member));
                 body
@@ -995,7 +890,6 @@ impl FactoryDaemon {
                 && super::super::delivery::choose_channel(
                     self.app.harness_for(pane_target), self.teams.is_some(),
                 ) == super::super::delivery::DeliveryChannel::Pty;
-            // cas-786a6 (H3): the durable marker, read by QueueSelect.
             let durable_deferred_inbox = claude_inbox_target && facts.deferred_inbox.is_some();
             let deferred_inbox_recorded =
                 self.inbox_deferred_writes.contains_key(&queued.id) || durable_deferred_inbox;
@@ -1119,16 +1013,6 @@ impl FactoryDaemon {
                     // try a PTY nudge — the only channel that creates a turn for
                     // a Claude teammate parked at its prompt.
                     nudge_only = true;
-                    // cas-5c50 (GH #166): the announcement is DEFERRED to the
-                    // cadence gate below rather than emitted here. This arm is
-                    // re-entered on every ~100ms poll for as long as the row
-                    // stays drained-but-unsurfaced, so logging at this point
-                    // describes a poll tick, not a re-nudge — and the gate
-                    // immediately below usually declines the re-nudge. Message
-                    // 7953 wrote 16,604 identical lines in 30 flat minutes
-                    // (~9.2/s, terminated only by daemon shutdown) that way.
-                    // It is emitted on the gate's `LifecycleRedelivery::Deliver`
-                    // arm instead — grep `announce_drain_unsurfaced`.
                     announce_drain_unsurfaced = true;
                 }
                 DeferredInboxOutcome::Deliver => {}
@@ -1141,14 +1025,6 @@ impl FactoryDaemon {
             let claude_redelivery_applies = claude_inbox_target && deferred_inbox_recorded;
             if claude_redelivery_applies {
                 let (attempts, last_attempt) = facts.wake_gate.unwrap_or((0, None));
-                // cas-913c: a declined wake waits for the busy turn to END
-                // instead of spending its bounded budget on re-offers the
-                // still-busy pane is certain to refuse. Three such refusals
-                // used to mark the row undelivered, so a worker in a long turn
-                // never got the message at all.
-                // cas-5129: a busy or still-booting recipient keeps the
-                // budget; only a silent long turn or an unreachable worker
-                // spends it and reaches the supervisor.
                 let turn_aware = if self.prepared_tool_call_evidence(pane_target) == ToolCallEvidence::InFlight {
                     TurnAwareRetry::Wait
                 } else {
@@ -1173,11 +1049,6 @@ impl FactoryDaemon {
                     );
                 }
                 let decision = match turn_aware {
-                    // cas-d1659: a spent budget stays parked whatever the
-                    // turn state. Without this a busy recipient's recheck
-                    // fell into the cooldown below, which re-labels the row
-                    // and re-polls it every tick instead of waiting for the
-                    // recipient's next turn.
                     _ if queued.acked_at.is_none()
                         && attempts >= CLAUDE_REDELIVERY_MAX_ATTEMPTS =>
                     {
@@ -1202,7 +1073,6 @@ impl FactoryDaemon {
                 match decision {
                     ClaudeRedelivery::Deliver => {}
                     ClaudeRedelivery::Cooldown => {
-                        // cas-d2a2: a QueueStamp on the writer; the pass moves on.
                         let pending_detail: Option<&str> =
                             Some(
                                 "Claude inbox redelivery cooldown — exponential spacing protects the worker context",
@@ -1229,7 +1099,6 @@ impl FactoryDaemon {
                         continue;
                     }
                     ClaudeRedelivery::StopUndelivered => {
-                        // cas-d1659: stop waking, keep the message.
                         let pane_target = pane_target.to_string();
                         self.park_wake_starved_row(
                                     &queued,
@@ -1242,19 +1111,6 @@ impl FactoryDaemon {
                 }
             }
 
-            // cas-d732 (GH #119): a lifecycle row is deliberately not consumed
-            // until it wakes the pane (cas-f02b), so on a 100ms poll it would
-            // otherwise be re-written and re-nudged ten times a second — the
-            // reported storm of byte-identical blocks. Rate-limit the RETRY of
-            // one unanswered transition, and stop it entirely once the
-            // recipient has acknowledged the notification.
-            //
-            // cas-ceae (GH #124): the gate used to cover supervisor lifecycle
-            // wake rows ONLY, which is precisely why the worker side stormed at
-            // 10Hz while the supervisor side merely double-posted. Any row this
-            // daemon has written to an inbox and left pending now carries the
-            // same cadence contract: one delivery per nudge interval, ack and
-            // consume terminal.
             if !claude_redelivery_applies
                 && !retry_at_turn_end
                 && row_needs_renudge_cadence(
@@ -1282,12 +1138,6 @@ impl FactoryDaemon {
                         .unwrap_or(0),
                 ) {
                     LifecycleRedelivery::Deliver => {
-                        // cas-5c50 (GH #166): a real re-offer is happening, so
-                        // now the cas-ef14 line describes something that
-                        // actually occurred. Bounded by construction — the gate
-                        // grants at most one Deliver per
-                        // LIFECYCLE_RENUDGE_INTERVAL and at most
-                        // LIFECYCLE_MAX_RENUDGE_ATTEMPTS of them in total.
                         if announce_drain_unsurfaced {
                             tracing::info!(
                                 target: "cas::coordination",
@@ -1307,12 +1157,6 @@ impl FactoryDaemon {
                                  retrying as a pane nudge"
                             );
                         }
-                        // cas-6e355: inline supervisor rows have not reached
-                        // any transport yet. Reserve their cadence only after
-                        // the wake gate allows the body-bearing PTY attempt.
-                        // cas-979e: a single-target row's first pass only
-                        // submits its claim; reserving here put the pass that
-                        // injects into Cooldown, every interval, forever.
                         if !inline_supervisor_body || queued.urgent {
                             if target == "all_workers" {
                                 self.reserve_renudge_attempt(queued.id);
@@ -1322,17 +1166,7 @@ impl FactoryDaemon {
                         }
                     }
                     LifecycleRedelivery::Cooldown => {
-                        // GatedNotReady: withheld by policy, not a failed
-                        // attempt — it must not burn the row's retry budget.
-                        // cas-d2a2: a QueueStamp on the writer; the pass moves on.
                         let pending_detail: Option<&str> =
-                            // cas-9e81: cas-ceae widened this cadence from
-                            // supervisor lifecycle rows to ANY row already
-                            // written to an inbox, but the operator-facing
-                            // detail kept cas-d732's lifecycle-only wording —
-                            // so a plain assignment message reported itself as
-                            // gated by a "lifecycle" cooldown it had nothing
-                            // to do with. Same rule, honest label.
                             Some(
                                 "re-nudge cooldown — this row was already delivered this interval",
                             );
@@ -1431,9 +1265,6 @@ impl FactoryDaemon {
                 }
             }
 
-            // Suppress messages from workers that have been shut down or crashed.
-            // These workers are no longer in the session and their messages (especially
-            // idle notifications) would just add noise to the supervisor context.
             if self.is_dead_worker_source(&queued.source) {
                 tracing::debug!(
                     prompt_id = queued.id,
@@ -1441,7 +1272,6 @@ impl FactoryDaemon {
                     target = %queued.target,
                     "Dropping message from dead worker"
                 );
-                // cas-2c5f: not transport delivery — structured stage=dropped.
                 self.queue_jobs.stamp(
                     self.app.cas_dir(),
                     queued.id,
@@ -1451,11 +1281,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // Dedup idle-like messages from the same worker (max 1 per 5 minutes).
-            // Workers often send repeated "standing by", "ready", "idle" messages
-            // that flood the supervisor context without adding information.
-            // Urgent (interrupt-and-redirect) messages are never deduped — the
-            // supervisor sent them precisely to break the recipient's turn.
             if !queued.urgent && Self::is_idle_message(&queued.prompt) {
                 let now = std::time::Instant::now();
                 let dominated = self
@@ -1470,7 +1295,6 @@ impl FactoryDaemon {
                         source = %queued.source,
                         "Suppressing duplicate idle message (rate-limited to 5min)"
                     );
-                    // cas-2c5f: not transport delivery — structured stage=suppressed.
                     self.queue_jobs.stamp(
                         self.app.cas_dir(),
                         queued.id,
@@ -1512,7 +1336,6 @@ impl FactoryDaemon {
             // non-blocking) reason so the distinction is visible without
             // changing the retry/ownership semantics at all.
             if target != "all_workers" && native_agents.contains(target.as_str()) {
-                // cas-d2a2: a QueueStamp on the writer; the pass moves on.
                 let pending_detail: Option<&str> =
                     Some("native extension agent — delivered via its own polling API, not daemon PTY/inbox");
                 self.queue_jobs.stamp(
@@ -1605,22 +1428,14 @@ impl FactoryDaemon {
             }
 
 
-            // cas-ac97 (GH #1153): wall-clock floor for the normal delivery
-            // watchdog's transcript evidence, taken before any byte is typed so
-            // the turn the delivery starts can never predate it.
             let delivery_started_at_utc = chrono::Utc::now();
-            // cas-f02b: set when this row is a supervisor wake that did not
-            // actually wake the pane this pass — see the stamp guard below.
             let mut wake_deferred = false;
             if target == "all_workers" {
-                // cas-2c5f: truthful broadcast outcomes — never stamp full
-                // Delivered on any_success. Count intended/succeeded/failed.
                 let workers: Vec<String> = self
                     .app
                     .worker_names()
                     .iter()
                     .filter(|name| {
-                        // Skip native extension agents (they self-serve via extension polling).
                         !native_agents.contains(name.as_str())
                             && !worker_recipient_shut_down(name, &self.dead_workers,
                                 self.app.worker_names(), &current_agents, &replacement_workers)
@@ -1649,11 +1464,6 @@ impl FactoryDaemon {
                     );
                     continue;
                 }
-                // cas-786a6: the tally outlives this pass while urgent
-                // members settle; it is finished when the last one reports.
-                // cas-786a6 (H3): every member's claim is taken by a
-                // `ClaimForInject` job first; the broadcast injects on the
-                // pass where all of them have come back.
                 let mut claims_back = true;
                 for name in &workers {
                     if queued.urgent && !self.app.mux.pane_ready_for_injection(name) {
@@ -1703,7 +1513,6 @@ impl FactoryDaemon {
                             tally.succeeded += 1;
                             continue;
                         }
-                        // Review M2: a bare claim is not a delivery.
                         super::super::prompt_queue_jobs::ClaimStep::NotClaimed => {
                             tally.failed += 1;
                             tally.notes.push(format!("{name}: transport claim held; not handed off"));
@@ -1716,10 +1525,6 @@ impl FactoryDaemon {
                             continue;
                         }
                     };
-                    // cas-922d: the cas-73f7 in-flight hold, per member. The
-                    // released claim lets this worker's hook surface the
-                    // broadcast when its call ends; cas-99b5: the row stays
-                    // open for it (see `finish_broadcast`).
                     let hold = self.urgent_tool_call_hold(&queued, name);
                     if hold == Some(UrgentToolCallHold::Wait) {
                         self.queue_jobs.stamp(self.app.cas_dir(), queued.id, name,
@@ -1801,31 +1606,11 @@ impl FactoryDaemon {
                 // Do not fall through to mark_transport_delivered — outcome already stamped.
                 continue;
             } else {
-                // Resolve the pane name for diagnostics / event records. Delivery
-                // itself (channel selection + name normalisation) is handled by the
-                // recipient-aware helper (cas-b68a).
-                // Owned (not `&str` borrowed from `self.app`): cas-4208's
-                // `interrupt_and_inject` now takes `&mut self.app.mux` to
-                // actively drain during its quiescence poll, so this name
-                // must not keep `self.app` immutably borrowed across that
-                // call.
                 let pane_target = if target == "supervisor" {
                     self.app.supervisor_name().to_string()
                 } else {
                     target.clone()
                 };
-                // cas-d2a2 (spec §4.5 rule 2; review round 1, H2): the claim is
-                // taken here, just before the handoff, as before C3. It is the
-                // fresh check: not claimed means a hook/poll, or an earlier
-                // handoff that keeps its claim, holds the row. From here the
-                // row is in flight, holding the claim's token, until its
-                // stamps land.
-                // cas-786a6 (H3): two phases. The claim is taken by a
-                // `ClaimForInject` job on the writer (QA retarget, re-read,
-                // compare-and-set claim); this pass submits it and moves on,
-                // and the row's next pass injects once the claim came back.
-                // Resolve every claim before taking any token. Taking the leader
-                // first would drop its carry while member jobs are still pending.
                 if !facts.message_batch.is_empty() {
                     let mut ready=self.queue_jobs.claim_resolved(self.app.cas_dir(),&self.session_name,
                         queued.id,&queued.target,&queued.target);
@@ -1878,19 +1663,8 @@ impl FactoryDaemon {
                     && self.standby_denies(&wake_sender, &queued.source, &queued.prompt);
                 let normal_wake = if !queued.urgent {
                     let is_supervisor_target = pane_target == self.app.supervisor_name();
-                    // cas-45c4: every recipient's pane is sampled now — the
-                    // worker path needs the same turn evidence the supervisor
-                    // wake introduced (cas-f02b).
                     let pane_state = self.prepared_pane_wake_state(&pane_target);
-                    // cas-f02b: at most one supervisor wake per drain pass. The
-                    // supervisor is the single convergence point for every
-                    // worker's lifecycle traffic, so an epic drain can park
-                    // several tasks in the same tick; without this the pane
-                    // would take a burst of back-to-back injects. The rows that
-                    // lose the race stay pending and wake on later ticks.
                     let wake_slot_available = !supervisor_wake_sent;
-                    // cas-9e81: keep the REASON, not just the verdict — it is
-                    // persisted as the row's wake_attempt_detail below.
                     let wake_decision = if standby_denied {
                         WakeDecision::deny("supervisor is on standby: only the operator and CAS lifecycle events wake it")
                     } else if inline_supervisor_body
@@ -1898,9 +1672,6 @@ impl FactoryDaemon {
                             || self.app.mux.get(&pane_target).is_some_and(|pane| pane.is_composer_dirty())) {
                         WakeDecision::deny("inline pane has an active composer or prior inject")
                     } else if wake_slot_available {
-                        // cas-f84d: a decision from this factory's supervisor
-                        // to a worker parked on it wakes promptly; everything
-                        // else keeps the ordinary policy.
                         let supervisor_decision = if is_supervisor_target {
                             // cas-c0d0 (GH #1246): the supervisor's own fired reminder.
                             // cas-73f7: and every other supervisor wake row (peer
@@ -1929,7 +1700,6 @@ impl FactoryDaemon {
                             .then(|| self.turn_ended_wake(&pane_target, pane_state)).flatten() {
                             Some(ended)
                         } else if self_addressed_reminder(&queued) {
-                            // cas-901f: the worker's own fired reminder.
                             self.queue_jobs
                                 .prompt_preparation
                                 .recipient(&pane_target)
@@ -1983,11 +1753,6 @@ impl FactoryDaemon {
                     } else {
                         wake_decision.status_detail()
                     };
-                    // cas-73f7: the in-memory re-offer below decides on the
-                    // transcript snapshot taken at this decline, so it never
-                    // sees the turn end. A declined wake comes back to fresh
-                    // selection on a short backoff; a draft waits for the
-                    // composer to clear, as before.
                     let recheck = if wake_decision.kind == WakeOutcome::DeclinedByPolicy
                         && !pane_state.composer_dirty
                     {
@@ -2096,18 +1861,9 @@ impl FactoryDaemon {
                         settle_ms = settle.as_millis() as u64,
                         "urgent message: breaking turn then injecting"
                     );
-                    // cas-ac7e (GH #130): sample the pane's output counter
-                    // BEFORE the interrupt so the probe has a floor to compare
-                    // against. The inject itself proves only that bytes were
-                    // typed.
                     let bytes_at_inject =
                         self.app.mux.pane_bytes_received(&pane_target).unwrap_or(0);
                     super::super::loop_watchdog::mark(super::super::loop_watchdog::Step::prompt_queue("prompt queue: urgent inject"));
-                    // cas-786a6 (factory loop v2 C4a): the turn break goes out
-                    // now and the settle is a per-pane state in the mux; the
-                    // payload and this row's bookkeeping follow on a later
-                    // pass (`advance_urgent_injects`). The row stays in flight
-                    // under its claim until then.
                     match self
                         .app
                         .mux
@@ -2135,9 +1891,6 @@ impl FactoryDaemon {
                             );
                             continue;
                         }
-                        // cas-7a01 (GH #155) / cas-eacc: a human draft means no
-                        // Esc and no payload bytes, so report NotAttempted and
-                        // let the durable row retry.
                         Ok(cas_mux::InjectStart::Deferred) => Ok(super::super::delivery::NudgeReport::not_attempted(
                             cas_mux::InjectOutcome::DeferredComposerDirty,
                             super::super::delivery::DeliveryChannel::Pty,
@@ -2209,7 +1962,6 @@ impl FactoryDaemon {
                             &queued.prompt,
                         )
                     {
-                        // cas-d5ab: a busy recipient is a working one.
                         self.record_gate_decline_activity(
                             queued.id,
                             &pane_target,
@@ -2217,9 +1969,6 @@ impl FactoryDaemon {
                             pane_state.tool_call,
                             current_agents,
                         );
-                        // cas-d9a8: persist the OUTCOME KIND alongside the
-                        // reason so `message_status` separates "this was never
-                        // a wake" from "this was eligible and refused".
                         let declines: anyhow::Result<Option<u32>> = Ok(self.stamp_worker_wake_decline(
                             queued.id,
                             &queued.target,
@@ -2230,8 +1979,6 @@ impl FactoryDaemon {
                         match declines
                         {
                             Ok(Some(declines)) if declines >= MAX_CONSECUTIVE_WAKE_GATE_DECLINES => {
-                                // cas-d1659: a busy recipient keeps the row;
-                                // only a silent Claude recipient escalates.
                                 let pane = pane_target.to_string();
                                 self.park_wake_starved_row(
                                     &queued,

@@ -50,7 +50,6 @@ fn cas_1e7e2_token_cost_uses_only_the_matched_completed_harness_turn() {
             (200, 40),
         ),
         (
-            // cas-7aca: a typed wake line plus the snapshot.
             "codex-wake",
             serde_json::json!([
                 {"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500,"output_tokens":100}}}},

@@ -131,7 +131,6 @@ impl ContextScorer for HybridContextScorer {
         // Try hybrid search scoring.
         let mut scored = match self.score_with_hybrid(entries, &query) {
             Ok(hybrid_scores) if !hybrid_scores.is_empty() => {
-                // Build lookup map for hybrid scores
                 let hybrid_map: HashMap<&str, f32> = hybrid_scores
                     .iter()
                     .map(|(id, score)| (id.as_str(), *score))

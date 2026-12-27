@@ -8,7 +8,6 @@ use crate::factory::director::{AgentSummary, DirectorData};
 use cas_types::AgentStatus;
 use std::collections::HashMap;
 
-// cas-893c: idle-nudge eligibility (`FactoryDaemon::worker_looks_idle`).
 
 pub fn agent_summary(
     name: &str,
@@ -881,7 +880,6 @@ pub fn a_worker_mid_turn_or_awaiting_approval_is_never_typed_into() {
     }
 }
 
-// ------------------------------------------------------------------
 // cas-9e81 (GH #177): unreadable transcript evidence must not be a
 // permanent veto.
 //
@@ -892,7 +890,6 @@ pub fn a_worker_mid_turn_or_awaiting_approval_is_never_typed_into() {
 // cause was not any pane signal: `resolve_worker` resolved
 // `transcript_path = None` for every pane on this host, and the daemon
 // folded "no transcript" into "tool call in flight".
-// ------------------------------------------------------------------
 
 /// The fresh-boot-worker shape: spawned with a pre-assigned task, three
 /// messages waiting, no turn ever surfaced. Its transcript is unreadable

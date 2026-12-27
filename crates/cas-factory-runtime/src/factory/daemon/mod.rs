@@ -521,7 +521,6 @@ pub mod tests {
             ..Default::default()
         };
 
-        // Step 1: handler pushes PendingSpawn with the spec (simulates ws_client / gui_client).
         let pending = PendingSpawn::Named {
             request_id: Some(42),
             name: "alice".to_string(),
@@ -530,8 +529,6 @@ pub mod tests {
             task_id: None,
         };
 
-        // Step 2: queue_and_events extracts spec from spawn_task tuple after the blocking
-        // prepare phase completes.  Verify PendingSpawn correctly preserves the spec.
         let extracted_spec = match pending {
             PendingSpawn::Named { spec, .. } => spec,
             _ => panic!("unexpected PendingSpawn variant"),

@@ -275,7 +275,6 @@ impl StallEvidenceRequest {
             if blocker_note_after_park(&record.notes) {
                 store_hold = Some(DeliveryHold::BlockerNote);
             } else if hold_decision_after_park(&record.notes) {
-                // cas-58d3: a supervisor decision holding the merge.
                 store_hold = Some(DeliveryHold::SupervisorDecision);
             }
         }

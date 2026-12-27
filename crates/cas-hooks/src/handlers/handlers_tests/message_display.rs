@@ -12,9 +12,6 @@ use std::fs;
 
 use crate::handlers::handlers_events::handle_message_display;
 
-// ============================================================================
-// Helpers
-// ============================================================================
 
 /// Build a MessageDisplay `HookInput` by **parsing the real wire payload**.
 ///
@@ -81,9 +78,6 @@ fn write_guard_config(dir: &std::path::Path) -> std::path::PathBuf {
     cas_dir
 }
 
-// ============================================================================
-// Test 1: opt-in + nested fenced code block → sanitized
-// ============================================================================
 
 #[test]
 fn optin_nested_fence_is_sanitized() {
@@ -156,9 +150,6 @@ fn has_nested_fence(text: &str) -> bool {
     false
 }
 
-// ============================================================================
-// Test 2: opt-in + secret pattern in message → redacted
-// ============================================================================
 
 #[test]
 fn optin_secret_in_message_is_redacted() {
@@ -194,9 +185,6 @@ fn optin_secret_in_message_is_redacted() {
     );
 }
 
-// ============================================================================
-// Test 3: default-off (no config) → byte-identical passthrough
-// ============================================================================
 
 #[test]
 fn default_off_is_byte_identical_passthrough() {
@@ -216,9 +204,6 @@ fn default_off_is_byte_identical_passthrough() {
     );
 }
 
-// ============================================================================
-// Test 4: opt-in + plain prose → untouched (no transform)
-// ============================================================================
 
 #[test]
 fn optin_plain_prose_is_untouched() {

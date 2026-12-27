@@ -652,8 +652,6 @@ pub fn supervisor_decision_hold_silences_merge_now_cas_58d3() {
 
 #[test]
 pub fn merge_alert_names_the_per_task_branch_and_anchor_not_the_worker_base_cas_58d3() {
-    // cas-247a parked on factory/loyal-owl-66-cas-247a @ 942a65e1 while
-    // factory/loyal-owl-66 had moved on to cas-9069's commit 4a74016c.
     let tips: HashMap<&str, &str> = HashMap::from([
         ("factory/loyal-owl-66", "4a74016c"),
         ("factory/loyal-owl-66-cas-247a", "942a65e1"),
@@ -964,8 +962,6 @@ pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     unstartable.start_gated_task_ids.insert("cas-gated".into());
     assert_eq!(idle_state(&unstartable, None), None);
 
-    // cas-bff7: a supervisor reminder due within the interval quiets it, as
-    // it quiets every other state.
     let idle = |tasks: &[&str]| SupervisorActionableState::IdleFactoryReadyWork {
         tasks: tasks.iter().map(|id| id.to_string()).collect(),
         crown_holder: None,
@@ -977,9 +973,6 @@ pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
         assert!(observed.wake.is_none(), "a covering reminder at {seconds}s");
     }
 
-    // cas-979c: it wakes once per set of waiting tasks, however long the
-    // supervisor stays silent or acknowledges it, and again when the set
-    // changes. Hours of silence still page the operator, once.
     let mut tracker = SupervisorStallTracker::default();
     let mut woke = |tasks: &[&str], last_call: i64, at: i64| {
         let last_call = Some(now + Duration::seconds(last_call));
@@ -993,8 +986,6 @@ pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     assert!(woke(&["cas-new", "cas-ready"], 1900, page), "the operator page");
     assert!(!woke(&["cas-new", "cas-ready"], 1900, page + 600));
 
-    // cas-2f10: beside a crown holder the set shifts as the holder staffs it,
-    // so the wake comes once per idle episode, not once per set.
     let crowned = |tasks: &[&str]| SupervisorActionableState::IdleFactoryReadyWork {
         tasks: tasks.iter().map(|id| id.to_string()).collect(),
         crown_holder: Some("kind-heron-37@soundwave".into()),

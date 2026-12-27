@@ -362,8 +362,6 @@ pub fn record_worker_death_io(
                     .filter(|agent| {
                         agent.name == worker_name
                             && agent.factory_session.as_deref() == Some(factory_session)
-                            // cas-ff42 review: a same-name respawn that
-                            // registered after this exit is not the dead one.
                             && exit_at.is_none_or(|at| agent.last_heartbeat <= at)
                     })
                     .max_by_key(|agent| agent.last_heartbeat)
@@ -451,8 +449,6 @@ fn read_death_sweep(
                             .filter_map(|row| session_row(row).map(|payload| (row.id, payload))),
                     );
                 }
-                // cas-ff42 L3: rows that aged out of the sweep within the last
-                // hour are reported, so the loop can say it gave up on them.
                 for event_type in ["workers_died_together", "worker_died"] {
                     if let Ok(rows) = queue.list_pending_prompt_outbox_between(
                         &supervisor,
@@ -565,8 +561,6 @@ impl FactoryDaemon {
                 exit_signal,
             } => {
                 let is_supervisor = pane_id == self.app.supervisor_name();
-                // cas-b492: a requested restart is no exit to report or shut
-                // down for; the next pass starts its replacement.
                 if is_supervisor && self.absorb_supervisor_restart_exit() {
                     return;
                 }
@@ -621,13 +615,7 @@ impl FactoryDaemon {
         let pane_tail = timeout_pane_tail(self.pane_buffers.get(worker_name));
 
         let exit_info = worker_exit_info(exit_code, exit_signal.as_deref(), pane_tail.as_deref());
-        // cas-2ffe (GH #915): the relay carries the cause as structured
-        // fields plus a redacted tail, not spliced into its own lines.
         let exit_cause = worker_exit_cause(exit_code, exit_signal.as_deref(), pane_tail.as_deref());
-        // cas-b06f (spec-6194 P2.6): a worker the supervisor already asked to
-        // stop (its shutdown failed, or it was stopped out of band while the
-        // request stood) is that request taking effect, not an unexpected
-        // death: no Critical alarm and no workers_died_together group.
         let requested_stop = self.dead_workers.contains(worker_name);
 
         // A registered worker can still be a dead harness whose MCP child
@@ -652,9 +640,6 @@ impl FactoryDaemon {
                 recording: true,
             });
         }
-        // cas-58a3: the roster, detector and layout change here; the reap and
-        // worktree check run after the death record, off the loop, in order:
-        // recorded, then crashed, then relayed or folded.
         let cleanup = self.app.mark_worker_crashed_in_memory(worker_name);
         self.mark_registered_worker_stale(
             worker_name,
@@ -688,8 +673,6 @@ impl FactoryDaemon {
             } else {
                 format!("Worker process {exit_info} before Cassy agent registration.")
             };
-            // cas-58a3: the audit row and the supervisor notice are store
-            // writes; they run on the store worker, not in the PTY exchange.
             let cas_dir = self.app.cas_dir().to_path_buf();
             let session = self.session_name.clone();
             let supervisor = self.app.supervisor_name().to_string();
@@ -728,7 +711,6 @@ impl FactoryDaemon {
                 }
                 super::super::relay_jobs::RelayOutput::Written
             });
-            // cas-58a3 review L2: a refused write is not silent.
             if !submitted {
                 tracing::warn!(
                     worker = %worker_name,
@@ -772,8 +754,6 @@ impl FactoryDaemon {
         let exit = exit.cloned();
         let stamp = exit_at.unwrap_or_else(chrono::Utc::now);
         let key = worker_death_record_key(worker_name, stamp);
-        // cas-58a3 review M1: the crash cleanup is held here, not inside the
-        // record job, so a refused or panicked record can never lose the reap.
         if let Some(cleanup) = cleanup {
             self.relay_jobs.crash_cleanups.insert(
                 worker_crash_cleanup_key(worker_name, stamp),
@@ -815,8 +795,6 @@ impl FactoryDaemon {
                 "cas-ff42: could not submit the worker death record; the heartbeat gate will mark it stale"
             );
             self.death_record_settled(worker_name, exit_at, None, &key);
-            // cas-58a3 review M1: the reap does not wait for a record that
-            // will never run.
             self.advance_crash_cleanups();
         }
     }
@@ -1014,9 +992,7 @@ impl FactoryDaemon {
     /// harness, the account) is investigated instead of three separate
     /// respawns.
     pub fn relay_correlated_worker_deaths(&mut self) {
-        // cas-4491f: the relays are written on the store worker.
         self.drain_relay_jobs();
-        // cas-58a3 N1: only after the drain, never inside a batch.
         self.settle_vanished_death_records();
         self.advance_correlated_worker_deaths();
         self.sweep_recorded_worker_deaths();
@@ -1032,8 +1008,6 @@ impl FactoryDaemon {
             closed_death_groups(&self.recent_worker_exits, now, WORKER_DEATH_CORRELATION_WINDOW)
         {
             let key = death_group_key(&group);
-            // cas-ff42 C6: a member whose death record is still being written
-            // holds its group until the record reports.
             if self.relay_jobs.writing(&key) || group.iter().any(|exit| exit.recording) {
                 continue;
             }
@@ -1110,7 +1084,6 @@ impl FactoryDaemon {
         given_up: Vec<GivenUpDeath>,
     ) {
         use super::super::relay_jobs::RelayOutput;
-        // cas-ff42 L3: say so, once per row, when the sweep stops trying.
         for row in given_up {
             if self.relay_jobs.death_sweep_given_up.insert(row.notification_id) {
                 tracing::warn!(
@@ -1140,8 +1113,6 @@ impl FactoryDaemon {
                 &format!("death-sweep:fold:{id}"),
                 Some(basis),
                 move || {
-                    // cas-ff42 L2: a per-recipient copy prompts its own
-                    // recipient; the fold itself replays its relay.
                     if payload.get("fold_copy_for").is_some() {
                         super::super::lifecycle::inject_fold_copy_prompt(&cas_dir, id, &payload);
                     } else {
@@ -1151,8 +1122,6 @@ impl FactoryDaemon {
                 },
             );
         }
-        // cas-ff42 C6: a worker whose death is still being recorded has no
-        // incident in memory yet; its name holds it.
         let held_workers = self
             .recent_worker_exits
             .iter()
@@ -1199,7 +1168,6 @@ impl FactoryDaemon {
                 // Update terminal title with the new epic
                 set_terminal_title(self.app.project_path(), Some(&epic_title));
 
-                // Create epic branch when transitioning from Idle
                 if matches!(previous_state, crate::factory::app::EpicState::Idle) {
                     match self.app.create_epic_branch(&epic_title, &epic_id) {
                         Ok(branch) => {

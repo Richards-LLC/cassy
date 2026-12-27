@@ -56,7 +56,6 @@ pub fn test_epic_all_subtasks_closed_has_no_branch_or_main_instructions() {
     );
 }
 
-// --- cas-9fff: epic-completion ownership routing ---
 
 #[test]
 pub fn test_9fff_route_prefers_epic_verification_owner() {

@@ -54,7 +54,6 @@ impl TableBuilder {
             return lines;
         }
 
-        // Calculate column widths
         let col_count = self
             .headers
             .len()
@@ -88,7 +87,6 @@ impl TableBuilder {
         // Top border: ┌───┬───┐
         lines.push(self.render_border_line(&col_widths, '┌', '┬', '┐', border_style));
 
-        // Header row
         if !self.headers.is_empty() {
             lines.push(self.render_data_row(
                 &self.headers,
@@ -102,7 +100,6 @@ impl TableBuilder {
             lines.push(self.render_border_line(&col_widths, '├', '┼', '┤', border_style));
         }
 
-        // Data rows
         for row in &self.rows {
             lines.push(self.render_data_row(
                 row,

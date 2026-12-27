@@ -96,8 +96,6 @@ impl FactoryApp {
 
         let (cols, rows) = super::boot_terminal_size();
 
-        // cas-0c98 (GH #995): the director only ever reasons about this
-        // project's tasks; a foreign-origin row must never be suggested.
         let project_id = crate::cloud::resolve_canonical_id(&cas_dir);
         let director_data =
             DirectorData::load_for_project(&cas_dir, None, false, project_id.as_deref())?;
@@ -192,7 +190,6 @@ impl FactoryApp {
             (None, HashMap::new(), initial_mux_cas_root(false, &cas_dir))
         };
 
-        // Resolve theme: explicit config overrides auto-detection
         let cas_config = Config::load(&cas_dir).unwrap_or_default();
         let theme_config = cas_config.theme;
         let theme = ActiveTheme::resolve(theme_config.as_ref());
@@ -240,7 +237,6 @@ impl FactoryApp {
             resolved_worker_specs: config.resolved_worker_specs,
         };
 
-        // Cache store handles for efficient periodic refresh
         let director_stores = DirectorStores::open(&cas_dir)
             .ok()
             .map(|stores| stores.with_project_id(crate::cloud::resolve_canonical_id(&cas_dir)));
@@ -255,8 +251,6 @@ impl FactoryApp {
         let mut event_detector =
             DirectorEventDetector::new(worker_names.clone(), supervisor_name.clone());
         event_detector.set_stall_threshold_secs(config.stall_threshold_secs);
-        // cas-728b: lets stall-candidate confirmation consult transcript
-        // mtime the same way `cas factory is-wedged` does.
         event_detector.set_cas_root(cas_dir.clone());
         event_detector.initialize(&director_data);
 
@@ -443,19 +437,13 @@ impl FactoryApp {
 
         let notifier = Notifier::new(notify_config);
 
-        // Cache store handles for efficient periodic refresh
         let director_stores = DirectorStores::open(&cas_dir)
             .ok()
             .map(|stores| stores.with_project_id(crate::cloud::resolve_canonical_id(&cas_dir)));
 
-        // Resolve theme: explicit config overrides auto-detection
         let cas_config = Config::load(&cas_dir).unwrap_or_default();
         let theme = ActiveTheme::resolve(cas_config.theme.as_ref());
-        // cas-9829: activity-based stall detection threshold, sourced from
-        // `.cas/config.toml` `[factory] stall_threshold_secs`.
         event_detector.set_stall_threshold_secs(cas_config.factory().stall_threshold_secs);
-        // cas-728b: lets stall-candidate confirmation consult transcript
-        // mtime the same way `cas factory is-wedged` does.
         event_detector.set_cas_root(cas_dir.clone());
 
         let app = Self {

@@ -267,7 +267,6 @@ pub fn test_no_worker_idle_on_transient_close_then_start() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
-    // Initialize: worker is working on task-1.
     detector.initialize(&working_data_for(
         "agent-1",
         "swift-fox",
@@ -621,15 +620,6 @@ pub fn factory_session_flip_between_registration_and_load_hides_the_agent() {
 
 #[test]
 pub fn long_backoff_supervisor_message_does_not_permanently_suppress_worker_idle() {
-    // cas-acb4: pin `CAS_FACTORY_SESSION` for the whole test. This test
-    // registers agents and then loads a `DirectorData` snapshot, and both
-    // steps read that process-global variable (see
-    // `factory_session_flip_between_registration_and_load_hides_the_agent`).
-    // Unpinned, a concurrent test mutating it between the two reads erased
-    // every agent from the snapshot and this test failed with "worker is
-    // present in director data" — nothing to do with idle suppression, which
-    // is what made the failure so misleading. The guard also owns the shared
-    // env lock for the duration, so no other test can mutate it mid-body.
     let _env =
         crate::test_env_guard::TestEnvGuard::with_optional_vars(&[("CAS_FACTORY_SESSION", None)]);
 
@@ -786,9 +776,6 @@ pub fn delivered_supervisor_message_keeps_current_idle_streak_suppressed() {
     )));
 }
 
-// ---------------------------------------------------------------------------
-// cas-4038: WorkerIdle must not fire for a live, recently-active worker
-// ---------------------------------------------------------------------------
 
 /// Build an agent snapshot with `latest_activity` set to `activity_ago_secs` seconds
 /// before `base_utc`, and heartbeat `heartbeat_ago_secs` seconds before `base_utc`.
@@ -870,9 +857,6 @@ pub fn test_no_worker_idle_for_recently_active_worker() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// cas-b67d: never nudge supervisor/lead as an idle worker
-// ---------------------------------------------------------------------------
 
 /// The supervisor must NEVER appear as the `worker` field in a WorkerIdle
 /// event. In cas-fb94 the director sent "Worker fierce-puma-23 is idle…"
@@ -908,7 +892,6 @@ pub fn test_supervisor_never_emits_worker_idle() {
     };
     detector.initialize(&data_both_idle);
 
-    // Run enough ticks to cross IDLE_CONSECUTIVE_TICKS for both agents.
     let _ = detector.detect_changes(&data_both_idle, None);
     let events = detector.detect_changes(&data_both_idle, None);
 
@@ -960,7 +943,6 @@ pub fn test_worker_idle_fires_when_heartbeat_stale() {
     );
 }
 
-// ── cas-c790 regression tests ─────────────────────────────────────────────────
 
 /// cas-c790: WorkerIdle must NEVER fire for the supervisor, even when the
 /// supervisor's name has been added to worker_names via `add_worker`.
@@ -983,7 +965,6 @@ pub fn test_c790_worker_idle_never_fires_for_supervisor() {
     // add_worker must silently reject this (the guard closes the race window).
     detector.add_worker(supervisor.to_string());
 
-    // Initialize with the supervisor as the sole agent, no task assigned.
     let data = idle_data_for("sup-session-id", supervisor);
     detector.initialize(&data);
 
@@ -1014,7 +995,6 @@ pub fn test_c790_worker_idle_still_fires_for_real_workers() {
     let mut detector =
         DirectorEventDetector::new(vec!["swift-fox".to_string()], "supervisor".to_string());
 
-    // Initialize with the worker active and then immediately idle.
     detector.initialize(&working_data_for("agent-1", "swift-fox", "task-1", "Work"));
     let data = idle_data_for("agent-1", "swift-fox");
 

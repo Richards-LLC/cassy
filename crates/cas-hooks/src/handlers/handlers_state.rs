@@ -59,19 +59,16 @@ pub(crate) fn extract_activity_entity_id(tool_name: &str, input: &HookInput) -> 
 pub(crate) fn track_session_file(cas_root: &std::path::Path, file_path: &str) {
     let session_files_path = cas_root.join("session_files.json");
 
-    // Read existing files
     let mut files: Vec<String> = std::fs::read_to_string(&session_files_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
 
-    // Add new file if not already present
     if !files.contains(&file_path.to_string()) {
         files.insert(0, file_path.to_string());
         // Keep only recent files
         files.truncate(MAX_RECENT_FILES);
 
-        // Write back
         let _ = std::fs::write(
             &session_files_path,
             serde_json::to_string(&files).unwrap_or_default(),
@@ -298,11 +295,9 @@ pub fn cleanup_observed_agent_leases(
             "SessionEnd unregister failed; durable cloud cleanup retained");
     }
 
-    // Add interruption note to tasks that were in progress (don't reset status)
     if let Ok(task_store) = open_task_store(cas_root) {
         for task_id in &released_task_ids {
             if let Ok(mut task) = task_store.get(task_id) {
-                // Only add note if task was in progress
                 if task.status == TaskStatus::InProgress {
                     add_interruption_note(&mut task, &agent.id);
                     let _ = task_store.update(&task);
@@ -338,7 +333,6 @@ pub fn cleanup_orphaned_tasks(cas_root: &std::path::Path) -> usize {
         Err(_) => return 0,
     };
 
-    // Get all in_progress tasks
     let in_progress = match task_store.list(Some(TaskStatus::InProgress)) {
         Ok(tasks) => tasks,
         Err(_) => return 0,
@@ -348,7 +342,6 @@ pub fn cleanup_orphaned_tasks(cas_root: &std::path::Path) -> usize {
         return 0;
     }
 
-    // Get all active leases
     let Ok(active_leases) = agent_store.list_active_leases() else {
         return 0;
     };
@@ -497,7 +490,6 @@ impl ExitBlockers {
                 "Wait for child agents to complete, then finish remaining tasks.".to_string(),
             );
         } else {
-            // Count tasks by status
             let open_count = self
                 .claimed_tasks
                 .iter()
@@ -607,7 +599,6 @@ pub(crate) fn get_exit_blockers(
                 if let Ok(task) = task_store.get(&lease.task_id) {
                     // Only include open tasks as blockers
                     if !task.is_terminal() {
-                        // Track epics for subtask check (directly claimed epics)
                         if task.task_type == TaskType::Epic {
                             epic_ids.insert(task.id.clone());
                         }
@@ -621,7 +612,6 @@ pub(crate) fn get_exit_blockers(
             }
         }
 
-        // 3. Get working_epics - epics the agent is actively working on
         if let Ok(working_epics) = agent_store.get_working_epics(&agent.id) {
             for epic_id in working_epics {
                 epic_ids.insert(epic_id);
@@ -642,7 +632,6 @@ pub(crate) fn get_exit_blockers(
         .collect();
 
     for epic_id in &epic_ids {
-        // Skip epics that are already closed
         if let Ok(epic) = task_store.get(epic_id) {
             if epic.is_terminal() {
                 // Clean up stale working_epics entry

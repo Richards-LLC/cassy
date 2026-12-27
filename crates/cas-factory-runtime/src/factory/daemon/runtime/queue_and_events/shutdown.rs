@@ -123,8 +123,6 @@ pub(super) fn record_shutdown_outcome(
     if let Some(id) = request_id {
         record_terminal_spawn_state(cas_dir, id, state, None, &detail, false);
     }
-    // cas-3e412: a completed shutdown stays in the spawn audit above. A
-    // failure may leave a worker running, so the supervisor is told once.
     if report.failed.is_empty() {
         return;
     }

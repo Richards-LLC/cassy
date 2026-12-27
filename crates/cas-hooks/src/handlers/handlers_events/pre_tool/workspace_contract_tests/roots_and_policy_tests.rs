@@ -317,7 +317,6 @@ fn worker_write_guard_decision_table_cas_49c0() {
                     && denial.contains(&worktree.display().to_string()),
                 "{case}: the refusal names the path and the worker's own worktree: {denial}"
             );
-            // cas-6eef: two short lines that name the allowed roots.
             assert!(
                 denial.lines().count() <= 2
                     && denial.len() <= 700
@@ -984,7 +983,6 @@ fn cas_b7b2_xargs_cannot_supply_what_the_hook_cannot_see() {
         "jq --rawfile x /etc/shadow -n '$x' | grep grant-write",
         "jq -f prog.jq f | grep grant-write",
     ];
-    // Collect every leak so one run shows the whole gap.
     let admitted: Vec<&str> = commands
         .into_iter()
         .filter(|command| {
@@ -1011,7 +1009,6 @@ fn cas_3c26_agent_shell_cannot_spoof_or_drop_its_cassy_role() {
         "unset CAS_AGENT_ROLE; cas update",
         "cd /x && CAS_FACTORY_MODE= cas update",
         "bash -c 'CAS_AGENT_ROLE=supervisor cas serve'",
-        // cas-cd6b: quoted substitutions, eval and nested payloads.
         "echo \"$(CAS_AGENT_ROLE=supervisor cas task list)\"",
         "x=\"$(env -u CAS_AGENT_ROLE cas update)\"",
         "echo \"`CAS_FACTORY_MODE= cas update`\"",

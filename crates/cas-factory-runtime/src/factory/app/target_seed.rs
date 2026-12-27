@@ -216,7 +216,6 @@ pub fn seed_worker_target_from_baseline(
     if std::env::var("CAS_FACTORY_DISABLE_TARGET_SEED").as_deref() == Ok("1") {
         return Ok(None);
     }
-    // cas-3f93: `[factory] scratch_root` may move the baseline and target.
     let build_cache = crate::factory_scratch::build_cache_dir(cas_dir);
     let pointer = build_cache.join("current");
     let Ok(snapshot_name) = std::fs::read_to_string(&pointer) else {

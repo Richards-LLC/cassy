@@ -362,9 +362,6 @@ impl FactoryDaemon {
             .operator_backlog
             .iter()
             .any(|(queued, _, _)| queued == pane);
-        // Review round 2, M: wait while the pane settles an inject or its
-        // payload awaits its submit CR; a turn break then would land
-        // between that payload and its CR.
         if queued_behind || self.app.mux.pane_inject_busy(pane) {
             self.queue_operator_urgent_inject(pane, payload, settle);
             return;

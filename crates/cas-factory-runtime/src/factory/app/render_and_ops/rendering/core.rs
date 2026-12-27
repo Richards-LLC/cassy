@@ -15,7 +15,6 @@ pub fn backend_tag(cli: cas_mux::SupervisorCli) -> &'static str {
         cas_mux::SupervisorCli::Claude => "cc",
         cas_mux::SupervisorCli::Codex => "codex",
         cas_mux::SupervisorCli::Grok => "grok",
-        // cas-a5da owns the remaining OpenCode factory UI policy.
         cas_mux::SupervisorCli::OpenCode => "opencode",
         cas_mux::SupervisorCli::Agy => "agy",
     }
@@ -255,7 +254,6 @@ impl FactoryApp {
         let area = frame.area();
         self.sync_selected_worker_tab_with_focus();
 
-        // Calculate layout using all worker names (real + pending)
         let all_names = self.layout_worker_names();
         let header_rows = Self::identity_header_rows(area);
         let layout = FactoryLayout::calculate_from_names_with_header_rows(
@@ -267,7 +265,6 @@ impl FactoryApp {
             header_rows,
         );
 
-        // Store layout areas for click detection
         self.worker_tab_bar_area = layout.worker_tab_bar;
         self.worker_content_area = layout.worker_content;
         self.worker_areas = layout.worker_areas.clone();
@@ -297,7 +294,6 @@ impl FactoryApp {
             }
         }
 
-        // Update pane grid if tabbed mode changed
         if self.is_tabbed != layout.is_tabbed {
             self.is_tabbed = layout.is_tabbed;
             self.pane_grid =
@@ -306,16 +302,12 @@ impl FactoryApp {
 
         self.render_identity_header(frame, layout.header_bar);
 
-        // Render worker panes (stacked vertically)
         self.render_workers(frame, &layout);
 
-        // Render supervisor pane
         self.render_supervisor(frame, &layout);
 
-        // Render sidecar panels (Tasks, Agents, Changes, Activity)
         self.render_sidecar(frame, &layout);
 
-        // Render status bar
         StatusBar::render(frame, layout.status_bar, self);
         self.render_error_banner(frame, layout.status_bar);
 
@@ -403,7 +395,6 @@ impl FactoryApp {
         let mc = MissionControlLayout::calculate(area, worker_count);
         let focus = self.mc_focus;
 
-        // Store MC panel areas for click detection
         self.mc_workers_area = mc.workers_area;
         self.mc_tasks_area = mc.tasks_area;
         self.mc_changes_area = mc.changes_area;
@@ -478,7 +469,6 @@ impl FactoryApp {
             &activity_backend_tags,
         );
 
-        // Status bar
         StatusBar::render(frame, mc.status_bar, self);
         self.render_error_banner(frame, mc.status_bar);
 
@@ -487,22 +477,18 @@ impl FactoryApp {
 
     /// Render modal overlays (inject, help, dialogs).
     fn render_overlays(&mut self, frame: &mut Frame) {
-        // Render inject dialog if in inject mode
         if matches!(self.input_mode, InputMode::Inject) {
             self.render_inject_dialog(frame);
         }
 
-        // Render file changes dialog if visible
         if self.show_changes_dialog {
             self.render_changes_dialog(frame);
         }
 
-        // Render task detail dialog if visible
         if self.show_task_dialog {
             self.render_task_dialog(frame);
         }
 
-        // Render reminder detail dialog if visible
         if self.show_reminder_dialog {
             self.render_reminder_dialog(frame);
         }
@@ -512,12 +498,10 @@ impl FactoryApp {
             self.render_terminal_dialog(frame);
         }
 
-        // Render feedback dialog if visible
         if self.show_feedback_dialog {
             self.render_feedback_dialog(frame);
         }
 
-        // Render help overlay if visible
         if self.show_help {
             self.render_help_overlay(frame);
         }
@@ -547,14 +531,10 @@ impl FactoryApp {
         let status_area = chunks[0];
         let supervisor_area = chunks[1];
 
-        // Compact paints the supervisor borderless into the full content area
-        // (see render body below). Update compact geometry only — do not touch
-        // full_pty_content_areas (simultaneous full+compact clients, cas-7f6f).
         self.compact_pty_content_areas.clear();
         self.compact_pty_content_areas
             .insert(self.supervisor_name.clone(), supervisor_area);
 
-        // === Compact status bar ===
         let palette = &self.theme().palette;
         let styles = &self.theme().styles;
         let mut spans = Vec::new();
@@ -575,7 +555,6 @@ impl FactoryApp {
                 spans.push(Span::styled("no epic", styles.text_muted));
             }
             EpicState::Active { epic_id, .. } | EpicState::Completing { epic_id, .. } => {
-                // Get task counts from director data
                 let data = self.director_data();
                 let total =
                     data.epic_tasks.len() + data.ready_tasks.len() + data.in_progress_tasks.len();
@@ -632,7 +611,6 @@ impl FactoryApp {
             ));
         }
 
-        // Calculate padding between left and right
         let left_width: usize = spans.iter().map(|s| s.content.len()).sum();
         let right_width: usize = worker_spans.iter().map(|s| s.content.len()).sum();
         let padding = (status_area.width as usize).saturating_sub(left_width + right_width);
@@ -643,7 +621,6 @@ impl FactoryApp {
         let status_line = Paragraph::new(Line::from(spans)).style(styles.bg_elevated);
         frame.render_widget(status_line, status_area);
 
-        // === Supervisor pane (no borders, full area) ===
         if let Some(pane) = self.mux.get(&self.supervisor_name) {
             let lines: Vec<Line> = (0..supervisor_area.height)
                 .map(|row| pane.row_as_line(row).unwrap_or_default())
@@ -702,7 +679,6 @@ impl FactoryApp {
             let is_pane_select = self.input_mode.is_pane_select();
             let is_focused = pane.is_focused();
 
-            // Get status indicator
             let status_icon = self.get_worker_status_icon(name);
             let title = format!(
                 " {name}{status_icon} {} ",
@@ -766,7 +742,6 @@ impl FactoryApp {
         }
     }
 
-    /// Render the worker tab bar
     fn render_worker_tab_bar(&self, frame: &mut Frame, area: Rect) {
         use ratatui::style::{Color, Modifier, Style};
         use ratatui::text::{Line, Span};
@@ -805,7 +780,6 @@ impl FactoryApp {
                 get_agent_color(name)
             };
 
-            // Get status indicator from Cassy data or spinner for pending
             let status_icon: String = if is_pending {
                 let idx = (self
                     .pending_workers
@@ -955,7 +929,6 @@ impl FactoryApp {
 
     /// Get a status icon for a worker based on their Cassy task state
     pub fn get_worker_status_icon(&self, worker_name: &str) -> &'static str {
-        // Check if worker has an in-progress task
         let working = self.director_data.in_progress_tasks.iter()
             .any(|task| crate::factory::director::task_assigned_to_worker(&self.director_data, task, worker_name));
         if working { " ●" } else { "" }
@@ -1064,13 +1037,11 @@ impl FactoryApp {
                 Span::styled(step_name.to_string(), Style::default().fg(text_color)),
             ]));
 
-            // Add blank line between steps (if space allows)
             if !is_last && inner.height > 8 {
                 lines.push(Line::default());
             }
         }
 
-        // Progress bar
         lines.push(Line::default());
         let bar_width = (inner.width as usize).saturating_sub(4).min(30);
         if bar_width > 0 {
@@ -1140,8 +1111,6 @@ impl FactoryApp {
                 .borders(Borders::ALL)
                 .border_type(border_type)
                 .border_style(Style::default().fg(border_color));
-            // cas-062b: on the border, never in the composer, so the
-            // operator knows a Commander message is queued, not ignored.
             if let Some(notice) = self.supervisor_draft_hold_notice() {
                 block = block.title_bottom(
                     Line::from(Span::styled(
@@ -1228,7 +1197,6 @@ impl FactoryApp {
                     &activity_backend_tags,
                     Some(&mut state),
                 );
-                // Store panel areas for click detection
                 self.panel_areas = areas;
             }
             ViewMode::TaskDetail(task_id) => {
@@ -1469,10 +1437,6 @@ fn truncate_chars(value: &str, max_chars: usize) -> String {
         return value.to_string();
     }
     if max_chars <= 3 {
-        // cas-6185c: the ellipsis indicator itself must never exceed the
-        // caller's budget. A bare "..." (3 chars) for max_chars=0/1/2 used
-        // to overflow by 1-3 chars — clamp it to whatever fits, degrading
-        // to a partial ellipsis ("..", ".") or nothing at max_chars=0.
         return "...".chars().take(max_chars).collect();
     }
     value

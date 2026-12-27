@@ -9,7 +9,6 @@ impl FactoryApp {
         let palette = &self.theme().palette;
         let styles = &self.theme().styles;
 
-        // Find the task
         let task = self
             .director_data
             .in_progress_tasks
@@ -29,7 +28,6 @@ impl FactoryApp {
             return;
         };
 
-        // Build content lines
         let mut lines = Vec::new();
         lines.push(Line::from(""));
         lines.push(Line::from(vec![
@@ -84,7 +82,6 @@ impl FactoryApp {
             ),
         ]));
 
-        // Task type
         lines.push(Line::from(""));
         lines.push(Line::from(vec![
             Span::styled(" Type: ", styles.text_muted),
@@ -108,7 +105,6 @@ impl FactoryApp {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(palette.status_info));
 
-        // Apply scroll offset
         let visible_lines: Vec<Line> = lines
             .into_iter()
             .skip(self.detail_scroll as usize)
@@ -188,7 +184,6 @@ impl FactoryApp {
         use ratatui::text::{Line, Span};
         use ratatui::widgets::{Block, BorderType, Borders, Paragraph, StatefulWidget};
 
-        // Copy styles we need up front to avoid borrow conflicts with diff_view_state
         let text_muted = self.theme().styles.text_muted;
         let text_warning = self.theme().styles.text_warning;
         let text_primary = self.theme().styles.text_primary;
@@ -204,7 +199,6 @@ impl FactoryApp {
             _ => "unified",
         };
 
-        // Build title spans
         let mut title_spans = vec![
             Span::styled(" ", Style::default()),
             Span::styled(
@@ -216,7 +210,6 @@ impl FactoryApp {
             Span::styled(format!(" [{style_label}] "), text_muted),
         ];
 
-        // Add stats from parsed metadata
         if let Some(ref diff) = self.diff_metadata {
             let mut additions = 0usize;
             let mut deletions = 0usize;
@@ -235,7 +228,6 @@ impl FactoryApp {
             ));
         }
 
-        // Add search match info if searching
         if !self.diff_search_query.is_empty() {
             let match_info = if self.diff_search_matches.is_empty() {
                 " (no matches)".to_string()
@@ -276,7 +268,6 @@ impl FactoryApp {
             (inner, None)
         };
 
-        // Render using DiffWidget if metadata is available
         if let Some(ref diff) = self.diff_metadata {
             let diff = diff.clone();
             let mut widget = DiffWidget::new(&diff, self.diff_display_style)
@@ -294,7 +285,6 @@ impl FactoryApp {
             frame.render_widget(msg, diff_area);
         }
 
-        // Render search input if in search mode
         if let Some(search_rect) = search_area {
             let cursor = "\u{2588}";
             let search_line = Line::from(vec![

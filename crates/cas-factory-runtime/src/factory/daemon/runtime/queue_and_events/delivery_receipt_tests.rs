@@ -301,8 +301,6 @@ pub fn commander_and_mcp_messages_have_queue_and_recipient_receipt_parity() {
     assert_eq!(commander.urgent, mcp.urgent);
     assert_eq!(commander.source, attribution.queue_source());
     assert_eq!(mcp.source, "supervisor");
-    // cas-e8df: the hub-verified attribution becomes a PairedDevice origin
-    // plus the durable operator columns; the MCP row carries neither.
     assert_eq!(
         commander.origin,
         Some(cas_store::QueueOrigin::PairedDevice {

@@ -2,7 +2,6 @@
 
 use super::*;
 
-// ── Worker commit guard helpers (cas-bea2, LAYER 1) ───────────────────────
 //
 // Detects history-changing Git commands from factory workers and denies them
 // when HEAD is on a protected branch OR the effective cwd/git-dir/work-tree
@@ -806,7 +805,6 @@ pub(super) fn collect_git_write_targets(
                 continue;
             }
             if name == "find" {
-                // find runs each -exec/-execdir payload as a command.
                 for (index, word) in words.iter().enumerate().rev() {
                     if matches!(word.as_str(), "-exec" | "-execdir") {
                         let payload = &words[index + 1..];
@@ -1168,14 +1166,6 @@ pub(super) fn check_worker_git_commit_scope_at_target(
             ));
         }
         Some(branch) if !is_worker_commit_allowed_branch(&branch) => {
-            // cas-5bef (GH #120): the refusal below used to end at "create a
-            // branch here", and a non-isolated worker took exactly that escape
-            // — it left the SHARED checkout parked on factory/*, after which
-            // the supervisor's `git merge --ff-only` / `git push origin main`
-            // both reported success while landing nothing on main. For the
-            // non-isolated case the remedy must preserve shared HEAD (own
-            // worktree), and the in-place fallback must say: restore trunk
-            // after pushing.
             let lane = format!("factory/{worker_name}");
             let path = format!("../factory-{worker_name}");
             let [
@@ -1262,23 +1252,16 @@ pub(super) fn check_worker_git_commit_scope_at_target(
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
     {
-        // cas-ea31: allow/deny is the shared syntactic rule; the checkout's
-        // own registry only names a real owner, never one read off the branch.
         match crate::factory_isolation::classify_worker_binding_at(
             &registered_name,
             Some(&branch),
             std::path::Path::new(&cwd),
         ) {
             crate::factory_isolation::WorkerBinding::Own => {}
-            // cas-7e76a: restoring files inside the registered worktree is
-            // the cleanup an authorized takeover needs before adoption; it
-            // cannot put a commit on the other worker's branch.
             crate::factory_isolation::WorkerBinding::Sibling { .. }
             | crate::factory_isolation::WorkerBinding::Unowned
                 if is_isolated && matches!(target.head_action, GitHeadAction::RestorePaths) => {}
             crate::factory_isolation::WorkerBinding::Sibling { owner } => {
-                // cas-ea31 (takeover case 1): inside the worker's own registered
-                // checkout the refusal carries the admitted way back.
                 let recovery = is_isolated.then(|| takeover_patch(&cwd, &registered_name));
                 return Some(crate::factory_isolation::sibling_misbinding_message(
                     &registered_name,

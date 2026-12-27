@@ -196,7 +196,6 @@ impl Notifier {
             }
         };
 
-        // If native notification failed, fall back to bell
         if let Err(e) = result {
             tracing::debug!("Native notification failed, falling back to bell: {}", e);
             self.send_bell();

@@ -268,10 +268,8 @@ pub mod tests {
         assert!(list(temp.path()).unwrap().is_empty());
     }
 
-    // -----------------------------------------------------------------------
     // cas-99f5 (GH #86): containment must survive a descendant that leaves the
     // process group, on every teardown path.
-    // -----------------------------------------------------------------------
 
     /// Records written before cgroup containment existed must still load and
     /// tear down — the field is optional, and its absence means PGID-only.
@@ -346,9 +344,6 @@ pub mod tests {
         use crate::bounded_process::Command;
 
         let temp = tempfile::tempdir().unwrap();
-        // cas-f9d5: the scope lives in the host's shared delegated tree, so its
-        // name must be this invocation's alone. A fixed name let a concurrent
-        // suite adopt the same scope and kill this test's leader on its reap.
         let session = hermetic_scope_session("reap-test");
         let Some(record_scope) = super::super::cgroup::create_scope(&session, "escapee-host")
         else {

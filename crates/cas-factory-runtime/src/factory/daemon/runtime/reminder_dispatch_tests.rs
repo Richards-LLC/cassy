@@ -225,7 +225,6 @@ async fn idle_supervisor_with_replayed_call_wakes(stalled: bool) {
             .unwrap();
         body
     } else {
-        // cas-7aca: a routine reminder is typed as its one-line wake.
         format!("(msg {})", dispatch(&mut daemon, true, false).0)
     };
     if stalled {
@@ -419,8 +418,6 @@ pub async fn cas_f265_delegated_reminder_retains_sender_and_failure_accounting()
         .lifecycle_redelivery_counts
         .insert(rows[0].id, LIFECYCLE_MAX_RENUDGE_ATTEMPTS);
     daemon.process_prompt_queue().await.unwrap();
-    // cas-af23: the inter-agent wake failure stays visible, but a spent
-    // budget cannot prove a delegated reminder's premise expired.
     let report = queue.message_delivery_report(rows[0].id).unwrap().unwrap();
     assert_ne!(report.stage, cas_store::DeliveryStage::Abandoned, "{report:?}");
     let detail = report.pending_detail.unwrap();

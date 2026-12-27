@@ -88,8 +88,6 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
             }
         }
     }
-    // cas-c1fb: historical local assignees do not make a peer's release
-    // train actionable here. Only structured ownership and Git proof count.
     let peer_tasks: HashSet<_> = crate::cloud::epic_split::current_epic_splits(cas_dir).ok()?
         .into_iter().filter(|split| split.is_binding(now)).flat_map(|split| split.theirs).collect();
     let peer_branches: HashSet<_> = peer_tasks.iter().filter_map(|id| store.get(id).ok())
@@ -115,8 +113,6 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
             }
             return false;
         }
-        // cas-e239: a blocked operator check is not locally actionable.
-        // Inspect only the current blocker, never historical operator waits.
         if task.status == TaskStatus::Blocked {
             if is_held(&task.notes) { return false; }
             let reason = cas_notices::holds::current_hold_reason(store.as_ref(), &task.id, &task.notes);
@@ -128,8 +124,6 @@ pub fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Option<Obse
         if task.status != TaskStatus::AwaitingMerge {
             return true;
         }
-        // cas-e239: a delivery the supervisor deliberately holds for a later
-        // train waits on that decision, not on anyone here.
         if is_held(&task.notes) || merge_held(store.as_ref(), task, now) {
             return false;
         }
@@ -578,8 +572,6 @@ pub mod tests {
         epic.assignee = Some(supervisor.name.clone());
         epic.notes = "[2026-11-06 18:00] ✅ DECISION HOLD owner: operator; deferred desktop verification.".into();
         tasks.add(&epic).unwrap();
-        // GH #1904: a worker's older blocker note must not outrank the newer
-        // structured hold the supervisor recorded for the operator's decision.
         let mut worker = Agent::new("worker-285a".into(), "zen-badger-285a".into());
         worker.role = AgentRole::Worker;
         // The incident had no live worker: its worker was already shut down.

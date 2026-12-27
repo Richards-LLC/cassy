@@ -82,7 +82,6 @@ impl FactoryDaemon {
                     let client_id = self.next_gui_client_id;
                     self.next_gui_client_id += 1;
 
-                    // Build and send Welcome message with current state
                     let state = self.build_session_state();
                     let scrollback = self.build_scrollback(&state);
                     let welcome = DaemonMessage::Welcome {
@@ -140,7 +139,6 @@ impl FactoryDaemon {
 
         for client_id in client_ids {
             if let Some(client) = self.gui_clients.get_mut(&client_id) {
-                // Read available bytes
                 let mut buf = [0u8; 4096];
                 loop {
                     match client.stream.get_mut().read(&mut buf) {
@@ -159,7 +157,6 @@ impl FactoryDaemon {
                     }
                 }
 
-                // Parse complete messages from the read buffer
                 loop {
                     if client.read_buf.len() < FRAME_HEADER_SIZE {
                         break;
@@ -322,8 +319,6 @@ impl FactoryDaemon {
 
     /// Handle a single ClientMessage from a GUI client.
     pub async fn handle_gui_message(&mut self, client_id: usize, msg: ClientMessage) {
-        // GH #1165: operator commands may touch the store under the pass
-        // wait budget; terminal IO may not.
         let _operator_command = (!super::ws_client::is_terminal_io(&msg))
             .then(cas_store::wait_budget::permit_store_access);
         if let Some(control) = commander_control_from_gui_message(&msg) {
@@ -506,7 +501,6 @@ impl FactoryDaemon {
             } => {
                 let actual = self.resolve_pane_name(&pane_id);
 
-                // Store this client's size for the pane
                 if let Some(client) = self.gui_clients.get_mut(&client_id) {
                     client.pane_sizes.insert(actual.clone(), (cols, rows));
                 }
@@ -592,8 +586,6 @@ impl FactoryDaemon {
                         None,
                     );
                     let settle = self.urgent_settle_duration(&actual);
-                    // cas-786a6: a command; the payload follows the settle on
-                    // a later pass and its outcome is logged there.
                     self.begin_operator_urgent_inject(&actual, &payload, settle)
                         .await;
                 } else {
@@ -665,7 +657,6 @@ impl FactoryDaemon {
         let focused = self.app.mux.focused().map(|p| p.id().to_string());
         let mut panes = Vec::new();
 
-        // Add supervisor
         let sup_name = self.app.supervisor_name().to_string();
         let sup_exited = self.app.mux.get(&sup_name).is_some_and(|p| p.has_exited());
         let (input_bytes_received, input_bytes_written) = self.app.mux.get(&sup_name)
@@ -680,7 +671,6 @@ impl FactoryDaemon {
             input_bytes_written,
         });
 
-        // Add workers
         for name in self.app.worker_names() {
             let exited = self.app.mux.get(name).is_some_and(|p| p.has_exited());
             let (input_bytes_received, input_bytes_written) = self.app.mux.get(name)
@@ -762,7 +752,6 @@ impl FactoryDaemon {
     /// Recalculate effective pane sizes after a GUI client disconnects.
     /// The disconnected client may have been the smallest, so panes can expand.
     fn reconcile_after_gui_disconnect(&mut self) {
-        // Collect all pane IDs that any remaining GUI or WS client has sizes for
         let mut pane_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         for client in self.gui_clients.values() {
             pane_ids.extend(client.pane_sizes.keys().cloned());

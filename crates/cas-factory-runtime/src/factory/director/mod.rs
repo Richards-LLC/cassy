@@ -32,9 +32,6 @@ pub use events::worker_has_pending_reminder;
 pub use events::{
     DirectorEvent, DirectorEventDetector, SupervisorActionableState, SupervisorStallTracker,
 };
-// cas-893c: shared idle-confidence gate, reused by the daemon's delivery-time
-// idle-nudge decision (queue_and_events.rs) so the "is this worker really
-// idle, not just between turns" heuristic has one definition.
 pub use events::{
     beside_crown, delivery_marked_ready, merge_target_for_task,
     supervisor_actionable_state_with_classifiers, supervisor_reminder_watches_epic_release,
@@ -219,7 +216,6 @@ pub fn render_with_state(
     mut state: Option<&mut SidecarState>,
 ) -> PanelAreas {
     let factory_collapsed = state.as_ref().map(|s| s.factory_collapsed).unwrap_or(false);
-    // Get collapse flags
     let tasks_collapsed = state.as_ref().map(|s| s.tasks_collapsed).unwrap_or(false);
     let reminders_collapsed = state
         .as_ref()
@@ -252,20 +248,8 @@ pub fn render_with_state(
 
     let has_reminders = !data.reminders.is_empty();
     let has_changes = data.changes.iter().any(|source| !source.changes.is_empty());
-    // cas-eb7f: build ScopedTaskView exactly once per frame and thread it into
-    // both the collapse decision below and the render call further down —
-    // previously tasks::render_with_focus rebuilt the identical clone-heavy
-    // view a second time (data.tasks_by_epic() clones every task/epic).
     let scoped_task_view = tasks::ScopedTaskView::new(data, focused_epic_id);
     let visible_task_rows = scoped_task_view.visible_row_count(data, agent_filter, collapsed_epics);
-    // cas-eb7f: `visible_row_count()` counts only `epic_groups`/`standalone`,
-    // which are empty by construction whenever unfocused (ScopedTaskView::new
-    // clears epic_groups to Vec::new() when focused_epic_id is None). Without
-    // this guard, the cas-6945 "no epic focused — live epics: ..." hint would
-    // never be seen: `visible_task_rows == 0` would auto-collapse the panel to
-    // a 1-line header, and render_with_focus returns before ever reaching the
-    // hint's rendering when `collapsed` is true — silently reproducing the
-    // exact "active task went invisible" regression cas-6945 was filed for.
     let has_unfocused_hint = !scoped_task_view.unfocused_live_epics.is_empty();
     let effective_tasks_collapsed =
         tasks_collapsed || (visible_task_rows == 0 && !has_unfocused_hint);
@@ -311,14 +295,12 @@ pub fn render_with_state(
 
     let focused_epic_branch_status = state.as_ref().and_then(|s| s.focused_epic_branch_status);
 
-    // Track chunk indices
     let factory_idx = 0;
     let tasks_idx = 1;
     let reminders_idx = 2;
     let changes_idx = 3;
     let activity_idx = 4;
 
-    // Render each section with focus indicator and collapse state
     factory_radar::render_with_focus(
         frame,
         chunks[factory_idx],
@@ -357,7 +339,6 @@ pub fn render_with_state(
     );
     let reminders_area = chunks[reminders_idx];
 
-    // Get collapsed_dirs from state (or empty set if no state)
     let collapsed_dirs = state
         .as_ref()
         .map(|s| s.collapsed_dirs)
@@ -374,7 +355,6 @@ pub fn render_with_state(
         state.as_mut().map(|s| &mut *s.changes_state),
         collapsed_dirs,
     );
-    // Store item types for scroll bounds calculation
     if let Some(ref mut s) = state {
         *s.changes_item_types = item_types;
     }
@@ -389,7 +369,6 @@ pub fn render_with_state(
         activity_backend_tags,
     );
 
-    // Return panel areas for click detection
     PanelAreas {
         factory: chunks[factory_idx],
         tasks: chunks[tasks_idx],
@@ -609,12 +588,6 @@ pub mod tests {
                 title: "Live child".to_string(),
                 status: TaskStatus::Open,
                 priority: Priority::MEDIUM,
-                // cas-6185c: must be session-visible (unassigned, here) —
-                // the unfocused hint now applies the same privacy gate as
-                // the FACTORY-panel overview, so an assignee outside
-                // `agent_id_to_name` would be correctly filtered out as a
-                // foreign epic, leaving the hint (and this test) with
-                // nothing to show.
                 assignee: None,
                 task_type: TaskType::Task,
                 epic: Some("cas-live".to_string()),

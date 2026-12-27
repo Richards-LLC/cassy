@@ -192,7 +192,6 @@ pub fn teammate_spawn_restores_deleted_team_before_join_flags() {
     assert!(std::path::Path::new(flags.settings_path.as_ref().unwrap()).is_file());
 }
 
-// ---- cas-3585: team dir must follow the active CLAUDE_CONFIG_DIR ----
 
 /// AC1 + AC3: with `CLAUDE_CONFIG_DIR=~/.claude-alt` the team dir, inbox
 /// dir and every `--settings` path handed to `claude` live under the alt
@@ -286,7 +285,6 @@ pub fn team_paths_default_to_dot_claude_without_override() {
     );
 }
 
-// ---- cas-c73d (GH #177): deliver into the RECIPIENT's config dir --------
 //
 // Live specimen (2026-08-08, v2.52.0): spawn_queue id=605 spawned
 // zen-merlin-47 with `config_dir: "~/.claude"` while the daemon ran under
@@ -527,7 +525,6 @@ pub fn inbox_lock_releases_after_post_lock_write_error_with_forked_child() {
         "the injected post-lock failure must remain an I/O error: {error:#}"
     );
 
-    // cas-c312: writers serialize on the stable sibling lock file.
     let contender = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -907,7 +904,6 @@ pub fn build_configs_for_mux_sets_settings_path_on_every_worker() {
         );
     }
 
-    // Cleanup
     let root = TeamsManager::supervisor_settings_path_for(&uniq);
     if let Some(dir) = root.parent() {
         let _ = std::fs::remove_dir_all(dir);
@@ -949,7 +945,6 @@ pub fn build_configs_for_mux_writes_worker_settings_files_eagerly() {
         "worker-b settings must be written eagerly at {worker_b_path:?}"
     );
 
-    // Cleanup
     if let Some(dir) = worker_a_path.parent() {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1080,7 +1075,6 @@ pub fn build_configs_for_mux_sets_supervisor_settings_path() {
         "settings_path should live under the session's team dir, got {path}"
     );
 
-    // Cleanup
     let root = TeamsManager::supervisor_settings_path_for(&uniq);
     if let Some(dir) = root.parent() {
         let _ = std::fs::remove_dir_all(dir);
@@ -1123,7 +1117,6 @@ pub fn build_configs_for_mux_writes_settings_file_eagerly() {
          nothing when the supervisor PTY spawns"
     );
 
-    // Cleanup
     if let Some(dir) = expected_path.parent() {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1219,7 +1212,6 @@ pub fn write_to_inbox_dedup_is_per_sender() {
     );
 }
 
-// --- cas-ed6c: write_to_inbox_for_worker_idle + prune_stale_idle_alerts -
 
 /// A tagged write carries `retract_worker` in the persisted row so a
 /// later sweep can find it.
@@ -1408,7 +1400,6 @@ pub fn prune_stale_idle_alerts_never_touches_read_rows() {
     assert_eq!(removed, 0, "a read row must never be retracted");
 }
 
-// --- cas-e48f: write_to_inbox_for_merge_alert + prune_stale_merge_alerts
 
 /// A tagged merge-alert write carries `retract_task` in the persisted
 /// row, and deliberately does NOT set `retract_worker` — the two tags
@@ -1804,7 +1795,6 @@ pub fn write_to_inbox_prunes_messages_older_than_retention() {
     assert_eq!(inbox[0].text, "fresh");
 }
 
-// ---- SessionStart + turn-start hooks must be installed ----
 
 /// A handler that never fires is not a fix. Factory settings used to omit
 /// both SessionStart (ambient context, cas-bd5c / GH #239) and the

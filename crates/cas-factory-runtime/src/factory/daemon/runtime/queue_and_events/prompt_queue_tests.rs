@@ -222,7 +222,6 @@ pub fn stale_untagged_row_for_a_reused_worker_name_is_swept_not_injected() {
         "the reused worker must receive only this session's live row"
     );
     assert!(selected.iter().all(|row| row.id != ancient));
-    // cas-757f: the quarantine notice is inbox-only, so nothing selects it.
     assert_eq!(selected.len(), 1, "only the live worker row is selected");
     let notice = queue
         .poll_unseen_for_recipient("supervisor", None, 10)

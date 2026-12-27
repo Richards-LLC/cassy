@@ -150,7 +150,6 @@ fn expected(recipient: SupervisorCli, teams_active: bool) -> (DeliveryChannel, b
     match recipient {
         Codex => (DeliveryChannel::Pty, true, true),
         Grok => (DeliveryChannel::Pty, true, false),
-        // cas-a5da owns OpenCode delivery; framing remains unmeasured.
         SupervisorCli::OpenCode => (DeliveryChannel::Pty, true, false),
         // agy is PTY-only like Grok: no Teams inbox, bare unframed payloads.
         SupervisorCli::Agy => (DeliveryChannel::Pty, true, false),

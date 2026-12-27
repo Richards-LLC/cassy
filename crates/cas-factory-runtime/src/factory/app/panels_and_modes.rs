@@ -1,9 +1,6 @@
 use crate::factory::app::imports::*;
 
 impl FactoryApp {
-    // ========================================================================
-    // Agent filtering
-    // ========================================================================
 
     /// Cycle through agent filters: None → agent1 → agent2 → ... → None
     pub fn cycle_agent_filter(&mut self) {
@@ -69,9 +66,6 @@ impl FactoryApp {
             .collect()
     }
 
-    // ========================================================================
-    // Section collapse
-    // ========================================================================
 
     /// Toggle a named section collapsed via PanelRegistry.
     pub fn toggle_panel_collapsed(&mut self, focus: SidecarFocus) {
@@ -90,7 +84,6 @@ impl FactoryApp {
             return;
         };
 
-        // Find what's at the selected index
         if let Some(epic_id) = self.get_epic_at_display_index(selected_idx) {
             if self.collapsed_epics.contains(&epic_id) {
                 self.collapsed_epics.remove(&epic_id);
@@ -110,7 +103,6 @@ impl FactoryApp {
             return;
         };
 
-        // Check if selected item is a directory
         if let Some(TreeItemType::Directory(dir_path)) = self.changes_item_types.get(selected_idx) {
             if self.collapsed_dirs.contains(dir_path) {
                 self.collapsed_dirs.remove(dir_path);
@@ -144,7 +136,6 @@ impl FactoryApp {
         let mut idx = 0;
 
         for group in &scoped.epic_groups {
-            // Filter subtasks by agent if needed
             let visible_subtasks: Vec<_> = if let Some(agent_id) = &self.agent_filter {
                 group
                     .subtasks
@@ -174,9 +165,6 @@ impl FactoryApp {
         None
     }
 
-    // ========================================================================
-    // Diff search
-    // ========================================================================
 
     /// Check if diff search input mode is active
     pub fn is_diff_search_mode(&self) -> bool {
@@ -393,21 +381,18 @@ impl FactoryApp {
         if let Some((source_path, file_path, source_name, agent_name)) =
             self.get_selected_change_info()
         {
-            // Load and parse diff using cas-diffs
             self.load_diff_metadata(&source_path, &file_path);
 
             // Also populate legacy diff_cache for search compatibility
             self.load_changes_dialog_diff(&source_path, &file_path);
             self.diff_cache = self.changes_dialog_diff.clone();
 
-            // Reset navigation state
             self.diff_view_state = cas_diffs::widget::DiffViewState::default();
             self.diff_scroll = 0;
             self.diff_search_query.clear();
             self.diff_search_matches.clear();
             self.diff_search_current = 0;
 
-            // Store file info and show as dialog overlay
             self.changes_dialog_file = Some((source_path, file_path, source_name, agent_name));
             self.show_changes_dialog = true;
         }
@@ -438,7 +423,6 @@ impl FactoryApp {
             return;
         }
 
-        // Check if a live shell pane exists (hidden)
         if let Some(ref name) = self.terminal_pane_name {
             if let Some(pane) = self.mux.get(name) {
                 if !pane.has_exited() {
@@ -546,7 +530,6 @@ impl FactoryApp {
         let category = self.feedback_category.as_str();
         let message_len = self.feedback_buffer.trim().chars().count().to_string();
 
-        // Create feedback directory if needed
         let feedback_dir = self.cas_dir().join("feedback");
         if let Err(e) = std::fs::create_dir_all(&feedback_dir) {
             self.set_error(format!("Failed to create feedback directory: {e}"));
@@ -576,7 +559,6 @@ impl FactoryApp {
             "epic_title": self.epic_state.epic_title(),
         });
 
-        // Write to file
         match std::fs::write(
             &filepath,
             serde_json::to_string_pretty(&feedback).unwrap_or_default(),
@@ -612,7 +594,6 @@ impl FactoryApp {
     /// Uses two-file diff (old vs new content) to show the entire file with
     /// changes highlighted, not just the diff hunks.
     fn load_diff_metadata(&mut self, source_path: &std::path::Path, file_path: &str) {
-        // Get the new (working tree) file content
         let new_content = match std::fs::read_to_string(source_path.join(file_path)) {
             Ok(c) => c,
             Err(_) => {
@@ -682,7 +663,6 @@ impl FactoryApp {
             }
         };
 
-        // Parse the diff output
         self.parse_diff_to_dialog(&diff_text);
     }
 
@@ -818,7 +798,6 @@ impl FactoryApp {
             cas_diffs::iter::DiffStyle::Split => cas_diffs::iter::DiffStyle::Unified,
             _ => cas_diffs::iter::DiffStyle::Split,
         };
-        // Reset scroll to avoid out-of-bounds after style change
         self.diff_view_state.scroll_offset = 0;
         self.diff_view_state.selected_hunk = None;
         self.diff_scroll = 0;
@@ -856,9 +835,6 @@ impl FactoryApp {
             .unwrap_or(0)
     }
 
-    // ========================================================================
-    // Inject mode
-    // ========================================================================
 
     /// Start inject mode for the focused pane
     pub fn start_inject_mode(&mut self) {
@@ -950,15 +926,11 @@ impl FactoryApp {
         Ok(())
     }
 
-    // ========================================================================
-    // Pane select mode
-    // ========================================================================
 
     /// Enter pane select mode
     ///
     /// Initializes selection to the currently focused pane (supervisor by default).
     pub fn enter_pane_select_mode(&mut self) {
-        // Initialize selection to currently focused pane, or supervisor
         let initial = self
             .mux
             .focused()
@@ -1055,7 +1027,6 @@ impl FactoryApp {
         &self.pane_grid
     }
 
-    // Render/operation methods are split into app_render_and_ops.rs
 }
 
 #[cfg(test)]

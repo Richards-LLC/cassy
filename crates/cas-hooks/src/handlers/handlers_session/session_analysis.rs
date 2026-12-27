@@ -30,7 +30,6 @@ async fn generate_session_summary_async(
     use cas_runtime::tracing::claude_wrapper::traced_prompt;
     use cas_claude::QueryOptions;
 
-    // Build prompt from observations
     let obs_text: String = observations
         .iter()
         .take(50) // Limit to prevent token overflow
@@ -118,7 +117,6 @@ async fn generate_session_title_async(observations: &[&Entry]) -> Result<String,
         return Ok("Empty session".to_string());
     }
 
-    // Build a brief summary of what happened
     let obs_text: String = observations
         .iter()
         .take(20) // Limit to key observations
@@ -206,11 +204,9 @@ async fn extract_learnings_async(
     use cas_runtime::tracing::claude_wrapper::traced_prompt;
     use cas_claude::QueryOptions;
 
-    // Read the transcript file
     let transcript = std::fs::read_to_string(transcript_path)
         .map_err(|e| MemError::Other(format!("Failed to read transcript: {e}")))?;
 
-    // Skip if transcript is too short (likely no meaningful interaction)
     if transcript.len() < 500 {
         return Ok(vec![]);
     }
@@ -228,7 +224,6 @@ async fn extract_learnings_async(
         &transcript
     };
 
-    // Build file context from observed paths
     let file_context = if file_paths.is_empty() {
         String::new()
     } else {
@@ -303,7 +298,6 @@ If no clear learnings found, respond with: []"#
     let learnings: Vec<ExtractedLearning> = serde_json::from_str(json_str)
         .map_err(|e| MemError::Parse(format!("Failed to parse learnings: {e}")))?;
 
-    // Filter out low-confidence learnings
     Ok(learnings
         .into_iter()
         .filter(|l| l.confidence >= 0.7)

@@ -33,11 +33,9 @@ pub struct Styles {
     pub border_focused: Style,
     pub border_muted: Style,
 
-    // List items
     pub list_item: Style,
     pub list_item_selected: Style,
 
-    // Entity IDs
     pub entity_id: Style,
     pub entity_type: Style,
 
@@ -50,7 +48,6 @@ pub struct Styles {
     pub tab_inactive: Style,
     pub tab_active: Style,
 
-    // Status bar
     pub status_bar: Style,
     pub status_bar_key: Style,
 
@@ -212,7 +209,6 @@ impl Styles {
                 .fg(p.text_accent)
                 .add_modifier(Modifier::BOLD),
 
-            // Status bar
             status_bar: Style::default().fg(p.text_muted),
             status_bar_key: Style::default()
                 .fg(p.text_secondary)

@@ -349,8 +349,6 @@ fn queue_supervisor_startup_prompt(
             "startup-envelope:{supervisor_name}:{}:{session_key}:{factory_key}",
             supervisor_cli.backend().name()
         );
-        // cas-cd3f: CAS composed this row, and it must wake the new
-        // supervisor; the daemon stamp is its wake authority.
         let _ = queue.enqueue_idempotent(
             crate::factory::daemon::runtime::queue_and_events::SUPERVISOR_STARTUP_SOURCE,
             supervisor_name,

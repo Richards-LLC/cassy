@@ -201,8 +201,6 @@ impl PendingDeliverability {
     /// Deliver every prompt: the re-check never reported.
     fn uncertain(self) -> DeliverabilityBatch {
         DeliverabilityBatch {
-            // Review M4: never read, so read on the store worker, never
-            // delivered without its stale check.
             assignments: vec![
                 crate::factory::app::AssignmentRead::Unread;
                 self.prompts.len()
@@ -774,8 +772,6 @@ impl DirectorRefresh {
         }
         let mut request: DeliveryRequest = app.delivery_request(&events);
         let external = request.needs_external_lane();
-        // cas-3b16: the liveness scan (agent store, transcripts, `/proc`)
-        // runs beside the read on the blocking lane, not on the read lane.
         let liveness = request.take_idle_liveness();
         let hook = self.hook.clone();
         #[cfg(any(test, feature = "test-support"))]
@@ -945,7 +941,6 @@ impl DirectorRefresh {
             move |stores: Option<&DirectorStores>| {
                 hook.run("prompt re-check");
                 let verdicts = request.read(stores, &mut prompts);
-                // cas-4491f: assignment wakes read their task here too.
                 let assignments = request.read_assignments(stores, &prompts);
                 Box::new(FactoryJobOutput::Deliverability(DeliverabilityBatch {
                     assignments,

@@ -167,7 +167,6 @@ pub(in super::super) fn undelivered_relay_operator_alert(
                 .clone()
                 .filter(|summary| !summary.trim().is_empty());
             match (&queued.origin, summary) {
-                // cas-2961: a worker's own message, not a factory event.
                 (Some(cas_store::QueueOrigin::RegisteredAgent { .. }), summary) => format!(
                     "{} sent \"{}\"",
                     queued.source,
@@ -261,7 +260,6 @@ pub(in super::super) fn undelivered_supervisor_relay_candidates(
     let task_store = crate::store::open_task_store_local(cas_dir).ok();
     candidates
         .into_iter()
-        // cas-2961: a worker's bare acknowledgement asks for nothing.
         .filter(|queued| !crate::supervisor_message_wakes::pure_ack(&queued.prompt))
         .filter(|queued| relay_task_still_current(task_store.as_deref(), queued))
         .collect()
@@ -331,9 +329,6 @@ pub(in super::super) fn record_undelivered_relay_alerts(
         {
             continue;
         }
-        // cas-2961: the alarm's wake. A worker message CAS filed as a digest
-        // goes back to ordinary delivery, which wakes the idle supervisor once
-        // with the whole message; the alert's dedupe keeps the alarm single.
         if let Err(error) = queue.release_stranded_supervisor_digest(queued.id) {
             tracing::warn!(prompt_id = queued.id, %error, "cas-2961: failed to release a stranded digest");
         }
@@ -422,15 +417,11 @@ impl FactoryDaemon {
         self.enqueue_delivery_stalled_bounces(queue);
         self.relay_idle_unacked_messages(queue);
         self.escalate_undelivered_supervisor_relays();
-        // cas-7456 (GH #1302 B): an expired verification dispatch wakes the
-        // supervisor instead of lapsing silently; store work, off the loop.
         let dispatch_dir = self.app.cas_dir().to_path_buf();
         self.relay_jobs.submit_write(&mut self.queue_jobs, "expired-verification-dispatches", None, move || {
             super::super::lifecycle::escalate_expired_verification_dispatches(&dispatch_dir, chrono::Utc::now());
             super::super::relay_jobs::RelayOutput::ProbeWritten
         });
-        // cas-0e5bcabf: reviews that outlived the daemon image waiting on them,
-        // and cas-5f88: launches whose requesting MCP exited; off the writer.
         let (launch_dir, launch_session) = (self.app.cas_dir().to_path_buf(), self.session_name.clone());
         self.relay_jobs.submit_verifier_launch_retry(&mut self.queue_jobs, move || {
             let _budget = cas_store::wait_budget::bound_waits_for(
@@ -443,8 +434,6 @@ impl FactoryDaemon {
             super::super::relay_jobs::RelayOutput::ProbeWritten
         });
         self.submit_progress_watchdog();
-        // cas-786a6 (H3): the two pure-store sweeps run on the store
-        // worker, off the loop.
         let cas_dir = self.app.cas_dir().to_path_buf();
         let session = self.session_name.clone();
         let targets: Vec<String> = valid_targets.to_vec();
@@ -845,9 +834,6 @@ impl FactoryDaemon {
             .submit_write(&mut self.queue_jobs, "escalation", Some(basis), move || {
                 let alerts = match crate::store::open_prompt_queue_store(&cas_dir) {
                     Ok(queue) => {
-                        // Review L5: a relay delivered (or whose task moved
-                        // on) since the read is not escalated; each candidate
-                        // is re-checked under the write.
                         let candidates = still_undelivered_relays(&cas_dir, queue.as_ref(), candidates);
                         record_undelivered_relay_alerts(
                             queue.as_ref(),

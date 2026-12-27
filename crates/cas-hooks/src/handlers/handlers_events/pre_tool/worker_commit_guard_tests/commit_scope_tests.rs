@@ -113,7 +113,6 @@ fn history_changing_git_commands_are_guarded_cas_93e8() {
     }
 }
 
-// ── is_worker_commit_allowed_branch tests (cas-7e7b denylist) ──────────
 
 #[test]
 fn factory_branches_are_allowed() {
@@ -137,7 +136,6 @@ fn protected_trunk_branches_are_denied() {
 
 #[test]
 fn non_trunk_branches_are_allowed() {
-    // cas-7e7b: feature/fix/epic branches are now allowed (denylist, not allowlist)
     assert!(is_worker_commit_allowed_branch("epic/big-feature"));
     assert!(is_worker_commit_allowed_branch("epic/cas-073f"));
     assert!(is_worker_commit_allowed_branch("feature/foo"));
@@ -146,12 +144,9 @@ fn non_trunk_branches_are_allowed() {
     assert!(is_worker_commit_allowed_branch("my-arbitrary-branch"));
 }
 
-// ── get_branch_at_cwd tests ───────────────────────────────────────────
 
 
-// ── check_worker_git_commit_scope tests ──────────────────────────────
 
-// ── cas-30c6 regression: sibling-worktree misbinding ─────────────────
 
 /// Respawn 1034 class: the harness was bound to a SIBLING worker's
 /// factory worktree. `factory/*` is allowlisted by the cas-7e7b denylist
@@ -239,8 +234,6 @@ fn own_worktree_can_recover_from_a_branch_suffix() {
     assert!(check_worker_git_commit_scope_for_command(cwd, "git cherry-pick HEAD").is_some());
     assert!(check_worker_git_commit_scope_for_command(cwd, "git reset --hard").is_some());
     assert!(check_worker_git_commit_scope_for_command(cwd, "git switch -C factory/sibling").is_some());
-    // cas-ea31 / cas-7e76a: no worker named worker-staging exists, so the
-    // refusal must not invent one, and every way out it prints must pass.
     let refused = check_worker_git_commit_scope_for_command(cwd, "git commit -m wip")
         .expect("an unowned suffix branch is not committable");
     assert!(refused.starts_with("WORKER_BRANCH_NOT_OWNED"), "{refused}");
@@ -431,13 +424,9 @@ fn known_worker_on_non_factory_branch_is_denied_cas_0efb() {
     assert!(msg.contains("graft"), "{msg}");
 }
 
-// ── cas-ba04 regression: non-isolated worker protection ──────────────
 
 #[test]
 fn non_isolated_worker_on_main_is_denied() {
-    // Regression test for cas-ba04: a factory worker with no CAS_CLONE_PATH
-    // (standalone task, no isolated worktree) must be blocked from committing
-    // to protected branches just as isolated workers are.
     let tmp = make_git_repo(); // creates a repo on `main`
     let p = tmp.path().to_string_lossy().to_string();
     let _env = TestEnvGuard::with_optional_vars(&[("CAS_CLONE_PATH", None)]);
@@ -542,8 +531,6 @@ fn non_isolated_worker_on_safe_branch_is_allowed() {
         .output()
         .unwrap();
     let ps = p.to_string_lossy().to_string();
-    // cas-30c6: the branch must belong to THIS worker. Pinning the identity
-    // also makes the case hermetic against an inherited CAS_AGENT_NAME.
     let _env = TestEnvGuard::with_optional_vars(&[
         ("CAS_CLONE_PATH", None),
         ("CAS_AGENT_NAME", Some("test-worker")),
@@ -591,7 +578,6 @@ fn cwd_inside_worktree_on_main_branch_denied() {
 
 #[test]
 fn cwd_inside_worktree_on_epic_branch_allowed() {
-    // cas-7e7b: epic/* branches are no longer blocked (denylist semantics)
     let tmp = make_git_repo();
     let p = tmp.path();
 
@@ -616,7 +602,6 @@ fn cwd_inside_worktree_on_epic_branch_allowed() {
 
 #[test]
 fn cwd_inside_worktree_on_feature_branch_allowed() {
-    // cas-7e7b: feature/* branches are allowed (denylist semantics)
     let tmp = make_git_repo();
     let p = tmp.path();
 
@@ -786,7 +771,6 @@ fn detached_bisect_checkout_is_navigation_but_commit_is_refused_cas_f600() {
     let input = hook_git_write_input(&path, &format!("git -C '{}' checkout --detach {sha}", outside.path().display()));
     let value = serde_json::to_value(handle_pre_tool_use(&input, None).unwrap()).unwrap();
     assert_eq!(value["hookSpecificOutput"]["permissionDecision"], "deny");
-    // GH #1860: the refusal names the checkout fix, not commit guidance.
     let reason = value["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap_or_default();
     let [checkout, switch] = crate::worktree::GitOperations::shell_remedies([
         ("git", &["-C", path.as_str(), "checkout", "--detach", sha.as_str()][..]),
@@ -892,7 +876,6 @@ fn cwd_inside_worktree_on_worker_branch_allowed() {
     let tmp = make_git_repo();
     let p = tmp.path();
 
-    // Create and switch to factory/worker1 branch
     crate::bounded_process::Command::new("git")
         .args(["checkout", "-b", "factory/worker1"])
         .current_dir(p)
@@ -900,7 +883,6 @@ fn cwd_inside_worktree_on_worker_branch_allowed() {
         .unwrap();
 
     let ps = p.to_string_lossy().to_string();
-    // cas-30c6: factory/worker1 is allowed because this IS worker1.
     let _env = TestEnvGuard::with_optional_vars(&[
         ("CAS_CLONE_PATH", Some(&ps)),
         ("CAS_AGENT_NAME", Some("worker1")),
@@ -1212,5 +1194,3 @@ fn shell_syntax_checks_preserve_worker_scope_cas_93e0() {
         );
     }
 }
-
-// ── Integration: handle_pre_tool_use for Bash git commit ─────────────

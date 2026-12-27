@@ -113,9 +113,6 @@ fn resume_floor(
     }
     if disabled.exists() {
         let disabled_at = DateTime::<Utc>::from(std::fs::metadata(&disabled)?.modified()?);
-        // A CLI resume already opened the window. Don't move it forward to
-        // this poll and discard replies completed since that config save.
-        // A later raw-file opt-out still needs the observed-poll fallback.
         let floor = policy_floor
             .filter(|at| *at >= disabled_at)
             .unwrap_or_else(Utc::now);
@@ -350,10 +347,6 @@ fn scan_transcripts(
                 && agent.factory_session.as_deref() == Some(session)
         })
         .collect::<Vec<_>>();
-    // cas-bfe3: two registrations of one pane share a transcript. The oldest
-    // registration owns its turns, so each answer reaches Commander once, while
-    // any registration sharing that transcript may authorize inline images
-    // published from that pane.
     supervisors.sort_by(|a, b| (a.registered_at, &a.id).cmp(&(b.registered_at, &b.id)));
     if supervisors.is_empty() {
         return None;
@@ -457,9 +450,6 @@ fn scan_transcripts(
             });
         let Some(path) = path else {
             state.cursors.remove(&agent.id);
-            // cas-ce9d: name an unreadable supervisor once per source rather
-            // than leaving its pane answers silently unmirrored. An unbound
-            // Codex rollout is expected while the pane boots.
             if !unbound_codex && state.unresolved_warned.get(&agent.id) != Some(&source) {
                 tracing::warn!(
                     supervisor = %agent.name,
@@ -631,9 +621,6 @@ fn scan_transcripts(
             } else {
                 Vec::new()
             };
-            // cas-5c89 / cas-8069: the answer to a question the operator typed
-            // in the terminal threads under that question, including open
-            // terminal asks inherited from a claimed predecessor handoff.
             let mut inherited_terminal_session = None;
             let terminal_question = match turn.prompt.as_deref()
                 .filter(|prompt| !cas_workflow::mail_text::is_harness_prompt(prompt))
@@ -711,9 +698,6 @@ fn scan_transcripts(
                 || (prior.is_none() && terminal_question.is_none() && no_action_reply(&text)) {
                 continue;
             }
-            // cas-8069: a successor's ordinary pane reply (no explicit reply_to
-            // and not answering a different operator prompt) closes inherited
-            // open asks it substantively answers.
             let mut inherited_reply_to = None;
             let mut inherited_reply_session = None;
             let mut inherited_device = None;

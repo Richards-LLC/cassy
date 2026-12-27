@@ -173,7 +173,6 @@ fn write_targets(command: &str, expand: bool) -> Vec<String> {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or(command);
-                // cas-cf4f: `rm` is a deletion, judged by bash_delete_targets.
                 if !matches!(
                     command,
                     "touch" | "mkdir" | "tee" | "cp" | "mv" | "install"
@@ -397,7 +396,6 @@ fn delete_targets(command: &str, expand: bool) -> Vec<(String, bool)> {
     let mut targets = Vec::new();
     let mut index = 0;
     let mut command_position = true;
-    // cas-a673: a `)` closing an argument substitution keeps argument position.
     let mut parens = ParenPositions::default();
     while index < tokens.len() {
         match &tokens[index] {
@@ -658,7 +656,6 @@ pub(super) fn cas_runtime_leftover(path: &std::path::Path, home: Option<&std::pa
     else {
         return RuntimeLeftover::NotLeftover;
     };
-    // cas-cbb4: a Codex session's scratch files are its own, never leftovers.
     if !path.starts_with(&cas_home)
         || path == cas_home
         || path.starts_with(cas_home.join(CODEX_SCRATCH_DIR))
@@ -855,7 +852,6 @@ pub(super) fn factory_delete_violation(
         OwnGitdirLock::Live(rule) => return Some(violation(resolved, rule)),
         OwnGitdirLock::NotOwnLock => {}
     }
-    // cas-aa4e: a ~/.cas runtime file is deletable only when it is stale.
     match cas_runtime_leftover(&resolved, home.as_deref()) {
         RuntimeLeftover::Stale => return None,
         RuntimeLeftover::Live(reason) => {
@@ -1016,9 +1012,6 @@ pub(super) fn factory_write_decision(
     let Some(tool) = input.tool_name.as_deref() else {
         return FactoryWriteDecision::Allowed;
     };
-    // cas-3147: the operator policy directory is never writable by an agent,
-    // whatever sanctions or roots would otherwise cover it.
-    // A delete also may not remove an ancestor of it (`rm -rf .cas`).
     let protected_violation = |raw_path: &str, ancestors_too: bool| -> Option<FactoryWriteViolation> {
         if policy.protected.is_empty() {
             return None;
@@ -1032,8 +1025,6 @@ pub(super) fn factory_write_decision(
         } else {
             lexically_normalize_path(std::path::PathBuf::from(&input.cwd).join(expanded))
         };
-        // cas-7d68: any project's policy path, judged lexically as well as
-        // at its resolved location.
         let lexical_policy = super::super::write_roots::is_cas_policy_path(&path);
         let resolved = canonicalize_for_containment(&path).unwrap_or(path);
         (lexical_policy
@@ -1056,13 +1047,6 @@ pub(super) fn factory_write_decision(
         && cas_core::env_overlay::var("CAS_HOOK_HARNESS")
             .is_ok_and(|harness| harness.eq_ignore_ascii_case("codex"))
         && !tool_input.get("workdir").and_then(|value| value.as_str()).is_some_and(|path| !path.is_empty());
-    // cas-7d68: a link the command creates does not exist when this hook
-    // runs, so resolving paths on disk would judge a write through it at the
-    // link's own location. Resolve every link the command creates to its real
-    // destination first. A link may never point at, into or above a Cassy
-    // policy path; a hard link is a write to the file it shares; the link
-    // path is itself a write; and every other path the command writes is
-    // judged where it lands through those links.
     let cwd = std::path::PathBuf::from(&input.cwd);
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let absolute = |raw: &str, base: &std::path::Path| -> Option<std::path::PathBuf> {
@@ -1165,7 +1149,6 @@ pub(super) fn factory_write_decision(
             });
         })
     };
-    // cas-cf4f: Bash deletions are judged as deletions, before creation.
     if tool == "Bash" {
         for (raw_path, _recursive) in &shell_effects.deletes {
             let raw_path = match physical(&raw_path) {
@@ -1216,11 +1199,6 @@ pub(super) fn factory_write_decision(
             .map(|path| vec![(path.to_string(), None, None)])
             .unwrap_or_default(),
         "Bash" => {
-            // cas-3147 (GH #1169 item 4): once the operator has configured
-            // roots, in-place edits and rename sources are judged like any
-            // other write. Without them the default contract stays as it
-            // was, except that the protected policy files are never edited
-            // in place or renamed (GH #1182).
             let mut in_place = Vec::new();
             for raw_path in &shell_effects.edits {
                 match physical(raw_path) {
@@ -1268,11 +1246,6 @@ pub(super) fn factory_write_decision(
         if let Some(violation) = protected_violation(&raw_path, false) {
             return FactoryWriteDecision::Denied(violation);
         }
-        // cas-6ada: a dynamic suffix does not make a known creation root
-        // unknown. Check both the static prefix and its containing directory:
-        // `/scratch/run-$$` is rooted, but `/scratch$ROOT_SUFFIX` is not.
-        // Keep root variables, literal parent traversal and symlink escapes
-        // fail-closed. Deletions were checked separately above.
         if raw_path.contains('$') {
             let prefix = raw_path.split('$').next().unwrap_or_default();
             let parent = prefix.rsplit_once('/').map(|(parent, _)| {

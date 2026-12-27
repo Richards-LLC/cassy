@@ -1,7 +1,6 @@
 use crate::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use super::*;
 
-// ── Worker pre-commit hook tests (cas-bea2, LAYER 2) ─────────────────
 
 pub fn make_git_repo_for_hook_test() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -181,7 +180,6 @@ pub fn installed_hook_allows_commit_on_worker_branch() {
     let tmp = make_git_repo_for_hook_test();
     let p = tmp.path();
 
-    // Create and switch to factory/test-worker
     crate::bounded_process::Command::new("git")
         .args(["checkout", "-b", "factory/test-worker"])
         .current_dir(p)
@@ -1080,8 +1078,6 @@ pub fn worker_hooks_allow_the_own_per_task_branch_cas_73b8() {
     let frozen = git(&["push", "-u", "origin", "factory/credit-repairs"]);
     assert!(frozen.status.success(), "{}", String::from_utf8_lossy(&frozen.stderr));
 
-    // GH #1353: publishing the parked tip under its own stable name
-    // while the original lane stays checked out must succeed.
     let archive = "factory/credit-repairs-cas-parked";
     assert!(git(&["branch", archive]).status.success());
     let archived = git(&["push", "origin", archive]);

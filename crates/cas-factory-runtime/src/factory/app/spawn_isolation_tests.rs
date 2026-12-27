@@ -46,10 +46,8 @@ fn init_repo(dir: &std::path::Path) {
         .expect("git commit");
 }
 
-// -----------------------------------------------------------------
 // cas-30c6: provisioning must bind the worker's OWN worktree, or fail
 // closed before any harness is started.
-// -----------------------------------------------------------------
 
 /// Spawn request 1031 class: the worker's harness stayed bound to the
 /// dirty SHARED checkout even though a factory worktree existed.
@@ -355,9 +353,6 @@ pub fn own_worktree_is_still_reused() {
     assert!(!result.worktree_created, "the existing worktree is reused");
 }
 
-// -----------------------------------------------------------------
-// verify_isolated_worker_branch tests
-// -----------------------------------------------------------------
 
 /// Happy path: cwd is a proper worktree on the expected branch → Ok.
 #[test]
@@ -404,9 +399,6 @@ pub fn post_spawn_assertion_fails_for_main_checkout() {
     let err = verify_isolated_worker_branch("worker-x", &repo, "factory/worker-x").unwrap_err();
 }
 
-// -----------------------------------------------------------------
-// WorkerSpawnPrep::run() tests
-// -----------------------------------------------------------------
 
 #[test]
 pub fn new_worker_worktree_with_package_json_gets_branch_local_node_setup_guidance() {

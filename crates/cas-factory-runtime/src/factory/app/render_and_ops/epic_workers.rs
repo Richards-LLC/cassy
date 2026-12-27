@@ -124,7 +124,6 @@ impl FactoryApp {
                 }
 
                 DirectorEvent::EpicCompleted { epic_id } => {
-                    // Check if this is our current epic
                     if self.epic_state.epic_id() == Some(epic_id) {
                         let title = self
                             .epic_state

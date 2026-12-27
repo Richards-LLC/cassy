@@ -4,7 +4,6 @@
 use super::TeamsManager;
 
 impl TeamsManager {
-    // ── Worker pre-commit guard (cas-bea2, LAYER 2) ───────────────────────
 
     /// Shell-form pre-commit hook content that hard-refuses commits on protected
     /// branches (main/master/staging). Installed into each isolated worker's

@@ -49,9 +49,6 @@ fn fired(out: &cas_core::hooks::types::HookOutput) -> bool {
     super::warned(out).contains(&"H-18")
 }
 
-// ============================================================================
-// Positive: the one case that must be blocked.
-// ============================================================================
 
 #[test]
 fn supervisor_agent_worktree_is_warned() {
@@ -75,9 +72,6 @@ fn supervisor_agent_worktree_is_warned() {
     assert!(fired(&out), "expected the guard to fire");
 }
 
-// ============================================================================
-// Negatives: must NOT fire.
-// ============================================================================
 
 #[test]
 fn worker_agent_worktree_is_allowed() {
@@ -220,11 +214,9 @@ fn supervisor_role_case_insensitive() {
     }
 }
 
-// ============================================================================
 // Env-var fallback: when HookInput.agent_role is absent, the helpers fall
 // back to reading CAS_AGENT_ROLE. Verified with a single dedicated test that
 // guards the legacy path.
-// ============================================================================
 
 #[test]
 fn env_fallback_triggers_when_hook_input_role_absent() {

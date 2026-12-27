@@ -90,8 +90,6 @@ pub fn external_wake_delivery_is_durable_and_not_repeated_after_restart() {
         // pin: external reminder descriptions persist the observed tag and exact ref.
         "external condition satisfied: tag v9.99.0 exists at refs/tags/v9.99.0@0123456789012345678901234567890123456789"
     );
-    // cas-5871: the record is written, and consumed once the prompt is
-    // queued, so it is no longer pending.
     let records = || -> Vec<(String, String, Option<String>)> {
         let conn = rusqlite::Connection::open(temp.path().join("cas.db")).unwrap();
         let mut stmt = conn
@@ -314,7 +312,6 @@ pub fn worker_reminders_end_silently_on_shutdown_or_terminal_task() {
 #[test]
 pub fn ci_completed_reminder_fires_once_with_run_conclusions() {
     let project = tempfile::TempDir::new().unwrap();
-    // cas-be96: only a workflow the checkout defines is a watcher candidate.
     std::fs::create_dir_all(project.path().join(".github/workflows")).unwrap();
     std::fs::write(project.path().join(".github/workflows/ci.yml"), "name: CI\non: push\n").unwrap();
     let cas_dir = project.path().join(".cas");
@@ -621,9 +618,6 @@ pub fn operator_ask_deadline_fires_as_a_blocker_wake_cas_207e() {
     );
 }
 
-// -----------------------------------------------------------------------
-// cas-fcd4: event remind session scoping
-// -----------------------------------------------------------------------
 
 #[test]
 pub fn reminder_session_scope_blocks_foreign_factory_session() {

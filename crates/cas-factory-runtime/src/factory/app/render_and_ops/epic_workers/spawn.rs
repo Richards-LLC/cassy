@@ -441,9 +441,6 @@ impl WorkerSpawnContext {
                 }) {
                     notices.push(notice);
                 }
-                // cas-7587: a task whose epic branch does not exist locally
-                // still lands on the focus base — say so instead of letting it
-                // look like the task's epic was honoured.
                 if !matches!(base_source, SpawnBaseSource::WorkTarget { .. })
                     && let Some(unresolved) = task_epic.as_ref().filter(|t| !t.branch_exists)
                 {
@@ -460,10 +457,6 @@ impl WorkerSpawnContext {
                 {
                     notices.push(notice);
                 }
-                // cas-ecf7 (GH #118): the base ref is resolved live, but the
-                // branch it names can be far behind trunk. Surface that at
-                // spawn time instead of leaving it to whoever happens to read
-                // `behind:` in worker_status.
                 if let Some(notice) =
                     stale_spawn_base_notice(&repo_root, effective_base, &trunk)
                 {
@@ -735,8 +728,6 @@ impl FactoryApp {
         spec: Option<cas_mux::WorkerSpec>,
         task_id: Option<String>,
     ) -> anyhow::Result<String> {
-        // cas-9bc6: re-read live LlmConfig so harness/model/effort changes made
-        // via `cas config set` after daemon boot are reflected in this spawn.
         let synced = self.sync_worker_config_from_live_settings();
         if spec.is_none() {
             synced?;
@@ -759,15 +750,6 @@ impl FactoryApp {
         // STEP 3 (cas-5232): Capture expected branch before worktree is consumed.
         let mut expected_branch: Option<String> = result.worktree.as_ref().map(|wt| wt.branch.clone());
 
-        // cas-30c6: PRE-harness binding gate — fail closed.
-        //
-        // The post-spawn assertion below used to be the only check, and it runs
-        // after `mux.add_worker` has already started the PTY, so it can do
-        // nothing but log: by then the harness is live on the wrong repository
-        // and will accept a task there (spawn request 1031). Prove the binding
-        // BEFORE the process exists so a misbound spawn simply fails; the
-        // daemon's existing failure path releases the early task pre-assign and
-        // reports the refusal to the supervisor.
         if let Some(ref expected) = expected_branch {
             if let Err(e) = crate::factory_isolation::verify_worker_worktree_binding(
                 &worker_name,
@@ -828,10 +810,6 @@ impl FactoryApp {
                 Err(error) => Err(error),
             }
         } else { Ok(None) };
-        // cas-0299: an isolated worker spawned onto a task with a parked or
-        // declined delivery starts on that delivery, as transfer adopt_branch
-        // would. A refusal keeps the fresh branch, notes why on the task and has
-        // the worker block with that reason.
         let adoption = match (&review, task_id.as_deref(), &expected_branch) {
             (Ok(_), Some(id), Some(_)) if !queued_spawn => services().adopt_delivery(
                 self.cas_dir(), id, &worker_name, &cwd, &self.supervisor_name,
@@ -930,7 +908,6 @@ impl FactoryApp {
             }
         }
 
-        // Track the worker name
         self.worker_names.push(worker_name.clone());
 
         if let (Some(prompt), Some(id), Some(session)) =
@@ -959,10 +936,8 @@ impl FactoryApp {
             );
         }
 
-        // Update event detector so it recognizes this worker's events
         self.event_detector.add_worker(worker_name.clone());
 
-        // Update pane grid for navigation
         self.pane_grid = PaneGrid::new(&self.worker_names, &self.supervisor_name, self.is_tabbed);
         self.sync_worker_pane_branch_titles();
 
@@ -1115,8 +1090,6 @@ impl FactoryApp {
         teams: Option<cas_mux::TeamsSpawnConfig>,
         requested_spec: Option<cas_mux::WorkerSpec>,
     ) -> anyhow::Result<()> {
-        // cas-9bc6: re-read live LlmConfig so harness/model/effort changes made
-        // via `cas config set` after daemon boot are reflected in this respawn.
         let synced = self.sync_worker_config_from_live_settings();
         if requested_spec.is_none() {
             synced?;
@@ -1137,8 +1110,6 @@ impl FactoryApp {
             vec![("worktrees_enabled", bool_prop(self.worktrees_enabled()))],
         );
 
-        // cas-58a3 review H1: a crashed worker's late cleanup would act on the
-        // respawn's scope and worktree.
         self.refuse_expired_cleanup_hold(name)?;
         if self.crash_cleanup_pending(name) {
             anyhow::bail!(
@@ -1146,7 +1117,6 @@ impl FactoryApp {
             );
         }
 
-        // Check if worker is already active
         if self.worker_names.contains(&name.to_string()) {
             crate::telemetry::track(
                 "factory_worker_respawn_result",
@@ -1160,11 +1130,6 @@ impl FactoryApp {
         // Add pane to mux (spawns new Claude process)
         self.remove_exited_worker_pane(name)?;
         let reset_tools = self.worker_readiness_reset(name, effective_spec.cli);
-        // cas-83b8: a recycle's replacement boots into the work it still
-        // holds. Its first prompt is the resume brief, so it starts the bound
-        // task and reads HANDOFF.md without a supervisor message instead of
-        // idling at "ready for work". A Codex or agy replacement has no Cassy
-        // tools at launch (GH #2128); the daemon queues its brief behind readiness.
         let resume_brief = requested_spec
             .as_ref()
             .filter(|_| startup_handoff(effective_spec.cli) == StartupHandoff::LaunchArgument)
@@ -1192,7 +1157,6 @@ impl FactoryApp {
         self.track_worker_process_group(name);
         self.release_predecessor_assignment_keys(name);
 
-        // Track the worker name
         self.worker_names.push(name.to_string());
         crate::factory::app::queue_codex_worker_intro_prompt(
             self.cas_dir(),
@@ -1200,11 +1164,9 @@ impl FactoryApp {
             effective_spec.cli,
         );
 
-        // Update pane grid for navigation
         self.pane_grid = PaneGrid::new(&self.worker_names, &self.supervisor_name, self.is_tabbed);
         self.sync_worker_pane_branch_titles();
 
-        // Sync pane sizes
         let _ = self.sync_pane_sizes();
 
         let workers_active = self.worker_names.len().to_string();

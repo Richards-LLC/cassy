@@ -233,7 +233,6 @@ pub fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {
         let mut f = TurnFixture::new(cli);
         let startup = f.queue.enqueue_urgent_with_outcome("cas-startup", "turn-worker", "You are a worker.", None,
             None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
-        // cas-08a5: a context checkpoint's urgent row written before cas-f030 carries no origin.
         let checkpoint_text = "Cassy measured 202838 latest-call input tokens (worker limit 200000). Checkpoint task cas-27dc now: commit your work, push unless local_merge, write the current state and next steps to /artifacts/cas-27dc/HANDOFF.md, then send mcp__cas__coordination action=message target=supervisor kind=respawn task_id=cas-27dc summary=Checkpoint message=<return-contract>. End the turn.";
         let checkpoint = f.queue.enqueue_urgent("director", "turn-worker", checkpoint_text, Some("factory-1"),
             Some("Worker context checkpoint"), Some(cas_store::NotificationPriority::High), true).unwrap();
@@ -510,8 +509,6 @@ pub fn turn_prose_only_counts_for_operator_or_verified_question() {
         f.append(&f.input("stall-wake", &format!("[cas #{stall_id} agent-authored 0s first] idle"), 58));
         f.append(&f.end("stall-wake", "Done", 59)); f.scan();
         assert_eq!(f.rows().last().unwrap()["notice_kind"], "stall_alert");
-        // cas-be9355a1: agy stamps whole seconds. A launch in a turn's last
-        // second counts there, and not again in a turn that starts in it.
         crate::factory_worker_runs::record_launch(&f.root, "turn-agent",
             DateTime::parse_from_rfc3339("2026-11-02T12:00:41.500Z").unwrap().into()).unwrap();
         for (id, start, actions) in [("launch", 40, serde_json::json!(["check"])), ("next", 41, serde_json::json!([]))] {
@@ -639,7 +636,6 @@ pub fn grok_completed_factory_turn_uses_native_usage_and_queue_provenance() {
     // Shape observed in live Grok updates.jsonl (ACP session/update).
     let update = |at, body| serde_json::json!({"timestamp":at,"method":"session/update","params":{
         "sessionId":"grok-native","update":body,"_meta":{"promptId":"prompt-1","turnStartMs":1793617200000i64,"agentTimestampMs":at * 1000i64 + 615}}});
-    // cas-be9355a1: a launch in the turn's last second, which the row's own clock cuts off.
     crate::factory_worker_runs::record_launch(&root, &agent.id,
         DateTime::from_timestamp_millis(1793617203400).unwrap()).unwrap();
     let rows = [
@@ -947,7 +943,6 @@ pub fn stop_blocked_draft_never_reaches_commander_cas_2a95() {
     let answer = |id: &str, text: &str, offset| serde_json::json!({"timestamp":at(offset),"type":"assistant","uuid":id,
         "message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":text}]}});
     let system = |subtype: &str, offset| serde_json::json!({"timestamp":at(offset),"type":"system","subtype":subtype});
-    // cas-8e45: notes written between tool calls.
     let note = |id: &str, text: &str| serde_json::json!({"timestamp":at(2),"type":"assistant","uuid":id,
         "message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":text}]}});
     let notes = ["Reading the build log for the sample project.", "Two checks left before the summary."];
@@ -1016,7 +1011,6 @@ pub fn verdictless_answer_settles_at_the_next_input_cas_2a95() {
 pub fn claude_thinking_only_end_turn_preserves_the_later_pane_answer() {
     let values = vec![
         serde_json::json!({"timestamp":"2026-09-29T16:11:33Z","type":"user","uuid":"prompt-alpha","message":{"content":"[cas #2 operator Daniel@Desktop verified 0s first] ALPHA"}}),
-        // cas-ce9d: a progress line earlier in the turn is not its answer.
         serde_json::json!({"timestamp":"2026-09-29T16:11:35Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Now a read-only look."}],"stop_reason":"tool_use"}}),
         serde_json::json!({"timestamp":"2026-09-29T16:11:37Z","type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"internal work"}],"stop_reason":"end_turn"}}),
         serde_json::json!({"timestamp":"2026-09-29T16:11:38Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Replied ALPHA"}],"stop_reason":"end_turn"}}),
@@ -1477,9 +1471,6 @@ pub fn concurrent_daemon_polls_create_one_reply() {
     );
 }
 
-// -------------------------------------------------------------------
-// cas-5c89: terminal-only operators see the supervisor's answers
-// -------------------------------------------------------------------
 
 /// One Codex turn with its own id, at `start` + 0..4 s.
 fn codex_turn_at(id: &str, prompt: &str, answer: &str, start: DateTime<Utc>) -> Vec<Value> {
@@ -1608,8 +1599,6 @@ pub fn codex_boot_mirror_waits_for_its_own_rollout_in_a_reused_project() {
     let third = first.with_file_name("rollout-2026-10-10T12-00-02-peer.jsonl");
     write(&third, peer, "peer", "Peer session answer");
     std::fs::File::open(&third).unwrap().set_modified(SystemTime::now() + std::time::Duration::from_secs(3)).unwrap();
-    // cas-cf2a: a native `spawn_agent` child forks this pane's in-flight turn,
-    // envelope included, and is the newest rollout in the cwd.
     let mut child_meta = meta.clone();
     child_meta["payload"]["source"] = serde_json::json!({"subagent":{"thread_spawn":{"depth":1}}});
     let mut values = vec![child_meta];
@@ -2362,7 +2351,6 @@ pub fn agy_worker_turns_attribute_task_id_and_dedupe_transcript_shell_skill_read
     let agents = vec![worker];
     let mut state = MirrorScanState::default();
     scan_supervisor_replies(&root, temp.path(), "factory-agy", &queue, &agents, &mut state);
-    // Simulate a daemon restart rescanning from byte 0 — must remain idempotent.
     let mut restarted = MirrorScanState::default();
     scan_supervisor_replies(&root, temp.path(), "factory-agy", &queue, &agents, &mut restarted);
 

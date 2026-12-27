@@ -1,8 +1,5 @@
 use crate::handlers::*;
 
-// =========================================================================
-// compute_session_title tests (cas-ae09)
-// =========================================================================
 
 /// Worker with an active in-progress task emits sessionTitle with role marker,
 /// task ID, and a truncated title preview.
@@ -95,9 +92,7 @@ fn non_factory_role_emits_no_title() {
     );
 }
 
-// =========================================================================
 // sessionTitle JSON serialization tests (cas-ae09)
-// =========================================================================
 
 /// `with_session_title` on an existing SessionStart output adds
 /// `"sessionTitle"` to the JSON wire shape.

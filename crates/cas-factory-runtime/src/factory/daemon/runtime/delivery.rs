@@ -1075,8 +1075,6 @@ impl FactoryDaemon {
                     fingerprint,
                     std::time::Instant::now(),
                     || {
-                        // cas-cd73: the send's own bounded grant, not the
-                        // pass's leftovers; it ends with this closure.
                         let _send_budget = cas_store::wait_budget::grant_waits_for(
                             super::store_worker::COMMANDER_SEND_STORE_WAIT_BUDGET,
                         );
@@ -1100,8 +1098,6 @@ impl FactoryDaemon {
                 let outcome = match outcome {
                     Ok(outcome) => outcome,
                     Err(error) => {
-                        // cas-2109: the sender gets an error frame ("Not
-                        // sent"); leave the reason in the daemon log too.
                         tracing::warn!(
                             target: "cas::commander",
                             client_ref = client_ref.as_deref().unwrap_or_default(),
@@ -1617,8 +1613,6 @@ impl FactoryDaemon {
                 {
                     self.alert_missing_team_tree(primary);
                 }
-                // cas-c73d: a `config_dir`-spawned worker polls a tree in ITS
-                // config dir, not the daemon's. Write where the reader looks.
                 let recipient_view = self.recipient_teams_view(pane_target);
                 let teams = recipient_view.as_ref().unwrap_or(primary);
                 if teams.team_tree_missing() {
@@ -1812,10 +1806,6 @@ impl FactoryDaemon {
             return Ok(NudgeReport::not_attempted(
                 primary_outcome,
                 channel,
-                // cas-9e81: name the signal that decided. The old fixed
-                // string ("idle gate declined the wake for this pass") was on
-                // 34 of 35 rows during the reported incident and told an
-                // operator nothing about which of six conditions vetoed.
                 &wake.status_detail(),
             ));
         }
@@ -1982,9 +1972,6 @@ impl FactoryDaemon {
             ));
         }
 
-        // cas-cdf9: a WAKE, not a second copy of the message. The body was
-        // written to the inbox by the primary delivery and is rendered from
-        // there; retyping it here is what surfaced every factory message twice.
         let payload = prepare_pty_machine_delivery(
             self.app.cas_dir(),
             pane_target,

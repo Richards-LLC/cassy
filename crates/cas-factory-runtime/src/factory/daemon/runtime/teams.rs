@@ -674,8 +674,6 @@ impl TeamsManager {
         {
             body["enabledPlugins"] = plugins;
         }
-        // cas-3751a: the launch adds the checkout's exact paths to this block
-        // and removes the launch inputs.
         if let Some((sandbox, launch)) = cas_root.as_deref().and_then(|root| {
             crate::worker_sandbox_profile::worker_sandbox_settings(root, Some(session), worker)
         }) {
@@ -844,7 +842,6 @@ impl TeamsManager {
         worker_cwds: &std::collections::HashMap<String, std::path::PathBuf>,
         lead_session_id: &str,
     ) -> anyhow::Result<()> {
-        // Create directories
         std::fs::create_dir_all(&self.inboxes_dir)?;
 
         let now = std::time::SystemTime::now()
@@ -900,7 +897,6 @@ impl TeamsManager {
             backend_type: None,
         });
 
-        // Add workers (each may have its own worktree path)
         for (i, worker_name) in worker_names.iter().enumerate() {
             let worker_cwd = worker_cwds
                 .get(worker_name)
@@ -947,7 +943,6 @@ impl TeamsManager {
         // still end up with a valid file on disk. The write is idempotent.
         self.write_supervisor_settings()?;
 
-        // Create empty inbox files for all agents
         self.ensure_inbox("supervisor")?;
         self.ensure_inbox(DIRECTOR_AGENT_NAME)?;
         for worker_name in worker_names {
@@ -1040,7 +1035,6 @@ impl TeamsManager {
         std::fs::write(&config_path, json)?;
         *self.config.lock().unwrap() = Some(config);
 
-        // Remove inbox file
         let inbox_path = self.inboxes_dir.join(format!("{}.json", name));
         let _ = std::fs::remove_file(&inbox_path);
 
@@ -1203,7 +1197,6 @@ impl TeamsManager {
         self.ensure_inbox(target)?;
 
         Self::with_exclusive_inbox_lock(&inbox_path, || {
-            // Read existing messages
             let mut messages: Vec<InboxMessage> = {
                 let content =
                     std::fs::read_to_string(&inbox_path).unwrap_or_else(|_| "[]".to_string());
@@ -1291,7 +1284,6 @@ impl TeamsManager {
                 retract_epic: retract_epic.map(str::to_string),
             });
 
-            // Write back
             let json = serde_json::to_string_pretty(&messages)?;
             replace_inbox_file(&inbox_path, json.as_bytes())?;
 
@@ -1586,7 +1578,6 @@ impl TeamsManager {
                 continue;
             }
 
-            // Check sockets in the recorded owner's identity space.
             let sock_path = home.join(".cas").join(format!("factory-{dir_name}.sock"));
 
             if !sock_path.exists() {

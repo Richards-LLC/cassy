@@ -25,7 +25,6 @@ use std::time::Duration;
 pub fn attach(session_name: Option<String>) -> anyhow::Result<()> {
     let session_manager = SessionManager::new();
 
-    // Find session to attach to
     let session = session_manager
         .find_session(session_name.as_deref())?
         .ok_or_else(|| {
@@ -259,7 +258,6 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
     let mut mouse_captured = true;
     const CLIENT_RESIZE_DEBOUNCE_MS: u64 = 50;
     let mut detached = false;
-    // Main loop
     while terminal_guard.exit_signal() == 0 {
         if outbox.flush(&mut stream).is_err() {
             break;
@@ -300,7 +298,6 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
                     if key.modifiers.contains(KeyModifiers::CONTROL)
                         && matches!(key.code, KeyCode::Char('q'))
                     {
-                        // Send detach control sequence
                         let mut msg = Vec::new();
                         msg.extend_from_slice(CONTROL_PREFIX);
                         msg.extend_from_slice(b"detach");
@@ -328,7 +325,6 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
                         continue;
                     }
 
-                    // Convert key to bytes and send
                     let data = key_to_bytes(&key);
                     outbox.push(&data);
                 }
@@ -382,7 +378,6 @@ fn attach_unix(session: &SessionInfo) -> anyhow::Result<()> {
             }
         }
 
-        // Send debounced resize if quiet period elapsed
         if let Some((cols, rows)) = pending_resize {
             if pending_resize_at.elapsed() >= Duration::from_millis(CLIENT_RESIZE_DEBOUNCE_MS) {
                 let resize_cmd = format!("resize;{cols};{rows}");
@@ -582,7 +577,6 @@ fn key_to_bytes(key: &KeyEvent) -> Vec<u8> {
         super_key: key.modifiers.contains(KeyModifiers::SUPER),
     };
 
-    // Handle Ctrl+char specially.
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         if let KeyCode::Char(c) = key.code {
             if let Some(ctrl) = ctrl_char_to_byte(c) {
@@ -624,7 +618,6 @@ fn key_to_bytes(key: &KeyEvent) -> Vec<u8> {
         }
     }
 
-    // Handle remaining keys manually
     match key.code {
         KeyCode::Char(c) => {
             let mut buf = [0u8; 4];

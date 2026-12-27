@@ -447,7 +447,6 @@ pub fn test_worker_idle_suppressed_when_worker_absent_from_live_snapshot() {
     );
 }
 
-// ── cas-889d regression tests ─────────────────────────────────────────────
 
 /// Build a DirectorData with one in-progress task assigned to `assignee`.
 fn make_data_with_in_progress(assignee: &str) -> DirectorData {
@@ -580,7 +579,6 @@ pub fn test_889d_worker_idle_suppressed_when_busy_by_display_name() {
     );
 }
 
-// --- cas-ed6c: worker_now_has_real_assignment + retract_worker tagging --
 //
 // Direct pin of the AC#1 finding: `worker_now_has_real_assignment` is
 // the SAME lease-independent predicate the WorkerIdle delivery-time
@@ -972,7 +970,6 @@ pub fn test_dbbb_agent_registered_suppressed_via_session_id_in_ready_open_task()
     );
 }
 
-// ── cas-c790 regression tests ─────────────────────────────────────────────
 
 /// cas-c790: WorkerIdle must return None when the "worker" is actually the
 /// supervisor / team-lead. This is defense-in-depth at the prompt layer — the
@@ -1042,7 +1039,6 @@ pub fn test_c790_worker_idle_still_fires_for_real_workers() {
     );
 }
 
-// ── cas-efc4: Heterogeneous Claude+Codex smoke regression tests ───────────
 //
 // Verifies that `generate_prompt` routes MCP tool prefixes correctly when the
 // supervisor and worker use different CLI harnesses (AC3 + AC5).  All

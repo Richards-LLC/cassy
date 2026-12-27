@@ -335,8 +335,6 @@ pub fn cancelled_spawn_enqueues_supervisor_visible_notice() {
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0].source, "director");
     assert_eq!(prompts[0].target, "keen-crane");
-    // cas-7a05: the supervisor asked for the shutdown, so the receipt is
-    // state: inbox_poll reads it and it never wakes.
     let row = queue.queued_prompt(prompts[0].id).unwrap().unwrap();
     assert_eq!(row.kind.as_deref(), Some("state:supervisor_digest:quiet"));
 }
@@ -566,10 +564,6 @@ pub fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
     assert!(preserved_only.prompt.contains("task action=request_changes"), "{}", preserved_only.prompt);
 }
 
-// -----------------------------------------------------------------------
-// cas-2702 (GH #58 / #59): the spawn-queue consumer must never wedge, and
-// every queued request must end in a launch or a supervisor-visible FAILED.
-// -----------------------------------------------------------------------
 
 /// GH #59: worktree provisioning that never returns (hung `git`, blocked
 /// hook, stuck FD) leaves `spawn_task` occupied forever. Because the FIFO
@@ -759,13 +753,6 @@ pub fn preassign_that_did_not_stick_is_reported_with_a_reason() {
     );
 }
 
-// -----------------------------------------------------------------------
-// cas-28a4 (GH #84): the pre-assignment promised in the spawn receipt must
-// actually execute once the worker registers — or fail loudly. Reproduced
-// live in session cas-src-mighty-crane-74 (requests 414-416): three
-// task_id spawns booted healthy workers, every pre-assignment no-oped, and
-// nothing was surfaced to the supervisor.
-// -----------------------------------------------------------------------
 
 /// Registration-time pre-assignment binds a free task and reports the
 /// title, so the worker can be briefed with real context.
@@ -1667,6 +1654,5 @@ pub fn codex_hook_review_prompt_fails_boot_with_named_reason() {
     assert!(detail.starts_with("codex_hook_trust_unrecognized:"), "{detail}");
     assert!(detail.contains("2 hooks are new or changed"), "{detail}");
     assert!(boot_hook_review_detail(cas_mux::SupervisorCli::Claude, false, Some(tail)).is_none());
-    // cas-6591: a registered worker is never failed by the marker.
     assert!(boot_hook_review_detail(cas_mux::SupervisorCli::Codex, true, Some(tail)).is_none());
 }

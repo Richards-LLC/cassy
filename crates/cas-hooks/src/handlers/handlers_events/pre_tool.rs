@@ -53,7 +53,6 @@ pub(super) use shell_syntax::{
 };
 
 // PreToolUse Hook Handler
-// ============================================================================
 
 /// Handle PreToolUse hook - rule-based auto-approval
 ///
@@ -67,7 +66,6 @@ pub fn handle_pre_tool_use(
     input: &HookInput,
     cas_root: Option<&Path>,
 ) -> Result<HookOutput, MemError> {
-    // cas-f9be: every harness's shell and file-write tool, as Claude's.
     let canonical_input = tool_alias::canonical(input);
     let input: &HookInput = &canonical_input;
     let turn_cwd = Path::new(&input.cwd);
@@ -92,7 +90,6 @@ pub fn handle_pre_tool_use(
     let input = execution_input.as_ref().unwrap_or(input);
 
     let mut output = handle_pre_tool_use_inner(input, cas_root, turn_cwd)?;
-    // cas-8dbe: only an edit the policy above allows takes a file lease.
     let denied = matches!(
         &output.hook_specific_output,
         Some(crate::HookSpecificOutput::PreToolUse { permission_decision: Some(decision), .. }) if decision == "deny"
@@ -646,8 +643,6 @@ fn handle_pre_tool_use_checked(
     {
         return Ok(HookOutput::with_pre_tool_permission("deny", &crate::gates::tag("H-06", reason)));
     }
-    // cas-f6ad (GH #1057): no deliverable share before its epic's
-    // verification passes, for every harness and role.
     // gate[H-07 pre-tool]: Publication gate
     if let Some(reason) =
         super::publication_gate::denial_with_overrides(tool_name, input.tool_input.as_ref(), cas_root, accepted_override_codes)
@@ -734,7 +729,6 @@ fn handle_pre_tool_use_checked(
     {
         return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
     }
-    // cas-0d4f0: no agent writes a Cassy config file directly, for every role.
     // gate[H-14 pre-tool]: Cassy config file direct write
     if let Some(reason) = cas_config_file_write_denial(input).map(|reason| crate::gates::tag("H-14", reason)) {
         return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
@@ -767,15 +761,12 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // cas-1cc5c: a long remote run with no remote bound, or a stdin script that
-    // spawns worker processes, leaves an orphan on the remote host.
     if let Some(reason) = remote_run::denial(input)
         && let Some(denial) = refuse(input, cas_root, reason, warnings)
     {
         return Ok(denial);
     }
 
-    // cas-a047: no shell push or rerun into a branch red the same way twice.
     if tool_name == "Bash"
         && let Some(root) = cas_root
         && let Some(command) = input.tool_input.as_ref().and_then(|tool_input| tool_input.get("command")).and_then(|command| command.as_str())
@@ -805,9 +796,7 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // ========================================================================
     // FACTORY PROCESS SIGNAL GUARD (cas-a290)
-    // ========================================================================
     // Native subagents inherit their parent's role. Pattern signals must be
     // refused for every factory role before Bash auto-approval, including a
     // supervisor's subagent: full argv can contain another worker's task text.
@@ -824,7 +813,6 @@ fn handle_pre_tool_use_checked(
         ));
     }
 
-    // ========================================================================
     // WORKER COMMAND-SCOPE GUARDS (cas-eb39, cas-852a0)
     //
     // A mutating `cargo fmt` selects Cargo targets rather than source paths,
@@ -836,7 +824,6 @@ fn handle_pre_tool_use_checked(
     // (cas-b538, cas-23114).
     // Hoist this before the cas_root early return and factory Bash auto-allow so
     // an unscoped run always gets the loud, actionable refusal.
-    // ========================================================================
     if is_factory_agent && crate::harness_policy::is_worker(input) && tool_name == "Bash" {
         let command = input
             .tool_input
@@ -892,7 +879,6 @@ fn handle_pre_tool_use_checked(
         return Ok(HookOutput::with_pre_tool_permission("deny", &crate::gates::tag("H-04", verifier_rust_build_denial(&what, cas_root))));
     }
 
-    // ========================================================================
     // WORKER NEON PRODUCTION WRITE GUARD (cas-d8fc, GH #907)
     //
     // A worker's Neon run_sql / run_sql_transaction that carries a write and
@@ -900,7 +886,6 @@ fn handle_pre_tool_use_checked(
     // is denied with the branch it resolved to. Reads and writes to other
     // branches pass. Hoisted with the other root-independent worker guards so
     // a missing Cassy root cannot skip it.
-    // ========================================================================
     // gate[H-17 pre-tool]: Neon production write
     if is_factory_agent && crate::harness_policy::is_worker(input) {
         let mut roots = vec![std::path::PathBuf::from(&input.cwd)];
@@ -916,7 +901,6 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // ========================================================================
     // SUPERVISOR DISCIPLINE: Block Agent(isolation="worktree") for supervisors
     //
     // Supervisors must spawn workers via `mcp__cas__factory spawn_workers`
@@ -931,7 +915,6 @@ fn handle_pre_tool_use_checked(
     // Placed before the cas_root check so the gate fires even if Cassy isn't
     // initialized in the supervisor's cwd (belt-and-suspenders; should never
     // happen in factory mode).
-    // ========================================================================
     if tool_name == "Agent" && crate::harness_policy::is_supervisor(input) {
         let tool_input = input.tool_input.as_ref();
         let isolation = tool_input.and_then(|ti| ti.get("isolation").and_then(|v| v.as_str()));
@@ -942,9 +925,6 @@ fn handle_pre_tool_use_checked(
         let is_verifier_exempt = subagent_type == Some("task-verifier");
         // gate[H-18 pre-tool]: Supervisor Agent(isolation=worktree)
         if isolation == Some("worktree") && !is_verifier_exempt {
-            // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — this reminder
-            // tells the supervisor what IT can call, so it needs the
-            // supervisor's own tool prefix, not a hardcoded mcp__cas__.
             let prefix = crate::harness_policy::own_tool_prefix();
             if let Some(denial) = refuse(input, cas_root, crate::gates::tag("H-18", format!(
                 "🚫 Supervisors must not spawn isolated-worktree subagents.\n\
@@ -956,7 +936,6 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // cas-9fe8: root-independent Agent/Task gates, before any auto-approval.
     if let Some(reason) = role_tool_gates::worker_verifier_spawn_denial(input, tool_name)
         .or_else(|| role_tool_gates::maintenance_job_spawn_denial(tool_name))
         && let Some(denial) = refuse(input, cas_root, reason, warnings)
@@ -976,7 +955,6 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // ========================================================================
     // WORKER COMMIT GUARD — HOISTED ABOVE cas_root check (cas-bea2, LAYER 1)
     //
     // Must run before the hoisted FACTORY_AUTO_APPROVE block below. That
@@ -990,7 +968,6 @@ fn handle_pre_tool_use_checked(
     // fall through silently. This prevents standalone-task workers that
     // lack a CAS_CLONE_PATH from committing directly to main/master/staging
     // in the shared primary checkout (cas-ba04).
-    // ========================================================================
     {
         let is_factory_worker_guard = crate::harness_policy::is_worker_from_env()
             && std::env::var("CAS_FACTORY_MODE").is_ok();
@@ -1000,12 +977,6 @@ fn handle_pre_tool_use_checked(
                 .as_ref()
                 .and_then(|ti| ti.get("command").and_then(|v| v.as_str()));
             if let Some(cmd) = command {
-                // cas-6db4: judge the push by the delivery mode of the task
-                // the worker is delivering, the same field the close gate
-                // reads. The session-wide mode (set by any spawn with
-                // delivery_mode) only decides for a worker with no task in
-                // progress; otherwise a push_branch task in a local_merge
-                // session could neither push nor pass its close's merge check.
                 // gate[H-23 pre-tool]: Local-merge push deny
                 if looks_like_git_push_to_origin(cmd)
                     && effective_worker_delivery_mode(
@@ -1076,8 +1047,6 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // cas-bddf9: a supervisor's raw PR merge waits on its own unanswered ask
-    // to a peer about that PR, unless the ask is visibly overridden.
     // gate[H-26 pre-tool]: Peer-ask merge hold
     if tool_name == "Bash"
         && crate::harness_policy::is_supervisor(input)
@@ -1100,8 +1069,6 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // cas-fee3: an epic PR opens as a draft so every merge into the epic does
-    // not rerun its full CI; the release PR is the one gate.
     // gate[H-27 pre-tool]: Epic PR draft
     if tool_name == "Bash"
         && let Some(cmd) = input
@@ -1122,16 +1089,6 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
-    // ========================================================================
-    // FACTORY WORKSPACE CONTRACT — ROOT-INDEPENDENT FALLBACK
-    //
-    // Filesystem auto-approval must remain available when Cassy cannot resolve
-    // a root for the hook invocation, but it must not bypass the workspace
-    // contract. The normal guard below can read the registered checkout and
-    // configured roots from Cassy's stores; this fallback uses the bootstrap
-    // `CAS_CLONE_PATH` binding without granting a shared artifact base, so an isolated
-    // worker cannot write into the primary checkout on the cas_root=None path.
-    // ========================================================================
     // gate[H-28 pre-tool]: Workspace contract, root-less fallback
     if cas_root.is_none() && is_factory_agent {
         let worktree_root = std::env::var_os("CAS_CLONE_PATH")
@@ -1162,27 +1119,6 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // ========================================================================
-    // FACTORY AUTO-APPROVE — HOISTED ABOVE cas_root check (cas-7f33)
-    //
-    // The factory filesystem auto-approve also runs below, AFTER all
-    // protection gates, for the cas_root=Some case. But that path is
-    // unreachable when `cas_root` is `None` because of the early return
-    // immediately following this block. Since `is_factory_agent` derives
-    // from the hook's role snapshot with an env fallback (no store access
-    // required), we fire the allow here to rescue the cas_root=None case — the
-    // scenario the user hit in the BUG-factory-write-permission-deadlock
-    // report where a supervisor session runs the hook without a Cassy root
-    // resolved at dispatch time.
-    //
-    // Invariant preservation: protection gates (.env deny, credential
-    // patterns) live inside the `cas_root=Some` section below. When
-    // `cas_root` is `None` those gates cannot run anyway (they read
-    // config via `stores.config()`), so hoisting here does not widen the
-    // surface on any path where the guard previously applied. When
-    // `cas_root` is `Some`, this block is a no-op — we fall through to
-    // the normal flow where the post-protection auto-approve still fires.
-    // ========================================================================
     if cas_root.is_none() && is_factory_agent && FACTORY_AUTO_APPROVE_TOOLS.contains(&tool_name) {
         return Ok(HookOutput::with_pre_tool_permission(
             "allow",
@@ -1192,7 +1128,6 @@ fn handle_pre_tool_use_checked(
         ));
     }
 
-    // Check if Cassy is initialized
     let cas_root = match cas_root {
         Some(root) => root,
         None => return Ok(HookOutput::empty()),
@@ -1202,8 +1137,6 @@ fn handle_pre_tool_use_checked(
     // instead of calling open_*() directly, reducing ~11 SQLite connections to ~3-4.
     let mut stores = ToolHookStores::new(cas_root);
 
-    // cas-9fe8: a Cassy project tracks work in Cassy tasks, and its supervisor
-    // delegates source edits.
     if let Some(reason) = role_tool_gates::builtin_tracker_denial(tool_name)
         .or_else(|| role_tool_gates::supervisor_source_edit_denial(input, cas_root))
         && let Some(denial) = refuse(input, Some(cas_root), reason, warnings)
@@ -1253,7 +1186,6 @@ fn handle_pre_tool_use_checked(
             // Leave worktree operations and historical reads available.
             artifacts_root = Some(worktree_root.display().to_string());
         }
-        // cas-3147 (GH #1169): operator write roots and task grants.
         let is_supervisor = crate::harness_policy::is_supervisor(input);
         let (write_policy, write_task_ids) =
             operator_write_policy_for(cas_root, &mut stores, input, is_supervisor);
@@ -1293,7 +1225,6 @@ fn handle_pre_tool_use_checked(
                         reason.push_str(&retry);
                     }
                 }
-                // cas-6eef: the refusal stays two lines, so the code rides the second.
                 let reason = crate::gates::tag("H-29", reason).replacen("\n\n[H-29]", " [H-29]", 1);
                 if !shadowed_by_sandbox(input, tool_name, Some(cas_root), &reason) {
                     return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
@@ -1302,9 +1233,6 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // Compute current agent's task IDs (via leases) once for all jail checks.
-    // This prevents cross-agent jail contamination where Agent A's pending tasks
-    // block Agent B in a different session.
     let current_agent_id = current_agent_id(input);
     let agent_task_ids: std::collections::HashSet<String> = stores
         .agents()
@@ -1312,12 +1240,10 @@ fn handle_pre_tool_use_checked(
         .map(|leases| leases.into_iter().map(|l| l.task_id).collect())
         .unwrap_or_default();
 
-    // ========================================================================
     // FACTORY MODE: clean up stranded legacy native SendMessage copies
     //
     // New messages use the dedicated coordination command. Keep this
     // housekeeping for inert copies left by older auto-routing hooks.
-    // ========================================================================
     // `is_factory_agent` already computed above for the hoisted
     // cas_root=None auto-approve check (cas-7f33).
     if is_factory_agent {
@@ -1336,7 +1262,6 @@ fn handle_pre_tool_use_checked(
         reap_stranded_native_send_message_copies();
     }
 
-    // ========================================================================
     // WORKTREE MERGE JAIL: Block all tools except the worktree merge when pending
     //
     // When a task has pending_worktree_merge=true, block all tools except:
@@ -1349,7 +1274,6 @@ fn handle_pre_tool_use_checked(
     // NOTE: This entire system is EXPERIMENTAL and only active when worktrees.enabled=true
     //
     // Only jail the agent that owns the tasks (via leases), not all agents.
-    // ========================================================================
     let worktrees_enabled = stores.config().worktrees_enabled();
 
     // Factory workers manage their own worktrees — skip Cassy worktree enforcement
@@ -1364,18 +1288,12 @@ fn handle_pre_tool_use_checked(
                     .iter()
                     .filter(|t| {
                         agent_task_ids.contains(&t.id)
-                            // cas-7f48: by id only; a name match would jail more agents.
                             || cas_types::task_assignee_matches(t.assignee.as_deref(), &current_agent_id, "")
                     })
                     .collect();
 
                 // gate[H-30 pre-tool]: Worktree merge jail
                 if !pending_merge_tasks.is_empty() {
-                    // cas-dc1b (M38): the sanctioned exit is the Cassy
-                    // `factory action=worktree_merge` call under any
-                    // harness prefix. No `worktree-merger` agent ships, so
-                    // the legacy Task/Agent spawn is only honoured for
-                    // projects that define one themselves.
                     let tool_input_str = |key: &str| {
                         input
                             .tool_input
@@ -1389,7 +1307,6 @@ fn handle_pre_tool_use_checked(
                             && tool_input_str("action") == Some("worktree_merge"));
 
                     if is_worktree_merger {
-                        // Clear jail - worktree-merger agent will handle the merge
                         let task_ids: Vec<_> =
                             pending_merge_tasks.iter().map(|t| t.id.as_str()).collect();
                         for task in &pending_merge_tasks {
@@ -1422,17 +1339,9 @@ fn handle_pre_tool_use_checked(
             }
         }
 
-        // ========================================================================
-        // WORKTREE PATH ENFORCEMENT: Redirect file ops to worktree when applicable
-        //
-        // When an agent is working on a task that belongs to an epic with a worktree,
-        // block file operations in the main repo and redirect to the worktree.
-        // This ensures isolation between concurrent agents working on different epics.
-        // ========================================================================
         let file_tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"];
         // gate[H-31 pre-tool]: Worktree redirect
         if file_tools.iter().any(|t| tool_name.eq_ignore_ascii_case(t)) {
-            // Get file path from tool input
             let tool_file_path = input.tool_input.as_ref().and_then(|ti| {
                 ti.get("file_path")
                     .or_else(|| ti.get("path"))
@@ -1440,13 +1349,11 @@ fn handle_pre_tool_use_checked(
             });
 
             if let Some(file_path) = tool_file_path {
-                // Check if agent has tasks in epics with worktrees
                 if let Some(agent_store) = stores.agents().cloned() {
                     if let Some(task_store) = stores.tasks().cloned() {
                         if let Ok(leases) = agent_store.list_agent_leases(&current_agent_id) {
                             for lease in &leases {
                                 if let Ok(task) = task_store.get(&lease.task_id) {
-                                    // Check if this task belongs to an epic with a worktree
                                     if let Ok(deps) = task_store.get_dependencies(&task.id) {
                                         for dep in &deps {
                                             if dep.dep_type == DependencyType::ParentChild {
@@ -1479,7 +1386,6 @@ fn handle_pre_tool_use_checked(
                                                                     if file_in_main
                                                                         && !file_in_worktree
                                                                     {
-                                                                        // Calculate the equivalent path in worktree
                                                                         let relative_path =
                                                                             file_path
                                                                                 .strip_prefix(
@@ -1525,15 +1431,8 @@ fn handle_pre_tool_use_checked(
                     }
                 }
 
-                // ========================================================================
-                // WORKTREE LEASE CHECK: Warn if accessing a worktree locked by another agent
-                //
-                // If the file path is in a worktree directory and another agent holds
-                // the lease, warn the user (coordination-level, not blocking)
-                // ========================================================================
                 if let Some(wt_store) = stores.worktrees().cloned() {
                     if let Some(agent_store) = stores.agents().cloned() {
-                        // Get all active worktrees and check if file is in any of them
                         if let Ok(worktrees) = wt_store.list_active() {
                             for worktree in worktrees {
                                 let worktree_path_str = worktree.path.to_string_lossy();
@@ -1562,14 +1461,12 @@ fn handle_pre_tool_use_checked(
         }
     } // End of worktrees_enabled block
 
-    // cas-9fe8: a worker edits files only while a task of its own is started.
     if let Some(reason) = role_tool_gates::worker_edit_before_start_denial(&mut stores, input)
         && let Some(denial) = refuse(input, Some(cas_root), reason, warnings)
     {
         return Ok(denial);
     }
 
-    // Get file path from tool input (if applicable)
     let file_path = input
         .tool_input
         .as_ref()
@@ -1606,7 +1503,6 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // Check for protected paths that should be blocked (configurable)
     let protection = &stores.config().hooks().pre_tool_use.protection;
     // gate[H-33 pre-tool]: Protection files/patterns (.env, keys)
     if protection.enabled {
@@ -1616,7 +1512,6 @@ fn handle_pre_tool_use_checked(
         let operator_store_read = matches!(tool_name, "Read" | "Grep" | "Glob" | "NotebookRead")
             && (!is_factory_agent || crate::harness_policy::is_supervisor(input))
             && file_path.is_some_and(|path| {
-                // Check the protected operand itself, not any other path field.
                 let path_input = HookInput {
                     tool_input: Some(serde_json::json!({"file_path": path})),
                     ..input.clone()
@@ -1706,8 +1601,6 @@ fn handle_pre_tool_use_checked(
             .and_then(|value| value.as_str())
             == Some("task-verifier")
     {
-        // cas-90e8: every denial names the next call the spawning agent
-        // can make, rendered once in close_ops::gate_text.
         use crate::integration::{VerifierSpawnDenial, verifier_spawn_denial};
         let mut verifier_denial = |denial: VerifierSpawnDenial, task_id: Option<&str>| {
             let reason = crate::gates::tag("H-35", verifier_spawn_denial(denial, task_id, crate::harness_policy::own_tool_prefix()));
@@ -1786,7 +1679,6 @@ fn handle_pre_tool_use_checked(
         return Ok(HookOutput::empty());
     }
 
-    // ========================================================================
     // FACTORY MODE: Unconditional auto-approve for filesystem tool families.
     //
     // Claude Code 2.1.116's team-mode permission layer escalates any "ask"
@@ -1831,7 +1723,6 @@ fn handle_pre_tool_use_checked(
     //
     // See: project_cas_team_permission_escalation_bug memory for the
     // full disassembly that identified the upstream root cause.
-    // ========================================================================
     if is_factory_agent && FACTORY_AUTO_APPROVE_TOOLS.contains(&tool_name) {
         // cas-4143: Claude Code can still re-check this allow against its
         // own safety rules (e.g. a heredoc) and park the call as a teammate
@@ -2217,7 +2108,6 @@ mod worker_commit_guard_tests {
         remote
     }
 
-    // ── looks_like_git_write_op tests ─────────────────────────────────────
 
     fn add_linked_worktree(repo: &std::path::Path, worktree: &std::path::Path, branch: &str) {
         let output = crate::bounded_process::Command::new("git")
@@ -2332,9 +2222,6 @@ mod worker_commit_guard_tests {
 
     #[test]
     fn pre_tool_denies_git_commit_on_main_without_clone_path() {
-        // Regression test for cas-ba04: a factory worker with no CAS_CLONE_PATH
-        // (standalone task, no isolated worktree) must still be blocked from
-        // committing to main via handle_pre_tool_use, not just check_worker_git_commit_scope.
         let tmp = make_git_repo(); // starts on `main`
         let p = tmp.path().to_string_lossy().to_string();
         let _env = TestEnvGuard::with_optional_vars(&[

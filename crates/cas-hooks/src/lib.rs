@@ -106,7 +106,6 @@ pub use cas_core::hooks::{
     ContextStores,
     // Config trait
     DefaultHooksConfig,
-    // Types
     HookInput,
     HookOutput,
     HookSpecificOutput,
@@ -118,7 +117,6 @@ pub use cas_core::hooks::{
     // Context building (with stores)
     build_context_with_stores,
     build_plan_context_with_stores,
-    // Utilities
     estimate_tokens,
     rule_matches_path,
     token_display,
@@ -504,21 +502,6 @@ mod internal_llm_tests {
     }
 }
 
-// ── Shared test helpers ────────────────────────────────────────────────────
-//
-// A single process-wide mutex for tests that mutate env vars (`CAS_AGENT_ROLE`,
-// `CAS_FACTORY_MODE`, `CAS_CLONE_PATH`, etc.).  All test modules that touch
-// these vars must acquire this lock so they don't race with each other.
-//
-// Usage:
-//   let _g = crate::test_env_lock();
-//
-// Or via a module-local wrapper (preferred for readability):
-//   fn env_lock() -> std::sync::MutexGuard<'static, ()> { crate::test_env_lock() }
-//
-// NOTE: the canonical `test_env_lock` is defined once above (before `handle_hook`).
-// A duplicate copy landed here via the cross-branch epic merge (guards A2 + surface R2
-// both added it independently); the redundant definition was removed during assembly.
 
 /// Tests that need nothing from the `cas` application.
 #[cfg(test)]

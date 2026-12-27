@@ -52,12 +52,10 @@ impl ColorRegistry {
     }
 
     fn get_color(&mut self, agent_name: &str) -> Color {
-        // Check explicit registrations first
         if let Some(color_name) = self.registered.get(agent_name) {
             return team_color_rgb(color_name);
         }
 
-        // Check previous auto-assignments
         if let Some(color_name) = self.auto_assigned.get(agent_name) {
             return team_color_rgb(color_name);
         }

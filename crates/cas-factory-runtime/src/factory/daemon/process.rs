@@ -9,10 +9,8 @@ pub fn daemonize(config: DaemonConfig) -> anyhow::Result<()> {
         &config.session_name,
         &config.factory_config.cwd,
     )?;
-    // Get current executable
     let exe = std::env::current_exe()?;
 
-    // Build command with all config options
     let mut cmd = Command::new(exe);
     cmd.args(daemon_relaunch_args(&config));
 
@@ -126,8 +124,6 @@ pub fn daemon_relaunch_args(config: &DaemonConfig) -> Vec<std::ffi::OsString> {
     if factory.notify.enabled {
         args.push("--notify".into());
     }
-    // cas-a5c0 (cas-2992 item 2): the resolved specs, so per-worker and
-    // supervisor cli/model/effort/account-dir overrides survive the re-exec.
     for spec in &factory.resolved_worker_specs {
         args.push("--worker-spec-json".into());
         args.push(relaunch_spec_json(spec).into());
@@ -187,7 +183,6 @@ pub fn fork_into_daemon(app: FactoryApp, session_name: String) -> anyhow::Result
         std::fs::create_dir_all(parent)?;
     }
 
-    // Create listener
     let listener = bind_factory_socket(&sock_path)?;
     listener.set_nonblocking(true)?;
 
@@ -245,7 +240,6 @@ pub fn fork_into_daemon(app: FactoryApp, session_name: String) -> anyhow::Result
                 libc::dup2(log_fd, 2); // stderr
             }
 
-            // Set up tracing to file
             let trace_path = daemon_trace_log_path(&session_name);
             let trace_file = open_log_file_truncate(&trace_path)?;
             let subscriber = tracing_subscriber::fmt()
@@ -335,10 +329,8 @@ pub(super) fn from_app_after_fork(
     };
     gui_listener.set_nonblocking(true)?;
 
-    // Remove orphaned team directories from previous crashed sessions
     if handoff.is_none() { super::runtime::teams::TeamsManager::cleanup_orphans(); }
 
-    // Initialize native Agent Teams for inter-agent messaging.
     let teams = if app.is_worker_host() { None } else if let Some(handoff) = handoff {
         handoff.teams_present.then(|| super::runtime::teams::TeamsManager::new(&session_name))
     } else {
@@ -408,7 +400,6 @@ pub(super) fn from_app_after_fork(
         .factory()
         .ai_enrichment;
 
-    // cas-d2a2: the prompt queue's store work runs on its own job lanes.
     let queue_jobs = crate::factory::daemon::runtime::prompt_queue_jobs::QueueJobs::start(app.cas_dir().to_path_buf(), app.project_scope());
     let daemon = FactoryDaemon {
         session_name,

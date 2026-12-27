@@ -190,10 +190,6 @@ pub(super) fn rust_build_invocation(words: &[String], cwd: &Path) -> Option<Stri
                     targets.push(arg.clone());
                 }
             }
-            // cas-cf70: a test target whose rule, read from the Makefile
-            // itself, runs only scripts (no Cargo, no sub-make, no variable
-            // that could expand to either) is not a Rust build. Anything the
-            // Makefile cannot prove stays refused.
             targets
                 .into_iter()
                 .find(|target| !make_target_is_script_only(&dir, makefile.as_deref(), target))

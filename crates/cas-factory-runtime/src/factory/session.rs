@@ -172,10 +172,6 @@ pub fn create_metadata(
 
     let log_dir = session_log_dir(session_name);
     let _ = fs::create_dir_all(&log_dir);
-    // cas-60dd: an in-place daemon restart keeps deliberate worker holds for
-    // the same factory session. Intersect with the workers being restored so
-    // a stale name can never leak into a different worker roster. Clean
-    // shutdown removes the metadata file, which clears the entire set.
     let known_workers: std::collections::HashSet<&str> =
         worker_names.iter().map(String::as_str).collect();
     let previous_metadata = fs::read_to_string(metadata_path(session_name))

@@ -1153,8 +1153,6 @@ pub async fn cas_58a3_worker_exit_writes_nothing_inside_the_enforced_step() {
             launched_wall: std::time::SystemTime::now(),
         },
     );
-    // cas-031e integration: worker-exit cleanup also cancels evidence owned
-    // by that pane, without restoring any inline crash I/O.
     let probe = super::queue_and_events::NormalDeliveryProbe {
         source: "supervisor".into(),
         pane: relay_worker().into(),
@@ -1310,8 +1308,6 @@ pub async fn cas_58a3_a_same_batch_record_is_not_mistaken_for_a_vanished_one() {
             record_key: record_key_out,
         }
     }));
-    // cas-58a3 review M3: both finish before one drain takes them as a
-    // single batch; wait for both, not for a fixed time.
     let deadline = Instant::now() + Duration::from_secs(30);
     while daemon.queue_jobs.external_completions_ready() < 2 {
         assert!(Instant::now() < deadline, "the two jobs never finished");

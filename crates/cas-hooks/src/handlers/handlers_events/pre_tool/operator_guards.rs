@@ -131,9 +131,6 @@ pub fn operator_policy_command_denial(command: &str) -> Option<String> {
         return Some("🚫 Cannot inspect an unresolved command substitution in an expanding heredoc.".into());
     }
     for (_, args) in scan.commands.into_iter().filter(|(name, _)| name == "cas") {
-        // cas-3c26, cas-b181: operator-only actions and config writes, judged
-        // by the CLI parser, so options and their values (`set --store here
-        // <key>`) cannot hide the key.
         match classify_cas_invocation(&args) {
             InvocationClass::OperatorAction(action) => {
                 return Some(format!(
@@ -161,7 +158,6 @@ pub fn operator_policy_command_denial(command: &str) -> Option<String> {
                 || (rest.first().is_some_and(|sub| sub == "set")
                     && rest.get(1).is_some_and(|key| key == "factory.write_roots"))
         });
-        // cas-0d4f0: security-relevant keys, set or reset.
         let guarded_key = config.and_then(|at| {
             let rest = &args[at + 1..];
             rest.first()
@@ -212,9 +208,6 @@ pub(super) fn wrapper_value_options(wrapper: &str) -> &'static [&'static str] {
     match wrapper {
         "timeout" => &["-s", "--signal", "-k", "--kill-after"],
         "nice" => &["-n", "--adjustment"],
-        // cas-b7b2: GNU `--eof`, `--max-lines` and `--replace` take an
-        // optional value that can only be attached (`--replace=X`); as bare
-        // words they are flags, and the next word is the command.
         "xargs" => &[
             "-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "--max-args", "--max-procs",
             "--delimiter", "--arg-file", "--max-chars", "--process-slot-var",

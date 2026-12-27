@@ -1687,9 +1687,6 @@ impl ActivityRelay for ScriptedClaim {
     }
 }
 
-// ---------------------------------------------------------------------------
-// cas-a897: mentions → addressed="human"; relay health; watch status
-// ---------------------------------------------------------------------------
 
 fn with_mentions(mut envelope: serde_json::Value, mentions: serde_json::Value) -> serde_json::Value {
     envelope["message"]["mentions"] = mentions;

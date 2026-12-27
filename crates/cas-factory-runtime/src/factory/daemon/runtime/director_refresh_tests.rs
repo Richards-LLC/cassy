@@ -21,9 +21,6 @@ const PASS_LATENCY_LIMIT: Duration = Duration::from_millis(100);
 /// The injected store delay.
 const SLOW_READ: Duration = Duration::from_millis(500);
 
-// cas-1586: non-green batch handoffs, including refused/unfinished external
-// reads and shutdown, must survive as attributed queue rows and reach the real
-// supervisor PTY. Native transport is exercised separately below.
 #[tokio::test]
 pub async fn cas_91bab_non_green_direct_delivery_fallbacks() {
     use super::super::supervisor_single_turn_tests::{attach_supervisor_pty, fixture_child};
@@ -206,7 +203,6 @@ pub async fn cas_91bab_non_green_direct_delivery_fallbacks() {
         });
         let report = queue.message_delivery_report(row.id).unwrap().unwrap();
         let capture = cas_dir.parent().unwrap().join("input");
-        // cas-3e412: a delivery superseded while queued is withdrawn, not relabelled.
         if matches!(scenario, "merged_fallback" | "superseded_queued") {
             assert_eq!(
                 report.pending_reason,
@@ -315,7 +311,6 @@ pub async fn cas_91bab_non_green_native_transport_fallbacks() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         };
         if scenario == "superseded" {
-            // cas-3e412: a superseded delivery is withheld at the batch check.
             assert!(!batch.prompts[0].1, "a superseded prompt is not delivered");
             continue;
         }
@@ -941,8 +936,6 @@ pub async fn c2_expired_delivery_read_requeues_and_ignores_the_late_result() {
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let mut daemon = daemon_on_lanes(&cas_dir);
     let gate = Arc::new(ReadGate::default());
-    // cas-3b16 (L-d): the read holds on a gate and the timeout is zero, so
-    // the read times out on the first poll, whatever the machine's speed.
     let mut refresh = DirectorRefresh::new()
         .with_read_gate(Arc::clone(&gate))
         .with_timeout(Duration::ZERO);
@@ -956,9 +949,6 @@ pub async fn c2_expired_delivery_read_requeues_and_ignores_the_late_result() {
     assert!(refresh.take_delivery_read(&mut daemon.queue_jobs).is_none());
     assert!(!refresh.delivery_busy(), "the timed-out read freed its slot");
     assert_eq!(refresh.delivery_backlog.len(), 1, "its event waits for the next read");
-    // cas-55e9: each pass resubmits the timed-out read while the first one is
-    // still running. 20 resubmits (prowl gabber: one per 30 s for 10 min)
-    // leave one read and one liveness job waiting, not 40.
     let lanes = daemon.queue_jobs.job_lanes().unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     while lanes.lane_stats().iter().filter(|lane| lane.running.is_some()).count() < 2 {

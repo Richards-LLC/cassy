@@ -115,14 +115,12 @@ pub fn is_architectural_file(path: &str) -> bool {
         "schema.prisma", // Database schema
     ];
 
-    // Check config files
     for pattern in config_patterns.iter() {
         if path.ends_with(pattern) || path.contains(pattern) {
             return true;
         }
     }
 
-    // Check architectural patterns
     for pattern in arch_patterns.iter() {
         if path.contains(pattern) {
             return true;

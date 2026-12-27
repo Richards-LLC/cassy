@@ -338,7 +338,6 @@ impl VioletReader {
             report.not_typed.push(("activation".into(), refusal));
             return ClaimOutcome::Read(report);
         }
-        // cas-b94d: fresh claims first, within their lease; then recovery.
         self.walk_claims(port, &actor, deliveries, io, now, &mut report);
         if self.stopped.is_none() {
             self.recover(port, registration_id, &actor, io, now, &mut report);
@@ -506,8 +505,6 @@ impl VioletReader {
         io: &ReaderIo<'_>,
         now: DateTime<Utc>,
     ) -> Result<Walked, NamedRefusal> {
-        // cas-b94d: a historical or unknown-time admission is withheld before
-        // anything else, so recovery never resumes old text (nor rebinds it).
         if recovery["mode"].as_str() == Some("resume")
             && let Some(class) = self.classify(port, &delivery.target)
         {
@@ -560,7 +557,6 @@ impl VioletReader {
             return self.hold(delivery, class, io, now);
         }
         let text = io.body.fetch_body(&delivery.target)?;
-        // cas-b94d: guard again right before the typer path, after the fetch.
         if let Some(class) = self.withheld(&delivery.target) {
             return self.hold(delivery, class, io, now);
         }
@@ -664,9 +660,6 @@ fn parse_delivery(item: &Value) -> Option<ClaimedDelivery> {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Daemon glue
-// ---------------------------------------------------------------------------
 
 /// Types by a Daemon-stamped `<cas-violet-activity>` row in the supervisor's
 /// prompt queue, idempotent on `delivery.id`. Slack text is data inside the
@@ -883,7 +876,6 @@ fn read_managed_on(
     let mut report = PollReport::default();
     match outcome {
         ClaimOutcome::Read(read) => {
-            // cas-b94d: a quarantined delivery is admitted locally but never a wake.
             (report.claimed, report.admitted, report.wakes) = (read.claimed, read.typed + read.held, read.typed);
             report.held = read.held;
             report.errors = read.not_typed.iter().map(|(id, why)| format!("delivery {id}: {why}")).collect();

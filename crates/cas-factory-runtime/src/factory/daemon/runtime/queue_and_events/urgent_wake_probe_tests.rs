@@ -193,10 +193,7 @@ pub fn normal_watchdog_retries_idle_codex_then_flags_cas_6e76() {
         !normal_delivery_probe_due(start, None, start + Duration::from_secs(20)),
         "inside the first window the probe reads no evidence at all"
     );
-    // cas-badb (GH #1302): the first check is 30s after delivery.
     assert!(normal_delivery_probe_due(start, None, start + Duration::from_secs(30)));
-    // cas-badb (GH #1302): a turnless recipient is re-woken at every
-    // check until the nudges run out, never just once.
     for nudges in 0..NORMAL_DELIVERY_MAX_NUDGES {
         assert_eq!(
             normal_delivery_probe_action(NormalDeliveryTurnEvidence::NoTurn, nudges),
@@ -317,7 +314,6 @@ pub fn watchdog_row_records_are_truthful_gh_1153() {
         normal_delivery_watchdog_nudge_record,
     };
 
-    // cas-02e81c1a: a record never changes which transport carried the row.
     for typed in [true, false] {
         for (nudge, expected) in [
             (Ok(cas_mux::InjectOutcome::Delivered), cas_store::WakeAttempt::Fired),

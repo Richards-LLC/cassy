@@ -73,13 +73,11 @@ pub fn capture_file_change_for_attribution(
     input: &HookInput,
     tool_name: &str,
 ) {
-    // Get tool input
     let tool_input = match &input.tool_input {
         Some(ti) => ti,
         None => return,
     };
 
-    // Extract file path and normalize to relative path
     let file_path_raw = match tool_input.get("file_path").and_then(|v| v.as_str()) {
         Some(fp) => fp,
         None => return,
@@ -88,16 +86,13 @@ pub fn capture_file_change_for_attribution(
     // Normalize absolute paths to relative paths for cross-clone compatibility
     let file_path = normalize_to_relative_path(cas_root, file_path_raw);
 
-    // Open the file change store
     let store = match open_file_change_store(cas_root) {
         Ok(s) => s,
         Err(_) => return,
     };
 
-    // Use session_id-based agent ID for attribution
     let agent_id = current_agent_id(input);
 
-    // Get the most recent prompt for this session (for attribution linking)
     let prompt_id = get_current_prompt_id(cas_root, &input.session_id);
 
     // Determine change type and compute content hash
@@ -147,7 +142,6 @@ pub fn capture_file_change_for_attribution(
         new_content_hash,
     );
 
-    // Store silently - attribution is best-effort
     let _ = store.add(&file_change);
 }
 
@@ -158,16 +152,13 @@ pub fn get_current_prompt_id(cas_root: &std::path::Path, session_id: &str) -> Op
     prompts.into_iter().next().map(|p| p.id)
 }
 
-// =============================================================================
 // GIT COMMIT DETECTION (Code Attribution)
-// =============================================================================
 
 /// Detect git commit command and link uncommitted file changes
 ///
 /// Called from PostToolUse for Bash commands that contain "git commit".
 /// Links all uncommitted file_changes for this session to the commit.
 pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput) {
-    // Get tool input
     let tool_input = match &input.tool_input {
         Some(ti) => ti,
         None => return,
@@ -201,18 +192,12 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
         }
     };
 
-    // cas-3d37: snapshot the active factory task's latest committed tip at
-    // commit time, not only after MERGE REQUIRED rejects a close. This makes
-    // merge-before-first-close order-independent: once that SHA is an
-    // ancestor of the epic branch, the zero-commit gate can prove real work
-    // existed even though the live worker branch is now 0 commits ahead.
     let anchored = records_anchor
         && persist_active_task_factory_anchor(cas_root, input, &commit_hash, codex_response);
     if codex_response && !anchored {
         return;
     }
 
-    // Open stores
     let file_change_store = match open_file_change_store(cas_root) {
         Ok(s) => s,
         Err(_) => return,
@@ -223,7 +208,6 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
         Err(_) => return,
     };
 
-    // Get uncommitted file changes for this session
     let uncommitted = match file_change_store.list_uncommitted(&input.session_id) {
         Ok(changes) => changes,
         Err(_) => return,
@@ -233,20 +217,17 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
         return; // Nothing to link
     }
 
-    // Extract metadata
     let agent_id = current_agent_id(input);
     let branch = get_current_branch().unwrap_or_else(|| "unknown".to_string());
     let message = extract_commit_message(command).unwrap_or_else(|| "No message".to_string());
     let author = get_git_author().unwrap_or_else(|| "Unknown".to_string());
 
-    // Collect files and prompt IDs from uncommitted changes
     let files_changed: Vec<String> = uncommitted.iter().map(|c| c.file_path.clone()).collect();
     let prompt_ids: Vec<String> = uncommitted
         .iter()
         .filter_map(|c| c.prompt_id.clone())
         .collect();
 
-    // Create commit link
     let commit_link = CommitLink::new(
         commit_hash.clone(),
         input.session_id.clone(),
@@ -258,10 +239,8 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
         author,
     );
 
-    // Store the commit link
     let _ = commit_link_store.add(&commit_link);
 
-    // Link file changes to the commit
     let change_ids: Vec<String> = uncommitted.iter().map(|c| c.id.clone()).collect();
     let _ = file_change_store.link_to_commit(&change_ids, &commit_hash);
 }
@@ -644,9 +623,6 @@ fn persist_active_task_factory_anchor(
     let Some(branch) = branch.filter(|name| name.starts_with("factory/")) else {
         return false;
     };
-    // cas-3d70: a commit on a separate helper branch (for example a
-    // supervisor-requested main-ready copy) is not this task's delivery and
-    // must not replace the anchor of the branch that will be merged.
     if !is_own_delivery_branch(&task, &agent.name, &branch) {
         return false;
     }
@@ -781,7 +757,6 @@ pub fn extract_commit_message(command: &str) -> Option<String> {
             let msg_start = start + pattern.len();
             let quote_char = if pattern.contains('\'') { '\'' } else { '"' };
 
-            // Find the closing quote
             let remaining = &command[msg_start..];
             if let Some(end) = remaining.find(quote_char) {
                 return Some(remaining[..end].to_string());
@@ -791,7 +766,6 @@ pub fn extract_commit_message(command: &str) -> Option<String> {
 
     // Try heredoc pattern: -m "$(cat <<'EOF'\nmessage\nEOF\n)"
     if command.contains("<<") {
-        // Extract what's between heredoc markers
         if let Some(start) = command.find("<<") {
             let after_marker = &command[start + 2..];
             if let Some(marker_end) = after_marker.find('\n') {
@@ -1467,7 +1441,6 @@ mod commit_anchor_tests {
         let (_env, _temp, cas_root, agent, task, task_store) = worker_task_fixture();
         let repo = cas_root.parent().expect("repo");
         let commit_hash = git_output(repo, &["rev-parse", "HEAD"]).trim().to_string();
-        // cas-3d70: a separate helper factory branch is not the task's delivery.
         let helper = format!("factory/{}-{}-main", agent.name, task.id);
         for branch in ["main", helper.as_str()] {
             git(repo, &["checkout", "-q", "-B", branch]);

@@ -6,9 +6,6 @@ use super::{
     lifecycle_redelivery_decision, row_needs_renudge_cadence, wake_retry_due_to_turn_end,
 };
 
-// -----------------------------------------------------------------------
-// cas-d732 (GH #119): one transition, one delivery per nudge interval
-// -----------------------------------------------------------------------
 
 
 #[test]
@@ -201,9 +198,6 @@ pub fn a_relay_whose_supervisor_never_returns_ends_as_a_failure_not_a_zombie() {
     );
 }
 
-// -----------------------------------------------------------------------
-// cas-5c50 (GH #166): a stuck row logs O(retries), not O(poll ticks)
-// -----------------------------------------------------------------------
 
 /// The measured incident, replayed on the real predicates.
 ///
@@ -449,9 +443,7 @@ pub fn distinct_transitions_do_not_share_a_cooldown() {
     );
 }
 
-// -----------------------------------------------------------------------
 // cas-ceae (GH #124 + #123): an inbox write the harness took IS delivery
-// -----------------------------------------------------------------------
 
 
 #[test]
@@ -538,8 +530,6 @@ fn replay_pending_inbox_row(
                     consumed_after_ms = Some(elapsed);
                     break;
                 }
-                // cas-ef14: drained but never surfaced — never re-write the
-                // inbox, never consume; wait for the pane nudge.
                 DeferredInboxOutcome::DrainedProbing
                 | DeferredInboxOutcome::DrainedAwaitingWake => {
                     elapsed += poll_ms;
@@ -693,9 +683,6 @@ pub fn an_unread_inbox_copy_keeps_its_row_pending_cas_ceae() {
     );
 }
 
-// -----------------------------------------------------------------------
-// cas-ef14 (GH #139): the drain is not a turn
-// -----------------------------------------------------------------------
 
 /// The load-bearing regression. Four overnight incidents had this exact
 /// shape: the daemon wrote the inbox copy, deferred the wake, saw the copy

@@ -111,10 +111,6 @@ impl BranchVisibilityCache {
         }
     }
 
-    // cas-eb7f: widened to `pub` (matching the sibling
-    // `insert_epic_ahead_behind`) so cross-module render-level tests (e.g.
-    // status_bar.rs) can seed a known branch without spawning a real git
-    // subprocess + background thread via `refresh()`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn insert_path_branch(&self, path: PathBuf, branch: &str) {
         self.snapshot

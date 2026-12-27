@@ -59,7 +59,6 @@ pub struct Palette {
     pub priority_low: Color,
     pub priority_backlog: Color,
 
-    // Entity types
     pub entity_id: Color,
     pub entity_type: Color,
     pub entity_skill: Color,

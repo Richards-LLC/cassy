@@ -35,7 +35,6 @@ const CODEMAP_PENDING_FILE: &str = "codemap-pending.json";
 /// Pattern follows `detect_and_link_git_commit` in attribution.rs: same trigger,
 /// same silent-failure error handling.
 pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
-    // Get tool input
     let tool_input = match &input.tool_input {
         Some(ti) => ti,
         None => return,
@@ -848,7 +847,6 @@ mod tests {
 
         fs::create_dir_all(&cas_root).unwrap();
 
-        // Create CODEMAP.md so freshness check doesn't short-circuit to Missing.
         let claude_dir = project_root.join(".claude");
         fs::create_dir_all(&claude_dir).unwrap();
         fs::write(claude_dir.join("CODEMAP.md"), "# Codemap\n").unwrap();

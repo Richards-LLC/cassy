@@ -99,7 +99,6 @@ fn query_osc11_inner() -> Option<bool> {
             }
         }
 
-        // Check if we've received the string terminator (BEL or ESC \)
         if response.ends_with(b"\x07") || response.ends_with(b"\x1b\\") {
             break;
         }
@@ -125,11 +124,9 @@ fn query_osc11_inner() -> Option<bool> {
 fn parse_osc11_response(response: &[u8]) -> Option<bool> {
     let text = String::from_utf8_lossy(response);
 
-    // Find "rgb:" prefix
     let rgb_start = text.find("rgb:")?;
     let rgb_part = &text[rgb_start + 4..];
 
-    // Parse R/G/B channels separated by '/'
     let channels: Vec<&str> = rgb_part
         .split(['/', '\x07', '\x1b', '\\'])
         .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit()))
@@ -140,7 +137,6 @@ fn parse_osc11_response(response: &[u8]) -> Option<bool> {
         return None;
     }
 
-    // Parse hex values — normalize to 8-bit range
     let r = normalize_channel(channels[0])?;
     let g = normalize_channel(channels[1])?;
     let b = normalize_channel(channels[2])?;
@@ -208,9 +204,6 @@ pub fn is_dark_rgb(r: u8, g: u8, b: u8) -> bool {
 mod tests {
     use super::*;
 
-    // ========================================================================
-    // is_dark_rgb tests
-    // ========================================================================
 
     #[test]
     fn test_black_is_dark() {
@@ -247,9 +240,6 @@ mod tests {
         assert!(!is_dark_rgb(180, 180, 180)); // Above midpoint
     }
 
-    // ========================================================================
-    // normalize_channel tests
-    // ========================================================================
 
     #[test]
     fn test_normalize_2_digit() {
@@ -285,9 +275,6 @@ mod tests {
         assert_eq!(normalize_channel(""), None);
     }
 
-    // ========================================================================
-    // parse_osc11_response tests
-    // ========================================================================
 
     #[test]
     fn test_parse_osc11_dark_background() {
@@ -338,9 +325,6 @@ mod tests {
         assert_eq!(parse_osc11_response(b"\x1b]11;rgb:FF/FF\x07"), None);
     }
 
-    // ========================================================================
-    // parse_colorfgbg_value tests (pure function, no env mutation)
-    // ========================================================================
 
     #[test]
     fn test_colorfgbg_dark_black_bg() {
@@ -385,9 +369,6 @@ mod tests {
         assert_eq!(parse_colorfgbg_value(""), None);
     }
 
-    // ========================================================================
-    // detect_background_theme tests (require env mutation, serialized)
-    // ========================================================================
 
     #[test]
     fn test_detect_defaults_to_dark() {

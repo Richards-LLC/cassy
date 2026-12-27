@@ -3,7 +3,6 @@ pub use cas_project::ai_enrichment::redact_secrets;
 use crate::handlers::*;
 
 // MessageDisplay Hook Handler
-// ============================================================================
 //
 // CC 2.1.152+ fires MessageDisplay before assistant text reaches the terminal
 // renderer. Cassy uses this to:
@@ -17,7 +16,6 @@ use crate::handlers::*;
 // DEFAULT OFF behind `[hooks] message_display_guard = true`.
 //
 // Invariants
-// ----------
 // - Never drops legitimate content: if the transform doesn't recognise a
 //   shape, it leaves the text alone.
 // - Fence/secret transforms modify offending spans.
@@ -86,9 +84,6 @@ pub fn handle_message_display(
     }
 }
 
-// ============================================================================
-// Nested-fence detection & sanitization
-// ============================================================================
 
 /// Returns true when `text` contains a fenced code block (opened with ```)
 /// that itself contains another labeled fenced block (``` + language tag),
@@ -181,19 +176,12 @@ pub(crate) fn sanitize_nested_fences(text: String) -> String {
     result
 }
 
-// ============================================================================
-// Secret redaction
-// ============================================================================
 
-// ============================================================================
-// Unit tests (internal helpers)
-// ============================================================================
 
 #[cfg(test)]
 mod inner_tests {
     use super::*;
 
-    // --- has_nested_fence ---
 
     #[test]
     fn single_fence_no_nesting() {
@@ -217,7 +205,6 @@ mod inner_tests {
         assert!(!has_nested_fence("Hello world.\n"));
     }
 
-    // --- sanitize_nested_fences ---
 
     #[test]
     fn sanitize_removes_nested_labeled_fence() {
@@ -240,7 +227,6 @@ mod inner_tests {
         assert_eq!(out, text);
     }
 
-    // --- redact_secrets ---
 
     #[test]
     fn sk_token_redacted_without_mangling_words_cas_c1ff() {

@@ -496,8 +496,6 @@ fn wake(
             (row.factory_session.as_deref() == Some(session)
                 && (row.target == agent.name
                     || (agent.role == AgentRole::Supervisor && row.target == "supervisor")))
-                // cas-d511: the supervisor startup envelope carries no session;
-                // a daemon row naming this exact agent is still its own.
                 || (row.factory_session.is_none()
                     && row.target == agent.name
                     && row.origin == Some(QueueOrigin::Daemon))
@@ -506,8 +504,6 @@ fn wake(
         let (channel, notice) = unqueued_wake(prompt, origin, agent);
         return (channel, false, Some(notice.to_string()), None);
     };
-    // cas-08a5: an unstamped row proves no sender, but CAS's fixed text in the
-    // durable row (not the transcript's copy) still names the daemon.
     if row.origin.is_none() && let Some(notice) = daemon_text(&row.prompt) {
         return (WakeChannel::Daemon, false, Some(notice.to_string()), Some(row.id));
     }
@@ -569,7 +565,6 @@ fn wake(
         });
     let notice = stamped.filter(|kind| !matches!(kind.as_str(), "worker-attention" | "task_lifecycle" | "unknown"))
         .or(durable)
-        // cas-f030: a stamped daemon row names its fixed text the same way an unstamped one does.
         .or_else(|| (row.origin == Some(QueueOrigin::Daemon)).then(|| daemon_text(&row.prompt)).flatten().map(str::to_string))
         .or_else(|| match &row.origin {
             Some(QueueOrigin::PairedDevice { .. }) => Some("operator_message".into()),
@@ -625,7 +620,6 @@ fn candidate(name: &str, input: &Value) -> Option<(TurnAction, bool)> {
         }
         return Some((TurnAction::TaskMutation, false));
     }
-    // cas-d511: merges, spawns, verdicts and subagent checks are actions too.
     for tool in ["factory", "verification"] {
         if short.ends_with(tool) {
             if !mcp().potentially_mutating_call(tool, action)

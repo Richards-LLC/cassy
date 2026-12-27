@@ -556,7 +556,6 @@ pub fn cas_07ee_respawned_worker_name_still_alarms() {
         "Please handle this course correction",
     );
     f.daemon.dead_workers.insert("worker".into());
-    // cas-c71e: the name still has work before its replacement registers.
     let agents = open_agent_store(&f.cas_dir).unwrap();
     let mut old = agents.get("worker-id").unwrap();
     old.mark_shutdown();

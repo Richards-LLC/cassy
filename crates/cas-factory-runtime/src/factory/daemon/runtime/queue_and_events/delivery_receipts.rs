@@ -90,9 +90,6 @@ impl FactoryDaemon {
         error: Option<String>,
     ) {
         use cas_types::{Event, EventEntityType, EventType};
-        // cas-e193: an identical retry of an outcome already recorded adds
-        // nothing for the ack waiters or the feed. Dedupe is scoped to the
-        // store it writes.
         let scope = self.app.cas_dir().to_path_buf();
         if !super::super::injection_events::should_record_injection(
             &scope,
@@ -121,7 +118,6 @@ impl FactoryDaemon {
             summary,
         )
         .with_metadata(meta);
-        // GH #1165: a busy store defers the audit row, never drops it.
         super::super::store_worker::submit_write("record injection", move || {
             crate::store::open_event_store(&scope)
                 .map_err(|error| error.to_string())?
@@ -185,11 +181,6 @@ impl FactoryDaemon {
             && pane_target == self.app.supervisor_name()
             && self.app.harness_for(&pane_target) == cas_mux::SupervisorCli::Claude;
         let mut success = false;
-        // cas-7a01 (GH #155): persist what the wake nudge actually did
-        // BEFORE branching on transport, so the record survives every
-        // arm below — including the failure arms, which are exactly the
-        // ones an operator debugging a silent worker needs to read.
-        // Best-effort: a delivery is never failed over observability.
         self.queue_jobs
             .record_outcome(queued.id, &queued.target, inject_generation);
         if let Ok(ref report) = inject_result {
@@ -224,23 +215,8 @@ impl FactoryDaemon {
         match inject_result {
             Ok(cas_mux::InjectOutcome::Delivered) => {
                 success = true;
-                // cas-f9e8 telemetry: end-to-end delivery latency
-                // measured from the sender-assigned `created_at` to
-                // the moment the daemon completed the inbox write.
-                // This is the number the P99 SLO tracks.
                 let deliver_ms =
                     (chrono::Utc::now() - queued.created_at).num_milliseconds();
-                // cas-7787 (GH #160): tell the truth about what just
-                // happened. This arm fires for an inbox WRITE, which
-                // for a wake-deferred row is not a delivery: the row
-                // keeps `transport_delivered_at` NULL and is written
-                // again on every cadence tick. Labelling that
-                // `stage="delivered"` (with a deliver_ms!) is why the
-                // reported storms resisted diagnosis — message 7070
-                // logged "delivered" 55,868 times while its row ended
-                // `abandoned`, never transported. A log line that
-                // contradicts the row it describes is worse than no
-                // log line, so the deferred case now says so.
                 if wake_deferred {
                     tracing::info!(
                         target: "cas::coordination",
@@ -335,23 +311,7 @@ impl FactoryDaemon {
                 }
             }
             Err(e) => {
-                // cas-6257 + cas-2c5f: centralised bookkeeping via
-                // classify_queued_delivery — a FAILED handoff is never
-                // marked processed/transport-delivered. It is retryable
-                // while the target is a live/known session member
-                // (transient inbox/PTY failure, or the pane is still
-                // spawning), and abandoned only when the target is not a
-                // pane in this session and not a current worker/supervisor.
-                // `success` stays false in the retry cases so the row is
-                // left pending (processed_at not advanced). The structured
-                // cas-2c5f status (pending reason / abandoned) is stamped
-                // alongside so message_status stays truthful about *why* a
-                // row is still pending.
                 let pane_known = self.app.mux.get(&pane_target).is_some();
-                // GH #1731 §1: between recycle shutdown and relaunch the name
-                // is off the roster and has no pane, but its successor is
-                // coming. The shutdown gate already keeps this mail; so must
-                // a failed inject.
                 let target_is_current =
                     self.app.worker_names().contains(&pane_target.to_string())
                         || pane_target == self.app.supervisor_name()
@@ -372,7 +332,6 @@ impl FactoryDaemon {
                             // record it and leave the row pending for the
                             // next tick.
                             tracing::error!("Failed to inject to '{}': {}", pane_target, e);
-                            // cas-2c5f: adapter failure leaves row pending for retry.
                             self.queue_jobs.stamp(
                                 self.app.cas_dir(),
                                 queued.id,
@@ -414,7 +373,6 @@ impl FactoryDaemon {
                             "Abandoning queued prompt for unknown target — \
                              message will not be delivered"
                         );
-                        // cas-2c5f: not transport delivery — structured stage=abandoned.
                         self.queue_jobs.stamp(
                             self.app.cas_dir(),
                             queued.id,
@@ -423,16 +381,6 @@ impl FactoryDaemon {
                                 "target '{pane_target}' not found in current session"
                             ))).map(|detail| detail.to_string()) },
                         );
-                        // cas-ceae: terminal row — drop its clocks.
-                        // cas-ac7e (GH #130): go through the helper
-                        // rather than open-coding the map removals.
-                        // This branch listed two of the daemon's
-                        // per-row maps by hand; once a third existed
-                        // (urgent_wake_probes) the copy became a leak
-                        // with teeth — an abandoned urgent row whose
-                        // probe survived would be resolved on the next
-                        // poll and stamped transport-delivered, i.e.
-                        // resurrected out of a terminal stage.
                         self.forget_row_delivery_state(queued.id);
 
                         // Record the drop and notify the supervisor so the
@@ -460,7 +408,6 @@ impl FactoryDaemon {
                              </system-notice>",
                             queued.source, pane_target, &queued.prompt
                         );
-                        // cas-786a6: enqueued by the store worker, off the loop.
                         let cas_dir = self.app.cas_dir().to_path_buf();
                         let supervisor = self.app.supervisor_name().to_string();
                         let session = self.session_name.clone();
@@ -486,13 +433,6 @@ impl FactoryDaemon {
         }
 
         if success && urgent_wake_probe_opened {
-            // cas-ac7e (GH #130): the redirect is in the pane's input, but
-            // nothing yet shows the pane reacted. Stamping Delivered here
-            // is what made notification 7206 terminal — no redelivery, no
-            // undelivered clock — while its recipient idled straight
-            // through the interrupt. Hold the row pending; the probe
-            // resolves it on a later poll, and the re-nudge cadence gate
-            // bounds any re-interrupt to one per interval.
             self.queue_jobs.stamp(
                 self.app.cas_dir(),
                 queued.id,
@@ -514,13 +454,6 @@ impl FactoryDaemon {
                 "cas-ac7e: urgent row stays pending until the pane shows it took the turn"
             );
         } else if success && wake_deferred {
-            // cas-f02b (GH #101): the inbox write landed, but this row's
-            // whole purpose is to WAKE the supervisor — consuming it now
-            // reproduces the reported silent stall (fleet parked, signal
-            // sitting in a file nobody is polling). Leave it pending so a
-            // later tick, with a clean composer / quiescent pane / free
-            // wake slot, can actually deliver the turn. The repeat inbox
-            // write is content-deduped, so this cannot double-post.
             self.queue_jobs.stamp(
                 self.app.cas_dir(),
                 queued.id,
@@ -578,26 +511,15 @@ impl FactoryDaemon {
                 &queued.target,
                 super::super::prompt_queue_jobs::QueueStamp::DeferredInbox {
                     pane_bytes: bytes_at_write,
-                    // cas-1ba0: if the marker cannot be recorded, the
-                    // supervisor is told once per row.
                     warn_supervisor: self.app.supervisor_name().to_string(),
                     session: self.session_name.clone(),
                     claim_token: self.queue_jobs.inject_claim_token(queued.id, &queued.target),
                 },
             );
-            // cas-dd2e: the Teams write completed, but the turn is still
-            // owed. Keeping this reservation makes NOT_ALREADY_CONSUMED_SQL
-            // hide the row from every later selection, so readiness can
-            // never grant its deferred wake. Persist the held-copy marker
-            // first, and release only if that write succeeds; retry dedup
-            // and hook recovery continue to use it. The token-scoped release
-            // cannot erase a recipient's newer receipt.
             self.lifecycle_redelivery_attempts
                 .entry(queued.id)
                 .or_insert_with(std::time::Instant::now);
         } else if success {
-            // cas-d732: the row is consumed — its re-nudge clock is dead
-            // weight now, and leaving it would leak one entry per row.
             self.forget_row_delivery_state(queued.id);
             // cas-6e76 (GH #224): a successful normal PTY write only
             // proves transport.  Preserve its output baseline after
@@ -707,13 +629,6 @@ impl FactoryDaemon {
         match inject_result {
             Ok(cas_mux::InjectOutcome::Delivered) => {
                 tally.succeeded += 1;
-                // cas-b8ce (GH #176): a broadcast's read state is
-                // per-recipient by construction — `all_workers` is exempt
-                // from every row-level ack filter (NOT_ALREADY_CONSUMED_SQL),
-                // so the receipt table is the ONLY thing that can retire it
-                // for a worker that already received it. Without this write,
-                // one broadcast is re-served to every worker on every
-                // `inbox_poll`, forever. cas-786a6: a QueueStamp.
                 self.queue_jobs.stamp(
                     self.app.cas_dir(),
                     row,
@@ -760,9 +675,6 @@ impl FactoryDaemon {
         } else {
             Some(tally.notes.join("; "))
         };
-        // cas-99b5: a member held for its in-flight tool call still needs
-        // this row, for its hook or its bounded interrupt. Keep the row open
-        // and come back; members already handed it count as handed off.
         if tally.held > 0 {
             self.queue_jobs.stamp(
                 self.app.cas_dir(),
@@ -865,7 +777,6 @@ impl FactoryDaemon {
         }
         match outcome {
             super::super::delivery::ContextResetDelivery::Injected => {
-                // cas-786a6: a QueueStamp on the writer, never the loop.
                 self.queue_jobs.stamp(
                     self.app.cas_dir(),
                     row,

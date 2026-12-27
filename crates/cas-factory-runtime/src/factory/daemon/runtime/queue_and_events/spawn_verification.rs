@@ -241,8 +241,6 @@ pub fn worker_spawn_prompt(
     if let Some(review) = review {
         message.push_str(&cas_landing::repair_hold::mismatch_brief(review));
     }
-    // cas-ee68: the supervisor's spawn brief reaches the worker in this
-    // message, before it can start the task.
     if let Some(task) = crate::store::open_task_store_cached(cas_dir)
         .ok()
         .and_then(|store| store.get(task_id).ok())
@@ -319,9 +317,6 @@ fn append_workspace_contract_brief(
     if !task.demo_statement.trim().is_empty() {
         message.push_str(&format!("\nDemo statement: {}", task.demo_statement.trim()));
     }
-    // cas-ea9c (GH #1005): the daemon holds the operator's GitHub
-    // credentials, the worker does not. Attach the cited issues in the
-    // background and point the worker at where they land.
     crate::github_issue_attach::spawn_attach_cited_issues(cas_dir, &task);
     if let Some(section) = crate::github_issue_attach::cited_issue_section(cas_dir, &task) {
         message.push_str(&format!(
@@ -655,9 +650,6 @@ pub(super) fn report_spawn_warnings(
             "warning",
             warning,
         );
-        // cas-73fa: a purely informational base (chosen, refreshed, ready,
-        // materialized, preserved) stays in the audit above. Every other
-        // warning names a repair and is still sent.
         if SPAWN_BASE_INFORMATIONAL.iter().any(|kind| warning.starts_with(kind)) {
             continue;
         }
@@ -841,8 +833,6 @@ pub(super) fn enqueue_spawn_outcome_notice(
     success: bool,
     detail: &str,
 ) -> anyhow::Result<Option<i64>> {
-    // cas-73fa: a verified spawn asks nothing of the supervisor; the spawn
-    // audit and worker_status record it. Only a failure is sent.
     if success {
         return Ok(None);
     }
@@ -1317,9 +1307,6 @@ impl FactoryDaemon {
                 tracing::warn!(worker = %worker, error = %error, "failed to enqueue spawn outcome");
             }
 
-            // cas-28a4 (GH #84): registration is the only moment the worker is
-            // provably alive, so it is where the promised pre-assignment is
-            // settled — bound and briefed, or reported as failed. Never silence.
             if let Some(ref task_id) = verification.task_id {
                 if success {
                     self.settle_worker_preassignment(&worker, task_id, verification.request_id, false);
@@ -1413,9 +1400,6 @@ impl FactoryDaemon {
                     deliver_worker_task_brief(&cas_dir, &session, &name, &task, &title, cli, review.as_deref())
                 }) {
                     Ok(result @ (Persisted::Now | Persisted::Deferred)) => {
-                        // cas-8563b: the brief is the assignment notice for a
-                        // pre-assigned spawn; the director must not send a
-                        // second TaskAssigned for the same (task, worker).
                         self.app.note_assignment_briefed(task_id, worker);
                         detail.push_str(match result {
                             Persisted::Now => " Task brief queued for the worker.",

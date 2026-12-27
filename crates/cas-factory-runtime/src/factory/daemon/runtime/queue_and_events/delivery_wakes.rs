@@ -982,15 +982,9 @@ impl FactoryDaemon {
         source: &str,
         prompt: &str,
     ) -> Option<SupervisorWakeClass> {
-        // cas-bf20: checked before the acknowledgement filter because the
-        // operator's "ok" is usually an approval, not a receipt.
         if *sender == WakeSender::Operator { return Some(SupervisorWakeClass::Operator); }
         if crate::supervisor_message_wakes::quiet(prompt) || cas_notices::provenance::parse_peer_copy(prompt).is_some() { return None; }
         match sender {
-            // cas-f02b / cas-3dcb: a lifecycle transition, worker death, spawn
-            // failure, CI red or worker-attention relay parks a lane behind
-            // supervisor action. Unchanged in substance — but the authority is
-            // now that CAS wrote the row, not that the row says so.
             WakeSender::Daemon => {
                 if crate::cloud::peer_mailbox::train_parks::ready_wake(source, prompt) {
                     return Some(SupervisorWakeClass::Lifecycle);
@@ -1003,13 +997,6 @@ impl FactoryDaemon {
                 if super::super::delivery::parse_merge_ready_prompt(supervisor_name, prompt).is_some() {
                     return Some(SupervisorWakeClass::MergeRequest);
                 }
-                // cas-8725: the verification-dispatch handoff is composed and
-                // enqueued by the close path itself, so it carries its own
-                // envelope and its own source (`verification-dispatch:<id>`)
-                // rather than borrowing the `lifecycle-wake:` marker it is not
-                // a lifecycle transition of. Checked first, and on its envelope
-                // alone: the source string is corroboration for the lifecycle
-                // class, never authority for this one.
                 if crate::prompt_revalidation::parse_verification_dispatch_envelope(prompt)
                     .is_some()
                 {
@@ -1018,12 +1005,7 @@ impl FactoryDaemon {
                 if super::super::violet_activity::parse_violet_activity_envelope(prompt).is_some() {
                     return Some(SupervisorWakeClass::SlackActivity);
                 }
-                // cas-f9c7: the peer mailbox puller writes this envelope; the
-                // cloud stamped the sender from its agent registry.
                 if let Some(peer) = crate::cloud::peer_mailbox::parse_envelope(prompt) {
-                    // cas-1f25: receiving Cloud mail establishes identity, not
-                    // action intent. Do not let an FYI borrow a daemon wake
-                    // class by quoting an unrelated envelope in its body.
                     return peer.wakes_idle().then_some(SupervisorWakeClass::CloudPeerSupervisor);
                 }
                 if source.starts_with("supervisor-notice:")
@@ -1031,17 +1013,9 @@ impl FactoryDaemon {
                 {
                     return Some(SupervisorWakeClass::Blocker);
                 }
-                // cas-619f: CAS itself escalates a delivery whose independent
-                // QA was rejected `qa.max_rounds` times with a blocker
-                // envelope. Daemon-stamped, so the envelope is CAS's own.
                 if crate::prompt_revalidation::parse_blocker_envelope(prompt).is_some() {
                     return Some(SupervisorWakeClass::Blocker);
                 }
-                // cas-835e: a reminder the daemon fired. The authority is the
-                // daemon stamp, which no request field can set; the
-                // `Reminder #<id>:` opening is the delivery fire_reminder
-                // renders, read from the start of the row so a reminder quoted
-                // inside other text is not one.
                 if cas_store::parse_reminder_delivery_id(prompt).is_some() {
                     return Some(SupervisorWakeClass::Reminder);
                 }
@@ -1059,43 +1033,12 @@ impl FactoryDaemon {
                 .then_some(SupervisorWakeClass::Lifecycle)
             }
             WakeSender::Registered { role, name } => match role {
-                // cas-15f2: two supervisors sharing a clone have no other
-                // channel to each other. Preserved, but the bypass it shipped
-                // with is closed: eligibility now requires that the SENDER was
-                // authenticated as a supervisor, where before it only required
-                // that the caller-settable `source` spelled a registered
-                // supervisor's name.
-                //
-                // Stated plainly, because it is the one class with no envelope
-                // requirement: an authenticated peer supervisor can wake this
-                // pane with arbitrary text. That is deliberate — there is no
-                // CAS-emitted supervisor-to-supervisor envelope to corroborate
-                // against, and the alternative is the polling-only silence
-                // cas-15f2 exists to end. The trust placed in the class is the
-                // registry's Supervisor role, which a client cannot grant
-                // itself.
                 cas_types::AgentRole::Supervisor => {
                     // Nothing wakes a pane with its own echo. Checked against
                     // the registry name, which is the authoritative one.
                     (!name.eq_ignore_ascii_case(supervisor_name))
                         .then_some(SupervisorWakeClass::PeerSupervisor)
                 }
-                // cas-d9a8: the case this task exists for. A worker's merge
-                // request is the message whose entire purpose is to unblock
-                // the supervisor, and it is the one piece of ordinary worker
-                // traffic CAS itself frames: `merge_request=true` makes CAS
-                // attach `<cas-merge-request>{…}</cas-merge-request>`
-                // (prompt_revalidation::attach_merge_request_envelope). Free
-                // text stays inbox-only, so cas-dab2's stolen-typing symptom
-                // cannot return through ordinary chatter.
-                //
-                // cas-8725 widens the allowance to the two other rows a lane
-                // cannot make progress without, on the same terms and not one
-                // inch further: each is a CAS-ATTACHED envelope, so the words
-                // "BLOCKER" or "dispatch 42" typed into an ordinary message
-                // still stay inbox-only. Measured cost of not having them: a
-                // dispatch-id handoff sat unread for the whole time it blocked
-                // a close, and blockers were found by polling.
                 _ => {
                     if matches!(role, cas_types::AgentRole::Worker)
                         && crate::prompt_revalidation::parse_worker_action_envelope(prompt)
@@ -1123,7 +1066,6 @@ impl FactoryDaemon {
                     } else { None }
                 }
             },
-            // cas-bf20: returned before the acknowledgement filter above.
             WakeSender::Operator => Some(SupervisorWakeClass::Operator),
             // An unstamped, explicitly-unattributed or no-longer-resolvable
             // sender never wakes, whatever the payload says.
@@ -1167,8 +1109,6 @@ impl FactoryDaemon {
         match origin {
             None => WakeSender::Unstamped,
             Some(cas_store::QueueOrigin::Unattributed) => WakeSender::Unattributed,
-            // cas-bf20: the hub stamps PairedDevice only for a verified
-            // device session (cas-e8df), so it carries the operator's wake.
             Some(cas_store::QueueOrigin::PairedDevice { .. }) => WakeSender::Operator,
             Some(cas_store::QueueOrigin::Daemon) => WakeSender::Daemon,
             Some(cas_store::QueueOrigin::RegisteredAgent { .. }) => match resolved {
@@ -1233,8 +1173,6 @@ impl FactoryDaemon {
         // corroboration entirely.
         let Some(class) = Self::supervisor_wake_class(sender, supervisor_name, source, prompt)
         else {
-            // cas-dab2: ordinary supervisor traffic stays inbox-only by
-            // design. Say so, so it is not mistaken for a gate failure.
             return WakeDecision::not_applicable(match sender {
                 WakeSender::Unstamped => {
                     "row carries no server-stamped sender, so it cannot wake a pane (cas-d9a8)"
@@ -1271,21 +1209,11 @@ impl FactoryDaemon {
         if let Some(reason) = pane.veto_for_idle_recipient() {
             return WakeDecision::deny(reason);
         }
-        // cas-1125: a stale supervisor leaves the director snapshot, so there
-        // is no heartbeat to call live or quiet. `ToolCallEvidence::Idle` is
-        // not proof of an ended turn (an unopenable transcript and a turn
-        // between calls both read as Idle), so the row is held under its own
-        // reason. A positively recorded turn end wakes it earlier, through
-        // `supervisor_self_reminder_wake`, which needs no registry row.
         let Some(agent) = data.agents.iter().find(|agent| agent.name == pane_target) else {
             return WakeDecision::deny(
                 "supervisor has no live agent-registry row (stale, exited or not registered), so nothing here shows it idle",
             );
         };
-        // cas-f265: a completed checkpoint and continuing heartbeats can
-        // outlive the supervisor's turn. A fired reminder uses the pane/tool
-        // veto above to judge current work; historical activity must not
-        // postpone it. Other wake classes stay gated.
         if class != SupervisorWakeClass::Reminder && !Self::agent_signals_look_quiet(agent, now) {
             return WakeDecision::deny("supervisor heartbeat and activity both look live");
         }

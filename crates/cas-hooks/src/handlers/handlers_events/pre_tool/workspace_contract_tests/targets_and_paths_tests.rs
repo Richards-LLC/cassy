@@ -322,8 +322,6 @@ fn cas_2366_chained_assignments_resolve_before_workspace_checks() {
     ).expect("unknown values remain guarded");
     assert_eq!(violation.matched_rule, "unresolved shell variable");
 
-    // cas-9bae: only a leading run of literal assignments binds, once for
-    // links, executables, directories and writes, with loops elsewhere.
     let decide = |command: &str| factory_write_violation(
         &bash_input(command, &worktree), &artifacts_root, None, true, Some(&worktree)
     );
@@ -450,7 +448,6 @@ fn cas_9bae_unproven_bindings_and_roots_stay_unresolved() {
         format!("env BASH_ENV={outside}/env.sh bash -c 'D={scratch}; printf y; printf x > \"$D/x\"'"),
         format!("X=1 bash -c 'D={scratch}; printf x > \"$D/x\"'"),
         format!("true & bash -c 'D={scratch}; printf x > \"$D/x\"'"),
-        // cas-6d0f: a prefix binds only the child it reaches, until the child redefines it.
         "X=.. bash -c 'printf x > \"$X/new.rs\"'".to_string(),
         "X=src bash -c 'true; X=..; printf x > \"$X/new.rs\"'".to_string(),
         "X=src bash -c 'true'; printf x > \"$X/new.rs\"".to_string(),
@@ -508,7 +505,6 @@ fn protected_names_cover_clean_host_bash_variables() {
 
 #[test]
 fn bash_rm_targets_expand_loop_variables() {
-    // cas-cf4f: rm operands are deletion targets, still expanded and guarded.
     let targets: Vec<String> = bash_delete_targets(
         "B=cas-cli/src/builtins; for h in codex grok; do for sk in cas-html-reports cas-dataviz; do rm -rf $B/$h/skills/$sk; done; done",
     )
@@ -825,8 +821,6 @@ fn sanctioned_static_prefix_allows_dynamic_creation_suffixes_cas_6ada() {
             assert_eq!(factory_write_violation(&bash_input(&command, &worktree), &artifacts_root,
                 Some(&scratch_root), true, Some(&worktree)), None, "sanctioned static prefix: {command}");
         }
-        // cas-9bae: only a literal value binds, so an assigned dynamic suffix
-        // stays unresolved. Writing the suffix inline keeps working.
         for command in [
             format!("S={}/violet-logs-$$; mkdir -p \"$S\"; printf proof > \"$S/all.jsonl\"", base.display()),
             format!("R={}; S=$R/violet-logs-$RUN_ID; mkdir -p $S; printf proof > $S/all.jsonl", base.display()),

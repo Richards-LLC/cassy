@@ -519,12 +519,8 @@ pub fn successor_recovers_each_admission_once_and_never_retypes_an_uncertain_ask
     cloud.registration_id = SUCCESSOR;
     cloud.claim["deliveries"][0]["delivery"]["registration_id"] = json!(SUCCESSOR);
     cloud.ack_response = None;
-    // cas-3f9b: keep different-width seconds eligible for actual delivery,
-    // so their timeline distinguishes numeric sorting from text sorting.
     cloud.activation = Some(activation("C08COORD01", Some("1970-01-01T00:00:00.000Z")));
     cloud.recover = fixture(RECOVER, "successor on another machine");
-    // cas-30c0: a disorderly recovery batch, including equal numeric times
-    // written with different fractional precision and a duplicate admission.
     let pending = cloud.recover["admissions"][0].clone();
     let notice = cloud.recover["admissions"][1].clone();
     let early = "0000de10-1111-4111-8111-00000000de10";

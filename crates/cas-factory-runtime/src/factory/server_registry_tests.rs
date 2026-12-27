@@ -562,10 +562,8 @@ pub fn forget_removes_only_the_named_record_and_is_idempotent() {
     let _ = stop(&cas_root, &b);
 }
 
-// ---------------------------------------------------------------------------
 // The headline claim (GH #87): a registered-shared server survives worker
 // teardown; an unregistered process does not.
-// ---------------------------------------------------------------------------
 
 /// Process-group tier, the floor on every host. Every registered server gets a
 /// dedicated process group. A private server remains in the worker's cgroup,

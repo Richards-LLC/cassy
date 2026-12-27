@@ -467,7 +467,6 @@ pub mod worker_attention_tests {
             assert_eq!(sent, retry);
         }
         let queue = crate::store::open_supervisor_queue_store(&cas_dir).unwrap();
-        // cas-3e412 row 9: a second stall episode on the same task is the same alarm.
         assert_eq!(queue.peek("supervisor-id", 10).unwrap().len(), 1);
         assert_eq!(enqueue_worker_attention_relay_for_episode(&cas_dir, &event, None), WorkerAttentionRelayOutcome::Pending);
         let next = enqueue_worker_attention_relay_for_episode(&cas_dir, &stalled("cas-next-task"), Some(start));
@@ -808,7 +807,6 @@ pub mod worker_attention_tests {
         let latest = "ver-second";
         record_bound_rejection(&root, &task.id, "ver-first");
         record_bound_rejection(&root, &task.id, latest);
-        // cas-7b48: a shelved task (open, unassigned) keeps its rejections but is not swept.
         let mut shelved = Task::new("cas-2373-shelved".into(), "Shelved after rejections".into());
         tasks.add(&shelved).unwrap();
         record_bound_rejection(&root, &shelved.id, "ver-shelved-first");
@@ -876,9 +874,6 @@ pub mod worker_attention_tests {
         assert!(rows[0].prompt.contains(&expired.id) && rows[0].prompt.contains("cas-b4d8"), "{}", rows[0].prompt);
         // pin: the lifecycle-wake source makes the row a supervisor wake and puts it under the GH #894 operator watchdog
         assert!(rows[0].source.starts_with("lifecycle-wake:worker-attention:"), "{}", rows[0].source);
-        // cas-b51b7: the source alone never wakes. The daemon gate must also
-        // accept the envelope, or the High row is parked as a quiet event and
-        // the supervisor is never typed to (abundant-mines row 24969, 10.6 h).
         for row in &rows {
             let sender = FactoryDaemon::wake_sender_from_origin(row.origin.as_ref(), None);
             assert_eq!(
@@ -1270,7 +1265,6 @@ pub mod worker_attention_tests {
         };
 
         daemon.recent_worker_exits = vec![died("codex-a", 0), died("codex-b", 700), died("codex-c", 1_200)];
-        // Review M: each held death is durable at once; only its prompt waits.
         assert_eq!(
             notices().iter().filter(|row| row.event_type == "worker_died").count(),
             3,
@@ -1314,9 +1308,6 @@ pub mod worker_attention_tests {
             "a lone death adds no group relay"
         );
 
-        // Review M: a daemon that stops or restarts inside the window loses
-        // what it held in memory. While the window is open nothing is sent;
-        // once nothing holds the deaths, the sweep injects their relays.
         let before = prompt_rows().len();
         let now = chrono::Utc::now();
         daemon.recent_worker_exits = vec![died_at("codex-e", now), died_at("codex-f", now)];
@@ -1400,7 +1391,6 @@ pub mod worker_attention_tests {
             .unwrap();
 
         daemon.last_death_sweep = None;
-        // cas-ff42 L4: another factory's crashed fold, in the same database.
         let other_payload = serde_json::json!({
             "kind": "workers_died_together",
             "worker": "other-w",
@@ -2150,8 +2140,6 @@ pub mod worker_attention_tests {
             assert!(rows[0].prompt.contains(&format!("merge_commit=\"{}\"", observation.merge_commit.as_deref().unwrap())));
             assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
 
-            // cas-ffd5: an absent verdict, or a new pending cycle after an older
-            // approval, cannot ask the worker for a close that the guard refuses.
             for (id, old_approval) in [("cas-unreviewed", false), ("cas-new-cycle", true)] {
                 let mut missing = cas_types::Task::new(id.into(), "Merged without reusable approval".into());
                 missing.status = cas_types::TaskStatus::AwaitingMerge;

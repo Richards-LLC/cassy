@@ -113,7 +113,6 @@ impl FactoryDaemon {
         let mut recover_supervisor = false;
         let mut had_activity = false;
 
-        // Read from all clients
         while let Some((client_id, read)) = visits.pop() {
             let prev_owner_mode = self
                 .owner_client_id
@@ -152,7 +151,6 @@ impl FactoryDaemon {
                     }
                 }
 
-                // Parse input buffer for control sequences
                 let waited = client.pending.as_ref().is_some_and(|pending| now.duration_since(pending.read_at) >= cas_mux::LONE_ESC_WAIT);
                 let flush = disconnected.contains(&client_id) || (!read_any && waited);
                 let unread = client.input_buf.len();
@@ -421,7 +419,6 @@ impl FactoryDaemon {
             }
         }
 
-        // Remove disconnected clients and recalibrate if any left
         self.disconnect_tui_clients(&disconnected);
         let held: Vec<String> = self.clients.values().filter_map(|client| client.pending.as_ref()?.target.clone()).collect();
         for pane in self.app.mux.panes() {
@@ -449,12 +446,10 @@ impl FactoryDaemon {
         let mut i = 0;
 
         while i < buf.len() {
-            // Check for control sequence prefix
             if buf[i..].starts_with(CONTROL_PREFIX) {
                 if !input_data.is_empty() {
                     break;
                 }
-                // Find the end of the control sequence (BEL)
                 if let Some(end_offset) = buf[i + CONTROL_PREFIX.len()..]
                     .iter()
                     .position(|&b| b == CONTROL_SUFFIX)
@@ -463,7 +458,6 @@ impl FactoryDaemon {
                     let cmd_end = cmd_start + end_offset;
                     let cmd = &buf[cmd_start..cmd_end];
 
-                    // Parse command
                     if let Ok(cmd_str) = std::str::from_utf8(cmd) {
                         if cmd_str.starts_with("resize;") {
                             let parts: Vec<&str> = cmd_str.split(';').collect();
@@ -569,7 +563,6 @@ impl FactoryDaemon {
 
             // Modal dialog interception - when a dialog is open, capture all input
             if self.app.show_task_dialog || self.app.show_changes_dialog || self.app.show_help {
-                // Check for escape sequence (arrow keys: ESC [ A/B)
                 if byte == 0x1b && i + 2 < input.len() && input[i + 1] == b'[' {
                     if self.app.show_changes_dialog {
                         match input[i + 2] {
@@ -703,7 +696,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // Handle resize mode first - intercepts all input
             if self.app.input_mode.is_resize() {
                 // Arrow keys (ESC [ A/B/C/D)
                 if byte == 0x1b && i + 2 < input.len() && input[i + 1] == b'[' {
@@ -875,14 +867,12 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // Check for escape sequence (arrow keys: ESC [ A/B/C/D)
             if byte == 0x1b && i + 2 < input.len() && input[i + 1] == b'[' {
                 let arrow = input[i + 2];
                 let is_arrow = matches!(arrow, b'A' | b'B' | b'C' | b'D');
 
                 if is_arrow {
                     if self.app.sidecar_is_focused() {
-                        // Handle arrows in sidecar
                         match arrow {
                             b'A' => self.app.sidecar_scroll_up(),   // Up
                             b'B' => self.app.sidecar_scroll_down(), // Down
@@ -899,9 +889,6 @@ impl FactoryDaemon {
                 }
             }
 
-            // cas-1837: any other complete CSI key (Shift+Up ESC[1;2A, Home ESC[H, Delete ESC[3~)
-            // or SS3 key (F1 ESC O P) goes to the pane whole and raw, like an arrow. Split into a
-            // lone Esc and typed bytes, it erased a real draft and left an empty composer dirty.
             if byte == 0x1b && !self.app.sidecar_is_focused() && self.app.focused_accepts_input() {
                 if let Some(len) = key_sequence_len(&input[i..]) {
                     let _ = self.app.mux.send_input(&input[i..i + len]).await;
@@ -925,8 +912,6 @@ impl FactoryDaemon {
                     // inject; cleared by break_turn or Grok turn_ended).
                     // Idle keeps raw Esc for clear/rewind.
                     use crate::factory::app::GrokEscAction;
-                    // cas-1837: an Esc that ends the input is the Esc key, which the reader waited
-                    // out; one that more input follows begins a meta key or reply read with it.
                     let esc = if i + 1 >= input.len() { cas_mux::UserInputKind::Key } else { cas_mux::UserInputKind::KeyStream };
                     if self.app.focused_harness() == cas_mux::SupervisorCli::Grok {
                         match self.app.focused_grok_esc_action() {
@@ -1041,7 +1026,6 @@ impl FactoryDaemon {
                 continue;
             }
 
-            // Check if sidecar is focused first - handle sidecar navigation
             if self.app.sidecar_is_focused() {
                 match byte {
                     // Tab or Ctrl+P = cycle sidecar panels, exit to supervisor on last panel
@@ -1057,7 +1041,6 @@ impl FactoryDaemon {
                             self.app.next_sidecar_panel();
                         }
                     }
-                    // j = scroll down
                     b'j' | b'J' => {
                         self.app.sidecar_scroll_down();
                     }

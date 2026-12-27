@@ -156,7 +156,6 @@ impl Table {
             return Vec::new();
         }
 
-        // Calculate content widths (max of header and all rows for each column)
         let mut content_widths: Vec<u16> = self
             .cols
             .iter()
@@ -173,7 +172,6 @@ impl Table {
             })
             .collect();
 
-        // Apply column constraints
         for (i, col) in self.cols.iter().enumerate() {
             match col.width {
                 Width::Auto => {}
@@ -186,7 +184,6 @@ impl Table {
             }
         }
 
-        // Calculate total width needed including borders and padding
         let border_overhead = self.border_overhead(num_cols);
         let total_content: u16 = content_widths.iter().sum();
         let total_needed = total_content + border_overhead;
@@ -433,12 +430,10 @@ impl Renderable for Table {
             return Ok(());
         }
 
-        // Top border
         if self.border != Border::None {
             self.render_border_line(fmt, &widths, BorderPosition::Top)?;
         }
 
-        // Header row
         let headers: Vec<String> = self.cols.iter().map(|c| c.title.clone()).collect();
         self.render_row(fmt, &headers, &widths, true)?;
 
@@ -447,7 +442,6 @@ impl Renderable for Table {
             self.render_border_line(fmt, &widths, BorderPosition::Middle)?;
         }
 
-        // Data rows
         if self.rows.is_empty() {
             // Show "(empty)" row for tables with no data
             let empty_msg = "(empty)".to_string();
@@ -484,7 +478,6 @@ impl Renderable for Table {
             }
         }
 
-        // Bottom border
         if self.border != Border::None {
             self.render_border_line(fmt, &widths, BorderPosition::Bottom)?;
         }
@@ -689,7 +682,6 @@ mod tests {
             ]])
             .border(Border::Unicode);
 
-        // Render with a narrow width
         let output = render_plain_width(&table, 40);
         // Every line should be <= 40 chars
         for line in output.lines() {
@@ -804,7 +796,6 @@ mod tests {
 
     #[test]
     fn test_builder_chain() {
-        // Verify builder methods return Self for chaining
         let table = Table::new()
             .columns(&["A", "B"])
             .rows(vec![vec!["1", "2"]])

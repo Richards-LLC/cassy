@@ -5,7 +5,6 @@ fn test_build_learning_review_context_store_error() {
     use crate::store::mock::MockStore;
     use cas_store::StoreError;
 
-    // Create a store and inject an error
     let store = MockStore::new();
     store.inject_error(StoreError::Other("Test store error".to_string()));
 
@@ -37,7 +36,6 @@ fn test_build_learning_review_context_only_counts_unreviewed() {
     use crate::store::mock::MockStore;
     use crate::types::EntryType;
 
-    // Create 5 learnings but only 3 are unreviewed
     let mut entries: Vec<Entry> = (0..3)
         .map(|i| {
             let mut entry = Entry::new(format!("entry-{i}"), format!("Learning {i}"));
@@ -47,7 +45,6 @@ fn test_build_learning_review_context_only_counts_unreviewed() {
         })
         .collect();
 
-    // Add 2 reviewed learnings
     for i in 3..5 {
         let mut entry = Entry::new(format!("entry-{i}"), format!("Learning {i}"));
         entry.entry_type = EntryType::Learning;
@@ -68,9 +65,6 @@ fn test_build_learning_review_context_only_counts_unreviewed() {
     assert!(result.is_none());
 }
 
-// =========================================================================
-// build_rule_review_context tests
-// =========================================================================
 
 #[test]
 fn test_build_rule_review_context_disabled() {
@@ -92,7 +86,6 @@ fn test_build_rule_review_context_below_threshold() {
     use crate::store::mock::MockRuleStore;
     use crate::types::{Rule, RuleStatus};
 
-    // Create 3 draft rules (below threshold of 5)
     let rules: Vec<Rule> = (0..3)
         .map(|i| {
             let mut rule = Rule::new(format!("rule-{i}"), format!("Rule content {i}"));
@@ -118,7 +111,6 @@ fn test_build_rule_review_context_at_threshold() {
     use crate::store::mock::MockRuleStore;
     use crate::types::{Rule, RuleStatus};
 
-    // Create 5 draft rules (at threshold of 5)
     let rules: Vec<Rule> = (0..5)
         .map(|i| {
             let mut rule = Rule::new(format!("rule-{i}"), format!("Rule content {i}"));
@@ -148,7 +140,6 @@ fn test_build_rule_review_context_above_threshold() {
     use crate::store::mock::MockRuleStore;
     use crate::types::{Rule, RuleStatus};
 
-    // Create 10 draft rules (above threshold of 5)
     let rules: Vec<Rule> = (0..10)
         .map(|i| {
             let mut rule = Rule::new(format!("rule-{i}"), format!("Rule content {i}"));
@@ -205,7 +196,6 @@ fn test_build_rule_review_context_store_error() {
     use crate::store::mock::MockRuleStore;
     use cas_store::StoreError;
 
-    // Create a rule store and inject an error
     let rule_store = MockRuleStore::new();
     rule_store.inject_error(StoreError::Other("Test store error".to_string()));
 
@@ -237,7 +227,6 @@ fn test_build_rule_review_context_only_counts_draft() {
     use crate::store::mock::MockRuleStore;
     use crate::types::{Rule, RuleStatus};
 
-    // Create 5 rules but only 3 are draft
     let mut rules: Vec<Rule> = (0..3)
         .map(|i| {
             let mut rule = Rule::new(format!("rule-{i}"), format!("Draft rule {i}"));
@@ -246,7 +235,6 @@ fn test_build_rule_review_context_only_counts_draft() {
         })
         .collect();
 
-    // Add 2 proven rules
     for i in 3..5 {
         let mut rule = Rule::new(format!("rule-{i}"), format!("Proven rule {i}"));
         rule.status = RuleStatus::Proven;
@@ -266,9 +254,6 @@ fn test_build_rule_review_context_only_counts_draft() {
     assert!(result.is_none());
 }
 
-// =========================================================================
-// build_duplicate_detection_context tests
-// =========================================================================
 
 #[test]
 fn test_build_duplicate_detection_context_disabled() {
@@ -286,7 +271,6 @@ fn test_build_duplicate_detection_context_disabled() {
 fn test_build_duplicate_detection_context_below_threshold() {
     use crate::store::mock::MockStore;
 
-    // Create 10 entries (below threshold of 20)
     let entries: Vec<Entry> = (0..10)
         .map(|i| Entry::new(format!("entry-{i}"), format!("Entry content {i}")))
         .collect();
@@ -307,7 +291,6 @@ fn test_build_duplicate_detection_context_below_threshold() {
 fn test_build_duplicate_detection_context_at_threshold() {
     use crate::store::mock::MockStore;
 
-    // Create 20 entries (at threshold of 20)
     let entries: Vec<Entry> = (0..20)
         .map(|i| Entry::new(format!("entry-{i}"), format!("Entry content {i}")))
         .collect();
@@ -332,7 +315,6 @@ fn test_build_duplicate_detection_context_at_threshold() {
 fn test_build_duplicate_detection_context_above_threshold() {
     use crate::store::mock::MockStore;
 
-    // Create 30 entries (above threshold of 20)
     let entries: Vec<Entry> = (0..30)
         .map(|i| Entry::new(format!("entry-{i}"), format!("Entry content {i}")))
         .collect();
@@ -385,7 +367,6 @@ fn test_build_duplicate_detection_context_store_error() {
     use crate::store::mock::MockStore;
     use cas_store::StoreError;
 
-    // Create a store and inject an error
     let store = MockStore::new();
     store.inject_error(StoreError::Other("Test store error".to_string()));
 

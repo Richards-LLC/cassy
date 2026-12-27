@@ -149,9 +149,7 @@ pub mod tests {
     };
     use std::time::{Duration, Instant};
 
-    // ---------------------------------------------------------------
     // Planted orphans — the AC's end-to-end proof.
-    // ---------------------------------------------------------------
 
     #[cfg(target_os = "linux")]
     #[test]

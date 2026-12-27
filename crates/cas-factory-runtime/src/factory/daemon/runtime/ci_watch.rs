@@ -248,11 +248,6 @@ fn completed_selection(
     if !done {
         return Ok(None);
     }
-    // cas-e845: a run reports completed/success while one of its jobs is still
-    // in_progress. Gate on merge admission's check-run rules, limited to these
-    // runs' check suites so scheduled or unrelated workflows never hold the
-    // wake. cas-ae6a: a failed check, or one cancelled with no rerun, settles.
-    // Runs without a suite id keep run status.
     let suites: Option<Vec<u64>> = runs.iter().map(|run| run.check_suite_id).collect();
     if let Some(suites) = suites && let Some(checks) = checks()? {
         let suite_of = |check: &serde_json::Value| check.pointer("/check_suite/id").and_then(serde_json::Value::as_u64);
@@ -760,8 +755,6 @@ impl GhCiTransport {
             "-F".to_string(),
             format!("name={}", repo.repo),
         ];
-        // cas-c24e: every daemon on this machine shares one listing per repo
-        // per minute instead of each polling it every 30 s.
         let bytes = crate::gh_budget::shared_read(
             &ci_cache_key(&format!("merge-queue-{}", self.repo)),
             if fresh { Duration::ZERO } else { MERGE_QUEUE_PROBE_TTL },
@@ -943,8 +936,6 @@ impl GhCiTransport {
     }
 
     fn fetch_recent_runs(&self, since: SystemTime) -> Result<RunPage, CiWatchError> {
-        // cas-2c0b8: one listing per repo per poll for every daemon on the
-        // machine, and a 304 when no run changed.
         let args = [
             "api".to_string(),
             "-X".to_string(),
@@ -1415,12 +1406,10 @@ pub fn read_github(
     } else {
         MergeQueuePoll::default()
     };
-    // cas-fd0a: name each ejection's failing job for the wake.
     let ejections = std::mem::take(&mut queue_poll.ejections)
         .into_iter()
         .map(|mut ejection| {
             let job = lookups.failing_job(&transport, ejection.failed_run_id);
-            // cas-bc25: keep the failing tests as data, so the repair verdict must name their class.
             cas_review_facts::failing_tests::record_failing_tests(
                 cas_dir, &ejection.task_id, &lookups.failing_test_names(ejection.failed_run_id));
             let group_mate = lookups.ahead_may_be_cause(&transport, ejection.failed_run_id, ejection.ahead);
@@ -1545,9 +1534,6 @@ pub fn collect_tracked_merge_queue_ejections(
         // delivered the same failure twice. The PR update retains distinct
         // later queue exits even when GitHub still lists an older red run.
         let disarmed = arm_vanished && failed_run_id.is_none() && !previously_queued.contains(&pr.number);
-        // cas-e722: a fail-fast run ejects its entry while the run is still
-        // cancelling. Hold the exit until that run completes, so it is judged
-        // by its own run rather than by none or an older one.
         let pending = transport.pending_merge_group_run(pr.number).ok().flatten();
         if !disarmed && pending.is_some_and(|run| failed_run_id.is_none_or(|failed| run > failed)) {
             poll.held_exits.insert(pr.number);
@@ -1564,8 +1550,6 @@ pub fn collect_tracked_merge_queue_ejections(
             continue;
         }
         let ahead = failed_run.map_or(AheadEntry::Clear, |run| ahead_entry(transport, run, pr.number));
-        // cas-f2ea: an entry ahead still running gets one confirming poll
-        // before this exit is judged; still unknown then, it is not counted.
         if ahead == AheadEntry::Unknown && !previously_held.contains(&pr.number) {
             poll.held_exits.insert(pr.number);
             poll.queued_prs.insert(pr.number);
@@ -1690,10 +1674,6 @@ pub fn collect_failures(
         if run.conclusion.as_deref() != Some("failure") {
             continue;
         }
-        // cas-c188: a run for a commit the branch has moved past is history,
-        // not the branch's state. Main can go weeks without a completed run of
-        // its own (merge-queue receipts are reused), which made a seven-week-old
-        // run the "latest" and relayed it as current.
         if let Some(tip) = transport.branch_tip(&run.head_branch)?
             && tip != run.head_sha
         {

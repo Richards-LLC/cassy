@@ -91,7 +91,6 @@ pub fn generate_prompt_at(
     merge_alert_evidence: Option<&MergeAlertEvidence>,
     snapshot_at: chrono::DateTime<chrono::Utc>,
 ) -> Option<Prompt> {
-    // Check global enable flag first
     if !config.enabled {
         return None;
     }
@@ -140,11 +139,6 @@ pub fn generate_prompt_at(
                 retract_task: None,
                 retract_epic: None,
                 drop_if_worker_assigned: None,
-                // cas-ae6d (GH #100): the assignment wake-up is the one prompt
-                // whose loss strands a worker — the detector announces a
-                // (task, assignee) pair exactly once, so a swallowed PTY write
-                // is permanent. Make it durable so a Codex/Grok worker whose
-                // pane isn't ready still gets woken by the retrying queue lane.
                 stall_nudge_task: None,
                 durable_retry: true,
             })
@@ -162,28 +156,6 @@ pub fn generate_prompt_at(
                 return None;
             }
 
-            // cas-6aaf: check current task state before emitting guidance.
-            //
-            // `TaskCompleted` fires when a task disappears from `in_progress_tasks`,
-            // which happens when it transitions to `Closed`. However, lease churn
-            // can also cause a task to temporarily regress to `Open` (lease expired
-            // → status reset to Open). We check the current snapshot to distinguish
-            // the two cases and avoid emitting "please close" guidance for a task
-            // the worker has already closed.
-            //
-            // cas-dbbe: deliberately re-check against `unfiltered_data`, not
-            // `data`. `data` may be epic-scoped to whatever epic the director
-            // currently tracks; a task belonging to a SECOND epic being worked
-            // concurrently in the same session would be absent from `data`'s
-            // ready/in_progress lists regardless of its true status, which
-            // would make this safety net rubber-stamp a false "has closed"
-            // instead of catching it.
-            //
-            // State resolution:
-            //   - task absent from ready+in_progress → terminal or otherwise
-            //     unavailable; actor-aware close notices come from lifecycle
-            //   - task in ready_tasks as Open       → lease expired, still needs close
-            //   - task in in_progress_tasks         → still being worked (edge case)
             let in_ready = unfiltered_data
                 .ready_tasks
                 .iter()
@@ -208,12 +180,6 @@ pub fn generate_prompt_at(
                 // Still in progress — stale event, nothing to do.
                 return None;
             } else {
-                // GH #1124: disappearance from active sets carries the old
-                // assignee, not the closing actor (and may be cancellation).
-                // Actual closes already use the durable lifecycle relay, which
-                // records the authenticated actor and suppresses supervisor
-                // self-echoes. Do not add a second, falsely attributed notice
-                // or recommend assigning work to a possibly shut-down assignee.
                 return None;
             };
 
@@ -331,14 +297,6 @@ pub fn generate_prompt_at(
                     )
                 };
 
-                // cas-e48f: MERGE REQUIRED alerts are tagged with
-                // `retract_task` (this task's own live merge state), NOT
-                // `retract_worker` (the named worker's assignment state) —
-                // the two can diverge in both directions (see `Prompt::
-                // retract_task` doc). The plain informational close-rejected
-                // wording (the `else` branch above, e.g. Blocked parks) is
-                // still genuinely about worker idleness, so it keeps
-                // `retract_worker`.
                 let (retract_worker, retract_task) = if is_merge_required_idle(task) {
                     (None, Some(task.task_id.clone()))
                 } else {
@@ -583,9 +541,6 @@ pub fn generate_prompt_at(
                 return None;
             }
 
-            // cas-ae6d: same scoping rule as WorkerIdle above — session/epic
-            // scope is load-bearing for dispatch advice; the notice is stamped
-            // with when that snapshot was read instead.
             let ready_count = dispatchable_ready_count(data, gated_task_ids);
             let text = if ready_count > 0 {
                 format!(
@@ -643,13 +598,6 @@ pub fn generate_prompt_at(
                 return None;
             }
 
-            // cas-9fff: stamp ownership in the payload. Hard suppress only when
-            // epic_verification_owner is an explicit other agent — full
-            // session-affinity / focus routing lives in
-            // `revalidate_event_for_delivery_with_focus` (which has focus
-            // context). generate_prompt may be called without focus, so it
-            // must not re-suppress session-affinity deliveries that already
-            // passed revalidation.
             let factory_session = std::env::var("CAS_FACTORY_SESSION").ok();
             let ctx = epic_completion_context(unfiltered_data, epic_id, supervisor_name, None);
             if let Some(ref owner) = ctx.owner {

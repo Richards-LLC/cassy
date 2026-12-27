@@ -411,15 +411,6 @@ impl FactoryDaemon {
                             specs.get(slot).cloned()
                         }
                     };
-                    // cas-6913: task_id pre-assigns a task to the spawned
-                    // worker. The MCP layer (factory_spawn_workers) already
-                    // rejects any request where this would be ambiguous
-                    // (count != 1 / more than one worker_names entry), so
-                    // in practice this loop only ever runs once when
-                    // task_id is Some. Defensively `.take()` it anyway so a
-                    // future caller that enqueues the store directly with a
-                    // multi-worker request can't accidentally assign the
-                    // same task to every spawned worker.
                     let mut task_id = request.task_id;
                     if request.worker_names.is_empty() {
                         self.app.spawning_count += count;
@@ -609,16 +600,12 @@ impl FactoryDaemon {
     pub async fn process_pending_spawns(&mut self) {
         self.poll_worker_cleanup_jobs_at(Instant::now());
         self.advance_build_skew().await;
-        // Step 1: Check if in-flight background spawn completed
         let spawn_finished = self
             .spawn_task
             .as_ref()
             .map(|(_, _, _, _, handle)| handle.is_finished())
             .unwrap_or(false);
 
-        // cas-2702 (GH #59): provisioning that never returns must not hold the
-        // FIFO hostage. Abandon the generation, tell the supervisor why, and let
-        // the queue keep draining.
         // gate[W-17 watchdog]: Spawn worktree provisioning timeout
         if !spawn_finished
             && self.spawn_task.is_some()
@@ -701,11 +688,7 @@ impl FactoryDaemon {
             let (pending_name, request_id, pending_spec, pending_task_id, handle) =
                 self.spawn_task.take().unwrap();
             self.spawn_started_at = None;
-            // Remove from pending workers (boot pane transitions to real pane or disappears)
             self.app.remove_pending_worker(&pending_name);
-            // cas-7a94 / cas-421c: cancellation is generation-scoped. A
-            // shutdown may cancel the currently-building spawn, but a retired
-            // name in dead_workers must not cancel a later independent spawn.
             let cancelled = take_spawn_cancellation(&mut self.cancelled_spawns, &pending_name);
             self.spawn_cancellation = None;
             let outcome = handle.await.map(|outcome| {
@@ -820,11 +803,6 @@ impl FactoryDaemon {
                     if let Some(ref tc) = teams_config {
                         crate::theme::register_agent_color(&tc.agent_name, &tc.agent_color);
                     }
-                    // cas-30c6: the Teams member entry must carry the cwd the
-                    // harness was actually bound to. Re-deriving it from the
-                    // worktree manager below named a worktree path even for
-                    // non-isolated spawns, so the roster could disagree with the
-                    // live process about which directory the worker is in.
                     let bound_cwd = result.cwd.clone();
                     let seed_receipt =
                         crate::factory::app::render_and_ops::epic_workers::target_seed_receipt(
@@ -855,9 +833,6 @@ impl FactoryDaemon {
                         .and_then(|queues| queues.get(&self.session_name, &pending_name))
                         .map(|queue| queue.revision > 0).unwrap_or(true);
                     let task_id_for_finish = if queued_spawn { None } else { pending_task_id.clone() };
-                    // cas-2a49: `finish_worker_spawn` starts the PTY and then
-                    // does store and git bookkeeping, so the canary floor is
-                    // taken before the call, not after it returns.
                     let launch_floor = crate::factory_hook_canary::launch_floor();
                     match self.app.finish_worker_spawn(
                         result,
@@ -883,14 +858,6 @@ impl FactoryDaemon {
                                 "started",
                                 "Worker PTY process started; awaiting Cassy registration.",
                             );
-                            // cas-28a4 (GH #84): the pre-assignment is confirmed
-                            // at REGISTRATION, not here. A launched PTY is not
-                            // yet a live agent, and the optimistic prepare-time
-                            // bind can be lost before the worker exists — so
-                            // `task_id` rides along in the verification record
-                            // and `reconcile_spawn_verifications` re-confirms it
-                            // (and briefs the worker) once registration proves
-                            // the worker is really there.
                             self.spawn_verifications.insert(
                                 name.clone(),
                                 SpawnVerification {
@@ -945,8 +912,6 @@ impl FactoryDaemon {
                                     ("reason", "finish_worker_spawn_failed"),
                                 ],
                             );
-                            // cas-7a94: early pre-assign may have bound the task —
-                            // release so a failed finish cannot leave a ghost assignee.
                             if let Some(ref task_id) = pending_task_id {
                                 crate::factory::app::render_and_ops::epic_workers::release_preassign_if_bound(
                                     self.app.cas_dir(),
@@ -1012,7 +977,6 @@ impl FactoryDaemon {
                         "factory_worker_spawn_result",
                         vec![("success", "false"), ("reason", "background_spawn_failed")],
                     );
-                    // cas-7a94: isolate worktree failed after early pre-assign.
                     if let Some(ref task_id) = pending_task_id {
                         crate::factory::app::render_and_ops::epic_workers::release_preassign_if_bound(
                             self.app.cas_dir(),
@@ -1075,8 +1039,6 @@ impl FactoryDaemon {
             return; // One completion per tick
         }
 
-        // Step 2: Pop FIFO when no spawn is active. While one is active, only
-        // a shutdown may pass so it can mark/cancel that in-flight worker.
         let hold_spawns = self.spawn_task.is_some()
             || cas_store::project_hold::is_held(self.app.cas_dir())
             || self.build_skew_probing();
@@ -1088,9 +1050,6 @@ impl FactoryDaemon {
             return;
         };
 
-        // cas-58a3 review H1: a name whose crash cleanup is still pending is
-        // busy: its late reap and worktree check would act on the new worker.
-        // Requeue the spawn behind the rest of the queue.
         let reuses = match &action {
             PendingSpawn::Named { name, .. } | PendingSpawn::Recycle { name, .. } => Some(name),
             PendingSpawn::Respawn(name) => Some(name),
@@ -1099,8 +1058,6 @@ impl FactoryDaemon {
         if let Some(name) = reuses
             && self.app.crash_cleanup_pending(name)
         {
-            // cas-58a3 review L-c: this repeats every tick until the cleanup
-            // applies, so it is debug, not info.
             tracing::debug!(
                 worker = %name,
                 "cas-58a3: spawn requeued until the crashed worker's cleanup is applied"
@@ -1109,8 +1066,6 @@ impl FactoryDaemon {
             return;
         }
 
-        // cas-dc08 (N1): a dynamic spawn's name is checked against the worker
-        // and branch registry before it is bound or launched.
         let mut names = None;
         if let PendingSpawn::Anonymous { task_id, .. } | PendingSpawn::Named { task_id, .. } = &action {
             names = Some(self.load_spawn_names(task_id.as_deref()).await);
@@ -1123,8 +1078,6 @@ impl FactoryDaemon {
                 spec,
                 task_id,
             } => {
-                // cas-7587 (GH #122): task_id decides the worktree base (its
-                // epic branch), not the session's pinned epic focus.
                 match names
                     .take()
                     .expect("name registry read before an Anonymous spawn")
@@ -1219,8 +1172,6 @@ impl FactoryDaemon {
                 spec,
                 task_id,
             } => {
-                // cas-7587 (GH #122): see the Anonymous arm — the task's epic
-                // branch outranks the pinned focus for base resolution.
                 match names
                     .take()
                     .expect("name registry read before a Named spawn")
@@ -1367,7 +1318,6 @@ impl FactoryDaemon {
                             spawn_predates_shutdown(*spawn_request_id, shutdown_request_id)
                                 .then_some(name.as_str())
                         });
-                // Collect worker names before shutdown for GUI notification
                 let workers_to_stop = shutdown_targets(
                     self.app.worker_names(),
                     cancellable_in_flight,
@@ -1381,9 +1331,6 @@ impl FactoryDaemon {
                     self.spawn_cancellation.as_deref(),
                 );
 
-                // cas-7a94: drop still-queued spawns for these names and release
-                // any early pre-assigns so "shutdown before boot finishes" cannot
-                // leave Open/InProgress ghosts on never-started workers.
                 if !scoped {
                     let stop_set: std::collections::HashSet<&str> =
                         workers_to_stop.iter().map(String::as_str).collect();
@@ -1461,13 +1408,6 @@ impl FactoryDaemon {
                         let _ = self.app.stop_recording_for_pane(name).await;
                     }
                 }
-                // Track shut-down workers so their queued messages are dropped.
-                // In-flight spawn cancellation is separately generation-scoped
-                // in cancelled_spawns (cas-421c).
-                // cas-b06f: what each target held before anything is released,
-                // so the receipt can name every task this shutdown freed.
-                // cas-7f48: a task can name its worker by id, and the stop may
-                // delete the registration, so the ids are read first.
                 let agent_ids: std::collections::HashMap<String, Vec<String>> = workers_to_stop
                     .iter()
                     .map(|name| {
@@ -1559,8 +1499,6 @@ impl FactoryDaemon {
                             .push((name.clone(), final_preserved));
                     }
                 }
-                // cas-00d5: the queue row was marked processed at dequeue; it
-                // must end in a terminal state.
                 record_shutdown_outcome(
                     self.app.cas_dir(),
                     &self.session_name,
@@ -1572,11 +1510,8 @@ impl FactoryDaemon {
                     tracing::error!("Failed to shutdown {}: {}", name, error);
                 }
                 for (name, _) in &report.stopped {
-                    // cas-c1a2: the stopped session's output must never be
-                    // quoted for a later worker reusing this name.
                     self.pane_buffers.remove(name);
                     self.forget_probe_pane(name);
-                    // Remove shut-down workers from native Agent Teams
                     if let Some(ref teams) = self.teams {
                         let _ = teams.remove_member(name);
                     }
@@ -1585,11 +1520,8 @@ impl FactoryDaemon {
                 }
             }
             PendingSpawn::Respawn(name) => {
-                // cas-c1a2: the relaunch reuses the pane name; start its
-                // buffer empty so diagnostics quote the new process only.
                 self.pane_buffers.remove(&name);
                 self.forget_probe_pane(&name);
-                // Build per-worker Teams config for the respawned worker
                 let teams_config = self.teams.as_ref().map(|t| {
                     use super::super::teams::TeamsManager;
                     let color_idx = self.app.worker_names().len();
@@ -1608,11 +1540,7 @@ impl FactoryDaemon {
                 let launch_floor = crate::factory_hook_canary::launch_floor();
                 match self.app.respawn_worker(&name, teams_config) {
                     Ok(()) => {
-                        // The respawned worker is live again under the same name;
-                        // clear it from the insert-only dead set so its messages
-                        // are no longer dropped as "from a dead worker" (cas-5a5c).
                         self.dead_workers.remove(&name);
-                        // cas-0f5b: a respawn must prove its hooks run too.
                         self.verify_respawned_worker(&name, None, launch_floor);
                         if self.app.record_enabled() {
                             if let Err(e) = self.app.start_recording_for_pane(&name).await {
@@ -1637,10 +1565,6 @@ impl FactoryDaemon {
                 stopped,
                 hold_until,
             } => {
-                // cas-83b8: an auto checkpoint recycle and the worker's own
-                // respawn request both queue a recycle for one worker. A second
-                // request must not stop, fail on or release the bindings of the
-                // replacement the first one is already bringing up.
                 if !stopped && let Some(why) = self.recycle_already_underway(&name, request_id) {
                     append_spawn_audit(
                         self.app.cas_dir(),
@@ -1653,10 +1577,6 @@ impl FactoryDaemon {
                     );
                     return;
                 }
-                // cas-c1a2 (GH #1178): the replacement reuses this pane name,
-                // and pane buffers are keyed by name and append-only. Without
-                // this, its register-timeout detail quoted the previous
-                // session's transcript and hid what the new Codex printed.
                 let teams_config = self.teams.as_ref().map(|t| {
                     use super::super::teams::TeamsManager;
                     let color_idx = self.app.worker_names().len();
@@ -1680,8 +1600,6 @@ impl FactoryDaemon {
                             "Recycle request {request_id} for {name} has no valid worker recipe"
                         )
                     })?;
-                    // cas-033a: validate the replacement before the stop, so a
-                    // refused recipe leaves the running worker in place.
                     cas_factory::validate_for_role(&spec, cas_mux::gateway::WORKER_MODEL_SETTING)
                     .map_err(|error| {
                         anyhow::anyhow!(
@@ -1712,8 +1630,6 @@ impl FactoryDaemon {
                             self.app.cas_dir(), &name, &self.session_name,
                         )
                     };
-                    // cas-aea9: a store held by another thread under this
-                    // pass's spent budget read nothing; retry next pass.
                     let waiting = matches!(waits, Ok(true));
                     if waiting && hold_until.is_some_and(|until| Instant::now() >= until) {
                         anyhow::bail!(
@@ -1751,9 +1667,6 @@ impl FactoryDaemon {
                                 }
                             };
                         if refused {
-                            // cas-8a12: the close or build ends by itself. Keep
-                            // the request and wake nobody; an owner that
-                            // outlives the hold fails the request once, below.
                             self.pending_spawns.push_back(PendingSpawn::Recycle {
                                 request_id, name: name.clone(), spec: Some(spec), dead_worker_recovery, stopped,
                                 hold_until: hold_until.or_else(|| Some(Instant::now() + RECYCLE_OWNER_HOLD)),
@@ -1786,9 +1699,6 @@ impl FactoryDaemon {
                             Err(error) => tracing::warn!(worker = %name, %error, "Cargo target handoff stopped"),
                         }
                     }
-                    // cas-981e: the relaunch queues the worker's intro and
-                    // tracks its process group; give it the same bounded
-                    // budget as the shutdown, not the pass's leftovers.
                     let _respawn_budget = cas_store::wait_budget::grant_waits_for(
                         super::super::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
                     );
@@ -1805,7 +1715,6 @@ impl FactoryDaemon {
                     Ok(None) => {}
                     Ok(Some(launch_floor)) => {
                         self.dead_workers.remove(&name);
-                        // cas-0f5b: a recycled worker must prove its hooks run too.
                         self.verify_respawned_worker(&name, Some(request_id), launch_floor);
                         append_spawn_audit(
                             self.app.cas_dir(),
@@ -1840,10 +1749,6 @@ impl FactoryDaemon {
                     }
                     Err(e) => {
                         let detail = format!("Failed to recycle {name}: {e}");
-                        // cas-a622: the recycle kept the bindings for a
-                        // replacement that never started. Once the old process
-                        // is gone, release them as a shutdown would, rather
-                        // than leave tasks bound to a dead name.
                         if !self.app.worker_names().iter().any(|worker| worker == &name) {
                             crate::factory::app::render_and_ops::epic_workers::release_worker_task_bindings(
                                 self.app.cas_dir(),
@@ -1861,10 +1766,6 @@ impl FactoryDaemon {
                             "failed",
                             &detail,
                         );
-                        // cas-981e (GH #1185): the clear_context caller was
-                        // told "Queued recycle" and nothing after. The row
-                        // must end `failed` and the supervisor must hear why,
-                        // even when this pass's store budget is spent.
                         record_terminal_spawn_state(
                             self.app.cas_dir(),
                             request_id,

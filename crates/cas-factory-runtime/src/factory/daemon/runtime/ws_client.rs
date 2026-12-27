@@ -147,7 +147,6 @@ impl FactoryDaemon {
 
             let (mut sink, stream) = futures_util::StreamExt::split(ws_stream);
 
-            // Build and send Welcome message
             let state = self.build_session_state();
             let pane_bootstrap = self.commander_pane_bootstrap(&state);
             let scrollback = self.build_scrollback(&state);
@@ -259,9 +258,6 @@ impl FactoryDaemon {
             }
         }
 
-        // cas-bcf50: sends that lost the store on an earlier pass go first,
-        // so a client's sends stay in order. A gone client's waiting sends go
-        // with it, like its other unanswered frames.
         let clients = &self.ws_clients;
         self.deferred_commander_sends.retain(|(client, _)| clients.contains_key(client));
         if !self.deferred_commander_sends.is_empty() {
@@ -373,7 +369,6 @@ impl FactoryDaemon {
     pub(super) fn ws_broadcast(&mut self, msg: &DaemonMessage) {
         if let Some(frame) = ws_encode(msg) {
             for client in self.ws_clients.values_mut() {
-                // feed() buffers without flushing — flush happens in flush_ws_client_output()
                 let _ = client.sink.feed(frame.clone()).now_or_never();
             }
         }
@@ -382,8 +377,6 @@ impl FactoryDaemon {
     /// Handle a single ClientMessage from a WebSocket client.
     /// Reuses handle_gui_message logic but routes responses to the WS client.
     pub async fn handle_ws_message(&mut self, client_id: usize, msg: ClientMessage) {
-        // GH #1165: operator commands (replies, history, spawn, inject) may
-        // touch the store under the pass wait budget; terminal IO may not.
         let _operator_command =
             (!is_terminal_io(&msg)).then(cas_store::wait_budget::permit_store_access);
         let relay_trusted = self
@@ -701,8 +694,6 @@ impl FactoryDaemon {
                         None,
                     );
                     let settle = self.urgent_settle_duration(&actual);
-                    // cas-786a6: a command; the payload follows the settle on
-                    // a later pass and its outcome is logged there.
                     self.begin_operator_urgent_inject(&actual, &payload, settle)
                         .await;
                 } else {

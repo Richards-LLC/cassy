@@ -260,7 +260,6 @@ pub fn render_compact_task_list(
         ])));
     }
 
-    // Ready tasks
     for task in ready {
         let title = truncate(&task.title, inner.width.saturating_sub(6 + task.id.len() as u16) as usize);
         let priority_color = priority_color(task.priority, palette);

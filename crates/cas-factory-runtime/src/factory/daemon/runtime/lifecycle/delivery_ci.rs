@@ -192,8 +192,6 @@ pub fn enqueue_merge_queue_ejection_relay(
             return WorkerAttentionRelayOutcome::Pending;
         }
     }
-    // cas-d511: a worker that can only wait for the supervisor gets its copy
-    // on the next turn. cas-25ce: a returned task is the worker's to start.
     let worker_body = match repair_outcome {
         MergeQueueRepairOutcome::Returned(brief) => {
             relaunch_returned_task_owner(cas_dir, &task);
@@ -557,8 +555,6 @@ pub fn enqueue_delivery_pr_merged_wake(
         actor: None,
     });
 
-    // cas-ffd5: a merged receipt is not a reusable pre-merge approval. Use
-    // close's exact-cycle selection before issuing its merged receipt.
     if !release_wait {
         let task = crate::store::open_task_store_cached(cas_dir)
             .map_err(|error| format!("could not open merged task store: {error}"))?
@@ -820,10 +816,6 @@ pub(super) fn relay_delivery_pr_merge_timeouts(cas_dir: &std::path::Path) {
     let Ok(store) = crate::store::open_task_store_cached(cas_dir) else {
         return;
     };
-    // cas-1d2a: a terminal task never needs this relay (skipped below), yet
-    // `list(None)` decoded all of them on the store writer at every CI poll:
-    // 6,986 rows and 108 MB on gabber, held up to 5.9 s. The status index
-    // reaches only the live rows (271 rows, 5 MB).
     let mut tasks = Vec::new();
     for status in LIVE_TASK_STATUSES {
         let Ok(rows) = store.list(Some(status)) else {

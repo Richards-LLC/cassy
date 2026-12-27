@@ -82,7 +82,6 @@ impl StoreWorker {
         let thread_first = Arc::clone(&first);
         let thread_pending = Arc::clone(&pending);
         let thread_in_flight = Arc::clone(&in_flight);
-        // Log to the starter's dispatcher, which is the global one in the daemon.
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
         let handle = std::thread::Builder::new()
             .name("factory-store-worker".into())
@@ -97,9 +96,6 @@ impl StoreWorker {
                     let elapsed = started.elapsed();
                     let acquire_wait = cas_store::shared_db::take_immediate_acquire_wait();
                     if elapsed >= SLOW_JOB {
-                        // cas-1da2: a hold that is mostly `BEGIN IMMEDIATE`
-                        // waiting on a foreign write lock reads differently
-                        // from one that is job work.
                         tracing::warn!(
                             target: "cas::loop_watchdog",
                             label,

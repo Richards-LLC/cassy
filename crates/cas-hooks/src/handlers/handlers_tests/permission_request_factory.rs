@@ -52,9 +52,6 @@ fn allow_reason(out: &cas_core::hooks::types::HookOutput) -> Option<String> {
         .map(str::to_string)
 }
 
-// ============================================================================
-// Positives: factory belt fires on both cas_root states for allowlisted tools.
-// ============================================================================
 
 #[test]
 fn supervisor_write_permission_request_is_auto_approved_without_cas_root() {
@@ -102,9 +99,6 @@ fn supervisor_write_permission_request_is_auto_approved_with_cas_root() {
     let reason = allow_reason(&out).expect("expected allow");
 }
 
-// ============================================================================
-// Negatives: bypass must stay scoped to factory agents and allowlisted tools.
-// ============================================================================
 
 /// The approval follows the shared role rule: a blank or unknown role is not a
 /// factory agent, and letter case does not matter (cas-9f8e).

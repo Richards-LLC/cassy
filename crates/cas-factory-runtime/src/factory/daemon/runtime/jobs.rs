@@ -30,8 +30,6 @@
 //! This is the API only. No daemon caller is migrated here; children C2 and
 //! C3 move work onto it.
 
-// cas-1240 lands the API before its first caller (children C2 and C3), so the
-// non-test build sees it as unused until then.
 #![allow(dead_code)]
 
 use std::collections::{HashMap, VecDeque};
@@ -955,7 +953,6 @@ fn run_work<T: Send + 'static>(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(ctx))).map_err(caught)
         }
         Work::Plain(work) => match writer {
-            // Write-lane jobs run on the single writer, not on this thread.
             Some(writer) => {
                 let (sender, receiver) = mpsc::channel();
                 let started = Arc::clone(started);

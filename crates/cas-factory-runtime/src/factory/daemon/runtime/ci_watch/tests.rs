@@ -1277,11 +1277,7 @@ pub fn failed_merge_group_ejection_is_once_per_episode_and_rearms_on_requeue() {
     .unwrap();
     assert_eq!(first.ejections.len(), 1);
     assert_eq!(first.ejections[0].failed_run_id, Some(901));
-    // cas-25ce: a failed group entry ahead (the run whose head is this
-    // entry's `pr-556-<base>`) is named as the possible cause.
     assert_eq!(first.ejections[0].ahead, AheadEntry::Failed(900));
-    // cas-f2ea: an entry ahead still running holds the exit for one
-    // confirming poll, then reports Unknown (never this PR's own failure).
     let mut running = run_with("gh-readonly-queue/main/pr-555-trunk", "base", 900, None);
     (running.event, running.status) = ("merge_group".to_string(), "in_progress".to_string());
     let pending = FakeTransport {
@@ -1418,9 +1414,6 @@ pub fn a_queue_exit_without_a_failed_run_waits_one_confirming_poll_cas_73fa() {
     assert!(later.ejections.iter().all(|e| e.occurrence == confirmed.ejections[0].occurrence),
         "a failed run listed after the exit is the same episode, not a second notice: {:?}", later.ejections);
 
-    // cas-e722: a fail-fast run ejects its entry while still cancelling.
-    // The exit waits for that run past the confirming poll, then is
-    // judged by it (it ends `cancelled`), not by the older failed run.
     let mut cancelling = run_with("gh-readonly-queue/main/pr-1479-next", "queue-sha-2", 41904635270, None);
     (cancelling.event, cancelling.status) = ("merge_group".to_string(), "in_progress".to_string());
     cancelling.created_at = Some(chrono::Utc::now());

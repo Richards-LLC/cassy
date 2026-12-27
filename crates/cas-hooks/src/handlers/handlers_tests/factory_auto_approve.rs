@@ -65,9 +65,7 @@ fn deny_reason(out: &cas_core::hooks::types::HookOutput) -> Option<String> {
         .map(str::to_string)
 }
 
-// ============================================================================
 // Positive: factory agents get auto-approve for filesystem tool families.
-// ============================================================================
 
 #[test]
 fn supervisor_write_is_auto_approved() {
@@ -263,11 +261,6 @@ fn harness_file_memory_is_writable_for_default_and_account_configs() {
             ] {
                 let input = input_for("Write", path.to_str());
                 let out = handle_pre_tool_use(&input, Some(&cas_root)).expect("handler ok");
-                // cas-2d9a (supervisor decision, Nov 4): the operator asked for
-                // memory writes "for all projects… like downloads", and
-                // Downloads applies to every role, so a worker writes its own
-                // project's memory too. Other projects, settings and the
-                // inactive config stay refused for both roles.
                 let expected_allow = active_memory;
                 assert_eq!(
                     allow_reason(&out).is_some(),
@@ -370,7 +363,6 @@ fn agy_session_writes_its_own_brain_scratch_and_refusals_name_it() {
     }
 }
 
-// ============================================================================
 // cas_root=None path — the case the deadlock reporter was hitting.
 //
 // When Cassy is not initialized in the supervisor's cwd at hook-dispatch time,
@@ -378,7 +370,6 @@ fn agy_session_writes_its_own_brain_scratch_and_refusals_name_it() {
 // returned `HookOutput::empty()` immediately, causing Claude Code's classifier
 // to fall through to team-mode leader-escalation (UG9 bug) and self-deadlock.
 // The factory auto-approve must fire even without a Cassy root.
-// ============================================================================
 
 #[test]
 fn supervisor_write_is_auto_approved_without_cas_root() {
@@ -671,9 +662,6 @@ fn solo_user_write_without_cas_root_is_not_auto_approved() {
     );
 }
 
-// ============================================================================
-// Negatives: must NOT auto-approve outside scope.
-// ============================================================================
 
 #[test]
 fn solo_user_write_is_not_auto_approved() {
@@ -721,9 +709,7 @@ fn factory_agent_unknown_tool_without_cas_root_is_not_auto_approved() {
     );
 }
 
-// ============================================================================
 // Structural invariants documented — not exercised directly in unit tests.
-// ============================================================================
 //
 // The factory auto-approve gate appears TWICE in `handle_pre_tool_use`
 // after cas-7f33:

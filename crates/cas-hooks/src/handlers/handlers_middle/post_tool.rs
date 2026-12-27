@@ -60,7 +60,6 @@ fn handle_post_tool_use_with_guardrail(
         None => return Ok(HookOutput::empty()),
     };
 
-    // Check if Cassy is initialized
     let cas_root = match cas_root {
         Some(root) => root,
         None => return Ok(HookOutput::empty()),
@@ -76,10 +75,8 @@ fn handle_post_tool_use_with_guardrail(
     // are immutable and this is therefore a no-op after a legitimate spawn.
     let _ = handle_verifier_spawn_cleanup(input, Some(cas_root));
 
-    // Create shared store cache — Config and stores opened once, reused across checks
     let mut stores = ToolHookStores::new(cas_root);
 
-    // === WORKER ACTIVITY TRACKING (for supervisor visibility) ===
     // Send activity events for significant tools to the daemon
     if let Some((event_type, description)) = detect_significant_activity(tool_name, input) {
         let event = integration::DaemonEvent::WorkerActivity {
@@ -92,7 +89,6 @@ fn handle_post_tool_use_with_guardrail(
         let _ = integration::send_event(cas_root, event);
     }
 
-    // === SKILL INVOCATION TELEMETRY (Seam B, before read-like early return) ===
     record_post_tool_skill_invocation(cas_root, &mut stores, input, tool_name);
 
     let guardrail_tool = should_run_tmpfs_guardrail(tool_name);
@@ -104,7 +100,6 @@ fn handle_post_tool_use_with_guardrail(
         return Ok(HookOutput::empty());
     }
 
-    // === TMPFS/RAMFS LARGE-WRITE GUARDRAIL ===
     // Warning-only: never deny a tool. Gate before config and mount/state I/O
     // so unrelated PostToolUse calls do not pay the tmpfs guardrail cost.
     // gate[N-95 notice]: tmpfs and ramfs large-write guardrail
@@ -114,7 +109,6 @@ fn handle_post_tool_use_with_guardrail(
         None
     };
 
-    // === RIPPLE CHECK (file-to-task/spec consistency reminder) ===
     // When a file linked to a task or spec is modified, remind agent to check consistency
     if tool_name == "Write" || tool_name == "Edit" {
         // gate[N-94 notice]: Ripple check
@@ -125,7 +119,6 @@ fn handle_post_tool_use_with_guardrail(
         }
     }
 
-    // Check if this tool is worth capturing for observations
     if !CAPTURE_TOOLS.contains(&tool_name) {
         if let Some(output) = tmpfs_guardrail_warning {
             return Ok(output);
@@ -133,10 +126,8 @@ fn handle_post_tool_use_with_guardrail(
         return Ok(HookOutput::empty());
     }
 
-    // Initialize dev tracer for rich tool tracing
     let _ = DevTracer::init_global(cas_root);
 
-    // Check config for capture settings (uses cached Config)
     let config = stores.config();
     if let Some(ref hooks_config) = config.hooks {
         if !hooks_config.capture_enabled {
@@ -146,7 +137,6 @@ fn handle_post_tool_use_with_guardrail(
             return Ok(HookOutput::empty());
         }
 
-        // Check if this specific tool should be captured
         if !hooks_config.capture_tools.is_empty()
             && !hooks_config.capture_tools.iter().any(|t| t == tool_name)
         {
@@ -157,12 +147,10 @@ fn handle_post_tool_use_with_guardrail(
         }
     }
 
-    // Record rich tool trace for learning loop detection (dev mode only)
     if config.dev.as_ref().map(|d| d.dev_mode).unwrap_or(false) {
         record_rich_tool_trace(input, tool_name);
     }
 
-    // === ATTRIBUTION CAPTURE (must happen before smart filtering) ===
     // Attribution must be captured for ALL file changes, not just "significant" ones.
     // This enables git blame-style attribution for every line of AI-generated code.
     if tool_name == "Write" || tool_name == "Edit" {
@@ -217,7 +205,6 @@ fn handle_post_tool_use_with_guardrail(
         return Ok(output);
     }
 
-    // === SMART FILTERING ===
     // Only capture significant observations to reduce noise
     let should_buffer = should_buffer_observation(input, tool_name);
 
@@ -233,7 +220,6 @@ fn handle_post_tool_use_with_guardrail(
         return Ok(HookOutput::empty());
     }
 
-    // Extract common fields for both storage paths
     let file_path = input
         .tool_input
         .as_ref()
@@ -814,7 +800,6 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
         None => return,
     };
 
-    // Get last trace to compute sequence info
     let last_trace = tracer.get_last_tool_trace(&input.session_id).ok().flatten();
 
     let sequence_pos = last_trace.as_ref().map(|t| t.sequence_pos + 1).unwrap_or(0);
@@ -835,7 +820,6 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
     trace.prev_failed = prev_failed;
     trace.time_since_prev_ms = time_since_prev_ms;
 
-    // Extract tool-specific information
     match tool_name {
         "Edit" => {
             if let Some(ref tool_input) = input.tool_input {
@@ -866,7 +850,6 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
                     }
                 }
             }
-            // Check tool response for success
             if let Some(ref response) = input.tool_response {
                 trace.success = response.get("error").is_none();
                 if let Some(err) = response.get("error").and_then(|v| v.as_str()) {
@@ -904,12 +887,10 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
                 }
             }
             if let Some(ref response) = input.tool_response {
-                // Try to get exit code from response
                 if let Some(exit_code) = response.get("exit_code").and_then(|v| v.as_i64()) {
                     trace.exit_code = Some(exit_code as i32);
                     trace.success = exit_code == 0;
                 }
-                // Extract output/error snippets
                 if let Some(output) = response.get("stdout").and_then(|v| v.as_str()) {
                     trace.output_snippet = Some(output.chars().take(500).collect());
                 }
@@ -992,7 +973,6 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
             // Task tool is used for sub-agents, capture the prompt/description
             if let Some(ref tool_input) = input.tool_input {
                 if let Some(prompt) = tool_input.get("prompt").and_then(|v| v.as_str()) {
-                    // Store prompt snippet as search_pattern (repurposed for context)
                     trace.search_pattern = Some(prompt.chars().take(200).collect());
                 }
             }
@@ -1000,7 +980,6 @@ pub fn record_rich_tool_trace(input: &HookInput, tool_name: &str) {
         _ => {}
     }
 
-    // Record the trace
     let _ = tracer.record_tool_trace(&trace);
 }
 
@@ -1078,22 +1057,18 @@ pub fn format_bash_command(
 
     let first_word = command.split_whitespace().next().unwrap_or("");
 
-    // Check configurable skip commands
     if skip.commands.iter().any(|c| c == first_word) {
         return String::new();
     }
 
-    // Check always-skip commands
     if always_skip.contains(&first_word) {
         return String::new();
     }
 
-    // Check configurable skip prefixes (cas commands)
     if skip.prefixes.iter().any(|p| command.starts_with(p)) {
         return String::new();
     }
 
-    // Check dev build prefixes (always skip)
     if dev_prefixes.iter().any(|p| command.starts_with(p)) {
         return String::new();
     }
@@ -1133,7 +1108,6 @@ pub fn format_file_read(
     let default_skip = crate::config::PostToolUseSkipConfig::default();
     let skip = skip_config.unwrap_or(&default_skip);
 
-    // Only note important file reads, skip common ones (configurable)
     if skip
         .read_extensions
         .iter()
@@ -1178,14 +1152,12 @@ fn check_ripple_consistency(stores: &mut ToolHookStores, input: &HookInput) -> O
         .and_then(|p| p.to_str())
         .unwrap_or(file_path);
 
-    // Build a short path (parent_dir/filename) for partial matching
     let short_path = path.file_name().and_then(|f| {
         path.parent()
             .and_then(|p| p.file_name())
             .map(|parent| format!("{}/{}", parent.to_string_lossy(), f.to_string_lossy()))
     });
 
-    // Check tasks using cached store
     let mut matching_task_ids = Vec::new();
 
     if let Some(task_store) = stores.tasks().cloned() {
@@ -1211,7 +1183,6 @@ fn check_ripple_consistency(stores: &mut ToolHookStores, input: &HookInput) -> O
     if let Some(spec_store) = stores.specs().cloned() {
         if let Ok(specs) = spec_store.list(None) {
             for spec in &specs {
-                // Skip superseded/rejected specs
                 if spec.status == crate::types::SpecStatus::Superseded
                     || spec.status == crate::types::SpecStatus::Rejected
                 {
@@ -1231,7 +1202,6 @@ fn check_ripple_consistency(stores: &mut ToolHookStores, input: &HookInput) -> O
         return None;
     }
 
-    // Build reminder with matched IDs
     let mut parts = Vec::new();
     if !matching_task_ids.is_empty() {
         let refs = matching_task_ids

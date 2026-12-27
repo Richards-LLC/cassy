@@ -42,7 +42,6 @@ const LONG: &[&str] = &[
 fn cas_803f_supervisor_long_foreground_bash_is_flagged() {
     let mut env = TestEnvGuard::temp_home();
     env.remove("CAS_FACTORY_SESSION");
-    // cas-4acdf: an Agent Teams supervisor carries its own agent_id on every hook.
     for agent_id in [None, Some("supervisor@fixture-team")] {
         for command in LONG {
             let codes = refusal_codes_as(serde_json::json!({"command": command}), agent_id);
@@ -82,8 +81,6 @@ fn cas_803f_supervisor_short_bash_is_allowed() {
     }
 }
 
-// cas-5495: the Nov 29 wait loop matched its own shell and hid a finished build
-// for 90 minutes. A `while pgrep -f` loop warns and points at `cas wait`.
 #[test]
 fn cas_5495_self_matching_pgrep_wait_loop_is_flagged() {
     let _env = TestEnvGuard::temp_home();

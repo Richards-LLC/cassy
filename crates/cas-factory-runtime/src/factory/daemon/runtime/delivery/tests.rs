@@ -814,8 +814,6 @@ pub fn pointer_wake_names_the_notification_id_and_the_inbox() {
     assert!(wake.starts_with("CAS wake: message 24535 from supervisor."), "{wake}");
     assert!(wake.contains("[incoming messages]"), "{wake}");
     assert!(!wake.contains("not repeated"), "{wake}");
-    // cas-ad92: the named poll returns the row even while the transport
-    // still holds it claimed, so the wake says exactly how to read it.
     assert!(wake.contains("inbox_poll notification_id=24535"), "{wake}");
     assert_eq!(wake.lines().count(), 1, "one line, not a second message");
 

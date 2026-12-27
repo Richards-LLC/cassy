@@ -385,7 +385,6 @@ pub fn same_name_relaunch_gets_its_own_assignment_row() {
     }
 }
 
-// --- cas-6913 / cas-7a94: spawn-time task pre-assignment ------------
 
 #[test]
 pub fn failed_qa_release_keeps_binding_for_retry_cas_3172() {
@@ -469,9 +468,6 @@ pub fn assign_task_to_new_worker_sets_assignee() {
 #[test]
 pub fn assign_task_to_new_worker_does_not_overwrite_existing_assignee() {
     let (_temp, cas_dir) = seeded_cas_dir();
-    // cas-2327 permits a replacement to reclaim a missing/dead holder.
-    // Register this existing display-name holder so this fixture continues
-    // to exercise the intended live-worker steal-protection contract.
     let holder = "other-worker";
     let agents = crate::store::open_agent_store(&cas_dir).unwrap();
     let mut agent = cas_types::Agent::new("other-worker-id".into(), holder.into());
@@ -554,7 +550,6 @@ pub fn assign_task_to_new_worker_refuses_terminal_tasks() {
     }
 }
 
-// --- cas-a622: a recycle keeps bindings and re-delivers the brief ----
 
 /// The binding set wise-raven-87 held when its refresh was refused.
 pub fn seed_wise_raven_tasks(cas_dir: &std::path::Path) -> Vec<(&'static str, TaskStatus)> {
@@ -649,9 +644,6 @@ pub fn recycle_resume_brief_is_queued_to_the_worker_cas_a622() {
     let (_temp, cas_dir) = seeded_cas_dir();
     seed_wise_raven_tasks(&cas_dir);
 
-    // cas-a02a: receipt history survives draining/acknowledgement. The
-    // checkpoint is deliberately older than task.updated_at (start/reclaim
-    // mutates that field without saving conversation context).
     let tasks = open_task_store_cached(&cas_dir).unwrap();
     for task_id in ["cas-e0be", "cas-7cb3", "cas-ed87", "cas-96c0"] {
         tasks
@@ -911,8 +903,6 @@ pub fn recycle_resume_brief_is_queued_to_the_worker_cas_a622() {
         brief.contains(&format!("notification_id={}", received[7].0)),
         "oversized answers retain an exact retrieval reference"
     );
-    // cas-cab2 (GH #2574): a body the transport only claimed is not shown,
-    // but its id is named so a named read recovers it.
     assert!(
         brief.contains(&format!("#{transport_only} (handed off")),
         "a transport-claimed decision is named by id: {brief}"
@@ -1019,7 +1009,6 @@ pub fn a_worker_with_no_open_work_gets_no_resume_brief_cas_a622() {
     );
 }
 
-// --- cas-7a94: shutdown / cancel must release pre-assigns -----------
 
 /// Inverse bug: Open pre-assign to a dead worker must clear on release so
 /// the next worker can transfer/start without a manual reset.
@@ -1119,8 +1108,6 @@ pub fn preassign_refuses_live_display_name_holder() {
     assert_eq!(unchanged.assignee.as_deref(), Some(holder));
     assert_eq!(unchanged.status, TaskStatus::InProgress);
 
-    // cas-7f48: a stored id is held by a live respawn in its own session, but
-    // not by a live worker that shares the name in another session.
     for (task_id, dead_id, live_session, restaffed) in [
         ("cas-other-session", "x1", "session-b", true),
         ("cas-respawned", "x2", "session-a", false),
@@ -1202,7 +1189,6 @@ pub fn release_worker_task_bindings_skips_closed() {
     assert_eq!(t.status, TaskStatus::Closed);
 }
 
-// --- cas-9bc6: resolve_live_worker_harness reads from disk, not cache ----
 
 fn cas_dir_with_config(config_toml: &str) -> (TempDir, std::path::PathBuf) {
     let temp = TempDir::new().unwrap();

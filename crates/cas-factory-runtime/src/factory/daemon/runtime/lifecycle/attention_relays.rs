@@ -193,8 +193,6 @@ pub fn enqueue_worker_attention_relay_for_episode(
             None,
         );
     }
-    // cas-3e412: one stall alarm per (worker, task); a later stall episode on
-    // the same task is the same unanswered alarm, not a new one.
     let stable_key = (kind == "worker_stalled").then_some(subject.as_str());
     enqueue_worker_attention_relay_detail_with_key(
         cas_dir,
@@ -302,9 +300,6 @@ pub(in super::super) fn enqueue_folded_worker_deaths_relay(
         .map(|exit| format!("{} ({})", exit.worker, exit.status))
         .collect::<Vec<_>>()
         .join("; ");
-    // cas-26c8 (ct2_p2_died_together_folds): this relay replaces the
-    // per-worker worker_died relays, so each worker's tasks and cleaned tail
-    // (12 lines / 600 chars, clean_death_tail) are listed here.
     let entries = group
         .iter()
         .map(|exit| {
@@ -693,9 +688,6 @@ fn enqueue_worker_attention_relay_inner(
 ) -> (WorkerAttentionRelayOutcome, bool, bool, Option<String>) {
     use cas_store::{NotificationPriority, NotifyIdempotentResult};
 
-    // cas-b1a5: every kind relayed here wakes the supervisor only if cas_types
-    // declares it (the wake gate and the store both read that list). The
-    // others are woken by their blocker envelope, or are held-close notices.
     debug_assert!(
         cas_types::is_supervisor_wake_attention_kind(kind)
             || matches!(
@@ -749,15 +741,11 @@ fn enqueue_worker_attention_relay_inner(
         "needs_recovery": needs_recovery,
     })
     .to_string();
-    // cas-26c8: a folded multi-worker death replaces Critical worker_died
-    // relays, so it keeps their priority.
     let priority = if kind == "workers_died_together" {
         NotificationPriority::Critical
     } else {
         NotificationPriority::High
     };
-    // cas-26c8 review M1: a folded relay is recorded in the same transaction
-    // that stamps the per-worker worker_died rows it replaces.
     let recorded = if folded_incidents.is_empty() {
         supervisor_queue.notify_idempotent(&supervisor.id, kind, &payload, priority, &key)
     } else {
@@ -814,19 +802,14 @@ fn enqueue_worker_attention_relay_inner(
     } else {
         String::new()
     };
-    // cas-58aa (GH #2201): the recipient drain retires a task-scoped relay
-    // once its task is terminal, but it can only read the task from the tag.
     let task_attr = task_id.filter(|id| !id.is_empty())
         .map(|id| format!(" task_id=\"{id}\"")).unwrap_or_default();
     let mut body = format!(
         "<worker-attention kind=\"{kind}\" worker=\"{worker}\"{task_attr} notification_id=\"{notification_id}\">\n{detail}{recovery}\n</worker-attention>"
     );
-    // cas-207e: merges or assembly waiting on an actionable-idle supervisor
-    // are a blocker, not routine: parked deliveries burn wall clock.
     if kind == "supervisor_stalled" {
         body = crate::prompt_revalidation::attach_blocker_envelope(&body, "ready work", task_id);
     } else if kind == "progress_stalled" {
-        // cas-ddae: nothing has moved with work in flight; a blocker, not routine.
         body = crate::prompt_revalidation::attach_blocker_envelope(&body, "no factory progress", task_id);
     } else if kind == "pty_write_stalled" {
         body = crate::prompt_revalidation::attach_blocker_envelope(&body, "PTY write blocked", task_id);

@@ -383,7 +383,6 @@ impl BootScreen {
             }
         }
 
-        // Add extra spacing after logo
         let subtitle_row = logo_start_row + logo_lines.len() as u16 + 2;
 
         // Version and subtitle with better styling
@@ -412,7 +411,6 @@ impl BootScreen {
             thread::sleep(Duration::from_millis(300));
         }
 
-        // Return row for box start (with extra spacing)
         Ok(subtitle_row + 4)
     }
     pub fn draw_box(
@@ -641,7 +639,6 @@ impl BootScreen {
         let bar_width = 24;
         let name_width = 14;
 
-        // Calculate filled portion with sub-character precision
         let total_units = bar_width * 8; // 8 sub-units per character
         let filled_units = ((progress * total_units as f32) as usize).min(total_units);
         let full_chars = filled_units / 8;

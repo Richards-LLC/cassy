@@ -182,12 +182,9 @@ impl SupervisorActionableState {
     fn wake_once_key(&self) -> Option<String> {
         match self {
             Self::MergeCloseBlocked { .. } => self.merged_close_blocked_relay_key(),
-            // cas-2f10: a peer's staffing reshapes the set, so beside a crown
-            // holder the wake comes once per idle episode.
             Self::IdleFactoryReadyWork { crown_holder: Some(holder), .. } => {
                 Some(format!("{IDLE_READY_WORK_KEY_PREFIX}crown:{holder}"))
             }
-            // cas-979c: ready work wakes again only when the set of tasks changes.
             Self::IdleFactoryReadyWork { tasks, crown_holder: None } => {
                 Some(format!("{IDLE_READY_WORK_KEY_PREFIX}{}", tasks.join(",")))
             }
@@ -292,9 +289,6 @@ impl SupervisorStallDetector for SupervisorStallTracker {
             .map(|last| (now - last).num_seconds() >= SUPERVISOR_STALL_REFIRE_SECS)
             .unwrap_or(true);
         let merged_key = actionable.as_ref().and_then(SupervisorActionableState::wake_once_key);
-        // GH #1302 D allows one extra wake for an unanswered ready set.
-        // Supervisor activity clears last_wake_at but keeps the set key:
-        // the same backlog then has no outstanding wake to escalate.
         let page_due = matches!(actionable, Some(SupervisorActionableState::IdleFactoryReadyWork { .. }))
             && last_supervisor_mcp_call_at.is_some_and(|last| {
                 (now - last).num_seconds() >= SUPERVISOR_IDLE_OPERATOR_PAGE_SECS
@@ -316,11 +310,6 @@ impl SupervisorStallDetector for SupervisorStallTracker {
             }
             None
         };
-        // cas-7456 (GH #1302 D): a page the supervisor has left unanswered
-        // for hours goes to the operator too. Every such wake asks; the
-        // durable operator turn is keyed on the silence episode, so it lands
-        // once (cas-b080: a mark set here was lost when the event was
-        // dropped before delivery, and that silence never paged).
         let operator_page_episode = last_supervisor_mcp_call_at.filter(|last| {
             wake.is_some() && (now - *last).num_seconds() >= SUPERVISOR_IDLE_OPERATOR_PAGE_SECS
         });
@@ -409,9 +398,6 @@ pub fn delivery_marked_ready(task: &cas_types::Task, tip: &str) -> bool {
         let body = body.strip_prefix("📝 PROGRESS")
             .or_else(|| body.strip_prefix(DECISION_NOTE_MARKER)).unwrap_or(body).trim_start();
         let mut fields = body.lines();
-        // cas-fc42: a worker's ready message often names a short SHA. A hex
-        // prefix of at least seven characters names this pushed tip
-        // unambiguously; a later push moves the tip and no longer matches.
         let names_tip = |value: &str| value == tip
             || (value.len() >= 7 && value.len() < tip.len()
                 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -669,8 +655,6 @@ fn focused_epic_exit_state(
             .get(assignee)
             .map(String::as_str)
             .unwrap_or(assignee);
-        // GH #896: a delivery held for a decision is not "merge now". It
-        // stays parked without keeping the stall relay firing.
         if held_workers.iter().any(|held| super::task_assigned_to_worker(data, task, held)) {
             continue;
         }
@@ -678,8 +662,6 @@ fn focused_epic_exit_state(
             continue;
         }
         let (branch, tip) = resolve_delivery(task, worker);
-        // cas-03ff: the supervisor is waiting on this delivery's CI or on it
-        // landing, so it is not a stalled merge.
         if supervisor_reminder_watches_delivery(data, supervisor_name, &branch, tip.as_deref()) {
             continue;
         }
@@ -803,13 +785,11 @@ impl DirectorState {
         let mut tasks = HashMap::new();
         let mut task_titles = HashMap::new();
 
-        // Add ready tasks
         for task in &data.ready_tasks {
             tasks.insert(task.id.clone(), (task.status, task.assignee.clone()));
             task_titles.insert(task.id.clone(), task.title.clone());
         }
 
-        // Add in-progress tasks
         for task in &data.in_progress_tasks {
             tasks.insert(task.id.clone(), (task.status, task.assignee.clone()));
             task_titles.insert(task.id.clone(), task.title.clone());
@@ -817,7 +797,6 @@ impl DirectorState {
 
         let active_agents: HashSet<String> = data.agents.iter().map(|a| a.id.clone()).collect();
 
-        // Track epic statuses and branch presence
         let epic_statuses: HashMap<String, (TaskStatus, bool)> = data
             .epic_tasks
             .iter()
@@ -956,9 +935,6 @@ pub fn run_worker_health_probe(
     let transcript_confirms =
         transcript_confirms_stall_for_age_with_background(age, window, in_flight, background_active);
     let now = request.requested_at;
-    // cas-9bf6: a cold transcript is not proof of a stall on its own; the
-    // execution evidence `worker_status` reports and the clone's HEAD commit
-    // age are consulted first (on this job's thread, never the loop).
     let evidence = if transcript_confirms {
         cas_observe::worker_liveness::worker_stall_evidence(
             cas_root,
@@ -1419,9 +1395,6 @@ impl DirectorEventDetector {
         if let Some(cached) = self.stall_probe_cache.get(&key) {
             let unchanged = match cached.path.as_deref() {
                 None => cached.fingerprint.is_none(),
-                // cas-3b16: no IO on the loop. The snapshot job read the
-                // fingerprint; one it has not read yet counts as unchanged
-                // until the next snapshot.
                 Some(path) if self.deferred_health_probes => self
                     .observed_transcript_fingerprints
                     .get(path)
@@ -1442,9 +1415,6 @@ impl DirectorEventDetector {
             requested_at: now,
         };
         if self.deferred_health_probes {
-            // cas-223f: the probe runs as a job. Until it lands, an unchanged
-            // transcript keeps its last verdict; a missing or invalidated one
-            // is undecided, so the candidate neither fires nor resets.
             if self.health_probes_in_flight.insert(key) {
                 self.health_probe_requests.push(request);
             }
@@ -1607,10 +1577,6 @@ impl DirectorEventDetector {
 
     /// Add a worker to the tracked list (call when spawning workers dynamically)
     pub fn add_worker(&mut self, name: String) {
-        // cas-c790: guard against the supervisor's name being silently added to
-        // the worker list on resume/reconnect paths, which would cause
-        // is_worker_agent_name to return true for the lead — leaking WorkerIdle
-        // events for the supervisor (recurrence of cas-b67d).
         if name == self.supervisor_name {
             return;
         }
@@ -1689,7 +1655,6 @@ impl DirectorEventDetector {
         let new_state = DirectorState::from_data(data);
         let mut events = Vec::new();
 
-        // Build lookup maps for task info
         let task_info: HashMap<&str, &TaskSummary> = data
             .ready_tasks
             .iter()
@@ -1712,7 +1677,6 @@ impl DirectorEventDetector {
             if let Some(assignee) = new_assignee {
                 let dispatchable = matches!(new_status, TaskStatus::Open | TaskStatus::InProgress);
 
-                // Check if this is a new assignment
                 let was_assigned = self
                     .last_state
                     .tasks
@@ -1721,16 +1685,7 @@ impl DirectorEventDetector {
                     .unwrap_or(false);
 
                 if dispatchable && !was_assigned && self.is_factory_worker(assignee, data) {
-                    // State-guard (cas-55dc): suppress re-emission if this
-                    // (task, assignee) pair was already announced. Oscillation
-                    // (lease churn causes the task to temporarily leave and
-                    // re-enter active sets with the same assignee) must not
-                    // re-fire TaskAssigned. A genuine reassignment to a
-                    // *different* worker produces a different key and is not
-                    // suppressed.
                     let announced_key = format!("{task_id}:{assignee}");
-                    // cas-8563b: a spawn brief is noted under the worker's
-                    // display name, which the assignee may be stored as an id.
                     let briefed_key =
                         format!("{task_id}:{}", self.resolve_agent_name(assignee, data));
                     if !self.task_assigned_announced.contains(&announced_key)
@@ -1780,22 +1735,6 @@ impl DirectorEventDetector {
             }
         }
 
-        // Detect task completions (task disappeared from active sets).
-        //
-        // State-guard (cas-55dc): `task_completed_announced` is a per-session
-        // HashSet that records every task_id for which TaskCompleted has been
-        // emitted. The guard is NEVER cleared on active-set reappearance because
-        // reappearance is the oscillation we are defending against: a task whose
-        // lease expires and then is re-acquired temporarily disappears from and
-        // reappears in the active sets, and without this guard every subsequent
-        // disappearance would re-fire TaskCompleted (observed at ~30-second
-        // intervals, the DEBOUNCE_DURATION). By recording the announcement at the
-        // HashSet level (not the debounce map), the guard remains in force across
-        // the debounce window and indefinitely thereafter.
-        //
-        // Genuine completions are not suppressed: the first time a task_id
-        // disappears while InProgress the announcement fires; subsequent
-        // disappearances for the same ID are no-ops.
         let completed_task_ids: Vec<(String, String, String)> = self
             .last_state
             .tasks
@@ -1823,7 +1762,6 @@ impl DirectorEventDetector {
             })
             .collect();
         for (task_id, task_title, worker) in completed_task_ids {
-            // Mark before pushing so the borrow on self.last_state is released.
             self.task_completed_announced.insert(task_id.clone());
             // gate[N-03 notice]: TaskCompleted, lease regressed to Open
             events.push(DirectorEvent::TaskCompleted {
@@ -1833,22 +1771,6 @@ impl DirectorEventDetector {
             });
         }
 
-        // Detect idle workers using consecutive-tick debouncing.
-        //
-        // Previous logic emitted `WorkerIdle` the moment a worker transitioned
-        // from having a task to having none. In practice that window is often
-        // sub-second (worker closes task X, immediately calls `task start Y`),
-        // and if the 2s director refresh landed inside the gap it emitted a
-        // spurious idle prompt that the supervisor saw as "idle arrived before
-        // the claim." See cas-f9e8.
-        //
-        // We now track how many consecutive refresh ticks each factory agent
-        // has appeared idle and only emit once the count reaches
-        // `IDLE_CONSECUTIVE_TICKS`. A single "has task" observation resets the
-        // streak, so transient None states never accumulate. `idle_already_emitted`
-        // prevents re-emission on every tick of a sustained idle streak; the
-        // existing `IDLE_RATE_LIMIT` debounce at `debounce_events` handles the
-        // cross-streak cooldown.
         let mut seen_factory_agents: HashSet<String> = HashSet::new();
         let mut seen_factory_agent_names: HashSet<String> = HashSet::new();
         for agent in &data.agents {
@@ -1856,12 +1778,6 @@ impl DirectorEventDetector {
                 continue;
             }
 
-            // WorkerIdle must never fire for the supervisor / team-lead / primary
-            // agent (cas-b67d). `is_factory_agent` deliberately includes the
-            // supervisor so that task-assignment and completion events can
-            // reference work done by the lead; but for idle tracking we only want
-            // to surface genuine workers. A supervisor with current_task=None is
-            // just waiting between decisions — not idle in the worker sense.
             let resolved_name = self.resolve_agent_name(&agent.id, data);
             if !self.is_worker_agent_name(&resolved_name) {
                 continue;
@@ -1871,10 +1787,6 @@ impl DirectorEventDetector {
             seen_factory_agent_names.insert(resolved_name.clone());
 
             if self.held_workers.contains(&resolved_name) {
-                // cas-09d0: a deliberately held worker is never
-                // idle-needing-work and shouldn't stall-nudge either. Reset
-                // any partially-accumulated state so a fresh streak starts
-                // once released — mirrors the `pending_messages` gate below.
                 self.consecutive_idle_ticks.remove(&agent.id);
                 self.idle_already_emitted.remove(&agent.id);
                 self.idle_transition_at.remove(&resolved_name);
@@ -1884,16 +1796,6 @@ impl DirectorEventDetector {
                 continue;
             }
 
-            // cas-78bf: an assigned Open task is normally a brief dispatch
-            // window, and cas-dbbb intentionally suppresses WorkerIdle while
-            // the worker has not called `task start` yet. That suppression
-            // must not hide the same state forever. Once the configurable
-            // stall threshold has elapsed with a live heartbeat and no
-            // activity newer than the assignment, use the existing
-            // WorkerStalled supervisor-escalation path. Transcript
-            // confirmation remains the final gate, so harness-specific
-            // liveness and in-flight tool-call evidence stay centralized in
-            // `transcript_confirms_stall`.
             let assigned_open_task = data.ready_tasks.iter().find(|task| {
                 task.status == TaskStatus::Open
                     && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &resolved_name)
@@ -1980,10 +1882,6 @@ impl DirectorEventDetector {
             }
 
             if let Some(task_id) = &agent.current_task {
-                // Agent is working — reset the idle streak. The next time this
-                // agent's `current_task` goes to `None`, the counter starts
-                // again from zero, which is exactly what we want: sustained idle
-                // from THIS point on, not a stale count from an earlier streak.
                 self.consecutive_idle_ticks.remove(&agent.id);
                 self.idle_already_emitted.remove(&agent.id);
                 self.idle_transition_at.remove(&resolved_name);
@@ -2007,24 +1905,6 @@ impl DirectorEventDetector {
                     })
                     .unwrap_or(false);
 
-                // cas-728b: treat a genuine task-start transition as
-                // activity. `latest_activity` only tracks checkpoint-class
-                // events (file edit, commit, subagent, verification) — a
-                // worker's first read/investigation turn on a dense task
-                // can run 5+ minutes producing none of those while
-                // `latest_activity` still holds a stale timestamp from
-                // before this task started (or none at all).
-                //
-                // "Just transitioned" is detected the same way
-                // `TaskAssigned` above detects an Open→InProgress edge:
-                // diffing `self.last_state` (the PREVIOUS tick's status)
-                // against this task's current status, not "first time this
-                // detector instance has observed the task_id" — that
-                // would incorrectly reset the grace baseline on every
-                // fresh `DirectorEventDetector` even for a task that's been
-                // InProgress for the same session's entire history (e.g.
-                // right after `initialize()` snapshots already-in-progress
-                // state).
                 let just_transitioned_to_in_progress = self
                     .last_state
                     .tasks
@@ -2068,9 +1948,6 @@ impl DirectorEventDetector {
                     (age_secs >= effective_threshold as i64).then_some(age_secs)
                 });
 
-                // cas-6de2e (GH #1728): the worker's own pending reminder for
-                // this task is a declared wait, not a stall. Clear the ladder so
-                // it starts fresh if the worker is still quiet once it fires.
                 if worker_has_pending_reminder(data, &resolved_name, Some(task_id), now_utc) {
                     self.stall_nudged.remove(&agent.id);
                     self.stall_escalated.remove(&agent.id);
@@ -2144,9 +2021,6 @@ impl DirectorEventDetector {
                             self.stall_escalated.insert(agent.id.clone());
                         }
                     } else {
-                        // Activity is fresh (or was never observed) — clear
-                        // any prior streak so a future stall re-nudges from
-                        // scratch instead of silently staying suppressed.
                         self.stall_nudged.remove(&agent.id);
                         self.stall_escalated.remove(&agent.id);
                     }
@@ -2258,9 +2132,6 @@ impl DirectorEventDetector {
             if harness_busy
                 || (observed_liveness.is_none() && has_fresh_heartbeat && has_recent_activity)
             {
-                // Worker is alive and recently active between turns — do not count
-                // this tick and reset any partial idle streak so a genuine idle
-                // that follows has to accumulate from zero.
                 self.consecutive_idle_ticks.remove(&agent.id);
                 self.idle_transition_at.remove(&resolved_name);
                 self.idle_handled_by_supervisor.remove(&resolved_name);
@@ -2285,9 +2156,6 @@ impl DirectorEventDetector {
             }
         }
 
-        // Stop tracking idle state for agents that have left the active set
-        // (shutdown, crash, reassigned out of this factory). Without this the
-        // maps would grow unbounded across long sessions.
         self.consecutive_idle_ticks
             .retain(|id, _| seen_factory_agents.contains(id));
         self.idle_already_emitted
@@ -2335,13 +2203,6 @@ impl DirectorEventDetector {
             }
         }
 
-        // Detect epic state changes
-        // EpicStarted fires when:
-        // 1. An epic transitions to InProgress (highest priority)
-        // 2. A newly-appearing Open-with-branch epic is strictly better than
-        //    the currently-active epic under the shared subtask-count
-        //    heuristic. The picker and the init-time `detect_epic_state`
-        //    share `pick_best_open_branch_epic` so they cannot diverge.
         {
             let mut in_progress_started: Option<(&str, &str)> = None;
             let mut saw_new_open_branch = false;
@@ -2379,9 +2240,6 @@ impl DirectorEventDetector {
                     epic_title: title.to_string(),
                 });
             } else if saw_new_open_branch {
-                // Pick the best Open-with-branch epic using the shared
-                // heuristic (subtasks, then lex ID). Applies the
-                // strict-improvement gate when a current epic is known.
                 if let Some(candidate) = pick_best_open_branch_epic(
                     &data.epic_tasks,
                     &data.in_progress_tasks,
@@ -2404,10 +2262,6 @@ impl DirectorEventDetector {
                         None => true,
                         // Same epic already active — no change to announce.
                         Some(cur) if cur == candidate.id => false,
-                        // Different epic — only announce if it is strictly
-                        // better than the currently-active epic under the
-                        // shared heuristic. A zero-subtask fresh epic cannot
-                        // hijack an active one that has subtasks.
                         Some(cur) => {
                             let cand_score = open_branch_epic_score(
                                 &candidate.id,
@@ -2477,10 +2331,8 @@ impl DirectorEventDetector {
             }
         }
 
-        // Update state for next comparison
         self.last_state = new_state;
 
-        // Apply debouncing - filter out events emitted recently
         self.debounce_events(events, now)
     }
 
@@ -2494,7 +2346,6 @@ impl DirectorEventDetector {
         self.last_prompt_times
             .retain(|_, time| now.duration_since(*time) < IDLE_RATE_LIMIT);
 
-        // Filter events and update timestamps
         events
             .into_iter()
             .filter(|event| {
@@ -2527,14 +2378,12 @@ impl DirectorEventDetector {
 
     /// Check if an agent ID belongs to this factory session
     fn is_factory_agent(&self, agent_id: &str, data: &DirectorData) -> bool {
-        // Resolve agent ID to name first
         let name = data
             .agent_id_to_name
             .get(agent_id)
             .map(|s| s.as_str())
             .unwrap_or(agent_id);
 
-        // Check if name matches any worker or supervisor
         self.worker_names.contains(&name.to_string()) || name == self.supervisor_name
     }
 
@@ -2730,8 +2579,6 @@ pub fn worker_has_pending_reminder(
     let Some(agent) = data.agents.iter().find(|agent| agent.name == worker) else { return false; };
     let owns = |id: &str| id == agent.id || id == agent.name;
     data.reminders.iter().any(|reminder| {
-        // cas-c53a: the store's TTL anchor, used by both checks below: a time
-        // reminder counts from its due time, an event reminder from creation.
         let ttl_start = match reminder.trigger_type {
             cas_store::ReminderTriggerType::Time => reminder.trigger_at.unwrap_or(reminder.created_at),
             cas_store::ReminderTriggerType::Event => reminder.created_at,

@@ -59,7 +59,6 @@ pub fn handle_user_prompt_submit(
     cas_root: Option<&Path>,
 ) -> Result<HookOutput, MemError> {
     crate::timings::supervisor_launch_mark("first_prompt");
-    // === FACTORY TURN-START INBOX CONTEXT (cas-7a01) ===
     //
     // cas-7a01 (GH #155): this is the *only* place in Cassy that reads the
     // prompt queue back and puts it in front of a recipient. Before it existed
@@ -108,7 +107,6 @@ pub fn handle_user_prompt_submit(
                 && !prompt.is_empty()
                 && is_operator_terminal_prompt(input, prompt)
             {
-                // cas-94a0: the operator's first message brings a standby session back.
                 if let Some(report) = crate::factory_standby::resume_for_operator_message(root, &session) {
                     standby_resumed = format!("\n{report}\n");
                 }
@@ -170,19 +168,15 @@ fn handle_user_prompt_submit_capture(
     prompt_text: &str,
     extract_preference: impl FnOnce(&str) -> Option<ExtractedPreference>,
 ) -> Result<HookOutput, MemError> {
-    // Check if Cassy is initialized (needed for all operations)
     let cas_root = match cas_root {
         Some(root) => root,
         None => return Ok(HookOutput::empty()),
     };
 
-    // === ATTRIBUTION: Capture ALL prompts (even short ones) ===
     // This enables git blame-style attribution: tracing code back to prompts.
     // We capture all prompts because any prompt could trigger code changes.
     capture_prompt_for_attribution(cas_root, input, prompt_text);
 
-    // cas-6249: a relayed supervisor message is attributed above, but only the
-    // operator's own words can state a preference worth a draft rule.
     if !is_operator_terminal_prompt(input, prompt_text) {
         return Ok(HookOutput::empty());
     }
@@ -193,18 +187,15 @@ fn handle_user_prompt_submit_capture(
         return Ok(HookOutput::empty());
     }
 
-    // Check if this prompt seems important enough to capture as context.
     let is_important = is_important_prompt(prompt_text);
 
     if !is_important {
         return Ok(HookOutput::empty());
     }
 
-    // Check if this prompt expresses a preference/rule that should be remembered
     if is_preference_prompt(prompt_text) {
         // Try to extract and create a rule from the preference
         if let Some(preference) = extract_preference(prompt_text) {
-            // Create a rule from the extracted preference
             if let Ok(rule_store) = crate::store::open_rule_store(cas_root) {
                 let rule_id = rule_store
                     .generate_id()
@@ -281,10 +272,8 @@ pub fn capture_prompt_for_attribution(
     // Use session_id-based agent ID for attribution
     let agent_id = current_agent_id(input);
 
-    // Get current task ID from the task store (if any task is in_progress)
     let task_id = get_current_task_id(cas_root);
 
-    // Create the prompt entry
     let prompt = Prompt::with_task(
         generate_prompt_id(),
         input.session_id.clone(),
@@ -293,7 +282,6 @@ pub fn capture_prompt_for_attribution(
         task_id,
     );
 
-    // Store silently - attribution is best-effort
     let _ = store.add(&prompt);
 }
 
@@ -315,10 +303,8 @@ pub fn generate_prompt_id() -> String {
 pub fn get_current_task_id(cas_root: &std::path::Path) -> Option<String> {
     let store = open_task_store(cas_root).ok()?;
 
-    // Get tasks that are in_progress
     let tasks = store.list(Some(TaskStatus::InProgress)).ok()?;
 
-    // Return the first in-progress task (most likely the one being worked on)
     tasks.into_iter().next().map(|t| t.id)
 }
 
@@ -327,29 +313,24 @@ pub fn get_current_task_id(cas_root: &std::path::Path) -> Option<String> {
 /// Called at session end to store the full conversation for each prompt,
 /// enabling rich context display in `cas blame --verbose`.
 pub fn capture_transcript_for_prompts(cas_root: &std::path::Path, input: &HookInput) {
-    // Skip if no transcript path available
     let transcript_path = match &input.transcript_path {
         Some(path) => std::path::Path::new(path),
         None => return,
     };
 
-    // Parse transcript into messages
     let messages = match crate::transcript::parse_transcript_to_messages(transcript_path) {
         Ok(msgs) if !msgs.is_empty() => msgs,
         _ => return, // No messages or parse error - silent failure
     };
 
-    // Extract model and tool version from transcript
     let metadata =
         crate::transcript::extract_transcript_metadata(transcript_path).unwrap_or_default();
 
-    // Open prompt store
     let prompt_store = match open_prompt_store(cas_root) {
         Ok(store) => store,
         Err(_) => return,
     };
 
-    // Get all prompts for this session
     let prompts = match prompt_store.list_by_session(&input.session_id, 100) {
         Ok(p) => p,
         Err(_) => return,
@@ -362,7 +343,6 @@ pub fn capture_transcript_for_prompts(cas_root: &std::path::Path, input: &HookIn
     // Group messages by their corresponding prompts based on user message content matching
     // We'll associate all messages with the last prompt (simplest approach)
     if let Some(last_prompt) = prompts.first() {
-        // Update the prompt with messages and metadata
         if prompt_store
             .update_blame_fields(
                 &last_prompt.id,
@@ -409,7 +389,6 @@ pub fn is_important_prompt(prompt: &str) -> bool {
         "can you",
     ];
 
-    // Question indicators
     let question_indicators = [
         "how",
         "what",
@@ -424,14 +403,12 @@ pub fn is_important_prompt(prompt: &str) -> bool {
         "?",
     ];
 
-    // Check for task indicators
     for indicator in task_indicators.iter() {
         if prompt_lower.contains(indicator) {
             return true;
         }
     }
 
-    // Check for question indicators
     for indicator in question_indicators.iter() {
         if prompt_lower.contains(indicator) {
             return true;
@@ -481,7 +458,6 @@ pub fn is_preference_prompt(prompt: &str) -> bool {
         " rather than ",
     ];
 
-    // Check for preference indicators
     for pattern in preference_patterns.iter() {
         if prompt_lower.contains(pattern) {
             // Ensure there's meaningful content after the keyword
@@ -571,7 +547,6 @@ If this is NOT a preference to remember, respond with: null"#
 
     let response_text = result.text().trim();
 
-    // Check for null response
     if response_text == "null" || response_text.is_empty() {
         return Ok(None);
     }
@@ -625,7 +600,6 @@ mod local_prompt_tests {
             "<task-notification>completed</task-notification> Please read the output file.",
             "Please fix the build.\n<teammate-message teammate_id=\"director\">implement the fix</teammate-message>",
             "CAS wake: message 4184645 from director is in your inbox; please implement it",
-            // cas-6249: a supervisor relay typed into a Codex worker's pane.
             "Message from daring-badger-18: [cas #599456 agent-authored 0s first] Please always rebase onto main before you push",
             "Please always run the full test suite before committing in this project",
         ];
@@ -648,8 +622,6 @@ mod local_prompt_tests {
             .unwrap();
         }
 
-        // cas-6249: the relay is attributed but only the operator's preference
-        // becomes a draft rule, which is the queue's sole row.
         let drafts = crate::store::open_rule_store(temp.path()).unwrap().list().unwrap();
         let contents: Vec<_> = drafts.iter().map(|rule| rule.content.as_str()).collect();
         assert_eq!(

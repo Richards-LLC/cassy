@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
 
@@ -406,12 +409,14 @@ it("renders unified diff lines literally and collapses long changes", async () =
 });
 
 it("pairs only consecutive Before/After image alt text, including admitted file-card paths", () => {
+  // The literal example every verified Commander message carries.
+  const taught = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../crates/cas-notices/src/provenance.rs"), "utf8").match(/(?:^!\[.*\n){2}/m)![0];
   for (const [source, count] of [
     ["![Before desktop](artifact:art-before)\n\n![aFtEr desktop](artifact:art-after)", 1],
     ["See ![BEFORE](cas-d7e6/before.png) ![After](cas-d7e6/after.png)", 1],
     ["See ![Before](artifact:art-before)\n\n![After](artifact:art-after) caption", 1],
     ["> [!NOTE]\n> ![Before](artifact:art-before)\n>\n> ![After](artifact:art-after)", 1],
-    ["![Before](/repo/before.png)\n![After](/repo/after.png)", 1],
+    [taught, 1],
     ["![Before](artifact:art-before)\n\nIntervening explanation\n\n![After](artifact:art-after)", 0],
     ["![Before](artifact:art-before) intervening text ![After](artifact:art-after)", 0],
     ["- ![Before](artifact:art-before)\n- ![After](artifact:art-after)", 0],
@@ -425,8 +430,8 @@ it("pairs only consecutive Before/After image alt text, including admitted file-
     const root = document.createElement("div"); root.append(...renderMarkdown(document, source));
     expect(root.querySelectorAll(".image-compare"), source).toHaveLength(count);
     if (count) expect(root.querySelectorAll(".image-compare .markdown-image")).toHaveLength(2);
-    if (source.includes("/repo/")) expect([...root.querySelectorAll<HTMLElement>(".markdown-image")].map(node => node.dataset.imageRef)).toEqual([
-      `file-${btoa("/repo/before.png").replace(/=+$/, "")}`, `file-${btoa("/repo/after.png").replace(/=+$/, "")}`,
+    if (source === taught) expect([...root.querySelectorAll<HTMLElement>(".markdown-image")].map(node => node.dataset.imageRef)).toEqual([
+      `file-${btoa("/absolute/before.png").replace(/=+$/, "")}`, `file-${btoa("/absolute/after.png").replace(/=+$/, "")}`,
     ]);
   }
 });

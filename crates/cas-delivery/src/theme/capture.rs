@@ -345,21 +345,8 @@ const OBSERVE_CANVAS: &str = r#"<script>(() => {
   new MutationObserver(sample).observe(document, { childList: true, subtree: true });
 })();</script>"#;
 
-/// Only insert at a known HTML boundary, after any explicit html/head start
-/// tags. Leave unfamiliar prologues byte-for-byte intact, without diagnostics.
 fn observe_canvas(scene: &mut Vec<u8>, marker: &str) {
-    let prelude = regex::bytes::Regex::new(r#"(?ix)
-        \A \x{feff}?
-        (?:
-            [\x20\t\r\n\x0c]
-          | <!-- (?:[^-]|-[^-])* -->
-          | <!doctype [\x20\t\r\n\x0c]+ html [\x20\t\r\n\x0c]* >
-          | <(?:html|head) (?:[\x20\t\r\n\x0c] (?:[^<>"']|"[^"]*"|'[^']*')*)? >
-        )*
-        ( <(?:/head|meta|title|link|style|script|body|canvas|div|main|svg) [\x20\t\r\n\x0c/>] )
-    "#).expect("scene prelude");
-    if let Some(tag) = prelude.captures(scene).and_then(|matched| matched.get(1)) {
-        let at = tag.start();
+    if let Some(at) = super::assets::script_point(scene) {
         scene.splice(at..at, OBSERVE_CANVAS.replace("MARKER", marker).bytes());
     }
 }

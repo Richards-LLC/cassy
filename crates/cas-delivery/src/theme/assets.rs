@@ -249,20 +249,80 @@ pub(super) fn verified(
     Ok(())
 }
 
+/// Where a script can go without changing how the browser parses the rest:
+/// just before the first start tag other than html or head. Everything ahead
+/// of that tag stays in the HTML tokenizer's data state, and a script there
+/// joins the head or body the browser already had to open.
+pub(super) fn script_point(html: &[u8]) -> Option<usize> {
+    let after = |from: usize, mark: &[u8]| {
+        html[from..].windows(mark.len()).position(|w| w == mark).map(|i| from + i + mark.len())
+    };
+    let mut at = 0;
+    loop {
+        at += html[at..].iter().position(|&b| b == b'<')?;
+        let rest = &html[at + 1..];
+        let closing = rest.starts_with(b"/");
+        let name = &rest[usize::from(closing)..];
+        if name.first().is_some_and(u8::is_ascii_alphabetic) {
+            let len = name.iter().position(|b| b.is_ascii_whitespace() || b"/>".contains(b))?;
+            let name = &name[..len];
+            if !closing && !name.eq_ignore_ascii_case(b"html") && !name.eq_ignore_ascii_case(b"head") {
+                return Some(at);
+            }
+            at = tag_end(html, at + 1 + usize::from(closing) + len)?;
+        } else if rest.starts_with(b"!-->") {
+            at += 5;
+        } else if rest.starts_with(b"!--->") {
+            at += 6;
+        } else if rest.starts_with(b"!--") {
+            at = [after(at + 4, b"-->"), after(at + 4, b"--!>")].into_iter().flatten().min()?;
+        } else if closing || rest.starts_with(b"!") || rest.starts_with(b"?") {
+            at = after(at, b">")?;
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// The end of a tag whose name stops at `at`. Quotes hide a `>` only in an
+/// attribute's value.
+fn tag_end(html: &[u8], mut at: usize) -> Option<usize> {
+    let mut named = false;
+    loop {
+        match *html.get(at)? {
+            b'>' => return Some(at + 1),
+            b'=' if named => {
+                named = false;
+                at += 1;
+                at += html[at..].iter().position(|b| !b.is_ascii_whitespace())?;
+                at += match html[at] {
+                    quote @ (b'"' | b'\'') => html[at + 1..].iter().position(|&b| b == quote)? + 2,
+                    _ => html[at..].iter().position(|&b| b == b'>' || b.is_ascii_whitespace())?,
+                };
+            }
+            byte => {
+                named = byte != b'/' && (named || !byte.is_ascii_whitespace());
+                at += 1;
+            }
+        }
+    }
+}
+
 /// Only the opaque document includes this inert table. Names and MIME types
-/// have closed alphabets and base64 cannot contain a closing script tag.
+/// have closed alphabets and base64 cannot contain a closing script tag. Both
+/// scripts remove themselves, so the authored document is all that remains.
 pub(super) fn document(dir: &Path, theme: &SolvedTheme) -> Result<Option<String>, Refusal> {
     if theme.scene_assets.is_empty() {
         return Ok(theme.scene.clone());
     }
-    let mut html = String::from(r#"<!doctype html><script type="application/json">["#);
+    let mut table = String::from(r#"<script type="application/json">["#);
     verified(dir, theme, |name, media_type, bytes| {
-        write!(html, r#"["{name}","{media_type}",""#).unwrap();
-        STANDARD.encode_string(bytes, &mut html);
-        html.push_str("\"],");
+        write!(table, r#"["{name}","{media_type}",""#).unwrap();
+        STANDARD.encode_string(bytes, &mut table);
+        table.push_str("\"],");
     })?;
-    html.pop();
-    html.push_str(r#"]</script><script>(() => {
+    table.pop();
+    table.push_str(r#"]</script><script>(() => {
 const table = document.currentScript.previousElementSibling;
 const assets = window.sceneAssets = Object.create(null);
 for (const [name, mediaType, data] of JSON.parse(table.textContent)) {
@@ -272,7 +332,12 @@ for (const [name, mediaType, data] of JSON.parse(table.textContent)) {
     assets[name] = { mediaType, bytes };
 }
 table.remove();
+document.currentScript.remove();
 })();</script>"#);
-    html.push_str(theme.scene.as_deref().expect("verified bundle has a scene"));
+    let mut html = theme.scene.clone().expect("verified bundle has a scene");
+    // Without such a tag the scene has no script to read the assets.
+    if let Some(at) = script_point(html.as_bytes()) {
+        html.insert_str(at, &table);
+    }
     Ok(Some(html))
 }

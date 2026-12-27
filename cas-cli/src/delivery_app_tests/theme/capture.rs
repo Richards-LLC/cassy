@@ -50,9 +50,10 @@ fn scene_shader_and_fallback_reach_all_four_previews() {
     // The shader depends on the authored head and standards mode. Its canvas
     // is detached until load, when it replaces the opposite kind of canvas.
     const SCENE: &str = r##"<!-- license --><!doctype html><html lang="en"><head data-backend="webgl2">
+<script>const bundled = window.sceneAssets?.["tex.png"]?.bytes.length === 69;</script>
 <style>body{margin:0}canvas{display:block;width:100vw;height:100vh}</style></head><body>
 <canvas></canvas><script>
-const fallback = BIND_2D;
+const fallback = BIND_2D || bundled !== BUNDLED;
 const loading = document.querySelector("canvas");
 loading.getContext(fallback ? "webgl2" : "2d");
 const canvas = document.createElement("canvas");
@@ -89,13 +90,24 @@ addEventListener("message", event => {
 }, {once:true});
 </script></body></html>"##;
     let dir = tempfile::tempdir().unwrap().keep();
-    let themes = crate::theme::ops::Themes::new(&dir);
-    for (bind, backend, pixel) in [("false", "webgl2", [0, 255, 0]), ("true", "2d", [255, 0, 255])] {
-        let spec = serde_json::json!({
+    let texture = dir.join("tex.png");
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC";
+    std::fs::write(&texture, base64::Engine::decode(&base64::engine::general_purpose::STANDARD, png).unwrap()).unwrap();
+    std::fs::create_dir(dir.join(".cas")).unwrap();
+    let themes = crate::theme::ops::Themes::new(&dir).in_project(&dir.join(".cas"));
+    for (bundled, bind, backend, pixel) in [
+        (false, "false", "webgl2", [0, 255, 0]),
+        (true, "false", "webgl2", [0, 255, 0]),
+        (true, "true", "2d", [255, 0, 255]),
+    ] {
+        let mut spec = serde_json::json!({
             "name": "Shader", "seeds": {"canvas":"#F4F5F7", "accent":"#3B5BDB"},
             "css": ".scene-frame { inset: auto 0 0; height: 12px; z-index: 50; } dialog[open]::backdrop { background: transparent !important; }",
-            "scene": SCENE.replace("BIND_2D", bind),
+            "scene": SCENE.replace("BIND_2D", bind).replace("BUNDLED", &bundled.to_string()),
         });
+        if bundled {
+            spec["scene_assets"] = serde_json::json!({"tex.png": texture});
+        }
         let preview = themes.preview(spec, chrono::Utc::now()).unwrap();
         let summary = preview.summary();
         let captures = preview.captures.unwrap();

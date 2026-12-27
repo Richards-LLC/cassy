@@ -37,22 +37,9 @@ cas-core = { path = "../crates/cas-core" }
 
 # Code analysis (workspace crate)
 cas-code = { path = "../crates/cas-code" }
-tree-sitter = "0.26"
-tree-sitter-python = "0.25"
-tree-sitter-typescript = "0.23"
-tree-sitter-rust = "0.24"
-
-# Diff parsing, rendering, and syntax highlighting
-cas-diffs = { path = "../crates/cas-diffs" }
-
-# Search infrastructure (workspace crate)
-cas-search = { path = "../crates/cas-search" }
 
 # Terminal multiplexer (workspace crate)
 cas-mux = { path = "../crates/cas-mux" }
-
-# Terminal recording
-cas-recording = { path = "../crates/cas-recording" }
 
 # Factory protocol (WebSocket message types)
 
@@ -99,12 +86,6 @@ rusqlite = { version = "0.39", features = ["bundled", "backup"] }
 # Full-text Search (BM25)
 tantivy = "0.25"
 
-# Ripgrep libraries for grep mode
-grep = "0.4"
-grep-searcher = "0.1"
-grep-regex = "0.1"
-grep-matcher = "0.1"
-
 # Parallel processing
 rayon = "1.10"
 
@@ -146,38 +127,22 @@ walkdir = "2.5"
 # deadline can be enforced without a full pipe wedging the child; those captures
 # must be O_EXCL + 0600, not predictable names in a shared /tmp (cas-c9be).
 tempfile = "3.14"
-ignore = "0.4"
 notify = { version = "8.0", default-features = false, features = ["macos_fsevent"] }
-glob = "0.3"
 fs2 = "0.4"
 urlencoding = "2.1"
 
 # Text Processing
-aho-corasick = "1.1"
 regex = "1.11"
-# The mechanical gate audit behind `cas gates audit` parses Rust source (cas-9293).
-syn = { version = "2", features = ["full", "visit"] }
-proc-macro2 = { version = "1", features = ["span-locations"] }
-regex-syntax = "0.8"
-unicode-normalization = "0.1"
 similar = "2.7"
-pulldown-cmark = "0.13"
 
 # Utilities
 rand = "0.9.2"
 hostname = "0.4"
-arc-swap = "1.8"
 semver = "1.0"
-
-# O(1) LRU cache support (LinkedHashMap)
-hashlink = "0.10"
 
 # Unix process management (for fork-based daemon)
 nix = { version = "0.29", features = ["process", "signal", "user"] }
 libc = "0.2"
-
-# Desktop notifications (cross-platform)
-notify-rust = "4.11"
 
 # Async runtime (for AI extraction and MCP server)
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "signal", "sync", "time"] }
@@ -195,21 +160,11 @@ axum = { version = "0.8", features = ["ws"] }
 # the unused AWS-LC provider and its AVX-512 assembly are not linked too.
 rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 
-# LRU cache (for playback engine)
-lru = "0.12"
-
 # UUID generation
 uuid = { version = "1.11", features = ["v4"] }
 
-# Analytics (opt-in telemetry) - use blocking client, not async
-posthog-rs = { version = "0.3", default-features = false }
-
-# Headless Claude Code CLI client (AI extraction, consolidation, summaries)
-cas-claude = { path = "../crates/cas-claude" }
-
 # MCP Server (always available; the factory requires `cas serve`)
 rmcp = { version = "3.10", features = ["server", "macros", "transport-io", "client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
-schemars = { version = "1.0" }
 cas-mcp = { path = "../crates/cas-mcp" }
 
 # MCP Proxy (code-mode-mcp) — optional
@@ -228,12 +183,10 @@ sha2 = "0.10.9"
 png = "0.18"
 base64 = "0.22"
 p256 = { version = "0.13", features = ["ecdsa"] }
-subtle = "2.6"
 url = "2.5"
 qrcode = { version = "0.14", default-features = false }
 
 # OAuth flow
-webbrowser = "1.0"
 tiny_http = "0.12"
 
 tar = "0.4"
@@ -260,13 +213,16 @@ chrono = "0.4"
 dotenvy = "0.15"
 
 [dev-dependencies]
+tree-sitter = "0.26"
+tree-sitter-rust = "0.24"
+syn = { version = "2", features = ["full", "visit"] }
+cas-claude = { path = "../crates/cas-claude" }
 schemars = { version = "1.0", features = ["chrono04"] }
 dotenvy = "0.15"
 assert_cmd = "2.0"
 predicates = "3.1"
 tempfile = "3.14"
 filetime = "0.2"
-pretty_assertions = "1.4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
 futures = "0.3"
 cas-tui-test = { path = "../crates/cas-tui-test" }
@@ -286,17 +242,12 @@ cas-hooks = { path = "../crates/cas-hooks", features = ["test-support"] }
 cas-mcp-server = { path = "../crates/cas-mcp-server", features = ["test-support"] }
 cas-hub = { path = "../crates/cas-hub", features = ["test-support"] }
 
-# Snapshot testing
-insta = { version = "1.42", features = ["yaml", "json", "redactions"] }
-
 # HTTP mocking for cloud sync tests
 wiremock = "0.6"
 
 # Date/time in integration tests (teams_fetch_test.rs)
 chrono = { version = "0.4", features = ["serde"] }
 
-# Parametrized tests and fixtures
-rstest = "0.24"
 tower = { version = "0.5", features = ["util"] }
 
 # Benchmarking

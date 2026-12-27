@@ -66,7 +66,6 @@ uuid = { version = "1.11", features = ["v4"] }
 [dev-dependencies]
 cas-runtime = { path = "../cas-runtime", features = ["test-support"] }
 cas-project = { path = "../cas-project", features = ["test-support"] }
-cas-cloud = { path = "../cas-cloud", features = ["test-support"] }
 cas-factory-ops = { path = "../cas-factory-ops", features = ["test-support"] }
 cas-workflow = { path = "../cas-workflow", features = ["test-support"] }
 cas-delivery = { path = "../cas-delivery", features = ["test-support"] }

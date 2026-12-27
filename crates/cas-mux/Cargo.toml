@@ -29,14 +29,12 @@ serde_json = "1.0"
 
 # TUI rendering
 ratatui = "0.30"
-crossterm = "0.29"
 
 # Async runtime
 tokio = { version = "1", features = ["full", "sync"] }
 
 # Error handling
 thiserror.workspace = true
-anyhow.workspace = true
 toml = "0.9"
 url = "2.5"
 # Home-gateway readiness probe (same build as cas-cli)
@@ -49,9 +47,6 @@ tracing = "0.1"
 # Collections
 indexmap = "2"
 
-# Unicode width detection for wide character support
-unicode-width = "0.2"
-
 # Fast SIMD byte search for hot scanner paths (e.g. update_alt_screen ESC fast-path)
 memchr = "2.7.6"
 
@@ -62,8 +57,8 @@ libc = "0.2"
 default = []
 
 [dev-dependencies]
+anyhow.workspace = true
 tokio = { version = "1", features = ["test-util"] }
-tokio-test = "0.4"
 criterion = "0.6"
 fs2 = "0.4"
 tempfile = "3.14"

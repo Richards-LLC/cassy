@@ -287,14 +287,31 @@ impl Themes {
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(previews.join(".lock")).map_err(unwritable)?;
         lock.lock_exclusive().map_err(unwritable)?;
 
-        solved.theme.scene_assets = super::assets::keep(self.store.dir(), assets)?;
-        for image in images.iter().flat_map(PerScheme::values) {
-            self.keep_image(image)?;
-        }
+        // Any write can fail after an earlier file was installed. Reconcile
+        // with the remaining reports and stored choices before unlocking.
+        let result = super::assets::keep(self.store.dir(), assets).and_then(|kept| {
+            solved.theme.scene_assets = kept;
+            for image in images.iter().flat_map(PerScheme::values) {
+                self.keep_image(image)?;
+            }
+            Self::capture_preview(&previews, spec, solved, now, shoot)
+        });
+        capture::prune(&previews);
+        self.prune_files();
+        result
+    }
+
+    fn capture_preview(
+        previews: &Path,
+        spec: ThemeSpec,
+        solved: Solved,
+        now: DateTime<Utc>,
+        shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
+    ) -> Result<Preview, Refusal> {
         let choice = ThemeChoice::Custom(solved.theme.clone());
         let preview_id = choice.id();
 
-        let shots = shoot(&previews, &choice);
+        let shots = shoot(previews, &choice);
         // A failed capture removes its folder; the report goes in after it,
         // so the folder is also the newest one when old previews are pruned.
         let folder = previews.join(&preview_id);
@@ -325,8 +342,6 @@ impl Themes {
         temporary.as_file().sync_all().map_err(unwritable)?;
         let report_path = folder.join("report.json");
         temporary.persist(&report_path).map_err(unwritable)?;
-        capture::prune(&previews);
-        self.prune_files();
 
         Ok(Preview { preview_id, theme: solved.theme, report: solved.report, report_path, captures })
     }

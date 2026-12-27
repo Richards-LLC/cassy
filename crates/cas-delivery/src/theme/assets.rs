@@ -124,6 +124,37 @@ fn still_avif(bytes: &[u8]) -> bool {
     still && boxes.is_empty()
 }
 
+// Geometry has no magic. A whole triangle of byte coordinates can be
+// printable. Reject recognizable containers and source signatures.
+fn geometry(bytes: &[u8]) -> bool {
+    use std::sync::LazyLock;
+    if [b"\x89PNG".as_slice(), b"\xff\xd8\xff", b"RIFF", b"GIF8", b"glTF", b"wOF2", b"\xabKTX"]
+        .iter().any(|magic| bytes.starts_with(magic)) || bytes.get(4..8) == Some(b"ftyp")
+    {
+        return false;
+    }
+
+    // Markup, stylesheet and script signatures use ASCII punctuation. Ignore
+    // zero padding in either byte order, including BOM-less UTF-16 and UTF-32.
+    let body = match bytes {
+        [0xef, 0xbb, 0xbf, rest @ ..] | [0xff, 0xfe, rest @ ..] | [0xfe, 0xff, rest @ ..]
+        | [0, 0, 0xfe, 0xff, rest @ ..] => rest,
+        _ => bytes,
+    };
+    let prefix: Vec<u8> = body.iter().copied().filter(|&b| b != 0)
+        .skip_while(u8::is_ascii_whitespace)
+        .take_while(|c| !c.is_ascii_control() || c.is_ascii_whitespace())
+        .take(4096).collect();
+    static SOURCE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+        regex::bytes::Regex::new(r#"(?ix-u)^(
+            <[a-z!?/][^>]*> | @[a-z]+[\s(;] | [^{;]+\{[^}]*[:}]
+          | // | /\* | ["']use\s+strict["'] | (?:async|class|const|export|function|import|let|new|throw|var|void)\s
+          | [a-z_$][\w.$]*\s*[=(\[] | [!(]\s*(?:function|\() | \([^)]*\)\s*=>
+        )"#).expect("source signatures")
+    });
+    !SOURCE.is_match(&prefix)
+}
+
 fn valid(kind: &str, bytes: &[u8]) -> bool {
     match kind {
         "image/png" | "image/jpeg" => css::still_image(bytes) == Ok(kind),
@@ -137,12 +168,7 @@ fn valid(kind: &str, bytes: &[u8]) -> bool {
         "application/json" => std::str::from_utf8(bytes).is_ok_and(|text| {
             serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
         }),
-        // Geometry has no signature. Do not accept renamed text or allow
-        // a .bin suffix to bypass the still-image and mesh checks.
-        "application/octet-stream" => ![b"\x89PNG".as_slice(), b"\xff\xd8\xff", b"RIFF", b"GIF8", b"glTF", b"wOF2", b"\xabKTX"]
-            .iter().any(|magic| bytes.starts_with(magic))
-            && bytes.get(4..8) != Some(b"ftyp")
-            && (std::str::from_utf8(bytes).is_err() || bytes.iter().any(|b| b.is_ascii_control() && !b.is_ascii_whitespace())),
+        "application/octet-stream" => geometry(bytes),
         _ => false,
     }
 }

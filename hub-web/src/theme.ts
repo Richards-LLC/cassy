@@ -193,7 +193,6 @@ export interface ThemeHost {
   revert(hub: string, to: "previous" | "default"): Promise<unknown>;
   library(hub: string, signal: AbortSignal): Promise<unknown>;
   libraryChoice(hub: string, request: LibraryRequest, signal?: AbortSignal): Promise<unknown>;
-  /** A team theme's gallery picture from that machine, or undefined when it has none. */
   libraryThumbnail(hub: string, picture: LibraryThumbnail, signal: AbortSignal): Promise<Blob | undefined>;
 }
 
@@ -208,7 +207,6 @@ export interface LibraryEntry {
   name: string;
   description: string;
   palette: { light: string[]; dark: string[] } | null;
-  /** Names this version of the entry's gallery pictures; absent from a hub that serves none. */
   thumbnail?: string;
 }
 export interface LibraryThumbnail { name: string; key: string; scheme: "light" | "dark" }
@@ -382,7 +380,6 @@ export class ThemeController {
     return { preview_id: value.preview_id, image: value.image, can_apply: value.can_apply, unavailable: { why: unavailable.why, fix: unavailable.fix } };
   }
 
-  /** The entry's picture in `scheme`, or undefined when the machine has none or answers with something that is not a still image. */
   async libraryThumbnail(hub: string, picture: LibraryThumbnail, signal: AbortSignal): Promise<Blob | undefined> {
     const blob = await this.host.libraryThumbnail(hub, picture, signal);
     return blob && /^image\/(?:png|jpeg|webp)$/.test(blob.type) ? blob : undefined;

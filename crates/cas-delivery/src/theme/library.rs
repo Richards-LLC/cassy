@@ -190,7 +190,6 @@ impl ThemeLibrary {
         self.put_spec(&draft.spec.name, &draft, description, machine, false)
     }
 
-    /// What this Cloud says it stores beyond a spec and one background.
     fn capabilities(&self, autosave: bool) -> Result<Value, Refusal> {
         let result = self.request("GET", &self.url).cloud_call();
         let mut list: Value = if autosave { decode_autosave(result) } else { decode(result) }?;

@@ -803,16 +803,12 @@ async fn round_trip_photo() {
     );
 }
 
-/// A baseline JPEG's width and height, from its frame header.
 fn jpeg_size(bytes: &[u8]) -> (u16, u16) {
     let frame = bytes.windows(2).position(|pair| pair == [0xFF, 0xC0]).expect("a baseline frame");
     let number = |at: usize| u16::from_be_bytes([bytes[frame + at], bytes[frame + at + 1]]);
     (number(7), number(5))
 }
 
-/// A save carries its preview's desktop captures as compact gallery pictures
-/// only to a Cloud that keeps them. A hub answers for a picture from its own
-/// copy, then the one saved with the entry, then a capture it makes itself.
 #[tokio::test]
 async fn gallery_pictures_are_saved_where_cloud_keeps_them_and_served_by_the_hub() {
     use crate::theme::capture::{Capture, CapturesUnavailable, Viewport};
@@ -820,7 +816,6 @@ async fn gallery_pictures_are_saved_where_cloud_keeps_them_and_served_by_the_hub
     use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
     type Shot = fn(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>;
-    /// What the browser leaves: the desktop page in each scheme, here a flat shade.
     fn photographed(dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
         let folder = dir.join(choice.id());
         std::fs::create_dir_all(&folder).unwrap();
@@ -850,7 +845,6 @@ async fn gallery_pictures_are_saved_where_cloud_keeps_them_and_served_by_the_hub
         theme
     };
     let spec = |name: &str| json!({"name": name, "seeds": {"canvas": "#EFE6EC", "accent": "#C2416B"}});
-    // Pictures described in a shape this machine does not know.
     let rows = Mutex::new(BTreeMap::from([(
         "Legacy".to_owned(),
         row("Legacy", json!({"spec": serde_json::from_value::<ThemeSpec>(spec("Legacy")).unwrap(), "thumbnails": {"light": "an older shape"}})),
@@ -872,7 +866,6 @@ async fn gallery_pictures_are_saved_where_cloud_keeps_them_and_served_by_the_hub
                     ("GET", ["api", "teams", "team-a", "themes", name]) => reply(json!({"theme": rows[*name]})),
                     ("PUT", ["api", "teams", "team-a", "themes", name]) => {
                         let mut theme = row(name, request.body_json().unwrap());
-                        // Cloud answers with each picture's committed record.
                         for picture in theme.get_mut("thumbnails").into_iter().flat_map(|pair| pair.as_object_mut().unwrap().values_mut()) {
                             *picture = files[picture["artifact_id"].as_str().unwrap()].0.clone();
                         }
@@ -913,7 +906,6 @@ async fn gallery_pictures_are_saved_where_cloud_keeps_them_and_served_by_the_hub
         let preview = source.preview_with(spec("Rose"), chrono::Utc::now(), photographed).unwrap();
         let save = || library.save(source.library_spec(Some(&preview.preview_id)).unwrap(), None, None, "first").unwrap();
 
-        // Today's Cloud would drop the pictures, so none are uploaded to be left without an owner.
         save();
         assert_eq!((count("PUT /api/teams/team-a/themes/Rose"), count("POST /api/artifacts/begin")), (1, 0));
         assert_eq!(library.get("Rose").unwrap().content.thumbnails, None);
@@ -929,20 +921,16 @@ async fn gallery_pictures_are_saved_where_cloud_keeps_them_and_served_by_the_hub
         let compact = |(bytes, media_type): &(Vec<u8>, String)| (media_type.clone(), jpeg_size(bytes), bytes.len() < 16 * 1024);
         let whole = ("image/jpeg".to_owned(), (640, 400), true);
 
-        // The saved picture is fetched once. After that this hub's own copy answers.
         let rose = key("Rose");
         let dark = picture("Rose", &rose, Scheme::Dark, no_browser).expect("the picture saved with the entry");
         assert_eq!(compact(&dark), whole);
         assert_eq!(picture("Rose", &rose, Scheme::Dark, no_browser), Some(dark.clone()));
         assert_eq!(count("GET /signed/"), 1);
         assert_ne!(picture("Rose", &rose, Scheme::Light, no_browser).expect("the other scheme's picture"), dark);
-        // A key from before the entry changed, and one that is no key, name no picture.
         for stale in ["0000000000000000", "../../state.json"] {
             assert_eq!(picture("Rose", stale, Scheme::Dark, photographed), None, "{stale}");
         }
 
-        // An entry without pictures this machine can read still reads. A hub
-        // with a browser photographs it once, for both schemes.
         let legacy = key("Legacy");
         assert_ne!(legacy, rose);
         assert_eq!(library.get("Legacy").unwrap().content.thumbnails, None);
@@ -951,7 +939,6 @@ async fn gallery_pictures_are_saved_where_cloud_keeps_them_and_served_by_the_hub
         assert_eq!(compact(&light), whole);
         assert_ne!(picture("Legacy", &legacy, Scheme::Dark, no_browser).expect("the same run kept both schemes"), light);
 
-        // Rose left the library: its pictures go, and no capture folder is left behind.
         target.keep_thumbnails(&[legacy.clone()]);
         let mut kept: Vec<_> = std::fs::read_dir(fixture.path().join("target/theme/thumbnails")).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
         kept.sort();

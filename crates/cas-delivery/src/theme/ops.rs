@@ -176,7 +176,6 @@ impl Themes {
         self.store.dir().join("previews")
     }
 
-    /// This hub's gallery pictures: `<key>-<scheme>`, beside the folder a capture is made in.
     fn thumbnails(&self) -> PathBuf {
         self.store.dir().join("thumbnails")
     }
@@ -285,8 +284,6 @@ impl Themes {
         self.photograph(solved, images, assets, |solved| Self::capture_preview(&previews, spec, solved, now, shoot))
     }
 
-    /// Keeps the theme's files on this hub for `shoot` to serve. One theme is
-    /// photographed at a time per hub, whether for a preview or a thumbnail.
     fn photograph<T>(
         &self,
         mut solved: Solved,
@@ -343,7 +340,6 @@ impl Themes {
             let media_type = css::still_image(&bytes).ok()?;
             Some((bytes, media_type.to_owned()))
         };
-        // A reader must never see half a picture, so each one is moved into place whole.
         let keep = |scheme, bytes: &[u8]| {
             std::fs::create_dir_all(&dir).map_err(unwritable)?;
             let temporary = tempfile::NamedTempFile::new_in(&dir).map_err(unwritable)?;
@@ -364,7 +360,6 @@ impl Themes {
         let solved = entry.content.solve()?;
         let (images, assets) = entry.content.download(library)?;
         self.photograph(solved, images, assets, |solved| {
-            // The other scheme's request may have photographed both while this one waited.
             if let Some(picture) = kept(scheme) {
                 return Ok(Some(picture));
             }
@@ -387,7 +382,6 @@ impl Themes {
     pub fn keep_thumbnails(&self, keys: &[String]) {
         for entry in std::fs::read_dir(self.thumbnails()).into_iter().flatten().flatten() {
             let name = entry.file_name();
-            // Only a finished picture is named `<key>-<scheme>`; one being written is left alone.
             let stale = name.to_str().and_then(|name| name.split_once('-')).is_some_and(|(key, _)| !keys.iter().any(|kept| kept == key));
             if stale {
                 let _ = std::fs::remove_file(entry.path());
@@ -459,7 +453,6 @@ impl Themes {
         self.spec_for(id, theme, self.read_preview(id).ok().and_then(|saved| saved.spec))
     }
 
-    /// The draft of the theme previewed as `id`, with that preview's captures as its gallery pictures.
     fn spec_for(&self, id: &str, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<LibraryDraft, Refusal> {
         Ok(self.spec_from_theme(theme, spec)?.with_preview(&self.previews().join(id)))
     }

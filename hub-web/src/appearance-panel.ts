@@ -24,11 +24,9 @@ function chipColours(choice: Choice, scheme: "light" | "dark"): string[] {
 
 const chips = (colours: string[]): SafeHtml => html`<span class="appearance-chips" aria-hidden="true">${colours.map((hex, at) => html`<span class="appearance-chip" data-chip="${hex}" data-role="${CHIP_ROLES[at]}"></span>`)}</span>`;
 
-/** How many gallery pictures are asked for at once: a first one can be a capture, and the hub makes those one at a time. */
 const PICTURES_AT_ONCE = 2;
 const pictureId = (key: string, scheme: "light" | "dark"): string => `${key}:${scheme}`;
 
-/** A card's 16:9 frame: the picture once it has arrived, over a sketch of the page in the theme's own canvas, surface, ink and action. */
 function frame(entry: LibraryEntry, scheme: "light" | "dark", picture?: string | null): SafeHtml {
   const [canvas, surface, ink, action] = entry.palette?.[scheme] ?? [];
   return html`<span class="appearance-thumb" aria-hidden="true" ${canvas ? html`data-chip="${canvas}"` : ""} ${entry.thumbnail ? html`data-picture="${entry.thumbnail}"` : ""}>
@@ -64,7 +62,6 @@ export class AppearanceSheet {
   private loading?: AbortController;
   private selection?: Selection;
   private libraryNotice?: string;
-  /** Gallery pictures settled while the sheet is open: an object URL, or null where the hub had none. */
   private readonly pictures = new Map<string, string | null>();
   private picturing?: { stop: AbortController; scheme: "light" | "dark"; catalog: LibraryCatalog };
   private readonly deletedWithWarning = new Set<string>();
@@ -180,7 +177,6 @@ export class AppearanceSheet {
     if (!catalog || !entry) return;
     const selection: Selection = { hub: catalog.hub, entry, request: new AbortController() };
     this.selection = selection;
-    // The hub photographs one theme at a time: the preview the operator asked for goes first.
     this.stopPictures();
     const scheme = this.doc.documentElement.dataset.scheme === "dark" ? "dark" : "light";
     const viewport = this.doc.defaultView?.matchMedia(PHONE_MEDIA_QUERY).matches ? "phone" : "desktop";
@@ -200,7 +196,6 @@ export class AppearanceSheet {
     this.picturing = undefined;
   }
 
-  /** Fetches the pictures the gallery on screen still lacks, and puts each in its card as it arrives. */
   private loadPictures(catalog: LibraryCatalog, scheme: "light" | "dark"): void {
     if (this.picturing?.catalog === catalog && this.picturing.scheme === scheme) return;
     this.stopPictures();
@@ -209,7 +204,6 @@ export class AppearanceSheet {
     const fetchNext = async (): Promise<void> => {
       for (let picture = queue.shift(); picture; picture = queue.shift()) {
         const blob = await this.source.libraryThumbnail(catalog.hub, picture, run.stop.signal).catch(() => undefined);
-        // A stopped fetch settles nothing, so the next gallery asks again.
         if (run.stop.signal.aborted) return;
         const url = blob ? URL.createObjectURL(blob) : null;
         this.pictures.set(pictureId(picture.key, scheme), url);

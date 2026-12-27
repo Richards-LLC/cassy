@@ -906,7 +906,6 @@ export class HubConnectionSupervisor {
     return this.request("POST", "/v1/theme/library", body, signal, body.action === "preview" ? 180_000 : 20_000);
   }
 
-  /** One team theme's gallery picture; undefined when this machine has none to show. A first one can wait on a capture. */
   themeLibraryThumbnail(picture: import("./theme").LibraryThumbnail, signal: AbortSignal): Promise<Blob | undefined> {
     return withRequestDeadline(async bounded => {
       const path = `/v1/theme/library/thumbnail?${new URLSearchParams({ ...picture })}`;

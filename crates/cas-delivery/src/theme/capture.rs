@@ -151,7 +151,6 @@ pub fn capture_desktop(dir: &Path, choice: &ThemeChoice) -> Result<Shots, Captur
     run_for(&browser, |name| Application.commander_capture_asset(name), dir, choice, &[Viewport::Desktop])
 }
 
-/// Where a preview folder keeps the desktop capture of `scheme`.
 pub(super) fn desktop_still(folder: &Path, scheme: Scheme) -> PathBuf {
     still(folder, Viewport::Desktop, scheme)
 }
@@ -196,7 +195,6 @@ fn run_for(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeCh
             Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: still(&dir, viewport, scheme), graphics: Graphics::default() })
         })
         .collect();
-    // The rendered check reads every viewport, so a partial run makes no verdict.
     let checked = viewports == Viewport::ALL && matches!(choice, ThemeChoice::Custom(theme) if theme.paints_freely());
     let scene = matches!(choice, ThemeChoice::Custom(theme) if theme.scene.is_some());
     let views = match choice {
@@ -810,7 +808,6 @@ mod tests {
         assert_eq!(run(&browser, stub_assets, &previews, &choice).unwrap(), shots);
         assert_eq!(runs(faded.path()), 20);
 
-        // A gallery picture is the desktop page alone, and nothing is measured for it.
         let gallery = tempfile::tempdir().unwrap();
         let shots = run_for(&checking_browser(gallery.path(), [200; 3]), stub_assets, &gallery.path().join("thumbnails"), &custom("Faded"), &[Viewport::Desktop]).unwrap();
         assert_eq!(shots.captures.iter().map(|shot| (shot.viewport, shot.scheme)).collect::<Vec<_>>(), [(Viewport::Desktop, Scheme::Light), (Viewport::Desktop, Scheme::Dark)]);

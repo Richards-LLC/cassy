@@ -60,14 +60,12 @@ impl LibraryDraft {
             || matches!(self.files.images, Some(PerScheme::Each(_)))
     }
 
-    /// Adds the gallery pictures this machine photographed for the preview in `folder`.
     pub(in crate::theme) fn with_preview(mut self, folder: &Path) -> Self {
         self.files.thumbnails = thumbnail::from_preview(folder);
         self
     }
 
     pub(super) fn upload(&self, library: &ThemeLibrary, autosave: bool) -> Result<LibrarySpec, Refusal> {
-        // Older servers silently discard additional top-level fields on PUT.
         let mut pictures = self.files.thumbnails.as_ref();
         if self.rich() || pictures.is_some() {
             match library.capabilities(autosave) {
@@ -105,7 +103,6 @@ impl LibraryDraft {
         for (name, file) in &self.files.assets {
             scene_assets.insert(name.clone(), upload(ThemeArtifact::Asset, file)?);
         }
-        // A picture that does not upload is left out: the theme still saves.
         let thumbnails = pictures.and_then(|pair| {
             Some(SchemePair {
                 light: upload(ThemeArtifact::Image, &pair.light).ok()?,
@@ -134,7 +131,6 @@ pub struct LibrarySpec {
 }
 
 impl LibrarySpec {
-    /// What a save must see confirmed: the look and its files, not its pictures.
     pub(super) fn normalized(mut self) -> Self {
         super::normalize_settings(&mut self.spec.surface, &mut self.spec.parts);
         self.thumbnails = None;

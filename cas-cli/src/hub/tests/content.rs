@@ -1392,9 +1392,6 @@ async fn theme_image_is_served_by_its_id() {
     }
 }
 
-/// The catalog names each team theme's picture. The hub answers for one it
-/// holds under that name, to a paired device only, and forgets the ones no
-/// entry names any more.
 #[tokio::test]
 async fn team_theme_pictures_are_named_by_the_catalog_and_served_from_the_hub() {
     use serde_json::json;
@@ -1443,7 +1440,6 @@ async fn team_theme_pictures_are_named_by_the_catalog_and_served_from_the_hub() 
     assert_eq!(held.status(), StatusCode::OK);
     assert_eq!(held.headers()["content-type"], "image/jpeg");
     assert_eq!(to_bytes(held.into_body(), usize::MAX).await.unwrap(), dusk.as_slice());
-    // Under a key that is not this entry's there is no picture, and the card keeps its palette.
     assert_eq!(f.response("GET", &uri(&moss), None).await.status(), StatusCode::NO_CONTENT);
     let unpaired = Request::builder().uri(uri(&rose)).header("origin", "https://controller.example").body(Body::empty()).unwrap();
     assert_eq!(f.app.clone().oneshot(unpaired).await.unwrap().status(), StatusCode::UNAUTHORIZED);

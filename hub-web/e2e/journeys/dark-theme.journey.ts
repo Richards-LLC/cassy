@@ -232,8 +232,6 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
   const sheet = appearanceSheet(page);
   const library = sheet.getByRole("region", { name: "Team theme library" });
   const gallery = library.getByRole("list");
-  // The hub photographs the specimen page in each theme at the desktop size. It holds no picture of the last
-  // entry, as a machine without a browser holds none of a theme saved before pictures were.
   const unpictured = TEAM_THEMES.at(-1)!.name;
   await page.setViewportSize({ width: 1280, height: 800 });
   for (const entry of TEAM_THEMES.filter(entry => entry.name !== unpictured)) {
@@ -267,7 +265,6 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
           await expect(swatch).toHaveAccessibleDescription(entry.description);
           await expect(swatch.locator('[data-role="canvas"]')).toHaveAttribute("data-chip", entry.palette![scheme][0]!);
         }
-        // Every card asks once, for the scheme on screen, and shows what the hub holds in a 16:9 frame.
         await expect.poll(() => theme.picturesAsked.slice(asked)).toHaveLength(TEAM_THEMES.length);
         expect(theme.picturesAsked.slice(asked).sort()).toEqual(TEAM_THEMES.map(entry => `${entry.name}:${scheme}`).sort());
         for (const entry of TEAM_THEMES) {
@@ -284,12 +281,10 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
             await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1280);
             expect((await picture.boundingBox())!.width).toBeCloseTo(box.width, 0);
           }
-          // A description is two lines at most on its card, however long it is.
           const lines = await card.locator(".appearance-description").evaluate(text => ({ shown: text.clientHeight, whole: text.scrollHeight, line: parseFloat(getComputedStyle(text).lineHeight) }));
           expect(lines.shown).toBeLessThanOrEqual(Math.ceil(lines.line * 2));
           if (entry.name === ROSE.name) expect(lines.whole).toBeGreaterThan(lines.shown);
         }
-        // Nine picture cards are taller than a screen: the gallery starts in view and scrolls with the sheet.
         await library.evaluate(element => element.scrollIntoView({ block: "start" }));
         // Scrolling to an edge can leave a fractional pixel outside the dialog.
         await expect(swatches.nth(0)).toBeInViewport({ ratio: 0.998 });
@@ -299,7 +294,6 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
   }
   await journey.stage("Preview and confirm Rose after hours", async () => {
     const rose = gallery.getByRole("button", { name: ROSE.name, exact: true });
-    // Choosing the other scheme in the sheet swaps the pictures for that scheme's.
     const picture = rose.locator(".appearance-thumb img");
     const dark = (await picture.getAttribute("src"))!;
     await sheet.getByRole("radio", { name: "Light", exact: true }).check();
@@ -311,7 +305,6 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
     await expect(picture).toHaveAttribute("src", dark);
     await rose.press("Enter");
     const preview = page.getByRole("dialog", { name: `Preview ${ROSE.name}` });
-    // The preview carries the whole description the card cut short.
     const story = preview.getByText(TEAM_THEMES[0]!.description, { exact: true });
     await expect(story).toBeVisible();
     expect(await story.evaluate(text => text.scrollHeight <= text.clientHeight)).toBe(true);

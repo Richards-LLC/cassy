@@ -28,7 +28,6 @@ type SavedEntry = LibraryEntry & { id: string };
 
 const refused = (message: string): Answer => ({ status: 422, json: { code: "out_of_bounds", message } });
 const savedEntry = (entry: LibraryEntry): SavedEntry => ({ ...entry, id: `cloud:${entry.name}` });
-/** Names one version of an entry's pictures, as the hub does: a rename makes a new key. */
 const pictureKey = (entry: SavedEntry): string => createHash("sha256").update(`${entry.id}\0${entry.name}`).digest("hex").slice(0, 16);
 type Pictures = Record<"light" | "dark", Buffer>;
 const PREVIEW_ID = "ef055a60c84f7244";
@@ -46,7 +45,6 @@ export class ThemeDouble {
   private libraryEntries: SavedEntry[];
   private libraryCandidate?: SolvedTheme;
   private readonly pictures = new Map<string, Pictures>();
-  /** Every gallery picture a window asked for, as `name:scheme`. */
   readonly picturesAsked: string[] = [];
 
   /** `noBrowserFirst`: the first library preview has no screenshot, as on a machine without a headless browser. */
@@ -71,12 +69,10 @@ export class ThemeDouble {
     return background.light.id === id ? Buffer.from(PREVIEW_PNG, "base64") : background.dark.id === id ? Buffer.from(DARK_PNG, "base64") : undefined;
   }
 
-  /** This hub holds `pictures` of the team theme saved as `name`; it has none of an entry never given any. */
   photographed(name: string, pictures: Pictures): void {
     this.pictures.set(`cloud:${name}`, pictures);
   }
 
-  /** The hub's `GET /v1/theme/library/thumbnail`: nothing under a key the entry has outgrown. */
   picture(query: URLSearchParams): Buffer | undefined {
     const entry = this.libraryEntries.find(theme => theme.name === query.get("name"));
     const scheme = query.get("scheme");

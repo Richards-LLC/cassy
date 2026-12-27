@@ -127,7 +127,6 @@ pub(super) async fn library<R: SessionReadModel>(
 
 const THUMBNAIL: &str = "/v1/theme/library/thumbnail";
 
-/// Which gallery picture: `key` is the entry's `thumbnail` from the catalog.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ThumbnailQuery {
@@ -136,8 +135,6 @@ pub(super) struct ThumbnailQuery {
     scheme: Scheme,
 }
 
-/// One gallery picture. The catalog never waits for these: a card asks for
-/// its own, and `204` leaves it on its palette.
 pub(super) async fn library_thumbnail<R: SessionReadModel>(
     State(state): State<HubState<R>>,
     Query(query): Query<ThumbnailQuery>,

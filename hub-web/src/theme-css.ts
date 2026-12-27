@@ -1,10 +1,11 @@
+import type { Scheme } from "./scheme";
 import { PHONE_MEDIA_QUERY } from "./viewport";
 
 export interface ThemeLook { css: string; still: boolean }
 
 const COMPOSITED = new Set(["transform", "translate", "rotate", "scale", "opacity", "animation-timing-function"]);
 let sheet: CSSStyleSheet | undefined;
-let backgroundUrl: string | undefined;
+let backgroundUrls: Record<Scheme, string> | undefined;
 
 function dropCostlyKeyframes(owner: CSSStyleSheet | CSSGroupingRule): void {
   for (let index = owner.cssRules.length - 1; index >= 0; index--) {
@@ -32,10 +33,14 @@ export function paintThemeCss(look: ThemeLook | undefined): void {
   else delete root.dataset.themePace;
 }
 
-export function paintThemeBackground(url: string | undefined): void {
+/** Sets the image of each scheme; styles.css shows the page's own as `--theme-background-image`. */
+export function paintThemeBackground(urls: Record<Scheme, string> | undefined): void {
   const style = document.documentElement.style;
-  if (backgroundUrl?.startsWith("blob:")) URL.revokeObjectURL(backgroundUrl);
-  backgroundUrl = url;
-  if (url) style.setProperty("--theme-background-image", `url("${url}")`);
-  else style.removeProperty("--theme-background-image");
+  for (const scheme of ["light", "dark"] as const) {
+    const old = backgroundUrls?.[scheme], url = urls?.[scheme];
+    if (old?.startsWith("blob:")) URL.revokeObjectURL(old);
+    if (url) style.setProperty(`--theme-background-image-${scheme}`, `url("${url}")`);
+    else style.removeProperty(`--theme-background-image-${scheme}`);
+  }
+  backgroundUrls = urls;
 }

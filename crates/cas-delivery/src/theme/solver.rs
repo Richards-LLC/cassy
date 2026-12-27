@@ -9,7 +9,7 @@
 use super::color::{Hex, Oklch, ratio};
 use super::contrast::{self, ContrastTable, Paint, SchemeTable};
 use super::{
-    Adjustment, Background, ContrastReport, PairCheck, PairKind, Refusal, RefusalCode, Role,
+    Adjustment, Background, ContrastReport, PairCheck, PairKind, PerScheme, Refusal, RefusalCode, Role,
     SOLVER_VERSION, Scheme, Solved, SolvedTheme, ThemeSpec,
 };
 
@@ -70,7 +70,7 @@ pub fn solve(spec: &ThemeSpec) -> Result<Solved, Refusal> {
 
 pub(super) fn solve_with_background(
     spec: &ThemeSpec,
-    background: Option<Background>,
+    background: Option<PerScheme<Background>>,
 ) -> Result<Solved, Refusal> {
     if background.is_some() && spec.css.is_none() {
         return Err(background_needs_css());
@@ -127,7 +127,7 @@ fn reserved_hue(colour: Oklch) -> bool {
 }
 
 fn background_needs_css() -> Refusal {
-    out_of_bounds("background_image needs css to show it, such as `.conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }`".into())
+    out_of_bounds("background_image needs css to show it, such as `:root .conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }`".into())
 }
 
 fn validate(spec: &ThemeSpec) -> Result<SeedColours, Refusal> {

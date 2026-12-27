@@ -1301,13 +1301,17 @@ async fn commander_plays_a_saved_show_once_on_two_hub_streams() {
 
 #[tokio::test]
 async fn theme_image_is_served_by_its_id() {
+    use sha2::Digest;
     let f = ops_fixture([Scope::MachineRead].into_iter().collect());
     let images = f.hub_root.join("theme/images");
     std::fs::create_dir_all(&images).unwrap();
-    std::fs::write(images.join("0123456789abcdef"), b"\xff\xd8\xff\xe0 dusk").unwrap();
-    std::fs::write(images.join("fedcba9876543210"), b"GIF89a").unwrap();
+    let dusk = b"\xff\xd8\xff\xe0 dusk";
+    let id = format!("{:x}", sha2::Sha256::digest(dusk))[..16].to_owned();
+    std::fs::write(images.join(&id), dusk).unwrap();
+    // An image that is no longer the bytes its id names is not shown.
+    std::fs::write(images.join("fedcba9876543210"), dusk).unwrap();
 
-    let get = |id: &'static str| {
+    let get = |id: &str| {
         let uri = format!("/v1/theme/image/{id}");
         let proof = sign_dpop(&f.signing, &f.credential, "GET", &uri, chrono::Utc::now(), &uuid::Uuid::new_v4().to_string());
         let request = Request::builder()
@@ -1319,10 +1323,10 @@ async fn theme_image_is_served_by_its_id() {
             .unwrap();
         f.app.clone().oneshot(request)
     };
-    let kept = get("0123456789abcdef").await.unwrap();
+    let kept = get(&id).await.unwrap();
     assert_eq!(kept.status(), StatusCode::OK);
     assert_eq!(kept.headers()["content-type"], "image/jpeg");
-    assert_eq!(to_bytes(kept.into_body(), usize::MAX).await.unwrap(), b"\xff\xd8\xff\xe0 dusk".as_slice());
+    assert_eq!(to_bytes(kept.into_body(), usize::MAX).await.unwrap(), dusk.as_slice());
     for absent in ["fedcba9876543210", "0000000000000000", "state.json"] {
         assert_eq!(get(absent).await.unwrap().status(), StatusCode::NOT_FOUND, "{absent}");
     }

@@ -474,6 +474,51 @@ print(json.dumps(dict(receipt, candidate_dir=str(destination))))
 }
 
 #[test]
+fn qa_journeys_lane_check_lists_an_unowned_surface_and_fails_a_broken_registry() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    cas_cmd(root).current_dir(root).args(["init", "--yes"]).assert().success();
+    let registry = "version: 1\nupdated: '2026-10-21'\nenforce: enforce\nsurfaces: ['src/pages/**']\ninvariants:\n  INV: {statement: Arrived, check: Read state}\njourneys:\n  - id: signup\n    status: live\n    seeded: true\n    entry: {url: /signup, trigger: Open}\n    owners: ['src/pages/signup.ts']\n";
+    let commit = |path: &str, body: &str| {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, body).unwrap();
+        git(&["add", path]);
+        git(&["commit", "-qm", "fixture"]);
+        git(&["rev-parse", "HEAD"])
+    };
+    commit("src/pages/signup.ts", "signup");
+    let base = commit("docs/qa/journeys.yaml", registry);
+    let lane_check = || {
+        let mut check = cas_cmd(root);
+        check.current_dir(root).args(["qa", "journeys", "--check", "--base", &base]);
+        check.assert()
+    };
+
+    commit("src/pages/email.ts", "new entry");
+    let listed = lane_check().success().get_output().stdout.clone();
+    let listed = String::from_utf8(listed).unwrap();
+    assert!(listed.contains("src/pages/email.ts"), "{listed}");
+
+    commit(
+        "docs/qa/journeys.yaml",
+        &registry.replace("invariants:", "bug_families:\n  ghost: {title: Ghost, journeys: [missing]}\ninvariants:"),
+    );
+    lane_check().failure();
+}
+
+#[test]
 fn qa_journeys_check_reports_debt_kinds_and_growth_cas_cb2b() {
     let temp = TempDir::new().unwrap();
     let root = temp.path();

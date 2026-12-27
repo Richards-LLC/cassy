@@ -23,6 +23,7 @@ mod reviewer;
 pub use reviewer::codex_verifier_model;
 use reviewer::{reviewer_cli, reviewer_first, reviewer_settings, verifier_recipe};
 pub use prompt::{independent_prompt, prompt};
+pub(crate) use prompt::{INDEPENDENT_REVIEW, independent_review_id, unrecorded_dispatch};
 pub use prompt::APPROACH_REVIEW;
 
 pub const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;

@@ -222,7 +222,6 @@ it("opens the folded rail from its track button, keeps the choice through a shel
   button().click();
   expect(shell().classList.contains("context-unfolded")).toBe(true);
   mountShell(); syncContextRail(document, { progress: true, attention: 0 }); syncContextRail(document, { progress: true, attention: 0 });
-  // A redraw around the open thread keeps the shell itself and drops what was added to it.
   button().remove(); shell().querySelector(".context-resize")!.remove();
   syncContextRail(document, { progress: true, attention: 0 });
   expect(shell().querySelectorAll(".context-fold")).toHaveLength(1);

@@ -74,7 +74,6 @@ export function replyLinksAnswer(events: readonly ConversationEvent[], notificat
   return after.value.replyTo == null ? after.value.text : "";
 }
 
-/** Runs again on a bubble already on screen: chips and task tags follow their state without a rebuild. */
 export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
   answer: () => string | undefined;
   pending?: () => boolean;
@@ -82,7 +81,6 @@ export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
   tasks?: readonly ProgressTask[];
   openTask?: (id: string) => void;
 }): void {
-  // A Markdown file shown in the reply keeps its own links inert: they are the file's words, not the supervisor's.
   const own = <T extends HTMLElement>(selector: string): T[] => nodes.flatMap(node => [...node.querySelectorAll<T>(selector)]).filter(node => !node.closest(".reply-markdown-document"));
   const buttons = own<HTMLButtonElement>("button[data-reply-text]");
   const update = () => {
@@ -118,7 +116,6 @@ export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
     button.append(`${node.dataset.label} `, status);
     button.disabled = !options.openTask;
     button.onclick = () => options.openTask?.(task.id);
-    // Only the label is swapped: a task that comes back finds its punctuation already inside.
     [...node.childNodes].find(child => child.textContent === node.dataset.label)?.replaceWith(button);
     // cas-239c: an opening bracket before the tag and closing punctuation after
     // it break with the tag, never onto a line of their own.

@@ -74,10 +74,7 @@ export function placeBefore(parent: Element, node: Element, before: Element | nu
   else parent.insertBefore(node, before);
 }
 
-/**
- * Reconcile in place: replacing a parent's children detaches focused links/media.
- * Leaving nodes go first, so the ones that stay are never moved to close the gap.
- */
+/** Reconcile in place: replacing a parent's children detaches focused links/media. */
 export function reconcileChildren(parent: HTMLElement, children: readonly HTMLElement[]): void {
   const staying = new Set<Element>(children);
   for (const child of [...parent.children]) if (!staying.has(child)) child.remove();

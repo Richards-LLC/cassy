@@ -690,13 +690,6 @@ export function arrangeConversationShell(document: Document, model: Conversation
   return shell;
 }
 
-/**
- * Redraw everything in `current` except the elements in `kept` and the way down
- * to them; each maps to the element holding its place in `next`. They never
- * leave the page, so the iframes, scroll and focus inside them stay as they
- * are. The elements above them are kept too; their markup is the same in every
- * shell with an open thread.
- */
 export function redrawAround(current: ParentNode, next: ParentNode, kept: ReadonlyMap<Element, Element>): void {
   const olds = [...kept.keys()], slots = [...kept.values()];
   const staying = [...current.children].filter((child) => olds.some((old) => child.contains(old)));

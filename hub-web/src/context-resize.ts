@@ -26,7 +26,6 @@ export function syncContextResize(shell: HTMLElement, options?: ResizeOptions): 
   const maximum = () => Math.max(240, Math.min(480, environment.width() - 374 - 400));
   const current = () => Math.min(maximum(), Math.max(240, preferred));
   const sync = () => {
-    // A shell redraw around the open thread keeps the shell and drops the grip.
     if (grip.parentElement !== shell) shell.append(grip);
     grip.hidden = environment.phone();
     if (grip.hidden) return;

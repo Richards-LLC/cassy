@@ -235,7 +235,6 @@ function watchPageFrames(document: Document): void {
   });
   let shown = document.documentElement.dataset.scheme;
   new view.MutationObserver(() => {
-    // Writing the same scheme again is a mutation too; a new ticket's URL would reload every page for it.
     if (document.documentElement.dataset.scheme === shown) return;
     shown = document.documentElement.dataset.scheme;
     for (const iframe of document.querySelectorAll("iframe")) {

@@ -202,12 +202,12 @@ test("HUB-J15 see a delivery problem as attention, not conversation", async ({ p
     // cas-f486: a phone that wakes after ten minutes, with the session list
     // changed meanwhile, rebuilds the whole page. The rebuilt sheet has the
     // same Details open and the same Copy focused, in new elements.
-    await page.evaluate(() => document.querySelector(".conversation-shell")!.setAttribute("data-before-wake", ""));
+    await page.evaluate(() => document.querySelector(".conversation-heading")!.setAttribute("data-before-wake", ""));
     const atlas = hub.machine("atlas").sessions;
     atlas.push({ name: "Accounting-calm-wren-4", supervisor: "calm-wren-4", project_dir: "/projects/Payroll", workers: [], liveness: "live" });
     await page.clock.fastForward(600_000);
     await hub.announceCatalog("atlas");
-    await expect(page.getByTestId("conversation-shell")).not.toHaveAttribute("data-before-wake");
+    await expect(page.locator(".conversation-heading")).not.toHaveAttribute("data-before-wake");
     const sameControl = (label: string) => label.replace(/#\d+$/, "");
     await expect.poll(async () => sameControl(await focused()), { message: "focus is on Copy again after the page is rebuilt" }).toBe(sameControl(copy));
     await expect(sheet.getByRole("article").first().getByRole("group")).toHaveAttribute("open", "");

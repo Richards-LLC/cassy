@@ -1397,7 +1397,6 @@ export class ConversationView {
     return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming]);
   }
 
-  /** What a reply's chips and task tags show; a change here updates them where they are. */
   private linkSignature(turn: ThreadTurn): string {
     const reply = turn.event.kind === "reply" ? turn.event.value : undefined;
     if (!reply) return "";
@@ -1683,7 +1682,6 @@ export class ConversationView {
         if (turn.event.kind === "send") bubble = this.renderSend(document, turn, turn.event.value, run);
         else ({ bubble, sheets } = this.renderReply(document, turn, turn.event.value));
         if (previous) {
-          // Beside the bubble it replaces, so a running page can move across without reloading.
           if (previous.parentNode === node) previous.before(bubble);
           const fences = bubble.querySelectorAll<HTMLElement>(".code-frame");
           // Ask/blocker bodies carry their attachment nodes inside the object.
@@ -1697,7 +1695,6 @@ export class ConversationView {
             const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
             if (kept >= 0) putInPlace(holder, cards.splice(kept, 1)[0]!);
           }
-          // A drawn fence (live HTML, a diagram, a deck) stays; one that fell back to source gets another try.
           const frames = [...previous.querySelectorAll<HTMLElement>(".code-frame:not(:has([data-rich-state='fallback']))")];
           for (const frame of fences) {
             const kept = frames.findIndex((drawn) => fenceIdentity(drawn) === fenceIdentity(frame));
@@ -2074,10 +2071,7 @@ export class ConversationView {
       const rule = this.foldReplies.get(bubble.dataset.key!);
       if (!rule) continue;
       const body = bubble.querySelector(":scope > .reply-fold-content") ?? bubble;
-      // Folding wraps the reply's nodes, which would reload a running page, so a
-      // reply that names an HTML file never folds, before its card is drawn or after.
-      const keepVisible = [...body.children].some(node => markdownKeepsVisible.has(node))
-        || [...bubble.querySelectorAll<HTMLElement>("[data-file-path]")].some(node => /\.html?$/i.test(node.dataset.filePath!) && !node.closest(".reply-markdown-document"));
+      const keepVisible = [...body.children].some(node => markdownKeepsVisible.has(node)) || showsHtmlFile(bubble);
       syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => {
         this.following = false;
         this.placePending = false;
@@ -2200,13 +2194,11 @@ function paragraphs(document: Document, text: string): HTMLElement[] {
   });
 }
 
-/** Swap a fresh node for the drawn one it stands for. */
 function putInPlace(fresh: HTMLElement, drawn: HTMLElement): void {
   placeBefore(fresh.parentElement!, drawn, fresh);
   fresh.remove();
 }
 
-/** A fence is the same one when its name, kind and source are. */
 function fenceIdentity(frame: HTMLElement): string {
   const pre = frame.querySelector<HTMLElement>("pre");
   return JSON.stringify([frame.querySelector(".code-frame-label")?.textContent, pre?.dataset.fence, pre?.textContent]);
@@ -2220,6 +2212,10 @@ function hydrateLinks(nodes: readonly HTMLElement[], reply: OperatorReply, conte
     tasks: context?.tasks,
     openTask: context?.openTask,
   });
+}
+
+function showsHtmlFile(bubble: HTMLElement): boolean {
+  return [...bubble.querySelectorAll<HTMLElement>("[data-file-path]")].some(node => /\.html?$/i.test(node.dataset.filePath!) && !node.closest(".reply-markdown-document"));
 }
 
 const markdownKeepsVisible = new WeakSet<Element>();

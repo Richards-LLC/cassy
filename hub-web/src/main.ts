@@ -5004,8 +5004,6 @@ function render(captureDraft = true, stoppedSelection = false): void {
   if (captureDraft) capturePairingDraft();
   captureMessageDraft();
   const composerWasFocused = document.activeElement?.id === "message-text";
-  // Opening another conversation replaces the thread, which would drop focus a
-  // touch landed there to <body> (cas-7eaf).
   const threadWasFocused = document.activeElement?.matches(".conversation-reading.thread") === true;
   // A shell rebuild replaces every control. A keyboard user on one of them
   // (a header button, the list search's neighbours) would drop to <body> and
@@ -5167,9 +5165,6 @@ function render(captureDraft = true, stoppedSelection = false): void {
   const pairPlace = pairDialogWasOpen && pairingView === lastPairingView ? pairDialogPlace() : undefined;
   const standingToast = document.querySelector<HTMLElement>("#toast");
   if (standingToast && app.contains(standingToast)) document.body.append(standingToast);
-  // The open conversation's grid (its thread and connection card) stays on the
-  // page through a rebuild: taking it out, even to put it straight back,
-  // reloads every HTML preview in the thread.
   const preservedGrid = selectedThreadKey && currentGrid?.dataset.sessionKey === selectedThreadKey ? currentGrid : undefined;
   if (!preservedGrid) for (const key of [...mountedThreads]) releaseThread(key);
   const paletteWasOpen = priorPalette?.open === true;
@@ -5186,8 +5181,6 @@ function render(captureDraft = true, stoppedSelection = false): void {
   template.content.append(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, controls, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
   const composerSlot = document.querySelector("#conversation-composer-slot");
   if (preservedGrid && composerSlot && regions.grid && regions.composer) {
-    // The thread's own controls above the composer (the pinned question, Jump to
-    // latest, the unsent chip) stay too, with the focus a reader left on one.
     redrawAround(app, template.content, new Map([[preservedGrid, regions.grid], [composerSlot, regions.composer.parentElement!]]));
     composerSlot.querySelector(":scope > form.message")!.replaceWith(regions.composer);
   } else app.replaceChildren(template.content);
@@ -5254,11 +5247,6 @@ function render(captureDraft = true, stoppedSelection = false): void {
   }
 }
 
-/**
- * The regions the conversation shell holds for an open thread: its empty grid,
- * the composer, the session's status and its attention. Each keeps the id its
- * updater reads.
- */
 function conversationRegions(threadKey: string | undefined, supervisor: string | undefined): ConversationRegions {
   const build = (markup: string): HTMLElement => {
     const template = document.createElement("template");

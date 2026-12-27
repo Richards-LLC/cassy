@@ -69,7 +69,6 @@ function repaint(change: () => void, crossfade = false): void {
 function renderScheme(): Scheme {
   const scheme = preference === "system" ? (media?.matches ? "dark" : "light") : preference;
   const root = document.documentElement;
-  // An unchanged scheme is not written again: every framed page watches the attribute.
   if (!root.dataset.scheme) root.dataset.scheme = scheme;
   else if (root.dataset.scheme !== scheme) switchAtomically(root, scheme);
   paintTabIcon(root);

@@ -992,11 +992,9 @@ for (const variant of variants) {
         await firstCopy.scrollIntoViewIfNeeded();
         await expect(firstCopy).toBeInViewport();
         const report = log.locator('iframe[title="report.html preview"]').contentFrame().locator("html");
-        // Only a page that was never reloaded still carries the mark.
         await report.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
         hub.supervisorSays(PELICAN, `Later screenshot to inspect.\n\n\`${later.path}\``);
         await expect(log.getByText("Later screenshot to inspect.", { exact: true })).toBeAttached();
-        // A reply that shows an HTML file stays open when a newer one arrives: folding it would reload the page.
         await expect(log.getByRole("button", { name: "Show all", exact: true })).toHaveCount(0);
         expect(await report.evaluate(() => (window as unknown as { kept?: boolean }).kept === true)).toBe(true);
         await firstCopy.evaluate(node => node.scrollIntoView({ block: "end" }));
@@ -1227,19 +1225,16 @@ for (const variant of variants) {
       });
       await journey.stage("The page keeps running while the thread and the shell around it change", async () => {
         const inside = codeFrame(page, "Latency explorer").locator("iframe").contentFrame().locator("html");
-        // Only a page that was never reloaded still carries the mark.
         await inside.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
         const kept = () => inside.evaluate(() => (window as unknown as { kept?: boolean }).kept === true);
         const header = page.locator(".conversation-heading");
         await header.evaluate(node => { node.setAttribute("data-before", ""); });
-        // A reader who has scrolled up and tabbed to Jump to latest keeps their place on it.
         await readingThread(page).hover();
         await page.mouse.wheel(0, -2000);
         const jump = page.getByRole("button", { name: "Jump to latest", exact: true });
         await jump.focus();
         machine.sessions.push({ ...machine.sessions[0]!, name: "calm-peer-7", supervisor: "calm-peer-7", project_dir: "/projects/peer" });
         await hub.emitMachineEvent("atlas", "session_added", "calm-peer-7");
-        // The shell was redrawn: the header is a new one.
         await expect(page.locator(".conversation-heading[data-before]")).toHaveCount(0);
         await expect(header).toHaveCount(1);
         await expect(jump).toBeFocused();

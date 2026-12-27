@@ -18,8 +18,6 @@ export function syncContextFold(shell: HTMLElement): void {
   button.title = "Tasks & progress"; button.setAttribute("aria-label", button.title);
   setHtml(button, ICON);
   const sync = () => {
-    // A shell redraw around the open thread keeps the shell and drops the button.
-    // It sits before the rail, so Tab goes from the button into what it opened.
     if (button.parentElement !== shell) shell.querySelector(":scope > .conversation-main")?.after(button);
     shell.classList.toggle("context-unfolded", unfolded);
     button.setAttribute("aria-expanded", String(unfolded));

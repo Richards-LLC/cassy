@@ -90,9 +90,10 @@ pub(super) async fn library<R: SessionReadModel>(
     State(state): State<HubState<R>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = store(&state, HubAction::MachineRead, "GET", LIBRARY, &headers) {
-        return response;
-    }
+    let store = match store(&state, HubAction::MachineRead, "GET", LIBRARY, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
     let result = tokio::task::spawn_blocking(|| {
         let library = Arc::new(ThemeLibrary::for_user()?);
         let mut entries = library.list()?;
@@ -111,13 +112,59 @@ pub(super) async fn library<R: SessionReadModel>(
                 let colours = |roles: &std::collections::BTreeMap<Role, String>| SWATCH_ROLES.map(|role| roles[&role].clone());
                 json!({"light": colours(&solved.theme.light), "dark": colours(&solved.theme.dark)})
             });
-            json!({"name": entry.name, "description": entry.description, "palette": palette})
+            json!({"name": entry.name, "description": entry.description, "palette": palette, "thumbnail": entry.thumbnail_key()})
         })
     }).buffered(4).collect().await;
     match themes.into_iter().collect::<Result<Vec<_>, _>>() {
-        Ok(themes) => with_cors(Json(json!({"themes": themes})).into_response(), &headers),
+        Ok(themes) => {
+            let keys: Vec<String> = themes.iter().filter_map(|theme| theme["thumbnail"].as_str().map(str::to_owned)).collect();
+            let _ = tokio::task::spawn_blocking(move || Themes::new(store.dir().parent().expect("theme directory has a hub root")).keep_thumbnails(&keys)).await;
+            with_cors(Json(json!({"themes": themes})).into_response(), &headers)
+        }
         Err(error) => with_cors(internal_error(error.into()), &headers),
     }
+}
+
+const THUMBNAIL: &str = "/v1/theme/library/thumbnail";
+
+/// Which gallery picture: `key` is the entry's `thumbnail` from the catalog.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ThumbnailQuery {
+    name: String,
+    key: String,
+    scheme: Scheme,
+}
+
+/// One gallery picture. The catalog never waits for these: a card asks for
+/// its own, and `204` leaves it on its palette.
+pub(super) async fn library_thumbnail<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    Query(query): Query<ThumbnailQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let store = match store(&state, HubAction::MachineRead, "GET", THUMBNAIL, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let themes = Themes::new(store.dir().parent().expect("theme directory has a hub root"));
+        themes.library_thumbnail(&ThemeLibrary::for_user()?, &query.name, &query.key, query.scheme)
+    }).await;
+    let response = match result {
+        Ok(Ok(Some((bytes, media_type)))) => {
+            let mut response = bytes.into_response();
+            if let Ok(media_type) = HeaderValue::from_str(&media_type) {
+                response.headers_mut().insert("content-type", media_type);
+            }
+            response.headers_mut().insert("cache-control", HeaderValue::from_static("private, max-age=31536000, immutable"));
+            response
+        }
+        Ok(Ok(None)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(error)) => refused(error),
+        Err(error) => internal_error(error.into()),
+    };
+    with_cors(response, &headers)
 }
 
 #[derive(Deserialize)]

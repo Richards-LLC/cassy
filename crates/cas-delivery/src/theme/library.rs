@@ -1,6 +1,7 @@
 //! Team-scoped Commander theme library in Cassy Cloud.
 
 mod manifest;
+mod thumbnail;
 mod transfer;
 
 use std::collections::BTreeMap;
@@ -17,6 +18,8 @@ use cas_cloud::{CloudConfig, auth::CloudRequestExt, mutation_request};
 use super::{Refusal, RefusalCode};
 use super::store::autosave::is_staging_name;
 pub use manifest::{LibraryDraft, LibrarySpec};
+pub use thumbnail::Thumbnail;
+pub(super) use thumbnail::compact;
 pub use transfer::kept_image;
 pub(super) use transfer::{ThemeFile, ThemeFiles};
 
@@ -187,14 +190,11 @@ impl ThemeLibrary {
         self.put_spec(&draft.spec.name, &draft, description, machine, false)
     }
 
-    fn require_asset_support(&self, autosave: bool) -> Result<(), Refusal> {
-        // Older servers silently discard additional top-level fields on PUT.
+    /// What this Cloud says it stores beyond a spec and one background.
+    fn capabilities(&self, autosave: bool) -> Result<Value, Refusal> {
         let result = self.request("GET", &self.url).cloud_call();
-        let list: serde_json::Value = if autosave { decode_autosave(result) } else { decode(result) }?;
-        if list["capabilities"]["scene_assets"] != true {
-            return Err(unavailable("This Cloud library does not yet support scene files or paired backgrounds."));
-        }
-        Ok(())
+        let mut list: Value = if autosave { decode_autosave(result) } else { decode(result) }?;
+        Ok(list["capabilities"].take())
     }
 
     pub(super) fn put_spec(

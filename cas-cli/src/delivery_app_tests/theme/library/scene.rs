@@ -17,7 +17,7 @@ struct Cloud {
 }
 
 impl Cloud {
-    fn respond(&mut self, req: &Request) -> ResponseTemplate {
+    fn respond(&mut self, req: &Request, storage: &str) -> ResponseTemplate {
         let reply = |status, body| ResponseTemplate::new(status).set_body_json(body);
         let missing = || ResponseTemplate::new(404);
         let verb = req.method.as_str();
@@ -41,7 +41,7 @@ impl Cloud {
             return ResponseTemplate::new(200).set_body_bytes(download);
         }
         assert_eq!(req.headers["authorization"], "Bearer fixture-token");
-        let signed = |id: &str| format!("{}/storage/{id}", req.url.origin().ascii_serialization());
+        let signed = |id: &str| format!("{storage}/storage/{id}");
         if path == "/api/artifacts/begin" {
             let mut file: Value = req.body_json().unwrap();
             assert_eq!(file["team_id"], "team-a");
@@ -144,8 +144,9 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
     let server = MockServer::start().await;
     let cloud = Arc::new(Mutex::new(Cloud::default()));
     let api = cloud.clone();
+    let storage = server.uri();
     Mock::given(path_regex("^/(api/(artifacts|teams)|storage)/"))
-        .respond_with(move |req: &Request| api.lock().unwrap().respond(req))
+        .respond_with(move |req: &Request| api.lock().unwrap().respond(req, &storage))
         .mount(&server)
         .await;
     let endpoint = server.uri();

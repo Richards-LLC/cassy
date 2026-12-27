@@ -10,6 +10,8 @@
   html[data-theme-ink="hidden"] *, html[data-theme-ink="hidden"] *::before, html[data-theme-ink="hidden"] *::after, html[data-theme-ink="hidden"] *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; }
   /* Tank Mode (tank-mode.ts) is a rail too: a theme's CSS can neither keep the chrome up nor take away the way back. */
   html[data-ambient] #app { opacity: 0 !important; pointer-events: none !important; }
+  /* A notice sits above the cover in the top layer: the press that wakes Commander goes through it, never to its Dismiss. */
+  html[data-ambient] :is(#toast, #toast *) { pointer-events: none !important; }
   .tank-mode { position: fixed !important; inset: 0 !important; display: block !important; visibility: visible !important; pointer-events: auto !important; }
   .tank-exit { display: inline-flex !important; visibility: visible !important; pointer-events: auto !important; }
   :is(.tank-mode[data-peek] .tank-exit, .tank-exit:is(:hover, :focus-visible, [data-waiting])) { opacity: 1 !important; }

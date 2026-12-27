@@ -883,7 +883,8 @@ const SCENE_ECHO = `<script>addEventListener("message", event => {
 test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request or the scene going (cas-38fff165)", journeyPart, async ({ page, journey }) => {
   if (await phoneLayout(page)) return;
   const theme = new ThemeDouble("atlas");
-  theme.agentSets(sceneTheme("Blustery day", CLAW_CLIP + SCENE_ECHO), SUPERVISOR);
+  // Bundled assets give the held response its longer load time.
+  theme.agentSets(Object.assign(sceneTheme("Blustery day", CLAW_CLIP + SCENE_ECHO), { scene_assets: { reef: { id: "1234567890abcdef", media_type: "application/octet-stream", bytes: 14 } } }), SUPERVISOR);
   const hub = await journey.hub({ machines: [ATLAS, STUDIO], paired: ["atlas", "studio"], theme });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
   const app = page.locator("#app");
@@ -921,9 +922,22 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     }
   };
 
+  await journey.stage("Commander stays while the scene is still loading", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/v1/scenes/**/wrapper", async route => { await held; await route.fallback(); });
+    await journey.open();
+    await expect(sceneFrame(page)).toHaveCount(1);
+    await page.keyboard.press("Control+Alt+a");
+    await expect(html(page)).not.toHaveAttribute("data-ambient");
+    await expect(app).not.toHaveAttribute("inert");
+    await expect(toggle).toBeHidden();
+    release();
+    await expect(insideScene(page)).toHaveClass(/\bready\b/);
+  });
+
   // Each stage ends on its screenshot: this one is the page before Tank Mode, the next one the page in it.
   await journey.stage("The look control offers Tank Mode while a scene plays", async () => {
-    await journey.open();
     // Both conversations are visited, so each one's supervisor can ask from here on.
     await otherRow.click();
     await expect.poll(() => hub.hasSocket(OTTER), { timeout: 15_000, message: "Tank Mode second conversation socket never opened" }).toBe(true);
@@ -990,6 +1004,63 @@ test("HUB-J10 Tank Mode shows the whole scene and wakes on input, a new request 
     await hidden();
     await page.keyboard.press("Escape");
     await back();
+  });
+
+  await journey.stage("A reply and a failure notice from behind the scene are both there on waking", async () => {
+    await page.route("**/chunk-launch-*.js", route => route.abort("failed"));
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    const notice = page.locator("#toast");
+    const dismiss = notice.getByRole("button", { name: "Dismiss notice" });
+    await expect(dismiss).toBeVisible();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(PELICAN, "The reef build is green.", { kind: "status" });
+    const unread = conversationRow(page).getByLabel("1 unread");
+    await expect(unread, "a reply behind the scene is not read").toHaveCount(1);
+    const box = (await dismiss.boundingBox())!;
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    await back();
+    await expect(thread).toContainText("The reef build is green.");
+    await expect(unread, "on screen again, it is read").toHaveCount(0);
+    await expect(notice).toContainText("Could not open New session.");
+    await dismiss.click();
+    await expect(notice).toBeHidden();
+  });
+
+  await journey.stage("A reply stays unread behind Team or in a hidden tab until its conversation is on screen", async () => {
+    const unread = conversationRow(page).getByLabel("1 unread");
+    await page.getByRole("tab", { name: "Team" }).click();
+    await page.keyboard.press("Control+Alt+a");
+    await hidden();
+    hub.supervisorSays(PELICAN, "The kelp build is green.", { kind: "status" });
+    await expect(unread).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await back();
+    await expect(thread).toBeHidden();
+    await expect(unread, "Commander is back on Team, not on the conversation").toBeVisible();
+    await page.getByRole("tab", { name: "Conversation" }).click();
+    await expect(thread).toContainText("The kelp build is green.");
+    await expect(unread).toHaveCount(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    hub.supervisorSays(PELICAN, "The tide build is green.", { kind: "status" });
+    await expect(unread).toHaveCount(1);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(unread).toHaveCount(0);
+  });
+
+  await journey.stage("The shortcut and a modifier alone each wake Commander", async () => {
+    for (const key of ["Control+Alt+a", "Shift"]) {
+      await page.keyboard.press("Control+Alt+a");
+      await hidden();
+      await page.keyboard.press(key);
+      await back();
+    }
   });
 
   await journey.stage("A new request wakes Commander onto it", async () => {

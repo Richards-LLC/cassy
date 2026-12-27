@@ -252,11 +252,9 @@ pub(super) fn verified(
 /// Where a script can go without changing how the browser parses the rest:
 /// just before the first start tag other than html or head. Everything ahead
 /// of that tag stays in the HTML tokenizer's data state, and a script there
-/// joins the head or body the browser already had to open.
+/// joins the head or body the browser already had to open. Shared themes supply
+/// this HTML, so each search ends where the scan resumes and none reads ahead.
 pub(super) fn script_point(html: &[u8]) -> Option<usize> {
-    let after = |from: usize, mark: &[u8]| {
-        html[from..].windows(mark.len()).position(|w| w == mark).map(|i| from + i + mark.len())
-    };
     let mut at = 0;
     loop {
         at += html[at..].iter().position(|&b| b == b'<')?;
@@ -275,9 +273,12 @@ pub(super) fn script_point(html: &[u8]) -> Option<usize> {
         } else if rest.starts_with(b"!--->") {
             at += 6;
         } else if rest.starts_with(b"!--") {
-            at = [after(at + 4, b"-->"), after(at + 4, b"--!>")].into_iter().flatten().min()?;
+            let text = &rest[3..];
+            at += 4 + (0..text.len()).find_map(|i| {
+                [&b"-->"[..], b"--!>"].into_iter().find(|end| text[i..].starts_with(end)).map(|end| i + end.len())
+            })?;
         } else if closing || rest.starts_with(b"!") || rest.starts_with(b"?") {
-            at = after(at, b">")?;
+            at += 2 + rest.iter().position(|&b| b == b'>')?;
         } else {
             at += 1;
         }

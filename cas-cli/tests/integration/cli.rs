@@ -33,6 +33,8 @@ mod hub_clean_home_test;
 mod hub_detached_lifecycle_test;
 #[path = "../hub_launcher_path_test.rs"]
 mod hub_launcher_path_test;
+#[path = "../init_antigravity_test.rs"]
+mod init_antigravity_test;
 #[path = "../init_non_project_guard_test.rs"]
 mod init_non_project_guard_test;
 #[path = "../init_store_repair_test.rs"]

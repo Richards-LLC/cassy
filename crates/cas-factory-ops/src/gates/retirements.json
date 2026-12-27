@@ -8,6 +8,8 @@
     {"code": "G-74", "action": "remove"},
     {"code": "G-75", "action": "remove"},
     {"code": "G-130", "action": "remove"},
+    {"code": "G-147", "action": "remove"},
+    {"code": "G-148", "action": "remove"},
     {"code": "G-63", "action": "remove"},
     {"code": "G-78", "action": "retain"},
     {"code": "G-79", "action": "retain"},

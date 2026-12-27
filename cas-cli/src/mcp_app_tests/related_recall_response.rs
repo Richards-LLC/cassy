@@ -3,7 +3,6 @@
 //! Response-level regression coverage for GH #257. Recall must be useful at
 //! the decision point, but a project with no prior context must receive the
 //! exact legacy create receipt rather than a permanent empty heading.
-use rmcp::model::ErrorCode;
 use crate::mcp::CasCore;
 use crate::mcp::tools::core::task::lifecycle::{
     RELATED_RECALL_CHAR_CAP,
@@ -19,7 +18,7 @@ use tempfile::TempDir;
 pub(super) use crate::mcp::test_fixtures::related_recall_response::*;
 
 #[tokio::test]
-async fn duplicate_check_skips_the_parent_epic_and_only_warns_on_siblings() {
+async fn duplicate_check_skips_the_parent_and_distinguishes_siblings() {
     let temp = TempDir::new().expect("temporary project");
     let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
     let identifiers = "Migrate refund readers in payments.service.ts:412 and \
@@ -48,8 +47,8 @@ async fn duplicate_check_skips_the_parent_epic_and_only_warns_on_siblings() {
         .cas_task_create(Parameters(first))
         .await
         .expect("a child that repeats its epic's identifiers is not a duplicate of the epic");
-    let text = format!("{:?}", created.content);
-    assert!(!text.contains("SIBLING OVERLAP"), "{text}");
+    let receipt = text(created);
+    assert!(!receipt.contains("SIBLING OVERLAP"), "{receipt}");
     let first_id = core
         .open_task_store()
         .expect("task store")
@@ -69,14 +68,14 @@ async fn duplicate_check_skips_the_parent_epic_and_only_warns_on_siblings() {
         .cas_task_create(Parameters(second))
         .await
         .expect("a sibling overlap never blocks creation");
-    let text = format!("{:?}", created.content);
+    let receipt = text(created);
     assert!(
-        text.contains("SIBLING OVERLAP") && text.contains(&first_id),
-        "the sibling overlap is reported on the receipt: {text}"
+        receipt.contains("SIBLING OVERLAP") && receipt.contains(&first_id),
+        "the sibling overlap is reported on the receipt: {receipt}"
     );
     assert!(
-        !text.contains(&epic_id),
-        "the parent epic is never named: {text}"
+        !receipt.contains(&epic_id),
+        "the parent epic is never named: {receipt}"
     );
 
     let outside = core
@@ -85,11 +84,12 @@ async fn duplicate_check_skips_the_parent_epic_and_only_warns_on_siblings() {
             identifiers,
         )))
         .await
-        .expect_err("a matching task outside the epic still needs confirmation");
+        .unwrap();
+    assert!(text(outside).contains("DUPLICATE TASK WARNING"));
 }
 
 #[tokio::test]
-async fn peer_created_task_searches_by_id_and_blocks_identical_sibling_recreation() {
+async fn peer_created_task_searches_by_id_and_warns_on_identical_sibling_recreation() {
     let temp = TempDir::new().expect("temporary project");
     let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
     let store = core.open_task_store().expect("task store");
@@ -149,16 +149,9 @@ async fn peer_created_task_searches_by_id_and_blocks_identical_sibling_recreatio
     let before = store.list(None).expect("list tasks before duplicate").len();
     let mut duplicate = child_request(&changed_task.title, epic.id.clone());
     duplicate.description = Some(changed_task.description.clone());
-    let error = core
-        .cas_task_create(Parameters(duplicate))
-        .await
-        .expect_err("identical sibling work must offer reuse before writing");
-    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
-    assert!(error.message.contains(&peer_task.id), "{}", error.message);
-    assert_eq!(
-        store.list(None).expect("list tasks after duplicate").len(),
-        before
-    );
+    let receipt = text(core.cas_task_create(Parameters(duplicate)).await.unwrap());
+    assert!(receipt.contains("DUPLICATE TASK WARNING") && receipt.contains(&peer_task.id), "{receipt}");
+    assert_eq!(store.list(None).unwrap().len(), before + 1);
 }
 
 #[tokio::test]
@@ -174,10 +167,11 @@ async fn generic_identifier_overlap_does_not_warn_cas_b8ad() {
         "Publish batch one release notes",
         "Do NOT repeat before/after report. Describe payment chargeback rollout with ledger audit.",
     ))).await.unwrap();
-    core.cas_task_create(Parameters(described_task_request(
+    let receipt = core.cas_task_create(Parameters(described_task_request(
         "Publish batch two release notes",
         "Do NOT repeat before/after report. Describe search ranking rollout with cursor query.",
-    ))).await.expect("NOT and before/after are generic prose, not shared identifiers");
+    ))).await.unwrap();
+    assert!(!text(receipt).contains("DUPLICATE TASK WARNING"));
 }
 
 #[tokio::test]
@@ -190,10 +184,10 @@ async fn generic_only_title_overlap_requires_near_identity_cas_b8ad() {
     let temp = TempDir::new().unwrap();
     let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
     core.cas_task_create(Parameters(plain_task_request("Publish release notes report"))).await.unwrap();
-    core.cas_task_create(Parameters(plain_task_request("Publish release notes report before")))
-        .await.expect("generic-only title overlap needs a higher threshold");
-    let warning = core.cas_task_create(Parameters(plain_task_request("Publish release notes report")))
-        .await.expect_err("an exact duplicate title still warns");
+    for (title, duplicate) in [("Publish release notes report before", false), ("Publish release notes report", true)] {
+        let receipt = text(core.cas_task_create(Parameters(plain_task_request(title))).await.unwrap());
+        assert_eq!(receipt.contains("DUPLICATE TASK WARNING"), duplicate, "{receipt}");
+    }
 }
 
 #[tokio::test]
@@ -227,24 +221,16 @@ async fn duplicate_description_warning_flags_the_gh679_pair() {
             second_description,
         )))
         .await
-        .expect_err("the GH #679 twin must require confirmation");
-    assert_eq!(warning.code, ErrorCode::INVALID_PARAMS);
-    assert!(warning.message.contains(&original_id), "{}", warning.message);
-    for identifier in [
-        "ensuredefaultprojects",
-        "phone-workspace.service.ts:158",
-        "phone-workspace.service.ts:687",
-        "phone-workspace.service.ts:1031",
-        "ideas",
-        "inbox",
-        "sms-import",
-    ] {
-        assert!(
-            warning.message.to_ascii_lowercase().contains(identifier),
-            "warning must name overlapping identifier {identifier:?}: {}",
-            warning.message
-        );
-    }
+        .unwrap();
+    let warning = text(warning);
+    assert!(warning.contains(&original_id), "{}", warning);
+    let identifiers = warning.split_once("overlapping identifiers: ").unwrap().1;
+    let identifiers = identifiers.split_once(". ").unwrap().0;
+    assert_eq!(identifiers.split(", ").collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from([
+            "ensureDefaultProjects", "phone-workspace.service.ts:158", "phone-workspace.service.ts:687",
+            "phone-workspace.service.ts:1031", "ideas", "Inbox", "SMS-import",
+        ]));
 }
 
 #[tokio::test]
@@ -291,14 +277,11 @@ async fn generic_description_overlap_does_not_warn_for_distinct_tasks() {
         )))
         .await
         .expect("distinct first task should be created");
-        core.cas_task_create(Parameters(described_task_request(
+        let receipt = text(core.cas_task_create(Parameters(described_task_request(
             second_title,
             second_description,
-        )))
-        .await
-        .unwrap_or_else(|error| {
-            panic!("generic overlap must not warn for distinct task {second_title:?}: {error}")
-        });
+        ))).await.unwrap());
+        assert!(!receipt.contains("DUPLICATE TASK WARNING"), "{receipt}");
     }
 }
 
@@ -311,13 +294,8 @@ async fn duplicate_title_warning_keeps_short_distinguishing_tokens() {
         core.cas_task_create(Parameters(plain_task_request(first)))
             .await
             .unwrap_or_else(|error| panic!("{first:?} should create: {error}"));
-        core.cas_task_create(Parameters(plain_task_request(second)))
-            .await
-            .unwrap_or_else(|error| {
-                panic!(
-                    "{second:?} must not trigger a duplicate warning after {first:?}: {error}"
-                )
-            });
+        let receipt = text(core.cas_task_create(Parameters(plain_task_request(second))).await.unwrap());
+        assert!(!receipt.contains("DUPLICATE TASK WARNING"), "{receipt}");
     }
 }
 
@@ -1374,7 +1352,7 @@ async fn stakeholder_source_create_names_the_slack_claim_owner_cas_12c1() {
 }
 
 #[tokio::test]
-async fn reworded_epic_warns_before_write_for_cloud_peer_scope_cas_dea7() {
+async fn reworded_epic_warns_for_cloud_peer_scope_cas_dea7() {
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
     let _env = TestEnvGuard::with_optional_vars(&[
@@ -1435,31 +1413,33 @@ async fn reworded_epic_warns_before_write_for_cloud_peer_scope_cas_dea7() {
         title,
         &format!("The current flow is the product. {scope}"),
     );
-    let warning = core.cas_task_create(Parameters(request.clone())).await
-        .expect_err("the peer's reworded open epic must warn before writing");
-    for required in ["EPIC", "cas-e88d", "patient-badger-31", "cas-open-child", "Retire superseded legacy routes", "confirm_warning=true"] {
-        assert!(warning.message.contains(required), "missing {required}: {warning:?}");
+    let warning = text(core.cas_task_create(Parameters(request.clone())).await.unwrap());
+    for required in [&epic.id, epic.epic_verification_owner.as_ref().unwrap(), &child.id, &child.title] {
+        assert!(warning.contains(required), "missing {required}: {warning:?}");
     }
-    assert!(!warning.message.contains("cas-closed-child"), "{warning:?}");
-    assert!(store.list(None).unwrap().is_empty(), "warning must not persist the new epic or pulled inventory");
+    assert!(!warning.contains("cas-closed-child"), "{warning:?}");
+    let created = store.list(None).unwrap();
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0].title, title);
+    let mut created = created.into_iter().next().unwrap();
+    created.status = TaskStatus::Closed;
+    store.update(&created).unwrap();
     // The same check also works offline against the local inventory.
     crate::cloud::CloudConfig::default().save_to_cas_dir(root).unwrap();
     for task in [&epic, &child, &closed, &completed, &foreign] {
         store.add(task).unwrap();
     }
     store.add_dependency(&crate::types::Dependency::new(child.id.clone(), epic.id.clone(), crate::types::DependencyType::ParentChild)).unwrap();
-    let local_warning = core.cas_task_create(Parameters(request.clone())).await.unwrap_err();
-    assert!(local_warning.message.contains("cas-e88d") && local_warning.message.contains("cas-open-child"), "{local_warning:?}");
-    core.cas_task_create_with_target(request, None, None, true).await.unwrap();
-    assert_eq!(store.list(None).unwrap().len(), 6, "explicit confirmation permits the intentional epic");
-    // Terminal plans and foreign scopes do not block a new plan.
+    let local_warning = text(core.cas_task_create(Parameters(request)).await.unwrap());
+    assert!(local_warning.contains("cas-e88d") && local_warning.contains("cas-open-child"), "{local_warning:?}");
     for mut task in store.list(None).unwrap() {
         if task.id != foreign.id {
             task.status = TaskStatus::Closed;
             store.update(&task).unwrap();
         }
     }
-    core.cas_task_create(Parameters(epic_request(title, scope))).await.unwrap();
+    let receipt = text(core.cas_task_create(Parameters(epic_request(title, scope))).await.unwrap());
+    assert!(!receipt.contains("DUPLICATE EPIC WARNING"), "{receipt}");
 }
 
 #[tokio::test]
@@ -1473,15 +1453,15 @@ async fn epic_create_preserves_open_feature_duplicate_warning_cas_dea7() {
     let mut feature = described_task_request("Consolidate paymentIntentId refund readers", scope);
     feature.task_type = "feature".into();
     core.cas_task_create(Parameters(feature)).await.unwrap();
-    let warning = core.cas_task_create(Parameters(epic_request(
+    let original = core.open_task_store().unwrap().list(None).unwrap().pop().unwrap();
+    let warning = text(core.cas_task_create(Parameters(epic_request(
         "EPIC: unify refund payment lookup", scope,
-    ))).await.expect_err("epic creation must still check open features");
-
-    assert_eq!(core.open_task_store().unwrap().list(None).unwrap().len(), 1, "refusal must not create the epic");
+    ))).await.unwrap());
+    assert!(warning.contains(&original.id), "{warning}");
 }
 
 #[tokio::test]
-async fn epic_create_requires_confirmation_when_cloud_inventory_is_unavailable_cas_dea7() {
+async fn epic_create_warns_when_cloud_inventory_is_unavailable_cas_dea7() {
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
     let _env = TestEnvGuard::with_optional_vars(&[
@@ -1503,15 +1483,13 @@ async fn epic_create_requires_confirmation_when_cloud_inventory_is_unavailable_c
         team_id: Some("team-1".into()), ..Default::default()
     }.save_to_cas_dir(root).unwrap();
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(503))
-        .expect(2).mount(&server).await;
+        .expect(1).mount(&server).await;
     let request = epic_request("Restore the product search index", "Rebuild missing conversation search documents.");
-    let warning = core.cas_task_create(Parameters(request.clone())).await.unwrap_err();
-    for required in ["EPIC INVENTORY WARNING", "DUPLICATE EPIC WARNING", "cas-local-search", "search-supervisor", "confirm_warning=true"] {
-        assert!(warning.message.contains(required), "missing {required}: {warning:?}");
+    let warning = text(core.cas_task_create(Parameters(request)).await.unwrap());
+    for required in [&local.id, local.epic_verification_owner.as_ref().unwrap()] {
+        assert!(warning.contains(required), "missing {required}: {warning:?}");
     }
-    assert!(warning.message.contains("http_status=503"), "the failed request's status is reported: {warning:?}");
-    assert_eq!(store.list(None).unwrap().len(), 1, "outage and local overlap must both be reported before writing");
-    core.cas_task_create_with_target(request, None, None, true).await.unwrap();
+    assert!(warning.contains("http_status=503"), "the failed request's status is reported: {warning:?}");
     assert_eq!(store.list(None).unwrap().len(), 2);
 }
 
@@ -1564,14 +1542,14 @@ async fn epic_create_reads_only_cloud_changes_since_last_pull_gh2560() {
             .mount(&server).await;
     }
 
-    let warning = core.cas_task_create(Parameters(epic_request(
+    let warning = text(core.cas_task_create(Parameters(epic_request(
         "EPIC: Legacy out — the current flow is the product; map every legacy flow, flag and code path it superseded, then retire them",
         &format!("The current flow is the product. {scope}"),
-    ))).await.expect_err("the peer's changed epic must warn");
+    ))).await.unwrap());
     for required in ["cas-e88d", "patient-badger-31", "cas-open-child"] {
-        assert!(warning.message.contains(required), "missing {required}: {warning:?}");
+        assert!(warning.contains(required), "missing {required}: {warning:?}");
     }
-    assert_eq!(store.list(None).unwrap().len(), 1, "the delta must not be persisted");
+    assert_eq!(store.list(None).unwrap().len(), 2, "the delta must not be persisted");
 }
 
 #[tokio::test]
@@ -1595,14 +1573,14 @@ async fn epic_inventory_warning_names_the_missed_deadline_gh2560() {
         .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(3)))
         .mount(&server).await;
 
-    let warning = core.cas_task_create(Parameters(epic_request(
+    let warning = text(core.cas_task_create(Parameters(epic_request(
         "Restore the product search index", "Rebuild missing conversation search documents.",
-    ))).await.expect_err("an unread inventory must require confirmation");
-    assert!(warning.message.contains("timeout=2s"), "the missed deadline is reported: {warning:?}");
+    ))).await.unwrap());
+    assert!(warning.contains("timeout=2s"), "the missed deadline is reported: {warning:?}");
 }
 
 #[tokio::test]
-async fn recent_other_epic_plan_requires_confirmation_before_creating_child() {
+async fn recent_other_epic_plan_warns_on_created_child() {
     let temp = TempDir::new().expect("temp project");
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_SESSION_ID", "planning-supervisor-one");
@@ -1643,8 +1621,8 @@ async fn recent_other_epic_plan_requires_confirmation_before_creating_child() {
         } else {
             first.cas_task_dep_add(Parameters(DependencyRequest { from_id: id, to_id: epic_id.clone(), dep_type: "parent-child".into() })).await.unwrap();
         }
-        first.cas_task_create(Parameters(child_request(format!("Own subsequent plan {method}").as_str(), epic_id.clone())))
-            .await.expect("the caller's own binding update must not trigger a planning race");
+        let receipt = text(first.cas_task_create(Parameters(child_request(format!("Own subsequent plan {method}").as_str(), epic_id.clone()))).await.unwrap());
+        assert!(!receipt.contains("PLANNING RACE WARNING"), "{receipt}");
     }
 
     let store = first.open_task_store().unwrap();
@@ -1652,42 +1630,27 @@ async fn recent_other_epic_plan_requires_confirmation_before_creating_child() {
     let mut legacy = Dependency::new("cas-anonymous-old".into(), epic_id.clone(), DependencyType::ParentChild);
     legacy.created_by = Some("mcp".into());
     store.add_dependency(&legacy).unwrap();
-    first.cas_task_create(Parameters(child_request("Current supervisor followup", epic_id.clone())))
-        .await.expect("anonymous historical metadata is not evidence of another planner");
+    let receipt = text(first.cas_task_create(Parameters(child_request("Current supervisor followup", epic_id.clone()))).await.unwrap());
+    assert!(!receipt.contains("PLANNING RACE WARNING"), "{receipt}");
 
     // A parallel MCP instance resolves the same registered caller.
     let parallel = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
-    parallel.cas_task_create(Parameters(child_request("Own parallel child", epic_id.clone())))
-        .await.expect("the same supervisor's other MCP instance is not a competitor");
+    let receipt = text(parallel.cas_task_create(Parameters(child_request("Own parallel child", epic_id.clone()))).await.unwrap());
+    assert!(!receipt.contains("PLANNING RACE WARNING"), "{receipt}");
 
     env.set("CAS_SESSION_ID", "planning-supervisor-two");
     env.set("CAS_AGENT_NAME", "planning-supervisor-two");
     let second = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
-    let warning = second
-        .cas_task_create(Parameters(child_request(
-            "Second supervisor child",
-            epic_id.clone(),
-        )))
-        .await
-        .expect_err("recent competing plan must require confirmation");
-    assert!(warning.message.contains("planning-supervisor-one"), "{}", warning.message);
-
-    let mut duplicate_request = child_request("First supervisor child", epic_id.clone());
-    duplicate_request.epic = None;
-    let duplicate = second
-        .cas_task_create(Parameters(duplicate_request))
-        .await
-        .expect_err("identical open title must require confirmation");
-
-    second
-        .cas_task_create_with_target(
-            child_request("Intentional second supervisor child", epic_id),
-            None,
-            None,
-            true,
-        )
-        .await
-        .expect("explicit confirmation permits the intentional child");
+    let receipt = text(second.cas_task_create(Parameters(child_request(
+        "First supervisor child", epic_id.clone(),
+    ))).await.unwrap());
+    assert!(receipt.contains("PLANNING RACE WARNING") && receipt.contains("planning-supervisor-one"), "{receipt}");
+    assert!(receipt.contains("DUPLICATE TASK WARNING"), "{receipt}");
+    assert_eq!(store.list(None).unwrap().iter().filter(|t| t.title == "First supervisor child").count(), 2);
+    let confirmed = second.cas_task_create_with_target(
+        child_request("First supervisor child", epic_id), None, None, true,
+    ).await.unwrap();
+    assert!(!text(confirmed).contains("DUPLICATE TASK WARNING"));
 }
 
 #[test]

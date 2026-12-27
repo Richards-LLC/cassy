@@ -1,11 +1,15 @@
 //! Doctor command - diagnostics and repair
 
 use clap::Args;
+use semver::Version;
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use crate::bounded_process::{Command, Deadline, run_command};
+use crate::builtins::{project_contains_js_ts, project_contains_typescript};
+use crate::claude_lsp::binary_on_path;
 use crate::cli::Cli;
 use crate::config::Config;
 use crate::hybrid_search::SearchIndex;
@@ -217,6 +221,9 @@ impl CheckGroup {
             | "sync target"
             | "models"
             | "git hooks path"
+            | "fallow"
+            | "fallow-type-aware"
+            | "rust analysis tools"
             | "sessionstart budget"
             | "managed commits" => Self::Config,
             "issue repositories" | "shipped issues" | "release-tagged issues" | "journey registry" => Self::Config,
@@ -281,6 +288,90 @@ enum CheckStatus {
     Info,
     Warning,
     Error,
+}
+
+fn parse_fallow_version(output: &str) -> Option<Version> {
+    let mut words = output.split_whitespace();
+    let version = match words.next()? {
+        "fallow" => words.next()?,
+        version => version,
+    };
+    Version::parse(version.trim_start_matches('v')).ok()
+}
+
+const FALLOW_INSTALL: &str = "npm i -g fallow@latest fallow-type-aware@latest";
+
+fn fallow_check(version: Option<Version>) -> Check {
+    let (status, message) = match version {
+        Some(version) if version >= Version::new(4, 1, 0) => {
+            (CheckStatus::Info, format!("Fallow {version} is available"))
+        }
+        Some(version) => (
+            CheckStatus::Warning,
+            format!("Fallow {version} is older than 4.1.0. Run `{FALLOW_INSTALL}`"),
+        ),
+        None => (
+            CheckStatus::Warning,
+            format!("Fallow is missing or did not report a version. Run `{FALLOW_INSTALL}`"),
+        ),
+    };
+    Check::new("fallow", status, message)
+}
+
+fn probe_fallow_version() -> Option<Version> {
+    let timeout = Duration::from_secs(2);
+    let output = run_command(
+        Command::new("fallow").arg("--version"),
+        Deadline::after(timeout),
+        timeout,
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_fallow_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn code_analysis_checks(
+    project_root: &Path,
+    fallow_version: impl FnOnce() -> Option<Version>,
+    on_path: impl Fn(&str) -> bool,
+) -> Vec<Check> {
+    let mut checks = Vec::new();
+    let typescript = project_root.join("tsconfig.json").is_file()
+        || project_contains_typescript(project_root);
+    if typescript
+        || project_root.join("package.json").is_file()
+        || project_contains_js_ts(project_root)
+    {
+        checks.push(fallow_check(fallow_version()));
+        if typescript && !on_path("fallow-type-aware") {
+            checks.push(Check::new(
+                "fallow-type-aware",
+                CheckStatus::Warning,
+                format!("fallow-type-aware was not found on PATH for this TypeScript project. Run `{FALLOW_INSTALL}`"),
+            ));
+        }
+    }
+    if project_root.join("Cargo.toml").is_file() {
+        let missing: Vec<_> = ["cargo-fallow", "cargo-shear"]
+            .into_iter()
+            .filter(|tool| !on_path(tool))
+            .collect();
+        let (status, message) = if missing.is_empty() {
+            (CheckStatus::Info, "cargo-fallow and cargo-shear are on PATH".to_string())
+        } else {
+            (
+                CheckStatus::Warning,
+                format!(
+                    "Missing from PATH: {}. Run `cargo install cargo-fallow cargo-shear`",
+                    missing.join(", ")
+                ),
+            )
+        };
+        checks.push(Check::new("Rust analysis tools", status, message));
+    }
+    checks
 }
 
 fn extended_autofixes(root: &Path) -> Vec<Check> { [host_autofix(), code_index_autofix(root), code_index_copies_autofix(root), search_index_autofix(root), root_projection_autofix(root.parent().unwrap_or(root))].into_iter().flatten().collect() }
@@ -472,6 +563,10 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     recorder.mark("Git hooks path", &checks);
     checks.extend(language_servers::checks(project_root));
     recorder.mark("language servers", &checks);
+    checks.extend(code_analysis_checks(project_root, probe_fallow_version, |tool| {
+        binary_on_path(tool).is_some()
+    }));
+    recorder.mark("code analysis tools", &checks);
     let browser = super::integrate::agent_browser::verify(&cas_root);
     let configured = cas_root.join("agent-browser").exists();
     checks.push(Check {
@@ -1172,6 +1267,62 @@ fn truncate(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallow_advises_on_old_or_unrecognized_versions() {
+        for (output, expected, upgrade) in [
+            ("fallow 4.1.0\n", Some(Version::new(4, 1, 0)), false),
+            ("4.10.0", Some(Version::new(4, 10, 0)), false),
+            ("fallow 2.57.0", Some(Version::new(2, 57, 0)), true),
+            ("", None, true),
+        ] {
+            let version = parse_fallow_version(output);
+            assert_eq!(version, expected);
+            let check = fallow_check(version);
+            if upgrade {
+                assert!(matches!(check.status, CheckStatus::Warning));
+                assert_eq!(
+                    check.parts().1.as_deref(),
+                    Some("Run `npm i -g fallow@latest fallow-type-aware@latest`"),
+                );
+            } else {
+                assert!(matches!(check.status, CheckStatus::Info));
+                assert!(check.parts().1.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn missing_analysis_tools_report_advisories_without_failing_doctor_output() {
+        let project = tempfile::tempdir().unwrap();
+        let missing_tools = || code_analysis_checks(project.path(), || None, |_| false);
+        assert!(missing_tools().is_empty());
+        std::fs::write(project.path().join("index.ts"), "").unwrap();
+        std::fs::write(project.path().join("Cargo.toml"), "[workspace]\n").unwrap();
+
+        let checks = missing_tools();
+        let report = report::serialize_checks(&checks, &[]);
+        assert_eq!(report.len(), 3);
+        for (row, (name, command)) in report.iter().zip([
+            ("fallow", "npm i -g fallow@latest fallow-type-aware@latest"),
+            (
+                "fallow-type-aware",
+                "npm i -g fallow@latest fallow-type-aware@latest",
+            ),
+            ("Rust analysis tools", "cargo install cargo-fallow cargo-shear"),
+        ]) {
+            assert_eq!(row["name"], name);
+            assert_eq!(row["status"], "warning");
+            assert_eq!(row["remediation"], format!("Run `{command}`"));
+        }
+        let cli = Cli {
+            json: true,
+            full: false,
+            verbose: false,
+            command: None,
+        };
+        assert!(output_checks(&checks, &cli, Duration::ZERO, None).is_ok());
+    }
 
     #[test]
     fn cas_f1fb_idle_sync_rows_preserve_host_and_cloud_groups() {

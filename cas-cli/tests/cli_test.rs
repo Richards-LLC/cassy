@@ -46,7 +46,7 @@ fn task_sync_intent_quarantine_requires_an_explicit_reason() {
     );
 }
 
-fn cas_cmd(root: &std::path::Path) -> Command {
+pub(super) fn cas_cmd(root: &std::path::Path) -> Command {
     let mut cmd = Command::new(cas::test_paths::cas_binary());
     let home = root.join(".test-home");
     let xdg = root.join(".test-xdg-config");

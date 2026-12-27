@@ -139,24 +139,11 @@ impl CasService {
     /// [`Self::factory_shutdown_workers`] with the factory context passed in rather than read
     /// from this process's environment, so the Commander hub's operator
     /// facade runs the same body (cas-9b08).
+    // gate-audit[force]: bypass G-136 Accepts stopping an active worker only after preserving work.
     pub async fn factory_shutdown_workers_in(
         &self,
         ctx: &FleetContext,
         req: FactoryRequest,
-    ) -> Result<CallToolResult, McpError> {
-        self.factory_shutdown_workers_with(ctx, req, false).await
-    }
-
-    /// `keep_in_progress` (standby only, cas-94a0): a worker whose worktree is
-    /// clean and pushed may stop while it holds an in-progress task. The task is
-    /// kept as it is; unsaved work still needs `force`.
-    // gate-audit[force]: bypass G-136 Accepts stopping an active worker only after preserving work.
-    // gate-audit[keep_in_progress]: bypass G-136 Accepts stopping a worker that holds an in-progress task only when its worktree is clean and pushed; unsaved work still needs force.
-    pub(super) async fn factory_shutdown_workers_with(
-        &self,
-        ctx: &FleetContext,
-        req: FactoryRequest,
-        keep_in_progress: bool,
     ) -> Result<CallToolResult, McpError> {
         use crate::store::{open_agent_store, open_spawn_queue_store, open_task_store};
         use cas_store::SpawnLifecycleState;
@@ -416,10 +403,6 @@ impl CasService {
             ));
         }
 
-        // cas-0e57: the safety check reads task state; it must not be the
-        // reason a shutdown cannot happen. When the store cannot be read,
-        // every selected worker reports its task state as unknown, which
-        // requires force=true like an in-progress task, and force proceeds.
         let (tasks, task_state_error) = match shutdown_safety_tasks(&self.inner.cas_root) {
             Ok(tasks) => (tasks, None),
             Err(error) => (Vec::new(), Some(error)),
@@ -451,9 +434,7 @@ impl CasService {
         let force = req.force.unwrap_or(false);
         let unsafe_snapshots: Vec<&ShutdownWorkerSnapshot> = snapshots
             .iter()
-            .filter(|snapshot| {
-                if keep_in_progress { snapshot.unsafe_worktree } else { snapshot.requires_force() }
-            })
+            .filter(|snapshot| snapshot.unsafe_worktree)
             .collect();
         // gate[G-136 shutdown]: Active worker work must be preserved before forced shutdown
         if !force && !unsafe_snapshots.is_empty() {
@@ -1113,7 +1094,7 @@ impl CasService {
         let stopped = if workers.is_empty() {
             String::from("No workers were running.")
         } else {
-            let result = match self.factory_shutdown_workers_with(&ctx, shutdown, true).await {
+            let result = match self.factory_shutdown_workers_in(&ctx, shutdown).await {
                 Ok(result) => result,
                 Err(error) => {
                     let _ = standby::clear(root, &session);

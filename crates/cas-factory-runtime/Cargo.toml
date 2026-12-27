@@ -71,7 +71,6 @@ chrono = { version = "0.4", features = ["serde"] }
 cmcp_core = { package = "code-mode-mcp", path = "../cas-mcp-proxy", optional = true }
 crossterm = "0.29"
 dirs = "6.0"
-flate2 = "1.0"
 fs2 = "0.4"
 futures-util = "0.3"
 hex = "0.4.3"
@@ -98,7 +97,6 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 ureq = { version = "2.12", features = ["json", "tls"] }
 uuid = { version = "1.11", features = ["v4"] }
-walkdir = "2.5"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
 # Used only by the fixtures under `test-support`.
 cas-tui-test = { path = "../cas-tui-test", optional = true }

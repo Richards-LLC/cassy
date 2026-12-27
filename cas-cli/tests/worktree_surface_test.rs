@@ -5190,35 +5190,18 @@ async fn standalone_non_trunk_work_target_does_not_require_allow_trunk_cas_84df(
 }
 
 #[tokio::test]
-async fn missing_work_target_refusal_names_resolved_trunk_cas_84df() {
-    let repo = GitRepo::new();
-    let mut env = test_env();
-    let cas_root = init_cas_dir(&repo.root, &mut env).expect("init_cas_dir");
-    disable_system_a(&cas_root);
-
-    let task_store = open_task_store(&cas_root).expect("open_task_store");
-    let mut standalone_task = Task::new(
-        "standalone-missing-target".to_string(),
-        "Standalone task missing WorkTarget".to_string(),
-    );
-    standalone_task.assignee = Some("bob".to_string());
-    task_store
-        .add(&standalone_task)
-        .expect("add standalone task");
-
-    let wt_path = cas_root.join("worktrees").join("bob");
-    repo.add_worktree(&wt_path, "factory/bob");
-    let _env = env.enter_dir(&repo.root);
-
+async fn standalone_without_work_target_uses_configured_trunk_cas_84df() {
+    let (repo, _env, cas_root, wt, origin) = c85e_repo_with_alice_work();
+    let tip = git_stdout(&wt, &["rev-parse", "HEAD"]);
+    park_merge_fixture(&cas_root, &wt, "alice", "standalone-missing-target");
     let svc = make_service(cas_root);
-
     let mut req = coord_req("worktree_merge");
-    req.id = Some("factory/bob".to_string());
-    req.task_id = Some(standalone_task.id);
-    let refused = svc
-        .factory(Parameters(req))
-        .await
-        .expect_err("missing WorkTarget must require explicit trunk authorization");
+    req.id = Some("factory/alice".into());
+    req.task_id = Some("standalone-missing-target".into());
+    svc.factory(Parameters(req)).await.unwrap();
+    for path in [repo.root.as_path(), origin.path()] {
+        run_git(&["merge-base", "--is-ancestor", &tip, "main"], path);
+    }
 }
 
 #[tokio::test]
@@ -5736,11 +5719,6 @@ async fn test_worktree_merge_uses_assignee_epic_when_no_task_id_cas_0b32() {
     );
 }
 
-/// cas-b86e: a stale session focus is a TUI attention hint, never merge
-/// authority. Reproduce the live incident: the worker finished a task in epic
-/// A, was reassigned to a standalone task, epic A was closed, and the session
-/// remained focused on A. Explicit `allow_trunk=true` must merge the worker's
-/// new commits to trunk rather than contaminating the closed epic branch.
 #[tokio::test]
 async fn test_worktree_merge_reassignment_ignores_closed_focused_epic_and_honors_trunk() {
     let repo = GitRepo::new();
@@ -5815,14 +5793,8 @@ async fn test_worktree_merge_reassignment_ignores_closed_focused_epic_and_honors
     let svc = make_service(cas_root);
     let mut req = coord_req("worktree_merge");
     req.id = Some("factory/reassigned-worker".to_string());
-    req.allow_trunk = Some(true);
-    let result = svc.factory(Parameters(req)).await;
-
-    let text = get_text(&result.expect("allow_trunk merge should succeed"));
-    assert!(
-        text.contains("to main") && text.contains("allow_trunk=true"),
-        "standalone task must resolve to explicitly-authorized trunk. Got:\n{text}"
-    );
+    let text = get_text(&svc.factory(Parameters(req)).await.unwrap());
+    assert!(text.contains("to main"), "{text}");
     assert!(
         text.contains(&current_task.id),
         "resolution reason must identify the current assignee task. Got:\n{text}"

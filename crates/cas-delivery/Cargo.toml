@@ -20,7 +20,6 @@ test-support = ["cas-runtime/test-support", "dep:schemars", "dep:tiny_http"]
 cas-types = { path = "../cas-types" }
 cas-store = { path = "../cas-store" }
 cas-core = { path = "../cas-core" }
-cas-mcp = { path = "../cas-mcp" }
 cas-mux = { path = "../cas-mux" }
 cas-pty = { path = "../cas-pty" }
 cas-factory = { path = "../cas-factory" }

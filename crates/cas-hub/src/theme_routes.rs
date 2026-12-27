@@ -277,7 +277,7 @@ pub(super) async fn scene_ticket<R: SessionReadModel>(
     let Some(auth) = &state.auth else {
         return with_cors(StatusCode::SERVICE_UNAVAILABLE.into_response(), &headers);
     };
-    if ThemeStore::new(auth.root()).scene(&id).is_none() {
+    if !ThemeStore::new(auth.root()).has_scene(&id) {
         return with_cors(generic_not_found(), &headers);
     }
     let (ticket, expires) = state.scenes.issue("scene", &id, &context, Instant::now());
@@ -298,7 +298,7 @@ pub(super) async fn scene<R: SessionReadModel>(
     State(state): State<HubState<R>>,
     Path((ticket, id)): Path<(String, String)>,
 ) -> Response {
-    scene_document(&state, &ticket, &id, false)
+    scene_document(&state, ticket, id, false).await
 }
 
 pub(super) async fn scene_wrapper<R: SessionReadModel>(
@@ -310,10 +310,10 @@ pub(super) async fn scene_wrapper<R: SessionReadModel>(
     if headers.get("sec-fetch-dest").and_then(|value| value.to_str().ok()) != Some("iframe") {
         return generic_not_found();
     }
-    scene_document(&state, &ticket, &id, true)
+    scene_document(&state, ticket, id, true).await
 }
 
-fn scene_document<R: SessionReadModel>(state: &HubState<R>, ticket: &str, id: &str, wrapper: bool) -> Response {
+async fn scene_document<R: SessionReadModel>(state: &HubState<R>, ticket: String, id: String, wrapper: bool) -> Response {
     let Some(held) = state.scenes.resolve(&ticket, Instant::now()).filter(|held| held.page == id) else {
         return generic_not_found();
     };
@@ -331,10 +331,16 @@ fn scene_document<R: SessionReadModel>(state: &HubState<R>, ticket: &str, id: &s
     let Ok(policy) = HeaderValue::from_str(&policy) else {
         return generic_not_found();
     };
-    let Some(html) = ThemeStore::new(auth.root()).scene(&id) else {
+    let store = ThemeStore::new(auth.root());
+    let html = if wrapper {
+        store.has_scene(&id).then(super::super::visual_pages::scene_wrapper)
+    } else {
+        tokio::task::spawn_blocking(move || store.scene(&id)).await.ok().flatten()
+    };
+    let Some(html) = html else {
         return generic_not_found();
     };
-    let mut response = if wrapper { super::super::visual_pages::scene_wrapper() } else { html }.into_response();
+    let mut response = html.into_response();
     let headers = response.headers_mut();
     headers.insert("content-type", HeaderValue::from_static("text/html; charset=utf-8"));
     headers.insert("content-disposition", HeaderValue::from_static("inline"));

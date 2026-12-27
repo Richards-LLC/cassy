@@ -30,6 +30,8 @@ export interface SolvedTheme {
   background?: Background | Record<"light" | "dark", Background>;
   /** One self-contained HTML document the hub serves to a sandboxed frame behind the panels (cas-0625). */
   scene?: string;
+  /** Only the opaque frame consumes the bundle. The controller needs its presence for load timing. */
+  hasSceneAssets?: boolean;
 }
 export type Choice = { colourway: Colourway } | { custom: SolvedTheme };
 export type LibrarySave = { status: "pending" } | { status: "saved"; name: string } | { status: "refused"; message: string };
@@ -94,6 +96,7 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
     ...(readParts === undefined ? {} : { parts: readParts }),
     ...(css === undefined ? {} : { css }),
     ...(scene === undefined ? {} : { scene }),
+    ...(isRecord(value.scene_assets) && Object.keys(value.scene_assets).length ? { hasSceneAssets: true } : {}),
     ...(readBackground === undefined ? {} : { background: readBackground }),
     solver: value.solver, name, light, dark, shadow,
     radius: { container: radii[0] as number, control: radii[1] as number, tag: radii[2] as number },
@@ -470,13 +473,13 @@ export class ThemeController {
     this.scene = undefined;
     this.scenePaused = false;
     if (!("custom" in applied.choice)) return setColourway(applied.choice.colourway);
-    const { background, motion, scene } = applied.choice.custom;
+    const { background, motion, scene, hasSceneAssets } = applied.choice.custom;
     setCustomTheme(themeProperties(applied.choice.custom), crossfade, themeLook(applied.choice.custom));
     if (scene !== undefined) {
       this.load(run, async hub => {
         const [url, { mountScene }] = await Promise.all([this.host.scene(hub, applied.id), import("./scene-layer")]);
         if (!url || this.lookRun !== run) return;
-        this.scene = mountScene(url, { still: motion.pace === "still", needsYou: this.sceneNeedsYou, onSuspend: () => { this.scene = undefined; this.scenePaused = true; this.emit(); } });
+        this.scene = mountScene(url, { still: motion.pace === "still", bundled: hasSceneAssets, needsYou: this.sceneNeedsYou, onSuspend: () => { this.scene = undefined; this.scenePaused = true; this.emit(); } });
       });
     }
     if (!background) return;

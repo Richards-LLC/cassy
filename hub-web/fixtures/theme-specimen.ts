@@ -20,15 +20,16 @@ export async function applyFixtureLook(root: HTMLElement, params: URLSearchParam
   const plain = params.get("look") === "plain";
   applyTheme(root, solved, plain);
   if (!plain && served.background) paintThemeBackground({ light: new URL("preview-background-light", window.location.href).href, dark: new URL("preview-background-dark", window.location.href).href });
-  if (!plain && typeof served.scene === "string") await paintSceneStill();
+  if (!plain && typeof served.scene === "string") await paintSceneStill(!!solved.hasSceneAssets);
   return solved;
 }
 
 /** The scene as Commander mounts it, told to hold still; the page waits for its first frame so the photograph has it. */
-async function paintSceneStill(): Promise<void> {
-  mountScene(new URL("preview-scene/wrapper", window.location.href).href, { still: true, onSuspend: () => undefined });
-  const frame = document.querySelector("iframe.scene-frame");
-  await new Promise<void>(resolve => { frame?.addEventListener("load", () => resolve(), { once: true }); window.setTimeout(resolve, 3000); });
+function paintSceneStill(bundled: boolean): Promise<void> {
+  return new Promise<void>(resolve => {
+    mountScene(new URL("preview-scene/wrapper", window.location.href).href, { still: true, bundled, onSuspend: resolve });
+    document.querySelector("iframe.scene-frame")?.addEventListener("load", () => resolve(), { once: true });
+  });
 }
 
 /**

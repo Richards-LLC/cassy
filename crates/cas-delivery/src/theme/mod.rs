@@ -9,6 +9,7 @@
 //! current choice, history and mood settings. The hub routes, the MCP `theme`
 //! tool and `cas theme` all call this module and nothing else.
 
+mod assets;
 pub mod capture;
 mod color;
 mod contrast;
@@ -272,11 +273,25 @@ pub struct ThemeSpec {
     /// `skin` that part's colours, fill, sprites and motion ([`skin`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parts: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
-    /// One self-contained HTML document of up to [`MAX_SCENE_BYTES`] bytes,
-    /// with inline script, SVG and canvas and `data:` assets only, which
-    /// Commander runs in a sandboxed frame behind its panels.
+    /// One offline HTML document of up to [`MAX_SCENE_BYTES`] bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<String>,
+    /// Local alternative to `scene`. Only the local preview reads this path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_file: Option<String>,
+    /// Flat names mapped to local paths, consumed by preview before solving.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scene_assets: BTreeMap<String, String>,
+}
+
+/// Verified content kept under `theme/assets/<id>` outside the scene source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneAsset {
+    /// The first 16 hex characters of the file's SHA-256.
+    pub id: String,
+    pub media_type: String,
+    pub bytes: usize,
 }
 
 /// A theme's background image, kept by the hub under `theme/images/<id>`.
@@ -313,6 +328,8 @@ pub struct SolvedTheme {
     pub parts: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scene_assets: BTreeMap<String, SceneAsset>,
 }
 
 impl SolvedTheme {

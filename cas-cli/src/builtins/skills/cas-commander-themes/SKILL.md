@@ -47,7 +47,9 @@ Cloud accepts up to 2,000 characters per description. See Spec bounds for the JS
 | `surface`, `parts` | optional knobs beyond colour, see Beyond colour. The vocabulary's `surface` entry lists every knob with its range and default, and every part |
 | `css` | up to 100,000 characters. It cannot load a file: no `@import`, `image-set()` or `src()`, no backslash escape outside a string, and `url()` only for `#id` or a `data:` image |
 | `background_image` | absolute path on this machine of a still PNG, JPEG or WebP, up to 16 MB, or `{"light": path, "dark": path}` for a different still in each scheme. It needs `css`, which shows the current scheme's still as `var(--theme-background-image)` |
-| `scene` | one self-contained HTML document, up to 100,000 bytes locally. To save to the team library, keep the scene at or below 32 KiB including inline assets and the whole JSON spec at or below 64 KiB. The scene runs in a sandboxed frame behind the panels: no network, no Commander access. It shows only where your `css` made a panel translucent. See Paint a live scene; the vocabulary's `scene` entry has the same messages and rails, and `example_with_scene` and `example_with_weather` are working ones |
+| `scene` | One inline HTML document up to 100,000 bytes locally. The team library accepts 32 KiB of scene HTML including inline assets and 64 KiB for the whole JSON spec. See Paint a live scene. |
+| `scene_file` | Instead of `scene`, provide the absolute path of a UTF-8 `.html` or `.htm` file within the project's write roots. The same byte limits apply. |
+| `scene_assets` | With either form of scene, map up to 32 flat names to absolute file paths within those roots, 16 MiB total. Use 1–64 ASCII letters, digits, dots, underscores or dashes. Avoid `.` and any `..` sequence. Supported files include still PNG, JPEG, WebP and AVIF images, KTX2 textures, GLB models, JSON, binary geometry (`.bin`) and WOFF2 fonts. Bundles stay local. |
 
 ## Beyond colour
 
@@ -116,7 +118,38 @@ Preview measures every line of text on the rendered page, with and without your 
 
 ## Paint a live scene
 
-For people, things and weather that move, give the spec a `scene`: one HTML document drawn behind the panels. Copy the nearer of the vocabulary's two working scenes and change the picture, not the plumbing: `example_with_scene` is SVG moved by CSS transform (zero script cost), `example_with_weather` is a canvas (reports honest `work`). Both ship the `css` that opens the panels, because a scene shows only where a panel is translucent.
+Give the spec a `scene` or `scene_file`. Copy the vocabulary's `example_with_scene` for SVG with CSS motion or `example_with_weather` for a canvas that measures drawing time. Keep the message handling and the `css` that makes panels translucent so the scene shows through.
+
+For a scene on disk, add these fields to your theme spec with your own paths.
+
+```json
+{
+  "scene_file": "/project/reef.html",
+  "scene_assets": {
+    "reef.png": "/project/textures/reef.png",
+    "mesh.bin": "/project/models/fins.bin"
+  }
+}
+```
+
+Write each `.bin` geometry file with an eight-byte header. Start with hex `89 47 45 4F`, then write the nonzero payload length as an unsigned 32-bit little-endian integer, then exactly that many bytes. The header counts toward 16 MiB. For example, to package six unsigned coordinates in Python, run this in the models directory.
+
+```python
+from pathlib import Path
+
+payload = bytes([32, 32, 96, 32, 32, 96])
+Path("fins.bin").write_bytes(b"\x89GEO" + len(payload).to_bytes(4, "little") + payload)
+```
+
+Preview copies the files. Preview again after editing them. In both preview and Commander, your first script can read each verified file by name from `window.sceneAssets`. Its `bytes` are a `Uint8Array`. For `.bin`, the array holds just the payload, so `mesh[0]` below is the first coordinate. In an async function, decode the image in memory and read the geometry directly.
+
+```js
+const { bytes, mediaType } = window.sceneAssets["reef.png"];
+const texture = await createImageBitmap(new Blob([bytes], { type: mediaType }));
+const mesh = window.sceneAssets["mesh.bin"].bytes;
+```
+
+Use the image and mesh in your draw function. The scene has no file paths, asset URLs or network access.
 
 | Rail | The contract | Enforced in |
 | --- | --- | --- |
@@ -124,10 +157,11 @@ For people, things and weather that move, give the spec a `scene`: one HTML docu
 | Sandbox | Scripts only: no network, storage, Commander access or popups. Only `data:` images and fonts load; no top navigation. A static trusted wrapper blocks navigation outside the exact scene ticket route; the inner frame stays opaque | `visual_pages.rs` (`scene_csp`), `scene-layer.ts` |
 | Channel | Accept one `{scene: "hello", version: 1}` only from `parent` with exactly one transferred port, then remove the window listener. State, signals and ping/pong use that port only | `scene-layer.ts` |
 | Time | `{scene: "signal", version: 1, type: "time-of-day", bucket}` where bucket is morning, afternoon, evening or night. Activity has two further fixed v1 shapes: `type: "merge-landed"` with no fields, and `type: "needs-you", count` (nonnegative integer). No names, ids or free text are sent | `scene-layer.ts` |
-| State | `{scene: "state", still, lite, paused, dark}` on load and on every change. Be a still frame until it arrives | `scene-layer.ts` |
+| State | `{scene: "state", still, lite, paused, dark, ambient}` on load and on every change. Be a still frame until it arrives | `scene-layer.ts` |
 | Still | Reduced motion, or pace `still`: draw one frame and run no timer or animation. Previews photograph this frame, so it must paint at once, not on the first animation frame | `scene-layer.ts`, `capture.rs` |
 | Lite | Phone width: draw less (fewer things, about 30 fps, pixel ratio 1) | `viewport.ts` |
 | Paused | Hidden tab: stop | `scene-layer.ts` |
+| Ambient | `true` in Tank Mode when Commander hides the panels. The same motion and frame budgets apply. | `scene-layer.ts` |
 | Heartbeat | Answer each ping (every second) with `{scene: "pong", frames, work}`: frames drawn and ms spent drawing since your last pong, finite numbers of 0 or more. Silent for 3 seconds: removed | `scene-layer.ts` |
 | Budget | Over a quarter of the time between pongs, or over 8 ms a frame, for 3 pongs in a row: removed. CSS transform and opacity animation costs no script, so it reports 0 | `scene-layer.ts` |
 
@@ -155,7 +189,7 @@ A removed scene leaves the header saying "scene paused"; Revert drops it too. Pr
     const port = event.ports[0];
     port.onmessage = ({ data: m }) => {
       if (m?.scene === "state") {
-        for (const k of ["still", "lite", "paused", "dark"]) root.classList.toggle(k, !!m[k]);
+        for (const k of ["still", "lite", "paused", "dark", "ambient"]) root.classList.toggle(k, !!m[k]);
         root.classList.add("ready");
       } else if (m?.scene === "ping") {
         port.postMessage({ scene: "pong", frames: 0, work: 0 }); // canvas: count frames, time your draw

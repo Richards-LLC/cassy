@@ -191,8 +191,9 @@ it("names an operator's pick \"you\" in the header chip and an unset look \"defa
 it("puts a theme's scene behind the panels, and any other look, Revert included, takes it away", async () => {
   const channels = stubSceneChannels();
   const dusk = applied("dusk", "#222222", LATE);
-  Object.assign((dusk.choice as { custom: SolvedTheme }).custom, { scene: "<!doctype html><title>dusk</title>" });
-  expect(parseThemeState(hubState(1, dusk))?.current?.choice).toMatchObject({ custom: { scene: "<!doctype html><title>dusk</title>" } });
+  const scene = "<!doctype html><title>dusk</title>";
+  Object.assign((dusk.choice as { custom: SolvedTheme }).custom, { scene, scene_assets: { mesh: { id: "1234567890abcdef", media_type: "application/octet-stream", bytes: 14 } } });
+  expect(parseThemeState(hubState(1, dusk))?.current?.choice).toMatchObject({ custom: { scene, hasSceneAssets: true } });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   const { host, calls } = fakeHost({ a: hubState(1, dusk) });
   const themes = new ThemeController(host);

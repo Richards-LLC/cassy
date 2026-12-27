@@ -213,7 +213,7 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
                     Ok((bytes, background.media_type.clone()))
                 })?);
             }
-            served.scene = theme.scene.clone().map(String::into_bytes);
+            served.scene = scene_bytes(previews_dir, theme)?;
             "theme=served".to_owned()
         }
     };
@@ -578,6 +578,13 @@ fn playwright_headless_shell(root: &Path) -> Option<PathBuf> {
             ["chrome-headless-shell", "headless_shell"].iter().map(|name| platform.path().join(name)).find(|binary| binary.is_file())
         })
     })
+}
+
+/// The opaque specimen frame reads from the same store as the live scene.
+pub fn scene_bytes(previews_dir: &Path, theme: &super::SolvedTheme) -> Result<Option<Vec<u8>>, CapturesUnavailable> {
+    super::assets::document(previews_dir.parent().unwrap_or(previews_dir), theme)
+        .map_err(|error| unavailable(error.to_string(), "preview the spec again with its scene assets"))
+        .map(|html| html.map(String::into_bytes))
 }
 
 pub struct Served {

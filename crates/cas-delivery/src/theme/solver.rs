@@ -107,6 +107,7 @@ pub(super) fn solve_with(spec: &ThemeSpec, table: &ContrastTable) -> Result<Solv
             surface: spec.surface.clone(),
             parts: spec.parts.clone(),
             scene: spec.scene.clone(),
+            scene_assets: Default::default(),
         },
         report,
     })
@@ -131,6 +132,7 @@ fn background_needs_css() -> Refusal {
 }
 
 fn validate(spec: &ThemeSpec) -> Result<SeedColours, Refusal> {
+    super::assets::require_resolved(spec)?;
     let length = spec.name.chars().count();
     if !(1..=40).contains(&length) || spec.name.chars().any(char::is_control) {
         return Err(out_of_bounds("name must be 1 to 40 characters on one line".into()));

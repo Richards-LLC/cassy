@@ -29,6 +29,8 @@ fn spec(canvas: &str, accent: &str) -> ThemeSpec {
         surface: Default::default(),
         parts: Default::default(),
         scene: None,
+        scene_file: None,
+        scene_assets: Default::default(),
     }
 }
 

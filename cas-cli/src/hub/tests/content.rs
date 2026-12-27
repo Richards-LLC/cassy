@@ -5,16 +5,47 @@ use super::*;
 /// origin alone, and closes when the minting device is revoked.
 #[tokio::test]
 async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
-    use crate::theme::store::{Author, Intent, ThemeChoice, ThemeStore};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::Digest;
+    use crate::theme::capture::{Served, Shots, SpecimenServer, scene_bytes};
+    use crate::theme::ops::{SetRequest, Themes};
+    use crate::theme::store::{Author, Intent, RevertTo, ThemeChoice, ThemeStore};
     let f = ops_fixture([Scope::MachineRead].into_iter().collect());
-    let spec: crate::theme::ThemeSpec = serde_json::from_value(serde_json::json!({
+    let project = f.cas_dir.parent().unwrap();
+    let source = "<!doctype html><title>scene</title><script>window.ready = window.sceneAssets['mesh.bin'].bytes[1]</script>";
+    let texture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC";
+    let mesh = b"\x89GEO\x0c\0\0\0\0\x2a\xff</script>";
+    for (file, bytes) in [("reef.html", source.as_bytes()), ("tex.png", &STANDARD.decode(texture).unwrap()), ("buffer.bin", mesh)] {
+        std::fs::write(project.join(file), bytes).unwrap();
+    }
+    let spec = serde_json::json!({
         "name": "Gusts", "seeds": {"canvas": "#E4EBF1", "accent": "#2F6A9A"},
-        "scene": "<!doctype html><title>scene</title>",
-    })).unwrap();
-    let theme = crate::theme::solve(&spec).unwrap().theme;
-    let id = ThemeChoice::Custom(theme.clone()).id();
+        "scene_file": project.join("reef.html"),
+        "scene_assets": {"reef.png": project.join("tex.png"), "mesh.bin": project.join("buffer.bin")},
+    });
+    let themes = Themes::new(&f.hub_root).in_project(&f.cas_dir);
+    let mut specimen = String::new();
+    let preview = themes.preview_with(spec, chrono::Utc::now(), |dir, choice| {
+        let ThemeChoice::Custom(theme) = choice else { unreachable!() };
+        let server = SpecimenServer::start(Served {
+            assets: |_| None, theme: None, background: None, scene: scene_bytes(dir, theme)?,
+        }).unwrap();
+        let url = format!("http://{}/commander/preview-scene", server.addr);
+        specimen = ureq::get(&format!("{url}/scene")).call().unwrap().into_string().unwrap();
+        assert!(matches!(ureq::get(&format!("{url}/assets/reef.png")).call(), Err(ureq::Error::Status(404, _))));
+        Ok(Shots { captures: vec![], unreadable: vec![] })
+    }).unwrap();
+    let id = preview.preview_id;
+    assert_eq!(preview.theme.scene.as_deref(), Some(source));
+    let report = std::fs::read_to_string(&preview.report_path).unwrap();
+    assert!(!report.contains(&*project.to_string_lossy()) && !report.contains(texture));
+    assert!(themes.library_spec(Some(&id)).is_err());
+    for file in ["reef.html", "tex.png", "buffer.bin"] {
+        std::fs::remove_file(project.join(file)).unwrap();
+    }
+    let request = || SetRequest { preview_id: Some(id.clone()), intent: Some("requested".into()), ..Default::default() };
+    themes.set(Author::operator(), request(), chrono::Utc::now()).unwrap();
     let store = ThemeStore::new(&f.hub_root);
-    store.set(ThemeChoice::Custom(theme), Author::operator(), Intent::Manual, chrono::Utc::now()).unwrap();
     // The scene's theme is now history, not current; a colourway has no scene.
     store.set(ThemeChoice::Colourway("moss".into()), Author::operator(), Intent::Manual, chrono::Utc::now()).unwrap();
     let colourway = ThemeChoice::Colourway("moss".into()).id();
@@ -53,7 +84,11 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     assert!(headers["cache-control"].to_str().unwrap().contains("no-store"));
     assert!(!headers.contains_key("x-frame-options"), "frame-ancestors replaces DENY for the minting origin");
     assert!(!headers.contains_key("access-control-allow-origin"), "no origin may read a scene by script");
-    assert_eq!(to_bytes(response.into_body(), usize::MAX).await.unwrap(), b"<!doctype html><title>scene</title>".as_slice());
+    let live = String::from_utf8(to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    assert_eq!(live, specimen);
+    assert!(live.contains(texture) && live.contains(&STANDARD.encode(mesh)) && !live.contains(&*project.to_string_lossy()));
+    assert!(live.find("window.sceneAssets =").unwrap() < live.find("window.ready").unwrap());
+    assert_eq!(get(url.replace("wrapper", "assets/reef.png")).await.unwrap().status(), StatusCode::NOT_FOUND);
 
     // The ticket opens that scene alone, and no visual-reply page.
     for path in [url.replace(&id, "0000000000000000"), url.replace(&id, &colourway), url.replace("/v1/scenes/", "/v1/pages/"), format!("/v1/scenes/not-a-ticket/{id}/wrapper"), format!("/v1/scenes/not-a-ticket/{id}/scene")] {
@@ -61,6 +96,26 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         assert_eq!(response.headers()["x-frame-options"], "DENY", "{path}");
     }
+
+    // Replacements of exactly the same size and missing content both fail
+    // closed. Revert reuses the checked copy even after source deletion.
+    let asset = &preview.theme.scene_assets["mesh.bin"];
+    assert_eq!(asset.bytes, mesh.len());
+    assert_eq!(asset.id, &format!("{:x}", sha2::Sha256::digest(mesh))[..16]);
+    let kept = store.dir().join("assets").join(&asset.id);
+    assert_eq!(std::fs::read(&kept).unwrap(), mesh);
+    let mut changed = *mesh;
+    changed[9] = 0;
+    std::fs::write(&kept, changed).unwrap();
+    assert_eq!(get(scene_url.clone()).await.unwrap().status(), StatusCode::NOT_FOUND);
+    assert!(themes.set(Author::operator(), request(), chrono::Utc::now()).is_err());
+    std::fs::remove_file(&kept).unwrap();
+    let revert = || store.revert(RevertTo::Previous, Author::operator(), chrono::Utc::now());
+    assert!(revert().is_err());
+    assert_eq!(store.read().unwrap().current.unwrap().id, colourway);
+    std::fs::write(&kept, mesh).unwrap();
+    assert_eq!(revert().unwrap().current.unwrap().id, id);
+    assert_eq!(store.scene(&id).unwrap(), specimen);
 
     // Revoking the minting device closes the scene it opened.
     f.auth.revoke_device(&f.device_id, chrono::Utc::now()).unwrap();

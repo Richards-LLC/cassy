@@ -67,7 +67,9 @@ it("fills each team theme's frame with its picture for the scheme on screen and 
   asked[1]!.answer(undefined);
   await vi.waitFor(() => expect(asked).toHaveLength(3));
   asked[2]!.answer(new Blob(["<p>"], { type: "text/html" }));
-  await vi.waitFor(() => expect(card("Rose").closest("dialog")!.querySelectorAll(".appearance-thumb img")).toHaveLength(1));
+  // The refused answer settles without a trace on screen, so let the sheet finish reading it.
+  await new Promise(resolve => setTimeout(resolve));
+  expect(card("Rose").closest("dialog")!.querySelectorAll(".appearance-thumb img")).toHaveLength(1);
   expect(asked.map(({ name }) => name)).toEqual(["Rose", "Bare", "Page"]);
 
   // Dark is another picture; coming back to light asks for nothing it already settled.

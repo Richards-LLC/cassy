@@ -390,16 +390,17 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 29. Foreign window and port pongs cannot keep a silent scene alive — the watchdog removes the frame despite forged telemetry
 30. The look control offers Tank Mode while a scene plays — a Tank Mode button that names its shortcut sits in the look control, beside a draft in the composer
 31. Ctrl+Alt+A hides Commander and the scene has the whole page — the app fades out and goes inert, the scene is told `ambient`, the exit button takes focus and the draft is kept
-32. A held key wakes Commander once, with the draft and focus where they were — the key that wakes it types and sends nothing, however long it is held
-33. The look control starts it and a double-click wakes without pressing what is under it — both clicks over Send are spent on waking, the draft is not sent and focus returns to the Tank Mode button
+32. A held key wakes Commander once, with the draft and focus where they were — the key that wakes it types and sends nothing, however long it is held and whatever other key is pressed meanwhile
+33. The look control starts it and a double-click wakes without pressing what is under it — both clicks over Send, and then over another conversation's row, are spent on waking: the draft is not sent, no other conversation opens and focus returns to the Tank Mode button
 34. Idle time chosen in Appearance starts it — off until chosen, then one minute without input hides Commander
 35. A new request wakes Commander onto it — focus lands on the request's Needs you shortcut
-36. A request already waiting stays in sight and idle never hides it — the exit button carries the count for as long as the request waits
-37. A request that takes another's place wakes Commander with the count unchanged — one history page settles the waiting request and opens another, and focus lands on its shortcut
+36. A request already waiting stays in sight and idle never hides it — the exit button carries the count for as long as the request waits, also when a search has taken the Needs you section off the list
+37. A request that takes another's place wakes Commander with the count unchanged — one history page settles the waiting request and opens another, the search that hid it is cleared and focus lands on its shortcut
 38. Another conversation's request wakes Commander onto its own shortcut — focus lands on the conversation that asked, not on the first one waiting, and the search that hid it is cleared
 39. On a phone a request leaves another conversation's thread for its shortcut — the open thread gives way to the list and focus lands on the asking conversation's shortcut
-40. On a phone a tap wakes it and reduced motion drops the fade — the scene stands still and focus returns to the Tank Mode button
-41. Losing the scene wakes Commander and Tank Mode is no longer offered — forced colours turned on mid-mode and an agent's theme without a scene each bring the panels back, and Ctrl+Alt+A does nothing
+40. On a phone the open conversation's request lands on its thread, or on its shortcut when Team hides the thread — with the thread in view it takes focus and the conversation stays open; behind Team the phone goes back to the list, focus lands on the asking shortcut and the draft is kept
+41. On a phone a tap wakes it and reduced motion drops the fade — the scene stands still and focus returns to the Tank Mode button
+42. Losing the scene wakes Commander and Tank Mode is no longer offered — forced colours turned on mid-mode and an agent's theme without a scene each bring the panels back, and Ctrl+Alt+A does nothing
 
 #### Expected experience
 

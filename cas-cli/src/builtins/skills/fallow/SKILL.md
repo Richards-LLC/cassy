@@ -1,72 +1,57 @@
 ---
 name: fallow
-description: Use when analyzing a JavaScript or TypeScript codebase for unused code, duplicates, circular dependencies, complexity, boundaries, feature flags, or runtime coverage.
+description: Use when analyzing JavaScript or TypeScript for dead code, unused dependencies, duplication, architecture, complexity, CSS drift, weak tests, or PR risk with Fallow. Route Rust workspace analysis to cargo-fallow.
 license: MIT
 metadata:
   managed_by: cas
   author: Bart Waardenburg
-  version: 1.0.0
+  version: 1.4.365
   homepage: https://docs.fallow.tools
   upstream: https://github.com/fallow-rs/fallow-skills
 ---
 
-# Fallow: codebase intelligence for JavaScript and TypeScript
+# Fallow
+
+This skill targets Fallow 4.1.0 and adapts [fallow-skills v1.4.365](https://github.com/fallow-rs/fallow-skills/tree/v1.4.365) for Cassy.
 
 ## Procedure
 
-1. Run the smallest relevant analysis with
-   `--format json --quiet 2>/dev/null; echo "exit=$?"`, then parse the JSON
-   before deciding what to change. Exit 0 or 1 is a finished analysis (1 means
-   findings). Any other exit code, empty stdout, or `"error": true` in the JSON
-   is a failure: stop and investigate, never report it as a clean result.
-2. Review findings against imports, entry points, and runtime evidence. Use
-   `fix --dry-run` before `fix --yes`; keep a human in the loop for deletions.
-3. Report the command, finding counts, remaining uncertainties, and any
-   suppression or follow-up needed. The analysis is complete when its JSON was
-   parsed and the result is summarized.
+1. Run `fallow --version` and choose the smallest relevant analysis from the
+   [CLI reference](references/cli-reference.md). If given `$ARGUMENTS`, use it
+   as the project `--root` or the command target. For a Rust workspace, use
+   `cargo fallow` from the `cargo-fallow` package.
+2. Run analyses with `--format json --quiet`, keeping stderr and the exit
+   status separate from JSON stdout. In v4, inspect `kind`, `protocol_version`
+   and `schema_version`. Read `findings` by rule and `summary.by_rule` for
+   counts on the relevant report or section.
+3. Check `gate_outcomes` even when there is valid JSON. Exit 0 means no
+   enforced gate failed, 1 means a gate failed, and 2 means the tool could
+   not complete the requested analysis. Use `--report-only` for an advisory
+   run that retains gate outcomes without enforcing them.
+4. Verify findings against entry points, consumers and runtime evidence.
+   Add `--type-aware` for exact TypeScript symbol use or impact. Use
+   `tsc --noEmit` for compiler diagnostics. Keep findings with incomplete
+   checker evidence open.
+5. Preview supported edits with `fallow fix --dry-run`. Apply the approved
+   plan with `fallow fix --plan <file>` using the same scope and policy flags.
+   Report the command, counts, gate outcome and unresolved findings.
 
-## When NOT to Use
+## Cassy-managed files
 
-- Runtime error analysis or debugging
-- Type checking (use `tsc` for that)
-- Linting style or formatting issues (use ESLint, Biome, Prettier)
-- Security vulnerability scanning
-- Bundle size analysis
-- Projects that are not JavaScript or TypeScript
+Never run `fallow setup-hooks` or `fallow agent install`, including their
+`fallow setup hooks` and `fallow setup agent` install forms. These can
+overwrite or conflict with Cassy's hooks, skills and AGENTS.md guidance.
 
-## Prerequisites
+## MCP
 
-Fallow must be installed. If not available, install it:
-
-```bash
-npm install -g fallow          # prebuilt binaries (fastest)
-# or
-npx fallow dead-code --format json --quiet 2>/dev/null; echo "exit=$?" # run without installing
-# or
-cargo install fallow-cli        # build from source
-```
-
-## Agent Rules
-
-1. **Always use `--format json --quiet 2>/dev/null`** for machine-readable output. The `2>/dev/null` discards stderr so progress messages and threshold warnings don't corrupt the JSON on stdout. Never use `2>&1`
-2. **Preserve and read the exit status:** end every fallow command with `; echo "exit=$?"`, never `|| true`. The echo keeps a findings exit (1) from cancelling parallel Bash commands while still printing the code. `|| true` forces status 0, so a missing binary or a failed `npx` looks like a clean pass. Exit 0 and 1 are finished analyses; anything else, or `"error": true` in the JSON, is a failure
-3. **Always `--dry-run` before `fix`**, then `fix --yes` to apply
-4. **All output paths are relative** to the project root
-5. **Never run `fallow watch`**. It is interactive and never exits
-6. **Never run `fallow setup-hooks` or `fallow agent install`**. They write their own skill, hooks and `AGENTS.md` block into the project, which collide with Cassy-managed files
+The v4 `fallow-mcp` server exposes 15 tools. When connected, use typed
+`analyze`, `audit`, `inspect` or `trace` for individual queries. Use
+`code_execute` to compose read-only calls in sandboxed JavaScript. Read
+`structuredContent`, `exit_code` and `gate_outcomes`. Discover the full
+catalogue via `fallow://tools`.
 
 ## References
 
-- [CLI Reference](references/cli-reference.md): how to read the live command, flag, exit-code and MCP-tool reference from the installed binary
-- [Gotchas](references/gotchas.md): common pitfalls, edge cases, and correct usage patterns
-- [Patterns](references/patterns.md): workflow recipes for CI, monorepos, migration, and incremental adoption
-
-## Common Workflows
-
-### Audit a project for all dead code
-
-Parse the JSON output. It contains arrays for each issue type (`unused_files`, `unused_exports`, `unused_types`, `unused_dependencies`, etc.) plus `total_issues` and `elapsed_ms` metadata. Each issue object includes an `actions` array with structured fix suggestions (action type, `auto_fixable` flag, description, and optional suppression comment). For dependency findings, a non-empty `used_in_workspaces` array means the package is imported elsewhere in the monorepo; treat it as a workspace placement issue and do not auto-remove it.
-
-## Instructions
-
-If `$ARGUMENTS` is provided, use it as the `--root` path or pass it as the target for the appropriate fallow command.
+- [CLI reference](references/cli-reference.md) for command and rule selection.
+- [Gotchas](references/gotchas.md) for version differences and evidence gaps.
+- [Patterns](references/patterns.md) for audit, fix and monorepo workflows.

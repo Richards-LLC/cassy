@@ -90,57 +90,6 @@ async fn sibling_safety_block_does_not_hide_distinct_scope_cas_8bcb() {
 }
 
 #[tokio::test]
-async fn task_mutations_warn_only_when_acceptance_proof_needs_a_later_stage() {
-    let mut env = TestEnvGuard::temp_home();
-    env.set("CAS_SESSION_ID", "acceptance-proof-timing-test");
-    let temp = TempDir::new().unwrap();
-    let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
-    let store = core.open_task_store().unwrap();
-    let delayed = "Before merging, require a one-hour post-deploy measurement of p95 latency.";
-    let observable = "Collect p95 latency after deployment to staging. \
-                          Measure production latency after deployment as a follow-up.";
-    let assert_advisory = |result: CallToolResult, expected| {
-        assert_ne!(result.is_error, Some(true));
-        let response = text(result);
-        assert_eq!(
-            crate::gates::codes_in(&response).contains(&"N-108"),
-            expected,
-            "{response}"
-        );
-    };
-
-    for (title, initial, replacement, warns_on_create) in [
-        ("Measure checkout latency", delayed, observable, true),
-        ("Check search performance", observable, delayed, false),
-    ] {
-        let mut request = plain_task_request(title);
-        request.acceptance_criteria = Some(initial.into());
-        assert_advisory(
-            core.cas_task_create(Parameters(request)).await.unwrap(),
-            warns_on_create,
-        );
-        let id = store.list(None).unwrap().into_iter().find(|task| task.title == title).unwrap().id;
-
-        let request = serde_json::from_value(serde_json::json!({
-            "id": id, "acceptance_criteria": replacement,
-        })).unwrap();
-        assert_advisory(
-            core.cas_task_update(Parameters(request)).await.unwrap(),
-            !warns_on_create,
-        );
-        assert_advisory(
-            core.cas_task_start(Parameters(IdRequest { id: id.clone() })).await.unwrap(),
-            !warns_on_create,
-        );
-
-        let saved = store.get(&id).unwrap();
-        assert_eq!(saved.acceptance_criteria, replacement);
-        assert_eq!(saved.status, TaskStatus::InProgress);
-        assert_eq!(crate::gates::codes_in(&saved.notes).contains(&"N-108"), !warns_on_create);
-    }
-}
-
-#[tokio::test]
 async fn create_supervisor_assignee_skips_worker_staleness_cas_9197() {
     use cas_types::{Agent, AgentRole};
 

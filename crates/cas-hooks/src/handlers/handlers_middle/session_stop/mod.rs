@@ -582,7 +582,6 @@ pub fn emit_worker_final_git_state(
 /// - Summarizes session activities
 /// - Preserves architectural decisions
 /// - Captures unresolved issues for future sessions
-mod reply_evidence;
 mod stop_flow;
 
 pub use stop_flow::handle_stop;

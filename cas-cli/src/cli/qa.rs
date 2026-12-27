@@ -453,7 +453,6 @@ pub fn execute(command: &QaCommand, cli: &Cli, cas_root: Option<&Path>) -> Resul
                 }
                 return Ok(());
             }
-            // cas-4b33: the lane lint's diff-scoped upkeep (formerly park G-49).
             let upkeep = base
                 .as_deref()
                 .map(|base| crate::qa_upkeep::for_diff(&project_root, &qa, base, "HEAD"))
@@ -557,14 +556,12 @@ pub fn execute(command: &QaCommand, cli: &Cli, cas_root: Option<&Path>) -> Resul
                     println!("UPKEEP {} {}:\n{}", finding.gate, finding.title, finding.detail);
                 }
                 if upkeep.refuses() {
-                    println!("FIX: own each new surface file (owner glob, owner group or ignore) and repair the registry problems this diff caused");
+                    println!("FIX: repair the registry problems this diff caused");
                 }
             }
-            // gate[G-49 lane-lint]: Registry upkeep (journey registry and unowned user-facing files)
             anyhow::ensure!(
                 report.problems.is_empty() && !upkeep.as_ref().is_some_and(|u| u.refuses()),
-                "{}",
-                crate::gates::tag("G-49", "fix the registry problems, then rerun: cas qa journeys --check")
+                "fix the registry problems, then rerun: cas qa journeys --check"
             );
             Ok(())
         }

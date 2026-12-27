@@ -698,8 +698,6 @@ impl CasCore {
                 ))
                 .unwrap_or_default()
             + default_target_warning.as_deref().unwrap_or_default()
-            + &crate::task_assignment::test_policy_note(&task.acceptance_criteria)
-            + &crate::task_assignment::acceptance_proof_warning(&task.acceptance_criteria)
             + &issue_hint_note;
 
         if let Ok(search) = self.open_search_index() {
@@ -2582,7 +2580,6 @@ impl CasCore {
         }
 
         let repair_brief = repair_review.as_deref().map(super::repeat_review::mismatch_brief).unwrap_or_default();
-        let acceptance_proof_warning = crate::task_assignment::acceptance_proof_warning(&task.acceptance_criteria);
         if brief {
             use super::query::{
                 ReadClipping, TASK_PAGE_LIMIT, task_execution_state, task_read_target, task_scope,
@@ -2592,7 +2589,7 @@ impl CasCore {
             // Save start-only instructions before budgeting; full show cannot
             // otherwise recover warnings computed only during this start.
             let advisory = format!(
-                "{source_readback}{peer_notes}{repair_brief}{acceptance_proof_warning}{}{}{}{}{}",
+                "{source_readback}{peer_notes}{repair_brief}{}{}{}{}{}",
                 blocker_warning,
                 reused_factory_branch_reset.as_deref().unwrap_or_default(),
                 unanchored_warning.unwrap_or_default(),
@@ -2709,7 +2706,7 @@ impl CasCore {
         };
 
         Ok(Self::success(format!(
-            "Started task: {} - {}\nDelivery mode: {}{}{}{repair_brief}{acceptance_proof_warning}{}{}{}{}{}{}{}{}{}{}{}",
+            "Started task: {} - {}\nDelivery mode: {}{}{}{repair_brief}{}{}{}{}{}{}{}{}{}{}{}",
             req.id,
             task.title,
             task.delivery_mode,

@@ -1,5 +1,5 @@
 //! Shared park-gate helpers: delivery snapshots, scoped decision escapes and
-//! the epic escape count. Journey registry upkeep (G-49) runs as the lane lint
+//! the epic escape count. Journey registry upkeep runs as the lane lint
 //! (`scripts/doc-fragments.py check`, cas-4b33).
 use super::*;
 use crate::config::RegistryEnforcement;

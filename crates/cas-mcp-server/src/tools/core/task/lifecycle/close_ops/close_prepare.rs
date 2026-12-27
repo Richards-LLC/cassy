@@ -1755,7 +1755,7 @@ impl CasCore {
                 close_notes.record(&mut task, &note);
                 registry_upkeep_notices.push(note);
             }
-            // cas-4b33: journey registry upkeep (G-49) runs as the lane lint
+            // cas-4b33: journey registry upkeep runs as the lane lint
             // and CODEMAP/PRODUCT_OVERVIEW are regenerated at release prep, so
             // park no longer re-judges shared docs (G-50 removed).
             // cas-5d07: a report reaches the operator only as the report the

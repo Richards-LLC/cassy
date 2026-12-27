@@ -562,10 +562,6 @@ fn run_full_update(
         !interactive,
         || {
             let outcome = binary()?;
-            // After a swap the hub follows the installed binary's refresh,
-            // as it always has (cas-91ba). A phase that could not hold its
-            // output (it may prompt) still holds the hub's, which its
-            // findings already say (cas-70a8).
             let (hub_restart, hub_output) = match outcome.pending_post_swap {
                 Some(_) => (None, String::new()),
                 None => {
@@ -615,8 +611,6 @@ fn run_full_update(
     )
     .map(|(outcome, hub_restart, _)| (outcome, hub_restart))?;
 
-    // cas-91ba: after a swap the installed binary runs the remaining phases
-    // itself, on this terminal, as phase 2 of this run.
     if let Some(pending) = &outcome.pending_post_swap {
         post_swap(pending)?;
         let (restart, output) = capture_phase(!cli.json, || hub(&outcome.version));
@@ -719,13 +713,6 @@ fn binary_phase_remainder(
         .collect()
 }
 
-/// One receipt for the whole `cas update` run (cas-91ba).
-///
-/// The binary phase and the refresh phase used to print two separate JSON
-/// documents, and after the swap the refresh document came from the pre-update
-/// image. Merging the installed binary's refresh receipt into the binary
-/// receipt keeps a single document whose `refresh_binary_version` states which
-/// image actually ran the phases.
 fn combined_update_receipt(
     version: &str,
     updated: bool,
@@ -1337,9 +1324,6 @@ fn render_project_phase_details(
     strip_repeated_warning_lines(&selected, warnings, project, verbose, true)
 }
 
-/// The human receipt. "N failed" counts projects, as "N projects refreshed"
-/// does; the user-level store is host state and is named on its own
-/// (cas-06b0). `--json` keeps its own counts.
 fn update_banner_text(report: &RefreshReport) -> String {
     let user = if report.user_level_failed {
         " · user-level store failed"
@@ -1365,12 +1349,6 @@ fn update_banner_text(report: &RefreshReport) -> String {
     )
 }
 
-/// The receipt laid out for `width` cells (cas-70a8). The count grammar
-/// scripts grep (`Cassy X · N projects refreshed · F failed`) always stays on
-/// one line. The elapsed time is never left alone on a line: when the full
-/// receipt does not fit, it goes beside the counts if there is room and is
-/// otherwise dropped, because the phase line above already shows it. The
-/// user-level store and skipped counts follow on their own line.
 fn receipt_lines(report: &RefreshReport, width: usize) -> Vec<String> {
     let full = update_banner_text(report);
     if full.chars().count() <= width {
@@ -1404,9 +1382,6 @@ fn receipt_lines(report: &RefreshReport, width: usize) -> Vec<String> {
         .collect()
 }
 
-/// One exit reason from its clauses: on one line when it fits beside the
-/// error mark in 80 columns, otherwise one clause per line under the first
-/// (cas-06b0), so a terminal never wraps it mid-clause.
 fn exit_reason(clauses: &[String]) -> String {
     // `[ERROR] ` is the widest mark the error renderer puts before it.
     const LINE: usize = 80 - "[ERROR] ".len();
@@ -1435,10 +1410,6 @@ fn capture_phase<T>(enabled: bool, operation: impl FnOnce() -> T) -> (T, String)
     (operation(), String::new())
 }
 
-/// One phase's output, split for `--json` (cas-be05): every captured line
-/// that is a JSON object is a document the phase printed, nested into the
-/// one final receipt; every other line is a diagnostic and goes to stderr,
-/// so none is lost and none reaches stdout. Human mode keeps the text.
 fn capture_phase_documents<T: UncapturedPhase>(
     cli: &Cli,
     operation: impl FnOnce() -> T,
@@ -1748,10 +1719,6 @@ fn print_sweep(fmt: &mut Formatter<'_>, report: &RefreshReport, verbose: bool) -
     Ok(())
 }
 
-/// The machine-readable refresh receipt.
-///
-/// Split out of the printer so the shape is testable, and so the post-swap
-/// child and the in-process path emit exactly the same document (cas-91ba).
 fn project_refresh_receipt_json(
     receipts: &[ProjectRefreshReceipt],
     user_level: &ProjectPhase,
@@ -1810,8 +1777,6 @@ fn project_refresh_receipt_json(
             "store": user_level_store_root(),
             "status": user_level.summary(),
         },
-        // Retained for compatibility with readers of the pre-cas-9d5c
-        // receipt, which only ever reported the builtin distribution.
         "user_builtins": user_level.summary(),
         "skipped_unregistered": skipped_unregistered
             .iter()
@@ -1862,10 +1827,6 @@ fn sweep_timing_line(timing: &SweepTiming, receipts: &[ProjectRefreshReceipt]) -
     )
 }
 
-/// The compact (non-JSON) refresh summary: the project table, a details
-/// block under each project with a warned, failed or dry-run planned phase
-/// (every project with `verbose`), the user-level line and skipped projects
-/// (cas-8030, cas-937a).
 fn render_project_refresh_summary(
     receipts: &[ProjectRefreshReceipt],
     user_level: &ProjectPhase,
@@ -1965,12 +1926,6 @@ fn with_first_launch_ms(
     receipt
 }
 
-/// Prefix every `schema_status` receipt with the store it actually migrated.
-///
-/// Without this a `CAS_ROOT` override, a user-level phase, and a project phase
-/// all emit byte-identical lines, so an operator reading the receipt cannot
-/// tell which store moved — the exact ambiguity behind the "says applied but
-/// didn't" report in cas-9d5c.
 fn schema_status_json(store: Option<&Path>, body: &str) -> String {
     let store = match store {
         Some(path) => serde_json::Value::String(path.display().to_string()),
@@ -2097,7 +2052,6 @@ fn run_schema_migrations(
         return Ok(());
     }
 
-    // Create backup before making changes
     let mut tx = tx;
     if !cli.json {
         let mut out = io::stdout();
@@ -2130,7 +2084,6 @@ fn run_schema_migrations(
         fmt.newline()?;
     }
 
-    // Run migrations
     let result = run_migrations(&cas_root, false)?;
 
     if !result.errors.is_empty() {
@@ -2155,7 +2108,6 @@ fn run_schema_migrations(
         anyhow::bail!("Migration failed, changes rolled back");
     }
 
-    // Apply file changes
     if tx.file_change_count() > 0 {
         if !cli.json {
             let mut out = io::stdout();

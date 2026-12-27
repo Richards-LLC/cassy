@@ -613,7 +613,6 @@ fn insert_verification_with_conn(conn: &Connection, verification: &Verification)
         ],
     )?;
 
-    // Save issues inline
     save_verification_issues_with_conn(conn, &verification)?;
 
     Ok(())
@@ -1285,8 +1284,6 @@ pub fn create_verification_dispatch_bound(
     supervisor_recovery: bool,
 ) -> Result<VerificationDispatch> {
     let store = SqliteVerificationStore::open(cas_dir)?;
-    // Pooled connection: take the write lock without holding the process
-    // mutex across the wait (cas-3f65e), then run the in-transaction body.
     let tx = crate::shared_db::begin_immediate_pooled(&store.conn)?;
     let dispatch = create_verification_dispatch_bound_in_transaction(
         &tx,
@@ -4393,17 +4390,6 @@ impl VerificationStore for SqliteVerificationStore {
     fn generate_id(&self) -> Result<String> {
         use std::time::{SystemTime, UNIX_EPOCH};
 
-        // The pre-cas-3bd4 implementation used `timestamp_millis & 0xffff`
-        // (last 4 hex chars), which collides for any two calls landing
-        // in the same millisecond — exactly what happens when a task
-        // racks up a dispatch row and a skip row back-to-back during a
-        // single close path. The collision triggers
-        // `UNIQUE constraint failed: verifications.id` and silently
-        // drops the newer row.
-        //
-        // Mix nanoseconds with a per-process random seed so rapid
-        // successive calls produce distinct ids even inside the same
-        // millisecond.
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -4510,7 +4496,6 @@ impl VerificationStore for SqliteVerificationStore {
             return Err(StoreError::NotFound(verification.id.clone()));
         }
 
-        // Update issues
         self.save_issues(&conn, &verification)?;
 
         Ok(())
@@ -5098,7 +5083,6 @@ mod tests {
             store.add(&verification).unwrap();
         }
 
-        // Add one for different task
         let other = Verification::approved(
             "ver-other".to_string(),
             "cas-5678".to_string(),
@@ -5118,7 +5102,6 @@ mod tests {
         let latest = store.get_latest_for_task("cas-1234").unwrap();
         assert!(latest.is_none());
 
-        // Add verifications
         let v1 = Verification::rejected(
             "ver-1".to_string(),
             "cas-1234".to_string(),
@@ -5171,7 +5154,6 @@ mod tests {
         v2.verification_type = VerificationType::Epic;
         store.add(&v2).unwrap();
 
-        // Add another task-type verification (newer)
         let mut v3 = Verification::approved(
             "ver-task-2".to_string(),
             "cas-1234".to_string(),

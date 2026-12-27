@@ -90,11 +90,6 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     assert_eq!(local.deliverables.factory_branch_anchor.as_deref(), Some(local_tip.as_str()));
     assert!(local.deliverables.published_delivery.is_none());
 }
-/// GH #2332: cas-179d, moved with `transfer adopt_branch`, was answered
-/// with DELIVERY_WAKE_MISSING on its first park. Its wakes were armed,
-/// 0.6 s after the park committed; a watchdog sweep in that window saw an
-/// awaiting-merge delivery with no wake yet. A park is observable only
-/// once its own arming has had time to finish.
 #[test]
 fn adopted_park_arms_its_wakes_and_no_sweep_calls_them_missing_gh2332() {
     use cas_store::{AgentStore, PromptQueueStore, ReminderStatus, TaskStore};
@@ -396,10 +391,6 @@ fn park_with_epic_inherited_target_arms_completion_wakes_cas_f16b() {
     }
 }
 
-/// cas-0ba7 (cas-f705, cas-7ba8): a park woke its merge owner at once, but
-/// its row reached Cloud only on the daemon's next 60 s tick, so the owner's
-/// merge was refused as "Cloud reports in_progress". The park itself must
-/// publish its row, in-budget or late, before anyone is woken.
 #[tokio::test]
 async fn park_publishes_its_row_to_cloud_instead_of_waiting_for_the_tick_cas_0ba7() {
     use cas_store::TaskStore;

@@ -123,9 +123,6 @@ fn disk_wait_with_nothing_building_escalates_early_cas_9d54() {
     assert_eq!(notices(5), 1);
 }
 
-/// cas-7a37: a completed review walk still holds its build output on disk,
-/// so the notice's reclaimable total (read through the production
-/// inventory, with no staged trash) counts it.
 #[test]
 fn disk_notice_counts_review_scratch_in_the_reclaimable_total_cas_7a37() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

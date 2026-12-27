@@ -12,11 +12,6 @@ fn create_test_store() -> (TempDir, SqliteTaskStore) {
     (temp, store)
 }
 
-/// cas-7678: the factory daemon opens the task store uncached many times a
-/// second, and each open ran the whole schema init (DDL plus two full task
-/// scans) under the shared connection; contention errors named it in 41 of
-/// 49 cases on gabber. Init runs once per database schema state; a schema
-/// change makes the next open run it again.
 #[test]
 fn reopening_an_initialized_store_skips_its_schema_work_cas_7678() {
     let (temp, _store) = create_test_store();
@@ -142,7 +137,6 @@ fn test_task_crud() {
     assert_eq!(retrieved.title, "Test task");
     assert_eq!(retrieved.priority, Priority::HIGH);
 
-    // Update task
     task.status = TaskStatus::InProgress;
     task.notes = "Working on it".to_string();
     store.update(&task).unwrap();
@@ -253,9 +247,6 @@ fn task_note_append_preserves_concurrent_appends() {
     }
 }
 
-/// cas-d209: a start, close or park holds the row it read while someone else
-/// edits the task, then writes. Every column the holder left alone keeps the
-/// edit, and the holder's own change lands too.
 #[test]
 fn an_edit_between_anothers_read_and_write_survives_cas_d209() {
     let (temp, store) = create_test_store();
@@ -305,8 +296,6 @@ fn an_edit_between_anothers_read_and_write_survives_cas_d209() {
     assert_eq!(stored["deliverables"]["qa_walk_cadence"], edit["deliverables"]["qa_walk_cadence"]);
 }
 
-/// cas-d209: two different values for one field are a real conflict. The later
-/// save is refused by field name and changes nothing, notes included.
 #[test]
 fn a_field_both_sides_changed_refuses_the_later_save_by_name_cas_d209() {
     let (_temp, store) = create_test_store();
@@ -328,8 +317,6 @@ fn a_field_both_sides_changed_refuses_the_later_save_by_name_cas_d209() {
     assert_eq!(json!(store.get(&task.id).unwrap()), saved);
 }
 
-/// cas-0b93 with cas-d209: what a handle's step writes and the merged row are
-/// saved together, for a new row and a changed one, or neither is.
 #[test]
 fn a_commit_step_and_the_merged_row_are_saved_together_cas_d209() {
     let (temp, store) = create_test_store();
@@ -357,9 +344,6 @@ fn a_commit_step_and_the_merged_row_are_saved_together_cas_d209() {
     assert_eq!((&*stored.title, stored.priority, &*stored.notes), ("New title", Priority::HIGH, "marked"));
 }
 
-/// cas-d209: a holder that saves the same copy again, here from its creation
-/// through close and reopen, is not in conflict with its own earlier saves,
-/// and still keeps what others wrote in between.
 #[test]
 fn a_holder_can_save_the_same_copy_again_cas_d209() {
     let (_temp, store) = create_test_store();
@@ -386,8 +370,6 @@ fn a_holder_can_save_the_same_copy_again_cas_d209() {
     assert!(store.update(&mine).is_err(), "it never saw the new title");
 }
 
-/// cas-d209: leaving a park retires the anchor inside the save. The holder's
-/// next save neither puts the old anchor back nor is refused a new one.
 #[test]
 fn a_change_the_store_made_in_a_holders_own_save_is_no_conflict_cas_d209() {
     let (_temp, store) = create_test_store();
@@ -413,9 +395,6 @@ fn a_change_the_store_made_in_a_holders_own_save_is_no_conflict_cas_d209() {
     assert_eq!(parked.parked_branch.as_deref(), Some("factory/second"));
 }
 
-/// cas-d209: a task decoded from JSON, or built by hand, was not read from the
-/// store, so nothing tells its changes from old values. It saves only over the
-/// exact row its caller names; otherwise the differing fields are refused.
 #[test]
 fn a_task_that_was_not_read_from_the_store_cannot_replace_a_row_cas_d209() {
     let (_temp, store) = create_test_store();
@@ -448,9 +427,6 @@ fn a_task_that_was_not_read_from_the_store_cannot_replace_a_row_cas_d209() {
     assert_eq!(store.get(&task.id).unwrap().notes, "Their note");
 }
 
-/// cas-d209: a claim or start reads an unassigned or own task, and the task
-/// goes to another worker before the status is saved. Keeping both changes
-/// would start the task for a worker who does not hold it.
 #[test]
 fn starting_a_task_reassigned_since_the_read_is_refused_cas_d209() {
     let (_temp, store) = create_test_store();
@@ -951,9 +927,6 @@ fn awaiting_merge_conflict_rework_clears_all_parked_merge_state() {
     assert!(resumed.deliverables.merge_ci_admission.is_none());
 }
 
-/// cas-eda0: Cassy records a green merge after reading the parked task. A
-/// worker close that lands in between must stay closed: the record is one
-/// conditional field write, never a write-back of the stale row.
 #[test]
 fn green_merge_record_never_reopens_a_task_closed_meanwhile() {
     let (_temp, store) = create_test_store();
@@ -989,7 +962,6 @@ fn green_merge_record_never_reopens_a_task_closed_meanwhile() {
 fn test_dependencies() {
     let (_temp, store) = create_test_store();
 
-    // Create two tasks
     let task1 = Task::new(store.generate_id().unwrap(), "Task 1".to_string());
     store.add(&task1).unwrap();
     let task2 = Task::new(store.generate_id().unwrap(), "Task 2".to_string());
@@ -1011,7 +983,6 @@ fn test_dependencies() {
     assert_eq!(blockers.len(), 1);
     assert_eq!(blockers[0].id, task2.id);
 
-    // Remove dependency
     store.remove_dependency(&task1.id, &task2.id).unwrap();
     let deps = store.get_dependencies(&task1.id).unwrap();
     assert!(deps.is_empty());
@@ -1113,7 +1084,6 @@ fn test_sibling_notes_and_parent_epic() {
     epic.task_type = TaskType::Epic;
     store.add(&epic).unwrap();
 
-    // Create subtasks with notes
     let mut subtask1 = Task::new(store.generate_id().unwrap(), "Subtask 1".to_string());
     subtask1.notes = "[2026-02-03 14:30] 💡 DISCOVERY API uses camelCase".to_string();
     store.add(&subtask1).unwrap();
@@ -1198,15 +1168,6 @@ fn test_delete_rolls_back_on_missing_task() {
     assert_eq!(task2_check.title, "Task 2");
 }
 
-/// cas-ec74: `updated_at` is store-owned on the `update()` path, and the stamp
-/// the store actually wrote is returned to the caller.
-///
-/// Before this, `update()` returned `Result<()>` and re-read the clock inside
-/// the UPDATE, so the persisted stamp was invisible. Callers that needed it —
-/// every lifecycle-notification producer — took a second `Utc::now()` and
-/// derived an occurrence from it, which could never match the stored row. The
-/// producer side had no test at all; the existing CRUD tests just `unwrap()`
-/// the result and never look at the timestamp.
 #[test]
 fn update_owns_updated_at_and_returns_the_stamp_it_persisted() {
     let (_temp, store) = create_test_store();
@@ -1236,9 +1197,6 @@ fn update_owns_updated_at_and_returns_the_stamp_it_persisted() {
     );
 }
 
-/// cas-ec74: the returned stamp is authoritative across repeated writes, not
-/// merely "close enough". Two updates must return two distinct stamps, each
-/// matching what the row carried at that moment.
 #[test]
 fn each_update_returns_its_own_persisted_stamp() {
     let (_temp, store) = create_test_store();
@@ -1261,11 +1219,6 @@ fn each_update_returns_its_own_persisted_stamp() {
     );
 }
 
-/// cas-ec74: `reopen_exact_with_conn` is the ONE sanctioned exception to the
-/// store-owned rule — there `updated_at` is a compare-and-swap key, not a
-/// value the store gets to choose. Driven here through its public entry point
-/// `reopen_closed_task_atomic`. Pins that the lock still rejects a mismatched
-/// expectation, so documenting the exception cannot quietly become removing it.
 #[test]
 fn reopen_exact_rejects_a_mismatched_expected_updated_at() {
     let temp = TempDir::new().unwrap();
@@ -1427,10 +1380,6 @@ fn sync_update_rejects_local_park_or_close_after_pull_snapshot_cas_755a() {
     }
 }
 
-/// cas-3122: a replica that applies an older pulled row must keep that row's
-/// clock. Stamping the apply time let a replica re-advertise a stale Open with
-/// a clock newer than the origin's later park, so the origin's pull guard
-/// (`task.updated_at <= local.updated_at`) let the echo regress AwaitingMerge.
 #[test]
 fn sync_update_keeps_the_pulled_clock_so_an_echo_cannot_outrank_a_park_cas_3122() {
     let (_origin_dir, origin) = create_test_store();
@@ -1699,9 +1648,6 @@ fn proof_targets_roundtrip_json_and_read_legacy_fragments() {
     );
 }
 
-/// cas-1980 (cas-9ebd): a task can hold two parent edges after a re-parent.
-/// The parent epic readers (worktree_merge, close, QA follow-ups) must see the
-/// open epic, not the closed one that happens to sort first.
 #[test]
 fn parent_epic_prefers_the_open_epic_over_a_closed_one_cas_1980() {
     let (_temp, store) = create_test_store();
@@ -1784,9 +1730,6 @@ fn parent_epic_orders_nonterminal_parents_and_retains_terminal_only_cas_1980() {
     }
 }
 
-/// cas-0e57: opening an initialized task store must not need the write lock.
-/// The revision backfill ran on every open and queued behind (or failed
-/// against) any connection holding the lock during a fleet boot.
 #[test]
 fn init_of_an_initialized_store_reads_only_cas_0e57() {
     let (temp, store) = create_test_store();
@@ -1857,10 +1800,6 @@ fn cas_bfa1_epic_for_branch_prefers_live_owner_and_bounds_lookup() {
     );
 }
 
-/// cas-ddbe: the director's per-refresh read parsed the deliverables of every closed
-/// task. A finished, non-epic task now carries them only when they say it closed as
-/// evidence-only or a negative result, which is all the board reads from them, so
-/// what counts as delivered is unchanged.
 #[test]
 fn task_heads_read_drops_finished_deliverables_the_board_never_reads_cas_ddbe() {
     let (_temp, store) = create_test_store();
@@ -1896,10 +1835,6 @@ fn task_heads_read_drops_finished_deliverables_the_board_never_reads_cas_ddbe() 
     assert!(head("cas-ddbe4").deliverables.integration_batch.is_some(), "an open task keeps its deliverables");
 }
 
-/// cas-ddbe: the director reads every task header each refresh, but a few move
-/// between two refreshes. A repeat read takes from the table only the rows whose
-/// mutation revision moved, and returns exactly what a cold read of a second
-/// store on the same database returns.
 #[test]
 fn task_heads_read_takes_only_the_rows_that_changed_cas_ddbe() {
     let (temp, store) = create_test_store();

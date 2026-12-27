@@ -1,7 +1,5 @@
 use super::*;
 
-/// cas-5e53: an already-open SSE grant must end after another auth-store
-/// process revokes its device, even with no event traffic or browser heartbeat.
 #[tokio::test]
 async fn installation_revoke_ends_open_sse_and_refuses_inventory_credential() {
     installation_revoke_sse(false).await;
@@ -66,9 +64,6 @@ async fn installation_revoke_sse(drain_replay: bool) {
     assert_eq!(app.oneshot(request("/v1/auth/devices")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
 }
 
-/// cas-4634: the account challenge is issued to an authenticated device,
-/// and an enrollment assertion on a hub with no operator-inbox principal is
-/// refused with a closed code, leaving the installation unenrolled.
 #[tokio::test]
 async fn account_enrollment_routes_need_a_session_and_an_enrolled_hub() {
     use chrono::Utc;
@@ -373,10 +368,8 @@ async fn h2_self_grant_http_rejects_other_scopes_and_read_only_devices() {
     }
 }
 
-/// cas-d636: the hub's 401 says why, readable cross-origin: the reason,
-/// whether a fresh proof can succeed, the hub's clock, and RFC 9449's
-/// `WWW-Authenticate: DPoP error=...`. cas-cb94: an auth-store failure is a
-/// retryable 503, never a 401.
+/// The cross-origin 401 exposes the reason, retryability, hub clock and
+/// RFC 9449's `WWW-Authenticate: DPoP error=...`. Auth-store failures use 503.
 #[tokio::test]
 async fn cas_d636_the_401_carries_a_machine_readable_reason_and_the_hub_clock() {
     use chrono::{Duration, Utc};
@@ -477,10 +470,6 @@ fn read_only_wire() -> serde_json::Value {
     serde_json::json!(["machine-read", "session-read", "pane-read"])
 }
 
-/// cas-b5c8: a verified operator device (pane:input) creates a read-only
-/// pairing link from Commander in place of `cas hub pair`. The link and its QR
-/// go back to that device alone: nothing reaches the supervisor's queue, and
-/// the audit rows name the origin and scopes but never the link.
 #[tokio::test]
 async fn cas_b5c8_operator_device_mints_a_read_only_pairing_only_it_sees() {
     let mut scopes = control_scopes();
@@ -522,9 +511,6 @@ async fn cas_b5c8_operator_device_mints_a_read_only_pairing_only_it_sees() {
     assert!(!rows.contains(&token) && !rows.contains("#pair="), "an audit row never carries the link: {rows}");
 }
 
-/// cas-b5c8: an origin the operator confirms in any spelling a URL accepts is
-/// minted as the browser's `location.origin`, so the device that opens the
-/// link pairs. The hub compares origins byte for byte.
 #[tokio::test]
 async fn cas_b5c8_pairing_mints_the_browser_origin_not_the_typed_spelling() {
     let mut scopes = control_scopes();
@@ -554,9 +540,6 @@ async fn cas_b5c8_pairing_mints_the_browser_origin_not_the_typed_spelling() {
     }
 }
 
-/// cas-b5c8: the attestation is the device credential. An agent holds none, a
-/// device without pane:input is refused, and a confirmed scope set wider than
-/// read-only or an unusable origin mints nothing.
 #[tokio::test]
 async fn cas_b5c8_pairing_refuses_agents_and_unattested_or_wider_requests() {
     let valid = serde_json::json!({"origin": "https://phone.example", "scopes": read_only_wire()});
@@ -652,11 +635,6 @@ async fn scope_factory_operate_roundtrip() {
     assert_eq!(status, StatusCode::FORBIDDEN, "a read-only pairing cannot grant itself control");
 }
 
-/// cas-93d1: a `cas hub preview` origin reads live data, but its device holds
-/// only read scopes, every mutation class is refused (including mutation
-/// routes that name a read scope, self-grant and pane input), and the device
-/// stops authenticating, refresh included, when the preview window ends. A
-/// live-origin device on the same hub is unaffected.
 #[tokio::test]
 async fn preview_origin_reads_but_every_mutation_class_is_refused_until_its_window_ends_cas_93d1() {
     use chrono::{Duration, Utc};

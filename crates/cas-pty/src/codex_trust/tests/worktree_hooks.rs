@@ -166,7 +166,7 @@ fn hooks_divergence_refusal_prints_only_a_recovery_that_clears_it_gh_2589() {
 
 #[test]
 fn linked_worktree_trusts_the_main_checkout_hooks_codex_0_162_loads() {
-    // cas-4984: codex-cli 0.162.1 `hooks/list` for a linked worktree cwd
+    // Codex-cli 0.162.1 `hooks/list` for a linked worktree cwd
     // listed only `<main checkout>/.codex/hooks.json`, with these hashes.
     let dir = TempDir::new();
     let (main, linked) = linked_pair(&dir, CURRENT_HOOKS, CURRENT_HOOKS);
@@ -226,7 +226,7 @@ fn linked_worktree_trusts_the_main_checkout_hooks_codex_0_162_loads() {
 
 #[test]
 fn stale_main_checkout_hooks_fail_the_spawn_untrusted_and_unrewritten() {
-    // cas-6591: observed with codex-cli 0.162.1 hooks/list, a main checkout
+    // Observed with codex-cli 0.162.1 hooks/list, a main checkout
     // with the older body (PreToolUse `^Bash$`, timeout 3) trusted as it
     // stands runs that stale guard for the linked worker. Refuse it instead.
     let stale = CURRENT_HOOKS
@@ -362,8 +362,6 @@ fn stale_main_checkout_hooks_fail_the_spawn_untrusted_and_unrewritten() {
             std::fs::read_to_string(unsafe_main.join(".codex/hooks.json")).unwrap(),
             stale
         );
-        // cas-98f9: nested trust errors and malformed JSON must not
-        // reintroduce the raw path after an escaped outer label.
         let unsafe_hooks = unsafe_main.join(".codex/hooks.json");
         for contents in [&broken, "{invalid JSON"] {
             std::fs::write(&unsafe_hooks, contents).unwrap();

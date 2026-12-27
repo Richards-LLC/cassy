@@ -882,9 +882,6 @@ mod tests {
         ]));
     }
 
-    /// Recovery runs the real shared operation even when a delivery is held:
-    /// the durable record, its notice intent and exactly one notice exist.
-    /// GH #2030: later installer triggers report that residual, never re-reconcile it.
     #[test]
     fn recovery_with_a_held_delivery_records_the_shared_operation_and_notice() {
         use cas_types::{Dependency, DependencyType, FactoryBranchStart, Task, TaskStatus, WorkTarget};

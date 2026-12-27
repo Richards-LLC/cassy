@@ -739,7 +739,6 @@ async fn answered_blocker_stays_quiet_across_verifier_reject_and_reblock_cas_4e8
             warning.line = Some(77);
             verdict.issues = vec![warning];
             core.return_rejected_merged_delivery(&task.id, &verdict);
-            // Every finding reaches the worker in full, warnings included (GH #2969).
             assert!(queue.peek_all(30).unwrap().iter().any(|row| row.target == "merge-w"
                 && row.prompt.contains(&serde_json::to_string(&verdict.issues).unwrap())));
             task = tasks.get(&task.id).unwrap();

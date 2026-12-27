@@ -80,9 +80,6 @@ fn unrelated_edit_cannot_explain_a_missing_line_cas_0930() {
         DeliveryContentPresence::Dropped { paths: vec!["work.rs".into()] });
 }
 
-/// GH #1404: the worker renames its migration while merging the target,
-/// so the rename belongs to the delivery anchor itself. cas-68d2: its
-/// migration ID changes too; the final tree, not the old blob, is delivery.
 #[test]
 fn migration_renamed_inside_own_anchor_merge_is_delivered_gh1404() {
     let dir = init_factory_repo("worker");
@@ -180,13 +177,6 @@ fn deleting_a_delivered_line_still_rejects_cas_0930() {
         DeliveryContentPresence::Dropped { paths: vec!["work.rs".into()] });
 }
 
-/// cas-2ea6: the cas-9dee shape. A lane's reference-history ledger records
-/// the hash of a draft it later rewrote away, so that version never ships.
-/// The integration regenerates the ledger from the merged history inside
-/// the merge, and the lane-only line is gone. The target's ledger equals a
-/// fresh generator run for the dropped key, so the delivery is not
-/// dropped. A target ledger that differs from a fresh run still refuses,
-/// and a target generator without `--only` is never run.
 #[test]
 fn regenerated_reference_history_is_not_a_dropped_delivery_cas_2ea6() {
     const GENERATOR: &str = include_str!("../../../scripts/gen-builtin-reference-history.sh");
@@ -282,14 +272,6 @@ fn regenerated_reference_history_is_not_a_dropped_delivery_cas_2ea6() {
     assert_eq!(String::from_utf8_lossy(&status.stdout), "", "the gate must not rewrite the checkout");
 }
 
-/// cas-7f95: the cas-db9d shape. A delivery's changelog.d fragment lands,
-/// then the release commit promotes it into CHANGELOG.md with the real
-/// scripts/release_changelog.py and deletes the file. Closing afterwards
-/// is no drop. It still is when the target later loses the entry, when a
-/// non-release commit deleted the fragment, when the release commit did
-/// not add the fragment's lines (they only sit in an older section), and
-/// when the fragment names another task. An epic close also accepts its
-/// children's fragments (supervisor decision).
 #[test]
 fn a_release_promoted_changelog_fragment_is_not_a_dropped_delivery_cas_7f95() {
     const PROMOTER: &str = include_str!("../../../scripts/release_changelog.py");
@@ -450,12 +432,6 @@ fn a_release_promoted_changelog_fragment_is_not_a_dropped_delivery_cas_7f95() {
     assert!(accepted, "an epic close accepts a fragment the task rewrote before the release folded it: {presence:?} {note:?}");
 }
 
-/// cas-baf7 (cas-06e9 shape): two Commander tasks each commit source plus
-/// a rebuilt `hub-web/dist` bundle. The second integration resolves the
-/// bundle conflict by rebuilding dist from the merged source, so neither
-/// branch's minified line survives verbatim. Both deliveries close on their
-/// present source. A delivery whose source the integration dropped, or one
-/// that delivered only bundle output, is still refused.
 #[test]
 fn rebuilt_dist_bundle_does_not_drop_source_deliveries_cas_baf7() {
     let dir = init_factory_repo("worker");
@@ -750,8 +726,6 @@ fn delivery_evolution_accepts_worktree_merge_regenerated_dist_cas_c765() {
     }
 }
 
-/// cas-f38ca: the same shape still refuses an integration that discarded
-/// the task's own delivery, and names only the task's path.
 #[test]
 fn epic_merge_lane_still_rejects_a_discarded_delivery_cas_f38ca() {
     let (dir, handoff) = epic_merge_lane_fixture("Context: dep_add no longer strands cas-test1.");
@@ -770,9 +744,6 @@ fn epic_merge_lane_still_rejects_a_discarded_delivery_cas_f38ca() {
     }
 }
 
-/// cas-f38ca: byte identity alone never clears a delivery the task itself
-/// reverted; the anchor and target both lack the file, exactly as the
-/// task's base did, so the delivery is still refused (cas-0930).
 #[test]
 fn reverted_delivery_identical_to_base_still_rejects_cas_f38ca() {
     let dir = init_factory_repo("worker");
@@ -802,9 +773,6 @@ fn reverted_delivery_identical_to_base_still_rejects_cas_f38ca() {
     }
 }
 
-/// cas-3f8c: a real drop still rejects, and the refusal now names the
-/// delivered lines the target lacks. The earlier hunk survives the same
-/// task's later commit, but the integration discarded the delivery.
 #[test]
 fn a_real_drop_still_rejects_and_names_the_missing_lines_cas_3f8c() {
     let dir = init_factory_repo("worker");
@@ -866,8 +834,6 @@ fn a_real_drop_still_rejects_and_names_the_missing_lines_cas_3f8c() {
     assert!(message.contains("`export const keep = 1;`"), "{message}");
 }
 
-/// cas-0424: the same delivery whose hunk the target then really reverted
-/// no longer reverse-applies, so G-56 still names the file.
 #[test]
 fn a_delivered_hunk_the_target_reverted_still_rejects_cas_0424() {
     let (dir, anchor) = lane_rewrote_file_then_synced_main();
@@ -893,11 +859,6 @@ fn a_delivered_hunk_the_target_reverted_still_rejects_cas_0424() {
     assert!(message.contains("merge.txt"), "{message}");
 }
 
-/// cas-2598: review can require deleting content that was present when a
-/// task first parked. Once that descendant lane tip is merged, content
-/// proof must evaluate the final tip (whose effect is the deletion), not
-/// the historical parked anchor (whose addition is now intentionally
-/// absent from both the lane and target trees).
 #[test]
 fn post_park_review_fix_deletion_closes_cas_2598() {
     let dir = init_factory_repo("worker");

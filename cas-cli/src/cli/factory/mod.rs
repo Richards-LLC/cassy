@@ -76,7 +76,7 @@ fn codex_account_home_suffix(supervisor_cli: &str) -> String {
 /// Case-insensitive `"auto"` matches pass through to the cas-pty
 /// auto-compute path.
 pub fn apply_resource_contention_env(cas_root: Option<&std::path::Path>) {
-    // cas-c614: enforce the single-thread SAFETY precondition at runtime so a
+    // Enforce the single-thread SAFETY precondition at runtime so a
     // future refactor that relocates this call (e.g. into a daemon fork path
     // that is already multi-threaded) cannot silently re-introduce UB.
     //
@@ -226,9 +226,6 @@ pub(crate) fn worker_cli_cascade_flag(
     (explicit || cli != cas_mux::SupervisorCli::Claude).then_some(cli)
 }
 
-/// cas-2567: initial workers take the names their `--worker-spec` entries
-/// give them. Without this a named spec still launched at its slot, but under
-/// a generated name, so nothing addressed to the requested name reached it.
 fn apply_worker_spec_names(
     worker_names: &mut [String],
     specs: &[cas_mux::WorkerSpec],
@@ -259,8 +256,6 @@ fn apply_worker_spec_names(
     Ok(())
 }
 
-/// cas-dc08: the supervisor name (a worker host's own name replaces the
-/// generated one) and the initial worker names that avoid it.
 fn initial_fleet_names(
     minions: bool,
     count: usize,
@@ -277,9 +272,6 @@ fn initial_fleet_names(
     (supervisor, workers)
 }
 
-/// cas-dc08 (N1): generated initial worker names skip the supervisor's name
-/// and any that would share a registered worker's or a factory branch's
-/// namespace.
 fn generate_worker_names(
     minions: bool,
     count: usize,
@@ -294,9 +286,6 @@ fn generate_worker_names(
     }
 }
 
-/// cas-dc08 (N1): every final initial worker name, after `--worker-spec`
-/// names replace generated ones, stays clear of registered workers, factory
-/// branches and the names launched beside it.
 fn refuse_overlapping_worker_names(
     names: &mut crate::factory_isolation::WorkerNameRegistry,
     worker_names: &[String],
@@ -1029,7 +1018,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         }
         bail!(crate::gates::tag("G-150",msg));
     }
-    // cas-3c26: a PTY wrapper (`script -qc`) satisfies the terminal check above,
+    // A PTY wrapper (`script -qc`) satisfies the terminal check above,
     // so an agent could still stand up its own factory. Launching one is the
     // operator's.
     if let Some(refusal) = crate::config::operator_policy::operator_action_refusal(
@@ -1044,14 +1033,6 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         return Ok(());
     }
 
-    // Apply [llm] config harness defaults when CLI args were not supplied.
-    // CLI args explicitly set by the user take precedence over config values.
-    //
-    // cas-7f2c / cas-ef1d: `supervisor_cli` is `Option<String>` (plus
-    // `supervisor_cli_explicit` for provider shortcuts), so an explicit
-    // `--supervisor-cli claude` is distinguishable from omission even when
-    // `[llm.supervisor]` or `[factory.supervisor]` sets another harness.
-    // Remembered before the config fill turns an absent flag into a harness.
     let cas_dir_buf = project_root.join(".cas");
     let effective_cas_dir = resolved_cas_root.as_deref().or_else(|| {
         if cas_dir_buf.exists() {
@@ -1141,15 +1122,6 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     let cas_config = Config::load(&preflight.cas_root).unwrap_or_default();
     let auto_prompt = cas_config.orchestration().auto_prompt;
     let stall_threshold_secs = cas_config.factory().stall_threshold_secs;
-
-    // cas-0bf4: the factory.cargo_build_jobs + factory.nice_cargo config
-    // bridge now fires in cli::run BEFORE the telemetry background thread
-    // is spawned (see `apply_resource_contention_env` below + its call
-    // site in `cli::run`). Doing the `std::env::set_var` here is UB in a
-    // multi-threaded process — adversarial review cas-0bf4 P0 flagged
-    // that `initialize_telemetry` spawns a PostHog thread before this
-    // point. No-op at this site; the env is already set by the time
-    // worker PTYs spawn.
 
     // Build native Agent Teams spawn configs so agents start with Teams CLI flags.
     let (teams_configs, lead_session_id) = if worker_host.is_some() { (Default::default(), String::new()) } else {
@@ -1283,8 +1255,6 @@ fn plan_factory_launch(
         worker_host.map(|host| host.name.as_str()),
         &names,
     );
-    // Resolve per-worker specs from the cascade (cas-2992): config files,
-    // CLI flags, and per-worker JSON overrides in priority order.
     let (mut resolved_worker_specs, worker_fallback_model, lane_route_notice) = {
         if let Some(lane) = args.lane.as_deref() {
             let (specs, notice) = resolve_cli_lane_specs(
@@ -1387,8 +1357,6 @@ fn plan_factory_launch(
         }
     }
 
-    // Resolve supervisor spec from the cascade (cas-1948): [factory.supervisor] TOML
-    // + --supervisor-cli/model/effort CLI flags + --supervisor-spec JSON override.
     let (mut resolved_supervisor_spec, supervisor_fallback_model) = {
         // Resolve supervisor spec from the full cascade: user/project [llm] +
         // [llm.supervisor] + [factory.defaults] + [factory.supervisor] +
@@ -1616,9 +1584,6 @@ fn is_claude_installed() -> bool {
         .is_ok()
 }
 
-/// EPIC cas-8888 (cas-9a31, Phase 1): Grok isn't yet a stock/default CLI
-/// (no auto-upgrade or fallback targets it), but an explicit `--cli grok` /
-/// `--worker-cli grok` request needs a real installed check.
 fn is_grok_installed() -> bool {
     crate::bounded_process::Command::new("grok")
         .arg("--version")
@@ -1664,12 +1629,6 @@ fn resolve_cli_choice(
 ) -> Result<cas_mux::SupervisorCli> {
     let parsed = parse_supervisor_cli(requested)?;
 
-    // cas-1c3a / cas-5eaf: `apply_codex_fallback` remains the post-cascade
-    // authority for codex -> claude and strict-mode policy. Preflight only
-    // consults the SAME shared binary+auth probe when Claude is absent, so it
-    // can reject the otherwise-unrecoverable "neither harness is available"
-    // case. When Claude can serve as fallback, Codex passes through for the
-    // resolver to decide after the full config cascade.
     match parsed {
         cas_mux::SupervisorCli::Codex if claude_installed || codex_available() => Ok(parsed),
         cas_mux::SupervisorCli::Codex => bail!(
@@ -1931,8 +1890,6 @@ fn check_factory_launch(
         }
         let config = Config::load(cas_root).unwrap_or_default();
         let policy = crate::factory_target_cache::TargetCachePolicy::from(config.factory());
-        // cas-3f93: worker targets on `[factory] scratch_root` fill that
-        // filesystem, so it is probed first; the checkout's own follows.
         let scratch_probe = crate::factory_scratch::configured_scratch_root(cas_root)
             .and_then(|root| crate::factory_scratch::existing_ancestor(&root).map(std::path::Path::to_path_buf));
         let scratch_pressure = scratch_probe.as_deref().and_then(|root| {
@@ -2394,10 +2351,6 @@ mod tests {
         }
     }
 
-    /// cas-31ec: `cas` exports its build knobs before the factory launch
-    /// check runs. With `nice_cargo` and a pinned job count, an operator
-    /// terminal carrying exactly what `apply_resource_contention_env` sets
-    /// must still pass the operator-only launch gate.
     #[test]
     fn cas_31ec_self_set_build_knobs_do_not_refuse_the_factory_launch() {
         use crate::config::operator_policy::{InvocationContext, operator_action_refusal};
@@ -2507,7 +2460,6 @@ mod tests {
         assert_eq!(specs[0].effort, Some(cas_mux::Effort::Medium));
     }
 
-    // EPIC cas-8888 (cas-964a, Phase 3): resolve_cli_choice's Grok arm.
     #[test]
     fn resolve_cli_choice_grok_installed_passes_through() {
         let result = resolve_cli_choice("supervisor", "grok", true, true, || {
@@ -2540,9 +2492,6 @@ mod tests {
         assert!(result.is_err());
     }
 
-    /// cas-7199 / cas-a487 (cas-e9e9 decision): missing `claude` must ALWAYS
-    /// bail, never silently swap to `codex`. `apply_codex_fallback` is
-    /// deliberately one-way and never touches Claude specs.
     #[test]
     fn resolve_cli_choice_claude_missing_never_falls_back_to_codex() {
         let err = resolve_cli_choice("supervisor", "claude", false, true, || {
@@ -2551,9 +2500,6 @@ mod tests {
         .unwrap_err();
     }
 
-    /// cas-1c3a: preflight must not classify Codex from binary presence or
-    /// rewrite it. The post-cascade resolver owns the binary+auth probe,
-    /// codex -> claude fallback, and strict-mode error.
     #[test]
     fn resolve_cli_choice_codex_defers_to_post_cascade_authority() {
         let result = resolve_cli_choice("supervisor", "codex", true, false, || {
@@ -2774,7 +2720,6 @@ mod tests {
         assert!(args.start_new);
     }
 
-    //
     // Scope: `check_single_threaded_precondition` and its parser helper.
     // We do **not** exercise `apply_resource_contention_env` directly
     // here because the `ENV_BRIDGE_INVOKED` OnceLock is process-global
@@ -2888,7 +2833,6 @@ mod tests {
         }
     }
 
-    /// cas-2567: parse `cas factory` flags the way the CLI does.
     fn parse_factory_flags(flags: &[&str]) -> FactoryArgs {
         use clap::{Args, FromArgMatches};
         let command = FactoryArgs::augment_args(clap::Command::new("cas factory"));
@@ -2898,8 +2842,6 @@ mod tests {
         FactoryArgs::from_arg_matches(&matches).expect("factory args")
     }
 
-    /// cas-2567 (AC1): `--worker-cli claude` must be distinguishable from no
-    /// flag so configured worker defaults cannot replace it.
     #[test]
     fn cas_2567_explicit_worker_cli_claude_is_distinguishable_from_no_flag() {
         assert_eq!(parse_factory_flags(&[]).worker_cli, None);
@@ -2912,8 +2854,6 @@ mod tests {
         assert_eq!(parse_factory_flags(&[]).worker_cli_or_default(), "claude");
     }
 
-    /// cas-2567 (AC1): an explicit Claude reaches the cascade as a flag; an
-    /// implicit Claude stays out of it so config layers still decide.
     #[test]
     fn cas_2567_worker_cli_cascade_flag_keeps_an_explicit_claude() {
         use cas_mux::SupervisorCli::{Claude, Codex};
@@ -2926,10 +2866,6 @@ mod tests {
     mod worker_defaults;
     mod worker_names;
 
-    /// cas-bd5e0: CLI `--lane` skips local OAuth probes on gateway-only hosts,
-    /// verifies gateway-routed harnesses fail-closed, balances frontier lanes
-    /// by live hub quota when gateway is enabled, and never reads hub quota
-    /// when gateway routing is off (`enabled = false` with `dashboard` set).
     #[cfg(unix)]
     #[test]
     fn cli_lane_uses_gateway_capability_and_quota_without_local_oauth_cas_bd5e0() {

@@ -1230,7 +1230,6 @@ mod tests {
         assert_eq!(Config::load(&root).unwrap().get(key).as_deref(), Some("30"));
     }
 
-    /// GH #1921: an unset project limit resolves the user's machine-wide value.
     #[test]
     fn project_without_override_reads_and_resets_to_user_max_workers_cas_65b9() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1261,8 +1260,6 @@ mod tests {
         assert_eq!(resolved(&project), ("20".into(), "user"));
     }
 
-    /// GH #2922: a nonempty project file reports the inherited percentage as
-    /// the old value, and the editor saves an explicit 300000 ceiling over an unset one.
     #[test]
     fn supervisor_budget_set_reports_inherited_percent_and_editor_keeps_explicit_ceiling() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();

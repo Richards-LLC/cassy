@@ -14,11 +14,6 @@ use cas_workflow::agy_cli::{Failure, PROGRAM, TIMEOUT, run};
 use crate::account_registry::UsageWindow;
 
 const CACHE_PROVIDER: &str = "antigravity";
-/// Each `agy usage` starts a whole agy language server and writes a log file.
-/// The hub reads usage for every Commander poll of a running agy session, so a
-/// one-minute answer meant one launch a minute, all day (cas-6c6a). Its
-/// windows are five hours and longer; five minutes is the age Cassy already
-/// accepts for a Claude reading (`CLAUDE_SNAPSHOT_MAX_AGE`).
 const CACHE_TTL_SECS: i64 = 5 * 60;
 
 /// Documented shape, not published by Google; fields we don't use are ignored.

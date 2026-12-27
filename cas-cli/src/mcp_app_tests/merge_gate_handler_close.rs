@@ -28,8 +28,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::{
 use crate::release_reconcile::ParentOutcome;
 use crate::test_env_guard::TestEnvGuard;
 
-/// cas-fee3 / PR #1527: GitHub lands its own merge commit, never the
-/// immutable synthetic commit the premerge verifier actually reviewed.
 #[tokio::test]
 async fn queue_landed_premerge_candidate_closes_cas_192b0() {
     use crate::store::{open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store, open_worktree_store};
@@ -255,8 +253,6 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
         git(p, &["add", "later.txt"]); git(p, &["commit", "-q", "-m", "advance target after queue publication"]);
         git(p, &["push", "-q", "origin", "main"]);
         if matches!(row, "released-train" | "partial-patch") {
-            // cas-3806 / cas-abb0: after release, the published lane points
-            // at main's merge, with the original train on its second parent.
             git(p, &["checkout", "-q", "release-parent"]);
             git(p, &["merge", "-q", "--no-ff", "main", "-m", "publish released train"]);
             git(p, &["push", "-q", "origin", "HEAD:main"]);
@@ -1032,10 +1028,6 @@ async fn shipped_anchor_closes_without_replaying_park_paperwork_cas_4cbf() {
     }
 }
 
-/// cas-4b22 (GH #1513): a delivery already shipped by a merged PR closes
-/// through one supervisor override with its merge SHA. A blocker whose
-/// own delivery is on its target no longer holds the close, and the
-/// timed-out verifier dispatch passes only when the reason names it.
 #[tokio::test]
 async fn shipped_override_close_passes_batch_pending_blocker_and_named_timeout_cas_5bbe() {
     use crate::mcp::CasService;

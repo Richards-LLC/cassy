@@ -20,7 +20,6 @@ fn wake_named_ids_reads_the_daemons_pointer_wake() {
     let anonymous = pointer_wake_payload("supervisor", None);
     assert!(wake_named_ids(&anonymous).is_empty());
     assert!(wake_named_ids("please read CAS wake: message 7 later").is_empty());
-    // cas-7aca: a typed wake line, as Claude wraps a pasted turn.
     let pasted = "<pasted_content id=\"1\">wake: status from w (msg 77) · state below</pasted_content>";
     assert_eq!(wake_named_ids(pasted), vec![77]);
     assert!(wake_named_ids("it said wake: status from w (msg 9) · state below").is_empty());
@@ -119,8 +118,6 @@ fn rendering_names_sender_and_message_id() {
     assert!(bodies.ends_with("\nfirst line\nsecond line\n"), "{bodies}");
 }
 
-/// cas-7f81: the hook surface renders the same operator header the MCP
-/// path does, so a verified Commander message reads as the user on both.
 #[test]
 fn rendering_keeps_the_operator_header_on_hook_surfaced_rows() {
     let _env = super::fixtures::home_env();

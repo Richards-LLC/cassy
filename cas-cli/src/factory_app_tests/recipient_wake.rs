@@ -5,10 +5,6 @@ use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::daemon::runtime::queue_and_events::{PaneWakeState, SILENCE_FOR_ACTIVE_RECIPIENT_WAKE, ToolCallEvidence, WakeOutcome, WakeSender};
 use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 
-/// `message_status` must tell an operator which of two opposite things
-/// happened (cas-d9a8). Before this, both reported the same "wake gate
-/// declined this pass" string, so a genuinely stalled unblock request was
-/// indistinguishable from routine chatter behaving exactly as designed.
 #[test]
 fn a_refused_eligible_row_is_reported_differently_from_a_non_wake_row() {
     let now = chrono::Utc::now();
@@ -53,13 +49,6 @@ fn a_refused_eligible_row_is_reported_differently_from_a_non_wake_row() {
     assert_eq!(routine.kind.as_str(), "wake_not_applicable");
 }
 
-/// cas-f02b (GH #101): a worker parked in `awaiting_merge` must be able to
-/// wake an idle supervisor. For a Claude supervisor in teams mode the
-/// signal is an inbox file write, and an idle supervisor has no upcoming
-/// turn boundary at which to read it — which is why every observed merge
-/// drain came from a scheduled sweep instead of the promised push.
-/// cas-94a0: on standby the operator and a CAS lifecycle row still wake the
-/// pane; a peer supervisor's message and an ordinary worker row do not.
 #[tokio::test]
 async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
     use crate::factory_standby::{self as standby, HeldWorker, Standby};
@@ -206,10 +195,6 @@ fn awaiting_merge_lifecycle_row_wakes_an_idle_supervisor_pane() {
     );
 }
 
-/// cas-f02b: a supervisor owns its epic for the whole session, so gating
-/// the wake on "holds no task" (the worker rule) would have disabled it in
-/// exactly the sessions that need it. Task ownership is the supervisor's
-/// steady state, not an in-flight turn.
 #[test]
 fn supervisor_holding_an_in_progress_epic_is_still_wakeable() {
     let now = chrono::Utc::now();
@@ -235,11 +220,6 @@ fn supervisor_holding_an_in_progress_epic_is_still_wakeable() {
         "epic ownership must not permanently suppress the merge wake"
     );
 
-    // cas-45c4 (GH #102) CHANGED THIS: a worker holding an InProgress task
-    // used to be unreachable by the nudge, which is why a normal-priority
-    // message sat unread for 28 minutes in a live session. Holding a task
-    // is not taking a turn. It is now nudged — but only on sustained pane
-    // silence, never on the single quiet tick the taskless path accepts.
     let worker_busy = director_data_with(vec![
         agent_summary("cosmic-bear-43", None, None, None),
         agent_summary("swift-fox", Some("cas-f02b"), None, None),
@@ -275,13 +255,6 @@ fn supervisor_holding_an_in_progress_epic_is_still_wakeable() {
     );
 }
 
-/// cas-f02b must not undo cas-dab2: ordinary traffic addressed to the
-/// supervisor stays inbox-only, so nothing types over the operator.
-///
-/// `prompt_queue.source` is caller-settable (`cas factory message --from`,
-/// bridge POST /message), so the marker alone must NOT be enough — a forged
-/// source carrying arbitrary text would otherwise buy a PTY write into the
-/// supervisor pane.
 #[test]
 fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
     let now = chrono::Utc::now();
@@ -334,9 +307,6 @@ fn supervisor_wake_stays_narrow_and_cannot_be_forged_by_source_alone() {
     );
 }
 
-/// cas-f02b: the pane's own state decides whether it is safe to type into.
-/// The agent-registry idle signals are weak for a supervisor, so each pane
-/// gate must independently veto.
 #[test]
 fn supervisor_wake_respects_every_pane_level_veto() {
     let now = chrono::Utc::now();
@@ -383,9 +353,6 @@ fn supervisor_wake_respects_every_pane_level_veto() {
     }
 }
 
-/// The wake-row cadence covers authenticated directed messages as well
-/// as lifecycle events. Quiet acknowledgements and untrusted sources do
-/// not acquire wake bookkeeping (cas-1e7e2).
 #[test]
 fn the_throttle_only_covers_genuine_lifecycle_wake_rows() {
     let wake_source = subdir_hooks().awaiting_merge_source(3109);
@@ -428,9 +395,6 @@ fn the_throttle_only_covers_genuine_lifecycle_wake_rows() {
     );
 }
 
-/// cas-f02b: a wake-eligible row is identified independently of whether the
-/// pane can take it, so the drain loop knows not to consume it until it has
-/// actually woken the supervisor.
 #[test]
 fn wake_rows_are_identifiable_for_retry_regardless_of_pane_state() {
     let source = subdir_hooks().awaiting_merge_source(41);

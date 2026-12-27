@@ -44,7 +44,6 @@ fn harness_name(h: SupervisorCli) -> &'static str {
         SupervisorCli::Claude => "claude",
         SupervisorCli::Codex => "codex",
         SupervisorCli::Grok => "grok",
-        // cas-d139 owns OpenCode parity registration.
         SupervisorCli::OpenCode => "opencode",
         SupervisorCli::Agy => "agy",
     }
@@ -177,7 +176,6 @@ fn launch_instruction_text(harness: SupervisorCli, role: ContractRole) -> Result
             ContractRole::Supervisor => cas_mux::agy_supervisor_contract("probe-worker"),
             ContractRole::Worker => cas_mux::agy_worker_contract("probe-worker"),
         }),
-        // cas-d139 owns the retained OpenCode instruction-parity proof.
         SupervisorCli::OpenCode => {
             let selected_role = match role {
                 ContractRole::Supervisor => OpenCodeRole::Supervisor,
@@ -219,7 +217,6 @@ fn foreign_call_forms(harness: SupervisorCli) -> &'static [&'static str] {
             "mcp__cs__task",
             "mcp__cs__coordination",
         ],
-        // cas-d139 owns OpenCode parity; reject every existing foreign prefix.
         SupervisorCli::OpenCode => &[
             "mcp__cas__task",
             "mcp__cas__coordination",
@@ -244,7 +241,6 @@ fn own_call_forms(harness: SupervisorCli) -> [&'static str; 2] {
         SupervisorCli::Claude => ["mcp__cas__task", "mcp__cas__coordination"],
         SupervisorCli::Codex => ["mcp__cs__task", "mcp__cs__coordination"],
         SupervisorCli::Grok => ["cas__task", "cas__coordination"],
-        // cas-d139 owns the full parity catalog; the namespace itself is fixed.
         SupervisorCli::OpenCode => ["cas_task", "cas_coordination"],
         SupervisorCli::Agy => ["mcp_cas_task", "mcp_cas_coordination"],
     }
@@ -298,7 +294,6 @@ pub fn evaluate_cell(harness: SupervisorCli, role: ContractRole) -> ParityCell {
         SupervisorCli::Codex => "--config developer_instructions",
         SupervisorCli::Grok => "--rules",
         SupervisorCli::Claude => "queued launch intro prompt",
-        // cas-d139 owns the retained OpenCode parity proof.
         SupervisorCli::OpenCode => "OPENCODE_CONFIG_CONTENT agent.prompt",
         SupervisorCli::Agy => "queued launch intro prompt",
     };
@@ -573,10 +568,6 @@ mod tests {
             .to_string()
     }
 
-    /// cas-9faa: prove every declared supervisor launch contract against the
-    /// real delivery seam. A new `SupervisorCli` variant fails compilation in
-    /// `supervisor_harness_requirement` and `supervisor_skill_payload` until
-    /// its skill and session-context policy are explicitly declared.
     #[test]
     fn supervisor_launch_context_parity_is_exhaustive_and_declared() {
         use crate::store::{init_cas_dir, open_agent_store, open_store, open_task_store_local};

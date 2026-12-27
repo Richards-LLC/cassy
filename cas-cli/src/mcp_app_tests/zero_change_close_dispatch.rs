@@ -8,9 +8,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::zero_change_close_tests
     commit_file, git, head_sha, init_worker_repo_with_origin,
 };
 
-/// cas-defb: a no-code delivery is its validated external proof, not the
-/// moving epic head. A sibling merge into the epic during review must not
-/// stale its dispatch (three re-dispatches in 20 minutes on 2026-10-27).
 #[tokio::test]
 async fn no_code_dispatch_survives_a_sibling_merge_into_its_epic_cas_defb() {
     use crate::mcp::CasService;

@@ -302,9 +302,6 @@ fn cas_cd42_two_machine_inventory_preserves_private_stale_and_claim_authority() 
     assert!(!text.contains("Slack") && !text.contains("cas-secret"));
 }
 
-/// cas-47a2: reset retires a dead worker's branch binding; once the new
-/// worker starts, the peer view names the new worker's branch, not the dead
-/// one as a parked delivery, and the old branch survives only as history.
 #[tokio::test]
 async fn cas_47a2_reset_then_new_worker_start_shows_the_new_branch() {
     let dir = tempfile::tempdir().unwrap();

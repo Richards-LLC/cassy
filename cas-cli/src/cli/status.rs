@@ -41,9 +41,6 @@ pub fn execute(args: &StatusArgs, cli: &Cli, cas_root: &Path) -> anyhow::Result<
     let project_root = crate::daemon::indexing::code_project_root(cas_root);
     let (repo_root, repository) = crate::daemon::indexing::resolve_repository(&project_root);
     let vector_store = cas_store::SqliteCodeVectorStore::open(cas_root).ok();
-    // Same coverage source as `cas doctor` (cas-73e7): queue-row counts made
-    // `cas status --json` and the doctor line disagree with each other, and both
-    // disagree with the symbols that actually lack vectors.
     let code_vectors = vector_store
         .as_ref()
         .and_then(|store| store.coverage().ok())
@@ -186,7 +183,6 @@ pub fn execute(args: &StatusArgs, cli: &Cli, cas_root: &Path) -> anyhow::Result<
             fmt.newline()?;
         }
 
-        // Show recent entries
         if !entries.is_empty() {
             fmt.newline()?;
             fmt.subheading("Recent entries")?;
@@ -226,9 +222,6 @@ pub fn execute(args: &StatusArgs, cli: &Cli, cas_root: &Path) -> anyhow::Result<
     Ok(())
 }
 
-/// The rule under a `cas status --verbose` section heading: box drawing on a
-/// UTF-8 locale, ASCII hyphens otherwise (`LC_ALL=C`), so a C-locale
-/// terminal never receives bytes it cannot show (cas-867a).
 fn section_rule(fmt: &mut Formatter<'_>) -> std::io::Result<()> {
     let mark = if fmt.unicode() { "\u{2500}" } else { "-" };
     fmt.write_muted(&mark.repeat(40))?;

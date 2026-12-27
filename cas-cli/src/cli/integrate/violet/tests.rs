@@ -536,9 +536,6 @@ fn claude_registration_preserves_unrelated_keys() {
     );
 }
 
-/// GH #1164 part 2: "already current" is a structural claim. Each
-/// claude-code entry now carries the authenticated tools/list verdict, so
-/// a rejected bearer is never reported as merely current.
 #[test]
 fn claude_code_entries_carry_the_authenticated_tools_list_verdict_gh_1164() {
     let dir = tempfile::tempdir().unwrap();

@@ -6,11 +6,6 @@ use cas_types::{Task, TaskStatus, TaskType};
 use crate::test_env_guard::TestEnvGuard;
 use crate::ui::factory::daemon::runtime::queue_and_events::commander_tests::answer_ask;
 
-/// cas-ee0a: overnight a ready backlog alone woke supervisors every 10-30
-/// minutes with "spawn worker(s) for ready/open task(s)". Ready work is
-/// the operator's call, not a stall; only the focused epic's exit steps
-/// (merge, then assembly) wake a silent supervisor, and a covering
-/// reminder or open operator ask still quiets them.
 #[test]
 fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     use cas_store::{AgentStore, ReminderStore, TaskStore};
@@ -133,8 +128,6 @@ fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     held.notes = "ASSEMBLY_PROOF: head=abc result=PASS command=suite log=assembly.log".into();
     stores.task_store.update(&held).unwrap();
     assert!(refresh(&mut app).is_empty());
-    // Re-read before clearing: an update from a stale `updated_at` merges
-    // the stored notes back in (cas-3045), so the proof would survive.
     let mut held = stores.task_store.get(&epic.id).unwrap();
     held.notes.clear();
     stores.task_store.update(&held).unwrap();
@@ -479,11 +472,6 @@ fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
         .any(|row| row.id == measurement && row.trigger_at == Some(due)));
 }
 
-/// cas-bff7: Dec 4 a supervisor with no workers, no work of its own and
-/// only a ready backlog was told it had stalled every ten minutes while it
-/// waited on the operator's answer and stop. Ready work still wakes a
-/// supervisor alone in its factory (cas-47d4), but not while the operator
-/// holds the next move.
 #[test]
 fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     use cas_store::TaskStore;
@@ -625,8 +613,6 @@ fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     assert!(!current(&app, &wake(&["cas-live"], Some("remote@other-machine"))), "a released crown");
     assert!(current(&app, &wake(&["cas-live"], None)));
 
-    // Dec 21 (cas-ba78): the 1:23 AM page was answered at 1:24 AM ET.
-    // At 3:24 AM the same 136 tasks still waited, with no new wake to answer.
     use crate::ui::factory::daemon::runtime::lifecycle::worker_attention_tests::deliver_stall;
     let page = chrono::DateTime::parse_from_rfc3339("2026-12-21T01:23:00-05:00").unwrap().to_utc();
     let at = |minutes| page + chrono::Duration::minutes(minutes);

@@ -13,7 +13,7 @@ use super::ResolvedWorker;
 use cas_runtime::worker_process::macos_descendant_pids;
 use super::{RealProcessTable, find_worker_pid, resolve_worker};
 
-/// Convert `pid` to its process GROUP LEADER's pid via `getpgid()` (cas-a91b).
+/// Convert `pid` to its process GROUP LEADER's pid via `getpgid()`.
 /// `find_worker_pid`'s environ-based fallback (Codex workers) can still
 /// resolve a descendant rather than the actual session leader, since
 /// `CAS_AGENT_NAME` is inherited by every child process. Converting through
@@ -52,7 +52,7 @@ fn macos_kill_identity_matches(
         .unwrap_or("")
         .to_ascii_lowercase();
     // The npm Claude Code package installs its native client as `claude.exe`
-    // on macOS too (cas-9aa3).
+    // on macOS too.
     let basename = basename.strip_suffix(".exe").unwrap_or(&basename).to_string();
     let expected = match cli {
         cas_mux::SupervisorCli::Claude => "claude",
@@ -79,10 +79,6 @@ fn macos_kill_identity_matches(
     Ok(())
 }
 
-/// The process `cas factory kill` must verify and stop on macOS, with the
-/// fingerprint recorded for it. Eager MCP registration stores the `cas serve`
-/// helper as `pid` and the harness as `ppid`; the helper is not the worker, so
-/// the harness wins while its own fingerprint still matches (cas-9aa3).
 #[cfg(target_os = "macos")]
 fn macos_kill_target(w: &ResolvedWorker, kill_pid: Option<u32>) -> Option<(u32, Option<u64>)> {
     w.ppid
@@ -94,7 +90,7 @@ fn macos_kill_target(w: &ResolvedWorker, kill_pid: Option<u32>) -> Option<(u32, 
 
 /// A worker's Bash tool runs each command in its own process group, so
 /// `killpg` on the harness misses those shells, and a recursive shell keeps
-/// forking while it is being killed (cas-9aa3). Stop the harness and every
+/// forking while it is being killed. Stop the harness and every
 /// same-user descendant until all are stopped and no new one appears (a
 /// stopped process cannot fork), then SIGKILL the descendants; the caller's
 /// `killpg` ends the harness group. Syscalls only, so this works while the
@@ -173,12 +169,11 @@ pub(crate) fn decide_post_kill_action(
 
 /// Poll pid liveness briefly after SIGKILL. The signal-delivery syscall
 /// returning success is not proof of death — the kernel needs a scheduling
-/// tick to actually reap the process — and cas-f781 AC b requires the lease
-/// reset to wait for genuinely-confirmed death rather than assume the kill
+/// tick to reap the process. The lease reset waits for confirmed death.
 /// worked. 10 x 20ms = 200ms ceiling: generous for an already-signalled
 /// process while keeping `cas factory kill` responsive.
 ///
-/// cas-a91b: a killed process GROUP LEADER becomes a zombie under its
+/// A killed process GROUP LEADER becomes a zombie under its
 /// original parent (typically the daemon that spawned it, not this `cas
 /// factory kill` invocation) — `pid_alive` (`kill(pid, 0)`) reports a zombie
 /// as alive, since its `/proc` entry still exists until reaped. Without the
@@ -268,9 +263,6 @@ pub(crate) fn execute_kill(cas_root: Option<&Path>, worker: &str, force: bool) -
     let scan_confirmed = (resolved_pid.is_some() && kill_pid == resolved_pid)
         || tracked_identity_verified;
 
-    // Inner scope so the SqliteAgentStore / SqliteTaskStore connections
-    // opened by `reset_worker_tasks` drop (and any WAL checkpoints fire)
-    // BEFORE we print the summary. cas-4513 adversarial P2.
     let death_confirmed = {
         match kill_pid {
             Some(pid) => {
@@ -290,7 +282,7 @@ pub(crate) fn execute_kill(cas_root: Option<&Path>, worker: &str, force: bool) -
                 let fingerprint_override=force && !scan_confirmed && matches!(kill_verdict(pid,w.pid_starttime,false), KillVerdict::RefuseFingerprintMismatch|KillVerdict::RefuseNoFingerprint);
                 let death_after_attempt = match &verdict {
                     KillVerdict::Go => {
-                        // cas-a91b: convert to the actual process GROUP
+                        // Convert to the actual process GROUP
                         // LEADER before signaling — `pid` may be a descendant
                         // that inherited CAS_AGENT_NAME in its environ
                         // (find_worker_pid's Codex fallback), not the leader
@@ -365,12 +357,6 @@ pub(crate) fn execute_kill(cas_root: Option<&Path>, worker: &str, force: bool) -
     };
 
     if death_confirmed {
-        // Release leases + reset task status to Open. cas-4513 correctness P2
-        // flagged that just releasing the lease (like the pre-fix code did)
-        // leaves tasks stuck at InProgress with no assignee, so a fresh worker
-        // can never claim them. Match the MCP `cas_task_reset` semantics:
-        // release lease + status=Open + clear assignee, covers both
-        // InProgress and Blocked task states (adversarial P2).
         match reset_worker_tasks(cas_root, &w.agent_id, &w.name) {
             Ok(n) if n > 0 => summary.push(format!(
                 "reset {n} task(s) held by {}: released lease + status→Open + cleared assignee",
@@ -442,7 +428,7 @@ fn send_sigkill(pgid: u32) -> Result<()> {
     }
     let errno = std::io::Error::last_os_error();
     if errno.raw_os_error() == Some(libc::ESRCH) {
-        // cas-a91b adversarial P1: ESRCH means "no process group with this
+        // ESRCH means "no process group with this
         // id exists" — but that's only trustworthy as "the worker's group is
         // dead" if `pgid` doesn't independently resolve to a still-alive
         // process. If it does, we passed the wrong number (e.g. a
@@ -462,12 +448,6 @@ fn send_sigkill(pgid: u32) -> Result<()> {
     Err(errno.into())
 }
 
-/// Fully reset every active task held by `worker_name`: release lease,
-/// force status to Open, clear assignee. Matches the MCP `cas_task_reset`
-/// semantics (see `task_claiming.rs` cas_task_reset) so a supervisor
-/// running `cas factory kill` doesn't have to chase up with a second
-/// `action=reset` per task to make them claimable again. Covers both
-/// `InProgress` and `Blocked` assignment states (cas-4513 adversarial P2).
 fn reset_worker_tasks(cas_root: &Path, worker_id: &str, worker_name: &str) -> Result<usize> {
     use cas_store::{AgentStore, SqliteAgentStore, SqliteTaskStore, TaskStore};
     use cas_types::TaskStatus;
@@ -509,9 +489,6 @@ mod tests {
 
     #[test]
     fn kill_verdict_refuses_legacy_agent_without_force() {
-        // cas-4513 adversarial P0: legacy agent (no pid_starttime) must
-        // NOT auto-kill without --force. Use a PID guaranteed alive on
-        // every Linux host: PID 1 (init).
         let verdict = kill_verdict(1, None, false);
         assert_eq!(verdict, KillVerdict::RefuseNoFingerprint);
     }
@@ -536,9 +513,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn kill_verdict_refuses_fingerprint_mismatch() {
-        // cas-4513 adversarial P0: a live PID with the wrong starttime
-        // is treated as a recycled PID and refused (the core protection).
-        // PID 1 on Linux has some real starttime; passing 0 guarantees mismatch.
         let verdict = kill_verdict(1, Some(0), false);
         assert_eq!(verdict, KillVerdict::RefuseFingerprintMismatch);
     }
@@ -557,7 +531,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn resolve_group_leader_pid_converts_descendant_to_actual_leader() {
-        // cas-a91b: prove getpgid() correctly walks a descendant pid back to
+        // Prove getpgid() correctly walks a descendant pid back to
         // its real process-group leader — the fix that makes killpg safe to
         // call on whatever find_worker_pid resolved, even when that's a
         // descendant rather than the leader itself. Spawn a detached leader
@@ -613,7 +587,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn send_sigkill_refuses_esrch_when_target_pid_still_alive() {
-        // cas-a91b P1: killpg() on an ordinary (non-leader) pid returns
+        // killpg() on an ordinary (non-leader) pid returns
         // ESRCH because no process group has that id — but if the
         // underlying process is still alive, blindly treating ESRCH as
         // "already dead" silently no-ops the kill while the caller believes
@@ -646,12 +620,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn verify_death_treats_zombie_as_confirmed_dead() {
-        // cas-a91b P3: a killed process GROUP LEADER becomes a zombie under
-        // its original parent (not `cas factory kill`) — pid_alive
-        // (kill(pid,0)) reports a zombie as alive, since its /proc entry
-        // persists until reaped. Without zombie detection, verify_death
-        // would time out (200ms) and return false for an effectively-dead
-        // worker, leaving its task stuck InProgress.
         let mut child = crate::bounded_process::Command::new("true")
             .spawn()
             .expect("spawn short-lived child");
@@ -683,8 +651,6 @@ mod tests {
 
     #[test]
     fn pick_kill_pid_prefers_resolved_over_stale_tracked_pid() {
-        // cas-f781 AC a: a live process-table match must win over a stale
-        // tracked child pid, even though the tracked pid also exists.
         assert_eq!(pick_kill_pid(Some(9999), Some(4242)), Some(4242));
     }
 
@@ -739,10 +705,6 @@ mod tests {
         assert!(fingerprint.contains("fingerprint"), "{fingerprint}");
     }
 
-    /// cas-9aa3: the npm package's native client is `claude.exe`, and eager
-    /// MCP registration records the `cas serve` helper as `pid` beside the
-    /// harness `ppid`. Kill verifies the fingerprint-matched harness instead of
-    /// refusing on the helper; a stale harness fingerprint falls back.
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_kill_targets_the_registered_harness_not_its_mcp_helper_cas_9aa3() {
@@ -773,7 +735,7 @@ mod tests {
         harness.wait().unwrap();
     }
 
-    /// cas-9aa3: a recursive shell in its own process group survives `killpg`
+    /// A recursive shell in its own process group survives `killpg`
     /// of the harness and keeps forking. The tree kill stops and kills every
     /// descendant, including ones forked mid-kill, and leaves an unrelated
     /// process alone. Bounded: the respawner forks at most 200 sleeps.
@@ -856,8 +818,6 @@ mod tests {
 
     #[test]
     fn decide_post_kill_action_never_resets_on_refused_kill() {
-        // cas-f781 AC b: a still-alive process — kill refused, never
-        // attempted — must never have its lease reset out from under it.
         assert!(!decide_post_kill_action(
             &KillVerdict::RefuseFingerprintMismatch,
             false
@@ -878,7 +838,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn send_sigkill_terminates_the_whole_process_group_not_just_the_leader() {
-        // cas-f781 AC a: prove `send_sigkill` uses killpg semantics — a
+        // A
         // bare `kill(leader_pid)` would leave a backgrounded sibling in the
         // same process group alive. Spawn a detached session leader (own
         // pgid, distinct from the `cargo test` process group) whose script

@@ -12,7 +12,6 @@ fn create_test_store() -> (TempDir, SqliteEntityStore) {
 fn test_entity_crud() {
     let (_temp, store) = create_test_store();
 
-    // Create entity
     let id = store.generate_entity_id().unwrap();
     let mut entity = Entity::new(id.clone(), "Alice".to_string(), EntityType::Person);
     entity.add_alias("alice@example.com".to_string());
@@ -24,7 +23,6 @@ fn test_entity_crud() {
     assert_eq!(retrieved.entity_type, EntityType::Person);
     assert_eq!(retrieved.aliases, vec!["alice@example.com"]);
 
-    // Update entity
     let mut updated = retrieved;
     updated.description = Some("Software developer".to_string());
     updated.mention_count = 5;
@@ -58,12 +56,10 @@ fn test_entity_by_name() {
     entity.add_alias("Coding Agent System".to_string());
     store.add_entity(&entity).unwrap();
 
-    // Find by exact name
     let found = store.get_entity_by_name("CAS", None).unwrap();
     assert!(found.is_some());
     assert_eq!(found.unwrap().name, "CAS");
 
-    // Find by alias
     let found = store
         .get_entity_by_name("Coding Agent System", None)
         .unwrap();
@@ -82,7 +78,6 @@ fn test_entity_by_name() {
 fn test_relationship_crud() {
     let (_temp, store) = create_test_store();
 
-    // Create entities first
     let alice = Entity::new(
         "ent-001".to_string(),
         "Alice".to_string(),
@@ -96,7 +91,6 @@ fn test_relationship_crud() {
     store.add_entity(&alice).unwrap();
     store.add_entity(&project).unwrap();
 
-    // Create relationship
     let rel_id = store.generate_relationship_id().unwrap();
     let rel = Relationship::new(
         rel_id.clone(),
@@ -138,11 +132,9 @@ fn test_relationship_crud() {
 fn test_entity_mentions() {
     let (_temp, store) = create_test_store();
 
-    // Create entity
     let entity = Entity::new("ent-001".to_string(), "Rust".to_string(), EntityType::Tool);
     store.add_entity(&entity).unwrap();
 
-    // Add mentions
     let mention1 = EntityMention::new("ent-001".to_string(), "entry-001".to_string());
     let mention2 = EntityMention::new("ent-001".to_string(), "entry-002".to_string());
     store.add_mention(&mention1).unwrap();
@@ -170,7 +162,6 @@ fn test_entity_mentions() {
 fn test_connected_entities() {
     let (_temp, store) = create_test_store();
 
-    // Create entities
     let alice = Entity::new(
         "ent-001".to_string(),
         "Alice".to_string(),
@@ -186,7 +177,6 @@ fn test_connected_entities() {
     store.add_entity(&bob).unwrap();
     store.add_entity(&project).unwrap();
 
-    // Create relationships
     let rel1 = Relationship::new(
         "rel-001".to_string(),
         "ent-001".to_string(),

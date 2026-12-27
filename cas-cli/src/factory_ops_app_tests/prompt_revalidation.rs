@@ -23,11 +23,6 @@ fn git(repo: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// cas-afa9 fixture (the cas-3508 shape): the previous cycle's branch
-/// `factory/old-cas-t` landed on main; the task was reopened and
-/// reassigned, and its current delivery `factory/new-cas-t` is unmerged.
-/// The task still records the stale `parked_branch`. Returns the repo,
-/// the task as stored then, and the worker's merge-request envelope.
 fn reassigned_delivery_fixture() -> (tempfile::TempDir, cas_types::Task, MergeRequestEnvelope) {
     let repo = tempfile::tempdir().expect("temp repo");
     let p = repo.path();
@@ -71,7 +66,6 @@ fn reassigned_delivery_fixture() -> (tempfile::TempDir, cas_types::Task, MergeRe
     (repo, task, envelope)
 }
 
-/// cas-afa9: once that delivery really lands, the landed notice is right.
 #[test]
 fn the_landed_notice_follows_the_requested_delivery_cas_afa9() {
     let (repo, task, envelope) = reassigned_delivery_fixture();
@@ -87,12 +81,6 @@ fn the_landed_notice_follows_the_requested_delivery_cas_afa9() {
     ));
 }
 
-/// GH #703 (cas-b17c) — the reported defect, replayed.
-///
-/// A merge lands at A, the worker pushes B, and the request for B was
-/// suppressed as "already landed" because revalidation ran against the
-/// recorded anchor A instead of the live branch tip. The tip under test
-/// must be resolved live; the anchor is evidence about the previous cycle.
 #[test]
 fn a_commit_pushed_after_the_merge_is_revalidated_against_the_live_tip() {
     let repo = tempfile::tempdir().expect("temp repo");
@@ -243,9 +231,6 @@ fn merge_then_stale_request_is_suppressed_with_current_target_tip() {
     // pin: a suppressed landed request needs no worker close action.
 }
 
-/// GH #1022: a merge request for a branch whose parked anchor landed but
-/// whose pushed tip did not is answered with the reopen path, not with
-/// "Merge already landed".
 #[test]
 fn beyond_landed_anchor_guidance_names_both_tips_and_the_reopen_path() {
     let guidance =
@@ -311,10 +296,6 @@ fn reachable_request_with_dropped_content_is_not_suppressed_cas_b278() {
     );
 }
 
-/// GH #986: the envelope's target tip is origin's, not a stale local ref.
-/// The shared repository's `refs/heads/main` lags the supervisor's pushed
-/// merge; revalidation must judge against the newer origin tip, and a
-/// repository whose local ref is ahead (local-merge delivery) keeps it.
 #[test]
 fn merge_request_target_tip_follows_origin_when_the_local_ref_is_stale() {
     let repo = tempfile::tempdir().expect("temp repo");

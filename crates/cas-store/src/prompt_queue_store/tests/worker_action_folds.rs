@@ -3,10 +3,6 @@
 
 use super::*;
 
-/// cas-6021 review: folding never loses or duplicates a message. An
-/// empty or identical body is absorbed rather than repeated, a body
-/// that would overflow the fold stays pending on its own, and a fold of
-/// quiet messages stays quiet while a mixed one carries no raw marker.
 #[test]
 fn worker_action_folds_absorb_overflow_and_keep_quiet_cas_6021() {
     let (_temp, store) = create_test_store();
@@ -101,9 +97,6 @@ fn worker_action_folds_absorb_overflow_and_keep_quiet_cas_6021() {
     assert!(!rows[0].prompt.contains(quiet), "an identical quiet resend cannot cancel a wake: {}", rows[0].prompt);
 }
 
-/// GH #2949: only the current status's own `need:` wakes, and its own
-/// wake=false opts it out. A quiet earlier need folded into routine
-/// progress stays state; an earlier genuine need keeps its wake.
 #[test]
 fn status_need_wakes_only_for_the_current_unquieted_action_gh_2949() {
     let origin = QueueOrigin::RegisteredAgent { agent_id: "worker-agent-id".into() };

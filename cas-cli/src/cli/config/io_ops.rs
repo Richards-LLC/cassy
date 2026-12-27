@@ -74,7 +74,6 @@ pub(crate) fn execute_import(
     }
 
     if args.dry_run {
-        // Show what would change
         let current_items: HashMap<String, String> = current_config.list().into_iter().collect();
         let imported_items: HashMap<String, String> = imported_config.list().into_iter().collect();
 

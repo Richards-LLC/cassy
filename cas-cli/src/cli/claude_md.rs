@@ -521,7 +521,6 @@ fn extract_sections(lines: &[&str]) -> Vec<Section> {
 
     for (i, line) in lines.iter().enumerate() {
         if line.starts_with('#') {
-            // Close previous section
             if let Some(name) = current_name.take() {
                 let section_lines = i - current_start;
                 sections.push(Section {
@@ -540,7 +539,6 @@ fn extract_sections(lines: &[&str]) -> Vec<Section> {
         }
     }
 
-    // Close last section
     if let Some(name) = current_name {
         let section_lines = lines.len() - current_start;
         sections.push(Section {

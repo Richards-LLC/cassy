@@ -175,10 +175,6 @@ impl SqliteStore {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
-            // Only an edit moves the revision. Maintenance (decay, access,
-            // feedback, review, tier, sync metadata) keeps it, so a sweep cannot
-            // promote old memories in `recent` (GH #2919). Every write moves
-            // changed_at, the clock cloud conflict resolution compares.
             let revision = Self::stored_entry(&tx, &entry.id)?
                 .filter(|(_, current)| Self::edited_fields_differ(current, entry))
                 .map(|(prior, _)| Self::next_revision(prior).to_rfc3339());

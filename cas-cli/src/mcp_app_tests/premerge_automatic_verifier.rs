@@ -257,11 +257,6 @@ fn merge_retry(case: &'static str) {
     replacement.join().unwrap();
 }
 
-/// cas-4fd6: the retry class comes from the code the daemon names, read
-/// through the real request, not from words in the message. A NotLive owner
-/// and an old daemon are never retried; six contention refusals still leave
-/// the first attempt, then an exact-dispatch mismatch is terminal; a
-/// transient failure whose text merely mentions a permanent code is retried.
 #[cfg(target_os = "linux")]
 #[test]
 fn launch_retry_class_is_the_daemons_code_not_its_text_cas_4fd6() {
@@ -321,12 +316,6 @@ fn launch_retry_class_is_the_daemons_code_not_its_text_cas_4fd6() {
     }
 }
 
-/// cas-7caf (GH2241): on a loaded Mac the daemon took longer than the
-/// request's response deadline, the timed-out socket read surfaced as
-/// "Resource temporarily unavailable (os error 35)", and four attempts gave
-/// up while the daemon went on to launch the verifier anyway. A busy daemon
-/// is contention: the request waits and asks again, spending no attempt,
-/// and the replay sees the launch the daemon finished meanwhile.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_daemon_slower_than_the_response_deadline_is_waited_for_cas_7caf() {
@@ -376,13 +365,6 @@ fn a_daemon_slower_than_the_response_deadline_is_waited_for_cas_7caf() {
     daemon.join().unwrap();
 }
 
-/// cas-aeda replays cas-bf95 (Dec 4 3:48 PM ET): the daemon-owned review
-/// was still working when the deadline read at launch killed it, and its
-/// review was lost. A review whose output grows now runs past that
-/// deadline and records its verdict; a silent review, and one at the
-/// ceiling, are still stopped at their deadline before they print one.
-/// GH #2930: an attempt whose claim a replacement took, or proof drift
-/// retired, is stopped instead of running on another attempt's deadline.
 #[test]
 fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_cas_aeda() {
     use crate::mcp::tools::core::workflow_bindings::test_fixtures::DISPATCH_CEILING;
@@ -473,10 +455,6 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
     }
 }
 
-/// cas-0b5b298b (Dec 22 8:49 AM ET): a reviewer printed its approval, but a
-/// `cat` it had left waiting kept it alive, and the verdict went unread for
-/// seven minutes. Claude starts such commands in their own session, so each
-/// leftover here does too.
 #[test]
 fn a_finished_verdict_is_recorded_while_a_leftover_command_runs_cas_0b5b298b() {
     let mut env = TestEnvGuard::temp_home();
@@ -553,11 +531,6 @@ fn a_finished_verdict_is_recorded_while_a_leftover_command_runs_cas_0b5b298b() {
 fn automatic_verifier_records_exact_dispatch_without_hand_launch_cas_381f() {
     let child = std::env::var_os("CAS_TEST_PREMERGE_ACCOUNT_CHILD").is_some();
     let mut env = TestEnvGuard::temp_home();
-    // cas-3f0a: the review broker binds the real GUI socket path,
-    // HOME/.cas/factory-<session>.gui.sock (ui/factory/session.rs:252).
-    // Production refuses an over-long one at startup (validate_daemon_start,
-    // session.rs:238); the fixture's HOME under the capped runner's deep
-    // TMPDIR exceeds macOS SUN_LEN, so HOME is a short alias of it.
     let socket_home = crate::test_paths::short_socket_tempdir();
     let home_alias = socket_home.path().join("h");
     std::os::unix::fs::symlink(env.home(), &home_alias).unwrap();
@@ -648,9 +621,6 @@ echo '{"loggedIn":true}'
 "#.replace("STOCK_CLAUDE", &cas_factory::reviewer_recipe_for_cli(cas_mux::SupervisorCli::Claude).unwrap().model))
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // cas-40040: the read-only sandbox preflight probes `bwrap` on PATH.
-    // This test proves dispatch recording, not the host's namespace
-    // policy, so the isolated PATH answers the probe as a capable host.
     let bwrap = bin.join("bwrap");
     std::fs::write(&bwrap, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&bwrap, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -785,9 +755,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                 "confidence":0.95,"files_reviewed":"README.md","issues":issues,
                 "task_id":"cas-other","dispatch_id":"vdispatch-other", "verifier_capability":"forged",
                 "verification_type":"epic", "duration_ms":0}).to_string();
-            // cas-2b80b: `claude -p` prints the model's final text, which
-            // can lead with prose and fence the object (serde: "expected
-            // value at line 1 column 1"). The verdict is the last object.
             if verdict_status == "approved" {
                 format!("Review complete; {{draft}} preserved.\n\n```json\n{verdict}\n```\n")
             } else {
@@ -834,8 +801,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                     && agent.status == cas_types::AgentStatus::Active
             })
         };
-        // Supervisor notices only: the registered worker (cas-a79e) also
-        // receives its own close message, which is not a supervisor wake.
         let notices = || crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
             .into_iter()
             .filter(|prompt| prompt.target != worker.name && prompt.summary.as_deref() != Some("epic_close_held"))
@@ -970,8 +935,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             }
         }
         if status == "supervisor_call" {
-            // cas-d5bb / cas-44eb: an answer is context for the verifier,
-            // not a supervisor-authored final approval.
             let question = cas_store::get_verification_for_dispatch(&root, &dispatch.id)
                 .unwrap().unwrap().summary;
             let answer = "Scope reviewed: preserve drafts and use the existing scoped receipt.";
@@ -1189,7 +1152,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         assert!(owns(&root, &dispatch));
         assert_ne!(dispatch.verifier_agent_id.as_deref(), Some(worker.id.as_str()));
         assert_ne!(dispatch.verifier_agent_id.as_deref(), Some(owner.id.as_str()));
-        // The worker records the documented verification wait (GH #2383).
         let wait = crate::mcp::tools::core::task::block_hold::verification_wait_note(&dispatch.id);
         let blocked = runtime.block_on(core.cas_task_update(rmcp::handler::server::wrapper::Parameters(
             serde_json::from_value(serde_json::json!({"id": task.id, "status": "blocked", "notes": wait})).unwrap(),
@@ -1235,10 +1197,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     std::fs::write(&response, r#"{"status":"rejected","summary":"Fixture verdict","coverage":{"task goal":"findings"}}"#).unwrap();
     env.set("CAS_TEST_VERIFIER_ACCOUNTS", &launches);
     env.set("CAS_TEST_VERIFIER_RESPONSE", &response);
-    // cas-7323: Claude's refusal wording has drifted ("session limit", then
-    // "5-hour limit", then "weekly limit"), so a refused account hands over to
-    // the next one by what the run's own transcript records; the printed text
-    // is the fallback. (id, printed text, transcript record, hands over)
     let refusal = |api_error: Option<&str>, text: &str| {
         let mut record = serde_json::json!({"type": "assistant", "isApiErrorMessage": true, "error": "rate_limit",
             "message": {"content": [{"type": "text", "text": text}]}});

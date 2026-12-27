@@ -383,11 +383,6 @@ pub(super) fn render(out: &mut String, slips: &Slips) {
 mod tests {
     use super::*;
 
-    /// The Nov 29 incidents as stored, plus the boundary cases the first version got wrong:
-    /// cas-c454 merged over red CI then rejected (its red test was fixed under another task, so
-    /// the override is not proved wrong), cas-28f7 rejected twice after the supervisor's
-    /// pre-merge dispatches, the operator repeating "update please", and the supervisor
-    /// repeatedly asking the operator to hold or cut.
     #[test]
     fn nov_29_slips_are_tallied_only_with_delivery_evidence_and_unknowns_stay_unknown() {
         use super::super::tests::git_in;
@@ -423,7 +418,6 @@ mod tests {
         let mut other = row("19:20:00", "cas-elsewhere", verdict("fail", "ver-9", "dc-elsewhere", "independent", Some(1.0)));
         other.project_id = "other-project".into();
         let history = vec![
-            // cas-c454 as stored: approved, refused on red CI, merged over it, then rejected in the same cycle.
             row("16:58:15", "cas-c454", verdict("pass", "ver-1", "dc-c454", "independent", Some(3.0))),
             row("16:58:24", "cas-c454", gate("fail", incident_red)),
             row("17:49:26", "cas-c454", gate("pass", incident_merge)),

@@ -118,8 +118,6 @@ fn cas_2aab_freshness_uses_worktree_task_target_instead_of_stale_store() {
         failures.push(format!("non-Git subdirectory must retain project root/store: {:?}, {:?}",
             plain_measurement.root, plain_measurement.store));
     }
-    // The stale-map PreToolUse denial (cas-dc98) was removed with the codemap
-    // gate in cas-4b33 (5e5df4d02d); freshness is measured, not enforced.
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

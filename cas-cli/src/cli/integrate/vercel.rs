@@ -59,7 +59,6 @@ const REL_CLAUDE_REFS: &str =
     ".claude/skills/vercel-deployments/references/common-tasks.md";
 const REL_CURSOR_SKILL: &str = ".cursor/skills/vercel-deployments/SKILL.md";
 
-/// Detection sentinels (mirror this convention in cas-1ece / cas-f425).
 const VERCEL_JSON: &str = "vercel.json";
 const PACKAGE_JSON: &str = "package.json";
 /// Vercel deploy ID prefix.
@@ -625,12 +624,6 @@ fn repo_basename(repo_root: &Path) -> String {
         .unwrap_or_else(|| "project".to_string())
 }
 
-/// Write `content` to `path`, creating parent directories as needed.
-///
-/// Write a single file via the shared `super::fs::atomic_write_create_dirs`
-/// helper (cas-fc38). Atomic at the rename: a process crash mid-write either
-/// leaves the old contents intact or the new contents intact, never a torn
-/// intermediate. Refuses to write through a symlink at the target.
 fn write_file(path: &Path, content: &str) -> anyhow::Result<()> {
     super::fs::atomic_write_create_dirs(path, content)
 }
@@ -1095,9 +1088,6 @@ mod tests {
 
     #[test]
     fn render_skill_sanitizes_close_marker_in_cas_full_name_tag() {
-        // cas-fc38 autofix: a repo_name containing `-->` or a newline must
-        // not corrupt the surrounding `<!-- keep vercel-ids -->` markers.
-        // render_skill routes the value through emit_cas_full_name_tag.
         let ctx = RenderContext {
             repo_name: "evil-->\nname".to_string(),
             projects: vec![proj("prj_1", "x", "team_a")],
@@ -1658,11 +1648,6 @@ mod tests {
         assert!(parse_get_project(&empty_envelope).unwrap().is_none());
     }
 
-    //
-    // These tests exercise the per-call → lazy-init refactor (cas-2dc9
-    // item 2). Full fixture-spawned end-to-end is bounded to a follow-on
-    // (see task notes); writing a minimal MCP server fixture is a
-    // half-day of rmcp boilerplate that didn't fit the task's scope.
 
     #[cfg(feature = "mcp-proxy")]
     #[test]

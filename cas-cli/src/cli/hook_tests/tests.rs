@@ -30,9 +30,6 @@ fn worker_push_rejection_is_visible_in_worker_activity_store() {
     assert!(rejection.summary.contains("refs/heads/staging"));
 }
 
-/// Create a TempDir that acts as an isolated $HOME with no global settings.
-/// Pass this to `configure_claude_hooks_with_home` / `global_has_cas_hooks_in`
-/// so tests never read the real `~/.claude/settings.json` (cas-1888).
 fn isolated_home() -> TempDir {
     TempDir::new().unwrap()
 }
@@ -105,8 +102,6 @@ fn configure_migrates_bare_statuslines_in_every_profile_once() {
 
 #[test]
 fn test_configure_creates_settings() {
-    // Use an isolated fake home so global_has_cas_hooks_in always returns false
-    // regardless of the developer's real ~/.claude/settings.json (cas-1888).
     let fake_home = isolated_home();
     let temp = TempDir::new().unwrap();
     let result = configure_claude_hooks_with_home(temp.path(), false, Some(fake_home.path())).unwrap();
@@ -125,11 +120,6 @@ fn test_configure_creates_settings() {
     assert!(settings.pointer("/hooks/PostToolUse").is_some());
     assert!(settings.pointer("/hooks/UserPromptSubmit").is_some());
 
-    // Shell-form fixture: hook entries must carry a "command" string and NO
-    // "args" array. /doctor on CC 2.1.159 rejects type:"command" hooks that
-    // lack a string `command`, so the malformed cas-9a60 exec-form
-    // (`args` only, no `command`) silently disabled every hook. cas-c17b
-    // convergence: this matches teams.rs::factory_hooks_block.
     let session_start_cmd = first_hook_command(&settings, "SessionStart");
     assert_eq!(
         session_start_cmd,
@@ -190,7 +180,6 @@ fn test_configure_creates_settings() {
 
 #[test]
 fn test_configure_merges_existing() {
-    // Isolated home → global_has_cas_hooks_in always returns false (cas-1888).
     let fake_home = isolated_home();
     let temp = TempDir::new().unwrap();
     let claude_dir = temp.path().join(".claude");
@@ -374,7 +363,7 @@ fn test_configure_codex_creates_config() {
         hooks.pointer("/hooks/PreToolUse/0/hooks/0/timeout"),
         Some(&serde_json::json!(cas_pty::CODEX_PRE_TOOL_TIMEOUT_SECS))
     );
-    // cas-9c16: Codex 0.173+ denies the tool when the guard fails; observers stay open.
+    // Codex 0.173+ denies the tool when the guard fails; observers stay open.
     assert_eq!(
         hooks.pointer("/hooks/PreToolUse/0/hooks/0/onFailure"),
         Some(&serde_json::json!("block"))
@@ -484,11 +473,6 @@ env_vars = ["OPERATOR_EXTRA", "NODE_COMPILE_CACHE"]
     );
 }
 
-/// cas-8a20: the user-level writer historically registered
-/// `[mcp_servers.cas]` while projects and factory spawns use `cs`. Codex
-/// loads both keys, so every Codex session ran two `cas serve` processes.
-/// The writer must converge every Cassy entry onto the single `cs` key,
-/// keep operator env additions and leave other servers alone.
 #[test]
 fn codex_user_config_migrates_cas_key_to_canonical_cs_cas_8a20() {
     let temp = TempDir::new().unwrap();
@@ -539,8 +523,6 @@ url = "https://violet.example/mcp"
     );
 }
 
-/// cas-8a20: a config that already carries both `cas` and `cs` Cassy
-/// entries collapses to one `cs` entry; the `cs` entry wins.
 #[test]
 fn codex_config_collapses_duplicate_cassy_entries_cas_8a20() {
     let temp = TempDir::new().unwrap();
@@ -794,23 +776,6 @@ fn committed_codex_hooks_file_regenerates_without_byte_changes() {
 // Note: configure_mcp_server tests removed because they require the claude CLI
 // which isn't available in test environments. The function now uses `claude mcp add`.
 
-// Characterization tests for hook emission format (shell-form)
-//
-// get_cas_hooks_config emits shell-form `"command": "cas hook <Event>"`
-// (and `"command": "cas factory check-staleness"`), converging on the same
-// shape as ui/factory/daemon/runtime/teams.rs::factory_hooks_block (cas-c17b).
-//
-// The cas-9a60 exec-form attempt emitted `{"type":"command","args":[...]}`
-// with NO top-level `command` string. That is malformed: CC's /doctor requires
-// a string `command` for every type:"command" hook, so it rejected all 12
-// entries and the harness silently disabled every Cassy hook (see
-// docs/requests/BUG-hooks-exec-form-missing-command.md). #58441 closing was a
-// red herring — valid exec-form is `{"command":"cas","args":[...]}` and
-// `command` is required regardless.
-//
-// Both legacy on-disk forms (malformed exec-form `args[0]=="cas"` and
-// shell-form) remain recognised by has_cas_hook_entries / strip_cas_hooks so
-// users upgrade cleanly on the next `cas init`.
 
 /// Extract the first hook entry's "command" value for a given event name.
 /// Returns None when the event is absent or the hook has no "command" key
@@ -887,9 +852,6 @@ fn nth_hook_args<'a>(
         })
 }
 
-/// AC#2 — every event hook emitted by get_cas_hooks_config carries the
-/// shell-form `"command": "cas hook <Event>"` string. /doctor on CC 2.1.159
-/// requires this string; the malformed cas-9a60 exec-form lacked it.
 #[test]
 fn hook_entries_emit_shell_form_command() {
     let config = get_cas_hooks_config(&HookConfig::default());
@@ -918,7 +880,7 @@ fn hook_entries_emit_shell_form_command() {
     }
 }
 
-/// cas-9c16: Claude Code and Grok both run this file, and both let the tool run
+/// Claude Code and Grok both run this file, and both let the tool run
 /// when a hook crashes, times out or is missing unless the handler says
 /// `onFailure: "block"` (live runs: Claude 2.1.337, Grok 1.0.106). Both read
 /// `timeout` in seconds. Only the guard fails closed; observers stay open.
@@ -944,9 +906,6 @@ fn pre_tool_use_guard_fails_closed_in_seconds_and_observers_stay_open_cas_9c16()
     assert_eq!(slow["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], serde_json::json!(300));
 }
 
-/// AC#2 — no event hook leaks an `"args"` array. The malformed cas-9a60
-/// exec-form put the executable in args[0] with no top-level command; this
-/// guards against any regression back to that shape.
 #[test]
 fn hook_entries_do_not_emit_args_array() {
     let config = get_cas_hooks_config(&HookConfig::default());
@@ -1081,13 +1040,8 @@ fn emitted_config_round_trips_through_detect_and_strip() {
     );
 }
 
-/// AC#6 — regression: both legacy on-disk forms must still be detected and
-/// removed on the next `cas init`. Covers the malformed cas-9a60 exec-form
-/// (`args[0]=="cas"`, no command) and the cas-c17b shell-form.
 #[test]
 fn legacy_forms_still_detected_and_stripped() {
-    // Malformed exec-form: shape Cassy actually wrote on cas-9a60 / cas-7ecd era,
-    // including matcher, timeout, and async fields. No top-level command.
     let mut exec_form = serde_json::json!({
         "hooks": {
             "PreToolUse": [{
@@ -1120,7 +1074,6 @@ fn legacy_forms_still_detected_and_stripped() {
         "all exec-form Cassy hooks should be removed, leaving no hooks key"
     );
 
-    // Shell-form: shape generated by Cassy after cas-c17b.
     let mut shell_form = serde_json::json!({
         "hooks": {
             "PreToolUse": [{"hooks": [{"type": "command", "command": "cas hook PreToolUse"}]}]
@@ -1331,7 +1284,7 @@ fn unrelated_hooks_still_track_their_own_flags() {
     }
 }
 
-// cas-5b96: multi-config-dir awareness
+// Multi-config-dir awareness
 //
 // Claude Code reads `$CLAUDE_CONFIG_DIR/settings.json` when the variable is set
 // and `~/.claude/settings.json` otherwise. Treating hooks in `~/.claude` as
@@ -1430,9 +1383,6 @@ fn configure_does_not_strip_existing_project_hooks_for_alt_config_dir() {
     );
 }
 
-/// cas-ce22: project hook generation is independent of whichever config dirs a
-/// session exposes. Running sync under both config dirs back-to-back must leave
-/// the tracked project settings byte-identical.
 #[test]
 fn configure_project_hooks_converge_across_config_dirs() {
     let home = isolated_home();

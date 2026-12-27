@@ -648,7 +648,7 @@ fn open_configured(db_path: &Path) -> crate::Result<Connection> {
     )?;
     skip_forced_writes_in_tests(&conn)?;
     // Bound the WAL file so a long-lived writer fleet cannot leave a journal
-    // orders of magnitude larger than its live frames (cas-759f).
+    // orders of magnitude larger than its live frames.
     conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT_BYTES)?;
     Ok(conn)
 }
@@ -795,8 +795,6 @@ pub fn begin_immediate_with_retry_bounded<'a>(
                 let jitter_range = base_ms / 2;
                 let jitter = cheap_random_u64() % (jitter_range * 2 + 1);
                 let delay_ms = base_ms - jitter_range + jitter;
-                // A thread with a wait budget (the factory UI loop) gives up
-                // instead of sleeping past it (GH #1165).
                 let Some(sleep) = crate::wait_budget::clamp_wait(Duration::from_millis(delay_ms))
                 else {
                     break;
@@ -1189,8 +1187,6 @@ where
                 let jitter_range = base_ms / 2;
                 let jitter = cheap_random_u64() % (jitter_range * 2 + 1);
                 let delay_ms = base_ms - jitter_range + jitter;
-                // A thread with a wait budget returns the busy error once the
-                // budget is spent instead of sleeping (GH #1165).
                 let Some(sleep) = crate::wait_budget::clamp_wait(Duration::from_millis(delay_ms))
                 else {
                     return f();
@@ -1251,7 +1247,6 @@ mod tests {
     use std::sync::Barrier;
     use tempfile::TempDir;
 
-    // ── Protected-database tripwire (cas-78c8) ──────────────────────
 
     #[test]
     fn protected_list_matches_the_exact_database_file() {
@@ -1354,8 +1349,6 @@ mod tests {
         tagged == 0
     }
 
-    /// The pool, not the last caller, owns the close (cas-e335): dropping every
-    /// handle leaves the connection pooled, and only the pool closes it.
     #[test]
     fn shared_connection_is_reused_after_every_caller_drops() {
         let temp = TempDir::new().unwrap();
@@ -1729,7 +1722,6 @@ mod tests {
         {
             let tx = ImmediateTx::new(&conn).unwrap();
             tx.execute("INSERT INTO t VALUES (1)", []).unwrap();
-            // drop without commit
         }
 
         let count: i64 = conn
@@ -1791,7 +1783,6 @@ mod tests {
         {
             let tx = ImmediateTx::new(&conn).unwrap();
             tx.execute("INSERT INTO t VALUES (2)", []).unwrap();
-            // drop without commit
         }
 
         // Third transaction — commit
@@ -1877,7 +1868,7 @@ mod tests {
         (rx, handle)
     }
 
-    /// cas-759f / the GH-reported "database is locked": a DEFERRED transaction
+    /// A DEFERRED transaction
     /// that reads before it writes holds a read snapshot, and SQLite refuses
     /// the upgrade to a writer WITHOUT consulting the busy handler — waiting
     /// there could deadlock. So a 5s busy timeout buys nothing and the caller
@@ -2012,8 +2003,6 @@ mod tests {
 
     }
 
-    /// A store connection must cap the WAL file so a long-lived writer fleet
-    /// cannot leave a 389 MB journal behind for 1,137 live frames (cas-759f).
     #[test]
     fn shared_connections_cap_the_wal_file_size() {
         let temp = TempDir::new().unwrap();
@@ -2110,7 +2099,6 @@ mod tests {
         );
     }
 
-    /// cas-88d8: concurrent ensure_column on a legacy table must all succeed.
     #[test]
     fn ensure_column_concurrent_add_all_succeed() {
         let temp = TempDir::new().unwrap();
@@ -2150,7 +2138,7 @@ mod tests {
         let conn = Connection::open(&db).unwrap();
         assert!(conn.prepare("SELECT race_col FROM t LIMIT 0").is_ok());
 
-        // cas-e0cb: SQLite 3.51.x before 3.51.2 deadlocks when two WAL connections in
+        // SQLite 3.51.x before 3.51.2 deadlocks when two WAL connections in
         // one process close at once (unixLock -> unixIsSharingShmNode takes
         // unixBigLock under pLockMutex; unixClose takes them the other way),
         // which hung this test for 600 s. 3.51.2 fixed it; 3.51.3 also fixes
@@ -2542,15 +2530,7 @@ mod tests {
         assert_eq!(count, num_writers as i64);
     }
 
-    // ── Open stalls and close/open churn (cas-e335) ─────────────────
 
-    /// An open stalled inside SQLite must hold up only callers of that same
-    /// database. Before cas-e335 the pool lock was held across
-    /// `Connection::open` and its PRAGMAs, so a macOS hub whose open of one
-    /// agent registry deadlocked left every other opener in the process
-    /// queued behind it. The stall here is real SQLite: a foreign connection
-    /// holds an EXCLUSIVE lock on a rollback-journal database, so the pooled
-    /// open waits out its busy timeout in `PRAGMA journal_mode=WAL`.
     #[test]
     fn a_stalled_open_does_not_block_other_databases() {
         let temp = TempDir::new().unwrap();
@@ -2612,13 +2592,6 @@ mod tests {
         );
     }
 
-    /// Many threads acquiring and dropping the same database as fast as they
-    /// can, alongside callers of a second database. Before cas-e335 the last
-    /// handle's drop closed the connection outside any pool lock while another
-    /// thread reopened the file, and that close/open race deadlocked inside
-    /// SQLite (a full workspace run caught 3 of 16 threads wedged). Now the pool
-    /// owns every close, so neither database is ever reopened: each is opened
-    /// exactly once, and every caller finishes well inside the watchdog.
     #[test]
     fn concurrent_open_and_drop_of_one_database_never_wedges() {
         let temp = TempDir::new().unwrap();
@@ -2747,18 +2720,12 @@ mod tests {
         );
     }
 
-    // ── Pooled write transactions (cas-3f65e) ───────────────────────
 
     fn busy_timeout_ms(conn: &Connection) -> i64 {
         conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0))
             .unwrap()
     }
 
-    /// The cas-0e57 inversion: an in-process thread holds the SQLite write
-    /// lock on its own connection and needs the pooled connection's mutex to
-    /// finish, while a pooled writer waits for that write lock. Holding the
-    /// mutex through the wait (the unpooled retry used through a guard) left
-    /// both stuck for the full ~31.6s budget, then failed the pooled writer.
     #[test]
     fn cas_3f65e_pooled_writer_lets_an_in_process_lock_holder_finish() {
         let temp = TempDir::new().unwrap();
@@ -2803,7 +2770,7 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0))
             .unwrap();
         assert_eq!(total, 3, "seed + holder + pooled");
-        // The pool's budget-aware busy handler is back (GH #1165); SQLite
+        // The pool's budget-aware busy handler is back; SQLite
         // reports a custom handler as busy_timeout 0, never the short
         // per-attempt timeout.
         assert_eq!(busy_timeout_ms(&shared.lock().unwrap()), 0);
@@ -2850,8 +2817,6 @@ mod tests {
         assert_eq!(total, 1 + 15 * 5);
     }
 
-    /// GH #1165: a thread with a store wait budget gives up at its deadline
-    /// on the pooled path too, with a busy-shaped error.
     #[test]
     fn pooled_writer_honours_the_thread_wait_budget() {
         let temp = TempDir::new().unwrap();

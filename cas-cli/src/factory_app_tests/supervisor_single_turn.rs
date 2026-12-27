@@ -7,8 +7,6 @@ use crate::ui::factory::daemon::mcp_hooks::mcp;
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::{LifecycleTransition, test_hooks};
 use std::time::{Duration, Instant};
 
-/// GH #2264: successor mail can be polled after a transport job took its
-/// claim but before the control loop uses the returned selection.
 #[tokio::test(flavor = "current_thread")]
 async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19() {
     use rmcp::handler::server::wrapper::Parameters;
@@ -202,7 +200,6 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
             }
         };
         socket.send(Message::Text(serde_json::json!({"OperatorReplyPersisted":{"notification_id":reply,"device_id":""}}).to_string().into())).await.unwrap();
-        // Wildcard receipt settlement is owned by cas-c271 on the train.
         stopped.store(true, Ordering::Release);
         (command_accepted, reached_pane, elapsed)
     };
@@ -217,9 +214,6 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
     assert_eq!(input.matches("idle-hub-probe").count(), 1);
 }
 
-/// cas-dd2e: sturdy-lion-37 wrote its startup brief while Claude was still
-/// starting. Its transport reservation then hid the pending wake forever.
-/// The private PTY only captures input: it never reads Teams or replies for us.
 #[tokio::test(flavor = "current_thread")]
 async fn claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready() {
     if !fixture_child("factory_app_tests::supervisor_single_turn::claude_startup_retries_the_deferred_wake_when_the_pane_becomes_ready") {

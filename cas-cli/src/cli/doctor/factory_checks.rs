@@ -99,10 +99,6 @@ pub(super) fn session_start_budget_check() -> Check {
     session_start_budget_check_for(crate::builtins::supervisor_guidance().len())
 }
 
-// Queue diagnostics never initialize or migrate the database they inspect
-// (cas-d6b9). A project that has never queued anything has no prompt_queue
-// table yet: that is health, not a fault (cas-5b0b). A queue that exists but
-// can't be read is still a warning, said in plain words without SQL text.
 
 /// Whether the prompt queue has never been created, asked read-only. An
 /// unreadable database answers `false`, so the caller reports the failure.

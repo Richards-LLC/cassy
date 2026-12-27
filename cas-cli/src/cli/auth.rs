@@ -493,7 +493,6 @@ fn execute_device_flow_login(args: &LoginArgs, cli: &Cli) -> anyhow::Result<()> 
         }
     }
 
-    // Show header
     if !cli.json {
         let mut out = io::stdout();
         let theme = ActiveTheme::default();
@@ -501,7 +500,6 @@ fn execute_device_flow_login(args: &LoginArgs, cli: &Cli) -> anyhow::Result<()> 
         print_login_header(&mut fmt)?;
     }
 
-    // Step 1: Request device code
     let code_url = format!("{}/device/code", args.endpoint);
     let response = crate::cloud::mutation_request("POST", &code_url)
         .set("Content-Type", "application/json")
@@ -542,7 +540,7 @@ fn execute_device_flow_login(args: &LoginArgs, cli: &Cli) -> anyhow::Result<()> 
     let expires_in = device_response["expires_in"].as_u64().unwrap_or(900);
     let interval = device_response["interval"].as_u64().unwrap_or(5);
 
-    // One code parameter, whether the server pre-baked it or not (cas-046d).
+    // One code parameter, whether the server pre-baked it or not.
     let browser_url = build_verification_url(verification_uri, verification_uri_complete, user_code);
 
     if cli.json {
@@ -557,7 +555,6 @@ fn execute_device_flow_login(args: &LoginArgs, cli: &Cli) -> anyhow::Result<()> 
         // Display the code prominently — the same URL the browser will open.
         print_device_code(&mut fmt, user_code, &browser_url)?;
 
-        // Open browser if not disabled
         if !args.no_browser {
             if open_browser(&browser_url).is_ok() {
                 fmt.write_raw("  ")?;
@@ -583,9 +580,7 @@ fn execute_device_flow_login(args: &LoginArgs, cli: &Cli) -> anyhow::Result<()> 
         print_token_fallback_hint(&mut fmt)?;
     }
 
-    // Step 2: Poll for authorization.
-    //
-    // Cadence is server-driven (cas-046d / Ben #7): the interval starts at the
+    // Cadence is server-driven: the interval starts at the
     // server's advertised value and only ever grows — on `slow_down`, on HTTP
     // 429 (honouring `Retry-After`), and on transient 5xx/network errors. The
     // loop is bounded by the code's own expiry rather than a precomputed
@@ -649,8 +644,6 @@ fn execute_device_flow_login(args: &LoginArgs, cli: &Cli) -> anyhow::Result<()> 
                     let email = body["user"]["email"].as_str();
                     let plan = body["user"]["plan"].as_str();
 
-                    // Credentials are user-level: one login serves every
-                    // project on the machine (cas-046d).
                     store_login_credentials(&args.endpoint, access_token, email, plan)?;
 
                     // Best-effort: fetch team membership from /api/me and
@@ -894,8 +887,7 @@ fn report_membership_outcome(outcome: &FetchTeamsOutcome) {
 /// Point at the token path, which does not depend on the device-approval page.
 ///
 /// The hosted `/device` page currently rejects an otherwise valid code with
-/// "Missing or invalid Authorization header" even for a signed-in session
-/// (cas-046d, server-side; see `docs/reports/2026-08-18-cloud-device-login-server-defect.md`).
+/// "Missing or invalid Authorization header" even for a signed-in session.
 /// Until that is fixed, browser approval can fail through no fault of the CLI,
 /// so every device-flow screen names the working alternative.
 fn print_token_fallback_hint(fmt: &mut Formatter) -> io::Result<()> {
@@ -994,8 +986,6 @@ fn execute_whoami(cli: &Cli) -> anyhow::Result<()> {
     {
         use crate::cloud::CloudConfig;
 
-        // Machine-wide credentials, so `cas whoami` answers the same question
-        // in every directory (cas-046d).
         let config = CloudConfig::load_effective();
 
         if config.is_logged_in() {

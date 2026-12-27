@@ -957,14 +957,6 @@ pub(crate) fn check_bucket_ambiguity(
     }
 }
 
-/// Pure-data variant of `execute_team_show` — builds the JSON payload
-/// without doing IO. Used by `execute_team_show` and exposed (via the
-/// `_for_test` wrapper) so integration tests can assert on the shape
-/// without capturing stdout. cas-1ced.
-///
-/// cas-f07a (AC2): uses `resolve_canonical_id` (full 3-step chain) so the
-/// output is never `null` for an active project — the folder name is the
-/// minimum returned when no explicit pin exists.
 fn team_show_json(cas_root: &Path) -> anyhow::Result<serde_json::Value> {
     let config = CloudConfig::load_from_cas_dir(cas_root)?;
     let canonical_id = crate::cloud::resolve_canonical_id(cas_root);
@@ -1035,9 +1027,6 @@ pub fn execute_team_show_for_test(_cli: &Cli, cas_root: &Path) -> anyhow::Result
 
 fn execute_team_show(cli: &Cli, cas_root: &Path) -> anyhow::Result<()> {
     let config = CloudConfig::load_from_cas_dir(cas_root)?;
-    // cas-c117 finding #6: resolve the slug the same way `team auto` does —
-    // project config first, user-level membership cache second — so the two
-    // commands can never disagree about the same UUID.
     let resolved = resolve_team_display_for_show(&config);
 
     match (&resolved.team_id, &resolved.team_slug) {
@@ -1308,7 +1297,6 @@ pub(super) fn execute_team_memories(
         0u16
     };
 
-    // Step 1: Find the project UUID by listing team projects
     let projects_url = format!("{}/api/teams/{}/projects", config.endpoint, team_id);
     let projects_resp = ureq::get(&projects_url)
         .set("Authorization", &format!("Bearer {token}"))
@@ -1359,7 +1347,6 @@ pub(super) fn execute_team_memories(
         }
     };
 
-    // Step 2: Fetch team memories for this project
     let mut memories_url = format!(
         "{}/api/teams/{}/projects/{}/memories",
         config.endpoint, team_id, project_uuid
@@ -1458,8 +1445,6 @@ pub(super) fn execute_team_memories(
         return Ok(());
     }
 
-    // Merge into local stores using LWW.
-    // cas-7fbb: apply remote team memories without re-enqueueing to SyncQueue.
     let store = open_store_local(cas_root)?;
     let rule_store = open_rule_store_local(cas_root)?;
     let skill_store = open_skill_store_local(cas_root)?;
@@ -1529,7 +1514,6 @@ pub(super) fn execute_team_memories(
         }
     }
 
-    // Save sync timestamp
     if let Some(pulled_at) = &body.pulled_at {
         config.set_team_memory_sync(&canonical_id, pulled_at);
         config.save_to_cas_dir(cas_root)?;

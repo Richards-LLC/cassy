@@ -293,10 +293,6 @@ fn cloud_cause(output: &str) -> Option<(String, Option<String>)> {
             parts.push(part.to_owned());
             continue;
         }
-        // An explanation that only restates a reason the count already
-        // named stays under --verbose. One that says what to do instead
-        // (a link or a command, cas-7c6b) is the finding's real remedy, and
-        // the generic retry it overrides must not be offered.
         if let Some((cause, next)) = guidance(part) {
             parts.extend(cause);
             specific = Some(next);

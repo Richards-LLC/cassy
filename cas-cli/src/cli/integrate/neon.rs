@@ -61,7 +61,6 @@ const CLAUDE_SKILL: &str = ".claude/skills/neon-database/SKILL.md";
 const CLAUDE_QUERIES: &str = ".claude/skills/neon-database/references/queries.md";
 const CURSOR_SKILL: &str = ".cursor/skills/neon-database/SKILL.md";
 
-//
 const PACKAGE_JSON: &str = "package.json";
 const NEONDATABASE_DEP_PREFIX: &str = "\"@neondatabase/";
 const NEON_PRISMA_ADAPTER_DEP: &str = "\"@prisma/adapter-neon\"";
@@ -422,8 +421,6 @@ pub fn detect(repo_root: &Path) -> NeonDetection {
         if out.prisma_neon_url {
             break;
         }
-        // Use read_capped (cas-fc38) so an oversized or symlinked
-        // schema.prisma can't redirect us into ~/.ssh or balloon memory.
         if let Ok(prisma) = super::fs::read_capped(&repo_root.join(rel)) {
             if prisma.contains(PRISMA_NEON_URL_MARKER) {
                 out.prisma_neon_url = true;
@@ -716,7 +713,6 @@ pub fn refresh<C: NeonClient>(
 ) -> Result<IntegrationOutcome> {
     let claude_path = repo_root.join(CLAUDE_SKILL);
     let cursor_path = repo_root.join(CURSOR_SKILL);
-    // read_capped (cas-fc38): symlink-rejecting + size-capped.
     let existing_claude = super::fs::read_capped(&claude_path).ok();
     let existing_cursor = super::fs::read_capped(&cursor_path).ok();
 
@@ -764,10 +760,6 @@ pub fn refresh<C: NeonClient>(
         let claude = render_template(TEMPLATE_CLAUDE, &context);
         let cursor = render_template(TEMPLATE_CURSOR, &context);
 
-        // Surface orphan blocks even on the overwrite path: when the user
-        // hand-added a keep block beyond `neon-ids`, PreferTemplate would
-        // silently drop it. Foundation cas-e6b6 review note: call
-        // orphaned_existing before merge regardless of mode.
         if let Some(existing) = existing_claude.as_deref() {
             for orphan in keep_block::orphaned_existing(&claude, existing)? {
                 outcome.summary.push(format!(
@@ -883,10 +875,6 @@ pub fn verify<C: NeonClient>(repo_root: &Path, client: &C) -> Result<Integration
     })?;
     let payload = parse_keep_payload(&existing)?;
 
-    // Per cas-fc38: distinguish transport errors (we couldn't reach Neon)
-    // from genuine drift (Neon answered, the answer disagrees). Both used
-    // to collapse into IntegrationStatus::Stale, which made it impossible
-    // for `cas init` / `cas doctor` to tell flaky network from real drift.
     let mut any_stale = false;
     let mut any_transport_error = false;
     let mut summary = Vec::new();
@@ -996,9 +984,6 @@ fn repo_basename(repo_root: &Path) -> String {
         .to_string()
 }
 
-/// Write a file under `repo_root/rel` via the shared atomic-write helper
-/// (cas-fc38). Atomic at the rename, refuses to write through a symlink at
-/// the target — same semantics as vercel.rs and github.rs.
 fn write_with_dirs(repo_root: &Path, rel: &str, content: &str) -> Result<()> {
     let path = repo_root.join(rel);
     super::fs::atomic_write_create_dirs(&path, content)
@@ -1042,7 +1027,7 @@ fn blank_template_context(basename: String) -> TemplateContext {
 fn render_template(template: &str, ctx: &TemplateContext) -> String {
     use super::md::{escape_md_cell, escape_md_cell_code};
 
-    // cas-fc38: every platform-supplied string spliced into a markdown
+    // Every platform-supplied string spliced into a markdown
     // cell goes through escape_md_cell / escape_md_cell_code so a value
     // containing `|`, `<!--`, `-->`, CR/LF, or backticks cannot corrupt
     // the surrounding table or keep markers. Branch names are
@@ -1065,7 +1050,7 @@ fn render_template(template: &str, ctx: &TemplateContext) -> String {
             .join("\n")
     };
 
-    // cas-fc38: the cas:full_name tag goes through emit_cas_full_name_tag
+    // The cas:full_name tag goes through emit_cas_full_name_tag
     // so an org/project id containing literal `-->` (or CR/LF) cannot
     // corrupt the surrounding `<!-- keep neon-ids -->` markers. Other
     // substitutions are scoped to markdown table cells and routed through
@@ -1185,7 +1170,6 @@ fn parse_kv_row(line: &str) -> Option<(String, String)> {
     Some((label, value))
 }
 
-//
 
 fn pick_org_interactively(orgs: &[NeonOrg]) -> Result<String> {
     use inquire::Select;
@@ -1566,8 +1550,6 @@ pub(crate) mod tests {
         assert!(detect(repo.path()).detected());
     }
 
-    /// cas-ac94: a monorepo that declares the driver only in
-    /// `apps/backend/package.json` is detected.
     #[test]
     fn detect_finds_a_workspace_neon_dep_cas_ac94() {
         let repo = make_repo();
@@ -1584,9 +1566,6 @@ pub(crate) mod tests {
         assert!(d.package_neon_dep && d.detected(), "{d:?}");
     }
 
-    /// cas-ac94: with two orgs and no terminal, init refuses and names
-    /// `--org-id`; the parsed `--org-id`/`--project-id` flags then configure
-    /// it without any prompt.
     #[test]
     fn init_without_a_terminal_names_org_id_and_the_flags_configure_it_cas_ac94() {
         use clap::Parser;
@@ -1662,10 +1641,6 @@ pub(crate) mod tests {
 
     #[test]
     fn render_template_escapes_branch_name_with_pipes_and_keep_markers() {
-        // cas-fc38 verifier feedback: branch names are user-controlled at the
-        // Neon dashboard. A name with `|`, `<!--`, `-->`, or backticks must
-        // not break the rendered table or corrupt the surrounding
-        // <!-- keep neon-ids --> markers.
         let ctx = TemplateContext {
             project_basename: "x".to_string(),
             org_id: "org".to_string(),
@@ -1746,10 +1721,6 @@ pub(crate) mod tests {
 
     #[test]
     fn render_template_sanitizes_cas_full_name_tag_against_close_marker() {
-        // cas-fc38 autofix: an org_id or project_id containing `-->` or a
-        // newline must not corrupt the surrounding `<!-- keep neon-ids -->`
-        // markers. The render path routes the {ORG}/{PROJECT} pair through
-        // emit_cas_full_name_tag.
         let ctx = TemplateContext {
             project_basename: "x".to_string(),
             org_id: "org-->bad".to_string(),
@@ -2270,7 +2241,6 @@ pub(crate) mod tests {
 
     #[test]
     fn fuzzy_substring_candidates_3char_guard_blocks_short_basename() {
-        // Direct test against the production helper (cas-fc38 autofix).
         let projects = vec![
             NeonProject { id: "p1".into(), name: "xenon".into() },
             NeonProject { id: "p2".into(), name: "xerus".into() },

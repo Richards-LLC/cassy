@@ -891,42 +891,6 @@ impl SqliteKnowledgeStore {
     const SOURCE_COLUMNS: &'static str =
         "file_path, blake3, size, status, ingest_error, created_at, updated_at";
 
-    /// Turn a free-text query into an FTS5 expression that cannot be a syntax
-    /// error: every token is quoted, and terms are **ORed**.
-    ///
-    /// WHY OR AND NOT AND (cas-461a): this used to join the quoted tokens with
-    /// a space, which FTS5 reads as an implicit `AND` — every term had to occur
-    /// in the same page. The surface this replaces (Tantivy BM25 over `entries`)
-    /// is disjunctive, so the two sides differed in boolean semantics and the
-    /// knowledge side was the strict one: recall fell as the query got longer,
-    /// and past ~3 terms a user got nothing. The cas-d075 measurement
-    /// (`docs/migration/cas-b129-knowledge-retrieval-verdict.md`) found 7 of 10
-    /// real-vocabulary queries returning **zero** pages where legacy returned
-    /// 4–10, with the same queries matching 18–107 pages under `OR` — proving
-    /// the content was present and indexed and the defect was query
-    /// construction alone. The failure was silent (a clean "no matches", not an
-    /// error), which is why it survived.
-    ///
-    /// Ranking is unaffected and needs no extra machinery: `search` already
-    /// orders by `bm25()`, and BM25 over a disjunctive match set inherently
-    /// prefers pages containing more of the query's terms. So an OR match with
-    /// BM25 ordering *is* the "AND-preference" behaviour, without the recall
-    /// cliff.
-    ///
-    /// Double-quoted runs in the user's query are preserved as FTS5 phrases:
-    /// `verifier "quality gates"` becomes `"verifier" OR "quality gates"`.
-    /// An unterminated quote is treated as a phrase running to end of input
-    /// rather than an error.
-    ///
-    /// Injection safety is unchanged and structural: only `[a-z0-9]` tokens
-    /// ever reach the output, so no user input can close a quote or introduce
-    /// an FTS5 operator. Punctuation-only input yields `None`, which `search`
-    /// turns into an empty result set instead of a syntax error.
-    ///
-    /// The implementation moved to [`crate::fts_query::fts_or_query`] when the
-    /// history index became the second FTS consumer (EPIC cas-6212 / cas-7f40).
-    /// This stays as a named delegate so the reasoning above keeps living next
-    /// to the store that first needed it.
     fn fts_query(query: &str) -> Option<String> {
         crate::fts_query::fts_or_query(query)
     }
@@ -2076,14 +2040,6 @@ mod tests {
         assert!(store.search("\"( AND ) OR *", 10).unwrap().is_empty());
     }
 
-    /// cas-461a. `fts_query` joined tokens with a space, which FTS5 reads as an
-    /// implicit AND, so a multi-term query only matched pages containing
-    /// *every* term. The cas-d075 measurement found 7 of 10 real queries
-    /// returning zero pages where the legacy disjunctive surface returned 4–10.
-    ///
-    /// These assertions are on the constructed expression rather than only on
-    /// results, because the defect was invisible in results — it produced a
-    /// clean empty set, not an error.
     #[test]
     fn fts_query_is_disjunctive_and_preserves_explicit_phrases() {
         let q = |s: &str| SqliteKnowledgeStore::fts_query(s);
@@ -2132,9 +2088,6 @@ mod tests {
         assert_eq!(q("\"( AND ) OR *").unwrap(), "\"and or\"");
     }
 
-    /// The behavioural half of cas-461a, through the store API: a query whose
-    /// terms are spread across different pages must return those pages instead
-    /// of the silent empty set the conjunction produced.
     #[test]
     fn search_returns_partial_term_matches_and_ranks_full_matches_first() {
         let (_temp, store) = store();

@@ -423,11 +423,6 @@ fn refresh_project_phases(
     }
     let mut phase_details = vec![(migration.is_ok(), output)];
 
-    // cas-91a3 / cas-3af4: every later phase reads this project's store
-    // with the current schema (rules.origin_project, operator_authority,
-    // ...). A store the migration phase could not bring current fails
-    // those reads with "no such column", which buried the one actionable
-    // cause. Skip them, each naming the same reason.
     let schema_gate = (!args.dry_run)
         .then(|| store_schema_gate(&cas_root, &migration))
         .flatten();
@@ -469,8 +464,6 @@ fn refresh_project_phases(
         });
         details.push_str(&output);
         documents.push(("cloud_sync", docs));
-        // cas-9021: Slack channel bindings ride the cloud row; a project
-        // with nothing to reconcile keeps today's receipt shape.
         let (bindings, binding_output, binding_docs) = capture_phase_documents(cli, || {
             bindings::reconcile_project_bindings(&cas_root, args.dry_run, cli.json, runtime_inventory)
         });
@@ -529,8 +522,6 @@ pub(super) fn run_project_worker(
         .with_context(|| format!("could not write project receipt {}", receipt_file.display()))
 }
 
-/// cas-9021: the cloud row carries binding reconciliation. A cloud problem
-/// keeps its own cause; otherwise a binding warning becomes the row's cause.
 fn with_binding_reconciliation(cloud: ProjectPhase, bindings: ProjectPhase) -> ProjectPhase {
     match (cloud, bindings) {
         (ProjectPhase::Ok(cloud), ProjectPhase::Ok(bindings)) => {
@@ -780,13 +771,6 @@ pub(super) fn refresh_user_level_store_with_builtins(
     }
 }
 
-/// Repair the pre-cas-bc42 Tantivy root as part of the native update walk.
-///
-/// Search repair is deliberately advisory: a held lock, malformed legacy
-/// index, or unavailable project store must be visible to the operator but
-/// must not prevent the remaining update phases or other projects from being
-/// refreshed. The cheap metadata check avoids opening a project store on the
-/// common no-stray-root path.
 fn repair_project_search_index(cas_root: &Path, dry_run: bool, cli: &Cli) -> ProjectPhase {
     let legacy_dir = cas_root.join("index");
     let has_legacy_root = legacy_dir.join("meta.json").is_file();

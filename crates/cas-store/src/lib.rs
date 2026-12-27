@@ -234,8 +234,6 @@ pub use external_task_dependency_store::{
     EXTERNAL_TASK_DEPENDENCY_SCHEMA, ExternalTaskDependencyProjection, ExternalTaskDependencyStore,
 };
 
-// Structural git-history index (EPIC cas-6212 / cas-7a21): commits, their
-// touched files, and the walker watermark.
 pub use history_store::{
     CoChangedFile, DOC_KIND_CHANGELOG, DOC_KIND_COMMENT, DOC_KIND_ISSUE, DOC_KIND_PR,
     EPOCH_KIND_BINARY_INSTALL, EPOCH_KIND_DAEMON_LAST_HEARTBEAT, EPOCH_KIND_DAEMON_START,
@@ -247,9 +245,6 @@ pub use history_store::{
     SOURCE_EMBEDDINGS, SOURCE_GIT, SOURCE_GITHUB, SqliteHistoryStore, SymbolMapping, SymbolRange,
 };
 
-// Commit → task / session provenance resolution (EPIC cas-6212 / cas-519f,
-// spec §5): the link_method vocabulary, the confidence ladder, and the
-// variable-width prefix matcher §5.2 requires.
 pub use history_provenance::{
     CandidateClass, CommitProvenance, EdgeHealth, FULL_SHA_LEN, HEAD_SHA_STUB,
     LINK_METHOD_FACTORY_ANCHOR, LINK_METHOD_HOOK_OBSERVED, LINK_METHOD_INDEXER_WORKER_EVENT,
@@ -257,8 +252,6 @@ pub use history_provenance::{
     LinkConfidence, MIN_PREFIX_LEN, ProvenanceLink, candidate_matches, classify_candidate,
 };
 
-// Knowledge store for LLM-distilled repo prose (EPIC cas-7d31 / cas-cbf1):
-// markdown bodies on disk, index + content-hash source ledger in cas.db.
 pub use knowledge_store::{
     DiskSource, IngestBatch, IngestReason, IngestReport, KNOWLEDGE_DIR_NAME,
     KNOWLEDGE_PAGE_ATTRIBUTION_STATEMENTS, KNOWLEDGE_PAGE_TOMBSTONE_STATEMENTS, KNOWLEDGE_SCHEMA,
@@ -346,8 +339,6 @@ pub use surfaced_artifact_store::{
     shell_command_sha256, skill_invocation_event_key,
 };
 
-// Prompt queue store for supervisor → worker communication
-// (includes enqueue outcomes for message dedup and cas-ecff lifecycle outbox)
 pub use prompt_queue_store::{
     DeliveryClass, delivery_class, is_state_kind, state_kind_name, AdmissionOutcome, RecipientDelivery, BudgetedSurface, ClaimToken, ConfirmationSource, DeliveryRetryState, DeliveryStage,
     EnqueueIdempotentResult, EnqueueOutcome, HOOK_SURFACE_BUDGET_CHARS,

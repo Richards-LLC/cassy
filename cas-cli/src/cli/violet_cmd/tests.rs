@@ -654,8 +654,6 @@ fn a_stopped_thread_reports_failed_index_and_exits_non_zero() {
     );
 }
 
-/// GH #1779: delivery receipts, including a reconciled last reply, determine
-/// success. An outer ok flag alone cannot prove the entire thread landed.
 #[test]
 fn thread_outcomes_follow_confirmed_parts_cas_c962() {
     let argv = ["thread", "--channel", "cas-internal", "--text", "Release is live.",
@@ -715,9 +713,6 @@ fn thread_readability_names_the_part_and_prior_posts_cas_c962() {
     assert_eq!(hub.calls().len(), 1);
 }
 
-/// GH #1251: an `ok: true` thread receipt that does not show every reply
-/// file attached is not a success. The run fails with a named code, keeps the
-/// posted ids, and says to read the thread instead of reposting.
 #[test]
 fn reply_files_the_receipt_does_not_show_attached_fail_the_run() {
     let dir = TempDir::new().unwrap();
@@ -1171,9 +1166,6 @@ fn every_local_code_is_documented_in_the_violet_skill() {
 }
 
 
-/// The hub's final `format_unreadable` refusal (violet_ps cas-dbea,
-/// 4b6fd1143c70), verbatim in shape: the sample's first_line violation plus a
-/// file violation whose fix names the token.
 fn format_unreadable_receipt() -> Value {
     json!({
         "ok": false,
@@ -1304,11 +1296,6 @@ fn a_draft_with_utc_times_or_unattached_files_is_refused_before_sending() {
     assert_eq!(thread.connects(), 0);
 }
 
-/// cas-8239 (GH #1300): a supervisor holding the thread's claim and reply
-/// intent posts a local file into the managed thread with one command; the
-/// intent's fields and a request_id ride on the post (`--request-id` retries
-/// the same reply). Without an intent no fields are invented, and the hub's
-/// managed_reply_required refusal comes back as a failure.
 #[test]
 fn a_managed_reply_carries_the_callers_reply_intent_cas_8239() {
     #[derive(clap::Parser)]

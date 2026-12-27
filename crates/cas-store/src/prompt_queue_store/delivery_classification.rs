@@ -321,9 +321,6 @@ pub(super) fn automatic_merge_pending(conn: &Connection, task: &str, head: &str)
 mod tests {
     use super::*;
 
-    /// cas-b1a5: every attention kind the daemon wake gate accepts is also a wake
-    /// to the store, so the two cannot disagree about a declared kind. worker_idle
-    /// is typed to an idle pane but held as a digest row.
     #[test]
     fn the_store_wakes_on_every_attention_kind_the_gate_wakes_on() {
         let dir = tempfile::tempdir().unwrap();
@@ -369,8 +366,6 @@ mod tests {
             ("director", format!("<task-lifecycle transition=\"task_blocked\" task_id=\"cas-x\" new=\"blocked\" occurrence=\"{at}\">blocked</task-lifecycle>"), None, DeliveryClass::Wake),
             ("director", "<ci-red-run branch=\"main\" head_sha=\"abc\" run_id=\"1\">red</ci-red-run>".into(), None, DeliveryClass::Wake),
             ("supervisor", crate::format_reminder_delivery(time, "watchdog", None), None, DeliveryClass::Wake),
-            // cas-3866, supervisor decision 9:15 AM ET Dec 1: a fired reminder
-            // wakes whoever it was set for, supervisor included.
             ("supervisor", crate::format_reminder_delivery(event, "completion", None), None, DeliveryClass::Wake),
             ("worker", "status: in_progress\n<cas-worker-action kind=\"status\" worker=\"w\"></cas-worker-action>".into(), None, DeliveryClass::State),
             ("worker", "status: blocked\n<cas-worker-action kind=\"status\" worker=\"w\"></cas-worker-action>".into(), None, DeliveryClass::Wake),

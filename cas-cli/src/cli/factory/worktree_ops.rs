@@ -148,11 +148,6 @@ pub(super) fn execute_cleanup(args: &FactoryArgs) -> Result<()> {
         fmt.write_raw(&tag)?;
     }
 
-    // cas-df97: live external symlinks (e.g. a dotfile stow/install step
-    // mistakenly run inside a worktree) resolve into a worktree we would
-    // otherwise remove — surface it loudly instead of silently orphaning
-    // every one of those links. Independent of --force: force means
-    // "bypass git dirty-tree protection", not "destroy my $HOME symlinks".
     if !report.external_symlinks_blocked.is_empty() {
         fmt.newline()?;
         StatusLine::warning(format!(

@@ -340,7 +340,6 @@ impl PromptStore for SqlitePromptStore {
         }
         let batch = batch.clamp(1, crate::retention::RETENTION_MAX_BATCH);
         let cutoff = (Utc::now() - chrono::Duration::seconds(older_than_secs)).to_rfc3339();
-        // Pooled write lock, released between batches by the caller (cas-3f65e).
         crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
             // idx_prompts_timestamp bounds the scan to aged rows.
             Ok(tx.execute(
@@ -497,7 +496,6 @@ mod tests {
     fn test_list_by_session() {
         let (store, _dir) = setup_store();
 
-        // Add prompts for different sessions
         store
             .add(&Prompt::new(
                 "prompt-1".to_string(),
@@ -616,7 +614,6 @@ mod tests {
     fn test_prune() {
         let (store, _dir) = setup_store();
 
-        // Add a prompt
         store
             .add(&Prompt::new(
                 "prompt-1".to_string(),
@@ -666,7 +663,6 @@ mod tests {
     fn test_update_blame_fields() {
         let (store, _dir) = setup_store();
 
-        // Add a prompt
         let prompt = Prompt::new(
             "prompt-1".to_string(),
             "session-1".to_string(),
@@ -681,7 +677,6 @@ mod tests {
         assert!(retrieved.model.is_none());
         assert!(retrieved.tool_version.is_none());
 
-        // Update with messages
         let messages = vec![
             Message {
                 role: cas_types::MessageRole::User,
@@ -716,8 +711,6 @@ mod tests {
         assert_eq!(updated.tool_version, Some("1.0.0".to_string()));
     }
 
-    /// cas-f207: aged transcripts are nulled in bounded batches; the prompt
-    /// row and its provenance survive, and recent transcripts are untouched.
     #[test]
     fn cas_f207_trim_transcripts_is_batched_and_keeps_provenance() {
         let (store, _dir) = setup_store();

@@ -482,13 +482,6 @@ pub(crate) fn execute_sync_with_output(
             print_backfill_notice(cli, &outcome);
         }
 
-        // cas-c117 (operator directive): the team identity is already known
-        // locally by this point — `/api/me` filled `teams[]` and the backfill
-        // above set `default_team_id` — so a logged-in user must not have to
-        // run `cas cloud team set` / `team auto on` before their project is
-        // scoped to their team. Adopt it here, BEFORE the personal-scope
-        // notice (which then correctly says nothing) and before execute_push
-        // opens the syncing stores that read `active_team_id()`.
         match crate::cloud::maybe_adopt_team_scope(cas_root) {
             Ok(adoption) if emit_output => print_team_scope_adoption(cli, &adoption),
             Ok(_) => {}
@@ -810,9 +803,6 @@ fn ensure_team_project_registration_with_output(
         }
     }
 
-    // cas-8ca5 contract §5 — same remote the team push sends, so the server's
-    // resolver maps us onto the team's existing bucket rather than forking a
-    // new one.
     let git_remote = crate::cloud::normalized_git_remote_for_push(cas_root);
 
     let pinned_canonical_id = crate::cloud::canonical_id_from_config_toml(cas_root);

@@ -70,9 +70,6 @@ mod tests {
 
     const BODY: &str = include_str!("../../../../cas-cli/src/builtins/agents/task-verifier.body.md");
 
-    /// cas-e5d3: rewording a shared line left Codex with Claude's new wording
-    /// and no error. Every key must match each text it names, and the reader and
-    /// the generator refuse a missed one with the same message.
     #[test]
     fn a_codex_wording_key_that_stops_matching_is_refused_by_name_cas_e5d3() {
         for (text, shared) in [

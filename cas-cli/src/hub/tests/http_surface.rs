@@ -1,7 +1,5 @@
 use super::*;
 
-/// cas-0b3d: a paired browser's usage post is kept under its device, a
-/// repeat replaces rather than adds, and a batch with one bad row is refused.
 #[tokio::test]
 async fn commander_usage_post_is_device_keyed_idempotent_and_validated() {
     use chrono::Utc;
@@ -760,13 +758,6 @@ fn probe_health_blocking(address: SocketAddr) -> std::result::Result<(), String>
     }
 }
 
-/// cas-e335 regression: a stalled session read must not take `/v1/health`
-/// down with it. Before the fix `SessionCatalog::list` ran the synchronous read
-/// model inline on the async worker, so as many stalled reads as there are
-/// workers (the once-a-second catalog poller plus `/v1/sessions` reads) left
-/// the hub alive, holding `hub.lock`, and unable to answer health. The body
-/// deliberately blocks its own thread with std primitives: nothing here may
-/// depend on a runtime worker being free.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn e335_health_answers_while_session_reads_are_stalled() {
     let read_model = StalledReadModel::new();
@@ -834,8 +825,6 @@ async fn e335_health_answers_while_session_reads_are_stalled() {
     assert_eq!(read_model.entered(), 2);
 }
 
-/// cas-b01a: Commander's "Restart hub" is an operator mutation. A pairing
-/// without factory:manage is refused and restarts nothing.
 #[tokio::test]
 async fn machine_restart_needs_factory_manage_and_restarts_the_hub_once() {
     use p256::ecdsa::SigningKey;

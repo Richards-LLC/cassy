@@ -75,7 +75,6 @@ pub fn init(cas_root: Option<&Path>, verbose: bool, config: &LoggingConfig) -> i
         None
     };
 
-    // Build the subscriber with layers
     let subscriber = tracing_subscriber::registry()
         .with(console_layer)
         .with(file_layer);

@@ -22,7 +22,6 @@ fn post_swap_command_targets_install_destination_path() {
     let args: Vec<_> = command.get_args().collect();
     assert_eq!(args, ["update", "--post-swap", "--from", "3.7.7", "--json"]);
 
-    // The installed child must inherit the caller's --verbose (cas-c738).
     let command = build_post_swap_command_with_receipt(
         install_destination,
         "3.7.7",
@@ -700,8 +699,6 @@ fn tty_update_without_yes_keeps_confirmation_and_human_output_enabled() {
             show_download_progress: false,
         }
     );
-    // cas-70a8 QA: a failed install names the cause without self_update's
-    // type prefix, and says the current binary is untouched.
     let download_error = "Download request failed with status: 500";
     let error = install_error(
         &self_update::errors::Error::Network(download_error.into()),
@@ -805,7 +802,6 @@ fn fake_release_source(download_fails: bool) -> (String, thread::JoinHandle<()>)
     (base_url, handle)
 }
 
-/// cas-cef2 (GH #1242): the update says what happens to running factories.
 #[test]
 fn update_names_what_happens_to_running_factories_cas_cef2() {
     assert_eq!(running_factory_update_notice(&[], "9.99.1"), None);

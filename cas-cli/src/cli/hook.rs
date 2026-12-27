@@ -277,9 +277,6 @@ fn assigned_to(root: &Path, task: &cas_types::Task, worker: &str) -> bool {
             .iter().any(|agent| agent.name == worker && same_session(agent) && cas_types::task_assignee_matches(assignee, &agent.id, "")))
 }
 
-/// cas-c08d: the H-39/H-40 hooks have already matched the branch to the one
-/// release/v<x.y.z> the project's release script recorded. Admit it only for
-/// the worker whose own InProgress task is labelled `release-cut`.
 fn execute_worker_release_cut() -> anyhow::Result<()> {
     use anyhow::Context;
     let root = PathBuf::from(std::env::var("CAS_ROOT").context("release cut: missing CAS_ROOT")?);
@@ -465,7 +462,7 @@ fn execute_cleanup(dry_run: bool, cli: &Cli) -> anyhow::Result<()> {
     // Mass-stripping project hooks is only safe when EVERY config dir a session
     // could run under already has global Cassy hooks. With
     // CLAUDE_CONFIG_DIR=~/.claude-alt and hooks only in ~/.claude, stripping
-    // leaves alt-dir sessions with zero hooks (cas-5b96).
+    // leaves alt-dir sessions with zero hooks.
     let config_dirs = known_claude_config_dirs();
     let missing = config_dirs_missing_cas_hooks(&config_dirs);
     if !missing.is_empty() {
@@ -772,7 +769,6 @@ fn execute_status(cli: &Cli) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Read and parse settings
     let content = std::fs::read_to_string(&settings_path)?;
     let settings: serde_json::Value = serde_json::from_str(&content)?;
 
@@ -873,7 +869,7 @@ pub(crate) fn configure_claude_hooks_from(
     use config_gen::known_claude_config_dirs_from;
 
     // Resolve every config dir a session on this machine could launch under:
-    // `<home>/.claude` plus the active $CLAUDE_CONFIG_DIR (cas-5b96).
+    // `<home>/.claude` plus the active $CLAUDE_CONFIG_DIR.
     let home = home_dir.map(Path::to_path_buf).or_else(dirs::home_dir);
     // An injected home is an isolated test seam, never a request to mutate
     // an ambient profile from the caller's real home.
@@ -954,7 +950,6 @@ fn configure_claude_hooks_at(
     let claude_dir = project_root.join(".claude");
     let settings_path = claude_dir.join("settings.json");
 
-    // Create .claude directory if needed
     if !claude_dir.exists() {
         std::fs::create_dir_all(&claude_dir)?;
     }
@@ -1025,14 +1020,12 @@ fn configure_claude_hooks_at(
         // Add worktree directory to additionalDirectories if worktrees are enabled
         merge_worktree_permissions(permission_root, &config, settings_obj);
 
-        // Write back
         let output = canonical_json_pretty(&settings)?;
         if output != content {
             std::fs::write(&settings_path, output)?;
         }
         false
     } else {
-        // Create new settings file
         let mut settings = cas_hooks.clone();
 
         // Add worktree directory if worktrees are enabled

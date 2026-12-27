@@ -116,16 +116,6 @@ impl PhaseRecorder {
     }
 }
 
-/// Rendered report text is emitted verbatim (GH #697 / cas-a869).
-///
-/// A digit-grouping pass used to run over each finished line, with no way to
-/// know whether a digit run was a count or part of an identifier. It turned
-/// `cas-7791` into `cas-7,791`, made UUIDs and RFC3339 timestamps unpasteable,
-/// and so corrupted precisely the tokens an operator copies into the next
-/// command. Grouping was cosmetic; the corruption was not, so the pass is
-/// gone and counts render as plain integers. Do not reintroduce a
-/// post-processing pass over rendered lines — any future grouping must happen
-/// where the number is still a number, before it becomes prose.
 fn status_verdict(status: &CheckStatus) -> Verdict {
     match status {
         CheckStatus::Ok => Verdict::Ok,
@@ -233,8 +223,6 @@ fn wrap_report_text(text: &str, width: usize, glyphs: bool) -> Vec<String> {
     lines
 }
 
-/// Body text is written in the terminal's own foreground: only marks carry
-/// colour, so a line reads on a light or a dark screen alike (cas-4df0).
 fn write_report_line(fmt: &mut Formatter<'_>, text: &str) -> std::io::Result<()> {
     fmt.write_text(text)?;
     fmt.newline()
@@ -379,8 +367,6 @@ fn write_ok_section_line(
     fmt.newline()
 }
 
-/// Phases faster than this are noise in the slowest-phase table; the table
-/// exists to point at the one check that spent the minute (GH #700).
 const SLOW_PHASE_THRESHOLD: Duration = Duration::from_millis(100);
 
 fn render_report(
@@ -509,10 +495,6 @@ fn render_report(
             )?;
         }
 
-        // The per-check line answers "how long did this take"; the table
-        // answers the question GH #700 actually asked, which is "which one is
-        // eating the minute". Ranking is over phases, including any that
-        // produced no check, so the times still add up to the total.
         let mut slowest: Vec<&Phase> = phases
             .iter()
             .filter(|phase| phase.duration >= SLOW_PHASE_THRESHOLD)
@@ -913,9 +895,6 @@ mod tests {
         );
     }
 
-    /// GH #700: 30 checks, 76 seconds, and no way to tell which check spent it.
-    /// The recorder attributes a block's wall time to the checks that block
-    /// produced.
     #[test]
     fn phase_recorder_attributes_each_block_to_the_checks_it_produced() {
         let mut checks = Vec::new();
@@ -1082,15 +1061,6 @@ mod tests {
         );
     }
 
-    /// GH #699: this is the reported shape — every per-session check is green
-    /// while two supervisors share one clone and either can reap the other's
-    /// workers. The per-session verdicts must stay green (they are correct in
-    /// isolation) and the cross-session pass must add the warning.
-    /// GH #697 (cas-a869): identifiers and timestamps must survive rendering
-    /// byte-for-byte. The report used to run a digit-grouping pass over the
-    /// whole rendered line, so `cas-7791` printed as `cas-7,791`, a UUID
-    /// became unpasteable, and an RFC3339 timestamp grew three commas — it
-    /// corrupted exactly the tokens an operator copies into the next command.
     #[test]
     fn rendered_messages_never_group_digits_inside_ids_uuids_or_timestamps() {
         let check = Check {

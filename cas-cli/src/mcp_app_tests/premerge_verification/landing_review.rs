@@ -286,10 +286,6 @@ async fn resumed_code_cannot_inherit_docs_review_cas_1cd6() {
     assert!(!pushes.exists(), "{held}");
 }
 
-/// cas-7c9e (cas-41d9): a stylesheet that reached the lane by merging main made
-/// a backend delivery owe screenshots. Only what the task changed counts,
-/// including a merge conflict its worker resolved and an earlier branch of the
-/// task merged into a replacement lane (cas-a348).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
     for (case, rendered) in [
@@ -367,13 +363,6 @@ async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
     }
 }
 
-/// cas-311ba680: 17 of 21 landing runs broke a Rust test that no one had run
-/// before the review. The review waits for the lane script's own set, a clean
-/// merge of main keeps the run, and only a supervisor can rule a crate out.
-/// cas-d9ccd1d2: a narrower pass over a changed test keeps the whole suite's
-/// run, whether the worker or the supervisor ran it and also when an exact
-/// name runs no test and its crate runs instead. A failure or an unproven pass
-/// withdraws it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
     for case in ["carried", "narrowed", "ruled", "no_rust"] {
@@ -756,12 +745,6 @@ async fn a_passed_run_lands_before_other_merge_work_cas_01b4() {
     assert_eq!(kept.lines().count(), pairs.len(), "each successful rebuild is kept once");
 }
 
-/// Replays run 51191979653 (cas-cbd8c25d): two approved deliveries, the second
-/// built on the first and changing the same file, reviewed on an older main.
-/// Their green run landed neither. They now land and close from one run, with
-/// an independent delivery between them in the queue. A delivery whose review
-/// does not hold behind them stays out of that run, and when its own green run
-/// loses to a moved main the supervisor hears why, once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stack_lands_from_one_run_cas_cbd8c25d() {
     use cas_factory_runtime::factory::daemon::runtime::merge_line::MergeLine;

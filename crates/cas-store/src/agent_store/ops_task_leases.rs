@@ -212,7 +212,6 @@ impl SqliteAgentStore {
 
         match lease_info {
             Some((owner_id, epoch)) if owner_id == agent_id => {
-                // Release the lease
                 tx.execute(
                     "UPDATE task_leases SET status = 'released' WHERE task_id = ?",
                     params![task_id],
@@ -263,7 +262,6 @@ impl SqliteAgentStore {
             .optional()?;
 
         if let Some((agent_id, epoch)) = lease_info {
-            // Release the lease
             tx.execute(
                 "UPDATE task_leases SET status = 'released' WHERE task_id = ?",
                 params![task_id],

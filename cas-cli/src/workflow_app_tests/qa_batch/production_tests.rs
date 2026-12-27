@@ -359,8 +359,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     ensure_deferred_close(&peer_root, &task, Some(&landed), None).unwrap();
 }
 
-/// cas-9a64: a project with no `hub-web/dist` records its walk and the merge is admitted; the
-/// bundle it commits under `qa.asset_root` binds that walk, and a refusal names that root.
 #[test]
 fn production_walk_binds_the_configured_asset_root_of_a_repo_without_hub_web() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -695,9 +693,6 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
     admit().unwrap();
 }
 
-/// cas-6647 (replay of cas-36af): a waiver logged on the parked tip also admits the merge once
-/// production moved on, while the delivery is the same tip with the same diff. One more delivery
-/// commit after the waiver needs a walk or a new waiver.
 #[test]
 fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -789,8 +784,6 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     assert_eq!(code(admit(&moved, &extended).unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
 }
 
-/// GH #2879: each tip G-173 lists for a waiver is one `qa_waive` takes and records, for a delivery
-/// whose merge with production conflicts, whose branch moved on, and that already landed.
 #[test]
 fn every_tip_the_production_gate_lists_takes_a_waiver_at_that_tip() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

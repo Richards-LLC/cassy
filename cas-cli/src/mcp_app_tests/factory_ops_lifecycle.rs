@@ -166,11 +166,6 @@ async fn unprobeable_provisioner_identity_skips_build_check_and_queues_spawn() {
     assert_eq!(queue.len(), 1, "an unprobeable provisioner must not refuse spawn");
 }
 
-/// cas-cef2 (GH #1242): `cas update` replaced the binary under a running
-/// daemon and spawn refused for the rest of the session. The daemon
-/// provisions from its pin, so the check judges the pin: an upgraded
-/// installed binary still spawns, and a pin of another build is still
-/// refused (#1174).
 #[cfg(unix)]
 #[tokio::test]
 async fn spawn_judges_the_daemons_pinned_build_not_the_installed_binary_cas_cef2() {
@@ -580,13 +575,6 @@ async fn orphan_gc_skips_stale_heartbeat_worker_with_live_registered_process() {
     let _ = group.child.wait();
 }
 
-/// cas-b7dd / GH #88 at the GC surface: a live worker's own process group
-/// must never be reported as an orphan process, and a planted orphan in
-/// the same worktree tree must be.
-///
-/// This is the pairing that matters. A GC that finds orphans but also
-/// "finds" live workers is not a GC, it is an outage generator, so both
-/// halves are asserted against the same scan.
 #[cfg(target_os = "linux")]
 #[test]
 fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
@@ -1016,11 +1004,6 @@ async fn shutdown_scope_and_force_guards_cas_c653() {
     );
 }
 
-/// cas-0e57: the incident shape. A logged-in store (the task-store open
-/// also opens the cloud sync queue) is briefly write-locked by another
-/// connection while the supervisor force-stops a worker holding work. The
-/// safety check must read through the lock, and the shutdown must queue
-/// once the lock clears within the busy budget.
 #[tokio::test]
 async fn shutdown_force_waits_out_a_brief_foreign_write_lock_cas_0e57() {
     use cas_types::{AgentStatus, Task, TaskStatus};

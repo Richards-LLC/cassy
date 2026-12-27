@@ -82,9 +82,6 @@ async fn task_scoped_spawn_can_restaff_after_shutdown_cas_3a51() {
     assert_eq!(queued.task_id.as_deref(), Some(task_id));
 }
 
-/// cas-badb (GH #1302): a subagent (here a task-verifier) shares its
-/// parent's MCP server. Its CAS tool calls must neither show nor consume
-/// the parent's mail; the parent's own next call still receives it.
 #[tokio::test]
 async fn subagent_mcp_call_does_not_consume_parent_mail_cas_badb() {
     use crate::mcp::{CasCore, CasService};
@@ -285,10 +282,6 @@ async fn subagent_mcp_call_does_not_consume_parent_mail_cas_badb() {
     );
 }
 
-/// cas-b1dd: a note append commits, then post-commit work stalls. The
-/// caller is answered COMMITTED (a success, no retry invited) once the
-/// grace elapses, well inside the budget; the stalled work is not dropped
-/// and finishes in the background; the note exists exactly once.
 #[tokio::test]
 async fn stalled_post_commit_work_after_a_note_answers_committed_and_keeps_running_cas_b1dd() {
     use crate::mcp::CasCore;
@@ -347,9 +340,6 @@ async fn stalled_post_commit_work_after_a_note_answers_committed_and_keeps_runni
     assert_eq!(notes.matches("progress after the commit").count(), 1, "{notes}");
 }
 
-/// cas-b1dd: the terminal mark belongs to the close's Closed write. A
-/// close that commits and then stalls is answered COMMITTED within the
-/// grace, and the task is Closed exactly once.
 #[tokio::test]
 async fn stalled_post_commit_work_after_a_close_answers_committed_once_cas_b1dd() {
     use crate::mcp::CasCore;
@@ -547,10 +537,6 @@ async fn isolated_spawn_deadline_reconciles_one_queue_admission_cas_b5f3() {
     assert_eq!(queue.peek(10).unwrap().len(), 1);
 }
 
-/// GH #2187: a send whose enqueue is delayed past the response deadline
-/// returns a continuation id instead of a bare UNKNOWN. message_status on
-/// that id reports the send as still running, then as committed with the
-/// one notification it wrote, so the caller never has to resend.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delayed_send_deadline_is_reconciled_by_continuation_id_cas_cd0f() {
     use crate::mcp::CasCore;
@@ -604,10 +590,6 @@ async fn delayed_send_deadline_is_reconciled_by_continuation_id_cas_cd0f() {
     assert_eq!(settled["notification_id"], rows[0].id);
 }
 
-/// cas-cd0f review: a send that finishes after its deadline is reported
-/// NOT_COMMITTED (safe to resend) only when it errored without recording a
-/// write. A success without a receipt was reported safe to resend, which
-/// invited a duplicate; a write followed by a failure is still committed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn late_send_outcome_needs_a_recorded_write_cas_cd0f() {
     use crate::mcp::CasCore;
@@ -708,10 +690,6 @@ async fn registration_deadline_surfaces_blocked_late_commit_cas_1550() {
     }
 }
 
-/// cas-3937: a worktree_merge whose merge and push committed, followed
-/// by a slow phase (the close gate and verifier dispatch), reports the
-/// merged commit and push state: COMMITTED at the deadline, and an early
-/// success once the post-commit grace runs out. Never UNKNOWN.
 #[tokio::test]
 async fn a_committed_merge_with_a_slow_close_reports_its_outcome_cas_3937() {
     use crate::mcp::CasCore;
@@ -989,9 +967,6 @@ async fn close_deadline_after_an_intermediate_write_reports_in_progress_cas_24d8
     }
 }
 
-/// cas-3fc8: after a merge's early COMMITTED answer, the task note says
-/// what its close concluded ("not eligible" rather than a blank) and,
-/// when the merge itself then fails, that failure too.
 #[tokio::test]
 async fn post_commit_note_names_an_ineligible_close_and_a_later_merge_failure_cas_3fc8() {
     use crate::mcp::CasCore;
@@ -1149,9 +1124,6 @@ async fn late_close_continuation_loss_cas_eeda() {
     assert_eq!(committed.notes.matches("CLOSE_OUTCOME:").count(), 1, "{}", committed.notes);
 }
 
-/// cas-3b81 (GH #1142): a close still running at the deadline with
-/// nothing committed is not "UNKNOWN". It keeps running, the caller is
-/// told so, and its final outcome lands on the task as a note.
 #[tokio::test]
 async fn close_deadline_before_any_write_records_the_late_outcome_cas_3b81() {
     use crate::mcp::CasCore;
@@ -1232,9 +1204,6 @@ async fn close_deadline_before_any_write_records_the_late_outcome_cas_3b81() {
     assert_eq!(notes.matches("CLOSE_OUTCOME").count(), 1, "{notes}");
 }
 
-/// Replay GH #1757: a 55s deadline, then a committed park at 142.5s
-/// returned in a legacy error-shaped result. A different request's old
-/// parked row must not turn a genuine refusal into a committed outcome.
 #[tokio::test]
 async fn late_close_outcome_prefers_own_park_receipt_cas_fd21() {
     use crate::mcp::CasCore;
@@ -1313,7 +1282,6 @@ async fn concurrent_timeout_receipts_do_not_turn_unknown_into_committed_cas_e4a8
     assert!(data["elapsed_ms"].as_u64().unwrap() >= 10);
 }
 
-/// cas-7f57a: the worker sees its own prompt occupancy, not cumulative billing.
 #[tokio::test]
 async fn codex_worker_response_reports_measured_context_cas_7f57a() {
     use crate::{mcp::{CasCore, CasService}, test_env_guard::TestEnvGuard};

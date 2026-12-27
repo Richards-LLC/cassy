@@ -147,9 +147,6 @@ fn list(json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The audit `gates::registry_tests` runs, over the checkout's own gate
-/// declarations, without building that test (cas-9293). A gap prints as the
-/// same `file:line` text CI prints.
 fn audit(args: &AuditArgs) -> anyhow::Result<()> {
     let root = std::fs::canonicalize(&args.root).with_context(|| format!("resolve {}", args.root.display()))?;
     let registry = declarations::scan(&root).map_err(anyhow::Error::msg)?

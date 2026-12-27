@@ -32,24 +32,11 @@ use crate::ui::components::OutputMode;
 pub(crate) const INCOMPLETE_INIT_RECOVERY: &str =
     "Initialization is incomplete.\nFix the reported error, then re-run: cas init --force";
 
-/// Default overall timeout for `cas init`. If init is still running past this,
-/// the watchdog aborts the process with a clear error so a hang never consumes
-/// a CPU core indefinitely (see cas-bf06). Opt out via `CAS_INIT_NO_TIMEOUT=1`,
-/// or raise/lower the budget with `CAS_INIT_TIMEOUT_SECS`.
 const INIT_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Removes the watchdog entirely. Set to `1`.
 const ENV_INIT_NO_TIMEOUT: &str = "CAS_INIT_NO_TIMEOUT";
 
-/// Overrides the watchdog budget in whole seconds, keeping the watchdog armed.
-///
-/// This exists because the budget is a wall-clock assumption, and a batch host
-/// can break it without anything being wrong: during the v3.15.1 release gate a
-/// test's child `cas init` hit the 300 s budget while three isolation re-runs
-/// and six idle `cas serve` daemons saturated the box, failing the archive-mode
-/// row on timing alone (cas-c0411). `scripts/release-gate.sh` now raises this
-/// for its own children instead of removing their watchdog: a genuinely wedged
-/// init still aborts, just on a budget that suits a saturated machine.
 const ENV_INIT_TIMEOUT_SECS: &str = "CAS_INIT_TIMEOUT_SECS";
 
 /// Ceiling on `CAS_INIT_TIMEOUT_SECS`. An hour is far past any plausible init,
@@ -400,8 +387,6 @@ impl WizardConfig {
             memory: None,
             hub: None,
             project: None,
-            // `code_review` remains an internal compatibility field until
-            // cas-6027 removes the close-gate readers; init does not seed it.
             ..Default::default()
         }
     }
@@ -497,9 +482,6 @@ fn execute_json(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::
     register_initialized_repo(cwd, sandbox)?;
     let config = WizardConfig::with_detected_agents(cwd);
     let config_data = config.to_config();
-    // Provisioning can fail after the store is created. Persist the full new
-    // project config now, so a force retry preserves it rather than the
-    // placeholder written by init_cas_dir (cas-e149).
     if !keep_config {
         save_new_project_config(&config_data, &cas_dir)?;
     }
@@ -625,8 +607,6 @@ fn execute_defaults(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyh
     Ok(())
 }
 
-/// Provisioning and force retries keep the operator's existing configuration,
-/// whether or not its store already exists (cas-563f, cas-e149).
 fn keeps_existing_config(cas_dir: &Path) -> bool {
     cas_config_present(cas_dir)
 }
@@ -952,7 +932,6 @@ fn confirm_and_apply(
 
     // Telemetry is opt-in; don't enable by default
 
-    // Apply with animation
     apply_configuration(cas_dir, cwd, config, true, keep_config, integration_flags)?;
 
     Ok(true)
@@ -980,7 +959,6 @@ fn apply_configuration(
 ) -> anyhow::Result<()> {
     println!();
 
-    // Step 1: Save configuration, unless an existing one is being kept.
     if keep_config {
         execute_step("Keeping existing configuration", animate, || {
             Ok(".cas/config.toml".to_string())
@@ -993,31 +971,26 @@ fn apply_configuration(
     }
 
     if config.agents.claude {
-        // Step 2: Configure local editor hooks
         execute_step("Configuring editor hooks", animate, || {
             configure_claude_hooks(cwd, false)?;
             Ok(".claude/settings.json".to_string())
         })?;
 
-        // Step 3: Configure MCP server
         execute_step("Configuring MCP server", animate, || {
             configure_mcp_server(cwd)?;
             Ok(".mcp.json".to_string())
         })?;
 
-        // Step 4: Update agent instructions
         execute_step("Updating agent instructions", animate, || {
             update_claude_md(cwd)?;
             Ok("CLAUDE.md".to_string())
         })?;
 
-        // Step 5: Generate Cassy skill
         execute_step("Generating Cassy guidance skill", animate, || {
             generate_cas_skill(cwd)?;
             Ok(".claude/skills/cas/SKILL.md".to_string())
         })?;
 
-        // Step 6: Sync built-ins
         execute_step("Syncing built-in files", animate, || {
             let result = sync_all_builtins_for_project(cas_mux::SupervisorCli::Claude, cwd)?;
             let total = result.agents_updated + result.skills_updated;
@@ -1062,16 +1035,10 @@ fn apply_configuration(
     })?;
     execute_step("Updating .gitignore", animate, || ensure_gitignore(cwd))?;
 
-    // Step 7: Setup factory tooling helper templates
     execute_step("Setting up factory tooling", animate, || {
         factory_tooling::setup_factory_tooling(cwd)
     })?;
 
-    // Step 8 (cas-7417): Vercel/Neon/GitHub auto-integration.
-    // Run after factory tooling so the project is fully bootstrapped before
-    // we touch platform-specific skills. Uses the orchestration layer in
-    // `cli/integrate/integrations.rs` which acquires the integrate lockfile,
-    // detects each platform, and dispatches to the corresponding handler.
     let ux = if animate {
         super::integrate::integrations::UxMode::Interactive
     } else {
@@ -1137,7 +1104,6 @@ where
     // Execute action
     match action() {
         Ok(result) => {
-            // Show success
             if is_tty {
                 print!("\r");
             }
@@ -1156,7 +1122,6 @@ where
             Ok(())
         }
         Err(e) => {
-            // Show failure
             if is_tty {
                 print!("\r");
             }

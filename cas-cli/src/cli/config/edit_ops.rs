@@ -51,7 +51,6 @@ fn execute_edit_line_based_with_input(
     // Get all current values
     let items = crate::cli::config::editor_config_values(&config);
 
-    // Collect configs to edit
     let mut configs_to_edit: Vec<&crate::config::ConfigMeta> = Vec::new();
 
     for section in reg.sections() {
@@ -109,7 +108,6 @@ fn execute_edit_line_based_with_input(
             .unwrap_or_else(|| meta.default.to_string());
         let is_modified = meta.is_modified(&current_value);
 
-        // Display the option
         fmt.write_accent(&format!("## {}", meta.name))?;
         fmt.newline()?;
         fmt.write_raw("   ")?;
@@ -133,7 +131,6 @@ fn execute_edit_line_based_with_input(
         print!("   Current: {current_display} > ");
         stdout.flush()?;
 
-        // Read input
         let mut input = String::new();
         reader.read_line(&mut input)?;
         let input = input.trim();
@@ -190,7 +187,6 @@ fn execute_edit_line_based_with_input(
         fmt.newline()?;
     }
 
-    // Save if changes were made
     if changes_made > 0 {
         crate::cli::config::operator_ops::guard_operator_config(
             &original,

@@ -78,12 +78,6 @@ pub(crate) fn request(session: &str, binary: &Path) -> Result<ReexecReceipt> {
     request_with_timeout(session, binary, DEFAULT_TIMEOUT)
 }
 
-/// cas-d11c: `timeout` bounds only the wait for the daemon's answer to the
-/// Reexec request, the one wait that tells an old daemon apart, and starts
-/// once the request is written. Session listing, the Welcome read and the
-/// request write count against the separate [`DEFAULT_TIMEOUT`] handshake
-/// bound, so a loaded host cannot spend the answer budget before the request
-/// is sent.
 fn request_with_timeout(session: &str, binary: &Path, timeout: Duration) -> Result<ReexecReceipt> {
     let handshake = Instant::now() + DEFAULT_TIMEOUT;
     let session_info = SessionManager::new()
@@ -182,7 +176,6 @@ pub(super) fn execute(session: Option<&str>, cli: &Cli) -> Result<()> {
     Ok(())
 }
 
-/// cas-c7bf: names the stale cleanup jobs the reexec cleared.
 fn cleared_stale_jobs_suffix(receipt: &ReexecReceipt) -> String {
     if receipt.cleared_stale_jobs.is_empty() {
         return String::new();
@@ -362,10 +355,6 @@ mod tests {
         assert_eq!(std::fs::read(chosen).unwrap(), b"installed");
     }
 
-    /// cas-e1e9: prowl's sessions waited ~5 min behind 31 project refreshes.
-    /// cas-bacf: and again behind host-wide discovery. Every running session's
-    /// store is prepared before any project sweep; a session whose early
-    /// re-exec does not land is retried right after its own refresh, once.
     #[test]
     fn each_session_reexecs_right_after_its_own_project_refresh() {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -490,9 +479,6 @@ mod tests {
             let mut greeting = encode_message(&welcome).unwrap();
             greeting.extend_from_slice(&output);
             stream.write_all(&greeting).unwrap();
-            // A real old parser consumes the unknown request without replying.
-            // cas-d11c: the request must arrive even when a loaded host spends
-            // the whole answer budget on session listing and the Welcome.
             let mut header = [0; FRAME_HEADER_SIZE];
             stream.read_exact(&mut header).unwrap();
             let mut body = vec![0; decode_length(&header)];

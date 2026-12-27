@@ -71,8 +71,6 @@ fn host_retention_reclaims_with_pre_dispatch_schema() {
     ));
 }
 
-/// cas-c709: prowl kept 45 GiB of artifacts because one registered scratch
-/// repo had been deleted, and the whole host pass reported "unreadable".
 #[test]
 fn host_retention_skips_a_missing_store_but_stops_on_an_unreadable_one() {
     let env = crate::test_env_guard::TestEnvGuard::temp_home();

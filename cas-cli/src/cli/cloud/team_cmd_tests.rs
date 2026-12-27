@@ -126,9 +126,6 @@ async fn cas_8095_team_only_enqueue_and_standalone_push_pull_make_zero_personal_
     server.verify().await;
 }
 
-/// cas-2c75: `cas cloud sync` while another round holds the knowledge
-/// sidecar lease reports knowledge and quality events as deferred in the
-/// summary it returns and prints; an empty result read as "nothing new".
 #[tokio::test]
 async fn sync_reports_a_held_knowledge_round_as_deferred_cas_2c75() {
     use clap::Parser;
@@ -179,8 +176,6 @@ async fn sync_reports_a_held_knowledge_round_as_deferred_cas_2c75() {
     assert_eq!(json["pull"]["quality_deferred"], true, "{json}");
 }
 
-/// cas-a272: a knowledge page that failed to save reached only the log. The
-/// sync summary names it, and the command it gives brings the page back.
 #[tokio::test]
 async fn sync_names_an_unsaved_knowledge_page_and_full_brings_it_back_cas_a272() {
     use cas_store::{KnowledgeStore, SqliteKnowledgeStore};
@@ -790,10 +785,6 @@ fn sync_summary_merges_team_counts_conflicts_and_healed_edges() {
     assert_eq!(tf.output().matches(guard).count(), 1);
 }
 
-/// `cas update` has to name what happened to edges: a bare "healed" count
-/// could not distinguish real convergence from the repeat churn cas-cf1f
-/// fixed, and a tombstoned edge that was deliberately NOT pushed is a
-/// different event from one that was.
 #[test]
 fn sync_summary_names_edge_deletes_and_tombstone_skips() {
     let _locale = TestEnvGuard::with_vars(&[("LC_ALL", "C.UTF-8")]);
@@ -903,9 +894,6 @@ fn cas_db92_sync_json_reports_held_personal_queue_and_recovery_command() {
     assert!(empty.get("recovery_command").is_none(), "{empty}");
 }
 
-/// cas-25c1 fixture: a team-linked checkout whose personal queue holds
-/// rows the cloud refused, as prowl's did (team_owned_project plus
-/// orphan_dependency), beside one pending personal row and one team row.
 fn cas_25c1_queue_with_held_rejections(
     team_row_pending: bool,
 ) -> (TempDir, crate::cloud::SyncQueue) {
@@ -1006,10 +994,6 @@ fn cas_fd42_team_summary_names_intentional_memory_parks() {
     }
 }
 
-/// cas-25c1: prowl's `cas cloud sync -v` printed "Push complete ·
-/// remaining: 0 pending, 0 failed/parked" while `cas cloud queue` held
-/// 4050 rejected rows. A team-linked receipt must report the rows the
-/// queue commands count and name the team-only fix.
 #[test]
 fn cas_25c1_team_linked_push_receipt_reports_held_personal_rejections() {
     let mut locale_guard = TestEnvGuard::with_vars(&[("LC_ALL", "C.UTF-8")]);
@@ -1073,9 +1057,6 @@ fn cas_25c1_team_linked_push_receipt_reports_held_personal_rejections() {
     assert!(!output.contains('·'), "{output}");
 }
 
-/// cas-25c1: with `cloud.team_only` on, held rejections are still counted
-/// but no team-only fix is suggested; a pending team row makes the push
-/// incomplete instead of reading "0 pending".
 #[test]
 fn cas_25c1_team_only_receipt_counts_team_backlog_without_the_fix_hint() {
     let mut locale_guard = TestEnvGuard::with_vars(&[("LC_ALL", "C.UTF-8")]);
@@ -1102,9 +1083,6 @@ fn cas_25c1_team_only_receipt_counts_team_backlog_without_the_fix_hint() {
     assert!(!output.contains('·'), "{output}");
 }
 
-/// cas-25c1: a nothing-newer team pull advances the team watermark, but
-/// status used to print only the personal `last_pull_at`, which a
-/// team-linked checkout never pulls; both successful pulls looked missing.
 #[test]
 fn cas_25c1_status_reports_the_team_pull_watermark_when_team_linked() {
     let temp = TempDir::new().unwrap();
@@ -1147,8 +1125,6 @@ fn cas_25c1_status_reports_the_team_pull_watermark_when_team_linked() {
     );
 }
 
-/// cas-25c1: status and doctor name the team-only mismatch with its fix,
-/// and stay quiet once `cloud.team_only` is on.
 #[test]
 fn cas_25c1_team_only_mismatch_line_names_the_fix_only_when_off() {
     let (_temp, queue) = cas_25c1_queue_with_held_rejections(false);
@@ -1203,10 +1179,6 @@ fn sync_summary_renders_successful_push_with_batch_and_pending_counts() {
     }
 }
 
-/// cas-f64e x cas-cf1f: one sync carries both the push-side per-row
-/// outcomes and the pull-side dependency-edge outcomes. They are rendered
-/// by different branches of the same function, so a summary built from one
-/// SyncResult must not let either set swallow the other.
 #[test]
 fn push_row_outcomes_and_dependency_edge_outcomes_both_render() {
     let _locale = TestEnvGuard::with_vars(&[("LC_ALL", "C.UTF-8")]);
@@ -1252,9 +1224,6 @@ fn push_row_outcomes_and_dependency_edge_outcomes_both_render() {
     );
 }
 
-/// GH #668: the receipt distinguishes what the cloud kept newer from what
-/// it refused, and names the repair for the leading reason. "N rows failed"
-/// stays reserved for failures the cloud never explained.
 #[test]
 fn sync_summary_separates_lww_skips_from_named_cloud_rejections() {
     let _locale = TestEnvGuard::with_vars(&[("LC_ALL", "C.UTF-8")]);
@@ -1894,10 +1863,6 @@ async fn probe_membership_returns_error_on_network_failure() {
     }
 }
 
-// ── check_bucket_ambiguity unit tests (cas-f07a AC1) ──────────────────
-//
-// Pure-function tests — no live cloud, no wiremock. Each creates an
-// in-memory projects slice and asserts the ambiguity detector's output.
 
 fn make_project(canonical_id: &str, memory_count: u32) -> crate::cloud::TeamProject {
     crate::cloud::TeamProject {

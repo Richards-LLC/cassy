@@ -227,12 +227,6 @@ pub fn execute(
     }
 }
 
-/// Force the drain the daemon runs on a tick (EPIC cas-6212 / cas-db6e).
-///
-/// Exists for the same reason `cas index code` does: the automatic path is the
-/// normal one, and a human who wants the backlog gone *now* should not have to
-/// wait out an interval or — the defect M7 removes — reach for `cas cloud sync`
-/// and hope the embedding half comes along for the ride.
 fn execute_embed(args: &EmbedArgs, cas_root: &Path) -> anyhow::Result<()> {
     let limit = args.limit.unwrap_or(crate::cloud::DRAIN_BATCH);
 
@@ -326,7 +320,6 @@ fn execute_embed(args: &EmbedArgs, cas_root: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `cas history repair-links` (EPIC cas-6212 / cas-519f, spec §5.3).
 fn execute_repair_links(args: &RepairLinksArgs, cas_root: &Path) -> anyhow::Result<()> {
     let repo_root = history::repo_root_for(cas_root)?;
     let started = std::time::Instant::now();

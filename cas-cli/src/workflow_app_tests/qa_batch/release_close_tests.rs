@@ -81,9 +81,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
             git(&["commit", "-qm", "delivery generated docs"]);
         }
         if id == "cas-redrafted" {
-            // cas-f4a2 / v4.28: 03bc's red control reverted inside its own
-            // delivery, aeb3's fragment draft rewritten before release prep
-            // folds it, and 343d's bundle that release prep rebuilds.
             std::fs::write(repo.join(&source), "fn delivered() { red_control() }\n").unwrap();
             git(&["commit", "-qam", "test: red control"]);
             git(&["revert", "--no-edit", "HEAD"]);
@@ -98,9 +95,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
             git(&["commit", "-qam", "final overview"]);
         }
         if id == "cas-foreign-cut" {
-            // cas-2430 review: a commit naming another task removes this
-            // delivery's source on the lane. It is not the task's own work,
-            // so the loss still reads as a revert.
             git(&["rm", "-q", &source]);
             git(&["commit", "-qm", "fix(cas-9f1e): drop the helper"]);
         }
@@ -157,8 +151,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
         git(&["merge", "--no-ff", "-qm", "merge delivery", id]);
         let merge = git(&["rev-parse", "HEAD"]);
         if matches!(id, "cas-doc-evolved" | "cas-doc-reverted" | "cas-doc-only") {
-            // v4.28 cas-d725: an unrelated revert touched the generated
-            // overview before release prep rewrote the delivered prose.
             let overview = repo.join("docs/PRODUCT_OVERVIEW.md");
             std::fs::write(&overview,
                 "# Product\n\n## Core Concepts\n\nShipped marmoset.\n\nSibling experiment.\n").unwrap();
@@ -817,9 +809,6 @@ fn published_train_closes_members_independently_cas_734b() {
     let preview = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     assert_eq!(snapshot(&root), before);
     assert_eq!(snapshot(&cache), cache_before);
-    // cas-afdf: replay a consolidated store copy outside Git from the
-    // original repository. Only the candidate's store location is relocated;
-    // repository, proof, key, source and tree bindings remain unchanged.
     let replay = tempfile::tempdir().unwrap();
     let copied_root = replay.path().join("store");
     std::fs::create_dir_all(&copied_root).unwrap();
@@ -1027,9 +1016,6 @@ fn published_train_closes_members_independently_cas_734b() {
     );
 }
 
-/// cas-692a7: cas-23a6 shipped in a release holding an approved, receipt-less
-/// verdict at its exact anchor (2026-11-10), but backfill minted its cycles on
-/// 2026-11-12 and release close then read it as REVIEW_MISSING.
 #[test]
 fn pre_backfill_exact_head_approval_closes_at_release_cas_692a7() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1080,7 +1066,6 @@ fn pre_backfill_exact_head_approval_closes_at_release_cas_692a7() {
             branch: format!("factory/{id}"), assignee: "worker".into(), base_sha: base.clone(),
         });
         tasks.add(&task).unwrap();
-        // cas-23a6's backfilled shape: an ended cycle 1, an open cycle 2 holding the anchor.
         conn.execute("DELETE FROM delivery_cycles WHERE task_id=?1", [id]).unwrap();
         let first = if reretired { vec![retired.clone(), anchor.clone()] } else { vec![retired.clone()] };
         for (n, anchors, ended) in [(1, first, Some(backfilled)), (2, vec![retired.clone(), anchor.clone()], None)] {
@@ -1118,9 +1103,6 @@ fn pre_backfill_exact_head_approval_closes_at_release_cas_692a7() {
     }
 }
 
-/// cas-c8ae (GH #1993): verdict rows stay on the machine that reviewed a
-/// delivery. A cut on another machine admits the member through the approval
-/// carried on its task row, bound to that exact anchor and delivery cycle.
 #[test]
 fn approval_carried_on_task_admits_cut_on_another_machine_cas_c8ae() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1192,9 +1174,6 @@ fn approval_carried_on_task_admits_cut_on_another_machine_cas_c8ae() {
     }
 }
 
-/// cas-ed55: a release cut held cas-3aeb as REVIEW_MISSING. A risk-only
-/// proof_scope_fix on its merged delivery invalidated the cycle-bound
-/// approval, then a recovery reopen moved the same anchor into cycle 2.
 #[test]
 fn administrative_corrections_keep_merged_delivery_approval_cas_ed55() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1276,8 +1255,6 @@ fn administrative_corrections_keep_merged_delivery_approval_cas_ed55() {
         cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap().remove(&task.id)
     };
     assert!(matches!(outcome(), Some(CassyMergeClose::Closed { .. })), "{:?}", outcome());
-    // cas-3aeb's rows: the dispatch invalidated, then the recovery reopen
-    // ended cycle 1 and closed the same anchor in cycle 2.
     conn.execute("UPDATE verification_dispatches SET state='invalidated' WHERE id=?1", [&dispatch.id]).unwrap();
     conn.execute("UPDATE delivery_cycles SET ended_at=?2 WHERE cycle_id=?1",
         rusqlite::params![first.cycle_id, chrono::Utc::now().to_rfc3339()]).unwrap();

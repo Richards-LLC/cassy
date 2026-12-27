@@ -508,11 +508,6 @@ impl SqliteAgentStore {
         None
     }
 
-    /// Lock the connection under this thread's store wait budget (cas-ee9ab).
-    ///
-    /// A plain `lock()` made a budgeted caller, the factory daemon loop, wait
-    /// for whatever another thread was doing on the process-wide connection:
-    /// 5 s waits in the loop's agent reads under the cas-98b24 load.
     #[track_caller]
     fn lock_conn(&self) -> Result<crate::shared_db::ConnectionGuard<'_>> {
         crate::shared_db::lock_connection(&self.conn)
@@ -639,15 +634,6 @@ impl SqliteAgentStore {
         Self::parse_non_negative_i64_from_value(value).map(|n| n as u32)
     }
 
-    /// Parse a nullable non-negative integer column into `Option<u64>`.
-    ///
-    /// Used for the typed `pid_starttime` column (cas-b157) — Linux
-    /// `/proc/<pid>/stat` field 22 is a `u64` in clock ticks since boot.
-    /// Storing it as SQLite `INTEGER` (i64) loses the top bit, but real
-    /// boot uptimes never approach 2^63 ticks, so the round-trip is
-    /// safe in practice. We normalise via
-    /// [`parse_non_negative_i64_from_value`] to share the malformed-row
-    /// defensive handling with the `u32` path.
     fn parse_optional_u64_from_value(value: ValueRef<'_>) -> Option<u64> {
         Self::parse_non_negative_i64_from_value(value).map(|n| n as u64)
     }

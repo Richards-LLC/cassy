@@ -177,7 +177,6 @@ fn main() -> ExitCode {
             // Preserve crash reporting for parse/usage errors, including the
             // existing telemetry policy, before clap renders and exits.
             let _sentry_guard = sentry::init(sentry::is_sentry_enabled());
-            // Record the argument parsing error
             record_arg_error(&e);
 
             // Let clap handle the error display (includes help text)
@@ -267,7 +266,6 @@ fn main() -> ExitCode {
                 let _ = fmt.error(&message);
 
                 if let Some(err) = e.downcast_ref::<error::CasError>() {
-                    // Show suggestion if available
                     if let Some(suggestion) = err.suggestion() {
                         let _ = fmt.newline();
                         let _ = fmt.warning("Suggestion:");
@@ -471,7 +469,6 @@ fn init_logging(cli: &cli::Cli) {
         .and_then(|c| c.logging)
         .unwrap_or_default();
 
-    // Initialize logging with config
     if let Err(e) = logging::init(cas_root.as_deref(), cli.verbose, &logging_config) {
         // Don't fail the command, just warn if verbose
         if cli.verbose {

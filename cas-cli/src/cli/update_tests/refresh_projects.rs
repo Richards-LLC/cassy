@@ -34,9 +34,6 @@ fn project_table_plain_uses_phase_glyphs_and_compact_project_names() {
 
 
 
-/// cas-c738: a refresh worker hands its receipt to the sweep as JSON, so every
-/// phase outcome, the retired-config record, the documents and the timings
-/// must come back as they went, and an unknown phase name must be refused.
 #[test]
 fn a_refresh_worker_receipt_round_trips_to_the_sweep() {
     let receipt = ProjectRefreshReceipt {
@@ -168,8 +165,6 @@ fn capture_phase_collects_both_stdout_and_stderr() {
     assert!(output.contains("captured stderr"), "output was: {output:?}");
 }
 
-/// cas-be05 review: `--json` never runs a phase it cannot capture, because
-/// that phase's documents would reach stdout beside the one receipt.
 #[cfg(unix)]
 #[test]
 fn json_phase_is_not_run_when_its_output_cannot_be_captured_cas_be05() {
@@ -290,8 +285,6 @@ fn refresh_cloud_phases_leave_unlinked_project_unlinked() {
     assert!(!cas_root.join("cloud.json").exists());
 }
 
-/// cas-625f: a refresh whose pull lost a row said "up to date" and exited 0.
-/// The position has moved, so its normal output must show the row.
 #[tokio::test]
 async fn a_row_the_pull_did_not_save_fails_the_refresh_cas_625f() {
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -566,8 +559,6 @@ fn register_flag_parses_and_targets_a_project_path() {
     );
 }
 
-/// cas-4df0: `cas update --check` leads with the verdict, then two rows, then
-/// at most one remedy; the plain render fits 80 columns.
 #[test]
 fn check_report_leads_with_the_verdict_and_names_one_remedy() {
     let clean = render_plain_at(80, |fmt| {
@@ -626,8 +617,6 @@ fn check_report_leads_with_the_verdict_and_names_one_remedy() {
     }
 }
 
-/// cas-4df0 / cas-0aa5: the sweep's phase line names converged and failed
-/// projects, and its receipt keeps the count grammar scripts grep for.
 #[test]
 fn refresh_phase_result_counts_projects_and_receipt_keeps_count_grammar() {
     let clean = refresh_phase_result(&Ok(RefreshReport {
@@ -653,10 +642,6 @@ fn refresh_phase_result_counts_projects_and_receipt_keeps_count_grammar() {
     assert_eq!(failed.verdict, Verdict::Error);
 }
 
-/// cas-0aa5: the operator's 3.62 `cas update -y` transcript, replayed from
-/// its reconstructed fixture through the real phases and renderer. The
-/// binary verdict and the refresh verdict are the first two results; each
-/// failure is one finding with one remedy; raw phase output stays out.
 #[cfg(unix)]
 #[test]
 fn partial_refresh_transcript_leads_with_binary_then_refresh_verdict_cas_0aa5() {
@@ -730,7 +715,6 @@ fn store_schema_gate_names_a_failed_migration_cas_91a3() {
     );
 }
 
-/// cas-49c0: a factory worker's `cas update` refreshes only its own worktree.
 #[test]
 fn worker_update_is_scoped_to_its_own_worktree_cas_49c0() {
     use super::{UpdateMode, WorkerUpdatePlan, worker_update_plan};
@@ -764,10 +748,6 @@ fn worker_update_is_scoped_to_its_own_worktree_cas_49c0() {
     }
 }
 
-/// cas-8030: in the compact `cas update` view, a project whose only non-✓
-/// phases are skipped ("not cloud-linked") prints its table row and no
-/// details block; a project with a warned phase keeps its details. Every line
-/// fits 80 columns. `verbose` still prints every project's details.
 #[test]
 fn skipped_phases_print_no_details_block_snapshot_cas_8030() {
     let unlinked = ProjectRefreshReceipt {
@@ -826,10 +806,6 @@ fn skipped_phases_print_no_details_block_snapshot_cas_8030() {
     );
 }
 
-/// cas-937a: cas-8030 kept skipped phases table-only, and briefly took a dry
-/// run's planned phases with them. The compact view then never said "DRY RUN"
-/// (integration `update_all_projects_test.rs:88` failed on the epic). A planned
-/// phase keeps its details block; a skipped one still gets none.
 #[test]
 fn dry_run_planned_phases_keep_their_details_block_cas_937a() {
     let planned = ProjectRefreshReceipt {
@@ -862,9 +838,6 @@ fn dry_run_planned_phases_keep_their_details_block_cas_937a() {
     );
 }
 
-/// cas-4585: exercise the native update sweep with physical cwd, HOME and
-/// registry confined to the fixture. Git, SQLite and managed-file refresh
-/// remain real; only the unrelated user builtin/network phase is inert.
 #[test]
 fn cas_4585_native_update_retires_config_preserving_values_comments_and_noop() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

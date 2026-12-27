@@ -769,8 +769,6 @@ async fn no_code_qa_on_foreign_task_branch_closes_on_portable_proof_gh1177() {
     }
 }
 
-/// GH #2247: a supplemental read-only wait must resume without replacing the
-/// exact proof already submitted for the no-code delivery.
 #[tokio::test]
 async fn blocked_supplemental_work_resumes_without_invalidating_proof_gh2247() {
     let mut env = TestEnvGuard::temp_home();
@@ -914,8 +912,6 @@ async fn approved_blocked_no_code_update_guides_supervisor_close_gh1710() {
     assert_eq!(cas_store::get_verification_dispatch(&cas_dir, &dispatch.id).unwrap().state, VerificationDispatchState::Resolved);
 }
 
-/// GH #1930: the real close dispatch's approved verdict must release the
-/// no-code worker without a second close or a supervisor recovery turn.
 #[tokio::test]
 async fn approved_no_code_dispatch_closes_and_releases_claim_gh1930() {
     let mut env = TestEnvGuard::temp_home();

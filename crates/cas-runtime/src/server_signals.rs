@@ -448,7 +448,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn vectored_write_to_a_gone_peer_kills_a_process_with_mains_sigpipe_disposition() {
-        // cas-621ec root cause: std's vectored socket write is a bare writev
+        // root cause: std's vectored socket write is a bare writev
         // with no MSG_NOSIGNAL, so under `main`'s SIG_DFL it is fatal.
         let status = write_to_closed_peer_in_child(false, WriteKind::Vectored);
         assert!(libc::WIFSIGNALED(status), "wait status {status:#x}");

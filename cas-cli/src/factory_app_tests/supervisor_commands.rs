@@ -111,8 +111,6 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
             verify_claude_reload_version(daemon.app.cas_dir(), &daemon.session_name, &name)
                 .unwrap_or_else(|error| panic!("live-proved Claude {version} must permit reload: {error}"));
         }
-        // cas-4e11: /mcp sent while the native turn is open (a Stop hook
-        // re-opened it) queues, then is typed once when that turn ends.
         let at = Utc::now();
         let row = |kind: &str, message: serde_json::Value, ms: i64| serde_json::json!({"type":kind,"sessionId":"reload-version","version":"2.1.316","timestamp":at + chrono::Duration::milliseconds(ms),"message":message});
         let open = row("user", serde_json::json!({"role":"user","content":"Stop hook feedback"}), 0);
@@ -220,9 +218,6 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
     }
 }
 
-/// cas-b8ab: a supervisor whose Cassy MCP disconnected (no live row) or left a stale
-/// duplicate (two live rows on the installed build) is reloaded, never refused or called
-/// current, and only a Cassy born after the reload was sent (Claude: its Enter written) proves it.
 #[tokio::test(flavor = "current_thread")]
 async fn reload_cassy_recovers_a_disconnected_or_duplicated_supervisor_mcp_cas_b8ab() {
     use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture_child, fixture_for};
@@ -483,9 +478,6 @@ async fn grok_usage_is_read_from_its_panel_recorded_and_the_panel_closed() {
     assert!(receipt.phase == Phase::Observed && !receipt.interactive, "{receipt:?}");
 }
 
-/// cas-cc14: an install leaves a supervisor that is always mid-turn on its old Cassy MCP, and
-/// the front cannot swap it (the tool schemas changed). The daemon reconnects it once per
-/// installed build, at the turn boundary and never into an open turn.
 #[tokio::test(flavor = "current_thread")]
 async fn a_busy_supervisor_on_an_older_cassy_reconnects_once_when_its_turn_ends_cas_cc14() {
     use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture_child, fixture_for};

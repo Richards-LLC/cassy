@@ -97,13 +97,6 @@ fn escape_toml_basic(value: &str) -> String {
     out
 }
 
-/// The CAS-native Codex handlers whose hash state CAS owns. Codex's trust
-/// key also includes a positional matcher-group and handler index, so the
-/// values are discovered from the generated `hooks.json` before writing state.
-///
-/// The tool guards are required in every file CAS generates. The lifecycle
-/// handlers (cas-d0fe) are written only to the user-level `hooks.json`, so a
-/// project file without them is still a complete CAS file.
 const CAS_CODEX_HOOKS: [CasCodexHook; 5] = [
     CasCodexHook {
         event: "PreToolUse",
@@ -148,7 +141,7 @@ struct CasCodexHook {
 
 /// Codex events whose `matcher` is ignored. Codex 0.163 `hooks/list` reports
 /// them with `matcher: null` and leaves the key out of their trust identity,
-/// even when `hooks.json` spells `"matcher": ""` (cas-d0fe).
+/// even when `hooks.json` spells `"matcher": ""`.
 fn event_ignores_matcher(event_key: &str) -> bool {
     matches!(event_key, "stop" | "user_prompt_submit")
 }
@@ -164,7 +157,7 @@ struct HookTrustEntry {
 /// Captured against Codex CLI 0.147.0 using its `hooks/list` RPC and confirmed
 /// against the upstream `NormalizedHookIdentity` implementation: SHA-256 of
 /// canonical JSON for `{ event_name, matcher, hooks: [handler] }`. Events that
-/// ignore matchers omit the `matcher` key (Codex 0.163 `hooks/list`, cas-d0fe).
+/// ignore matchers omit the `matcher` key.
 /// `on_failure_block` adds `"onFailure": "block"` to the handler identity, which
 /// Codex 0.173+ hashes and older releases ignore (see [`CodexHookIdentity`]).
 fn codex_command_hook_hash(
@@ -199,7 +192,7 @@ fn codex_command_hook_hash(
 }
 
 /// First Codex release whose command handlers honor `onFailure` (0.173.0,
-/// openai/codex PR #62831). Live `hooks/list` (cas-9c16): 0.166.0 ignores the
+/// openai/codex PR #62831). Live `hooks/list`: 0.166.0 ignores the
 /// key and hashes without it; 0.174.0 hashes the handler with `"onFailure":"block"`.
 const CODEX_ON_FAILURE_FIRST_VERSION: &str = "0.173.0";
 
@@ -537,8 +530,6 @@ fn cas_pre_tool_handlers(
         })
 }
 
-/// Parse a hooks file this module read, naming it on failure (cas-10af): a
-/// bare serde error says only "EOF while parsing a value at line 1 column 0".
 fn parse_hooks_json(path: &Path, source: &str) -> io::Result<serde_json::Value> {
     if source.trim().is_empty() {
         return Err(io::Error::new(
@@ -732,7 +723,7 @@ fn visible_hook_path(path: &Path) -> String {
 }
 
 /// Refuse a main checkout whose CAS hook bodies differ from the worker's own
-/// generated copy (cas-6591). Codex 0.162 runs the main checkout's file, so a
+/// generated copy. Codex 0.162 runs the main checkout's file, so a
 /// stale body (observed: PreToolUse `^Bash$`, timeout 3) would be trusted and
 /// silently guard less than the current hooks. Neither trust nor rewrite it.
 fn ensure_main_hooks_current(
@@ -1730,11 +1721,6 @@ pub fn ensure_project_trusted_in(
                     }
                 }
             }
-            // cas-7ffa: in the same transaction, drop the trust and hook
-            // state Cassy wrote for worktrees that are gone, so the config
-            // never accumulates them. Every Codex home Cassy writes to is
-            // pruned by its own next launch. A prune that cannot be verified
-            // leaves the file to the append.
             let prune = drop_stale_launch_tables(
                 existing,
                 |path| !keys.iter().any(|key| key == path) && is_removed_cas_worktree(path),
@@ -1857,10 +1843,6 @@ mod tests {
 
     #[test]
     fn detects_existing_entry_in_every_toml_spelling() {
-        // cas-28a49 review follow-up: a matcher that misses any of these would
-        // append a duplicate [projects."x"] table, and TOML forbids redeclaring
-        // a table — the config would stop parsing and Codex would fail to start
-        // for EVERY directory, not just this one.
         for config in [
             "[projects.\"/home/a/proj\"]\ntrust_level = \"trusted\"\n",
             "[projects.'/home/a/proj']\ntrust_level = \"trusted\"\n",
@@ -1993,12 +1975,6 @@ mod tests {
         })
     }
 
-    /// cas-7ffa: the shared config held 1,660 trust tables and 1,186
-    /// hook-state tables for removed worktrees. Two concurrent launches cut,
-    /// inside the locked transaction, only those tables. Every other byte
-    /// stays, with `\n` or `\r\n` endings and dotted keys: live and launching
-    /// worktrees, non-worktree paths, a worktree whose root is gone
-    /// (unmounted or moved repo) and operator-shaped tables.
     #[test]
     fn launch_cuts_only_removed_worktree_trust_and_hook_state() {
         for eol in ["\n", "\r\n"] {
@@ -2078,11 +2054,6 @@ mod tests {
         }
     }
 
-    /// cas-7ffa: an explicit `[projects]` (or `[hooks.state]`) header whose
-    /// children are all stale must not stop the prune: cutting them leaves an
-    /// empty table, which equals no table. Every Codex home is pruned by its
-    /// own next launch, so an external home needs no discovery, and a later
-    /// launch prunes again.
     #[test]
     fn explicit_parent_tables_do_not_stop_the_prune_in_an_external_home() {
         let dir = TempDir::new();
@@ -2123,8 +2094,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&config_path).unwrap(), written);
     }
 
-    /// cas-7ffa: the measured file was 481 KB, about 98% stale worktree trust
-    /// and hook state. One launch brings a file of that shape under 70 KB.
     #[test]
     fn measured_config_shape_drops_below_70_kb() {
         let dir = TempDir::new();
@@ -2251,7 +2220,7 @@ mod tests {
             ),
             "sha256:94c125201a0019ec158d7abb96cd3fc0d8282bb499aa506f202ce794748cdb2b"
         );
-        // cas-d0fe: recorded from `codex app-server` hooks/list with codex-cli
+        // Recorded from `codex app-server` hooks/list with codex-cli
         // 0.163.0. Matcher-ignored events report `matcher: null` and hash
         // without the key, even though hooks.json spelled `"matcher": ""`.
         let canary = "/usr/bin/python3 -I /mnt/rewind/cas/scratch/d0fe-canary.V68n7o/bin/hook.py";
@@ -2270,7 +2239,7 @@ mod tests {
             ),
             "sha256:b40740aab62ccfbbeee73a15cec823c1a1b2f46862ebfc4f2ad742fac8791f2d"
         );
-        // cas-9c16: `codex app-server` hooks/list on codex-cli 0.174.0 for the
+        // `codex app-server` hooks/list on codex-cli 0.174.0 for the
         // PreToolUse guard written with `"onFailure": "block"`.
         assert_eq!(
             codex_command_hook_hash(
@@ -2289,7 +2258,7 @@ mod tests {
         CodexHookIdentity::known(CodexHookHashing::Legacy)
     }
 
-    /// cas-9c16: `.codex/hooks.json` always carries `onFailure: "block"`, but
+    /// `.codex/hooks.json` always carries `onFailure: "block"`, but
     /// Codex 0.166.0 ignores it and hashes the handler without it, so counting
     /// it there would leave the guard untrusted and not running at all.
     #[test]
@@ -2336,9 +2305,6 @@ mod tests {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
-    /// cas-9c16: a worker's `codex` resolves on the child's PATH, where
-    /// `~/.local/bin` comes first, so the daemon's own PATH can name an older
-    /// Codex whose trust hash the launched worker will not accept.
     #[cfg(unix)]
     #[test]
     fn worker_hook_identity_follows_the_child_path_not_the_daemons_cas_9c16() {
@@ -2361,9 +2327,6 @@ mod tests {
         );
     }
 
-    /// cas-9c16: a Codex that cannot be asked for its version is a refusal, not
-    /// the legacy hash, which would leave an `onFailure`-aware Codex untrusted.
-    /// A hooks file with no `onFailure` handler never needs the version.
     #[cfg(unix)]
     #[test]
     fn worker_hook_identity_refuses_an_unreadable_codex_version_cas_9c16() {
@@ -2445,7 +2408,7 @@ mod tests {
 
     #[test]
     fn launch_readiness_blocks_a_modified_cas_handler_cas_d0fe() {
-        // A Stop trust hash written with the pre-cas-d0fe identity (matcher
+        // A Stop trust hash written with the legacy identity (matcher
         // included) is `modified` to Codex 0.163, which parks the pane.
         let dir = TempDir::new();
         let stale = {
@@ -2467,7 +2430,6 @@ mod tests {
             "{blocking:?}"
         );
 
-        // cas-015d: display paths safely while retaining Codex's raw trust key.
         for (suffix, visible) in [("\u{202e}", "\\u{202e}"), ("\u{200b}", "\\u{200b}")] {
             let unsafe_home = dir.join(&format!("codex{suffix}home"));
             let unsafe_cwd = dir.join(&format!("project{suffix}cwd"));

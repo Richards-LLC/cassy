@@ -149,13 +149,13 @@ impl SqliteRuleStore {
         let change_note = change_note.unwrap_or("update");
         let changed_at = Utc::now().to_rfc3339();
 
-        // cas-1502: allocating the next history version reads before it writes.
+        // Allocating the next history version reads before it writes.
         // In a DEFERRED transaction that read takes a snapshot that must later
         // be upgraded to a writer, and SQLite answers
         // an upgrade over a foreign commit with SQLITE_BUSY without consulting
         // the busy handler: rule update/promote/delete failed "database is
         // locked" in milliseconds. BEGIN IMMEDIATE takes the write lock first,
-        // with bounded retry (as cas-d5c8 did for task writes). The mutation and
+        // with bounded retry. The mutation and
         // its resulting snapshot must stay inside that same transaction.
         let result = (|| -> Result<()> {
             let tx = crate::shared_db::begin_immediate_pooled(&self.conn)?;
@@ -444,7 +444,6 @@ impl RuleStore for SqliteRuleStore {
             Ok(())
         });
 
-        // Record trace
         if let Some(tracer) = DevTracer::get() {
             let (success, error) = match &result {
                 Ok(_) => (true, None),
@@ -579,7 +578,6 @@ impl RuleStore for SqliteRuleStore {
         let timer = TraceTimer::new();
         let result = self.delete_recorded(id, None, None);
 
-        // Record trace
         if let Some(tracer) = DevTracer::get() {
             let (success, error) = match &result {
                 Ok(_) => (true, None),

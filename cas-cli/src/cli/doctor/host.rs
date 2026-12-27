@@ -243,8 +243,6 @@ fn host_hub_transport_check() -> Check {
     )
 }
 
-/// cas-0140: a hub whose audit writer fails refuses every audited request,
-/// and the only sign used to be an audit log that stopped growing.
 fn host_hub_audit_check() -> Check {
     let paths = match crate::hub::HubRuntimePaths::default_for_user() {
         Ok(paths) => paths,
@@ -325,8 +323,6 @@ mod tests {
     use std::fs;
     use tempfile::TempDir;
 
-    /// cas-0140: doctor errors on a failing hub audit writer and stays OK on a
-    /// log that is merely quiet.
     #[test]
     fn hub_audit_check_errors_only_on_a_recorded_writer_failure() {
         let temp = TempDir::new().unwrap();

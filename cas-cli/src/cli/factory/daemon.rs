@@ -70,7 +70,6 @@ pub(super) fn execute_daemon(
 
     let llm = cas_config.llm();
 
-    // Resolve per-worker specs from the cascade (cas-2992).
     let mut resolved_worker_specs = {
         let sources = ConfigSources {
             cli_flag: worker_cli,
@@ -89,7 +88,6 @@ pub(super) fn execute_daemon(
         crate::account_registry::resolve_worker_accounts(&mut resolved_worker_specs, &home)?;
     }
 
-    // Resolve supervisor spec from the cascade (cas-1948).
     let mut resolved_supervisor_spec = {
         let sources = ConfigSources {
             cli_flag: supervisor_cli,
@@ -202,15 +200,8 @@ pub(super) fn execute_daemon(
     }
 }
 
-/// How long the daemon's exit waits for its blocking threads (cas-3372).
 const DAEMON_RUNTIME_SHUTDOWN: Duration = Duration::from_secs(5);
 
-/// Run a daemon future on its own multi-thread runtime.
-///
-/// A worker teardown that stalled for good (GH #1363) leaves its blocking
-/// thread running. Dropping the runtime would wait for it forever, after the
-/// daemon had already removed its metadata and logged its exit; the bounded
-/// shutdown lets the process end instead (cas-3372).
 fn run_on_daemon_runtime<F: std::future::Future>(future: F) -> Result<F::Output> {
     let rt = tokio::runtime::Runtime::new()?;
     let output = rt.block_on(future);
@@ -466,7 +457,7 @@ pub(super) fn run_factory_with_daemon(
 mod tests {
     use super::*;
 
-    /// cas-3372 (GH #1363): a worker teardown that stalls for good leaves a
+    /// A worker teardown that stalls for good leaves a
     /// blocking thread behind. Dropping the runtime waited for it, so after
     /// the daemon had removed its metadata and logged its exit the process
     /// lingered, ignoring SIGTERM, where `cas kill` could not find it.

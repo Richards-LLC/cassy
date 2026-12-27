@@ -524,14 +524,6 @@ fn execute_pull_with_output(
         return execute_team_only_pull_with_output(args.full, cli, cas_root, emit_output);
     }
 
-    // Stores synced by CloudSyncer::pull. cas-ed15 collapsed the unscoped
-    // inline path through the scoped syncer for entries/tasks/rules/skills;
-    // cas-bba4 re-adds the remaining 5 entity kinds (specs/events/prompts/
-    // file_changes/commit_links) — also scoped — so `cas cloud pull` once
-    // again imports the full set without re-introducing the leak.
-    //
-    // cas-7fbb: use *_local openers so pull apply does not re-enqueue into
-    // SyncQueue (open_store wraps Syncing* when logged in → push↔pull loop).
     let store = open_store_local(cas_root)?;
     let task_store = open_task_store_local(cas_root)?;
     let rule_store = open_rule_store_local(cas_root)?;
@@ -560,20 +552,6 @@ fn execute_pull_with_output(
         let queue = SyncQueue::open(cas_root)?;
         queue.init()?;
 
-        // --full: clear the watermark so the syncer issues a full (no `since=`)
-        // pull. This preserves the prior `--full` semantics under the new path.
-        //
-        // When a team is also configured, clear the team-pull watermark too
-        // for the CURRENT (team_id, project_id) scope (key format
-        // `last_team_pull_at_{team_id}_{project_id}`, written by
-        // `CloudSyncer::pull_team` after cas-53d5). Scope-isolation is
-        // intentional: clearing only the active scope leaves watermarks for
-        // other projects the user has worked on with this team intact, so
-        // `cas cloud pull --full` in project P1 does NOT force a full
-        // backfill on the next pull from project P2. Without project scope,
-        // `--full` would either be half-broken (personal cleared, team
-        // kept its old watermark) or over-broad (nukes every project's
-        // team-pull watermark).
         let project_id = crate::cloud::resolve_canonical_id_for_sync(cas_root)
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         if args.full {
@@ -587,8 +565,6 @@ fn execute_pull_with_output(
 
         let syncer = CloudSyncer::new_for_project(
             Arc::new(queue),
-            // Clone: the outer `config` is reused after this scope to call
-            // `execute_team_pull` (cas-6ec7 wire-up).
             config.clone(),
             CloudSyncerConfig::default(),
             project_id,
@@ -679,10 +655,6 @@ fn execute_pull_with_output(
     }
 }
 
-/// The pull half of a team-linked sync (cas-421e): the team pull alone, with
-/// no personal `/api/sync/pull` request. `--full` clears the same team and
-/// knowledge watermarks [`execute_pull_with_output`] clears; the personal
-/// `last_pull_at` is left alone because no personal pull runs.
 fn execute_team_only_pull_with_output(
     full: bool,
     cli: &Cli,
@@ -793,12 +765,6 @@ fn execute_team_pull_with_output(
         }
     };
 
-    // Stores synced by `pull_team`: entries / tasks / rules / skills (only).
-    // Per cas-6ec7 spec, this is intentional parity with the current
-    // `pull_team` signature — adding the remaining 5 entity kinds is a
-    // separate scope expansion.
-    //
-    // cas-7fbb: *_local openers — pull must not re-enqueue pulled rows.
     let store = match open_store_local(cas_root) {
         Ok(s) => s,
         Err(e) => {

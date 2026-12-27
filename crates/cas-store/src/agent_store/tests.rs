@@ -27,7 +27,6 @@ fn test_agent_crud() {
     assert_eq!(retrieved.name, "Test Agent");
     assert_eq!(retrieved.status, AgentStatus::Active);
 
-    // Update agent
     let mut updated = retrieved;
     updated.name = "Updated Agent".to_string();
     store.update(&updated).unwrap();
@@ -402,11 +401,6 @@ fn test_agent_factory_session_update_none_preserves_existing_tag() {
     );
 }
 
-/// GH #677 / #678: a supervisor restart changes the factory session id but
-/// not the logical supervisor identity.  The new registration must adopt the
-/// still-running workers and retire the prior supervisor row in one store
-/// transition, otherwise every session-scoped coordination surface loses the
-/// worker and the old supervisor later expires as a pseudo-worker death.
 #[test]
 fn supervisor_reregistration_rehomes_workers_and_supersedes_the_old_row() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -633,7 +627,6 @@ fn test_lease_claim_and_release() {
         _ => panic!("Expected AlreadyClaimed"),
     }
 
-    // Release lease
     store.release_lease("task-1", "agent-1").unwrap();
 
     // Now agent-2 can claim
@@ -777,10 +770,6 @@ fn test_lease_renewal() {
     );
 }
 
-/// Heartbeat must renew an agent's assigned, running task leases,
-/// not just worktree leases — this is the root-cause fix for "task leases
-/// are never renewed" (found while verifying cas-d165). Before this fix,
-/// `renew_lease` had zero production call sites for task leases at all.
 #[test]
 fn test_heartbeat_only_renews_unexpired_task_leases() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -824,13 +813,6 @@ fn test_heartbeat_only_renews_unexpired_task_leases() {
     assert_eq!(store.reclaim_expired_leases().unwrap(), 1);
 }
 
-/// cas-85d9: heartbeat must ALSO renew worktree leases at the store layer.
-/// Discovered while auditing task leases: worktree leases nominally had a
-/// renewal call site (`cas_agent_heartbeat`, the client-invoked MCP
-/// `heartbeat` action), but the actual high-frequency production heartbeat
-/// is the daemon's internal PID-liveness loop, which calls this `heartbeat`
-/// store method directly and never goes through that MCP handler — so
-/// worktree leases had the same latent gap as task leases in practice.
 #[test]
 fn test_heartbeat_renews_worktree_lease_past_original_duration() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1117,7 +1099,6 @@ fn test_lease_history_audit_log() {
     assert_eq!(history[0].event_type, "renewed"); // Most recent first
     assert_eq!(history[1].event_type, "claimed");
 
-    // Release the lease
     store
         .release_lease("task-history", "agent-history")
         .unwrap();
@@ -1210,7 +1191,6 @@ fn test_get_agent_worked_tasks() {
         .try_claim("task-3", "agent-worked", 600, None)
         .unwrap();
 
-    // Release some (simulating task completion)
     store.release_lease("task-1", "agent-worked").unwrap();
     store.release_lease("task-2", "agent-worked").unwrap();
 
@@ -1278,7 +1258,6 @@ fn test_working_epics() {
     let agent = Agent::new("agent-epic".to_string(), "Epic Test".to_string());
     store.register(&agent).unwrap();
 
-    // Add working epics
     store.add_working_epic("agent-epic", "epic-1").unwrap();
     store.add_working_epic("agent-epic", "epic-2").unwrap();
     store.add_working_epic("agent-epic", "epic-1").unwrap(); // Duplicate should be ignored
@@ -1289,7 +1268,6 @@ fn test_working_epics() {
     assert!(epics.contains(&"epic-1".to_string()));
     assert!(epics.contains(&"epic-2".to_string()));
 
-    // Remove one epic
     store.remove_working_epic("agent-epic", "epic-1").unwrap();
     let epics = store.get_working_epics("agent-epic").unwrap();
     assert_eq!(epics.len(), 1);
@@ -1377,8 +1355,6 @@ fn test_worker_can_takeover_supervisor_task() {
     assert_eq!(transfer.agent_id, "supervisor-1");
 }
 
-/// GH #2115: a recycled worker's new session reclaims the lease its retired
-/// same-name predecessor still holds, without a supervisor force-reset.
 #[test]
 fn test_recycled_worker_reclaims_dead_predecessor_lease() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1460,7 +1436,6 @@ fn test_list_failed_startup_ignores_confirmed_agents() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, store) = create_test_store(&mut env);
 
-    // Register and heartbeat (confirms startup)
     let agent = Agent::new("agent-alive".to_string(), "Alive Worker".to_string());
     store.register(&agent).unwrap();
     store.heartbeat("agent-alive").unwrap();
@@ -1914,9 +1889,6 @@ fn cas_4ac8_round4_explicit_update_advances_incarnation_but_stale_update_cannot_
     assert_eq!(current.metadata.get("control"), old.metadata.get("control"));
 }
 
-/// cas-1bc7: the heartbeat and its lease renewals are one transaction
-/// (cas-85d9's contract), so they take the write lock once. A failure in the
-/// last renewal leaves the heartbeat itself unwritten.
 #[test]
 fn cas_1bc7_heartbeat_and_lease_renewals_commit_atomically() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1960,9 +1932,6 @@ fn cas_1bc7_heartbeat_and_lease_renewals_commit_atomically() {
     assert_eq!(renewals, 1);
 }
 
-/// cas-ea31 (N1): a worker name must not extend another registered worker
-/// name with `-` and any suffix. `ab` would otherwise own `factory/ab-cd-12`'s
-/// branches by syntax, in Rust and in the Git hooks alike.
 #[test]
 fn factory_names_cannot_share_a_branch_namespace_cas_ea31() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1986,11 +1955,6 @@ fn factory_names_cannot_share_a_branch_namespace_cas_ea31() {
     assert!(store.get("abcd-id").is_err());
 }
 
-/// cas-8069: open operator asks carry across multi-hop supervisor restarts with
-/// original identity and time, close on an ordinary successor reply without
-/// explicit `reply_to` (while unrelated replies, receipts, questions, and
-/// non-final readbacks leave them open), and retain the newest `(id, time)`
-/// when an older unread row is retargeted into a successor session.
 #[test]
 fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_chronology() {
     use crate::prompt_queue_store::{

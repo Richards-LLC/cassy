@@ -16,21 +16,6 @@ use cas_types::{
     Dependency, DependencyType, Event, EventEntityType, EventType, Priority, Scope, Task, TaskDeliverables, TaskRisk, TaskStatus, TaskTerminalOutcome, TaskType,
 };
 
-/// SQLite DDL for the `tasks` and `dependencies` tables.
-///
-/// Re-exported via `cas_store::TASK_SCHEMA` so the migration runner in
-/// `cas-cli` can bootstrap the base tables before applying ALTER migrations.
-/// See cas-bdb9 / EPIC cas-9fdb.
-///
-/// NOTE: `task_leases` lives exclusively in `AGENT_SCHEMA` (the agent
-/// lifecycle owns lease semantics — FK to `agents(id)` with cascade delete,
-/// `renewed_at NOT NULL`). A redundant slim `task_leases` definition used
-/// to live here too; it was removed in cas-bdb9 fix-round-1 because the
-/// `IF NOT EXISTS` no-op silently dropped the NOT-NULL + FK on
-/// fresh-bootstrap DBs where `Subsystem::Tasks` ran before
-/// `Subsystem::Agents`.
-/// The revision backfill inside [`TASK_SCHEMA`]. Bootstrap callers run it
-/// with the schema; [`SqliteTaskStore::init`] runs it only when needed.
 const TASK_REVISION_BACKFILL: &str = "INSERT OR IGNORE INTO task_mutation_revisions (entity_id, revision, present)
     SELECT id, 1, 1 FROM tasks;
 ";
@@ -425,11 +410,6 @@ impl SqliteTaskStore {
             };
             let task = rebased.as_ref().unwrap_or(caller);
 
-            // Local writes own their clock (cas-ec74). A sync apply is not a
-            // new edit: minting an apply-time clock lets a stale lifecycle echo
-            // outrank a later park on its origin (cas-3122). Keep the incoming
-            // clock without moving the local clock backwards, and return the
-            // exact stamp persisted by either path.
             let now = match (from_sync, expected) {
                 (true, Some(expected)) => task.updated_at.max(expected.updated_at),
                 _ => Utc::now(),
@@ -1162,7 +1142,6 @@ impl SqliteTaskStore {
         })
     }
 
-    /// cas-50b2: mint or append the cycle of a non-terminal task's anchor.
     fn mint_cycle_with_conn(
         conn: &Connection,
         task: &Task,
@@ -1512,9 +1491,6 @@ impl TaskStore for SqliteTaskStore {
     fn init(&self) -> Result<()> {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
-            // cas-7678: uncached opens run this many times a second under the
-            // shared connection. The DDL runs once per schema state; the two
-            // legacy-row checks below stay on every open and use indexes.
             let ready = schema_state(&conn).is_some_and(|state| {
                 initialized_schemas()
                     .lock()
@@ -1524,16 +1500,7 @@ impl TaskStore for SqliteTaskStore {
             if !ready {
                 #[cfg(test)]
                 note_schema_init_run(&conn);
-                // cas-0e57: the DDL is read-only once every object exists.
                 conn.execute_batch(&TASK_SCHEMA_DDL)?;
-                // `task_leases` is owned by the agent lifecycle (`AGENT_SCHEMA`), but
-                // `SqliteTaskStore::delete` issues `DELETE FROM task_leases WHERE
-                // task_id = ?` for cleanup. To keep the task store usable without
-                // requiring callers to also have constructed `SqliteAgentStore`,
-                // we run the agent schema here too. The full AGENT_SCHEMA is the
-                // single source of truth — running it from both store inits is
-                // idempotent (`CREATE TABLE IF NOT EXISTS`). See cas-bdb9
-                // fix-round-1 P1 for why a duplicated slim definition is dangerous.
                 conn.execute_batch(crate::AGENT_SCHEMA)?;
                 conn.execute_batch(crate::DELIVERY_CYCLE_SCHEMA)?;
                 if let Some(state) = schema_state(&conn) {
@@ -1931,7 +1898,6 @@ impl TaskStore for SqliteTaskStore {
     fn list_blocked(&self) -> Result<Vec<(Task, Vec<Task>)>> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
 
-        // Fetch blocked tasks
         let mut stmt = conn.prepare_cached(
             "SELECT DISTINCT t.id, t.title, t.description, t.design, t.acceptance_criteria, t.notes,
              t.status, t.priority, t.task_type, t.assignee, t.labels, t.created_at, t.updated_at,
@@ -2043,9 +2009,7 @@ impl TaskStore for SqliteTaskStore {
 
     // Dependency operations
 
-    // Dependency writes retry a busy database like every other task write
-    // (cas-d5c8, GH #921): one busy_timeout window is not enough under a
-    // fleet plus build load.
+    // Retry beyond a single SQLite busy_timeout window under contention.
     fn add_dependency(&self, dep: &Dependency) -> Result<()> {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;

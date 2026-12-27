@@ -497,8 +497,6 @@ pub(crate) fn render_sync_summary(
             if !team_count_details.is_empty() {
                 details.push(format!("team {}", team_count_details.join(", ")));
             }
-            // Name what actually happened to edges. "healed" alone read as
-            // churn when the same thousands re-queued on every pull (cas-cf1f).
             let pushed_edges = summary.healed_task_dependencies_to_cloud
                 + summary.team_healed_task_dependencies_to_cloud;
             let pulled_edges = summary.healed_task_dependencies_from_cloud

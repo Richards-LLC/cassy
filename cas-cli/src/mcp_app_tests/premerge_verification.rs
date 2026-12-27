@@ -63,8 +63,6 @@ async fn replay_premerge_rejection(transactional: bool) {
     let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
     core.open_agent_store().unwrap().register(&owner).unwrap();
     core.set_agent_id_for_testing(owner.id.clone());
-    // Replay the structured findings from ver-ca026909ea7b (cas-2f46)
-    // and ver-22c4d2451b27 (cas-d740), independent of their summary prose.
     let simplicity: VerificationIssue = serde_json::from_value(serde_json::json!({
         "file": "scripts/ci-queue-flakes.py", "line": 320,
         "severity": "blocking", "category": "unnecessary_complexity", "impact": "correctness",
@@ -100,8 +98,6 @@ async fn replay_premerge_rejection(transactional: bool) {
     let mut cases = vec![
         ("cas-2f46", vec![simplicity.clone()], true),
         ("cas-d740", vec![data_loss], true),
-        // cas-9402 replays cas-a79e (Dec 16): the daemon verifier rejected a held
-        // merge and nothing moved, yet the owner heard "delivery or target moved".
         ("cas-a79e", vec![simplicity.clone()], true),
         ("cas-25ad", vec![simplicity.clone()], true),
         ("dead_owner", vec![simplicity.clone()], true),
@@ -687,8 +683,6 @@ async fn premerge_rejection_notice_carries_findings_cas_381f() {
     assert!(prompts[0].prompt.contains(&verdict.summary), "supervisor needs the actual findings: {:?}", prompts[0]);
 }
 
-/// cas-7a05 replays cas-2ec7 (Nov 30): one tip approved twice woke the
-/// supervisor twice. One wake per approved (task, tip, target).
 #[tokio::test]
 async fn repeat_approval_of_one_candidate_wakes_once_cas_7a05() {
     let mut env = TestEnvGuard::temp_home();
@@ -983,19 +977,6 @@ fn hold_main(root: &Path, session: &str) {
     assert!(deterministic_red::active_hold(root, "main").is_some());
 }
 
-/// cas-e4d3 (AC4): lane A lands on main while lane B's merge is queued on its
-/// review: while that review is still pending (AC2), after its approval queued
-/// the merge, or while B's continuation, its approval already checked against
-/// the old main, waits for the target lock that lane A's merge holds. A move
-/// that leaves B's delivered patch unchanged keeps B's review, and the queued
-/// merge lands on the moved main with no second review. cas-9888: an edit far
-/// from the delivered lines carries even in the delivered file. Only a move
-/// that changes the delivered patch (an edit inside its three-line context,
-/// or main taking part of it and changing one more line) or conflicts with it
-/// retires the review, and the one notice says which happened (cas-e4d3, cas-80a2).
-/// A merged tree identical to the reviewed one keeps it, also when main took
-/// part of the delivery (cas-cbd8c25d). A move whose re-check cannot be
-/// measured (main's generator fails) holds the merge and keeps the approval.
 #[test]
 fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
     #[derive(Debug, PartialEq)]
@@ -1138,18 +1119,6 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
     }
 }
 
-/// cas-80a2: one delivery-mode-aware target-tip resolver drives the conflict
-/// probe, preparation recovery, and retirement notice on disposable Git fixtures:
-/// 1. A conflict cached on `origin/main` that is already resolved on published
-///    `origin/main` preserves the unchanged approval (and a failed fetch does
-///    not retire it on the stale cache either);
-/// 2. An origin-only target (no local branch) is probed and a real conflict
-///    returns the delivery to repair with the origin target SHA;
-/// 3. For `LocalMerge` with an `origin` remote at another commit, the conflict
-///    probe, worker repair notice, and supervisor retirement notice all agree
-///    on the local commit;
-/// 4. A conflict first observed during preparation does not invalidate the
-///    prior dispatch before recovery runs.
 #[test]
 fn queued_review_conflict_recovery_uses_one_target_resolver_cas_80a2() {
     use cas_types::{Agent, AgentRole, DeliveryMode, TaskStatus, VerificationDispatchState};
@@ -1520,9 +1489,6 @@ fn approved_default_branch_delivery_asks_the_crown_holder_cas_fc18() {
     assert_eq!(approval_receipt(&root, "approved", &dispatch), None);
 }
 
-/// cas-7412: trunk `master`, origin/HEAD unset and a host whose git config says
-/// `init.defaultBranch=main`. The gates compared against that absent `main`, so
-/// a merge into `master` skipped both the lead-only and the PR requirement.
 #[test]
 fn merge_gates_protect_master_when_init_default_branch_names_an_absent_main_cas_7412() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -1573,12 +1539,6 @@ fn merge_asks(root: &Path) -> Vec<String> {
         .query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
 }
 
-/// Dec 16, 11:33 AM ET (cas-89f0): a context respawn retired the train
-/// owner while its review ran. The approval merged as that retired owner and
-/// G-113 refused it although the respawned supervisor was live; the operator
-/// merged by hand. MCP shutdown deletes the row (`release_backend_tasks`);
-/// `unregister=false` keeps the shut-down row. Returns the live supervisor
-/// registered in `session` after the respawn.
 fn respawn_train_owner(root: &Path, session: &str, unregister: bool) -> cas_types::Agent {
     let agents = crate::store::open_agent_store(root).unwrap();
     let owner = agents.get("owner").unwrap();
@@ -1753,9 +1713,6 @@ fn landed_approved_delivery_closes_without_another_review_cas_f638() {
         dispatch.id, "the landed delivery started another review");
 }
 
-/// GH #2106: a retry after a failed candidate preparation builds again and
-/// fails again, but its notice reused the first failure's key, so the queue
-/// dropped it and the retry's "continues in the background" never resolved.
 #[test]
 fn each_failed_candidate_retry_reports_its_failure_gh2106() {
     use std::sync::mpsc;
@@ -1857,9 +1814,6 @@ fn slow_candidate_build_returns_hold_and_reuses_cache_cas_352b() {
     assert!(!rows.iter().any(|row| row.summary.as_deref() == Some("premerge_candidate_failed")), "{rows:?}");
 }
 
-/// cas-02d0: a finished background candidate starts its pre-merge review
-/// itself; a delivery that moved meanwhile gets none, and a review that
-/// cannot start is reported rather than dropped.
 #[test]
 fn finished_candidate_starts_review_unless_delivery_moved_cas_02d0() {
     let BatchDelivery { _env, dir, root, core, task, .. } = batch_delivery("cas-02d0");
@@ -1880,12 +1834,6 @@ fn finished_candidate_starts_review_unless_delivery_moved_cas_02d0() {
     assert_eq!(count("premerge_candidate_failed"), 1);
 }
 
-/// cas-fb3b (cas-4aaf, cas-5e11, cas-c593, cas-b8a0) and cas-1b38: the verifier raised a
-/// supervisor call for missing visual evidence while a published strict batch walk had seen
-/// the same rendered surface. The walk is found by the identity of the build it walked, which
-/// the receipt names: its own anchor plus the base would drop the other lanes of the stack.
-/// A rendered file that moved on main since the walk, or a delivery reworked since, is a
-/// different surface, which the walk did not see.
 #[test]
 fn verifier_finds_the_batch_walk_that_saw_its_surface_cas_fb3b() {
     for (name, restyled, reworked, covered) in [
@@ -1950,9 +1898,6 @@ fn verifier_finds_the_batch_walk_that_saw_its_surface_cas_fb3b() {
     }
 }
 
-/// cas-a70e: the strict visual bundle of a rendered delivery exists only after approval, when the
-/// merge gate demands its production walk. A branch with that gate hands the verifier the walk as
-/// the owner of the visual evidence; a branch without it still owes the bundle or a waiver.
 #[test]
 fn verifier_leaves_visual_evidence_to_the_production_walk_its_gate_demands_cas_a70e() {
     // qa.visual_gate=release (the default): the release walk owns the surface, so none is measured.
@@ -1985,9 +1930,6 @@ fn verifier_leaves_visual_evidence_to_the_production_walk_its_gate_demands_cas_a
     }
 }
 
-/// cas-5e11: the verifier rejected a tip the worker had already replaced with a fix. That
-/// verdict reviewed a superseded delivery, so the current tip is reviewed instead; a tip
-/// with the same effect keeps its verdict.
 #[tokio::test]
 async fn rejection_of_a_superseded_tip_redispatches_cas_fb3b() {
     for (name, superseded) in [("fixed", true), ("synced", false)] {
@@ -2201,8 +2143,6 @@ async fn merge_held_on_the_daemon_verdict_is_queued_not_refused_cas_e5de() {
     }
 }
 
-/// cas-ded57: replay parallel top-of-map insertions through factory's manager,
-/// including its merge-tree preflight, before the real merge installs a driver.
 #[test]
 fn worktree_merge_parallel_journey_families_cas_ded57() {
     use crate::worktree::{WorktreeConfig, WorktreeError, WorktreeManager};
@@ -2744,10 +2684,6 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
     assert!(!notice.prompt.contains(&dead_endpoint) && !notice.prompt.contains(secret), "{notice:?}");
 }
 
-/// Dec 16 (cas-6eb5): an approved dispatch for tip A with an armed CI-retry
-/// must retire without attempting any merge once `factory_branch_anchor`
-/// advances to tip B, emitting one notice stating the approval was for
-/// superseded tip A (never "The approval stands").
 #[tokio::test]
 async fn superseded_approved_dispatch_retires_without_merging_on_anchor_advance_cas_6eb5() {
     use crate::factory_ci_retry::{Retry, arm, is_armed, retry_pending};

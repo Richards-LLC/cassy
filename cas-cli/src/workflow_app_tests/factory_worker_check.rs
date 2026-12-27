@@ -358,9 +358,6 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
     }
 }
 
-/// cas-6803: failed widened runs remove both `hash(ran)` and `hash(requested)`,
-/// explicit `--all-targets` is refused when classification is not uncertain, and
-/// a zero-selection fallback records only the executed whole-crate `Selection`.
 #[cfg(unix)]
 #[test]
 fn widened_failure_removes_both_keys_and_guards_all_targets_cas_6803() {
@@ -1023,8 +1020,6 @@ fn named_test_path_hides_host_tools_beside_cargo_cas_a9fc() {
         for name in ["cas", "codex", "claude"] {
             fake_cargo(&bin.path().join(name), "exit 0");
         }
-        // cas-1c4b: a tool sharing a directory with the harness binaries
-        // (git beside codex/claude in /opt/homebrew/bin) must stay visible.
         fake_cargo(&bin.path().join("cas-1c4b-beside-harness-tool"), "exit 0");
         let original = std::env::var_os("PATH").unwrap();
         let path = std::env::join_paths(
@@ -1167,9 +1162,6 @@ printf '%s\n' "$@" > target/cargo-args"#);
     assert!(passing_receipt(&root, &repo, &fixture_head(&repo)).is_some());
 }
 
-/// cas-3f93: with `[factory] scratch_root` set the capped check builds
-/// into the worker's relocated private target, under its lifetime lease,
-/// and never creates in-tree build output.
 #[cfg(unix)]
 #[test]
 fn scratch_root_worker_check_builds_into_relocated_target() {
@@ -1401,10 +1393,6 @@ fi"#);
     }
 }
 
-/// cas-4ad0: through the real capped runner, a test binary started by
-/// nextest runs through the release runner. It does not hold the target
-/// lease, so a child it leaks cannot lock the worktree out. A plain
-/// `cargo check` sets no runner.
 #[cfg(target_os = "linux")]
 #[test]
 fn leaked_test_child_does_not_lock_the_worktree_out_cas_4ad0() {
@@ -1469,8 +1457,6 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped
     );
 }
 
-/// cas-edeb: managed review checkouts have no target lease, so nested
-/// tests must not inherit the outer host's test-binary runner.
 #[cfg(unix)]
 #[test]
 fn managed_review_test_does_not_inherit_host_runner_cas_edeb() {
@@ -1564,8 +1550,6 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
         agent_role: Some("worker".into()),
         ..Default::default()
     };
-    // cas-b538, cas-23114: the worker hook refuses raw cargo (H-03) and
-    // admits the capped runner the worker test rule names.
     let decision = |request: &HookInput| {
         let output = crate::hooks::handlers::handle_pre_tool_use(request, Some(&root)).unwrap();
         serde_json::to_value(output).unwrap().pointer("/hookSpecificOutput/permissionDecision").and_then(|value| value.as_str()).map(str::to_string)
@@ -2134,8 +2118,6 @@ fn runner_checks_clean_commit_and_invalidates_failed_retry() {
     assert!(execute_at(&root, &args, dir.path(), &fake).is_err());
 }
 
-/// cas-f0ce5d07: Dec 22, one live worker's folder reached 135 GB and stopped
-/// every build on the machine. Sparse files stand in for the sizes.
 #[cfg(unix)]
 #[test]
 fn live_worker_build_folder_is_cleared_after_the_build_that_passes_its_limit() {

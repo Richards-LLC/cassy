@@ -66,7 +66,6 @@ fn a_rate_limit_backs_off_every_gh_call_and_calls_are_counted_by_caller_cas_c24e
 fn a_held_call_never_extends_the_backoff_and_a_real_limit_names_its_cause_cas_86d6() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
-    // cas-852b replay: core spent at 4:01 PM ET Dec 8, GitHub resets it at 4:08.
     let (spent_at, reset) = (1_796_763_660_u64, 1_796_764_138_u64);
     env.set("CAS_TEST_GH_BUDGET_NOW", spent_at.to_string());
     let dir = tempfile::tempdir().unwrap();

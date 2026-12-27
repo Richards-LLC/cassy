@@ -28,11 +28,6 @@ pub(super) fn check(cas_dir: &Path) -> Check {
     }
 }
 
-/// cas-884c: SQLite's prepare errors carry the whole statement, so a failing
-/// metrics query printed metrics.sql (its internal review comment included,
-/// with a non-ASCII section sign) into doctor output. Keep SQLite's message,
-/// which names the missing table or column, drop the statement, and escape
-/// anything outside printable ASCII so C-locale terminals stay readable.
 fn human_database_error(error: &cas_store::StoreError) -> String {
     let text = match error {
         cas_store::StoreError::Database(rusqlite::Error::SqlInputError { msg, .. }) => {
@@ -49,9 +44,6 @@ fn human_database_error(error: &cas_store::StoreError) -> String {
 mod tests {
     use super::*;
 
-    /// cas-884c: a schema the metrics query cannot prepare against yields an
-    /// actionable, ASCII-only warning that names the missing column, never the
-    /// metrics SQL or its comments.
     #[test]
     fn database_failure_names_the_cause_without_sql_and_stays_ascii_cas_884c() {
         let temp = tempfile::tempdir().unwrap();

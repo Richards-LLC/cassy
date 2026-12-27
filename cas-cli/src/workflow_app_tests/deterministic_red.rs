@@ -139,8 +139,6 @@ fn identical_consecutive_red_runs_hold_the_branch_until_a_touching_fix_lands() {
     assert_eq!(unrelated(), Ok(None));
 }
 
-/// cas-9262: replays main's red runs 49888196512 and 49891197314 (trimmed), a
-/// Rust test whose log also echoes an unrelated `::error::` workflow line.
 #[test]
 fn a_rust_red_admits_a_fix_to_the_panicking_file_or_the_tests_module() {
     const TEST: &str = "workflow_app_tests::worker_lifecycle::a_close_during_a_checkpoint_never_parks_the_task_cas_669fc";

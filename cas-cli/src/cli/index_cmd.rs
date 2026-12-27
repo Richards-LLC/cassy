@@ -90,10 +90,6 @@ fn execute_code(args: &IndexCodeArgs, cli: &Cli, cas_root: &Path) -> anyhow::Res
     } else {
         index_code_files_with(&files, cas_root, args.force)?
     };
-    // Every run ends reconciled, including a path-scoped one: the queue rows
-    // doctor complains about are not owned by any particular file, so scoping
-    // the reconcile to the requested paths would leave the operator with the
-    // same warning and the same command (cas-8a03).
     if result.vector_reconcile.is_none() {
         reconcile_code_vector_queue(cas_root, args.force, &mut result);
     }
@@ -154,13 +150,6 @@ fn execute_code(args: &IndexCodeArgs, cli: &Cli, cas_root: &Path) -> anyhow::Res
     Ok(())
 }
 
-/// One line stating what the closing queue reconcile changed.
-///
-/// The counts are printed even when they are all zero (as "already
-/// consistent"), because the failure this command is fixing was a run that
-/// silently changed nothing while doctor kept naming it as the remedy
-/// (cas-8a03). A retained residual names its own remediation rather than
-/// leaving the operator to re-run the same command forever.
 fn reconcile_summary(reconcile: &cas_store::CodeVectorReconcile) -> String {
     if reconcile.is_noop() && reconcile.failed_retained == 0 {
         return "Code-vector queue already consistent: nothing to reconcile.".to_string();

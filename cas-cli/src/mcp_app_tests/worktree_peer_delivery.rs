@@ -98,10 +98,6 @@ async fn takeover_with_a_rebased_base_merges_the_pushed_tip() {
     assert!(!checkout.join("old-base.md").exists());
 }
 
-/// cas-6b42 (GH #1634), replaying cas-aa10: prowl's worker parked a
-/// delivery that soundwave's store still showed in progress. That merge
-/// names the peer instead of "branch missing"; once the park syncs, the
-/// pushed branch resolves at the recorded tip without a local worktree.
 #[tokio::test]
 async fn a_peer_machine_delivery_merges_from_origin_at_its_recorded_tip_cas_6b42() {
     use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
@@ -208,10 +204,6 @@ async fn a_peer_machine_delivery_merges_from_origin_at_its_recorded_tip_cas_6b42
             "open" => receiver.status = cas_types::TaskStatus::Open,
             _ => {}
         }
-        // Each row is an independent fixture. A stale unguarded reset
-        // correctly unions prior notes (cas-3045), which would leak the
-        // preceding rework decision into the next case.
-        // Without a baseline the save replaces the whole row (cas-d209).
         receiver.baseline = Default::default();
         let current = tasks.get(&receiver.id).unwrap();
         tasks.update_if_current(&receiver, &current).unwrap();
@@ -330,11 +322,6 @@ async fn a_peer_machine_delivery_merges_from_origin_at_its_recorded_tip_cas_6b42
     }
 }
 
-/// GH #1689/#1692: an epic child whose task target is the repository's
-/// integration branch (`staging`, also the epic's base) merges into the
-/// epic lane. The G-102 repository binding compared the task's raw target
-/// against that resolved lane and refused the child as a "repository
-/// mismatch" although both name one repository and checkout.
 #[tokio::test]
 async fn an_epic_child_targeting_the_epic_base_merges_to_its_lane_gh_1689() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

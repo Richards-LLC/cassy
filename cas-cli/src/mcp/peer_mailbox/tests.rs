@@ -399,11 +399,6 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     assert!(open_agent_store(&host.cas).unwrap().list(None).unwrap().iter().all(|a| a.role != AgentRole::Supervisor));
 }
 
-/// cas-435a (G-113): the owner's own restart explicitly adopts its train while
-/// two remote deliveries are parked. The host re-seals the held park and
-/// publishes the journalled one for the authenticated slot successor, which
-/// admits each once. An unrelated takeover, the stale seal, changed evidence
-/// and an active claim stay refused.
 #[tokio::test]
 async fn adopted_train_reseals_remote_parks_for_the_owner_slot_successor_cas_435a() {
     use train_parks::{Park, TrainMail};
@@ -663,10 +658,6 @@ async fn adopted_train_reseals_remote_parks_for_the_owner_slot_successor_cas_435
     train_parks::require_admitted(&owner.cas, &local).unwrap();
 }
 
-/// cas-cd0f review: a peer send whose Cloud attempt fails after its outbox row
-/// is persisted still delivers (the daemon retries the row), so its request
-/// receipt records the write and a late outcome never says "safe to resend".
-/// A permanently refused row is abandoned and records nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn persisted_peer_send_records_its_write_even_when_the_attempt_fails_cas_cd0f() {
     use crate::mcp::tools::service::mutation_receipt;

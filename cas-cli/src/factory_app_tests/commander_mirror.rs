@@ -265,10 +265,6 @@ fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
     assert_eq!(recorded().0.as_deref(), Some("gpt-6.3-astra"));
 }
 
-/// cas-d511: 15 of 27 daemon "no-op" turns in one release merged, spawned, ran a
-/// verifier or launched a check through Codex code mode.
-/// cas-be9355a1: 45 worker turns in one day launched a detached check whose
-/// output went to a log, and were marked idle.
 #[test]
 fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -340,12 +336,8 @@ fn merges_subagents_and_code_mode_checks_are_turn_actions_cas_d511() {
     }
 }
 
-/// cas-bfe3: a /mcp reconnect re-registers the supervisor from its launch
-/// session id. An answer written after a /clear rebind must still reach
-/// Commander once, threaded under the verified question it answers.
 #[test]
 fn mcp_reconnect_after_clear_keeps_answers_mirrored_cas_bfe3() {
-    // GH #1829: the old MCP's end can delete the row before the new one registers.
     for old_mcp_ended in [false, true] {
         reconnect_after_clear_mirrors_the_answer(old_mcp_ended);
     }
@@ -410,11 +402,6 @@ fn reconnect_after_clear_mirrors_the_answer(old_mcp_ended: bool) {
     assert_eq!(answer.device_id, "phone");
 }
 
-/// cas-1e46: agy writes a step log, not a Claude, Codex or Grok transcript.
-/// An agy supervisor's answer to a Commander prompt must reach Commander
-/// once, bound to that prompt, also after `/clear` starts a new
-/// conversation under the same Cassy session. The fixture is a trimmed
-/// real conversation.
 #[test]
 fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     let env = crate::test_env_guard::TestEnvGuard::temp_home();

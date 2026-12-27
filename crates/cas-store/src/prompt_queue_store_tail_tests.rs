@@ -80,9 +80,6 @@ mod cas_aac2_hook_surfaced_stamp_tests {
         let detail = raw.pending_detail.unwrap_or_default();
     }
 
-    /// The Confirmed stamp rides ON TOP of the cas-d047 Delivered stamp, so the
-    /// transport bookkeeping that keeps a drained row out of the pending set is
-    /// still written — including the cas-ac7e per-recipient transport receipt.
     #[test]
     fn confirming_preserves_the_transport_bookkeeping() {
         let (_temp, store) = create_test_store();
@@ -267,8 +264,6 @@ mod cas_94a1_delivery_attempts_tests {
         );
     }
 
-    /// The invariant a blanket increment would have broken: cas-d732/cas-7787
-    /// require that a policy withhold does not burn the row's retry budget.
     #[test]
     fn policy_withholds_do_not_burn_the_budget() {
         let (_temp, store) = create_test_store();
@@ -562,10 +557,6 @@ mod cas_1f0c_teams_body_fallback_tests {
         ids
     }
 
-    /// cas-1f0c: the fallback is claimed once per recipient, a failed write
-    /// can release it, and while it is held no hook drain renders the row for
-    /// that recipient. The turn recorder (an unbudgeted wake drain) still
-    /// records it, and a broadcast's other peers are unaffected.
     #[test]
     fn a_held_fallback_hides_the_row_from_every_hook_drain_for_that_recipient() {
         let (_temp, store) = store();
@@ -614,10 +605,6 @@ mod cas_1f0c_teams_body_fallback_tests {
         assert!(candidates.is_empty(), "nothing left to re-send: {candidates:?}");
     }
 
-    /// cas-1f0c round 3, High: pairs the daemon must skip (Codex peers,
-    /// departed workers, bodies too long for a hook) are filtered in SQL
-    /// before the page limit, so 25 of them, all older, cannot starve the one
-    /// eligible Claude pointer behind a limit of 20.
     #[test]
     fn ineligible_pairs_cannot_starve_a_claude_pointer_of_its_fallback() {
         let (_temp, store) = store();
@@ -662,9 +649,6 @@ mod cas_6ccb_poll_settled_tests {
     use super::super::*;
     use tempfile::TempDir;
 
-    /// cas-6ccb review: a row the poll settled is skipped by the one-time
-    /// repeat, keeps no ack and no Confirmed stage, and its report names why;
-    /// an unsettled polled row is still repeated.
     #[test]
     fn a_settled_poll_receipt_ends_the_repeat_without_an_ack() {
         let temp = TempDir::new().unwrap();
@@ -1319,10 +1303,6 @@ mod cas_bf890_notice_digest_tests {
         assert_eq!(kind_of(&store, repeat).as_deref(), Some("state:merge_ready_duplicate"));
     }
 
-    /// Acceptance 2: an abandoned message to a recipient from an earlier
-    /// session never wakes the supervisor. The daemon never selects the
-    /// notice (no Teams pointer, no pane write), and cas-7aca: it is state,
-    /// so no rendering drain, the digest included, takes it either.
     #[test]
     fn notice_about_an_ended_recipient_is_never_transported_or_digested() {
         let (_temp, store) = store();
@@ -1417,10 +1397,6 @@ mod cas_bf890_notice_digest_tests {
         assert!(drain(&store, HookDrain::NoticeDigest).is_empty());
     }
 
-    /// cas-757f, the Dec 8 replay: the 24 h sweep found Director rows to a
-    /// live supervisor. Its notice to `director` was retry-woken three times
-    /// and then reported as a failed worker wake. A Director state record now
-    /// expires with no notice, and the notice for a wake row is inbox-only.
     #[test]
     fn director_quarantine_raises_no_wake() {
         let (_temp, store) = store();
@@ -1452,9 +1428,6 @@ mod cas_bf890_notice_digest_tests {
         assert!(store.peek_for_targets(&["director"], Some(SESSION), 10).unwrap().is_empty(), "nothing wakes the director");
     }
 
-    /// cas-757f review: the roster sweep's notice is inbox-only like the TTL
-    /// sweep's, a later TTL abandonment folds into it without a wake, and a
-    /// live failure folded in afterwards wakes the sender again.
     #[test]
     fn roster_quarantine_notice_stays_inbox_only_through_a_ttl_fold() {
         let (_temp, store) = store();

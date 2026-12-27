@@ -50,8 +50,6 @@ fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
     }
 }
 
-/// cas-36ded6aa: Claude compacts by itself, so size never restarts its
-/// supervisor. Only the error that compaction could not prevent does.
 #[test]
 fn claude_supervisor_restarts_on_a_hard_context_limit_not_on_size() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -76,10 +74,6 @@ fn claude_supervisor_restarts_on_a_hard_context_limit_not_on_size() {
     }
 }
 
-/// GH #2922: a real agy row names gemini-4-neon-xhigh but no window. Its
-/// declared 512K window at the default 80% is a 409,600 budget, so with no
-/// explicit cap 368,639 does not clear. A switch to an undeclared model drops
-/// that window and clears at the unknown-window 300,000 budget's floor.
 #[test]
 fn agy_declared_model_context_window_sets_the_budget_until_the_model_changes() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -217,11 +211,6 @@ fn handoff_receipt_and_injection_keep_only_live_work_and_readable_pending_rows()
     assert_eq!(counted, 1, "one count line for the stale notices: {content}");
 }
 
-/// cas-a865: auto-clear defers within a bounded limit while an operator ask is
-/// unanswered (delivered Commander ask, terminal ask, or operator-ask deadline
-/// reminder). A `receipt` does not close an ask; an `answer` unblocks
-/// immediately; once the deferral bound expires auto-clear fires while
-/// preserving open asks, though a live release lock still holds it off.
 #[test]
 fn over_budget_wake_defers_for_unanswered_operator_ask_within_bounded_limit() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -404,9 +393,6 @@ fn over_budget_wake_defers_for_unanswered_operator_ask_within_bounded_limit() {
     );
 }
 
-/// cas-a865: an auto-clear on a bloated 250+ KB lane enforces the hard handoff
-/// receipt size cap while preserving open operator asks, active tasks, and live
-/// workers.
 #[test]
 fn auto_clear_handoff_receipt_enforces_hard_size_cap_preserving_live_state() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

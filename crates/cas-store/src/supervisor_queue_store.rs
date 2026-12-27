@@ -111,7 +111,6 @@ CREATE INDEX IF NOT EXISTS idx_supervisor_queue_supervisor ON supervisor_queue(s
 CREATE INDEX IF NOT EXISTS idx_supervisor_queue_pending ON supervisor_queue(supervisor_id, priority) WHERE processed_at IS NULL;
 "#;
 
-/// Idempotency key for lifecycle transition events (cas-062d).
 const SUPERVISOR_QUEUE_TRANSITION_KEY_MIGRATION: &str = r#"
 ALTER TABLE supervisor_queue ADD COLUMN transition_key TEXT;
 "#;
@@ -120,7 +119,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_supervisor_queue_transition_key
     ON supervisor_queue(transition_key)
     WHERE transition_key IS NOT NULL;
 "#;
-/// Outbox marker: real-time prompt delivery completed (cas-17e4).
 const SUPERVISOR_QUEUE_PROMPT_DELIVERED_MIGRATION: &str = r#"
 ALTER TABLE supervisor_queue ADD COLUMN prompt_delivered_at TEXT;
 "#;
@@ -133,7 +131,6 @@ CREATE INDEX IF NOT EXISTS idx_supervisor_queue_lifecycle_outbox
       AND prompt_delivered_at IS NULL;
 "#;
 
-/// cas-33fb: why an outbox row last failed to reach the prompt queue.
 const SUPERVISOR_QUEUE_HOLD_CAUSE_MIGRATION: &str = r#"
 ALTER TABLE supervisor_queue ADD COLUMN hold_cause TEXT;
 "#;
@@ -369,9 +366,7 @@ impl SqliteSupervisorQueueStore {
     fn notification_from_row(row: &rusqlite::Row) -> rusqlite::Result<SupervisorNotification> {
         let processed_at_str: Option<String> = row.get(6)?;
         let processed_at = processed_at_str.and_then(|s| Self::parse_datetime(&s));
-        // Column 7 = transition_key (cas-062d); tolerate pre-migration tables.
         let transition_key: Option<String> = row.get(7).unwrap_or(None);
-        // Column 8 = prompt_delivered_at (cas-17e4); tolerate pre-migration.
         let prompt_delivered_at_str: Option<String> = row.get(8).unwrap_or(None);
         let prompt_delivered_at = prompt_delivered_at_str.and_then(|s| Self::parse_datetime(&s));
 
@@ -391,7 +386,7 @@ impl SqliteSupervisorQueueStore {
 
 impl SupervisorQueueStore for SqliteSupervisorQueueStore {
     fn init(&self) -> Result<()> {
-        // cas-88d8: concurrent openers (daemon + MCP) can race on check-then-ALTER.
+        // Concurrent openers (daemon + MCP) can race on check-then-ALTER.
         // SQLite auto-commits DDL, so we do NOT wrap ADD COLUMN in ImmediateTx
         // (that leaves the transaction state inconsistent). Instead:
         // ensure_column + with_write_retry, and CREATE INDEX only after columns exist.
@@ -527,12 +522,6 @@ impl SupervisorQueueStore for SqliteSupervisorQueueStore {
                     prompt_delivered: prompt_delivered_at.is_some(),
                 }
             };
-            // cas-ff42 L2: every other recipient of a folded member (a live
-            // Director, say) gets its own copy of the fold, so stamping its
-            // member rows never leaves it without the group alert. The copy
-            // is unstamped and names its recipient (`fold_copy_for`), so the
-            // death sweep injects its prompt like the per-worker prompts it
-            // replaces.
             for prefix in folded_key_prefixes {
                 let member = format!("{prefix}:");
                 let others: Vec<String> = {
@@ -1357,7 +1346,6 @@ mod tests {
         assert_eq!(notifications[0].event_type, "event2");
     }
 
-    /// cas-88d8: concurrent SqliteSupervisorQueueStore::init on a legacy DB all succeed.
     #[test]
     fn test_concurrent_init_on_legacy_supervisor_queue() {
         use std::sync::{Arc, Barrier};
@@ -1416,14 +1404,12 @@ mod tests {
         assert_eq!(store.list_pending_lifecycle_outbox(10).unwrap().len(), 1);
     }
 
-    /// cas-3a47: open a pre-transition_key / pre-prompt_delivered schema, upgrade, keep data.
     #[test]
     fn test_upgrade_from_legacy_supervisor_queue_schema() {
         let temp = TempDir::new().unwrap();
         let db_path = temp.path().join("cas.db");
         {
             let conn = rusqlite::Connection::open(&db_path).unwrap();
-            // Minimal pre-cas-062d schema (no transition_key, no prompt_delivered_at).
             conn.execute_batch(
                 r#"
                 CREATE TABLE supervisor_queue (
@@ -1469,8 +1455,6 @@ mod tests {
         assert_eq!(outbox[0].transition_key.as_deref(), Some(key));
     }
 
-    /// cas-f207: finished notifications past the window are deleted in
-    /// bounded batches; pending, undelivered and recurring-key rows stay.
     #[test]
     fn cas_f207_prune_finished_batch_keeps_pending_and_recurring_keys() {
         let (_temp, store) = create_test_store();
@@ -1532,10 +1516,6 @@ mod tests {
     }
 
 
-    /// cas-5871: an outbox row is consumed by its prompt delivery, not by
-    /// `processed_at`, which stays the supervisor's acknowledgement (`ack`
-    /// refuses an already-processed row). Retention finishes a delivered
-    /// task_lifecycle row once it ages out, so it does not stay forever.
     #[test]
     fn a_delivered_lifecycle_row_ages_out_and_keeps_its_ack_slot_cas_5871() {
         let (_temp, store) = create_test_store();
@@ -1564,10 +1544,6 @@ mod tests {
         assert!(store.get(id).unwrap().is_none());
     }
 
-    /// cas-5871: 2,942 reminder_fired rows since May were never consumed.
-    /// The reminder is delivered through prompt_queue, so an aged record whose
-    /// prompt row exists is finished. One whose prompt enqueue failed may be
-    /// the only delivery and stays, as does any other unconsumed pull row.
     #[test]
     fn an_aged_reminder_record_is_pruned_only_once_its_prompt_exists_cas_5871() {
         let (temp, store) = create_test_store();
@@ -1605,10 +1581,6 @@ mod tests {
         assert!(store.get(only_delivery).unwrap().is_some(), "it may be the only delivery");
         assert!(store.get(pull).unwrap().is_some(), "a pending pull row is never deleted");
     }
-    /// cas-26c8 review M1: the folded relay and the stamping of its member
-    /// rows are one transaction. Every recipient's member row is stamped and
-    /// acknowledged, a lookalike key is untouched, an already-delivered member
-    /// keeps its delivery time, and a replay changes nothing.
     #[test]
     fn folding_relay_stamps_its_members_in_one_transaction_cas_26c8() {
         let (_temp, store) = create_test_store();
@@ -1652,8 +1624,6 @@ mod tests {
         assert_eq!(store.get(a2).unwrap().unwrap().prompt_delivered_at, delivered_at);
         let untouched = store.get(lookalike).unwrap().unwrap();
         assert!(untouched.prompt_delivered_at.is_none() && untouched.processed_at.is_none());
-        // cas-ff42 L2: sup-b's member row was folded away, so sup-b holds its
-        // own copy of the fold, awaiting its prompt and naming its recipient.
         let copy = store
             .get_by_transition_key("fold:w1:100:sup-b")
             .unwrap()
@@ -1676,8 +1646,6 @@ mod tests {
         );
     }
 
-    /// cas-ff42: the windowed outbox query keeps aged-out rows from crowding
-    /// recent ones out of its limit.
     #[test]
     fn windowed_prompt_outbox_skips_rows_outside_the_window_cas_ff42() {
         let (_temp, store) = create_test_store();

@@ -100,8 +100,6 @@ impl QaService for CasService {
     }
 }
 
-/// cas-4b22: a parked delivery already on origin/<target> gets one
-/// supervisor notice per uncovered set naming the exact batch_receipt call.
 #[tokio::test]
 async fn batch_receipt_offer_names_live_parked_deliveries_once_per_set_cas_3a25() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -570,9 +568,6 @@ fn terminal_close_hold_notices_retire_before_transport_gh1813() {
     assert!(!batch_notice_deliverable(&root, queue.as_ref(), &remaining[0]).unwrap());
 }
 
-/// GH #2485: a recovery or review notice outlives the state it reported. It is
-/// retired at the transport boundary once its task closed, re-delivered or
-/// moved to a newer dispatch.
 #[test]
 fn closed_or_superseded_recovery_notices_retire_before_transport_gh2485() {
     use cas_types::{AgentRole, Task, TaskStatus};

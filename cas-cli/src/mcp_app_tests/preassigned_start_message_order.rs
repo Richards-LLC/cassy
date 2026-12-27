@@ -7,8 +7,6 @@ use rmcp::handler::server::wrapper::Parameters;
 use tempfile::TempDir;
 pub(super) use crate::mcp::test_fixtures::preassigned_start_message_order::*;
 
-/// GH #1889: replay the cas-0e54 handoff after the peer supervisor exits.
-/// Follow the emitted coordination target through the real message router.
 #[tokio::test]
 async fn forced_peer_takeover_notice_routes_to_own_supervisor_cas_c2b0() {
     use crate::mcp::tools::service::CasService;

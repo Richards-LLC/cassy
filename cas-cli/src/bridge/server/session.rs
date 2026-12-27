@@ -111,16 +111,6 @@ pub(crate) fn task_summary_json(
     }
 }
 
-/// The task store a status read uses: one per project for the process.
-///
-/// cas-cb94: `open_task_store` opens one or two raw sync-queue connections
-/// (store/detect.rs, cloud/sync_queue/mod.rs `Connection::open`) on every
-/// call. Commander reloads status on every machine event without dedup, so a
-/// burst held one connection set per in-flight request, and SQLite can keep a
-/// closed connection's fd parked while the hub's pinned connection holds its
-/// lock: prowl's hub held 8 descriptors on the busiest project's cas.db. A
-/// status read only reads, so it needs neither a fresh stack nor the per-open
-/// reconcile.
 fn status_task_store(
     cas_root: &std::path::Path,
 ) -> Option<std::sync::Arc<dyn cas_store::TaskStore>> {
@@ -1288,10 +1278,6 @@ mod focused_epic_tests {
         assert!(!crate::factory_ci_retry::is_armed(&root, &task.id));
     }
 
-    /// cas-9d2a: with no focus, the selected supervisor's staffed epic is
-    /// measured before idle history, and delivery verdicts come from Git
-    /// ancestry. The delivery allowance is injected, so no assertion depends
-    /// on the host's speed.
     #[test]
     fn status_measures_the_staffed_epic_before_history_and_projects_merges_cas_9d2a() {
         use cas_store::AgentStore;
@@ -1444,8 +1430,6 @@ mod focused_epic_tests {
         assert!(progress["last_merged_at"].is_null());
     }
 
-    /// cas-9b08: status names the session's pinned epic (null when
-    /// unpinned), so Commander can state it as focus_epic's precondition.
     #[test]
     fn status_reports_the_pinned_epic_or_null_cas_9b08() {
         let _home = crate::test_env_guard::TestEnvGuard::temp_home();

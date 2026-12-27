@@ -115,7 +115,7 @@ async fn retained_worker_work_is_visible_after_session_shutdown_cas_7772d() {
     epic.task_type = TaskType::Epic;
     epic.deliverables.work_target = Some(target.clone());
     tasks.add(&epic).unwrap();
-    // cas-55a5: on macOS a worker records its checkout under /var while Git
+    // On macOS a worker records its checkout under /var while Git
     // lists /private/var. A symlinked spelling replays that on any host.
     let alias = root.join("worktrees-alias");
     std::fs::create_dir_all(root.join("worktrees")).unwrap();

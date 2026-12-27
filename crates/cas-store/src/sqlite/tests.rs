@@ -672,10 +672,6 @@ fn test_list_by_scope_and_tag_filters_in_sqlite_store() {
     assert_eq!(ids, vec!["p-host-match"]);
 }
 
-/// T5 cas-07d7: Entry.share must round-trip through SQLite.
-/// Covers the three states — None, Private, Team — across add→get
-/// and update→get, plus archive→unarchive (the P1 residual where
-/// reload was losing share on the rule path).
 #[test]
 fn test_entry_share_roundtrip() {
     let temp = TempDir::new().unwrap();
@@ -718,9 +714,6 @@ fn test_entry_share_roundtrip() {
     assert_eq!(store.get(&id_team).unwrap().share, Some(ShareScope::Team));
 }
 
-/// T5 cas-07d7: Rule.share must round-trip. The rule store's INSERT/
-/// UPDATE/SELECT paths were all extended to cover `share` — this test
-/// guards against future column-list drift.
 #[test]
 fn test_rule_share_roundtrip() {
     let temp = TempDir::new().unwrap();
@@ -732,7 +725,6 @@ fn test_rule_share_roundtrip() {
     store.add(&r).unwrap();
     assert_eq!(store.get("rule-001").unwrap().share, Some(ShareScope::Team));
 
-    // Update round-trip
     let mut loaded = store.get("rule-001").unwrap();
     loaded.share = Some(ShareScope::Private);
     store.update(&loaded).unwrap();
@@ -748,8 +740,6 @@ fn test_rule_share_roundtrip() {
     assert_eq!(store.get("rule-001").unwrap().share, None);
 }
 
-/// cas-c487: updates must snapshot the resulting rule and retain earlier versions.
-/// cas-30af: deletes must leave a queryable retired row instead of destroying it.
 #[test]
 fn test_rule_history_and_tombstone_delete() {
     let temp = TempDir::new().unwrap();
@@ -841,8 +831,6 @@ fn test_rule_legacy_history_preserves_live_state_before_update() {
     let rule = Rule::new("rule-legacy-history".into(), "original wording".into());
     store.add(&rule).unwrap();
 
-    // Before cas-c487, an update saved the pre-update snapshot again, leaving
-    // the post-update live wording absent from every version.
     let conn = rusqlite::Connection::open(temp.path().join("cas.db")).unwrap();
     conn.execute(
         "INSERT INTO rule_versions
@@ -913,7 +901,7 @@ fn test_rule_delete_then_restore_latest_lifecycle_state() {
     assert_eq!(snapshot.status, restored.status);
 }
 
-/// cas-1502: another agent holds the write lock and commits while a rule
+/// Another agent holds the write lock and commits while a rule
 /// update, promote (an update) and tombstone delete run. Each must wait the
 /// writer out, not fail "database is locked", and leave the right rule and
 /// history behind. Before the fix the history write read inside a DEFERRED
@@ -1035,8 +1023,6 @@ fn test_rule_writes_wait_out_a_concurrent_writer() {
     assert_eq!(store.get("rule-other-01").unwrap().surface_count, 3);
 }
 
-/// cas-ef20: creating a rule is an auditable lifecycle mutation too. The
-/// initial snapshot must be restorable and identify the create operation.
 #[test]
 fn test_rule_create_is_versioned() {
     let temp = TempDir::new().unwrap();
@@ -1066,9 +1052,6 @@ fn test_rule_create_is_versioned() {
     assert_eq!(operation, "create");
 }
 
-/// T5 cas-07d7: Skill.share must round-trip. First code-review round
-/// found the skill SELECT/INSERT/UPDATE had silently skipped the
-/// `share` column; this test exists to catch that regression class.
 #[test]
 fn test_skill_share_roundtrip() {
     let temp = TempDir::new().unwrap();
@@ -1092,8 +1075,6 @@ fn test_skill_share_roundtrip() {
     );
 }
 
-/// T5 cas-07d7: Task.share must round-trip through the many SELECT
-/// sites and the INSERT/UPDATE paths.
 #[test]
 fn test_task_share_roundtrip() {
     let temp = TempDir::new().unwrap();
@@ -1174,7 +1155,6 @@ fn test_signals_outcome_summary() {
     let results = store.outcome_summary(30).unwrap();
     assert_eq!(results.len(), 2);
 
-    // Find tasks_completed
     let completed = results
         .iter()
         .find(|(o, _, _)| o == "tasks_completed")
@@ -1182,7 +1162,6 @@ fn test_signals_outcome_summary() {
     assert_eq!(completed.1, 2); // count
     assert!((completed.2 - 66.67).abs() < 0.1); // ~66.67%
 
-    // Find abandoned
     let abandoned = results.iter().find(|(o, _, _)| o == "abandoned").unwrap();
     assert_eq!(abandoned.1, 1); // count
     assert!((abandoned.2 - 33.33).abs() < 0.1); // ~33.33%

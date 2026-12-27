@@ -35,8 +35,6 @@ mod knowledge_cmd;
 mod memory_migrate;
 mod purge_fixtures;
 
-// EPIC cas-7d31: the daemon's auto-distill path needs the same complete symbol
-// load the CLI does — a narrower source set would cascade-delete module pages.
 pub use knowledge_cmd::{
     DEFAULT_MAX_SYMBOLS as KNOWLEDGE_MAX_SYMBOLS, SymbolLoad,
     load_symbols as knowledge_symbols_with_limit,
@@ -63,8 +61,6 @@ pub(crate) mod root_workflow_hooks;
 pub mod deliverable;
 mod sweep;
 mod worktree;
-// `pub` so integration tests in `cas-cli/tests/` can reach
-// `cli::cloud::execute_team_push` (cas-1f44 T4). Internal; no stable API.
 pub mod cloud;
 pub(crate) mod config;
 // The Clap-backed classifier the PreToolUse hook gives the operator gate.
@@ -655,9 +651,6 @@ fn auth_requirement(command: &Option<Commands>) -> AuthRequirement {
 /// Ensure the user is authenticated before running a command
 fn ensure_authenticated() -> anyhow::Result<()> {
     {
-        // `load_effective`: the login is machine-wide (cas-046d), so this gate
-        // must not report "not logged in" merely because the current directory
-        // is not a Cassy project.
         let config = crate::cloud::CloudConfig::load_effective();
         if config.token.is_some() {
             return Ok(());
@@ -785,7 +778,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     let dev_tracing_enabled = initialize_dev_tracer();
     let command_name = get_command_name(&cli.command);
 
-    // cas-0bf4: apply the factory resource-contention env bridge BEFORE
+    // Apply the factory resource-contention env bridge BEFORE
     // `initialize_telemetry` spawns its background thread. Any
     // `std::env::set_var` after that spawn is UB in a multi-threaded
     // process. Only mutates env for the factory command path.
@@ -813,7 +806,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     }
     // Same for `cas codex <profile>`: CODEX_HOME must be exported while the
     // process is single-threaded, so the supervisor pane and every codex worker
-    // inherit the selected ChatGPT account (cas-9cc3).
+    // inherit the selected ChatGPT account.
     if let Some(Commands::Codex(codex_args)) = &cli.command {
         codex::apply_profile_env(codex_args, early_cas_root.as_deref())?;
     }
@@ -1199,7 +1192,7 @@ pub struct ServeArgs {
 fn serve_execute(args: &ServeArgs) -> anyhow::Result<()> {
     use anyhow::Context as _;
     // Long-lived: a proxy client that vanishes mid-write on the MCP socket
-    // must not kill the server every harness session depends on (cas-5918).
+    // must not kill the server every harness session depends on.
     // Without the harness, stdout writes now fail with EPIPE and the service
     // ends through its normal shutdown path.
     crate::server_signals::ignore_sigpipe_for_server();
@@ -1265,10 +1258,6 @@ mod tests {
         );
     }
 
-    /// cas-093a: `cas hub serve` traces into the host hub directory
-    /// (`<home>/.cas/hub`, so `<home>/.cas/hub/logs/`), however it was
-    /// launched and whatever the working directory was. Every other command,
-    /// including the other hub verbs, keeps its project log.
     #[test]
     fn hub_serve_traces_into_the_host_hub_directory() {
         let home = std::path::Path::new("/home/operator");

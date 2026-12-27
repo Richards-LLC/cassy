@@ -50,8 +50,6 @@ fn integrated_scoped_close(fx: &Fixture, cas_root: &Path, notes: &str) -> Result
     Application.evidence_notes(cas_root, &task, &fx.repo, &fx.head, &["web/app.css".into()])
 }
 
-/// GH #1061: a long-running close service can retain a flat-path citation
-/// after PreToolUse has switched new writes to the project namespace.
 #[test]
 fn scoped_hook_bundle_satisfies_close_with_either_citation_gh_1061() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

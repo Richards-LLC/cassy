@@ -85,14 +85,6 @@ pub(super) fn proxy_stdio_commands_check(cas_root: &Path) -> Check {
     }
 }
 
-/// cas-7a98 (GH #1128): explain a missing credential that comes from a
-/// project `.cas/proxy.toml` block rather than from the machine registration.
-///
-/// The proxy's generic remedy for a Violet credential is `cas integrate
-/// violet`, but integrate deliberately keeps a project block that overrides
-/// the machine registration, so following it never clears the failure. When
-/// the project file supplied the failing definition, name that file, the
-/// block and the variable, and say how to make the checkout inherit again.
 #[cfg(feature = "mcp-proxy")]
 fn project_override_missing_credential_detail(
     server: &str,
@@ -252,7 +244,6 @@ pub(super) fn check_claude_code_mcp(project_root: &Path) -> Check {
         };
     }
 
-    // Read and parse .mcp.json
     let content = match std::fs::read_to_string(&mcp_json_path) {
         Ok(c) => c,
         Err(e) => {

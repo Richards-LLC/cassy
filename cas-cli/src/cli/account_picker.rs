@@ -742,8 +742,6 @@ mod tests {
 
     #[test]
     fn lock_and_scratch_siblings_are_not_accounts_but_dotted_emails_are() {
-        // Only a marker segment after a dot is scratch; a whole alias such as
-        // `old` names a real account (cas-deb5). Login staging stays hidden.
         for (name, account) in [
             ("support@petrastella.io", true),
             ("alt", true),

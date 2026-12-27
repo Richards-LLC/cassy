@@ -222,9 +222,6 @@ pub fn execute(
     })
 }
 
-/// cas-8239: the reply intent this session registered for the thread, read
-/// from the project's request journal. Missing authority on a known managed
-/// thread is a local refusal, including when no session is registered.
 fn current_reply_claim(cas_root: &Path, reply_to: &str) -> Result<Option<Value>, VioletError> {
     let session = std::env::var("CAS_SESSION_ID")
         .ok()
@@ -891,11 +888,6 @@ fn thread_readability_error(mut error: VioletError, index: usize) -> VioletError
     error
 }
 
-/// GH #1251: a reply sent with files is confirmed only when its receipt,
-/// `posted[i].files`, lists that many distinct `file_id`s in
-/// `state: attached`. Anything less fails the run with a named code. The
-/// error keeps the hub's receipt, so the posted message ids and any returned
-/// file ids are printed, and it never retries.
 fn confirm_reply_files(receipt: Value, channel: &str, replies: &[ReplyPlan]) -> Result<Value, VioletError> {
     let posted = |position: usize| {
         receipt["posted"]
@@ -934,9 +926,6 @@ fn confirm_reply_files(receipt: Value, channel: &str, replies: &[ReplyPlan]) -> 
         let root = posted(0).and_then(|item| item["message_id"].as_str()).unwrap_or("unknown");
         let reply_id = item.and_then(|item| item["message_id"].as_str()).unwrap_or("unknown");
         let plural = if sent == 1 { "" } else { "s" };
-        // The receipt's error carries the whole cause and remedy for machines;
-        // the terminal line stays short because the hint lines name the read
-        // command and the same-key rule (cas-e592 terminal-qa).
         let full = format!(
             "reply {position} was sent {sent} file{plural}, but {what}. The thread is posted (root {root}, reply \
              {reply_id}): read it with `cas violet read --channel {channel} --thread {root}` before posting \

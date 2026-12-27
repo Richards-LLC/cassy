@@ -518,8 +518,7 @@ pub fn create_worker_delivery(
 ) -> Result<WorkerDeliveryTransaction> {
     let conn = open(root)?;
     // BEGIN IMMEDIATE with bounded retry, not a DEFERRED transaction: a
-    // deferred read-then-write fails on upgrade under fleet contention
-    // (cas-d5c8, GH #921).
+    // deferred read-then-write fails on upgrade under fleet contention.
     let tx = crate::shared_db::begin_immediate_with_retry(&conn)?;
     let transaction = create_worker_delivery_with_conn(&tx, receipt, state, actor_agent_id)?;
     tx.commit()?;
@@ -959,7 +958,7 @@ pub fn transition_worker_delivery(
 ) -> Result<WorkerDeliveryTransaction> {
     let conn = open(root)?;
     // Reads the current state, then writes: take the write lock first so the
-    // upgrade cannot fail under contention (cas-d5c8, GH #921).
+    // upgrade cannot fail under contention.
     let tx = crate::shared_db::begin_immediate_with_retry(&conn)?;
     let current = tx.query_row(
         "SELECT id, receipt_id, task_id, state, supervisor_agent_id, verification_id,
@@ -1412,9 +1411,6 @@ mod tests {
         }
     }
 
-    /// GH #55 case 1: post-merge review returns AMENDMENT REQUIRED while the
-    /// task is still parked AwaitingMerge. `request_changes` must reopen it
-    /// (assignee preserved) instead of deadlocking the task.
     #[test]
     fn changes_request_reopens_parked_task_after_the_delivery_already_merged() {
         let root = TempDir::new().unwrap();
@@ -1493,9 +1489,6 @@ mod tests {
         );
     }
 
-    /// GH #55 recurrence: the supervisor declines the merge on a task that
-    /// never produced an exact delivery boundary (legacy close path). The only
-    /// exit used to be `reset force=true`, which clears the assignee.
     #[test]
     fn changes_request_reopens_parked_task_with_no_delivery_boundary_at_all() {
         let root = TempDir::new().unwrap();
@@ -1530,9 +1523,6 @@ mod tests {
             reopened.notes.contains("factory/legacy-worker"));
     }
 
-    /// GH #82 steps 4-5: the update path reported an ACTIVE proof boundary
-    /// while `request_changes` reported none. A delivery that exists but whose
-    /// dispatch is still unresolved/unbound must not be a recovery deadlock.
     #[test]
     fn changes_request_reopens_parked_task_whose_dispatch_is_unresolved() {
         let root = TempDir::new().unwrap();
@@ -1724,11 +1714,6 @@ mod tests {
         }
     }
 
-    /// cas-0081d: two exact submissions by the lease owner both pass the
-    /// pre-transaction lease read; the first persists and releases the lease.
-    /// The second must re-read that same boundary, not fail as if its
-    /// authority were stale, and must persist nothing new. A different
-    /// session's lease still refuses it.
     #[test]
     fn exact_receipt_replay_after_its_own_lease_release_returns_the_persisted_boundary() {
         let root = TempDir::new().unwrap();

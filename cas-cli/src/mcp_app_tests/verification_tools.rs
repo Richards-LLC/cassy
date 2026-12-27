@@ -195,9 +195,6 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
     let unrated_blocking = serde_json::json!({"file":"cas-cli/src/hub/projects.rs", "line":112,
         "category":"missing_validation", "severity":"blocking", "triage":reproduced,
         "problem":"A repository Git rejects now resolves as a launch target"});
-    // cas-91713 + cas-a791: rocketship-template ver-ff7ac598912f approved itself while
-    // AC2 (Stripe replay) was NOT VERIFIED and every finding was a code read;
-    // ver-a09b544c5a16 kept theoretical findings blocking on rejected verdicts.
     let code_read = |impact: Option<&str>, severity: &str, journey: &str| serde_json::json!({
         "file":"src/billing/stripe.rs", "category":"missing_validation", "severity":"blocking",
         "impact":impact, "triage":{"severity":severity, "reach":"main", "journey":journey},
@@ -207,7 +204,6 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         "triage":{"reach":"main", "journey":"stripe-replay", "repro":"replay evt_1 twice; the ledger credits twice"}});
     let broken = code_read(Some("correctness"), "broken", "stripe-replay");
     let verified = "Code VERIFIED; regression test shape differs";
-    // The ver-befd2314d4bf summary shape; CRLF used to redact it before the guard read it.
     let not_verified = "1. VERIFIED — Credit debits are transactional.\r\n2. NOT VERIFIED — Reconciliation can falsely confirm cancellation.";
     let quoted = "AC1: VERIFIED — the report displays `NOT VERIFIED` for incomplete work";
     let money_on_main = code_read(Some("correctness"), "money", "checkout");

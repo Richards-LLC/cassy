@@ -205,7 +205,6 @@ mod tests {
         let agent = Agent::new("agent-1".to_string(), "Test Agent".to_string());
         agent_store.register(&agent).unwrap();
 
-        // Create worktree
         let worktree = create_test_workspace(&worktree_store, "epic-123");
 
         // Claim worktree
@@ -224,13 +223,11 @@ mod tests {
     fn test_try_claim_worktree_already_claimed() {
         let (_temp, agent_store, worktree_store) = create_test_stores();
 
-        // Register two agents
         let agent1 = Agent::new("agent-1".to_string(), "Agent 1".to_string());
         let agent2 = Agent::new("agent-2".to_string(), "Agent 2".to_string());
         agent_store.register(&agent1).unwrap();
         agent_store.register(&agent2).unwrap();
 
-        // Create worktree
         let worktree = create_test_workspace(&worktree_store, "epic-456");
 
         // Agent 1 claims worktree

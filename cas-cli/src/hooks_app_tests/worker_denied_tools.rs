@@ -126,9 +126,6 @@ fn worker_function_body_cd_is_not_executed_cas_707a2() {
     );
 }
 
-/// GH #2556: `apply_patch` reads a quoted heredoc body as patch text and runs
-/// nothing, so a fixture that spells a store path is data. An expanded body, a
-/// different consumer and a later real read stay refused.
 #[test]
 fn worker_apply_patch_fixture_text_is_data_gh_2556() {
     let (_env, cwd) = role_env("worker");
@@ -311,11 +308,6 @@ fn the_denied_lists_follow_project_config() {
     }
 }
 
-/// cas-f205: Postgres, not the hook, keeps the read-only role from writing, so a worker may point
-/// a client at a production endpoint only with that role's URL (task start writes it to
-/// `.env.cas-prod-ro`). The owner's URL is refused. A worker also reaches the copy the
-/// supervisor's ledger records for its worktree, directly or through its unedited `.env.cas-db`;
-/// inert text naming a production host is not the rail.
 #[test]
 fn a_worker_reaches_production_only_through_the_read_only_login() {
     let (_env, clone) = role_env("worker");
@@ -567,9 +559,6 @@ fn a_worker_neonctl_write_is_refused_as_the_production_rail() {
     assert!(denial(handle_pre_tool_use(&read, Some(&cas_root)).unwrap()).is_none());
 }
 
-/// GH #2458: a worker's backgrounded local journey launcher binds an artifacts
-/// directory, runs a `bash -c` payload that reads `$1` and a local test command,
-/// and sends its output to a log and `/dev/null`. No store is named.
 #[test]
 fn worker_backgrounded_local_journey_launcher_is_allowed_gh_2458() {
     let (_env, config_home) = role_env("worker");
@@ -659,12 +648,6 @@ fn supervisor_and_plain_session_may_read_operator_auth_stores_cas_5120() {
     }
 }
 
-/// GH #2171: dependency QA logs `pnpm audit` and a background frozen install
-/// into an artifacts directory bound in the command. From a literal project
-/// directory that is allowed; from a directory the guard cannot resolve, the
-/// operand spelling stays refused (its refusal names the literal-cd form).
-/// A bound value only adds refusals: store reads through a variable stay
-/// refused however the variable is later rebound.
 #[test]
 fn worker_dependency_logging_after_a_literal_cd_is_allowed_gh_2171() {
     let (_env, config_home) = role_env("worker");
@@ -679,7 +662,6 @@ fn worker_dependency_logging_after_a_literal_cd_is_allowed_gh_2171() {
     assert_eq!(denial(run(&audit)), None, "{audit}");
     let after_cd = format!("cd '{project_dir}'; A='{}'; {logging}", artifacts.display());
     assert_eq!(denial(run(&after_cd)), None, "{after_cd}");
-    // cas-9bae: a PATH definition leaves no name bound.
     let unbound = format!("A='{}'; export PATH=\"/opt/node@26/bin:$PATH\"; cd '{project_dir}'; {logging}", artifacts.display());
     assert!(denial(run(&unbound)).is_some(), "{unbound}");
     for read in [

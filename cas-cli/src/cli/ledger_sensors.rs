@@ -157,7 +157,6 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
             found.insert(park.task_id.clone(), (park, bound));
         }
     }
-    // Same retained relay seam and second-precision refinement as cas-15dd.
     let mut stmt = db.prepare("SELECT id, prompt FROM prompt_queue WHERE prompt LIKE '%<task-lifecycle transition=\"task_awaiting_merge\"%'")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
         let (id, prompt) = row?;

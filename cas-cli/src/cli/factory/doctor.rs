@@ -726,8 +726,6 @@ fn deepseek_row(probes: &BTreeMap<SupervisorCli, CliProbe>) -> Option<DoctorRow>
     })
 }
 
-/// cas-31d0: `extensions.worktreeConfig` stops Antigravity (go-git) watching
-/// git. With `--fix`, Cassy retires it when every checkout keeps its hooks path.
 fn worktree_config_row(project_root: &Path, fix: bool) -> Option<DoctorRow> {
     let report = crate::ui::factory::daemon::runtime::teams::TeamsManager::worktree_config_extension_report(project_root, fix)?;
     Some(DoctorRow {
@@ -822,13 +820,6 @@ const ROW_TEXT_COLUMN: usize = 18;
 /// Where a hint's text starts: eleven spaces plus `hint: `.
 const HINT_PREFIX: &str = "           hint: ";
 
-/// cas-8667: the human doctor report, fitted to `width` columns.
-///
-/// Each row keeps its one-line shape when it fits. A longer detail wraps at
-/// word boundaries onto continuation lines indented under the text column, so
-/// no line is wider than the terminal and no word is split. A single value too
-/// long for its column (usually an absolute path) is shortened in the middle,
-/// and one closing line points at `--json`, which always carries full values.
 fn render_human(report: &FactoryDoctorReport, width: usize) -> Vec<String> {
     // Leave the last column free: a line that fills it exactly auto-wraps on
     // some terminals, and terminal-qa reads it as a split at the edge.
@@ -1023,10 +1014,6 @@ mod tests {
         }
     }
 
-    /// cas-8667: the rows the cas-25eb terminal QA captured (36 overflow
-    /// findings at 80 and 120 columns). Rendered at either width, no line is
-    /// wider than the terminal, every word of the details and hints appears
-    /// whole or visibly shortened, and the --json document is unaffected.
     #[test]
     fn human_rows_fit_80_and_120_columns_without_splitting_words_cas_8667() {
         let report = FactoryDoctorReport {

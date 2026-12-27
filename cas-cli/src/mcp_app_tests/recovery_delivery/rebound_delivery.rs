@@ -3,10 +3,6 @@ use crate::mcp_app_tests::recovery_delivery::*;
 use crate::mcp::test_fixtures::recovery_delivery::fixture;
 use crate::mcp::tools::core::task::lifecycle::close_ops::task_commit_identity;
 
-/// GH #1944 (cas-f45f): the worker's own commit, recorded in this task's
-/// delivery cycle when it was made, names the regression it fixes. Start and
-/// close read it as this task's work; an unrecorded commit naming another
-/// task still refuses.
 #[tokio::test]
 async fn recorded_own_commit_naming_another_task_stays_this_delivery_gh1944() {
     let mut env = TestEnvGuard::temp_home();
@@ -48,8 +44,6 @@ async fn recorded_own_commit_naming_another_task_stays_this_delivery_gh1944() {
     assert!(task_attribution::started_delivery(repo, &task).is_err());
 }
 
-/// GH #1962: a resumed delivery owns its implementation between a temporary
-/// journey edit and its revert; the final tree owes no proof for that journey.
 #[tokio::test]
 async fn resumed_retargeted_delivery_uses_complete_net_scope_cas_ded9() {
     async fn status(core: &CasCore, state: &str) {

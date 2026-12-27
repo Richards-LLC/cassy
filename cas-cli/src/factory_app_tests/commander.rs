@@ -52,10 +52,6 @@ async fn cas_3f40_accepted_send_keeps_live_receipt_on_both_devices_history_cab9(
         "retrying the same client_ref must return the original row");
     assert_eq!(live.state, "acknowledged");
     assert_eq!(live.operator_label.as_deref(), Some("Ben"));
-    // The inert supervisor has not consumed the row. A reload and another
-    // pairing still see the same durable acceptance, not Sending again.
-    // cas-cab9: daemon writes may own the pooled mutex after the UI pass
-    // budget is spent. History must still read the committed WAL snapshot.
     let shared = cas_store::shared_db::shared_connection(&root.join("cas.db")).unwrap();
     let (held_tx, held_rx) = std::sync::mpsc::sync_channel(0);
     let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -659,9 +655,6 @@ async fn notice_receipt_frames_drain_only_the_attention_lane_after_reconnect() {
     assert!(row.acked_at.is_none(), "persistence is not an operator read");
 }
 
-/// cas-948d7: a secret request identical to one an earlier answer settled
-/// never reaches the live rail, however long the session has run; a new
-/// reason still does.
 #[test]
 fn cas_948d7_a_repeat_of_a_settled_secret_request_is_not_forwarded_live() {
     let temp = tempfile::TempDir::new().unwrap();

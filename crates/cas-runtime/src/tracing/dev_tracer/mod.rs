@@ -67,7 +67,6 @@ impl DevTracer {
             return Ok(false);
         }
 
-        // Create trace store
         let trace_path = cas_root.join("traces.db");
         let store = TraceStore::open(&trace_path)?;
 

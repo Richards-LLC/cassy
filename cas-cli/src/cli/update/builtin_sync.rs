@@ -182,13 +182,6 @@ pub(super) fn report_builtin_sync(
             fmt.newline()?;
         }
 
-        // cas-4900: surface silent skips so stale destinations stop
-        // accumulating invisibly. Each entry here is a file whose
-        // on-disk content differs from the source but lacks
-        // `managed_by: cas` in either frontmatter, so the gate refused
-        // to overwrite. Pre-9362ee0 this whole class of files was
-        // silently skipped with no signal whatsoever; now the user
-        // sees the list and can decide.
         if result.has_silent_skips() {
             fmt.write_raw("  ")?;
             fmt.warning(&format!(
@@ -259,7 +252,7 @@ pub(super) fn sync_claude_files_into(
     let codex_dir = project_root.join(".codex");
     let codex_enabled = codex_dir.exists();
     let grok_dir = project_root.join(".grok");
-    // cas-6b97 (audit M39/M40): an installed Grok or OpenCode ranks the
+    // An installed Grok or OpenCode ranks the
     // project's own `.grok/skills` / `.opencode/skills` above `.claude/skills`,
     // so write their projection whenever they are installed. Without it they
     // load the Claude-spelled copies, whose tool names do not resolve for them.
@@ -289,7 +282,6 @@ pub(super) fn sync_claude_files_into(
     }
     let excluded = reconciliation.as_ref().map(|plan| plan.exclusions()).unwrap_or_default();
     let allowed = |path: &str| !excluded.iter().any(|conflict| project_root.join(path).starts_with(conflict));
-    // A worktree-scoped sync (cas-49c0) leaves host-level installs alone.
     #[cfg(feature = "mcp-proxy")]
     if _refresh_host_integration {
         crate::cli::integrate::violet_retirement::retire_installed_hub(Some(
@@ -490,10 +482,6 @@ pub(super) fn sync_claude_files_into(
         report_builtin_sync(&builtin_result, ".claude", &theme)?;
     }
 
-    // After all skill writes complete, refresh the skill-sync sentinel so that
-    // live sessions can detect the new content and emit `reloadSkills: true`
-    // on their next SessionStart (cas-f9ad). Best-effort: failure to write the
-    // sentinel is non-fatal; the hot-reload feature simply won't fire.
     write_skill_sync_sentinel(&cas_root);
 
     // Sync factory tooling helper templates.
@@ -562,7 +550,7 @@ pub(super) fn sync_claude_files_into(
         0
     };
 
-    // Grok built-ins (EPIC cas-8888, Phase 5). No separate config writer:
+    // Grok built-ins. No separate config writer:
     // `.mcp.json` is already kept current by the unconditional
     // configure_mcp_server call above, which Grok reads directly.
     let mut grok_modified_references = 0;
@@ -670,8 +658,6 @@ pub(super) fn sync_claude_files_into(
         let mut out = io::stdout();
         let mut fmt = Formatter::stdout(&mut out, theme);
 
-        // Built-in sync results are reported per harness, inline under each
-        // `Syncing <dir> files` heading (cas-27bf) — see report_builtin_sync.
 
         // Report database rule sync
         if rule_report.synced > 0 || rule_report.removed > 0 {
@@ -776,11 +762,6 @@ pub(super) fn sync_user_builtins_with_discovery(
 
     let claude_result = if claude_dir.exists() {
         let r = sync_all_builtins_for_harness(cas_mux::SupervisorCli::Claude, &claude_dir)?;
-        // Prune legacy non-managed cas-* orphans (e.g. a retired, unmarked skill
-        // dir) the project-level sync already drops but the user-level path
-        // historically never did (cas-e0d1). The old unmarked
-        // cas-playwright-debug copy is now overwritten by the managed builtin
-        // of the same name (cas-5e54) instead of being pruned.
         claude_pruned =
             prune_stale_user_skills_for_harness(cas_mux::SupervisorCli::Claude, &claude_dir)?;
         if !cli.json {
@@ -895,11 +876,6 @@ pub(super) fn sync_user_builtins_with_discovery(
         None
     };
 
-    // agy (EPIC cas-1314): skills, MCP registration and hooks all live under
-    // `~/.gemini/config`, the one location agy 1.5.27 loads for every project
-    // (measured: its project `.mcp.json` is not read). Gated on `~/.gemini`,
-    // like Codex and Grok. A hooks or MCP file Cassy must not rewrite (not a
-    // JSON object) is a warning, never a failed update.
     let agy_present = home.join(".gemini").is_dir();
     let agy_result = if agy_present {
         match cas_pty::ensure_agy_cas_config_in(&agy_dir) {
@@ -944,12 +920,6 @@ pub(super) fn sync_user_builtins_with_discovery(
         None
     };
 
-    // Named accounts and linked shared bases can outlive the retired default
-    // dirs. Every account profile links `skills` (and agents) to its shared
-    // base, and personal skills outrank project skills, so the bases get the
-    // full catalog (cas-3199: they sat frozen while only ~/.claude, which no
-    // account reads, was refreshed). Named accounts still get only finish;
-    // their other configuration stays local.
     let mut finish_accounts = Vec::new();
     let mut account_discovery_warnings = Vec::new();
     for (provider, harness) in [
@@ -1072,15 +1042,6 @@ pub(super) fn sync_user_builtins_with_discovery(
     Ok(())
 }
 
-/// Write (or refresh) the skill-sync sentinel file in `<cas_root>`.
-///
-/// The sentinel stores a nanosecond-resolution UNIX timestamp token that
-/// changes on every successful `cas update --sync` run. `handle_session_start`
-/// compares this token against a per-session marker file to decide whether to
-/// emit `reloadSkills: true` (cas-f9ad).
-///
-/// Failures are silently ignored — the hot-reload feature simply won't fire
-/// when the sentinel is unwritable.
 fn write_skill_sync_sentinel(cas_root: &std::path::Path) {
     use std::time::{SystemTime, UNIX_EPOCH};
 

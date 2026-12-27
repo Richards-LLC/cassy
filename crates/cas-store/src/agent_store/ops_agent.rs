@@ -699,8 +699,6 @@ impl SqliteAgentStore {
                     "machine_id": row.get::<_, Option<String>>(2)?,
                     "factory_session": row.get::<_, Option<String>>(3)?,
                     "registered_at": row.get::<_, String>(4)?,
-                    // The harness session the row had been rebound to, so a
-                    // reconnecting MCP can resume it (GH #1829).
                     "cc_session_id": row.get::<_, Option<String>>(5)?,
                 })),
             ).optional()?;
@@ -902,64 +900,6 @@ impl SqliteAgentStore {
                 }
             }
 
-            // Renew only still-assigned running task leases, plus worktree leases
-            // in the SAME transaction as the heartbeat itself. Root-cause
-            // fix for the "leases are never renewed" gap (cas-d165
-            // finding).
-            //
-            // Task leases: nothing in production ever called `renew_lease`
-            // for them at all, so any task held past its ~30min claim
-            // duration lost its lease under a perfectly healthy,
-            // heartbeating worker.
-            //
-            // Worktree leases: DID have a renewal call site —
-            // `cas_agent_heartbeat` (the `mcp__cas__coordination
-            // action=heartbeat` MCP handler,
-            // agent_coordination/agent_management.rs) renews them via
-            // `renew_worktree_lease`. But that handler is a *client-invoked
-            // MCP tool call*; the actual high-frequency (~5-30s observed)
-            // production heartbeat is a separate, purely internal loop —
-            // the daemon's per-agent PID-liveness monitor
-            // (`crates/cas-mcp-server/src/daemon.rs`) — which calls this very
-            // `store.heartbeat()` method DIRECTLY and never goes anywhere
-            // near the MCP handler layer. So worktree leases had the exact
-            // same hole as task leases in practice: whether they ever got
-            // renewed depended on whether an agent happened to also call
-            // the `heartbeat` MCP action explicitly (uncertain/inconsistent
-            // in the field), not on the daemon keeping the process alive.
-            // Fixing renewal here, at the one method both paths actually
-            // call, closes the gap for both lease types uniformly instead
-            // of leaving worktree leases with a second, harder-to-notice
-            // instance of the same bug right next to the one just fixed.
-            //
-            // Why heartbeat-renewal does NOT weaken dead-holder recovery
-            // (the property the lease exists for): `agent_mark_stale`
-            // (ops_agent.rs, a few lines below) already revokes ALL of an
-            // agent's active task leases immediately and unconditionally
-            // the moment heartbeat staleness is detected (~30-75s via
-            // WORKER_STALE_SECS/WORKER_DEAD_SECS, well before this renewal
-            // window could matter) — dead-holder recovery has never
-            // actually depended on a lease's own `expires_at` timer
-            // reaching zero; it is driven entirely by heartbeat staleness.
-            // A worker whose process is truly dead stops heartbeating and
-            // therefore stops renewing within seconds, same as today.
-            //
-            // A worker whose PROCESS is alive but whose WORK LOOP is
-            // wedged (heartbeating, doing nothing) is a different failure
-            // mode the lease's `expires_at` timer was never actually
-            // catching either way — `mark_stale` only fires on heartbeat
-            // *staleness*, and a wedged-but-heartbeating worker's
-            // heartbeat stays fresh. That failure mode is the job of
-            // `WorkerStalled` / `cas factory is-wedged` (checkpoint-age +
-            // in-flight-tool-call evidence, cas-9829/cas-7e85/cas-d165),
-            // which does not consult lease state at all. Renewing the
-            // lease here does not make a wedged worker any harder to
-            // detect or recover than it already is/was.
-            //
-            // Renewal window: extends `expires_at` to at least
-            // `now + self.lease_renewal_secs` on every heartbeat without ever
-            // shortening an already-longer lease. Configured from
-            // `LeaseConfig::renewal_duration_secs()` by `open_sqlite_agent_store`.
             let target_until = now_dt + chrono::Duration::seconds(self.lease_renewal_secs);
             for lease in Self::renewable_task_leases(&tx, id)? {
                 let renewed_until = lease.expires_at.max(target_until).to_rfc3339();

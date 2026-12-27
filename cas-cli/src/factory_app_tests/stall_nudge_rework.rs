@@ -12,8 +12,6 @@ async fn make_recording_worker_ready(daemon: &mut FactoryDaemon, input: &std::pa
     make_worker_ready_with(daemon, cas_mux::SupervisorCli::Codex, args).await;
 }
 
-/// GH #2128: a Codex worker's assignment wake must not go out while its Cassy MCP
-/// server has not listed its tools; it goes out once the server reports it did.
 #[tokio::test]
 async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
     let (root, cas_dir, _worker, _nudge) = stall_nudge_rework_tests::fixture(false);

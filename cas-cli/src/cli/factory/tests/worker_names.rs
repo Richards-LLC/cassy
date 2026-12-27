@@ -1,7 +1,5 @@
 use super::*;
 
-/// cas-2567 (AC3): `--worker-spec` names become the initial workers'
-/// names, and a clash is rejected instead of silently ignored.
 #[test]
 fn cas_2567_worker_spec_names_name_the_initial_workers() {
     let named = |name: Option<&str>| cas_mux::WorkerSpec {
@@ -26,8 +24,6 @@ fn cas_2567_worker_spec_names_name_the_initial_workers() {
     );
 }
 
-/// cas-dc08: generated initial worker names never take the supervisor's
-/// name. Every minion name is asked for, so an unchecked draw would.
 #[test]
 fn generated_worker_names_exclude_the_supervisor_name_cas_dc08() {
     let registry = crate::factory_isolation::WorkerNameRegistry::default();
@@ -42,9 +38,6 @@ fn generated_worker_names_exclude_the_supervisor_name_cas_dc08() {
     assert!(!workers.iter().any(|name| name == "kevin"), "{workers:?}");
 }
 
-/// cas-dc08 (N1): a name a `--worker-spec` entry gives an initial worker
-/// is checked after it replaces the generated one, against registered
-/// workers, factory branches and the other names in the same launch.
 #[test]
 fn worker_spec_names_keep_clear_of_other_namespaces_cas_dc08() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

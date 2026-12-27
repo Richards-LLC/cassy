@@ -248,9 +248,6 @@ pub fn verify_at(repo_root: &Path) -> anyhow::Result<IntegrationOutcome> {
             .push(format!("{CLAUDE_SKILL_REL} not found — run `cas integrate github init` first"));
         return Ok(out);
     }
-    // cas-fc38: read user-controlled SKILL.md via read_capped so a symlink
-    // at the path is rejected and we don't allocate unbounded memory on a
-    // pathological file.
     let existing = super::fs::read_capped(&claude_path)?;
     let recorded = recorded_full_name(&existing)?;
     let detected = detect_repo(repo_root)?;
@@ -370,21 +367,12 @@ fn recorded_full_name(existing: &str) -> anyhow::Result<Option<String>> {
         return Ok(None);
     };
 
-    // Primary path (cas-fc38): look for the machine-readable
-    // `<!-- cas:full_name=OWNER/REPO -->` tag emitted by current templates.
-    // This is the canonical convention shared with vercel/neon and is
-    // resilient to future template revisions that rename row labels.
     if let Some(tagged) = super::md::parse_cas_full_name_tag(&block.body) {
         if RepoRef::from_owner_slash_repo(&tagged).is_some() {
             return Ok(Some(tagged));
         }
     }
 
-    // Backwards-compat path: pre-cas-fc38 templates encoded the value in a
-    // `| **Full name** | `OWNER/REPO` |` table row. We deliberately pull the
-    // value between the *first pair* of backticks (not first and last) so an
-    // injected extra `` ` `` can't widen the capture, then re-validate the
-    // token as a well-formed OWNER/REPO.
     for line in block.body.lines() {
         let Some(rest) = line.split_once("**Full name**").map(|(_, r)| r) else {
             continue;
@@ -853,10 +841,6 @@ name: github-repo
 
     #[test]
     fn render_template_sanitizes_close_marker_in_cas_full_name_tag() {
-        // cas-fc38 autofix round 1: an OWNER/REPO containing literal `-->` or
-        // a newline must not corrupt the surrounding keep markers. The render
-        // path now routes the value through emit_cas_full_name_tag so the
-        // close-marker rewrite (`-->` → `--&gt;`) actually fires.
         let evil = RepoRef {
             owner: "evil-->payload".to_string(),
             repo: "x".to_string(),
@@ -926,9 +910,6 @@ name: github-repo
 
     #[test]
     fn recorded_full_name_prefers_cas_full_name_tag_over_table_row() {
-        // Provided both, the tag is canonical (cas-fc38). This guards
-        // against templates that legitimately reorder the row in a future
-        // revision.
         let body = "\
 <!-- keep github-repo -->
 <!-- cas:full_name=acme/widget -->

@@ -449,7 +449,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         };
         parts.push(task_part);
 
-        // Show priority
         let priority_str = match task.priority {
             0 => "P0",
             1 => "P1",
@@ -469,7 +468,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         };
         parts.push(priority_part);
 
-        // Show if blocked
         if !task.blocked_by.is_empty() {
             let blocked_str = if task.blocked_by.len() == 1 {
                 format!("blocked by {}", task.blocked_by[0])
@@ -497,7 +495,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         parts.push(extra_part);
     }
 
-    // Show other agents working
     if !data.agent_context.other_agents_working.is_empty() {
         let count = data.agent_context.other_agents_working.len();
         let agent_str = if count == 1 {
@@ -513,7 +510,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         parts.push(agent_part);
     }
 
-    // Update availability
     if let Some(update) = &data.update {
         let update_str = format!("⬆ v{} available", update.latest_version);
         let update_part = if use_color {
@@ -524,7 +520,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         parts.push(update_part);
     }
 
-    // Format: "Cassy │ ▸ cas-ca75: Implement PreToolUse... │ P1 │ 👥 +2 agents"
     if use_color {
         format!(
             "{}Cassy{}{}{}",
@@ -578,7 +573,6 @@ fn format_idle_mode(data: &StatusLineData, use_color: bool) -> String {
         };
         parts.push(avail_part);
 
-        // Show claimed tasks if any
         if data.tasks.claimed > 0 {
             let claimed_str = if data.tasks.claimed == 1 {
                 "1 claimed".to_string()
@@ -711,7 +705,6 @@ fn format_idle_mode(data: &StatusLineData, use_color: bool) -> String {
     };
     parts.push(rules_str);
 
-    // Update availability
     if let Some(update) = &data.update {
         let update_str = format!("⬆ v{} available", update.latest_version);
         let update_part = if use_color {

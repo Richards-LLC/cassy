@@ -1033,9 +1033,6 @@ fn build_remedy(
     }
 }
 
-/// GH #1164: a hub client token the hub rejects is revoked or invalid. Signing
-/// in again does not replace it, and `cas integrate violet` keeps an existing
-/// token, so it must be removed before a re-run mints a new client.
 fn rejected_bearer_remedy(bearer_env: &str, credentials_file: &Path) -> String {
     format!(
         "The hub rejected the bearer in {bearer_env} (HTTP 401; Authorization: Bearer <set>): \
@@ -1192,11 +1189,6 @@ pub fn doctor_row(
                     ),
                 }
             } else {
-                // Which file the stale entries live in is the whole
-                // remediation: a project `.cas/proxy.toml` replaces the
-                // machine allowlist, so "run the command" was a false remedy
-                // until the command learned to rewrite that file too
-                // (cas-a0ab).
                 let source = allowlist_source(project_proxy, &paths.user_proxy);
                 DoctorRow {
                     // A hub tool nothing admits is a live outage; a stale entry

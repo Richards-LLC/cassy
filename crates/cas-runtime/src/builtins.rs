@@ -93,8 +93,6 @@ pub const CODEX_BUILTIN_AGENTS: &[BuiltinFile] = &[BuiltinFile {
     content: include_str!("../../../cas-cli/src/builtins/codex/agents/task-verifier.toml"),
 }];
 
-/// Hash of the unmodified cas-f4ea personal seed (fixture: finish-cas-f4ea.md).
-/// This recognizes the retired seed without carrying a second runtime body.
 const LEGACY_FINISH_COMMAND_HASH: &str =
     "eeeede161e720bb59ad61f06cec534c57398744c322ffc70c1548a06957c410b";
 /// The same seed as the Grok personal skill: the command with `name: finish` added.
@@ -115,8 +113,6 @@ fn remove_legacy_finish_seed(path: &Path, hash: &str) -> std::io::Result<bool> {
     }
 }
 
-/// Finish ships as one user-level skill per harness. A copy in the project
-/// beside it lists `/finish` twice (cas-fcdb); OpenCode has no user-level copy.
 fn finish_is_user_level(harness: SupervisorCli) -> bool {
     harness != SupervisorCli::OpenCode
 }
@@ -344,11 +340,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-task-tracking/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-task-tracking.md"),
     },
-    // session-learn (cas-39f5, EPIC cas-ebea): 7-signal session classifier
-    // borrowed from third-brain-v5-skills. This is the human procedure; the
-    // Stop hook runs in-process with its own classifier prompt
-    // (`SESSION_LEARN_CLASSIFIER_PROMPT`, cas-228e). v1 default:
-    // `[memory] session_learn_auto = false`.
     BuiltinFile {
         path: "skills/session-learn/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/session-learn/SKILL.md"),
@@ -596,10 +587,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/codemap/references/doc-hygiene.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/codemap/references/doc-hygiene.md"),
     },
-    // cas-servers skill (cas-7c93, GH #87): the sanctioned lifecycle for
-    // long-running servers. Registered servers are the only ones that survive
-    // worker containment teardown, so the guidance has to reach agents before
-    // they reach for `npm run dev &`.
     BuiltinFile {
         path: "skills/cas-servers/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-servers/SKILL.md"),
@@ -848,9 +835,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-qa-craft/references/model-boundary.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/model-boundary.md"),
     },
-    // cas-release-notes skill (GH #65): drafts/posts the user + dev Slack threads
-    // for every staging/main merge and installs the canonical rubric template
-    // at docs/release-notes/RUBRIC.md when a project has none.
     BuiltinFile {
         path: "skills/cas-release-notes/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/SKILL.md"),
@@ -1049,8 +1033,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-writing-for-agents/LICENSE",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-for-agents/LICENSE"),
     },
-    // cas-cli-craft: terminal and text design craft (cas-4df0). No CAS tool
-    // calls, so the codex and grok twins are byte-identical to this source.
     BuiltinFile {
         path: "skills/cas-cli-craft/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/SKILL.md"),
@@ -1462,12 +1444,10 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
             "../../../cas-cli/src/builtins/skills/cas-ideate/references/post-ideation-workflow.md"
         ),
     },
-    // project-overview skill (EPIC cas-19a2b) — codex mirror.
     BuiltinFile {
         path: "skills/project-overview/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/project-overview/SKILL.md"),
     },
-    // codemap skill (cas-4d84) — codex mirror.
     BuiltinFile {
         path: "skills/codemap/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/codemap/SKILL.md"),
@@ -1476,8 +1456,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/codemap/references/doc-hygiene.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/codemap/references/doc-hygiene.md"),
     },
-    // cas-servers skill (cas-7c93, GH #87) — codex mirror. Kept byte-identical
-    // to the .claude copy by `test_builtin_skills_contains_cas_servers`.
     BuiltinFile {
         path: "skills/cas-servers/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-servers/SKILL.md"),
@@ -1602,7 +1580,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-dataviz/examples/send-backs-dot-strip.why.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/examples/send-backs-dot-strip.why.md"),
     },
-    // design-spec skill (GH #64) — codex mirror.
     BuiltinFile {
         path: "skills/design-spec/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/SKILL.md"),
@@ -1623,9 +1600,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/design-spec/references/design-md-first.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/design-md-first.md"),
     },
-    // cas-ui-craft skill (cas-d967) — codex mirror: concept brief before any render,
-    // first-three-seconds rule, form vocabulary, scored critique rubric with a
-    // merge floor, and four annotated exemplars.
     BuiltinFile {
         path: "skills/cas-ui-craft/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/SKILL.md"),
@@ -1730,7 +1704,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-qa-craft/references/model-boundary.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/model-boundary.md"),
     },
-    // cas-release-notes skill (GH #65) — codex mirror.
     BuiltinFile {
         path: "skills/cas-release-notes/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/SKILL.md"),
@@ -1739,8 +1712,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-release-notes/references/RUBRIC-template.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/references/RUBRIC-template.md"),
     },
-    // violet skill (cas-945f, GH #687) — codex mirror. Byte-identical to
-    // the shared Claude source.
     BuiltinFile {
         path: "skills/violet/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/violet/SKILL.md"),
@@ -1765,16 +1736,10 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/violet/references/push-wake.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/push-wake.md"),
     },
-    // slack-formatting (cas-d47fd750acf1df00): readable Slack bodies for every
-    // violet post, thread and push-wake reply, with the operator's hard rules
-    // (attached files only; times in CT).
     BuiltinFile {
         path: "skills/slack-formatting/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/slack-formatting/SKILL.md"),
     },
-    // One-release managed redirect; sync replaces installed legacy bodies.
-    // cas-github-issues skill (cas-ff2f, GH #94) — codex mirror. Byte-identical
-    // to the claude copy except for the harness tool prefix.
     BuiltinFile {
         path: "skills/cas-github-issues/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-github-issues/SKILL.md"),
@@ -1785,7 +1750,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
             "../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
         ),
     },
-    // cas-playwright-debug skill (cas-5e54) — codex mirror, byte-identical.
     BuiltinFile {
         path: "skills/cas-playwright-debug/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-debug/SKILL.md"),
@@ -1936,8 +1900,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-writing-for-agents/LICENSE",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-for-agents/LICENSE"),
     },
-    // cas-cli-craft: terminal and text design craft (cas-4df0). No CAS tool
-    // calls, so the codex and grok twins are byte-identical to this source.
     BuiltinFile {
         path: "skills/cas-cli-craft/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/SKILL.md"),
@@ -2319,12 +2281,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         ),
     },
     BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-audit/SKILL.md") },
-    // cas-cc8c: required-capability parity — a Grok factory session must resolve
-    // the search and brainstorm/ideation capabilities from its OWN catalog, not
-    // by implicitly inheriting `~/.claude` (which the factory can no longer rely
-    // on). Twins are the Claude sources with the `mcp__cas__` → `cas__` prefix
-    // swap (Grok's capability tier matches Claude's), same as the other Grok
-    // skills above.
     BuiltinFile {
         path: "skills/cas-search/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-search.md"),
@@ -2369,7 +2325,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/project-overview/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/project-overview/SKILL.md"),
     },
-    // cas-servers skill (cas-7c93, GH #87) — grok twin.
     BuiltinFile {
         path: "skills/cas-servers/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-servers/SKILL.md"),
@@ -2494,7 +2449,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-dataviz/examples/send-backs-dot-strip.why.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/examples/send-backs-dot-strip.why.md"),
     },
-    // design-spec skill (GH #64) — grok twin.
     BuiltinFile {
         path: "skills/design-spec/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/SKILL.md"),
@@ -2515,9 +2469,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/design-spec/references/design-md-first.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/design-md-first.md"),
     },
-    // cas-ui-craft skill (cas-d967) — grok twin: concept brief before any render,
-    // first-three-seconds rule, form vocabulary, scored critique rubric with a
-    // merge floor, and four annotated exemplars.
     BuiltinFile {
         path: "skills/cas-ui-craft/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/SKILL.md"),
@@ -2622,7 +2573,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-qa-craft/references/model-boundary.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/model-boundary.md"),
     },
-    // cas-release-notes skill (GH #65) — grok twin.
     BuiltinFile {
         path: "skills/cas-release-notes/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/SKILL.md"),
@@ -2631,8 +2581,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-release-notes/references/RUBRIC-template.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/references/RUBRIC-template.md"),
     },
-    // violet skill (cas-945f, GH #687) — grok twin. Byte-identical to the
-    // shared Claude source.
     BuiltinFile {
         path: "skills/violet/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/violet/SKILL.md"),
@@ -2657,9 +2605,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/violet/references/push-wake.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/push-wake.md"),
     },
-    // slack-formatting (cas-d47fd750acf1df00): readable Slack bodies for every
-    // violet post, thread and push-wake reply, with the operator's hard rules
-    // (attached files only; times in CT).
     BuiltinFile {
         path: "skills/slack-formatting/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/slack-formatting/SKILL.md"),
@@ -2681,7 +2626,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/fallow/references/patterns.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/patterns.md"),
     },
-    // cas-github-issues skill (cas-ff2f, GH #94) — grok twin.
     BuiltinFile {
         path: "skills/cas-github-issues/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-github-issues/SKILL.md"),
@@ -2692,7 +2636,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
             "../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
         ),
     },
-    // cas-playwright-debug skill (cas-5e54) — grok mirror, byte-identical.
     BuiltinFile {
         path: "skills/cas-playwright-debug/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-debug/SKILL.md"),
@@ -2837,8 +2780,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-writing-for-agents/LICENSE",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-for-agents/LICENSE"),
     },
-    // cas-cli-craft: terminal and text design craft (cas-4df0). No CAS tool
-    // calls, so the codex and grok twins are byte-identical to this source.
     BuiltinFile {
         path: "skills/cas-cli-craft/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/SKILL.md"),
@@ -3103,11 +3044,6 @@ pub const REQUIRED_FACTORY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // AC-1 "Codex supervisor-checklist ... where applicable": Claude and Grok
-        // share `cas-supervisor-checklist`; Codex uses its tailored
-        // `cas-codex-supervisor-checklist` twin, which covers Codex's hook trust
-        // and explicit tool calls (cas-d0fe: Codex has lifecycle hooks; the twin
-        // is not a no-hooks variant). Same capability, intentional twin spelling.
         id: "supervisor-checklist",
         claude: Some("skills/cas-supervisor-checklist"),
         codex: Some("skills/cas-codex-supervisor-checklist"),
@@ -3253,14 +3189,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-20f2 AC-2: cas-codex-exec is a harness-neutral read-only helper
-        // that shells out to the `codex exec` CLI and makes NO CAS MCP tool
-        // calls. Its only prerequisite is the `codex` binary on PATH — exactly
-        // the same prerequisite Claude's copy carries (the skill itself handles
-        // "codex not installed" as a runtime fallback). Because the prerequisite
-        // is identical across harnesses, it is INCLUDED for Grok (all three
-        // Some), not exempted. The twin is byte-identical to the Claude source
-        // (no `mcp__cas__` occurrences to swap).
         id: "cas-codex-exec",
         claude: Some("skills/cas-codex-exec"),
         codex: Some("skills/cas-codex-exec"),
@@ -3535,7 +3463,6 @@ pub fn sync_builtin_detailed(
     let target = target_dir.join(builtin.path);
     let content = builtin.content;
 
-    // Create parent directories
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -3709,16 +3636,6 @@ fn builtin_content_hash(content: &str) -> String {
     format!("{:x}", Sha256::digest(content.as_bytes()))
 }
 
-/// SHA-256 of every previously shipped version of each builtin skill file,
-/// including SKILL.md bodies and their legacy flat sources (cas-9815).
-/// (cas-0c0a). Regenerated by `scripts/gen-builtin-reference-history.sh`.
-///
-/// Without this, a destination installed before the baseline ledger existed
-/// (Jul 2026) had no recorded baseline, so pristine-but-old Cassy content was
-/// indistinguishable from a local customization and was preserved — silently,
-/// forever. Matching the destination against known shipped hashes recovers the
-/// distinction: a known hash is an old Cassy version (safe to replace), an
-/// unknown one is a real local edit (must be preserved).
 const BUILTIN_REFERENCE_HISTORY_JSON: &str = include_str!("../../../cas-cli/src/builtins/reference-history.json");
 
 #[derive(Debug, Deserialize)]
@@ -3789,15 +3706,6 @@ fn skill_dir_is_managed(skill_dir: &str, skills: &[BuiltinFile]) -> bool {
         .is_some_and(|body| is_managed_by_cas(body.content))
 }
 
-/// Every file beneath a skill directory other than its `SKILL.md` is owned by
-/// that directory when the directory has a cataloged, managed `SKILL.md`. That
-/// covers `references/`, `scripts/`, `examples/` and top-level helpers such as
-/// `cas-wizard/template.sh` alike. These files cannot carry frontmatter, so
-/// before cas-57c02 anything outside `references/` fell back to the
-/// `managed_by: cas` gate, was never updated after first install, and drifted
-/// away from the `SKILL.md` that describes it. Owned files use the last-synced
-/// baseline plus the shipped-version ledger, so a local edit is still
-/// preserved.
 fn is_file_owned_by_managed_skill(builtin: &BuiltinFile, skills: &[BuiltinFile]) -> bool {
     let Some((skill_dir, child_path)) = skill_dir_child(builtin.path) else {
         return false;
@@ -4041,8 +3949,6 @@ fn sync_all_builtins_with_finish_policy(
         }
     }
 
-    // Retired agents: a managed agent file this catalog no longer ships is
-    // listed in every session until something removes it (cas-57c02).
     let mut keep_agents = builtin_agent_file_names(agents);
     retain_excluded_names(&target_dir.join("agents"), excluded, &mut keep_agents);
     if !excluded_path(&target_dir.join("agents"), excluded) {
@@ -4284,8 +4190,6 @@ pub fn sync_all_builtins_for_harness(
     match harness {
         SupervisorCli::Claude => sync_all_builtins(target_dir),
         SupervisorCli::Codex => sync_all_codex_builtins(target_dir),
-        // EPIC cas-8888 (cas-6f46, Phase 5): dedicated GROK_BUILTIN_AGENTS/
-        // GROK_BUILTIN_SKILLS set, cas__-prefixed (no mcp__ wrapper).
         SupervisorCli::Grok => sync_all_grok_builtins(target_dir),
         // OpenCode receives this catalog through OPENCODE_CONFIG_CONTENT; no
         // user-level skill tree is written by the sync command.
@@ -4362,7 +4266,7 @@ pub fn sync_all_builtins_for_project_excluding(
             let skills = filtered_project_skills(harness, GROK_BUILTIN_SKILLS, project_root);
             sync_project_catalog(harness, &project_root.join(".grok"), GROK_BUILTIN_AGENTS, &skills, None, excluded)
         }
-        // cas-6b97 (audit M40): OpenCode reads `.opencode/skills` ahead of
+        // OpenCode reads `.opencode/skills` ahead of
         // `.claude/skills`, so the `cas_` projection is written there. Agents
         // are not: OpenCode validates its own agent schema and the Claude
         // agent frontmatter does not fit it.
@@ -4400,8 +4304,6 @@ pub fn harness_installed_for_user(harness: SupervisorCli) -> bool {
     };
     match harness {
         SupervisorCli::Claude => true,
-        // cas-e1f4: once ~/.codex is retired as an account, a named home or
-        // the shared base still means Codex is installed.
         SupervisorCli::Codex => {
             home.join(".codex").is_dir()
                 || provider_base_dir(&home, "codex").is_dir()
@@ -4436,11 +4338,6 @@ fn retain_excluded_names(dir: &Path, excluded: &[PathBuf], keep: &mut HashSet<St
     }
 }
 
-/// `workflows` is `Some` for a harness that carries a workflow catalog (Claude),
-/// even when that catalog is empty: cas-c4e4 (GH #967, #971). Every builtin
-/// workflow is retired today, so `BUILTIN_WORKFLOWS` is empty, and gating the
-/// prune on a non-empty catalog left the retired `cas-code-review.js` in about
-/// 20 projects after every sync.
 fn sync_project_catalog(
     harness: SupervisorCli,
     target_dir: &Path,
@@ -5502,7 +5399,6 @@ pub fn preview_all_builtins_for_project(
 ///
 /// This function returns everything after the closing `---` of the frontmatter.
 pub fn extract_body(content: &str) -> &str {
-    // Find the opening ---
     let Some(start) = content.find("---") else {
         return content;
     };
@@ -5556,15 +5452,12 @@ mod tests {
     use crate::builtins::*;
     use cas_factory::{embedded_registry, render_route_table, render_spawn_recipes};
 
-    /// cas-23114: the worker discipline states the rule H-03 enforces.
     #[test]
     fn worker_discipline_states_the_enforced_worker_test_rule() {
         let discipline = include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/discipline.md");
         assert!(discipline.contains(cas_types::tool_contract::WORKER_TEST_RULE));
     }
 
-    /// cas-3199: personal dirs outrank project skills everywhere, so syncing
-    /// them must not spread cas-src tooling; only the cas-src checkout keeps it.
     #[test]
     fn cas_src_only_text_installs_only_into_the_cas_src_checkout_cas_3199() {
         let temp = tempfile::tempdir().unwrap();
@@ -5587,8 +5480,6 @@ mod tests {
                 if file.path.starts_with("skills/cas-cut-release/") {
                     continue; // The Cassy runtime release skill is cas-src by definition.
                 }
-                // The shared ownership rule (GH #1243) names the queue only as the
-                // first of three conditional gates; every other mention is cas-src.
                 let lowered = installed.to_lowercase();
                 leaks.extend(cas_src_only.iter().filter(|token| lowered.contains(**token))
                     .chain([CAS_SRC_BEGIN, CAS_SRC_END].iter().filter(|marker| installed.contains(**marker)))
@@ -5779,10 +5670,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-b342, audit D1: every harness installs the one supervisor body. This
-    /// pins routing examples (tier table, Quick Start spawn recipes, the
-    /// heterogeneous complete-call) to full explicit controls across all three
-    /// harnesses — a condensed or drifted example on one twin now fails CI.
     #[test]
     fn test_supervisor_bodies_normalized_consistent_across_harnesses() {
         let claude = SUPERVISOR_GUIDE;
@@ -5862,11 +5749,6 @@ This is the body content."#;
         assert!(!is_managed_by_cas(no_frontmatter));
     }
 
-    /// `git-history-analyzer` and `issue-intelligence-analyst` were retired from
-    /// the universal set (cas-ef87a): nothing ever spawned them, and their
-    /// bodies instructed tools their own `tools:` list excluded. Re-adding an
-    /// agent nothing dispatches costs every session a menu entry, so the
-    /// marker test is inverted rather than deleted.
     #[test]
     fn test_retired_agents_stay_out_of_every_catalog() {
         for retired in [
@@ -5953,8 +5835,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-8e23: the `why` workflow ships in every harness catalog and
-    /// cas-search routes to it.
     #[test]
     fn cas_why_is_installed_and_routed_from_search() {
         const WHY: &str = include_str!("../../../cas-cli/src/builtins/skills/cas-why/SKILL.md");
@@ -5980,10 +5860,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-0bf6: the verification kit generator, maintenance sweep, feature
-    /// template and static map check ship in every harness catalog, the
-    /// template and script agree on the five feature-file H2s, and the QA
-    /// skill links the generator and the sweep.
     #[test]
     fn qa_craft_verification_kit_is_installed_and_linked() {
         const KIT: &[(&str, &str, &[&str])] = &[
@@ -6042,13 +5918,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-7c93 (GH #87): the cas-servers skill must ship for every harness
-    /// and must keep the content that makes it load-bearing — the anti-pattern
-    /// it replaces, the survival rule that is the whole reason to register,
-    /// and the three actions.
-    ///
-    /// The three copies are byte-identical: tool names are bare (audit D1),
-    /// and the role guidance states each harness's prefix.
     #[test]
     fn test_builtin_skills_contains_cas_servers() {
         let mut bodies = Vec::new();
@@ -6082,10 +5951,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-1219: MCP installation guidance is intentionally the same field
-    /// runbook for every harness. Its diagnosis reference is part of the
-    /// skill's contract, not an optional local file, so sync must deliver both
-    /// files for Claude, Codex, and Grok without any content drift.
     #[test]
     fn test_builtin_skills_contains_mcp_integration() {
         use tempfile::tempdir;
@@ -6157,12 +6022,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-b176: the cas-html-reports skill must ship for every harness with its
-    /// full reference set. The load-bearing content is the two-axis taxonomy
-    /// (type x audience), the invariant technical contract, the judgment rules
-    /// that keep chat answers out of HTML, and the two worked examples. The
-    /// examples are also asserted to be genuinely self-contained — an example
-    /// that reaches for a CDN teaches the opposite of the contract it documents.
     #[test]
     fn test_builtin_skills_contains_cas_html_reports() {
         const FILES: &[&str] = &[
@@ -6242,9 +6101,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-1e7e: visualization guidance is a cross-harness skill rather than
-    /// a Claude-only bundled capability. Keep its trigger surface, review,
-    /// validator, and static evidence example together in every catalog.
     #[test]
     fn test_builtin_skills_contains_cas_dataviz() {
         const FILES: &[&str] = &[
@@ -6301,14 +6157,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-d967: the cas-ui-craft skill and the Petrastella design language it
-    /// leans on must ship for every harness, byte-identical (neither makes a CAS
-    /// tool call). The load-bearing content is the concept brief, the
-    /// first-three-seconds rule, the form vocabulary, the scored rubric with its
-    /// merge floor, and the four annotated exemplars; the design language must
-    /// carry the named intents and its tokens must be the same values the prose
-    /// states. The docs/design copies are pinned to the shipped builtin so the
-    /// repo-level document cannot drift from what projects actually inherit.
     #[test]
     fn test_builtin_skills_contains_cas_ui_craft_and_design_language() {
         const FILES: &[&str] = &[
@@ -6386,11 +6234,6 @@ This is the body content."#;
             }
         }
 
-        // docs/design/ is the repo-level statement of the language; it is the same
-        // bytes projects receive, never a second edition. The copies are embedded
-        // at compile time (cas-1f6e): a runtime read of the producer path passed
-        // on every build host and failed on the merge-queue shard runner, where
-        // only the compiled test binary exists — the fixture-paths class.
         const DESIGN_LANGUAGE_DOC: &str =
             include_str!("../../../docs/design/petrastella-design-language.md");
         const DESIGN_TOKENS_DOC: &str = include_str!("../../../docs/design/design-tokens.json");
@@ -6415,9 +6258,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-21dc: demo-statement QA is a cross-harness skill. Keep its matrix
-    /// quotas, label vocabulary, stable ledger grammar, and worked example
-    /// identical so the verifier can consume any harness's receipt.
     #[test]
     fn test_builtin_skills_contains_cas_qa_craft() {
         const FILES: &[&str] = &[
@@ -6468,10 +6308,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-ff2f (GH #94): the cas-github-issues sweep skill must ship for every
-    /// harness — the hourly cron prompt invokes it by name, and it previously
-    /// resolved to nothing. The body must cover all six sweep steps, including
-    /// the no-active-epic branch that is the easiest one to get wrong.
     #[test]
     fn test_builtin_skills_contains_cas_github_issues() {
         let mut bodies = Vec::new();
@@ -6503,14 +6339,7 @@ This is the body content."#;
         }
     }
 
-    /// GH #64: the design-spec skill (DESIGN.md generator) must be registered
-    /// for every harness so `cas sync` installs it, and its body must keep the
-    /// contract that makes it useful: live-token grounding, the fixed 8
-    /// sections, keep-block preservation, and the memory pointer.
     #[test]
-    /// cas-4df0: the terminal craft skill ships for every harness with its
-    /// contract, rubric, and the four exemplars; the twins are byte-identical
-    /// because the skill makes no CAS tool calls.
     #[test]
     fn test_builtin_skills_contains_cas_cli_craft() {
         const FILES: &[&str] = &[
@@ -6582,9 +6411,6 @@ This is the body content."#;
         }
     }
 
-    /// GH #65: the release-notes skill plus its canonical rubric template must
-    /// ship for every harness, and both must keep the hard rules (Was → Now,
-    /// no ticket IDs, no process talk, and a rubric-defined reply default).
     #[test]
     fn test_builtin_skills_contains_release_notes_rubric() {
         for (label, catalog) in [
@@ -6605,16 +6431,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-8e10 (GH #1055): the Violet Slack transport ships for every
-    /// harness, and both its files stay credential-free.
-    ///
-    /// The markers below are the operational load-bearing parts: without the
-    /// authenticated tools/list gate and bounded read fallback a worker cannot
-    /// distinguish a read-only outage from a dead write path, without
-    /// the ordered `message_id` capture the replies land as stray top-level
-    /// messages, and without the pacing rule the hub's one-per-second refusal
-    /// reads as a hard failure. Three worker credential exposures on 2026-09-02 came from
-    /// the banned diagnostics, so those bans are asserted too.
     #[test]
     fn test_builtin_skills_contains_violet_transport() {
         for (label, catalog) in [
@@ -6704,12 +6520,7 @@ This is the body content."#;
         }
     }
 
-    /// cas-4e45 (GH #1062): a failed or partial read is never "no new
-    /// replies". Agents must check `ok` and `complete` before concluding a
-    /// thread has no answer, and know the include_threads failure mode.
 
-    /// cas-1184 (GH #1129): attachments, including Slack Connect files from
-    /// external orgs, have a Violet-only read route.
     #[test]
     fn test_builtin_violet_skill_names_attachment_read_route() {
         for (label, catalog) in [
@@ -6759,8 +6570,6 @@ This is the body content."#;
 
     #[test]
     fn test_builtin_skills_contains_project_overview() {
-        // EPIC cas-19a2b: project-overview SKILL.md must be registered so
-        // `cas sync` installs it at .claude/skills/project-overview/SKILL.md.
         assert!(
             BUILTIN_SKILLS
                 .iter()
@@ -6852,10 +6661,6 @@ This is the body content."#;
 
     #[test]
     fn test_builtin_skills_contains_session_learn() {
-        // cas-39f5: session-learn must be registered in both surfaces so
-        // `cas update` installs it at .claude/skills/session-learn/SKILL.md
-        // (and the .codex equivalent). Without this entry the SKILL.md
-        // source file exists on disk but never reaches downstream caches.
         for (label, skills) in [
             ("BUILTIN_SKILLS", BUILTIN_SKILLS),
             ("CODEX_BUILTIN_SKILLS", CODEX_BUILTIN_SKILLS),
@@ -6871,12 +6676,6 @@ This is the body content."#;
 
     #[test]
     fn test_session_learn_skill_md_mirrors_are_identical() {
-        // cas-39f5: the .claude and .codex copies of session-learn/SKILL.md
-        // are sync-mirrored by `cas update`. Drift between them silently
-        // produces a different classifier prompt on whichever harness
-        // reads the stale copy. Pin content-identity at the source, modulo
-        // the intentional per-harness tool prefix (cas-2c61: the codex
-        // copy correctly uses mcp__cs__, not Claude's mcp__cas__).
         let claude = BUILTIN_SKILLS
             .iter()
             .find(|b| b.path == "skills/session-learn/SKILL.md")
@@ -6946,22 +6745,6 @@ This is the body content."#;
 
     }
 
-    /// cas-4900 regression: `sync_all_builtins` was reported to silently
-    /// skip reference files (anything under `<skill>/references/*.md`)
-    /// when invoked against a project-style target_dir, even though the
-    /// same code path worked against `~/.claude` (user-level). This test
-    /// runs the same `sync_all_builtins` function against a tempdir that
-    /// has been pre-populated with stale content for a reference file,
-    /// asserts the stale content gets overwritten with fresh source, and
-    /// asserts a separately-deleted reference file gets recreated.
-    ///
-    /// If this test PASSES on main, `sync_all_builtins` itself is innocent
-    /// and the bug must live in the orchestration around it
-    /// (`sync_claude_files` in `cli/update.rs`), most likely the
-    /// `SkillSyncer::sync_all` invocation that runs immediately before.
-    /// The locked-in assertion here is the safety net: any future
-    /// refactor that breaks reference-file write logic at this layer
-    /// fails this test loudly instead of slipping into silent staleness.
     #[test]
     fn test_sync_all_builtins_overwrites_stale_and_recreates_deleted_reference_files() {
         use tempfile::tempdir;
@@ -6972,9 +6755,6 @@ This is the body content."#;
         // Initial sync — populate everything fresh.
         sync_all_builtins(&claude_dir).unwrap();
 
-        // Pick two real reference files that exist in BUILTIN_SKILLS today.
-        // Both carry `managed_by: cas` frontmatter (planning.md was the
-        // exemplar in the 2026-05-06 cas-4900 repro).
         let planning_path = claude_dir.join("skills/cas-supervisor/references/planning.md");
         let close_gate_path = claude_dir.join("skills/cas-worker/references/close-gate.md");
         assert!(
@@ -7065,21 +6845,6 @@ This is the body content."#;
         );
     }
 
-    /// cas-4900 surfacing: when the destination has an *unmanaged* file
-    /// whose content differs from the source AND the source is also
-    /// unmanaged, the gate correctly refuses to overwrite — but the
-    /// outcome must be observable. Pin the `SkippedNotManaged` variant
-    /// and the population of `SyncResult::skipped_files` so future
-    /// refactors can't slip back into the pre-9362ee0 silent-skip mode.
-    ///
-    /// Note: with current `BUILTIN_SKILLS` content (post-9362ee0 — every
-    /// builtin file carries `managed_by: cas`), this gate is effectively
-    /// untriggerable in production via the real builtins. The test
-    /// constructs a synthetic `BuiltinFile` whose source content lacks
-    /// the marker so we can exercise the path. This is the regression
-    /// safety net for the OTHER half of cas-4900 (the AC bullet
-    /// "Reference files WITHOUT the marker either sync correctly OR
-    /// emit a clear warning so silent-skip is no longer possible").
     #[test]
     fn test_sync_builtin_detailed_surfaces_silent_skip_for_unmanaged_drift() {
         use tempfile::tempdir;
@@ -7125,10 +6890,6 @@ This is the body content."#;
         );
     }
 
-    /// cas-4900 regression: `SyncResult::skipped_files` must be populated
-    /// when the inner sync loop encounters a `SkippedNotManaged` outcome,
-    /// and `has_silent_skips()` must report it. This is what the
-    /// `cas update --sync` CLI surfacing reads from to print warnings.
     #[test]
     fn test_sync_result_tracks_silent_skips_for_cli_surfacing() {
         let mut result = SyncResult::default();
@@ -7229,10 +6990,6 @@ This is the body content."#;
         );
     }
 
-    /// cas-0c0a: a destination with no recorded baseline whose content is a
-    /// version Cassy previously shipped is stale Cassy content, not a local edit.
-    /// Before this, every pre-ledger install kept its old copy forever while
-    /// `cas update --sync` reported success.
     #[test]
     fn pre_ledger_reference_matching_a_shipped_version_is_upgraded_and_baselined() {
         use tempfile::tempdir;
@@ -7282,8 +7039,6 @@ This is the body content."#;
         );
     }
 
-    /// cas-0c0a companion: content matching *no* shipped version is a genuine
-    /// local customization — preserved, and recorded so SessionStart can say so.
     #[test]
     fn unknown_reference_content_is_preserved_and_recorded_for_the_session_banner() {
         use tempfile::tempdir;
@@ -7392,8 +7147,6 @@ This is the body content."#;
         content: WP4_BODY,
     };
 
-    /// Before cas-57c02 a non-`references/` skill file had no frontmatter, so
-    /// both sides failed the managed gate and the first-installed copy froze.
     #[test]
     fn every_non_body_child_of_a_managed_skill_dir_is_owned() {
         let owned = |path: &'static str| {
@@ -7467,9 +7220,6 @@ This is the body content."#;
         assert_eq!(result.modified_reference_files, vec![PATH.to_string()]);
     }
 
-    /// The same acceptance against the real catalog and the real ledger key:
-    /// `cas-wizard/template.sh` was frozen at its 2026-08-20 revision on every
-    /// install before cas-57c02.
     #[test]
     fn real_catalog_refreshes_a_stale_cas_wizard_template() {
         use tempfile::tempdir;
@@ -7645,9 +7395,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-adb0: every role, craft and report skill that shapes human-facing
-    /// output links the one DESIGN.md-first rule, and only the rule states
-    /// its close record, so branding never depends on a brief saying so.
     #[test]
     fn design_md_first_rule_is_linked_from_every_reader_and_stated_once() {
         const RULE: &str = "skills/design-spec/references/design-md-first.md";
@@ -7976,10 +7723,6 @@ This is the body content."#;
         assert_eq!(claude_ref.content, grok_ref.content);
     }
 
-    /// Wave C1 (cas-47e9): default project and user-level installs omit the
-    /// deleted redirect stubs (`cas-tdd`, `cas-nuxt-playwright`) and the opt-in
-    /// skills (`cas-frontend-engineering`, `cas-technical-drawing`), while
-    /// explicit opt-in and frontend stack detection install them cleanly.
     #[test]
     fn default_installs_omit_retired_and_opt_in_skills_while_opt_in_provides_them() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -8131,11 +7874,6 @@ This is the body content."#;
     }
 
 
-    /// cas-6219: the supervisor's model-selection rubric must be registered on
-    /// both surfaces, stay content-identical across mirrors modulo the
-    /// intentional per-harness tool prefix (cas-2c61/cas-62ab: the codex copy
-    /// correctly uses mcp__cs__, not Claude's mcp__cas__), and remain
-    /// discoverable from the skill body that fits the 8 KB cap.
     #[test]
     fn test_supervisor_model_selection_reference_registered_and_mirrored() {
         let claude = BUILTIN_SKILLS
@@ -8232,10 +7970,6 @@ This is the body content."#;
                 "registry recipe for {lane_name:?} missing from the supervisor guidance"
             );
         }
-        // cas-b342 edge case: the exact frontier slug is `gpt-5.6-sol`; a bare
-        // `gpt-5.6` must never appear as a spawn recipe (`model=gpt-5.6` or the
-        // `codex/gpt-5.6` tier shorthand). Documentation may still mention the
-        // bare slug to warn against it, so we only forbid the recipe forms.
         let stripped = claude
             .content
             .replace("gpt-5.6-sol", "SOLSLUG")
@@ -8246,10 +7980,6 @@ This is the body content."#;
             "model-selection.md must not use a bare gpt-5.6 spawn recipe"
         );
 
-        // cas-b342/cas-96ea: a spawn recipe that forces one model (rather than
-        // passing `lane=`) must be complete, so every `spawn_workers` recipe line in the rubric — including
-        // the light Grok lane — must carry an explicit `effort=`, and
-        // Sonnet must not remain as a copyable spawn recipe.
         for line in claude.content.lines() {
             if line.contains("action=spawn_workers") {
                 assert!(
@@ -8265,8 +7995,6 @@ This is the body content."#;
         // Discoverable from the SessionStart-injected body on all three surfaces.
     }
 
-    /// cas-7199c: copyable supervisor commands and reference twins must stay
-    /// complete across every harness surface, not only model-selection.md.
     #[test]
     fn test_supervisor_rubric_recipes_and_reference_twins_stay_normalized() {
         let claude_body = SUPERVISOR_GUIDE;
@@ -8362,8 +8090,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-1dbf: lessons from the codex-worker fix-round loop must stay in the
-    /// supervisor reference layer, mirrored across Claude and Codex surfaces.
     #[test]
     fn test_supervisor_fix_round_recovery_guidance_present_and_mirrored() {
         for path in [
@@ -8379,9 +8105,6 @@ This is the body content."#;
                 .iter()
                 .find(|b| b.path == path)
                 .unwrap_or_else(|| panic!("CODEX_BUILTIN_SKILLS missing {path}"));
-            // cas-2c61/cas-62ab: identical modulo the intentional per-harness
-            // tool prefix — the codex copy correctly uses mcp__cs__, not
-            // Claude's mcp__cas__.
             assert_eq!(
                 claude.content, codex.content,
                 "{path} .claude and .codex copies must be identical (audit D1: one catalog)",
@@ -8484,10 +8207,6 @@ This is the body content."#;
         );
     }
 
-    /// cas-c4e4 (GH #967, #971): a project sync removes the retired review
-    /// workflow and skill even though the builtin workflow catalog is now
-    /// empty. About 20 projects kept an Aug-11 `cas-code-review` copy because
-    /// the project path only pruned workflows when some were still shipped.
     #[test]
     fn project_sync_prunes_retired_review_workflow_and_skill_with_empty_catalog_cas_c4e4() {
         use tempfile::tempdir;
@@ -8530,9 +8249,6 @@ This is the body content."#;
         assert!(user_workflow.exists());
     }
 
-    /// cas-4971: Jev was removed (cas-4971). No catalog ships `cas-jev`, and
-    /// both refresh paths (`cas update` project sync and the user-level
-    /// prune) remove an installed managed copy while sparing a personal one.
     #[test]
     fn refresh_prunes_retired_cas_jev_skill_cas_4971() {
         use tempfile::tempdir;
@@ -8661,10 +8377,6 @@ This is the body content."#;
         }
     }
 
-    /// cas-2c61, audit D1: a Codex worker following a skill that spells
-    /// another harness's prefix calls a tool name that doesn't resolve. The
-    /// catalog names tools by bare name; a prefix appears only in the naming
-    /// line and generated agent `tools:` frontmatter.
     #[test]
     fn test_codex_builtins_never_reference_claude_tool_prefix() {
         for builtin in CODEX_BUILTIN_SKILLS
@@ -8800,10 +8512,6 @@ This is the body content."#;
         );
     }
 
-    /// cas-6f46, audit D1: a Grok worker copying tool-call syntax from a
-    /// skill with another harness's prefix gets a tool-not-found error. Tool
-    /// names are bare; a prefix appears only in the naming line and the
-    /// generated agent `tools:` frontmatter, which uses `cas__` for Grok.
     #[test]
     fn test_grok_builtin_skills_never_reference_mcp_wrapped_tool_names() {
         for builtin in GROK_BUILTIN_SKILLS.iter().chain(GROK_BUILTIN_AGENTS.iter()) {

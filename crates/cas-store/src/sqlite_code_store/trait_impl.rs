@@ -458,9 +458,6 @@ impl CodeStore for SqliteCodeStore {
 
 
     fn add_symbols_batch(&self, symbols: &[CodeSymbol]) -> Result<()> {
-        // Bounded retry on acquisition: a single `ImmediateTx::new` gave up the
-        // moment a foreign writer held the lock, and the indexer's fallback is
-        // to re-insert every symbol one at a time (cas-8a03).
         crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
             for symbol in symbols {
                 let normalized_path = Self::normalize_path(&symbol.file_path);
@@ -524,7 +521,6 @@ impl CodeStore for SqliteCodeStore {
 
         let conn = crate::shared_db::lock_connection(&self.conn)?;
 
-        // Build IN clause with placeholders
         let placeholders: Vec<String> = (1..=ids.len()).map(|i| format!("?{i}")).collect();
         let sql = format!(
             "SELECT id, qualified_name, name, kind, language, file_path, file_id, line_start, line_end,

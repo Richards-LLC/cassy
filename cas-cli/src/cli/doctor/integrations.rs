@@ -289,10 +289,6 @@ fn violet_channel_check_is_bounded_and_read_only_cas_cf25() {
         assert!(check.message.contains("503"), "{}", check.message);
     }
 
-    /// `cas-3efe`: doctor's integrations check on a project with no SKILL.md
-    /// files anywhere collapses to a single Ok row stating "no integrations
-    /// configured". This is the green-field new-repo case — doctor must not
-    /// nag about missing platform configs.
     #[test]
     fn integration_checks_no_integrations_configured_emits_single_ok_row() {
         let repo = TempDir::new().unwrap();
@@ -305,10 +301,6 @@ fn violet_channel_check_is_bounded_and_read_only_cas_cf25() {
         ));
     }
 
-    /// `cas-8fad`: the machine-scoped Violet row must land in the
-    /// Integrations group (not the Store catch-all) and its "Run `cas integrate
-    /// violet`" guidance must split into doctor's remediation column
-    /// rather than staying buried in the diagnostic text.
     #[test]
     fn violet_row_groups_under_integrations_and_exposes_its_remedy() {
         let check = Check::new(
@@ -326,10 +318,6 @@ fn violet_channel_check_is_bounded_and_read_only_cas_cf25() {
         let _ = remediation.as_deref().unwrap();
     }
 
-    /// `cas-3efe`: a github SKILL.md with a recorded OWNER/REPO that doesn't
-    /// match any local `git remote -v` (no remotes at all in the tempdir)
-    /// produces a github "stale" row at Warning severity, with a hint to
-    /// run `cas integrate github refresh`.
     #[test]
     fn integration_checks_github_stale_when_recorded_repo_missing_locally() {
         let repo = TempDir::new().unwrap();
@@ -356,11 +344,9 @@ fn violet_channel_check_is_bounded_and_read_only_cas_cf25() {
         ));
     }
 
-    /// `cas-3efe`: recorded Neon IDs without an MCP server produce a Warning
-    /// and "MCP not configured", rather than hard-failing doctor.
     #[test]
     fn integration_checks_neon_mcp_unreachable_is_skipped_not_error() {
-        // cas-eba9: the live client merges project and user MCP config. Keep
+        // The live client merges project and user MCP config. Keep
         // both scopes private so this unavailable-server fixture cannot spawn
         // installed Neon/Playwright children that retain nextest's stderr.
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

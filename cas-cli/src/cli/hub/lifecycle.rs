@@ -521,18 +521,6 @@ enum LaunchWait {
     AlreadySatisfied(Box<HubProcessRecord>),
 }
 
-/// Wait for the machine lock, but stop early if the state we wanted arrives.
-///
-/// cas-bf90. [`crate::hub::HubRuntimePaths::wait_for_instance_lock`] asks only
-/// "is the lock free?". When a concurrent `hub start`/`hub restart` has just
-/// launched a healthy replacement, that replacement holds the lock for its
-/// whole life, so the question can never become true and the caller fails after
-/// the full timeout — despite the outcome it wanted already existing. This asks
-/// the question the caller actually cares about alongside the lock.
-///
-/// The liveness probe is deliberately last: it is an HTTP health call, so the
-/// cheap record/flag comparison rejects non-matching hubs first, and the probe
-/// only runs while we are genuinely contended.
 fn wait_for_lock_or_satisfying_hub(
     paths: &HubRuntimePaths,
     timeout: Duration,
@@ -648,11 +636,6 @@ pub(super) fn restart(
     if hub_service::restart_supervised(cli, tailscale_serve, tailscale_port)? {
         return status(cli);
     }
-    // `hub restart` is a stop-to-relaunch, so its stop carries the
-    // intent: if a concurrent lifecycle command already produced a hub
-    // with these flags, the restart's goal is met and waiting out the
-    // machine lock would be exactly the cas-bf90 stall. Plain
-    // `hub stop` still goes through stop(), which passes no intent.
     match stop_with_output(
         cli,
         !cli.json,
@@ -891,15 +874,6 @@ fn start_with_output_resolved(
         }
         Ok(_) | Err(_) => {}
     }
-    // A missing/stale PID record is not ownership evidence. Acquire the
-    // authoritative machine lock before cleaning stale state or launching a
-    // replacement, then release it immediately before the child takes over.
-    //
-    // cas-bf90: race a concurrent lifecycle command rather than only the lock.
-    // If that command's replacement hub is already up and satisfies what we
-    // were about to launch, we are done — waiting out the full timeout on a
-    // lock its healthy hub legitimately holds produced a guaranteed stall and a
-    // spurious failure.
     let launch_guard = match wait_for_lock_or_satisfying_hub(
         &paths,
         HUB_LIFECYCLE_TIMEOUT,
@@ -1321,8 +1295,6 @@ pub(super) fn stop(cli: &Cli, force: bool) -> Result<()> {
         .context("record explicit hub stop")?;
     let deadline = hub_service::stop_deadline();
     hub_service::stop_supervised(deadline)?;
-    // No relaunch intent: a live hub can never mean success here, so this
-    // keeps the pre-cas-bf90 behaviour exactly.
     stop_with_output_before(cli, true, None, force, Some(deadline)).map(|_| ())
 }
 

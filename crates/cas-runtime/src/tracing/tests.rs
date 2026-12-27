@@ -236,7 +236,6 @@ fn test_tool_trace_classify_error() {
 
 #[test]
 fn test_tool_trace_classify_command() {
-    // Build commands
     assert_eq!(ToolTrace::classify_command("cargo build"), "build");
     assert_eq!(ToolTrace::classify_command("cargo check"), "build");
     assert_eq!(ToolTrace::classify_command("npm run build"), "build");
@@ -251,7 +250,6 @@ fn test_tool_trace_classify_command() {
     assert_eq!(ToolTrace::classify_command("go test ./..."), "test");
     assert_eq!(ToolTrace::classify_command("mix test"), "test");
 
-    // Run commands
     assert_eq!(ToolTrace::classify_command("cargo run"), "run");
     assert_eq!(ToolTrace::classify_command("npm start"), "run");
     assert_eq!(ToolTrace::classify_command("node server.js"), "run");

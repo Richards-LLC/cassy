@@ -68,9 +68,6 @@ fn team_only_doctor_held_rows(
     }
 }
 
-/// How old the newest pull watermark may get before doctor flags the store
-/// (cas-9b5d). A live `cas serve` pulls every minute, so a day means no
-/// session has synced this project in that time.
 const CLOUD_PULL_STALE_AFTER: chrono::Duration = chrono::Duration::hours(24);
 
 /// Flag a logged-in store whose cloud pull has gone stale (cas-9b5d).
@@ -561,9 +558,6 @@ mod tests {
         assert!(crate::cli::cloud::unlinked_personal_backlog(&root).is_none());
     }
 
-    /// cas-9b5d: prowl's petra-stella-cloud had no open session for 13 days,
-    /// so nothing pulled. Doctor names the stale pull and its cause, and a
-    /// team-scoped pull counts as fresh (the cas-7e38 watermark trap).
     #[test]
     fn cas_db92_doctor_explains_single_held_personal_row_without_retry_advice() {
         let temp = TempDir::new().unwrap();
@@ -677,9 +671,6 @@ mod tests {
         assert!(matches!(fresh.status, CheckStatus::Ok), "{}", fresh.message);
     }
 
-    /// cas-25c1: a checkout with `cloud.team_only` off whose personal rows
-    /// the cloud rejected as `team_owned_project` is the prowl mismatch. Doctor
-    /// must warn with the exact fix instead of reporting "off" as healthy.
     #[test]
     fn cas_25c1_team_only_check_flags_team_owned_rejections_while_off() {
         use crate::cloud::{EntityType, SyncOperation, SyncQueue};
@@ -710,8 +701,6 @@ mod tests {
         );
     }
 
-    /// cas-3a90: pulled rows this project didn't author are counted per type;
-    /// an empty ledger adds no row to the report.
     #[test]
     fn doctor_counts_pulled_rows_this_project_did_not_author() {
         let temp = TempDir::new().unwrap();
@@ -764,9 +753,6 @@ mod tests {
         assert!(!check.message.contains("0001-01-01"));
     }
 
-    /// cas-7a63, cas-b885: each id used by two tasks is reported once, from a
-    /// parked row or from a guard recorded before clashes were parked, and
-    /// only while the two still differ.
     #[test]
     fn doctor_reports_pulled_id_collisions_while_the_pair_differs() {
         let temp = TempDir::new().unwrap();
@@ -860,9 +846,6 @@ mod tests {
         );
     }
 
-    /// GH #668: doctor names each cloud refusal and its repair instead of
-    /// folding every parked row into one queue count. A legacy database with
-    /// no verdict columns must still read clean rather than warn.
     #[test]
     fn doctor_queue_check_names_cloud_rejections_by_reason_with_remediation() {
         use rusqlite::Connection;

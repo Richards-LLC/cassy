@@ -1100,8 +1100,6 @@ fn composed_evidence_stage(
     }
 }
 
-/// Location of a probe-generated disposable Cassy root: disk-backed
-/// `~/.cas/scratch/cas-probe-comm-<uuid>`, never `$TMPDIR` (GH #704).
 fn generated_scratch_root_path() -> PathBuf {
     crate::temp_hygiene::default_scratch_root(&format!(
         "cas-probe-comm-{}",
@@ -1526,9 +1524,6 @@ mod tests {
         let err = run_probe_comm(config).expect_err("directory output path should fail");
     }
 
-    /// GH #704: the probe leaked 1,242 `cas-probe-comm-*` roots into a
-    /// 32 GB tmpfs `/tmp` before it filled and broke every live session.
-    /// A run that generates its own root must take it with it.
     #[test]
     fn generated_scratch_root_is_removed_after_a_successful_run() {
         crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {

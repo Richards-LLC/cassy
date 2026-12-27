@@ -10,8 +10,6 @@ use crate::mcp_app_tests::recovery_delivery::{
 use crate::store::{open_agent_store, open_task_store};
 use crate::test_env_guard::TestEnvGuard;
 
-/// GH #1593/#2159/#2197: an audited fresh task branch can replace a retired
-/// park or a refused first park, without replacing a live review or park.
 #[tokio::test]
 async fn blocked_retarget_rebind_publishes_and_reparks_gh1593() {
     for case in ["retargeted", "park-refused", "pending-review", "blocked-park", "parked"] {

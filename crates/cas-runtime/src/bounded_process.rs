@@ -161,7 +161,7 @@ fn run_bounded(
 pub fn configure_process_group(command: &mut Command) {
     // `process_group(0)` is the same setpgid(0, 0) as a pre_exec hook, but
     // lets std spawn with posix_spawn instead of forking the whole process
-    // for every probe (cas-0a27).
+    // for every probe.
     command.process_group(0);
 }
 
@@ -262,11 +262,6 @@ mod tests {
             Duration::from_millis(75),
         );
         assert!(matches!(result, Err(BoundedCommandError::TimedOut)));
-        // The point is that we did not wait for the orphaned child, so the
-        // bound only has to sit clearly below its sleep. Five seconds proves
-        // that while leaving ~66x the deadline as headroom for a loaded runner;
-        // the previous one-second bound was the same tight-margin shape that
-        // made this file flaky (cas-2b7e, commit 2c6a4bc6).
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "returned after {:?}, which no longer proves the inherited sleep was skipped",

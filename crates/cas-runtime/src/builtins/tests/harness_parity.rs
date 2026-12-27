@@ -1,18 +1,6 @@
 use super::*;
 
-// cas-cc8c: cross-harness required-capability parity (semantic).
-//
-// These normalize ONLY intentional differences — the twin-spelling per
-// harness in REQUIRED_FACTORY_CAPABILITIES, and the tool-prefix that each
-// harness legitimately uses — and FAIL on a genuine gap: a required
-// capability/agent missing from a harness's own catalog, a referenced
-// twin whose SKILL.md is absent, or a catalog leaking the wrong harness's
-// MCP tool prefix.
 
-/// Every required capability resolves to a present `SKILL.md` in each
-/// harness's OWN catalog (not by inheriting another harness's home). This is
-/// the load-bearing cas-cc8c assertion: adding cas-search/brainstorm/ideate
-/// to Grok is what makes this pass for `SupervisorCli::Grok`.
 #[test]
 fn test_required_capabilities_resolved_by_every_harness() {
     for harness in [
@@ -39,10 +27,6 @@ fn test_required_capabilities_resolved_by_every_harness() {
     }
 }
 
-/// cas-20f2: every GENERAL-parity skill also resolves to a present `SKILL.md`
-/// in each harness's own catalog — the operator-requested full parity. Grok
-/// owns twins for session-learn, codemap, project-overview, fallow,
-/// and cas-codex-exec rather than inheriting `~/.claude`.
 #[test]
 fn test_general_parity_capabilities_resolved_by_every_harness() {
     for harness in [
@@ -141,10 +125,6 @@ fn test_required_agents_present_in_every_harness() {
     }
 }
 
-/// No catalog leaks a harness prefix into its tool-call guidance
-/// (cas-cc8c AC-5, audit D1). Every catalog, Claude's included, names
-/// tools by bare name; the only prefixed spellings are the naming line
-/// and generated agent `tools:` allowlists.
 #[test]
 fn test_tailored_catalogs_never_leak_foreign_tool_prefix() {
     for harness in [

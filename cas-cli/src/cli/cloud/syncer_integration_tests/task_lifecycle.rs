@@ -185,8 +185,6 @@ async fn artifact_note_append_survives_personal_and_team_reconciliation_once() {
             let rules = crate::store::open_rule_store_local(&root).unwrap();
             let skills = crate::store::open_skill_store_local(&root).unwrap();
             for pass in 1..=2 {
-                // The local copy is older each time, so each pull applies the row. A
-                // restored proof used to leave this machine's time instead (cas-0b93).
                 cas_store::shared_db::shared_connection(&root.join("cas.db")).unwrap().lock().unwrap()
                     .execute("UPDATE tasks SET updated_at = ?1", [task.updated_at.to_rfc3339()]).unwrap();
                 let result = if team {
@@ -215,10 +213,6 @@ async fn artifact_note_append_survives_personal_and_team_reconciliation_once() {
     }
 }
 
-/// GH #2105: the merge owner applies the parking machine's early row (which
-/// carries a published proof), then the park itself arrives. Restoring the
-/// proof used to mint an apply-time clock, so the park looked older than the
-/// local row and was dropped; the owner kept seeing the task in progress.
 #[tokio::test]
 async fn park_after_proof_bearing_pull_is_not_outranked_by_the_apply_clock_gh2105() {
     use crate::mcp::CasCore;
@@ -295,12 +289,6 @@ async fn park_after_proof_bearing_pull_is_not_outranked_by_the_apply_clock_gh210
     }
 }
 
-/// cas-a836 (Nov 12, 2:33 PM ET): soundwave's supervisor ran request_changes
-/// on cas-98d2 and cas-e50f, deliveries parked on prowl. request_changes
-/// commits through cas-store directly, so nothing was queued for Cloud and
-/// prowl kept both tasks AwaitingMerge until a supervisor mirrored the verdict.
-/// Reopen and standalone verification verdicts share the direct-write path;
-/// no later note or request_changes may mask a verdict that was never queued.
 #[tokio::test]
 async fn peer_verdicts_reopen_the_owning_store_cas_a836() {
     use rmcp::handler::server::wrapper::Parameters;
@@ -611,11 +599,6 @@ async fn peer_verdicts_reopen_the_owning_store_cas_a836() {
 
 }
 
-/// cas-b3f4: the lead corrects a task's proof scope (target) in the same
-/// minute a peer parks it. The park wins the lifecycle on both machines and
-/// the lead's target edit survives, whichever clock is newer; before the fix
-/// the lead skipped the park as a lifecycle-timestamp loss (lead newer) or
-/// took the peer's row wholesale and lost the target (peer newer).
 #[tokio::test]
 async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f4() {
     use crate::mcp::tools::core::task::audit::{parked_note, proof_scope_fix_note};
@@ -638,8 +621,6 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
     };
     let tip = "a".repeat(40);
 
-    // The last case replays cas-7702: both rows record the start on the old
-    // target, and the lead's later write lands 52 s after the park.
     for (peer_clock, lead_clock, started_elsewhere) in [
         ("2026-12-07T10:33:20Z", "2026-12-07T10:33:52Z", false),
         ("2026-12-07T10:33:52Z", "2026-12-07T10:33:20Z", false),
@@ -675,8 +656,6 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
             peer.deliverables.work_target_pinned = true;
             lead.deliverables.factory_branch_start = Some(start);
         }
-        // The cas-7702 lead corrected the target hours before the park and
-        // wrote no note afterwards.
         lead.notes = proof_scope_fix_note(
             if started_elsewhere { at("2026-12-07T06:00:00Z") } else { lead.updated_at },
             &cas_types::Agent::new("lead-id".into(), "lead".into()),
@@ -740,9 +719,6 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
     }
 }
 
-/// cas-095a: two stores hold the same parked source and both saw retarget B.
-/// One retargets to C in the same minute while the other appends an unrelated
-/// note afterward. The later row clock must not pick B over C on either store.
 #[test]
 fn parked_retarget_in_one_minute_survives_a_later_unrelated_note_cas_095a() {
     use crate::mcp::tools::core::task::audit::{parked_note, proof_scope_fix_note};
@@ -971,18 +947,11 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     assert_eq!(restored.deliverables.work_target, Some(replay_target("main")));
 }
 
-/// GH #2309: after a supervisor compacts oversized notes, a peer that still
-/// holds the old blocks must not restore them, and a note the peer wrote
-/// meanwhile must survive, whichever machine pulls the other's row.
 #[test]
 fn compacted_notes_stay_compacted_and_concurrent_notes_survive_in_both_pull_orders() {
     cas_cloud::CloudSyncer::check_compacted_note_pulls(crate::mcp::tools::core::task::compact_task_notes);
 }
 
-/// cas-c959: one machine closed the task. The other never applied that
-/// close, then started and parked the task again. The second case is the
-/// captured incident: an earlier refused pull had already merged the park
-/// block into the closed row's notes.
 #[test]
 fn repark_from_a_machine_that_missed_the_close_replaces_it_cas_c959() {
     use crate::mcp::tools::core::task::audit;

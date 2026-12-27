@@ -7,8 +7,8 @@ use crate::ui::components::{Formatter, Renderable, StatusLine};
 use crate::ui::factory::{SessionInfo, SessionManager};
 use crate::ui::theme::ActiveTheme;
 
-/// How long a daemon gets to honour SIGTERM before `cas kill` sends SIGKILL
-/// (GH #1363). A daemon whose loop is wedged never honours it.
+/// How long a daemon gets to honour SIGTERM before `cas kill` sends SIGKILL.
+/// A daemon whose loop is wedged never honours it.
 const SIGTERM_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long SIGKILL gets before the kill is reported as failed.
@@ -288,14 +288,14 @@ fn end_session_with(
     let mut reap_cause: Option<&str> = None;
     let mut exited_mid_escalation = false;
     if !wait_for_daemon_exit(&session.metadata, term_grace) {
-        // GH #1363: a daemon whose loop is wedged never acts on SIGTERM.
-        // Escalate only on a positive identity (cas-3372): an unreadable or
+        // A daemon whose loop is wedged never acts on SIGTERM.
+        // Escalate only on a positive identity: an unreadable or
         // unrecorded start time is not a match.
         let identity = match session.metadata.daemon_pid_starttime {
             None => Err("the session record has no daemon start time"),
             Some(expected) => match starttime_of(pid) {
                 Some(actual) if actual == expected => Ok(true),
-                // cas-fcb0: the daemon exited after the grace check and its
+                // The daemon exited after the grace check and its
                 // PID was reused. It did end; there is nothing to signal.
                 Some(_) => Ok(false),
                 None => Err("the daemon's start time could not be read"),
@@ -341,9 +341,6 @@ fn end_session_with(
             "after SIGKILL"
         });
     }
-    // A replacement daemon may have acquired the same friendly name while
-    // shutdown ran. Its receipt, sockets and freshly recorded workers belong
-    // to it, not this command, so this check precedes the reap (cas-4b42).
     if let Some(current) = manager.find_session(Some(name))? {
         if current.metadata.daemon_pid != pid
             || current.metadata.daemon_pid_starttime != session.metadata.daemon_pid_starttime
@@ -372,8 +369,6 @@ fn end_session_with(
     Ok(EndSessionOutcome::Ended)
 }
 
-/// cas-47037: a daemon is dead only when its PID is not running or a
-/// readable start time differs. An unreadable start time proves nothing.
 fn recorded_daemon(
     session: &crate::ui::factory::SessionInfo,
     starttime_of: &dyn Fn(u32) -> Option<u64>,
@@ -389,11 +384,6 @@ fn recorded_daemon(
     }
 }
 
-/// `cas kill <name> --force-stale` (cas-47037): the operator has confirmed
-/// that the PID recorded for `name` is not its factory daemon. Remove the
-/// record and reap the recorded workers, fingerprint-checked. The recorded
-/// PID is never signalled, and a PID whose readable start time matches the
-/// recorded one, which proves it is the daemon, is refused.
 fn force_clear_stale_session(
     name: &str,
     confirmed_pid: u32,
@@ -485,10 +475,6 @@ enum RecordedDaemon {
     Unknown,
 }
 
-/// Kill the worker process groups a dead daemon recorded for
-/// `session` (cas-3372). Each reap is fingerprint-checked, so a recycled
-/// PGID is never signalled. The groups live in the daemon's own store,
-/// which a CAS_ROOT daemon records as `cas_root` (cas-4b42).
 #[cfg(unix)]
 fn reap_session_worker_groups(
     session: &str,
@@ -558,9 +544,6 @@ mod tests {
     use std::process::{ExitStatus, Stdio};
     use std::thread::JoinHandle;
 
-    /// A child in its own process group with no inherited output handles, so
-    /// nothing it leaves behind holds the test's pipes (cas-4b42). The join
-    /// handle reaps it, so a killed child never lingers as a zombie.
     fn spawn_group(program: &str, args: &[&str]) -> (u32, JoinHandle<std::io::Result<ExitStatus>>) {
         let mut child = Command::new(program)
             .args(args)
@@ -603,11 +586,11 @@ mod tests {
         std::fs::read_to_string(crate::ui::factory::daemon_log_path(name)).unwrap_or_default()
     }
 
-    /// GH #1363: a daemon whose loop is wedged ignores SIGTERM. `cas kill`
+    /// A daemon whose loop is wedged ignores SIGTERM. `cas kill`
     /// escalates to SIGKILL, records why in daemon.log, and removes the
     /// session. Workers lead their own sessions, so it then reaps the
     /// session's worker groups from the store the daemon recorded, which a
-    /// CAS_ROOT daemon keeps outside the project (cas-3372, cas-4b42).
+    /// CAS_ROOT daemon keeps outside the project.
     #[test]
     fn kill_escalates_to_sigkill_when_the_daemon_ignores_sigterm() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -640,9 +623,6 @@ mod tests {
         assert!(log.contains("\"killed\"") && log.contains("sent SIGKILL"), "{log}");
     }
 
-    /// cas-fcb0: after a manual `kill -9` the daemon is gone but its workers,
-    /// which lead their own sessions, are not. The follow-up `cas kill`
-    /// reaps the groups the dead daemon recorded.
     #[test]
     fn stale_cleanup_reaps_the_dead_daemons_workers() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -676,9 +656,6 @@ mod tests {
         assert!(daemon_log("killed9").contains("\"worker_reaped\""));
     }
 
-    /// cas-47037: a running daemon whose start time cannot be read is not
-    /// known to be dead. `cas kill` must not reap its workers or drop its
-    /// record; it says why it stopped and how to proceed.
     #[test]
     fn alive_daemon_with_unreadable_start_time_is_not_reaped() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -710,9 +687,6 @@ mod tests {
         assert!(daemon_log("opaque").contains("\"worker_reap_skipped\""));
     }
 
-    /// cas-47037: when the recorded PID runs another program, the operator
-    /// clears the session with `cas kill <name> --force-stale`. The record
-    /// goes, the recorded workers are reaped, and that PID is never signalled.
     #[test]
     fn force_stale_clears_the_session_without_signalling_its_pid() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -748,7 +722,7 @@ mod tests {
         assert!(daemon_log("reused").contains("\"force_stale\""));
     }
 
-    /// cas-47037: a record with no start time proves nothing about the
+    /// A record with no start time proves nothing about the
     /// running PID. `cas kill` withholds SIGKILL and points at --force-stale,
     /// so --force-stale must clear such a session instead of refusing it.
     #[test]
@@ -791,7 +765,6 @@ mod tests {
         assert!(SessionManager::new().find_session(Some("unstamped")).unwrap().is_none());
     }
 
-    /// cas-cb0b: the confirmation shows what the recorded PID runs now.
     #[test]
     fn force_stale_prompt_shows_what_the_pid_runs() {
         let pid = std::process::id();
@@ -803,8 +776,6 @@ mod tests {
         assert!(!unreadable.contains(&command) && unreadable.contains(&pid.to_string()));
     }
 
-    /// cas-47037: the operator confirms one PID. A record that names another
-    /// one by the time --force-stale acts is left alone.
     #[test]
     fn force_stale_refuses_when_the_recorded_pid_changed() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -821,8 +792,6 @@ mod tests {
         assert!(SessionManager::new().find_session(Some("moved")).unwrap().is_some());
     }
 
-    /// cas-cb0b: if the PID exited while confirmation was pending, refuse
-    /// with that fact instead of claiming a new process started.
     #[test]
     fn force_stale_reports_when_the_confirmed_pid_exited() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -840,8 +809,6 @@ mod tests {
         assert!(SessionManager::new().find_session(Some("exited")).unwrap().is_some());
     }
 
-    /// cas-cb0b: refuse a new start-time fingerprint after confirmation and
-    /// leave the session record in place.
     #[test]
     fn force_stale_refuses_when_the_confirmed_pid_start_time_changed() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -859,8 +826,6 @@ mod tests {
         assert!(SessionManager::new().find_session(Some("reused")).unwrap().is_some());
     }
 
-    /// cas-47037: with no terminal to confirm on and no --force,
-    /// --force-stale exits non-zero and changes nothing.
     #[test]
     fn force_stale_without_a_terminal_or_force_changes_nothing() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -877,7 +842,7 @@ mod tests {
         assert!(SessionManager::new().find_session(Some("unconfirmed")).unwrap().is_some());
     }
 
-    /// cas-4b42: without a positive start-time match SIGKILL is withheld, and
+    /// Without a positive start-time match SIGKILL is withheld, and
     /// `cas kill` says so, with the manual remedy, instead of claiming the
     /// daemon survived SIGKILL.
     #[test]
@@ -899,9 +864,6 @@ mod tests {
         assert!(daemon_log("unverified").contains("\"kill_withheld\""));
     }
 
-    /// cas-4b42: a replacement daemon that took the session name while the
-    /// old one was being killed owns the workers now recorded under it; the
-    /// reap must not touch them.
     #[test]
     fn replacement_daemon_workers_survive_the_old_daemons_kill() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -946,10 +908,6 @@ mod tests {
         assert!(daemon_log("renamed").contains("\"worker_reap_skipped\""));
     }
 
-    /// cas-95b9: `cas factory --new` in one project ran a host-wide orphan
-    /// sweep that ended every session whose socket was missing. Another
-    /// project's live session, its socket briefly gone, keeps its daemon,
-    /// workers and record; this project's orphan is still ended.
     #[test]
     fn launch_sweep_spares_another_projects_live_session() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();

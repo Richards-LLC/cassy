@@ -285,7 +285,6 @@ pub fn init(cas_root: &Path) -> Result<(), MemError> {
     if effective_config.anonymous_id.is_none() && enabled {
         effective_config.anonymous_id = Some(uuid_v4());
 
-        // Save the anonymous ID to config
         let mut updated_config = config.clone();
         updated_config.telemetry = Some(effective_config.clone());
         let _ = updated_config.save(cas_root);

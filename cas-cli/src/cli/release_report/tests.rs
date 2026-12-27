@@ -21,9 +21,6 @@ use super::{
     heading_from_entry, normalize_version, parse_utc, project_name,
 };
 
-/// cas-692a: Chromium prints a relative link as a file:// URL into the
-/// generating checkout, so a report names its source and print edition
-/// by their GitHub URLs on main, where the post-release report is committed.
 #[test]
 fn report_links_name_the_main_github_files_not_the_checkout_cas_692a() {
     let (source, pdf) = report_link_hrefs(
@@ -37,10 +34,6 @@ fn report_links_name_the_main_github_files_not_the_checkout_cas_692a() {
     assert_eq!(pdf, "https://github.com/o/r/blob/main/docs/release-reports/v9.99.1.pdf");
 }
 
-/// cas-7860: issues are closed by hand minutes after the release PR
-/// merges, so a report generated at merge+10s must still count the
-/// issues that close at merge+30s, and must not recount an issue a
-/// previous release already closed.
 #[test]
 fn release_closures_count_issues_closed_after_generation_starts() {
     let prs = serde_json::json!([
@@ -103,8 +96,6 @@ fn release_closures_count_issues_closed_after_generation_starts() {
     assert_eq!(snapshot.still_open, vec![1211]);
 }
 
-/// cas-2bef: a release over a stage budget fails the latency section,
-/// with every stage's earlier releases read from their receipts.
 #[test]
 fn pipeline_latency_section_fails_an_over_budget_stage_with_its_trend() {
     let absent = pipeline_latency_section(&ReleaseEvidence::default());
@@ -197,8 +188,6 @@ fn publication_receipt_interventions_preserve_unknown_and_real_counts() {
     assert_eq!(evidence.interventions, None);
 }
 
-/// cas-a629: open blockers, a request time that fell back to the cut,
-/// and a pre-event run with a count but no costs.
 #[test]
 fn end_to_end_release_metrics_render_each_blocker_with_its_cost() {
     let mut evidence = ReleaseEvidence::default();
@@ -245,8 +234,6 @@ fn publication_receipt_overrun_remains_visible_in_report_timing() {
     assert!(evidence.publication_endpoint().is_some());
 }
 
-/// cas-0dd1: with `[factory] artifacts_root` configured, the release
-/// receipt is found under that root and named relative to it.
 #[test]
 fn release_receipt_is_found_and_named_under_the_configured_artifacts_root_cas_0dd1() {
     let artifacts = tempfile::tempdir().unwrap();
@@ -376,9 +363,6 @@ fn changelog_parser_joins_wrapped_entries_and_preserves_inline_code_heading() {
     assert!(heading_from_entry(&section.entries[0].text).starts_with('`'));
 }
 
-/// GH #2328: an indented sub-bullet belongs to its parent entry. It is
-/// neither counted nor charted, in an untitled or a grouped heading, and a
-/// title keeps the case a product name was written in.
 #[test]
 fn indented_sub_bullets_are_not_separate_changes_gh_2328() {
     let section = parse_changelog_section(
@@ -765,8 +749,6 @@ fn version_parser_rejects_path_traversal_and_normalizes_tag() {
     assert!(normalize_version("v").is_err());
 }
 
-/// cas-5389: human-facing times are Eastern 12-hour, EDT in October and
-/// EST in January, switching at 2:00 AM local on the US DST Sundays.
 #[test]
 fn eastern_times_follow_us_daylight_saving() {
     let at = |value: &str| parse_utc(Some(value)).expect("timestamp");
@@ -791,8 +773,6 @@ fn eastern_times_follow_us_daylight_saving() {
     assert_eq!(eastern_date_time_text("unavailable"), "unavailable");
 }
 
-/// cas-7860: page one counts shipped changes by area, in plain titles,
-/// and never lists an area without a change.
 #[test]
 fn changelog_changes_group_by_area_without_zero_rows() {
     let section = parse_changelog_section(

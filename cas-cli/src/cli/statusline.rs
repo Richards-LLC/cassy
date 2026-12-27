@@ -215,9 +215,8 @@ pub fn execute(args: &StatusLineArgs, cli: &Cli, cas_root: &Path) -> anyhow::Res
         None
     };
 
-    // cas-27e3: supervisor auto-clear needs the real window to clear at 80%,
-    // before Claude compacts; only this input reports it. cas-f030: a worker's
-    // context checkpoint is a percent of the same window.
+    // Supervisor auto-clear needs the real window to clear at 80%,
+    // before Claude compacts; only this input reports it.
     let role = crate::harness_policy::role_from_env();
     if matches!(role, Some(AgentRole::Supervisor | AgentRole::Worker))
         && let Some(info) = &session_info
@@ -233,7 +232,6 @@ pub fn execute(args: &StatusLineArgs, cli: &Cli, cas_root: &Path) -> anyhow::Res
         return Ok(());
     }
 
-    // Collect status data
     let data = collect_status_data(session_info, cas_root.to_path_buf())?;
 
     if args.json || cli.json {

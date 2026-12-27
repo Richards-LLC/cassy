@@ -95,11 +95,6 @@ async fn operations_request_merge_reuses_message_send() {
     assert_eq!(body["required_scope"], "factory:operate", "assign_task needs factory:operate");
 }
 
-/// cas-ab04 (GH #1169 part 2): a paired device holding factory:manage grants
-/// a task write access to a folder. The hub itself writes the grant to the
-/// project's operator policy, recording the device; the task gets a note,
-/// the supervisor gets a verified operator receipt in the conversation, and
-/// every step is audited. Revoke removes it.
 #[tokio::test]
 async fn cas_ab04_paired_device_grants_and_revokes_write_access() {
     let mut scopes = control_scopes();
@@ -169,8 +164,6 @@ async fn cas_ab04_paired_device_grants_and_revokes_write_access() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "a grant needs a reason: {body}");
 }
 
-/// cas-ab04: no device session, or a device without factory:manage, cannot
-/// create a grant. An agent has no device credential, so it lands here.
 #[tokio::test]
 async fn cas_ab04_write_grants_refuse_unauthenticated_and_unscoped_callers() {
     let fixture = ops_fixture(control_scopes());
@@ -202,8 +195,6 @@ async fn cas_ab04_write_grants_refuse_unauthenticated_and_unscoped_callers() {
     );
 }
 
-/// A supervisor `kind=secret` turn, recorded the way `coordination message
-/// target=operator kind=secret` records it (cas-1996).
 fn record_secret_request(cas_dir: &std::path::Path, kind: OperatorTurnKind, name: &str) -> i64 {
     record_secret_request_because(cas_dir, kind, name, "Needed to publish. Create one at the provider's API keys page.")
 }
@@ -242,11 +233,6 @@ fn record_secret_request_because(cas_dir: &std::path::Path, kind: OperatorTurnKi
         .id()
 }
 
-/// cas-1996: the operator answers an agent's secret request from a paired
-/// device holding factory:manage. The value lands in a mode-600 file in the
-/// configured destination, the supervisor gets a reply naming the path, and
-/// the value is in no other file under the fixture (cas.db and its WAL, the
-/// hub's audit log), no log line and no response. Declining saves nothing.
 #[tokio::test]
 async fn cas_1996_secret_answer_saves_a_private_file_and_sends_only_its_path() {
     use std::io::{Read, Seek};
@@ -341,10 +327,6 @@ async fn cas_1996_secret_answer_saves_a_private_file_and_sends_only_its_path() {
     assert!(!saved.exists());
 }
 
-/// cas-bd5d: a pairing with only message:send (the incident's had no
-/// factory:manage) saves a requested secret. The save settles the request and
-/// its identical repeat, in the queue and in a fresh thread's open attention;
-/// the same request asked again stays settled; a new reason asks again.
 #[tokio::test]
 async fn cas_bd5d_provide_from_a_message_send_pairing_settles_the_request_and_its_repeats() {
     use OperatorTurnKind::Secret;
@@ -374,8 +356,6 @@ async fn cas_bd5d_provide_from_a_message_send_pairing_settles_the_request_and_it
     assert_eq!(open(), [other, new_reason]);
 }
 
-/// cas-948d7: a Save whose file the hub has since deleted no longer settles
-/// the same request asked again; a Decline keeps settling it.
 #[tokio::test]
 async fn cas_948d7_an_auto_deleted_save_stops_settling_repeats_but_a_decline_keeps_settling() {
     use OperatorTurnKind::Secret;
@@ -411,10 +391,6 @@ async fn cas_948d7_an_auto_deleted_save_stops_settling_repeats_but_a_decline_kee
     assert_eq!(open(), [reasked], "the re-ask after the file is gone waits; the declined request stays settled");
 }
 
-/// cas-1996: a read-only pairing cannot answer, only an open secret request
-/// of that session is answered, and nothing is written when refused.
-/// cas-bd5d: a message:send pairing declines, and the decline answers the
-/// request (the incident's pairing could not, so the card stayed forever).
 #[tokio::test]
 async fn cas_1996_secret_answer_refuses_unscoped_devices_and_other_turns() {
     let read_only = ops_fixture(Scope::default_read_only());
@@ -539,7 +515,6 @@ async fn operations_stale_expected_returns_409_without_side_effects() {
 
 fn operate_scopes() -> std::collections::BTreeSet<Scope> {
     let mut scopes = control_scopes();
-    // factory:operate gates O2, O3, O4 and O5 (S2, cas-9b08).
     scopes.insert(Scope::FactoryOperate);
     scopes
 }

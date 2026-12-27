@@ -90,8 +90,6 @@ async fn ci_workflow_selector_is_resolved_before_registration_cas_4329e() {
     }
     let pending = reminders.list_pending_for_target(&agent.id).unwrap();
     assert_eq!(pending.len(), 3);
-    // A transport is one poll's view of GitHub (it reads the run list once,
-    // cas-0bc1), so each poll builds its own, as the daemon does.
     let transport = FactoryTestHost::ci_transport(temp.path()).unwrap();
     for reminder in &pending {
         let filter = reminder.trigger_filter.as_ref().unwrap();
@@ -211,10 +209,6 @@ fn external_reminder_validation_accepts_tag_and_rejects_invalid_refs() {
     assert!(validate_external_reminder("tag_exists", Some(&tag), true, -1).is_err());
 }
 
-/// GH #1207 reproduction: `ci_completed` with `{"run_id":…,"branch":…}`
-/// and no cross_session was refused for cross_session alone; the retry
-/// was refused for the missing `sha`, and the unknown keys were never
-/// named. One refusal now lists all of it, with a working example.
 #[test]
 fn one_refusal_lists_every_missing_requirement() {
     let filter = serde_json::json!({"run_id": 18234, "branch": "main"});

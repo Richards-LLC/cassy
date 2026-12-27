@@ -3,11 +3,6 @@
 use crate::ui::factory::daemon::process::tests::*;
 use crate::ui::factory::daemon::process::*;
 
-/// cas-a5c0 (cas-2992 item 2): the macOS subprocess relaunch carries the
-/// resolved worker and supervisor specs, so a `--worker-spec` override
-/// (cli, model, effort, account dir) is not silently lost on re-exec. The
-/// arguments parse as `cas factory daemon`, and resolving them again
-/// yields the specs the parent resolved.
 #[test]
 fn subprocess_relaunch_carries_resolved_specs_cas_a5c0() {
     use crate::ui::factory::daemon::runtime::lifecycle::lifecycle_test_hooks;

@@ -549,8 +549,6 @@ fn doctor_is_red_when_the_hub_tool_contract_drifts() {
     assert!(remedy.contains("violet.violet_broadcast"), "{remedy}");
 }
 
-/// The `violet_post` input schema both Claude Code and Codex received from
-/// the hub on 2026-10-09, after violet_ps#26 (cas-96c0).
 fn served_violet_post_schema() -> serde_json::Value {
     serde_json::from_str(include_str!(
         "../../../../../tests/fixtures/violet/violet_post_input_schema_20261009.json"
@@ -558,9 +556,6 @@ fn served_violet_post_schema() -> serde_json::Value {
     .unwrap()
 }
 
-/// The shape the hub served before violet_ps#26: one top-level `anyOf`
-/// branch per kind and no root `properties`. Claude Code dropped the
-/// tool, and Codex agents read it as "kind is always message" (GH #1051).
 fn pre_fix_any_of_violet_post_schema() -> serde_json::Value {
     let branch = |kind: &str, required: &[&str]| {
         serde_json::json!({
@@ -590,8 +585,6 @@ fn pre_fix_any_of_violet_post_schema() -> serde_json::Value {
 fn served_violet_post_schema_is_object_root_with_edit_and_delete_kinds() {
     let schema = served_violet_post_schema();
     assert_eq!(violet_post_schema_problems(&schema), Vec::<String>::new());
-    // Pin the corrective guidance agents read when they try to edit with
-    // kind=message (GH #1051).
     let message_id = schema["properties"]["message_id"]["description"]
         .as_str()
         .unwrap();
@@ -683,8 +676,6 @@ fn doctor_is_amber_not_red_for_stale_entries_that_still_admit_every_hub_tool() {
     assert_eq!(row.severity, DoctorSeverity::Warning, "{row:?}");
     assert!(row.message.contains("slack_upload_file"), "{row:?}");
 
-    // The stale entries are in the *project* file, and only naming it
-    // makes the remedy checkable (cas-a0ab).
     assert!(
         row.message.contains(&project.display().to_string()),
         "{row:?}"
@@ -696,11 +687,6 @@ fn doctor_is_amber_not_red_for_stale_entries_that_still_admit_every_hub_tool() {
     );
 }
 
-/// The 2026-09-04 report (cas-a0ab): the machine file was already
-/// canonical, an untracked project `.cas/proxy.toml` still named the
-/// retired `slack_*` quartet, and because a project allowlist *replaces*
-/// the machine one the command's "already-configured" receipt was a lie —
-/// `cas doctor` kept warning after every re-run.
 fn shadowing_project_proxy() -> String {
     let token_env = TEST_TOKEN_ENV;
     let hub_url = violet_hub_url();
@@ -1180,10 +1166,6 @@ fn no_harness_args() -> VioletArgs {
     }
 }
 
-/// GH #1164 part 1: a committed project block naming another machine's
-/// token for the *same* hub URL left integrate stale forever, advising
-/// `cas login`, which never mints that token. It is dropped, and the
-/// machine registration's own token verifies the hub.
 #[test]
 fn a_same_url_project_override_naming_another_token_is_dropped_gh_1164() {
     let dir = tempfile::tempdir().unwrap();

@@ -53,7 +53,6 @@ fn resolve_ssh_host(cloud_config: &CloudConfig, device_name: &str) -> Result<Str
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("Invalid response from cloud API"))?;
 
-    // Find device by name or ID
     let device = devices
         .iter()
         .find(|d| d["name"].as_str() == Some(device_name) || d["id"].as_str() == Some(device_name))
@@ -63,7 +62,6 @@ fn resolve_ssh_host(cloud_config: &CloudConfig, device_name: &str) -> Result<Str
             )
         })?;
 
-    // Extract ssh_config.host
     let ssh_host = device["ssh_config"]["host"]
         .as_str()
         .ok_or_else(|| {
@@ -88,7 +86,6 @@ pub fn execute_remote_attach(target: &str, worker: Option<&str>) -> Result<()> {
         bail!("Factory ID is required. Usage: cas attach --remote [device:]factory-id");
     }
 
-    // Resolve SSH host
     let ssh_host = match device_name {
         Some(name) => {
             let cloud_config = CloudConfig::load().unwrap_or_default();
@@ -102,7 +99,6 @@ pub fn execute_remote_attach(target: &str, worker: Option<&str>) -> Result<()> {
         }
     };
 
-    // Build remote cas attach command
     let mut remote_args = vec![factory_id.to_string()];
     if let Some(w) = worker {
         remote_args.push("--worker".to_string());
@@ -127,7 +123,6 @@ pub fn execute_remote_attach(target: &str, worker: Option<&str>) -> Result<()> {
         remote_cmd,
     ];
 
-    // Replace current process with SSH
     exec_ssh(&ssh_args)
 }
 

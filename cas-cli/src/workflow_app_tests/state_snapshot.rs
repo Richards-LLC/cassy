@@ -696,10 +696,6 @@ fn asks_survive_surfacing_until_reply_or_task_action_and_operator_blockers_stay_
     assert!(!merge_line(&state()).contains(&repaired.id));
 }
 
-/// cas-582dd: the daemon types only a wake line for a peer supervisor's
-/// reply (untyped, daemon-admitted). The turn-start hook must still put
-/// the reply's body in front of the supervisor; it used to treat the wake
-/// line as the whole message, receipt the row, and drop the body.
 #[test]
 fn peer_answer_woken_by_its_wake_line_surfaces_its_body() {
     let temp = tempfile::tempdir().unwrap();

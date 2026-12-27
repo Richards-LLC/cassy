@@ -52,13 +52,11 @@ impl SqliteAgentStore {
 
         let task_ids: Vec<String> = leases.iter().map(|(id, _)| id.clone()).collect();
 
-        // Release all active task leases
         tx.execute(
             "UPDATE task_leases SET status = 'released' WHERE agent_id = ? AND status = 'active'",
             params![agent_id],
         )?;
 
-        // Release all active worktree leases
         tx.execute(
             "UPDATE worktree_leases SET status = 'released' WHERE agent_id = ? AND status = 'active'",
             params![agent_id],

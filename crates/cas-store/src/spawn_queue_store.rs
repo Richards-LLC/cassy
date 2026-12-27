@@ -1693,9 +1693,6 @@ mod tests {
     }
 
 
-    /// A freshly-queued request the daemon has not touched reports `queued`,
-    /// never "unknown". The whole point of GH #60 is that the supervisor can
-    /// always name the state of a request id from its receipt.
     #[test]
     fn untouched_request_reports_queued_not_unknown() {
         let (_temp, store) = create_test_store();
@@ -1780,9 +1777,6 @@ mod tests {
         assert_eq!(row.worker_name.as_deref(), Some("boot-failed-worker"));
     }
 
-    /// A spawn that launches but never registers is FAILED with a reason —
-    /// the exact silence GH #60 reported (receipt says queued, nothing else
-    /// ever contradicts it).
     #[test]
     fn launch_without_registration_records_failed_with_reason() {
         let (_temp, store) = create_test_store();

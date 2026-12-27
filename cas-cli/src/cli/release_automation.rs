@@ -78,8 +78,6 @@ impl PreviewStore {
             live, config.factory().artifacts_root.as_deref()).project_root;
         fs::create_dir_all(&parent)?;
         let snapshot = tempfile::Builder::new().prefix("release-preview-").tempdir_in(&parent)?;
-        // A relocated store belongs to no repository; its repository is the
-        // caller's (cas-afdf). Stop Git discovery from adopting an enclosing one.
         fs::write(snapshot.path().join(".git"), "release preview snapshot: not a repository\n")?;
         let root = snapshot.path().join(".cas");
         fs::create_dir(&root)?;
@@ -114,8 +112,6 @@ impl PreviewStore {
     }
 }
 
-/// A candidate manifest binds the store it was prepared in (cas-afdf replay
-/// contract); rebind only that path so the snapshot validates it unchanged.
 fn relocate_candidates(from: &Path, to: &Path, live: &Path, snapshot: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
@@ -540,9 +536,6 @@ pub(super) fn release_roots(current_root: Option<&Path>) -> Result<std::collecti
     if let Some(root) = current_root {
         roots.insert(root.to_path_buf());
     }
-    // cas-6b73: a fresh host or isolated HOME has no host registry yet, and
-    // the registry store opens without DDL. Create the empty registry so the
-    // listing below finds no tracked projects instead of failing the release.
     crate::store::known_repos::ensure_host_schema()?;
     for repo in crate::worktree::discovery::list_tracked_repos()? {
         if repo.healthy {
@@ -590,8 +583,6 @@ pub(super) mod tests {
     use super::*;
     use cas_types::{Agent, AgentRole, Dependency, DependencyType, Task, TaskType, WorkTarget};
 
-    /// cas-6b73: on a fresh host (empty HOME, no known_repos table) the
-    /// supplied project root is still the release root, not a database error.
     #[test]
     fn release_roots_on_a_fresh_host_keep_the_current_root_cas_6b73() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1152,9 +1143,6 @@ pub(super) mod tests {
         expect_hold(dropped, ReleaseInventoryCode::Reverted);
     }
 
-    /// cas-8e1b: a candidate one additive column ahead of the live store, as in
-    /// the 4.28 cut, previews exactly what it previews on a current store and
-    /// leaves the live store byte-identical, with pinned or derived identity.
     #[test]
     fn candidate_preview_of_a_lagging_store_leaves_it_unchanged_cas_8e1b() {
         use sha2::{Digest, Sha256};
@@ -1549,9 +1537,6 @@ else:
         for (id, _) in trains {
             assert_eq!(store.get(id).unwrap().status, TaskStatus::Open, "dry-run mutated {id}");
         }
-        // Backfill never writes a train's status: each finished train is held
-        // for the shared release reconciliation (cas-c1db), which this
-        // non-GitHub fixture cannot resolve, so every train stays open.
         for _ in 0..2 {
             assert!(backfill(&BackfillArgs { dry_run: false }, &root).is_err());
             for (id, _) in trains {

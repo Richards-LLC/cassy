@@ -214,7 +214,6 @@ fn execute_name(args: &DeviceNameArgs, cli: &Cli) -> anyhow::Result<()> {
         e => anyhow::anyhow!("Failed to update device name: {e}"),
     })?;
 
-    // Update local config too
     let mut device_config = device_config;
     device_config.name = Some(args.name.clone());
     device_config.save()?;
@@ -401,7 +400,6 @@ fn execute_register(cli: &Cli) -> anyhow::Result<()> {
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("Invalid response from server"))?;
 
-    // Save locally
     let device_config = DeviceConfig {
         device_id: device_id.to_string(),
         name: resp_body["device"]["name"].as_str().map(String::from),

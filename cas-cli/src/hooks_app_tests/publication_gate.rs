@@ -35,8 +35,6 @@ fn deliverable_post_is_flagged_while_epic_verification_is_open_cas_f6ad() {
         ("violet.violet_post", file.clone()),
         ("mcp__cas__mcp_execute", json!({"code":{"server":"violet","tool":"violet_post","arguments":file.clone()}})),
         ("mcp__cas__mcp_execute", json!({"code":format!("violet.violet_post({file})")})),
-        // Each post retains its own epic: a verified report first must not
-        // hide the pending report later in the same proxy batch (GH #2263).
         ("mcp__cas__mcp_execute", json!({"code":[
             {"server":"violet","tool":"violet_post","args":{
                 "kind":"file","epic_id":"cas-pub-clear","file":{"filename":"verified.pdf"}}},
@@ -62,7 +60,6 @@ fn deliverable_post_is_flagged_while_epic_verification_is_open_cas_f6ad() {
     }
 }
 
-/// GH #2263: focusing a release cannot adopt a standing support loop's PDF.
 #[test]
 fn operational_file_posts_ignore_unrelated_focused_epic_cas_81f8() {
     let mut env = TestEnvGuard::temp_home();

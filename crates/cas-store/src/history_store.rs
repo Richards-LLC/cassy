@@ -979,7 +979,6 @@ pub trait HistoryStore: Send + Sync {
     /// Read one doc by id.
     fn get_doc(&self, id: &str) -> Result<Option<HistoryDoc>>;
 
-    //
 
     /// Commits still awaiting a vector, oldest first, capped at `limit`.
     fn list_pending_embedding_commits(&self, limit: usize) -> Result<Vec<HistoryCommit>>;
@@ -1436,21 +1435,6 @@ impl SqliteHistoryStore {
         .collect()
     }
 
-    /// The `tasks` edges for `shas` — factory anchors, and close-note mentions
-    /// of each SHA's 8-char abbreviation — in ONE scan of `tasks` (cas-5590).
-    ///
-    /// The per-commit form ran two full scans per SHA: an unindexed
-    /// `json_extract` equality and a `notes LIKE '%probe%'` over every note. On
-    /// the live store (6.7 K tasks, 61.5 MB of notes) the 500-commit repair
-    /// batch spent ~40 s in them while holding this process's shared
-    /// connection, so every MCP call in each `cas serve` stalled behind the
-    /// embedded daemon's five-minute history tick, up to the 55 s deadline.
-    ///
-    /// Matching is the old SQL's: an anchor is a byte-exact TEXT equality; a
-    /// mention is an ASCII case-insensitive substring, at most
-    /// `MAX_LINKS_PER_COMMIT` rows per probe in table order. An all-hex probe
-    /// (every real SHA) is found through the note's hex runs; any other probe
-    /// keeps its original `LIKE` query.
     fn task_edges(conn: &Connection, shas: &[String]) -> rusqlite::Result<TaskEdges> {
         let wanted: std::collections::HashSet<&str> = shas.iter().map(String::as_str).collect();
         let mut hex_probes = std::collections::HashSet::new();
@@ -1645,9 +1629,9 @@ impl HistoryStore for SqliteHistoryStore {
         // BEGIN IMMEDIATE on the pooled connection, not rusqlite's DEFERRED
         // default: the block reads (which shas exist) before it writes, and a
         // deferred read snapshot fails its upgrade with SQLITE_BUSY without
-        // consulting the busy handler (cas-759f). Every worker's history daemon
+        // consulting the busy handler. Every worker's history daemon
         // indexes the same repository delta at boot, so this is a contended
-        // writer by construction (cas-3f65e).
+        // writer by construction.
         let tx = shared_db::begin_immediate_pooled(&self.conn)?;
 
         // Which commits need their FTS row written? A new commit does; an
@@ -2068,13 +2052,6 @@ impl HistoryStore for SqliteHistoryStore {
         let mut high_confidence: Option<i64> = None;
 
         if has_tasks {
-            // The anchors are materialized once and joined, rather than being
-            // recomputed inside a correlated `EXISTS` per commit. The
-            // correlated form parses every task's `deliverables` JSON once per
-            // (commit, task) pair: on the GH #700 store — 8,509 commits,
-            // 4,465 tasks, kilobyte payloads — that single query measured
-            // 77.6s, and `cas doctor` spent 121s of 126s in this function.
-            // Same rows, same count, 0.02s (cas-ba01).
             let mut stmt = conn.prepare(
                 "WITH anchors AS (
                      SELECT DISTINCT
@@ -2109,7 +2086,6 @@ impl HistoryStore for SqliteHistoryStore {
             linked_any.extend(anchored);
         }
 
-        //
         // Matched in memory rather than in SQL. The alternative — a correlated
         // `LIKE` over `history_commits` × the event rows — is a cross product,
         // and the memory here is bounded by the number of *indexed commits*
@@ -2290,7 +2266,6 @@ impl HistoryStore for SqliteHistoryStore {
             }
         }
 
-        // Both `tasks` edges come from one scan, never one per commit (cas-5590).
         let task_edges = if has_tasks {
             Self::task_edges(&conn, shas)?
         } else {
@@ -3029,7 +3004,7 @@ impl HistoryStore for SqliteHistoryStore {
         // names the replacement file and its mtime says nothing about the
         // process being recorded. Never persist that mtime as proof.
         let trusted_binary_mtime = epoch.trusted_binary_mtime();
-        // GH #2183: this reads before it writes. A DEFERRED transaction must
+        // This reads before it writes. A DEFERRED transaction must
         // then upgrade, which SQLite refuses without the busy handler when
         // another process writes first, so a reconnect burst lost the epoch
         // and the live MCP's version stayed unknown. Take the lock up front.
@@ -3396,8 +3371,6 @@ mod tests {
         assert_eq!(store.counts("/repo").unwrap(), (1, 1));
     }
 
-    /// The transactional guarantee that replaces cas-9d92's split state: if the
-    /// row write fails, the watermark must not move.
     #[test]
     fn failed_batch_leaves_watermark_untouched() {
         let (_t, store) = store();
@@ -3855,7 +3828,6 @@ mod tests {
         assert!(git.last_error.is_none());
     }
 
-    // ── Query surface (EPIC cas-6212 / cas-7f40, M4) ────────────────────
 
     /// A commit with an explicit timestamp, so recency assertions are not at
     /// the mercy of when the suite runs.
@@ -4179,11 +4151,6 @@ mod tests {
         assert_eq!(hits.len(), 1);
     }
 
-    /// cas-3f65e: every worker's history daemon indexes the same repository
-    /// delta at boot, so all but the first re-send commits that are already
-    /// indexed. A commit's subject and body are fixed by its sha, so the FTS
-    /// row is left in place instead of deleted (a full-index scan, because
-    /// `sha` is UNINDEXED) and re-inserted.
     #[test]
     fn cas_3f65e_identical_reindex_leaves_the_fts_row_untouched() {
         let (_t, store) = store();
@@ -4219,9 +4186,9 @@ mod tests {
         assert_eq!(state.items_indexed, 2, "the watermark row still advances");
     }
 
-    /// cas-3f65e: commit_batch reads which shas exist before it writes. In a
+    /// Commit_batch reads which shas exist before it writes. In a
     /// DEFERRED transaction a foreign commit landing between that read and the
-    /// first write fails the upgrade at once with SQLITE_BUSY (cas-759f), so a
+    /// first write fails the upgrade at once with SQLITE_BUSY, so a
     /// boot-time history daemon lost its batch to any concurrent writer. The
     /// write lock is now taken first and waited for.
     #[test]
@@ -4409,10 +4376,6 @@ mod tests {
         assert_eq!(cov.total_commits, 2);
         assert_eq!(cov.high_confidence_linked, Some(1));
         assert_eq!(cov.coverage_pct, Some(50.0));
-        // M5 (cas-519f): the anchor edge is readable but `events` and
-        // `commit_links` are not, so the measurement is PARTIAL and says so.
-        // Reporting it as complete would let a store that can only see one of
-        // three edges publish a number that reads as the whole picture.
         let reason = cov.unmeasurable_reason.expect("partial measurement declared");
 
         assert_eq!(
@@ -4421,15 +4384,6 @@ mod tests {
         );
     }
 
-    /// GH #700 / cas-ba01: the anchor edge used to be a correlated
-    /// `EXISTS (SELECT 1 FROM tasks WHERE json_extract(...) = c.sha)`, which
-    /// evaluates `json_extract` once per (commit, task) pair. On the reporting
-    /// store — 8,509 commits and 4,465 tasks — that one query measured 77.6s,
-    /// and `cas doctor` spent 121s of its 126s inside this call.
-    ///
-    /// The budget is 1s for 4M pairs. The rewritten shape does this in
-    /// milliseconds, and the old one is measured below the assertion, so the
-    /// margin is against machine speed, not against the defect.
     #[test]
     fn provenance_coverage_stays_linear_in_tasks_not_commits_times_tasks() {
         let (_t, store) = store();
@@ -4520,9 +4474,6 @@ mod tests {
         assert_eq!(recent[0].pid, Some(42), "newest heartbeat wins the cap");
     }
 
-    /// GH #2183: a reconnected MCP starts while other factory processes
-    /// write. Its start epoch is its only version proof, so a write that
-    /// commits while the record is in flight must not discard it.
     #[test]
     fn record_epoch_survives_a_concurrent_writer_gh_2183() {
         let (temp, store) = store();
@@ -5389,10 +5340,6 @@ mod tests {
         assert_eq!(m.links[0].confidence, LinkConfidence::Medium);
     }
 
-    /// cas-5590: the daemon's 500-commit repair batch must not scan `tasks`
-    /// or the worker commit events once per commit. It holds the process's
-    /// shared connection, and per-SHA scans over the live store froze every
-    /// MCP call for ~40 s.
     #[test]
     fn a_repair_batch_reads_each_edge_once_not_once_per_commit_cas_5590() {
         let (_t, store) = store();
@@ -5647,9 +5594,6 @@ mod tests {
         );
     }
 
-    /// GH #695: a unit the provider refuses must leave the pending queue while
-    /// keeping the refusal, so the backlog can reach zero, the reason survives
-    /// for reporting, and an operator can re-arm it after the cause is fixed.
     #[test]
     fn quarantined_units_leave_pending_keep_their_reason_and_can_be_requeued() {
         let (_t, store) = store();

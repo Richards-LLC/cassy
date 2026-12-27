@@ -83,10 +83,6 @@ fn codex_spawn_requires_selected_account_cas_cba9() {
         .expect("consecutive calls resolve the same authenticated default");
 }
 
-/// cas-9ab7: parallel spawns refused for a missing default Codex home
-/// right after a single spawn succeeded. Their concurrent `codex login
-/// status` probes outlast the 2 s timeout, so no registry read confirms
-/// the account the single spawn took.
 #[cfg(unix)]
 #[test]
 fn parallel_codex_spawns_resolve_the_single_spawn_account_cas_9ab7() {

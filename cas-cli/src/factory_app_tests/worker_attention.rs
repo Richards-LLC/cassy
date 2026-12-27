@@ -132,8 +132,6 @@ fn lifecycle_recovery_missing_and_shutdown_recipient_route_to_operator() {
     assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
 }
 
-/// cas-1909: the ejection already returned the task and queued its prompt,
-/// but a retired owner never read it. The same relay now relaunches it.
 #[test]
 fn merge_queue_ejection_relaunches_a_retired_owner_cas_1909() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -230,9 +228,6 @@ fn merge_queue_ejection_relays_to_supervisor_and_worker_once_and_notes_task() {
         && row.prompt.contains(
             "Failing job: Fast Validation — CI tiers › Test release publication guards."
         )));
-    // cas-25ce replays cas-83c3/cas-5597: the first failed ejection returns
-    // the parked task Open to its own worker, which is woken to start it,
-    // with the failing job as the change request; no supervisor round-trip.
     assert!(
         rows.iter()
             .any(|row| row.target == "fast-jaguar-59" && row.prompt.contains("PR #556")
@@ -303,10 +298,6 @@ fn merge_queue_ejection_relays_to_supervisor_and_worker_once_and_notes_task() {
     assert!(paged.len() == 1 && paged[0].prompt.contains("cas-fc35"), "{paged:?}");
 }
 
-/// cas-f2ea: a task repaired by hand (an ejection note, no repair
-/// marker) is re-parked. GitHub still lists the old red run under a new
-/// queue exit; that is not a cycle. The next real failure is the first
-/// cycle, so the task returns Open instead of paging the operator.
 #[test]
 fn manual_repair_old_run_is_seen_and_the_next_failure_is_cycle_one_cas_f2ea() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "manual-repair")]);
@@ -335,9 +326,6 @@ fn manual_repair_old_run_is_seen_and_the_next_failure_is_cycle_one_cas_f2ea() {
     assert_eq!(operator(), 0, "the first real failure returns the task, it does not page");
 }
 
-/// cas-1909: a red required lane returns the parked task to the worker that
-/// delivered it with the failing run, no supervisor request_changes; a
-/// retired owner is relaunched under its own name first.
 #[test]
 fn red_pr_lane_returns_the_task_to_a_live_or_retired_owner_cas_1909() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);

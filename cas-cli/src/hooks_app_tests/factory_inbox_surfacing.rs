@@ -107,9 +107,6 @@ fn cas_1485_supervisor_hooks_never_render_a_closed_task_merge_relay() {
     }
 }
 
-/// cas-0660: a Director merge alert queued while a delivery waited must not
-/// reach the supervisor once the task left the states that alert describes
-/// (request_changes reopens it, a merge closes it). A live one still surfaces.
 #[test]
 fn cas_0660_a_withdrawn_director_merge_alert_is_not_surfaced() {
     let mut env = TestEnvGuard::temp_home();
@@ -159,8 +156,6 @@ fn cas_0660_a_withdrawn_director_merge_alert_is_not_surfaced() {
             } else {
                 crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
             };
-            // A stamped alert is an unclassified wake: the supervisor gets the
-            // one-line pointer naming its handle, not the body (cas-1a8e).
             let shown = surfaced.as_deref().is_some_and(|text| text.contains(token) || text.contains(&format!("msg {id})")));
             assert_eq!(shown, !(withdrawn && stamped), "withdrawn={withdrawn} stamped={stamped} boundary={tool_boundary}: {surfaced:?}");
             if withdrawn && stamped {
@@ -250,8 +245,6 @@ fn a_message_arriving_just_after_a_drain_surfaces_at_the_next_turn() {
     );
 }
 
-/// The GH #124 / cas-ceae storm guard at the handler level: a message the
-/// worker has already been shown must never be injected into a later turn.
 #[test]
 fn a_surfaced_message_does_not_repeat_on_the_next_turn() {
     let mut env = TestEnvGuard::temp_home();
@@ -323,10 +316,6 @@ fn supervisor_turn_surfaces_queued_mail() {
     );
 }
 
-/// cas-53a7: receipt mirroring is a production-path obligation, not merely a
-/// helper contract.  The hook surfaces this broadcast through the pane-name
-/// alias first; it must then retire the same row for the logical `supervisor`
-/// alias too, so the other inbox reader cannot re-inject it on a later turn.
 #[test]
 fn supervisor_turn_writes_receipts_for_every_inbox_alias() {
     let mut env = TestEnvGuard::temp_home();
@@ -377,9 +366,6 @@ fn supervisor_turn_without_mail_emits_initial_state_then_stays_quiet() {
     assert!(unchanged.is_empty(), "{unchanged}");
 }
 
-/// cas-131a: a meeting the operator names, typed in the pane, relayed from
-/// Commander or surfaced as Commander mail, starts a calendar lookup. Other
-/// operator input and worker mail about a demo do not.
 #[test]
 fn operator_meeting_mention_triggers_a_calendar_lookup() {
     let mut env = TestEnvGuard::temp_home();
@@ -535,7 +521,6 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
     assert!(entries.is_empty());
 }
 
-/// cas-b8f6: read-first turns recover mail even when UserPromptSubmit is absent.
 #[test]
 fn post_tool_read_recovers_mail_once_without_prompt_hook() {
     let mut env = TestEnvGuard::temp_home();
@@ -569,8 +554,6 @@ fn post_tool_read_recovers_mail_once_without_prompt_hook() {
     assert_receipted_for_every_alias(&store, &[WORKER.into()]);
 }
 
-/// cas-ef31: agy renders no PostToolUse context, so a tool boundary must leave
-/// mail queued for the turn-start hook instead of receipting it unseen.
 #[test]
 fn agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31() {
     let mut env = TestEnvGuard::temp_home();
@@ -726,11 +709,6 @@ fn post_tool_second_prompt_recovers_mail_and_skips_repeated_tools() {
     );
 }
 
-/// cas-b5e4 (GH #989): a peer reply reached a busy worker mid-turn and sat
-/// delivered while the worker reported "no answer" — turn-start surfacing had
-/// already run and the after-tool path ran at most once per turn. The next
-/// tool boundary must now put it in the worker's context, exactly once, and
-/// never replay the message that started the turn.
 #[test]
 fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
     let mut env = TestEnvGuard::temp_home();
@@ -813,8 +791,6 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
         "a surfaced message is delivered once"
     );
 
-    // GH #1924: mail committed after the drain's query but stamped in the
-    // drain's own millisecond leaves a signal equal to the reader's cursor.
     let late = store
         .enqueue_with_session("gold-fox", WORKER, "late: v2 columns are nullable", SESSION)
         .unwrap();
@@ -835,8 +811,6 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
     );
 }
 
-/// Stamp the worker's inbox signal with the tool-boundary cursor, as a
-/// producer whose clock read the drain's millisecond would (GH #1924).
 fn pin_inbox_signal_to_cursor(cas_root: &std::path::Path, hook: &HookInput) {
     use sha2::Digest;
     let key = format!("{:x}", sha2::Sha256::digest(hook.session_id.as_bytes()));
@@ -894,8 +868,6 @@ fn cas_27ad_first_hook_claim_ignores_queue_processing_timestamp() {
     assert!(store.poll_unseen_for_recipient(WORKER, Some(SESSION), 10).unwrap().is_empty());
 }
 
-/// The daemon's claim and Teams write for row `id`. cas-1f0c: the inbox gets
-/// a pointer to the row, never its body.
 fn claim_for_claude_teams(
     store: &SqlitePromptQueueStore,
     worker: &mut ClaudeTeamsWorkerDouble<'_>,
@@ -913,9 +885,6 @@ fn claim_for_claude_teams(
         ));
 }
 
-/// The daemon's successful Claude+teams handoff, in its real order: claim the
-/// row (cas-27ad), write the teams copy, record the post-handoff receipt and
-/// the delivered stage, then type the pointer wake (never the body, cas-cdf9).
 fn deliver_to_claude_worker(
     store: &SqlitePromptQueueStore,
     worker: &mut ClaudeTeamsWorkerDouble<'_>,
@@ -930,10 +899,6 @@ fn deliver_to_claude_worker(
     crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", Some(id))
 }
 
-/// cas-ad92 reproduction: the wake turn of a Claude worker carried no body.
-/// The claim hid the row from the turn-start hook and from `inbox_poll`, and
-/// the harness held the teams copy back, so the worker woke to "see inbox",
-/// polled "No unread messages", and got the body a turn later.
 #[test]
 fn a_pointer_wake_turn_carries_the_body_it_names() {
     let mut env = TestEnvGuard::temp_home();
@@ -957,17 +922,11 @@ fn a_pointer_wake_turn_carries_the_body_it_names() {
     assert_eq!(report.recipient_receipt, Some(cas_store::SurfacingSource::HookSurfaced));
     assert_eq!(report.wake, cas_store::ObservationStatus::Observed);
 
-    // The teams copy still renders at the next boundary. cas-1f0c: it is a
-    // pointer, and the hook marks it as already shown instead of repeating.
     let teammate_turn = worker.next_teammate_turn().unwrap();
     assert_eq!(teammate_turn.matches(body).count(), 0, "{teammate_turn}");
     assert!(teammate_turn.contains("already shown"), "{teammate_turn}");
 }
 
-/// cas-1f0c, contract v2 `ct2_p1_one_body_per_message_teams` (P1.4). One
-/// message reaches a Claude Teams recipient as exactly one body, whichever
-/// path shows it. Measured on the zen-viper-42 supervisor: 37 of 47 repeated
-/// ids arrived three times (pointer wake, hook body, teammate block).
 #[test]
 fn ct2_p1_one_body_per_message_teams() {
     let mut env = TestEnvGuard::temp_home();
@@ -987,15 +946,11 @@ fn ct2_p1_one_body_per_message_teams() {
     context.push_str(&worker.take_turn("continuing my work"));
     assert_eq!(context.matches(woken).count(), 1, "{context}");
 
-    // 2. Busy recipient: the wake is declined, a tool boundary shows the
-    // claimed row mid-turn (cas-b5ad), then the Teams copy renders.
-    // The count is over what the hooks actually output (cas-1f0c review).
     let busy = "Take (B), but keep the flag operator-only.";
     let mut context = worker.start_turn("working through cas-x");
     let id = store.enqueue_with_session("supervisor", WORKER, busy, SESSION).unwrap();
     claim_for_claude_teams(&store, &mut worker, id, busy);
     store.record_wake_gate_decline(id, "pane has not been silent long enough").unwrap();
-    // The daemon stamps the held Teams copy after the write (cas-a1ed).
     store.record_deferred_inbox(id, 0).unwrap();
     let mid_turn = worker.tool_call();
     assert_eq!(mid_turn.matches(busy).count(), 1, "{mid_turn}");
@@ -1018,10 +973,6 @@ fn ct2_p1_one_body_per_message_teams() {
     );
 }
 
-/// cas-1f0c, contract v2 `ct2_p1_wake_text_truthful` (P1.4). The wake says
-/// the body is shown once in the turn's `[incoming messages]` block unless it
-/// was already shown, and both halves hold; it never claims the body is not
-/// repeated.
 #[test]
 fn ct2_p1_wake_text_truthful() {
     let mut env = TestEnvGuard::temp_home();
@@ -1052,15 +1003,8 @@ fn ct2_p1_wake_text_truthful() {
     assert!(teammate_turn.contains(&format!("[already shown] Message #{id}")), "{teammate_turn}");
 }
 
-/// Claude Code keeps hook context whole only up to about this many
-/// characters, then shows a short preview (cas-1f0c review item 1).
 const CLAUDE_HOOK_CONTEXT_CAP: usize = 10_000;
 
-/// cas-1f0c review item 1: a body no hook can show whole is not "delivered"
-/// by a hook that showed a preview. Its Teams copy carries it in full, the
-/// wake turn says so without any part of it, the row stays unread until the
-/// teammate turn that carries it records it (cas-7bfa), and the agent reads
-/// the body exactly once.
 #[test]
 fn cas_1f0c_a_body_too_long_for_any_hook_reaches_the_agent_once_in_full() {
     let mut env = TestEnvGuard::temp_home();
@@ -1106,10 +1050,6 @@ fn cas_1f0c_a_body_too_long_for_any_hook_reaches_the_agent_once_in_full() {
     );
 }
 
-/// cas-1f0c review item 1: the turn-start block spends a budget that keeps
-/// it under Claude Code's hook cap. A blocker that does not fit stays unread
-/// (no `hook_surfaced` receipt), the block names it, and the next tool call
-/// shows it in full.
 #[test]
 fn cas_1f0c_turn_start_receipts_only_the_rows_it_renders_in_full() {
     let mut env = TestEnvGuard::temp_home();
@@ -1148,10 +1088,6 @@ fn cas_1f0c_turn_start_receipts_only_the_rows_it_renders_in_full() {
     );
 }
 
-/// cas-1f0c review item 2: the body path must not depend on the turn-start
-/// hook. When UserPromptSubmit never ran for a pointer-woken turn, or ran but
-/// its drain failed, the turn's tool call shows the row its pointer names,
-/// once; the Teams pointer that follows says it was already shown.
 #[test]
 fn cas_1f0c_a_pointer_turn_without_its_prompt_hook_gets_the_body_at_its_tool_call() {
     let mut env = TestEnvGuard::temp_home();
@@ -1185,9 +1121,6 @@ fn cas_1f0c_a_pointer_turn_without_its_prompt_hook_gets_the_body_at_its_tool_cal
     assert_eq!(turn.matches(body).count(), 1, "{turn}");
 }
 
-/// cas-1f0c review item 3: the wake promises the body or a reason. A named
-/// assignment that went stale while it waited is withheld and receipted, and
-/// the block now says so instead of ending in silence.
 #[test]
 fn cas_1f0c_a_wake_for_a_withdrawn_assignment_says_why_no_body_follows() {
     let mut env = TestEnvGuard::temp_home();
@@ -1208,9 +1141,6 @@ fn cas_1f0c_a_wake_for_a_withdrawn_assignment_says_why_no_body_follows() {
     assert!(turn.contains(&format!("[withdrawn] Message #{id}")), "{turn}");
 }
 
-/// cas-1f0c review item 3: a broadcast's read state is per recipient, so the
-/// `[already shown]` check reads this agent's own receipt. It used to compare
-/// the row's target (`all_workers`) with the agent's names and never matched.
 #[test]
 fn cas_1f0c_a_pointer_to_a_broadcast_already_shown_says_so() {
     let mut env = TestEnvGuard::temp_home();
@@ -1229,10 +1159,6 @@ fn cas_1f0c_a_pointer_to_a_broadcast_already_shown_says_so() {
     assert!(teammate_turn.contains(&format!("[already shown] Message #{id}")), "{teammate_turn}");
 }
 
-/// cas-1f0c review round 2, H1: once the time fallback has re-sent a row's
-/// full body to the Teams inbox, no hook renders that row again. A later
-/// wake turn notes it instead, the teammate turn carrying the body records
-/// it, and the agent reads the body once.
 #[test]
 fn cas_1f0c_after_the_time_fallback_no_hook_renders_the_row_again() {
     let mut env = TestEnvGuard::temp_home();
@@ -1266,9 +1192,6 @@ fn cas_1f0c_after_the_time_fallback_no_hook_renders_the_row_again() {
     );
 }
 
-/// cas-1f0c review round 2, H2: a broadcast pointer whose teammate turn made
-/// no tool call is not lost. The per-recipient fallback re-sends the body to
-/// this peer, and the agent reads it exactly once.
 #[test]
 fn cas_1f0c_a_broadcast_pointer_turn_without_a_tool_call_still_delivers_once() {
     let mut env = TestEnvGuard::temp_home();
@@ -1310,9 +1233,6 @@ fn cas_1f0c_a_broadcast_pointer_turn_without_a_tool_call_still_delivers_once() {
     );
 }
 
-/// cas-ad92 boundaries: an ordinary turn still leaves a claimed row to its
-/// transport (cas-27ad), and a wake line naming a row addressed to another
-/// recipient surfaces nothing.
 #[test]
 fn only_a_wake_naming_this_recipients_row_takes_the_claim() {
     let mut env = TestEnvGuard::temp_home();
@@ -1336,13 +1256,6 @@ fn only_a_wake_naming_this_recipients_row_takes_the_claim() {
     );
 }
 
-/// cas-b5ad reproduction (message 4184454): a worker in one long turn keeps
-/// its pane busy, so the daemon claims a supervisor decision for the Claude
-/// teams transport and every wake is declined ("pane has not been silent long
-/// enough"). Claude Code holds the teams copy until the turn ends. The claim
-/// hid the row from each tool boundary, so the worker finished the work, and
-/// sent its merge request, without ever seeing the decision. The next tool
-/// boundary after the claim must surface it, once.
 #[test]
 fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5ad() {
     let mut env = TestEnvGuard::temp_home();
@@ -1400,12 +1313,6 @@ fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5
     assert!(again.hook_specific_output.is_none(), "a surfaced message is delivered once");
 }
 
-/// GH #2062: a worker's blocker reached a supervisor mid tool call and stayed
-/// gated with no wake attempt for 342 s. The daemon's re-offer claims the
-/// row, which hides it from hooks, so a tool boundary inside that window
-/// found nothing and advanced its mail cursor past the row's only inbox
-/// signal. When the declined wake parked the row and released the claim,
-/// no later tool boundary looked again.
 #[test]
 fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_gh2062() {
     const SUPERVISOR: &str = "loyal-bear-96";
@@ -1470,13 +1377,6 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
     assert!(!serde_json::to_string(&again).unwrap().contains(blocker), "surfaced once");
 }
 
-/// cas-a1ed reproduction of message 4189912 (2026-10-15 22:08:30Z): the
-/// worker's turn began long before the decision, and by then more than 256 KiB
-/// of tool output followed the turn's first line. The tool-boundary check read
-/// only the transcript's last 256 KiB, found no turn, and fell back to a query
-/// that hides a row the daemon claimed. 23 of the worker's next 35 tool calls
-/// saw no turn; the decision surfaced at none of them, and the worker built
-/// the rejected design. The next tool boundary must show it, once.
 #[test]
 fn a_decision_to_a_worker_deep_in_a_long_turn_surfaces_at_its_next_tool_call_cas_a1ed() {
     let mut env = TestEnvGuard::temp_home();
@@ -1499,11 +1399,6 @@ fn a_decision_to_a_worker_deep_in_a_long_turn_surfaces_at_its_next_tool_call_cas
     assert!(worker.call_tool(16 * 1024).is_none(), "a surfaced message is shown once");
 }
 
-/// cas-a1ed reproduction of messages 4189870 and 4189924 (2026-10-15
-/// 22:00:45Z and 22:09:15Z): both were claimed mid-turn and their wakes
-/// declined. A background-command notification then started the worker's
-/// next turn without the Teams copies, and the tool-boundary query took only
-/// claims made after that turn began, so neither message ever surfaced.
 #[test]
 fn a_decision_claimed_before_the_current_turn_began_still_surfaces_cas_a1ed() {
     let mut env = TestEnvGuard::temp_home();
@@ -1529,11 +1424,6 @@ fn a_decision_claimed_before_the_current_turn_began_still_surfaces_cas_a1ed() {
     assert!(worker.call_tool(1024).is_none(), "each message is shown once");
 }
 
-/// cas-6ccb (GH #1215 §3.4): `inbox_poll` marks rows seen before its response
-/// is read, so a row polled mid-turn and not acted on was lost. A polled row
-/// the agent never acknowledged gets a reference at its next turn;
-/// a row it acknowledged with message_ack is not, and nothing is
-/// repeated inside the polling turn or after the one repeat.
 #[test]
 fn cas_afe0_polled_unacked_repeat_is_a_reference_and_an_acked_one_is_not_repeated() {
     let mut env = TestEnvGuard::temp_home();
@@ -1585,9 +1475,6 @@ fn cas_afe0_polled_unacked_repeat_is_a_reference_and_an_acked_one_is_not_repeate
     assert!(!after.contains(kept.trim()) && !after.contains("[not acknowledged]"), "once: {after}");
 }
 
-/// cas-6ccb: a Claude Teams member's next turn may be a teammate-message
-/// turn, which fires no UserPromptSubmit; its tool boundary shows the
-/// polled-but-unacked row once instead.
 #[test]
 fn cas_6ccb_a_teammate_turn_shows_a_polled_unacked_row_at_its_tool_boundary() {
     let mut env = TestEnvGuard::temp_home();
@@ -1613,10 +1500,6 @@ fn cas_6ccb_a_teammate_turn_shows_a_polled_unacked_row_at_its_tool_boundary() {
     assert!(!worker.take_turn("continuing my work").contains(kept));
 }
 
-/// cas-6ccb review: the repeat does not wait for new mail. A turn no prompt
-/// hook served (a teammate-message turn) shows the polled-but-unacked row at
-/// its first tool call even when nothing new was enqueued; the next tool call
-/// and the next turn do not repeat it.
 #[test]
 fn cas_6ccb_the_repeat_runs_once_per_turn_without_new_mail() {
     let mut env = TestEnvGuard::temp_home();
@@ -1641,8 +1524,6 @@ fn cas_6ccb_the_repeat_runs_once_per_turn_without_new_mail() {
     assert!(!worker.take_turn("continuing my work").contains(kept));
 }
 
-/// cas-6ccb review: a polled row that this turn's pointer also names gets one
-/// note. Its recovery reference is not also labelled "[already shown]".
 #[test]
 fn cas_6ccb_a_repeat_named_by_the_turn_pointer_gets_one_note() {
     let mut env = TestEnvGuard::temp_home();
@@ -1666,9 +1547,6 @@ fn cas_6ccb_a_repeat_named_by_the_turn_pointer_gets_one_note() {
     assert!(!woken.contains(&format!("[already shown] Message #{id}")), "{woken}");
 }
 
-/// cas-bf890 (GH #1215 §3): write one CAS-stamped digest notice for
-/// `target`, as the abandonment producer did for an ended recipient before
-/// cas-7aca made those notices state. Stored rows keep this kind.
 fn insert_digest_notice(temp: &TempDir, target: &str, n: usize) -> i64 {
     let conn = rusqlite::Connection::open(temp.path().join("cas.db")).unwrap();
     conn.execute(
@@ -1690,9 +1568,6 @@ fn insert_digest_notice(temp: &TempDir, target: &str, n: usize) -> i64 {
     conn.last_insert_rowid()
 }
 
-/// cas-bf890 acceptance 1: two peer messages and fifteen system notices
-/// reach the supervisor as one turn's block. The peer messages come first, in
-/// full and labelled as peer traffic; the notices are one digest row.
 #[test]
 fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
     let mut env = TestEnvGuard::temp_home();
@@ -1732,7 +1607,6 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
         repo: "github.com/acme/gabber-studio".into(),
         in_reply_to: Some("pm-1".into()),
         kind: None,
-        // A reply from another project of the same user (cas-2a5a).
         scope: crate::cloud::peer_mailbox::PeerScope::User,
         user: None,
     });
@@ -1767,14 +1641,6 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
     assert!(!again.contains("[digest]"), "{again}");
 }
 
-/// cas-757f, the Dec 8 replay: a worker's quiet note to the supervisor
-/// (message 4313543) surfaced at no turn and was quarantined after 24 h. It
-/// now reaches the supervisor's next turn start in the digest, once.
-/// cas-c2d5c: so does a non-quiet `kind=status` message (4313895, 4316973),
-/// which stores as state and also aged to quarantine unseen. A quiet reply
-/// framed by a `[CAS reply: …]` header is digested the same way. GH #2949: a
-/// status whose `need:` asks the supervisor to act now wakes it instead, so
-/// the digested status is routine progress.
 #[test]
 fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
     let mut env = TestEnvGuard::temp_home();
@@ -1852,9 +1718,6 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
     );
 }
 
-/// cas-c2d5c: fifty agent notes with long summaries are all named, and the
-/// digest line spends the hook body budget a later drain in the same hook
-/// shares, so that drain cannot push the output past the allowance.
 #[test]
 fn cas_c2d5c_a_long_agent_backlog_names_every_id_within_the_body_budget() {
     use crate::hooks::handlers::handlers_middle::factory_inbox::{
@@ -1908,8 +1771,6 @@ fn cas_c2d5c_a_long_agent_backlog_names_every_id_within_the_body_budget() {
     assert!(total <= cas_store::HOOK_SURFACE_BUDGET_CHARS + HOOK_MAIL_NOTES_RESERVE_CHARS, "{total}");
 }
 
-/// cas-bf890: an operator message is top-priority traffic too, rendered first
-/// and in full ahead of ordinary rows.
 #[test]
 fn cas_bf890_operator_message_leads_ordinary_rows_with_its_label() {
     let mut env = TestEnvGuard::temp_home();
@@ -1943,9 +1804,6 @@ fn cas_bf890_operator_message_leads_ordinary_rows_with_its_label() {
     assert!(!context.contains("[digest]"), "no digest row without notices: {context}");
 }
 
-/// cas-062b: Daniel's Commander message reached the supervisor only with his
-/// newer pane prompt, which was answered first. The turn-start block names
-/// the operator rows sent before the typed prompt, in send order.
 #[test]
 fn cas_062b_commander_messages_sent_before_a_typed_prompt_come_first() {
     let mut env = TestEnvGuard::temp_home();

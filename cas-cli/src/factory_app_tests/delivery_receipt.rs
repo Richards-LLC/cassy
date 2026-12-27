@@ -2,17 +2,6 @@
 
 use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 
-/// cas-5255 (GH #719): transport delivery must leave an explicit poll
-/// recovery path, and that poll must then claim the row.
-///
-/// A transport receipt is provisional because the daemon cannot prove that
-/// the harness surfaced the body. `inbox_poll` is the stronger claim and
-/// replaces that receipt atomically, preventing both silent loss and the
-/// old redelivery burst.
-///
-/// This pins the pairing at the daemon's own helper, so a future refactor
-/// that drops the receipt write from a success arm fails here rather than
-/// in production three releases later.
 #[test]
 fn cas_27ad_stale_transport_snapshot_loses_to_hook_or_poll() {
     use cas_store::PromptQueueStore;
@@ -35,10 +24,6 @@ fn cas_27ad_stale_transport_snapshot_loses_to_hook_or_poll() {
     }
 }
 
-/// cas-e8df: a frame that claims verification without the hub's device
-/// principal, or that was never verified, lands as an Unattributed row with
-/// `verified: false` and renders `unverified:` — client labels never
-/// define identity.
 #[test]
 fn unverified_commander_messages_are_unattributed_and_render_unverified() {
     let temp = tempfile::TempDir::new().unwrap();

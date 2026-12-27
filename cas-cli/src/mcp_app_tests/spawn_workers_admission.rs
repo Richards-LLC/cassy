@@ -67,10 +67,6 @@ async fn isolated_spawn_retries_generated_branch_collisions_before_binding_cas_b
     assert_eq!(queue.peek(10).unwrap().len(), 1, "explicit refusal creates no second queue row");
 }
 
-/// Communication contract v2, P3.7 (cas-ee68): a spawn brief is stored on
-/// the pre-assigned task before the worker is queued, and the receipt
-/// says so. A brief without a task is refused, since nothing would carry
-/// it to the worker before task start.
 #[tokio::test]
 async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
     use cas_types::Task;
@@ -185,8 +181,6 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
     }
 }
 
-/// cas-fc54: staffing production work the worker guards refuse warns on spawn, create,
-/// assignment and transfer, and is never refused. Ordinary work and prohibitions stay quiet.
 #[tokio::test]
 async fn staffing_privileged_production_work_warns_the_supervisor() {
     use cas_types::{Agent, AgentRole, Task};
@@ -260,9 +254,6 @@ async fn staffing_privileged_production_work_warns_the_supervisor() {
     assert!(!warns(own), "a supervisor may own privileged work");
 }
 
-/// GH #257: spawning is another planning write moment. Its ordinary queue
-/// receipt must carry a matching project memory, not require a separate
-/// pull/search after the worker request was already made.
 #[tokio::test]
 async fn spawn_response_surfaces_related_recall_for_active_epic_cas_0efb() {
     use cas_types::{Entry, Task, TaskType};

@@ -471,8 +471,6 @@ fn latest_call_requests_checkpoint_then_recycles_same_task_cas_8d7a() {
     }
 }
 
-/// cas-f030: a fixed 200,000-token limit checkpointed 1M-window workers at
-/// 20%, and each restart crossed it again within the hour (23 nudges on one task).
 #[test]
 fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_cas_f030() {
     let mut env = TestEnvGuard::temp_home();
@@ -492,9 +490,6 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
         crate::store::open_prompt_queue_store(&root).unwrap()
             .peek_for_targets(&[&name], Some("lifecycle-factory"), 100).unwrap()
     };
-    // A confirmed clear keeps the agent ID and moves the Claude session, whose
-    // statusline reports the 1M model window. Claude compacts in the 400,000
-    // its launch pins, so the limit stops at 80% of that (cas-36ded6aa).
     worker.cc_session_id = Some("claude-session-cleared".into());
     crate::store::open_agent_store(&root).unwrap().update(&worker).unwrap();
     crate::supervisor_auto_clear::record_harness_window(&root, "claude-session-cleared", 1_000_000);

@@ -156,10 +156,6 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     assert_eq!(sample["worker_slots"], 0, "two workers fill the project's limit of 2");
 }
 
-/// cas-2f10: Dec 16 the crown holder filled 8/8 workers while its own peer on
-/// prowl sat at 0 workers for 149 minutes, and nothing told it. It hears once
-/// per idle episode, only while work this project can staff waits, and default
-/// status keeps the split hint however many stale peers follow it.
 #[tokio::test(flavor = "multi_thread")]
 async fn crown_holder_hears_once_per_idle_peer_episode_cas_2f10() {
     use rmcp::handler::server::wrapper::Parameters;
@@ -524,8 +520,6 @@ async fn accepted_route_releases_local_dispatch_when_peer_departs() {
     }
 }
 
-/// cas-db5c: a parked task whose accepted route points at a receiver last seen days ago.
-/// The spawn must refuse naming that receiver and its age, not echo the old route as live.
 #[tokio::test(flavor = "multi_thread")]
 async fn spawn_on_parked_task_refuses_a_route_whose_receiver_is_gone_cas_db5c() {
     let server = MockServer::start().await;

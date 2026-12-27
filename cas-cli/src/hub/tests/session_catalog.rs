@@ -3,9 +3,6 @@ use super::*;
 #[path = "../../../tests/hub_cross_layer/session_registration.rs"]
 mod registration;
 
-/// cas-64fb9: the browser that launched a session reports how long its dialog
-/// stayed open; the launch scope gates it and the body is two bounded numbers
-/// and the session's name.
 #[tokio::test]
 async fn launch_timing_report_needs_the_launch_scope_and_a_bounded_body() {
     use chrono::Utc;
@@ -62,8 +59,6 @@ async fn launch_timing_report_needs_the_launch_scope_and_a_bounded_body() {
     assert_eq!(status(None, report("swift-fox-3", 1, 2)).await.status(), StatusCode::UNAUTHORIZED);
 }
 
-/// cas-3786: Commander's model picker reads the session's own harness list with
-/// pane:read, and a source that stops reading keeps the earlier list.
 #[tokio::test]
 async fn session_models_route_serves_pane_read_and_keeps_the_last_list_cas_3786() {
     use chrono::Utc;
@@ -465,9 +460,6 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
     );
 }
 
-/// cas-7103: the catalog lists every live supervisor-led session, even before
-/// it has spawned workers; a worker-only row is never listed (cas-f285 retired
-/// the `workers=1` switch, which is now ignored).
 #[tokio::test]
 async fn sessions_catalog_lists_live_supervisors_with_empty_rosters() {
     let mut metadata = factory_test_host().create_metadata(
@@ -573,12 +565,6 @@ async fn sessions_catalog_lists_live_supervisors_with_empty_rosters() {
     );
 }
 
-/// cas-e335 regression: the read model holds each listed project's registry
-/// open across catalog passes and releases it once the project is gone.
-/// Before the fix every pass opened `<project>/.cas/cas.db` and the last store
-/// drop closed it again, once a second; a close racing the next pass's open of
-/// the same file deadlocked SQLite on macOS. (`shared_db` now also owns every
-/// close; this pin keeps the hub's registries out of its idle sweeps.)
 #[test]
 fn e335_catalog_passes_keep_listed_registries_open() {
     use crate::store::init_cas_dir;
@@ -731,11 +717,6 @@ async fn launch_refuses_a_gateway_route_without_a_ready_hub_and_launches_nothing
     }
 }
 
-/// cas-2c559: `/v1/projects` needs only machine:read, but a live session's
-/// project (cas-0273) is session data. A pairing that can only see machines
-/// must not learn the folder of a running session in an unregistered project;
-/// one that can read sessions sees it. The folder is not a git checkout, so it
-/// is listed through the non-git fallback (its canonical path).
 #[tokio::test]
 async fn projects_list_live_session_folders_only_to_pairings_that_read_sessions_cas_2c559() {
     use chrono::Utc;
@@ -829,7 +810,6 @@ fn idle_minute_of_catalog_and_status_reads_spawns_no_git() {
     assert!(gits.is_empty(), "{gits}");
 }
 
-/// cas-8125: the catalog never borrows another session's, worker's, or hub's version.
 #[test]
 fn supervisor_mcp_versions_stay_bound_to_the_live_session_cas_8125() {
     use crate::factory_binary_skew::{ServerVersion, Snapshot};

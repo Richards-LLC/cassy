@@ -418,8 +418,6 @@ fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_fai
         .unwrap()
     };
 
-    // Negative control (cas-6093): uninstalled user-optional builtins must not be
-    // recorded on a non-frontend repo, while user-installed builtins remain recorded.
     for (session_id, expected_user_visible) in [
         ("sess-claude", 1),
         ("sess-codex", 1),

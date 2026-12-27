@@ -4,8 +4,6 @@ use crate::hooks::{HookInput, handle_session_end, handle_session_start};
 use crate::store::open_agent_store;
 use crate::types::{Agent, AgentRole};
 
-/// GH #2519: an older supervisor's receipt was never claimed when the live
-/// predecessor exits. The successor's SessionStart leads with the newest exit.
 #[test]
 fn successor_startup_leads_with_the_newest_supervisor_receipt() {
     let mut env = super::fixtures::home_env();
@@ -278,10 +276,6 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
     }
 }
 
-/// cas-8069: end-to-end supervisor restart continuity across hooks — each open
-/// ask appears once in the successor digest, closes on an ordinary reply
-/// without explicit `reply_to`, preserves no-replay on same-session hops, and
-/// keeps the newest ID and timestamp when an older unread row is retargeted.
 #[test]
 fn cas_8069_successor_digest_carries_open_ask_once_closes_on_ordinary_reply_and_keeps_newest_retarget() {
     let mut env = super::fixtures::home_env();

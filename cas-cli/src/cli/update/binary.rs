@@ -282,8 +282,6 @@ pub(super) fn post_swap_first_launch_ms() -> anyhow::Result<u64> {
     Ok(0)
 }
 
-/// cas-cef2 (GH #1242): running factory sessions as `(name, pinned)`, where
-/// `pinned` means the daemon pinned its own executable for provisioning.
 fn running_factory_sessions() -> Vec<(String, bool)> {
     crate::ui::factory::SessionManager::new()
         .list_sessions_read_only()
@@ -359,9 +357,6 @@ pub(super) fn perform_update(
         confirm_install(current_version, &target_version)?;
     }
 
-    // Perform the update. A run that asked first shows its download on the
-    // phase line (cas-70a8): self_update's own bar ended without a newline,
-    // so the phase result landed on the same line.
     let status = {
         let _download = live::during_open_phase(format!("downloading Cassy {target_version}"));
         updater.update()
@@ -385,8 +380,6 @@ pub(super) fn perform_update(
     let mut post_install_refresh = None;
     let mut pending_post_swap = None;
     if matches!(&status, Status::Updated(_)) && !cli.json {
-        // cas-0aa5: the child draws its own phase on this terminal, so it
-        // runs after the binary phase has drawn its result line.
         pending_post_swap = Some(PendingPostSwap {
             installed_binary: installed_binary.clone(),
             installed_version: match &status {
@@ -407,9 +400,6 @@ pub(super) fn perform_update(
         ) {
             Ok(receipt) => post_install_refresh = Some(receipt),
             Err(error) => {
-                // The binary IS updated, but the phases that make the update
-                // take effect did not run. Say so and fail: a partial update
-                // must never read as converged to a script (cas-91ba).
                 let reason = format!("{error:#}");
                 if cli.json {
                     let receipt = error
@@ -527,13 +517,9 @@ pub(super) fn update_interactivity(
 ) -> UpdateInteractivity {
     let silent = cli.json || !stdin_is_terminal;
     let no_confirm = args.yes || silent;
-    // cas-0aa5 / cas-70a8: the phase line says what self_update's chatter
-    // said, and the confirmation is CAS's own (`confirm_install`), so the
-    // release check never prints.
     UpdateInteractivity {
         no_confirm,
         show_output: false,
-        // cas-70a8 QA F01: the phase line shows the download instead.
         show_download_progress: false,
     }
 }

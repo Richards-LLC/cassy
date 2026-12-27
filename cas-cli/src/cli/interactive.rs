@@ -107,10 +107,6 @@ pub(crate) fn select_from(
         let mut input = String::new();
         let bytes = reader.read_line(&mut input)?;
 
-        // `read_line` returns Ok(0) on EOF without setting an error. Without
-        // this guard, a closed/EOF'd stdin causes an infinite loop that spins
-        // at 100% CPU, re-printing the prompt and re-reading EOF forever.
-        // Seen in production: `cas init` hang with 0-byte log file (cas-bf06).
         if bytes == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -496,9 +492,6 @@ mod tests {
         }
     }
 
-    /// EOF on stdin must NOT cause `select` to loop forever (cas-bf06).
-    /// Prior to this fix, a closed stdin spun at 100% CPU writing
-    /// "Invalid selection, please try again." in a tight loop.
     #[test]
     fn select_returns_error_on_eof() {
         let mut reader: Cursor<&[u8]> = Cursor::new(b"");
@@ -525,9 +518,6 @@ mod tests {
         assert_eq!(result, 1);
     }
 
-    /// Invalid input retries, but a follow-up EOF terminates instead of spinning.
-    /// This is the regression test for cas-bf06: even if the user types
-    /// garbage first, an EOF after that must still cause a bounded exit.
     #[test]
     fn select_bounded_on_eof_after_invalid_input() {
         // First a non-numeric line, then EOF.

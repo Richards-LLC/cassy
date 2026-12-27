@@ -467,8 +467,8 @@ impl CasCore {
         std::fs::create_dir_all(path.parent().expect("prompt directory"))
             .and_then(|()| std::fs::write(&path, &prompt))
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-        let record = super::premerge_verification::automatic::independent_review_id(&task)
-            .map(|review| format!(" Name this exact tip and criteria with dispatch_id={review}; that prepares and publishes no merge."))
+        let record = super::premerge_verification::automatic::independent_review_id(&self.cas_root, &task).map_err(refuse)?
+            .map(|review| format!(" Name this exact delivery with dispatch_id={review}; that prepares and publishes no merge."))
             .unwrap_or_default();
         Ok(Self::success(format!(
             "Independent review prompt for {id}: {}\nIt is the wording for a Claude reviewer; give it unchanged, e.g. `claude -p --allowedTools Read,Grep,Glob,Bash < {}`. It returns the verdict as JSON. Record a rejection with verification action=add, coverage and approach included, before request_changes.{record}",
@@ -1316,7 +1316,7 @@ impl CasCore {
                 let refuse = |error: String| Self::error(ErrorCode::INVALID_PARAMS, format!("Independent rejection refused: {error}"));
                 let current = cas_store::SqliteTaskStore::stored_task(&tx, &req.task_id).map_err(|error| refuse(error.to_string()))?;
                 let latest = cas_store::get_latest_verification_dispatch_with_conn(&tx, &req.task_id).map_err(|error| refuse(error.to_string()))?;
-                if super::premerge_verification::automatic::independent_review_id(&current).as_ref() != Some(&review.id)
+                if current.updated_at != task.updated_at
                     || latest.is_some_and(|dispatch| dispatch.state != cas_types::VerificationDispatchState::Invalidated)
                 {
                     return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-186",
@@ -1631,6 +1631,11 @@ impl CasCore {
                 message: Cow::from(format!("Failed to commit verification transaction: {e}")),
                 data: None,
             })?;
+            if let Some(review) = unrecorded.as_ref()
+                && let Err(error) = super::premerge_verification::review_scope::record_independent(self, &task, &review.id, &proof_dispatch)
+            {
+                tracing::warn!(task_id = %task.id, %error, "independent review scope not recorded; an identical retry records it");
+            }
             crate::tools::service::mutation_receipt::verification_add_committed(
                 &req.task_id,
                 &verification.id,
@@ -2004,10 +2009,10 @@ impl CasCore {
         use crate::tools::core::task::lifecycle::repository_proof::capture_parked_delivery_proof;
         let refuse = |error: String| Self::error(ErrorCode::INVALID_PARAMS,
             crate::gates::tag("G-186", format!("Independent rejection refused: {error}")));
-        let parked = automatic::independent_review_id(task)
+        let parked = automatic::independent_review_id(&self.cas_root, task).map_err(&refuse)?
             .ok_or_else(|| refuse(format!("INDEPENDENT_REVIEW_STALE: task {} is {}, not a parked delivery", task.id, task.status)))?;
         if parked != review {
-            return Err(refuse(format!("INDEPENDENT_REVIEW_STALE: {review} reviewed another tip or other criteria than {parked}; review the parked delivery again")));
+            return Err(refuse(format!("INDEPENDENT_REVIEW_STALE: {review} reviewed another tip, delivery cycle or context than {parked}; review the parked delivery again")));
         }
         if let Some(latest) = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id)
             .map_err(|error| refuse(error.to_string()))?
@@ -2019,19 +2024,47 @@ impl CasCore {
             };
         }
         let (repo, target) = crate::qa_batch::task_context(&self.cas_root, task).map_err(&refuse)?;
+        self.require_live_unmerged_delivery(task, &repo, &target).map_err(&refuse)?;
         let proof = capture_parked_delivery_proof(&repo, task, Some(&target))
-            .map_err(|error| refuse(format!("INDEPENDENT_REVIEW_STALE: {error}")))?;
+            .map_err(|error| refuse(format!("INDEPENDENT_REVIEW_TIP_MOVED: {error}")))?;
         if Some(&proof.head_commit) != task.deliverables.factory_branch_anchor.as_ref() {
             return Err(refuse(format!("the delivery is already on {target}; record the verdict without a dispatch_id")));
         }
         let boundary = cycle::boundary(&self.cas_root, task, proof).map_err(&refuse)?;
-        let mut dispatch = automatic::unrecorded_dispatch(task);
+        let mut dispatch = automatic::unrecorded_dispatch(task, parked);
         dispatch.receipt_id = boundary.receipt_id;
         dispatch.repository = boundary.repository;
         dispatch.requester_agent_id = caller.id.clone();
         dispatch.owner_agent_id = caller.id.clone();
         dispatch.deadline_at += chrono::Duration::minutes(10);
         Ok(dispatch)
+    }
+
+    /// Origin, not a cached ref, says whether the parked tip is still what was
+    /// pushed and whether its target already carries it.
+    fn require_live_unmerged_delivery(&self, task: &Task, repo: &std::path::Path, target: &str) -> Result<(), String> {
+        let delivered = &task.deliverables;
+        let anchor = delivered.factory_branch_anchor.as_deref().ok_or("the delivery has no parked tip")?;
+        let git = crate::worktree::GitOperations::new(repo.to_path_buf());
+        let local = task.delivery_mode == cas_types::DeliveryMode::LocalMerge;
+        let published = if local { None } else {
+            git.fetch_merge_target(target).map_err(|error| format!("could not refresh origin/{target}: {error}; retry once origin is reachable"))?
+        };
+        if delivered.green_merge_commit.is_some() || delivered.delivery_pr_merge_commit.is_some()
+            || published.is_some_and(|tip| git.is_ancestor(anchor, &tip))
+            || git.target_tip_containing(target, &[anchor]).is_some()
+        {
+            return Err(format!("INDEPENDENT_REVIEW_MERGED: the delivery is already on {target}; record the verdict without a dispatch_id, or return it with request_changes"));
+        }
+        if !local && git.has_origin_remote() {
+            let branch = delivered.parked_branch.as_deref().ok_or("the delivery has no parked branch")?;
+            let live = super::worktree_ops::requested_merge_source_tip(repo, branch, true)
+                .map_err(|error| error.message.to_string())?;
+            if live.as_deref() != Some(anchor) {
+                return Err(format!("INDEPENDENT_REVIEW_TIP_MOVED: origin/{branch} is at {}, not the reviewed {anchor}", live.as_deref().unwrap_or("no commit")));
+            }
+        }
+        Ok(())
     }
 
     // gate[N-13 notice]: Supervisor recovery re-dispatch

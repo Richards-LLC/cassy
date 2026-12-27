@@ -275,18 +275,15 @@ enum Closer {
 /// override.
 #[cfg(unix)]
 async fn close_finished_epic(child_on_main: bool, declared: Option<bool>) -> HandlerClose {
-    close_finished_epic_with_spec(child_on_main, declared, &[], Closer::Epic, false, None).await
+    close_finished_epic_by(child_on_main, declared, Closer::Epic, false, None).await
 }
 
-/// `close_finished_epic` with a live spec linked to the epic, one acceptance
-/// criterion per entry of `spec_criteria`. `main_ci` puts the repository on
-/// GitHub without a merge queue, moves main past the child's landing commit,
-/// and answers check-runs for `[landing, moved tip]`.
+/// `main_ci` puts the repository on GitHub without a merge queue, moves main
+/// past the child's landing commit, and answers check-runs for `[landing, moved tip]`.
 #[cfg(unix)]
-async fn close_finished_epic_with_spec(
+async fn close_finished_epic_by(
     child_on_main: bool,
     declared: Option<bool>,
-    spec_criteria: &[&str],
     closer: Closer,
     verified: bool,
     main_ci: Option<[&str; 2]>,
@@ -400,15 +397,6 @@ esac
         });
     }
     store.add(&epic).unwrap();
-    if !spec_criteria.is_empty() {
-        use cas_store::{SpecStore, SqliteSpecStore};
-        let specs = SqliteSpecStore::open(&cas_dir).unwrap();
-        specs.init().unwrap();
-        let mut spec = cas_types::Spec::epic("spec-0001".into(), "naming spec".into());
-        spec.task_id = Some(epic.id.clone());
-        spec.acceptance_criteria = spec_criteria.iter().map(ToString::to_string).collect();
-        specs.add(&spec).unwrap();
-    }
     let mut child = Task {
         id: "cas-7f60-child".to_string(),
         title: "shipped child".to_string(),
@@ -552,7 +540,7 @@ async fn epic_ci_binds_to_where_children_landed_not_moving_main_cas_c46f() {
         ("nothing green yet", &pending, &pending, false),
     ] {
         let ci = Some([landing.as_str(), tip.as_str()]);
-        let run = close_finished_epic_with_spec(true, None, &[], Closer::Epic, false, ci).await;
+        let run = close_finished_epic_by(true, None, Closer::Epic, false, ci).await;
         assert_eq!(run.task.status == TaskStatus::Closed, closes, "{case}: {}", run.text);
         assert_eq!(run.is_error, !closes, "{case}: {}", run.text);
         if !closes {
@@ -868,25 +856,11 @@ esac
     }
 }
 
-/// GH #2377: spec criteria no delivered child or supervisor ruling names warn
-/// in the close response; the epic still closes.
-#[cfg(unix)]
-#[tokio::test]
-async fn unbound_spec_criteria_warn_and_the_epic_still_closes_gh_2377() {
-    let run = close_finished_epic_with_spec(true, None, &["code uses the new names", "events are normalized"], Closer::Epic, false, None).await;
-    assert!(!run.is_error, "{}", run.text);
-    assert_eq!(run.task.status, TaskStatus::Closed, "{}", run.text);
-    for needle in ["G-175", "SC1", "SC2"] {
-        assert!(run.text.contains(needle), "{needle}: {}", run.text);
-    }
-    assert!(run.task.notes.contains("G-175"), "{}", run.task.notes);
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn closing_the_last_child_closes_its_epic_cas_fe25() {
     for closer in [Closer::LastChild, Closer::LastChildInVerifier] {
-        let run = close_finished_epic_with_spec(true, None, &[], closer, false, None).await;
+        let run = close_finished_epic_by(true, None, closer, false, None).await;
         assert_eq!(run.task.status, TaskStatus::Closed, "{}", run.text);
         assert!(run.notices.is_empty(), "{:?}", run.notices);
     }
@@ -895,7 +869,7 @@ async fn closing_the_last_child_closes_its_epic_cas_fe25() {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_approved_epic_verdict_closes_the_epic_without_another_call_cas_fe25() {
-    let run = close_finished_epic_with_spec(true, None, &[], Closer::LastChild, true, None).await;
+    let run = close_finished_epic_by(true, None, Closer::LastChild, true, None).await;
     assert!(run.closed_on_verdict, "{}", run.text);
     assert_eq!(run.task.status, TaskStatus::Closed, "{}", run.text);
 }
@@ -903,7 +877,7 @@ async fn an_approved_epic_verdict_closes_the_epic_without_another_call_cas_fe25(
 #[cfg(unix)]
 #[tokio::test]
 async fn a_real_gap_keeps_the_epic_open_and_is_named_once_cas_fe25() {
-    let run = close_finished_epic_with_spec(false, None, &[], Closer::LastChild, false, None).await;
+    let run = close_finished_epic_by(false, None, Closer::LastChild, false, None).await;
     assert_ne!(run.task.status, TaskStatus::Closed, "{}", run.text);
     assert_eq!(run.notices.len(), 1, "{:?}", run.notices);
     assert!(run.notices[0].contains("cas-7f60-child"), "{}", run.notices[0]);

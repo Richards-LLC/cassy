@@ -289,59 +289,6 @@ pub(super) fn epic_assembly_proof_instruction(epic_id: &str) -> String {
     )
 }
 
-/// The Git range the snapshot-approval gate measures for one close.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct SnapshotGateRange {
-    pub(super) base: Option<String>,
-    pub(super) tip: Option<String>,
-}
-
-/// cas-f0a6: choose the range whose snapshot changes this task must approve.
-///
-/// The task's attributed delivery range is authoritative when it exists.
-/// Without one, the gate must still measure only what the delivered tip
-/// itself adds to the target: `merge-base(tip, target)..tip`, against the
-/// refreshed `origin/<target>` when present. The old fallback paired the
-/// delivered tip with `merge-base(checkout HEAD, target)`, which for a
-/// supervisor closing a merged anchor diffed the target's newer snapshots
-/// backwards onto the old anchor, and against a stale local `main` swept in
-/// a thousand unrelated commits; with no attributed paths the gate then
-/// demanded approval for every snapshot in that range. A merged tip adds
-/// nothing beyond the target, so it has nothing unattributed to approve.
-///
-/// No diff is attributed (`None`, gate skipped) when the close has no
-/// delivery of its own: a no-code task declares that it delivers no code,
-/// and a close with no commit receipt, no merged anchor and no worker
-/// checkout would otherwise measure whatever the closing checkout's HEAD
-/// happens to carry (for example a supervisor on the epic branch closing an
-/// ops chore whose target is `main`).
-pub(super) fn snapshot_gate_range(
-    repo: &std::path::Path,
-    target_branch: &str,
-    attributed_base: Option<&str>,
-    delivered_tip: Option<&str>,
-    no_code: bool,
-    tip_is_task_delivery: bool,
-) -> Option<SnapshotGateRange> {
-    if no_code || !tip_is_task_delivery {
-        return None;
-    }
-    if let Some(base) = attributed_base {
-        return Some(SnapshotGateRange {
-            base: Some(base.to_string()),
-            tip: delivered_tip.map(str::to_string),
-        });
-    }
-    let base = delivered_tip.and_then(|tip| {
-        let target = preferred_diff_target_ref(repo, target_branch);
-        git_merge_base(repo, tip, &target)
-    });
-    Some(SnapshotGateRange {
-        base,
-        tip: delivered_tip.map(str::to_string),
-    })
-}
-
 pub(super) fn close_delivered_tip(
     repo: &std::path::Path,
     receipt: Option<&str>,

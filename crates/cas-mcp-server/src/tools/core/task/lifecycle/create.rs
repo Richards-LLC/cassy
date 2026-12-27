@@ -55,56 +55,15 @@ const GENERIC_TITLE_SIMILARITY_THRESHOLD: f64 = 0.95;
 const DUPLICATE_DESCRIPTION_SIMILARITY_THRESHOLD: f64 = 0.2;
 const MIN_SHARED_DISTINCTIVE_IDENTIFIERS: usize = 2;
 
-// gate[G-130 create]: User-facing task demo statement required
-// gate-audit[supervisor_override]: bypass G-130 The create/proposal producer tags an accepted missing-demo waiver.
-// gate-audit[is_supervisor]: input Authenticated role; supervisor waiver is tagged G-130 by the accepting create producer.
-// gate-audit[accepted_by]: cas_task_create_with_delivery_mode,cas_task_proposal_create_with_delivery_mode
-pub(crate) fn validate_demo_statement_requirement(
-    task_type: TaskType,
-    labels: &[String],
-    demo_statement: Option<&str>,
-    supervisor_override: bool,
-    is_supervisor: bool,
-    user_facing_labels: &[String],
-) -> Result<(), String> {
+// gate-audit[input]: Authenticated role admits the flag; each create producer applies it.
+pub(crate) fn validate_create_override(supervisor_override: bool, is_supervisor: bool) -> Result<(), String> {
     if supervisor_override && !is_supervisor {
         return Err(
             "SUPERVISOR OVERRIDE REJECTED: supervisor_override=true is only available to a registered supervisor."
                 .to_string(),
         );
     }
-
-    if supervisor_override
-        || task_type == TaskType::Epic
-        || !labels.iter().any(|label| {
-            user_facing_labels
-                .iter()
-                .any(|configured| label.trim().eq_ignore_ascii_case(configured.trim()))
-        })
-    {
-        return Ok(());
-    }
-
-    if demo_statement
-        .map(str::trim)
-        .is_some_and(|statement| !statement.is_empty())
-    {
-        return Ok(());
-    }
-
-    let matched_labels = labels
-        .iter()
-        .filter(|label| {
-            user_facing_labels
-                .iter()
-                .any(|configured| label.trim().eq_ignore_ascii_case(configured.trim()))
-        })
-        .map(|label| label.trim())
-        .collect::<Vec<_>>()
-        .join(", ");
-    Err(crate::gates::tag("G-130", format!(
-        "TASK CREATE REJECTED: label(s) [{matched_labels}] mark this as user-facing, so a non-empty demo_statement is required. Expected shape: \"As a <user>, I <do X> and see <Y>\". Add demo_statement=... or ask a supervisor to use supervisor_override=true."
-    )))
+    Ok(())
 }
 
 fn title_terms(title: &str) -> std::collections::HashSet<String> {

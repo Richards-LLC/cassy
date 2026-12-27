@@ -21,7 +21,6 @@ async fn start_checks_ban_generated_doc_edits_except_for_a_refresh_task_cas_cd84
     let core = CasCore::with_daemon(cas_dir.clone(), None, None);
     let assigned = open_task_store(&cas_dir).unwrap().get(ID).unwrap();
 
-    // C-42's test reads the same table (scripts/test-doc-fragments.py).
     let mut rows = vec![("Docs pass for v4.81", "Regenerate .claude/CODEMAP.md from the current tree.", false)];
     for line in include_str!("../../../scripts/generated-docs-refresh.examples.tsv").lines() {
         let (refresh, title) = line.split_once('\t').expect("yes or no, tab, text");

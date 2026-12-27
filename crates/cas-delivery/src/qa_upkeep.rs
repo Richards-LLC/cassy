@@ -1,6 +1,5 @@
-//! Journey registry upkeep for a diff (formerly park gates G1/G2, G-49). It
-//! runs in the lane lint through `cas qa journeys --check --base <ref>`
-//! (cas-4b33); park no longer runs it. All content comes from Git snapshots.
+//! Journey registry upkeep for a diff. It runs in the lane lint through
+//! `cas qa journeys --check --base <ref>`. All content comes from Git snapshots.
 use crate::config::{QaConfig, RegistryEnforcement};
 use crate::qa_impact::io::git;
 use crate::qa_registry::{DuplicateBugFamily, Problem, Registry};
@@ -24,9 +23,9 @@ pub struct DiffUpkeep {
 }
 
 impl DiffUpkeep {
-    /// Whether the findings refuse under the effective policy.
+    /// Whether a registry problem this diff caused refuses under the effective policy.
     pub fn refuses(&self) -> bool {
-        !self.findings.is_empty()
+        self.findings.iter().any(|finding| finding.gate == "G1")
             && matches!(self.stage, Some(RegistryEnforcement::Enforce | RegistryEnforcement::Strict))
     }
 }

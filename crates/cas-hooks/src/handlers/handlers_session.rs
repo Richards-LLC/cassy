@@ -262,16 +262,12 @@ pub fn handle_session_start(
         build_context(input, context_limit, cas_root)?
     };
 
-    // Inject codemap + project-overview freshness warnings.
+    // Inject the codemap freshness warning.
     //
     // High-severity warnings (missing / significantly stale / any staleness for
     // supervisors) are **prepended** so they land inside the truncated
     // SessionStart preview window the agent skims first. Info-level warnings
     // are appended.
-    //
-    // Codemap runs first and wins the top slot when both would prepend;
-    // project-overview always appends to preserve codemap's ordering dominance
-    // when both are high-severity.
     let agent_role = crate::harness_policy::role_name_from_env();
     let is_supervisor = crate::harness_policy::is_supervisor_from_env();
 
@@ -412,21 +408,6 @@ pub fn handle_session_start(
         }
     }
 
-    // gate[N-67 notice]: Project-overview freshness
-    {
-        match crate::handlers::handlers_events::project_overview::check_freshness_at(
-            &docs_measurement,
-        ) {
-            // Always append so codemap retains the preview top slot when both
-            // modules report high severity.
-            Ok(Some(staleness)) => assembler.append_protected(
-                docs_measurement.annotate(staleness.format_injection(is_supervisor)),
-            ),
-            Ok(None) => {}
-            Err(e) => eprintln!("cas: project-overview freshness check failed: {e}"),
-        }
-    }
-
     // Factory session-start hygiene triage (task cas-aeec): for supervisor
     // sessions, append a banner listing uncommitted files in the main
     // worktree with per-file last-touching-task-id attribution. Visibility
@@ -434,10 +415,10 @@ pub fn handle_session_start(
     // spawning workers. Best-effort: git failures, non-supervisor roles,
     // and clean trees all fall through silently.
     //
-    // Appended (not prepended) so codemap and project-overview retain the
-    // preview top slot they are explicitly engineered to land in (see
-    // comments above). The banner is not severity-ranked against those
-    // modules, so it sits below them in the supervisor's initial view.
+    // Appended (not prepended) so codemap retains the preview top slot it is
+    // explicitly engineered to land in (see comments above). The banner is
+    // not severity-ranked against that module, so it sits below it in the
+    // supervisor's initial view.
     if is_supervisor {
         // gate[N-68 notice]: Prior-factory WIP
         if let Some(banner) =

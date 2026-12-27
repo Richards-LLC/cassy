@@ -22,7 +22,6 @@ pub trait DeliveryHost:
     + crate::fast_lane_walk::FastLaneWalkHooks
     + crate::pending_delivery::DeliveryHooks
     + crate::retrieval_eval::RetrievalHooks
-    + crate::rule_refs::SpawnBrief
     + crate::sentry::SentryHooks
     + crate::supervisor_branch_recovery::RecoveryHooks
     + crate::theme::ops::ThemeFixyHost

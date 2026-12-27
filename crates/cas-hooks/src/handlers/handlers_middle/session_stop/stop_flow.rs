@@ -710,7 +710,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
     // Stop hooks don't support hookSpecificOutput.additionalContext in Claude
     // Code's schema — route via systemMessage instead.
     let notices = [
-        super::reply_evidence::notice(input),
         supervisor_turn_leaves_messaged_workers_uncovered(cas_root, input),
     ]
     .into_iter()

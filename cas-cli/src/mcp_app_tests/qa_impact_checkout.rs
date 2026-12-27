@@ -31,7 +31,7 @@ async fn cas_598f_finding_labels_validate_the_assigned_registry() {
     let error = service.task(Parameters(serde_json::from_value(serde_json::json!({
         "action":"update", "id":task.id, "labels":"reach:main,journey:PRIMARY-J",
     })).unwrap())).await.unwrap_err();
-    assert_eq!(error.data.unwrap()["rule_id"], "finding_main_journey_required");
+    assert_eq!(error.data.unwrap()["rule_id"], "finding_labels_not_applied");
     assert_eq!(store.get(&task.id).unwrap().labels, before.labels);
     assert_eq!(store.get(&task.id).unwrap().priority, before.priority);
 }

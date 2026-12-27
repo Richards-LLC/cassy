@@ -243,33 +243,14 @@ impl CasService {
         let blocks_origin_task_id = req.blocks_origin_task_id.clone();
         let proposal_attempt_id = req.proposal_attempt_id.clone();
         let supervisor_override = req.supervisor_override;
-        let task_type = req
-            .task_type
-            .as_deref()
-            .unwrap_or("task")
-            .parse()
-            .unwrap_or(crate::types::TaskType::Task);
-        let labels = req
-            .labels
-            .as_deref()
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map(ToOwned::to_owned)
-            .collect::<Vec<_>>();
         crate::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-        crate::tools::core::task::lifecycle::validate_demo_statement_requirement(
-            task_type,
-            &labels,
-            req.demo_statement.as_deref(),
+        crate::tools::core::task::lifecycle::validate_create_override(
             supervisor_override.unwrap_or(false),
             crate::harness_policy::is_supervisor_from_env(),
-            &self.inner.load_config().qa().user_facing_labels,
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         // Record finding provenance for every project and role; missing runtime

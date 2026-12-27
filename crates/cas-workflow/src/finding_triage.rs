@@ -47,12 +47,6 @@ pub fn main_journeys_for_task(root: &Path, task: &Task) -> BTreeSet<String> {
     main_journeys(root, Some(task))
 }
 
-/// Validate merged axes before normalization could discard requested main reach.
-pub fn has_undeclared_main_reach(main: &BTreeSet<String>, labels: &[String]) -> bool {
-    label_value(labels, "reach:").as_deref() == Some("main")
-        && label_value(labels, "journey:").is_none_or(|id| !main.contains(&id))
-}
-
 pub fn finding_labels(labels: &mut Vec<String>, triage: &FindingTriage) {
     labels.retain(|l| !l.starts_with("severity:") && !l.starts_with("reach:") && !l.starts_with("journey:"));
     let severity = serde_json::to_value(triage.severity).expect("severity serializes");

@@ -1084,21 +1084,6 @@ impl CasCore {
         let main_journeys = (req.labels.is_some() || req.priority.is_some())
             .then(|| crate::finding_triage::main_journeys_for_task(&self.cas_root, &task))
             .unwrap_or_default();
-        if req.labels.is_some()
-            && crate::finding_triage::has_undeclared_main_reach(&main_journeys, &triaged_labels)
-        {
-            // gate[G-161 update]: Finding main reach requires a declared live main journey
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-161", format!(
-                    "FINDING UPDATE REJECTED: reach:main requires journey:<id> naming a declared live main journey in the project's QA registry. Add the journey axis before retrying; no task fields were changed. Priority remains P{}.",
-                    task.priority.0,
-                ))),
-                data: Some(serde_json::json!({
-                    "rule_id": "finding_main_journey_required", "axis": "journey", "priority": task.priority.0,
-                })),
-            });
-        }
         let derived_priority = if req.priority.is_some() || req.labels.is_some() {
             crate::finding_triage::normalize_labels(&main_journeys, &mut triaged_labels,
                 &format!("{}\n{}", task.notes, req.notes.as_deref().unwrap_or_default()))
@@ -1112,7 +1097,7 @@ impl CasCore {
             return Err(McpError {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from(format!(
-                    "FINDING UPDATE REJECTED: {} would not be stored. No task fields were changed. Use one label per axis: severity:money|data_loss|broken|awkward|cosmetic and reach:main|secondary|theoretical. Reach main or secondary needs a recorded reproduction; pass repro=\"<command and wrong output>\" in this update. Omit runtime-repro and triage-backlog, which are derived.",
+                    "FINDING UPDATE REJECTED: {} would not be stored. No task fields were changed. Use one label per axis: severity:money|data_loss|broken|awkward|cosmetic and reach:main|secondary|theoretical. Reach main or secondary needs a recorded reproduction; pass repro=\"<command and wrong output>\" in this update. Reach main also needs journey:<id> naming a declared live main journey. Omit runtime-repro and triage-backlog, which are derived.",
                     dropped.join(", "),
                 )),
                 data: Some(serde_json::json!({
@@ -2541,10 +2526,6 @@ impl CasCore {
         let mut response = format!("Updated task {}: {}", req.id, changes.join(", "));
         if !warnings.is_empty() {
             response = format!("{}\n\n{}", response, warnings.join("\n"));
-        }
-        if changes.contains(&"acceptance_criteria") {
-            response.push_str(&crate::task_assignment::test_policy_note(&task.acceptance_criteria));
-            response.push_str(&crate::task_assignment::acceptance_proof_warning(&task.acceptance_criteria));
         }
         if split_takeover.is_some() { response = crate::gates::override_tag("G-07", response); }
         if binding_override {response=crate::gates::override_tag("G-151",response);}

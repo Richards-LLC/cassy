@@ -1,4 +1,5 @@
-use super::{DiffEntry, added_diff_entries, dead_code, freshest_target_ref, git_merge_base};
+use super::{DiffEntry, added_diff_entries, freshest_target_ref, git_merge_base};
+use crate::bounded_process::Command;
 use regex::Regex;
 use std::collections::HashMap;
 use std::path::Path;
@@ -141,7 +142,7 @@ impl Blobs<'_> {
     fn text(&mut self, path: &str) -> &str {
         let (repo, head) = (self.repo, self.head);
         self.files.entry(path.to_string()).or_insert_with(|| {
-            dead_code::git(repo, &["show", &format!("{head}:{path}")])
+            git(repo, &["show", &format!("{head}:{path}")])
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()
         })
@@ -194,7 +195,25 @@ fn advisory(repo: &Path, head: &str, diff_text: &str) -> Option<String> {
     ))
 }
 
-pub(super) fn delivery_diff(repo: &Path, target: &str, head: &str) -> Option<String> {
+const PATHSPEC: &[&str] = &[
+    ".", ":(exclude,glob)**/dist/**", ":(exclude,glob)**/node_modules/**",
+    ":(exclude,glob)vendor/**", ":(exclude,glob)**/*.min.*",
+];
+
+fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .output()
+        .map_err(|error| format!("git {}: {error}", args[0]))?;
+    if !output.status.success() {
+        return Err(format!("git {}: {}", args[0], String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(output.stdout)
+}
+
+fn delivery_diff(repo: &Path, target: &str, head: &str) -> Option<String> {
     let target = freshest_target_ref(repo, target);
     let base = git_merge_base(repo, head, &target)?;
     let mut args = vec![
@@ -207,8 +226,8 @@ pub(super) fn delivery_diff(repo: &Path, target: &str, head: &str) -> Option<Str
         head,
         "--",
     ];
-    args.extend(dead_code::PATHSPEC);
-    Some(String::from_utf8_lossy(&dead_code::git(repo, &args).ok()?).into_owned())
+    args.extend(PATHSPEC);
+    Some(String::from_utf8_lossy(&git(repo, &args).ok()?).into_owned())
 }
 
 // gate[G-176 notice]: Park lists comment lines the delivery adds outside the cas-no-comments keep list

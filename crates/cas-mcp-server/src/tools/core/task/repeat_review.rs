@@ -14,9 +14,9 @@ use crate::store::{AgentStore, detect::open_sqlite_agent_store};
 
 pub use cas_landing::repair_hold::{is_repair_hold, mismatch_brief};
 pub use cas_review_facts::rejections::{refuse_past_limit, require_review, settle};
-pub(crate) use cas_review_facts::rejections::{RepairAdmission, admit_repair, approach_ruling_owed, recurring_blocking_files, supervisor_returns};
+pub(crate) use cas_review_facts::rejections::{RepairAdmission, admit_repair, approach_ruling_owed, supervisor_returns};
 use cas_review_facts::rejections::{
-    APPROACH_ANSWERS, ask_operator, fails_delivery, markdown_tables, outside_factory,
+    APPROACH_ANSWERS, ask_operator, fails_delivery, outside_factory,
     solo_session, unrecorded_failure, unrecorded_rejections, verified_review_artifact,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -39,23 +39,11 @@ pub(crate) fn open_agent_store_with_review(
 }
 
 pub(crate) use super::lifecycle::qa_evidence_gate::FLOW_FILE_NAME;
-const FLOW_MAX_BYTES: u64 = 256 * 1024;
 /// Whether `caller` may rule on this task's approach itself: no factory, so no
 /// supervisor, and no other open session is working on it.
 pub(crate) fn owner_may_rule(agents: &dyn AgentStore, task: &cas_types::Task, caller: &cas_types::Agent) -> anyhow::Result<bool> {
     Ok(std::env::var_os("CAS_FACTORY_MODE").is_none() && outside_factory(caller)
         && solo_session(agents, task)?.is_ok_and(|open| open.is_none_or(|open| open.id == caller.id)))
-}
-
-/// Whether `markdown` carries a populated outcomes × required result × code line table.
-pub(crate) fn has_flow_table(markdown: &str) -> bool {
-    markdown_tables(markdown).into_iter().any(|(headers, rows)| {
-        headers.len() >= 3
-            && headers.iter().all(|cell| !cell.is_empty())
-            && rows.iter().any(|row| {
-                row.len() == headers.len() && row.iter().all(|cell| !cell.is_empty())
-            })
-    })
 }
 
 /// The review's answers as the verdict summary keeps them, one line each.
@@ -182,101 +170,13 @@ pub fn repair_parked(
     })
 }
 
-/// Refuse re-park/close after a 2nd distinct rejection with blocking findings in
-/// the same file until `FLOW.md` exists in the task artifacts directory with a
-/// populated outcomes × required result × code line table (cas-60ea).
-// gate[G-184 park as-of]: Repeated same-file rejection requires FLOW.md before re-park
-pub(crate) fn flow_park_refusal(cas_root: &Path, task: &cas_types::Task) -> Result<(), String> {
-    if let Some(owed) = approach_ruling_owed(cas_root, &task.id, None)
+pub(crate) fn approach_park_refusal(cas_root: &Path, task: &cas_types::Task) -> Result<(), String> {
+    match approach_ruling_owed(cas_root, &task.id, None)
         .map_err(|error| format!("could not read the rejections of {}: {error}", task.id))?
-    { return Err(owed.message.into_owned()); }
-    let recurring = recurring_blocking_files(cas_root, &task.id).map_err(|error| {
-        crate::gates::tag(
-            "G-184",
-            format!("FLOW TABLE CHECK FAILED: could not read rejection history for {}: {error}", task.id),
-        )
-    })?;
-    if recurring.is_empty() {
-        return Ok(());
-    }
-    let config = crate::config::Config::load(cas_root).map_err(|error| {
-        crate::gates::tag("G-184", format!("FLOW TABLE REQUIRED: {error}"))
-    })?;
-    let paths = crate::config::resolved_factory_artifact_paths(
-        cas_root,
-        config.factory().artifacts_root.as_deref(),
-    );
-    let dir = super::lifecycle::qa_evidence_gate::task_evidence_dir(cas_root, task)
-        .map_err(|error| crate::gates::tag("G-184", format!("FLOW TABLE REQUIRED: {error}")))?;
-    if dir.exists()
-        && crate::config::canonical_factory_task_artifact_dir(&paths.base, &dir).is_none()
     {
-        return Err(crate::gates::tag(
-            "G-184",
-            format!(
-                "FLOW TABLE REQUIRED: task {} artifact directory escapes its project namespace.",
-                task.id
-            ),
-        ));
+        Some(owed) => Err(owed.message.into_owned()),
+        None => Ok(()),
     }
-    let flow_path = dir.join(FLOW_FILE_NAME);
-    crate::artifacts::proof::restore_cited_evidence(cas_root, task, &flow_path);
-    let named = recurring
-        .iter()
-        .take(3)
-        .map(|entry| {
-            format!(
-                "{} ({} of {}: {})",
-                entry.file,
-                entry.rejection_count,
-                entry.total_rejections,
-                entry.categories.join(", ")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    let invalid = |problem: &str| {
-        crate::gates::tag(
-            "G-184",
-            format!(
-                "FLOW TABLE REQUIRED: task {} has repeated blocking findings in {named}, and `{}` {problem}.\n\n\
-                 Next: write `{}` with a markdown table mapping every outcome in the affected flow:\n\
-                 `| Outcome | Required result | Code line |`\n\
-                 Then fix the defect class across the whole flow, commit, push and retry `{}task action=close id={}`.",
-                task.id,
-                flow_path.display(),
-                flow_path.display(),
-                crate::tools::core::guidance::caller_prefix(),
-                task.id,
-            ),
-        )
-    };
-    if flow_path.is_file() {
-        let meta = std::fs::metadata(&flow_path).map_err(|error| {
-            invalid(&format!("could not be read ({error})"))
-        })?;
-        if meta.len() > FLOW_MAX_BYTES {
-            return Err(invalid(&format!("exceeds the {FLOW_MAX_BYTES}-byte limit")));
-        }
-        let markdown = std::fs::read_to_string(&flow_path).map_err(|error| {
-            invalid(&format!("could not be read as UTF-8 ({error})"))
-        })?;
-        return if has_flow_table(&markdown) {
-            Ok(())
-        } else {
-            Err(invalid("does not contain a populated 3-column markdown table (outcomes × required result × code line)"))
-        };
-    }
-    if let Ok(committed) = crate::artifacts::proof::committed_task_artifacts(cas_root, &task.id)
-        && committed.iter().any(|artifact| {
-            artifact.name == FLOW_FILE_NAME
-                && crate::artifacts::proof::read_verified_text(cas_root, artifact, FLOW_MAX_BYTES)
-                    .is_ok_and(|markdown| has_flow_table(&markdown))
-        })
-    {
-        return Ok(());
-    }
-    Err(invalid("is missing"))
 }
 
 /// Resolve task-scoped `FLOW.md` evidence and verifier prompt guidance for automatic review.
@@ -325,31 +225,4 @@ pub(crate) fn verifier_flow_context(
         })
         .unwrap_or_default();
     (flow_evidence, flow_note)
-}
-
-#[cfg(test)]
-mod flow_tests {
-    use super::*;
-
-    #[test]
-    fn flow_table_predicate_requires_three_columns_and_populated_row() {
-        let valid_cases = [
-            "| Outcome | Required result | Code line |\n| --- | --- | --- |\n| 2nd same-file rejection | Refuse re-park | repeat_review.rs:380 |\n",
-            "| Actor | Operation | Design | Observed |\n| --- | --- | --- | --- |\n| Owner | Abort | Allowed | Unreachable |\n",
-        ];
-        for markdown in valid_cases {
-            assert!(has_flow_table(markdown), "{markdown}");
-        }
-        let invalid_cases = [
-            "",
-            "Fixed the bug in repeat_review.rs.",
-            "| Outcome | Result |\n| --- | --- |\n| Reject | Hold |\n",
-            "| Outcome | Required result | Code line |\n| --- | --- | --- |\n",
-            "| Outcome | Required result | Code line |\n| --- | --- | --- |\n| Reject | Hold |  |\n",
-        ];
-        for markdown in invalid_cases {
-            assert!(!has_flow_table(markdown), "{markdown}");
-        }
-    }
-
 }

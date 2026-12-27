@@ -1,7 +1,7 @@
 use super::*;
 
 impl CasCore {
-    // gate-audit[supervisor_override]: bypass G-74,G-61,G-78,G-83 The terminal checks record each accepted waiver before assembling the close receipt.
+    // gate-audit[supervisor_override]: bypass G-61,G-78,G-83 The terminal checks record each accepted waiver before assembling the close receipt.
     // gate-audit[bypass_close_gates]: selector A measured non-delivery disposition selects applicable checks; it does not waive a delivered-code check.
     // gate-audit[evidence_only]: selector Publishes the receipt for the separately authorized and measured non-integration terminal disposition.
     // gate-audit[shipped_timeout_waiver]: selector Replays the recorded, exact-dispatch approval for shipped work.
@@ -59,7 +59,6 @@ impl CasCore {
             recovered_epic,
             deferred_epic_override_note,
             epic_issue_warning,
-            spec_acceptance_warning,
             report_gate,
             report_covered,
             shipped_timeout_waiver,
@@ -1277,134 +1276,6 @@ impl CasCore {
             }
         }
 
-        // cas-e235 + cas-bc1b: additive-only execution_note backstop.
-        //
-        // If the worker declared `execution_note=additive-only`, reject
-        // the close if git sees any modified, deleted, or renamed files
-        // in the task's committed history.
-        //
-        // cas-bc1b: pre-fix, this check ran
-        // `git diff --name-status HEAD` inside `self.cas_root.parent()`
-        // (the *main* worktree) regardless of whether the task had an
-        // attached worker worktree. Two cascading problems:
-        //
-        // 1. Factory workers commit their work on an isolated branch.
-        //    The main worktree's `git status` has **no semantic
-        //    relationship** to what the worker did — a stray dirty
-        //    `Cargo.lock` in the main repo would fail an
-        //    `additive-only` close on a pristine worker branch (the
-        //    cas-4333 incident).
-        // 2. Workers who do the right thing and commit everything on
-        //    their branch produce an empty `git diff HEAD` inside
-        //    their own worktree too, because the commits aren't
-        //    "uncommitted diff". So the gate wouldn't see violations
-        //    even in the correct worktree.
-        //
-        // Fix (option (a) from the task description): diff the worker
-        // branch's committed history against its parent-branch merge
-        // base (`git diff <parent>...HEAD` inside the worker's
-        // worktree). Commits only — immune to CWD confusion.
-        //
-        // Non-isolated tasks skip this gate entirely: there's no
-        // distinct worker branch to diff against `main`, so the check
-        // has nothing to reason about. Earlier iterations fell through
-        // to a legacy `git diff HEAD` path on the main worktree — that
-        // path has been deleted in this commit because it reintroduced
-        // the exact wrong-worktree-scope bug cas-bc1b was filed to fix.
-        // gate[G-74 park integrity]: Execution-note diff contracts (additive-only / value-only)
-        if close_disposition.requires_delivery_gates()
-            && task.execution_note.as_deref() == Some("additive-only")
-        {
-            if let Some(worker_wt) = worker_worktree_path.as_ref() {
-                // cas-7efe: use the single close-time resolver instead of
-                // an independent worktree-only lookup that fell back to a
-                // bare "main".
-                let violations = commit_receipt_window
-                    .as_ref()
-                    .and_then(|window| {
-                        task_attribution::violations(
-                            worker_wt,
-                            &resolved_parent_branch,
-                            window,
-                            &|status| matches!(status, 'M' | 'D' | 'R'),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        check_additive_only_branch_violations(
-                            worker_wt,
-                            &resolved_parent_branch,
-                            task.deliverables.factory_branch_anchor.as_deref(),
-                            &task_commit_identity,
-                        )
-                    });
-                if !violations.is_empty() {
-                    let file_list = violations
-                        .iter()
-                        .map(|v| format!("  {} ({})", v.path, v.status))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if supervisor_override {accepted_override_codes.push("G-74");} else {
-                    return Ok(Self::tool_error(crate::gates::tag("G-74", format!(
-                        "⚠️ ADDITIVE-ONLY VIOLATION\n\n\
-                        task close rejected: execution_note=additive-only but diff contains \
-                        modifications.\n\n\
-                        Modified/deleted/renamed files:\n{file_list}\n\n\
-                        Use execution_note=null or test-first to modify existing files."
-                    ))));
-                    }
-                }
-            }
-        }
-
-        // cas-8ad8: copy and i18n changes legitimately modify existing
-        // values, but must not be mislabeled as additive-only. value-only is
-        // the complementary constrained posture: committed task changes may
-        // modify existing files, but cannot add, delete, copy, or rename a
-        // file. It intentionally does *not* bypass review or merge-delivery
-        // gates below; unlike an additive-only task, it has a real modified
-        // diff for those gates to inspect.
-        if close_disposition.requires_delivery_gates()
-            && task.execution_note.as_deref() == Some("value-only")
-        {
-            if let Some(worker_wt) = worker_worktree_path.as_ref() {
-                let violations = commit_receipt_window
-                    .as_ref()
-                    .and_then(|window| {
-                        task_attribution::violations(
-                            worker_wt,
-                            &resolved_parent_branch,
-                            window,
-                            &|status| status != 'M',
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        check_value_only_branch_violations(
-                            worker_wt,
-                            &resolved_parent_branch,
-                            task.deliverables.factory_branch_anchor.as_deref(),
-                            &task_commit_identity,
-                        )
-                    });
-                if !violations.is_empty() {
-                    let file_list = violations
-                        .iter()
-                        .map(|v| format!("  {} ({})", v.path, v.status))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if supervisor_override {accepted_override_codes.push("G-74");} else {
-                    return Ok(Self::tool_error(crate::gates::tag("G-74", format!(
-                        "⚠️ VALUE-ONLY VIOLATION\n\n\
-                        task close rejected: execution_note=value-only permits only \
-                        modifications to existing files.\n\n\
-                        Added/deleted/copied/renamed files:\n{file_list}\n\n\
-                        Use execution_note=additive-only for new-file-only work, or \
-                        execution_note=null or test-first for broader changes."
-                    ))));
-                    }
-                }
-            }
-        }
-
         // Resolve the effective committed-change signal used by the remaining
         // structural and delivery checks. The multi-persona review envelope is
         // no longer part of the close request or close gate.
@@ -1650,15 +1521,9 @@ impl CasCore {
                     .clone()
                     .or_else(|| {
                         if task.task_type == TaskType::Epic {
-                            return snapshot_gate_range(
-                                proof_repo,
-                                &context.target_branch,
-                                None,
-                                delivered_tip.as_deref(),
-                                false,
-                                true,
-                            )
-                            .and_then(|range| range.base);
+                            return delivered_tip.as_deref().and_then(|tip| {
+                                git_merge_base(proof_repo, tip, &preferred_diff_target_ref(proof_repo, &context.target_branch))
+                            });
                         }
                         scoped_proof_base_for_work_target(
                             proof_repo,
@@ -1672,24 +1537,6 @@ impl CasCore {
                 .map(|context| context.repo_root.as_path())
                 .unwrap_or(close_project_root.as_path());
             let mut scoped_proof_cache = ScopedProofTargetCache::default();
-            if let Some(range) = snapshot_gate_range(
-                proof_repo,
-                &resolved_parent_branch,
-                attributed_delivery_base.as_deref(),
-                delivered_tip.as_deref(),
-                !has_delivery_window || task.execution_note.as_deref() == Some("no-code"),
-                tip_is_task_delivery,
-            ) && let Some(error) = snapshot_approval::rejection(
-                proof_repo,
-                range.base.as_deref(),
-                range.tip.as_deref(),
-                &changed_paths,
-                &task.notes,
-                &task.id,
-                crate::tools::core::guidance::caller_prefix(),
-            ) {
-                return Ok(Self::tool_error(crate::gates::tag("G-75", error)));
-            }
             // cas-3efd: compile-only checks do not replace the
             // supervisor's epic-assembly run. An ASSEMBLY_PROOF on the parent
             // epic whose tested head contains this delivery also stands for a
@@ -2859,9 +2706,6 @@ impl CasCore {
             receipt.push_str(&format!("\n\n{summary}"));
         }
         receipt.push_str(&epic_issue_warning);
-        if !spec_acceptance_warning.is_empty() {
-            receipt.push_str(&format!("\n\n{spec_acceptance_warning}"));
-        }
         let routine_close = task.task_type != TaskType::Epic
             && auto_unblocked_tasks.is_empty()
             && held_blocked_tasks.is_empty()

@@ -12,7 +12,6 @@ import unittest
 import yaml
 
 SCRIPT = Path(__file__).resolve().parent / "doc-fragments.py"
-EXAMPLES = SCRIPT.with_name("generated-docs-refresh.examples.tsv")
 REGISTRY = """version: 1
 updated: '2026-11-11'
 bug_families:
@@ -114,47 +113,6 @@ class DocFragments(unittest.TestCase):
         self.assertFalse(list(self.repo.glob("docs/product-overview.d/*.md")))
         # The compiled tree is itself clean input for the next release.
         self.assertEqual(self.run_script("check").returncode, 0)
-
-    def test_lane_guard_refuses_generated_doc_edits_on_a_factory_lane(self):
-        base = git(self.repo, "rev-parse", "main").stdout.strip()
-
-        def guard(branch: str) -> subprocess.CompletedProcess:
-            return subprocess.run([sys.executable, str(SCRIPT), "lane-guard", "--root", str(self.repo),
-                                   "--base", base, "--branch", branch], capture_output=True, text=True)
-
-        def lane(branch: str, path: str, message: str = "lane edit") -> subprocess.CompletedProcess:
-            git(self.repo, "checkout", "-qb", branch, "main")
-            self.write(path, "edited\n")
-            self.commit(message)
-            ran = guard(branch)
-            git(self.repo, "checkout", "-q", "main")
-            return ran
-
-        refused = lane("factory/codemap", ".claude/CODEMAP.md")
-        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("[C-42]", refused.stderr)
-        self.assertEqual(lane("epic/codemap", ".claude/CODEMAP.md").returncode, 0)
-        self.assertEqual(lane("factory/fragment", "docs/product-overview.d/cas-aaaa.md").returncode, 0)
-        # cas-cd84: a lane whose commit says it refreshes the generated doc may edit it.
-        # The start check's Rust test reads the same table (gate_preflight_start_checks.rs).
-        for index, line in enumerate(EXAMPLES.read_text().splitlines()):
-            refresh, message = line.split("\t")
-            for path in (".claude/CODEMAP.md", "docs/PRODUCT_OVERVIEW.md"):
-                with self.subTest(message=message, path=path):
-                    ran = lane(f"factory/example-{index}-{Path(path).stem}", path, message)
-                    self.assertEqual(ran.returncode, {"yes": 0, "no": 1}[refresh], ran.stdout + ran.stderr)
-
-        # A release landing on main reaches the lane through a merge, not its own edit.
-        git(self.repo, "checkout", "-qb", "factory/merged", "main")
-        self.write("lane.txt", "work\n")
-        self.commit("lane work")
-        git(self.repo, "checkout", "-q", "main")
-        self.write("docs/PRODUCT_OVERVIEW.md", OVERVIEW + "\nRegenerated.\n")
-        self.commit("release prep")
-        git(self.repo, "checkout", "-q", "factory/merged")
-        self.assertEqual(git(self.repo, "merge", "--no-ff", "-qm", "merge main", "main").returncode, 0)
-        merged = guard("factory/merged")
-        self.assertEqual(merged.returncode, 0, merged.stdout + merged.stderr)
 
 
 if __name__ == "__main__":

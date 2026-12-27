@@ -35,30 +35,18 @@ The `journey-catalog` fast row runs three checks:
   missing section.
 - Cassy's registry validator on every lane diff that touches the registry, a
   bug family or a registry `surfaces` path (any path when the registry
-  declares no surfaces): `cas qa journeys --check` plus the former park gates
-  G1 (registry problems the diff caused) and G2 (new surface files no journey
-  owns; strict also checks modified files), through
-  `cas qa journeys --check --base <lane base>` or, on a release before that
+  declares no surfaces): `cas qa journeys --check` plus G1 (registry problems
+  the diff caused), which fails the row, and G2 (new surface files no journey
+  owns; strict also lists modified files), which is printed and never fails
+  it, through `cas qa journeys --check --base <lane base>` or, on a release before that
   flag, the new-file facts from `cas qa impact <lane base> --json` under
   non-strict policy. Strict policy fails closed when the validator lacks
   `--base`, since legacy impact omits modified-file ownership. The row uses
   `CAS_BIN`, else installs the latest release with `scripts/cas-install.sh`
   (SHA-256 checked) into a temporary directory, so lane CI needs no workflow
   step. With no validator available the row fails.
-- `python3 scripts/doc-fragments.py lane-guard --base <lane base>` (C-42) when a
-  lane changes the overview or the codemap. It refuses a `factory/` lane commit
-  that edits `docs/PRODUCT_OVERVIEW.md` or `.claude/CODEMAP.md`; merge commits
-  and the history they bring in do not count. A commit whose message asks for a
-  refresh in either word order ("docs: refresh CODEMAP", "CODEMAP refresh") is a
-  refresh task's own edit and passes; a negated clause ("do not regenerate
-  CODEMAP") does not count. Task start applies the same rule to a task's title
-  and description to drop its "never edit" line. The rule is
-  `scripts/generated-docs-refresh.re`; its examples, which both readers' tests
-  run, are in `scripts/generated-docs-refresh.examples.tsv`.
 
-Each problem prints its code and a `FIX:` line. The bug-case gate (G-168)
-needs the task type, which a lane does not have; park refuses a bug fix on a
-live journey's owned files unless a bug family names it.
+Each problem prints its code and a `FIX:` line.
 
 Task park no longer runs the registry upkeep gates (G1–G3) or the CODEMAP and
 PRODUCT_OVERVIEW drift gates (G5/G6), and supervisors are not stopped from

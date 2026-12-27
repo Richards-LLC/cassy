@@ -713,7 +713,6 @@ impl CasCore {
         // appended from a detached task after that row commits.
         let mut deferred_epic_override_note = None;
         let mut epic_issue_warning = String::new();
-        let mut spec_acceptance_warning = String::new();
         if task.task_type == TaskType::Epic {
             if let Some(authority) = crate::qa_batch::release_close::parent_authority(&self.cas_root, &task.id) {
                 if let Some(owner) = task.epic_verification_owner.clone()
@@ -1166,12 +1165,6 @@ impl CasCore {
                     &self.cas_root, &close_project_root, &task, &mut subtasks,
                 )
             });
-            // GH #2377: unbound spec criteria warn; the close proceeds and its response lists them.
-            if let Some(warning) = epic_spec_acceptance::at_close(&self.cas_root, &task, &subtasks) {
-                close_notes.record(&mut task, &warning);
-                crate::gates::facts::observe_refusal(&self.cas_root, Some(&task.id), &warning);
-                spec_acceptance_warning = warning;
-            }
             // gate[G-127 epic-close integrity]: Gone epic branch fallback and child retarget
             let published = (task.delivery_mode != cas_types::DeliveryMode::LocalMerge)
                 .then(|| epic_autoclose::published_retired_epic_target(
@@ -1681,7 +1674,6 @@ impl CasCore {
         // cas-38e7: epics no longer need a full-suite journey receipt; the
         // merge queue runs the journeys once.
         let mut registry_upkeep_notices = Vec::new();
-        let mut smell_note = None;
         let mut fast_lane_receipt_passed = false;
         let mut visual_park_files = Vec::new();
         if !task.is_terminal()
@@ -1690,7 +1682,7 @@ impl CasCore {
             && reviewed_delivery.is_none()
             && operator_recovery.is_none()
             && let Err(message) =
-                super::super::super::repeat_review::flow_park_refusal(&self.cas_root, &task)
+                super::super::super::repeat_review::approach_park_refusal(&self.cas_root, &task)
         {
             gate_refusals.push(message);
         }
@@ -1759,51 +1751,11 @@ impl CasCore {
             let rule_head = super::super::qa_evidence_gate::delivered_head(
                 &task, &evidence_repo, &resolved_parent_branch, qa_receipt,
             );
-            if let Err(message) = self.check_rule_reference_delivery(
-                &task,
-                &evidence_repo,
-                rule_head.as_deref(),
-                req.reason.as_deref().unwrap_or(""),
-                &resolved_parent_branch,
-                TaskCommitAttribution { receipt: qa_receipt, window: commit_receipt_window.as_ref() },
-            ) {
-                gate_refusals.push(message);
-            }
-            // cas-d68f: name every symbol the delivery left without a caller.
-            // gate[G-169 park as-of]: Delivery leaves symbols without callers (dead-code sweep)
-            match dead_code::at_park(&evidence_repo, &resolved_parent_branch, rule_head.as_deref()) {
-                Ok(None) => {}
-                Ok(Some(note)) => close_notes.record(&mut task, &note),
-                Err(message) if supervisor_override => {
-                    accepted_override_codes.push("G-169");
-                    close_notes.record(&mut task, &format!(
-                        "✅ DECISION dead-code sweep waived by supervisor override: {}. Waived refusal: {message}",
-                        req.reason.as_deref().unwrap_or("").trim()
-                    ));
-                }
-                Err(message) => gate_refusals.push(crate::gates::tag("G-169", message)),
-            }
             if let Some(note) = added_comments::at_park(&evidence_repo, &resolved_parent_branch, rule_head.as_deref()) {
                 close_notes.record(&mut task, &note);
                 registry_upkeep_notices.push(note);
             }
-            let (waits, note) = added_test_smells::at_park(&evidence_repo, &resolved_parent_branch, rule_head.as_deref());
-            smell_note = note;
-            if let Some(note) = &smell_note {
-                close_notes.record(&mut task, note);
-            }
-            match waits {
-                Some(message) if supervisor_override => {
-                    accepted_override_codes.push("G-180");
-                    close_notes.record(&mut task, &format!(
-                        "✅ DECISION added fixed waits waived by supervisor override: {}. Waived refusal: {message}",
-                        req.reason.as_deref().unwrap_or("").trim()
-                    ));
-                }
-                Some(message) => gate_refusals.push(message),
-                None => {}
-            }
-            // cas-4b33: journey registry upkeep (G-49) runs as the lane lint
+            // cas-4b33: journey registry upkeep runs as the lane lint
             // and CODEMAP/PRODUCT_OVERVIEW are regenerated at release prep, so
             // park no longer re-judges shared docs (G-50 removed).
             // cas-5d07: a report reaches the operator only as the report the
@@ -2090,9 +2042,7 @@ impl CasCore {
                             ).as_deref(),
                         );
                         receipt_refusals.retain(|diagnostic| {
-                            if crate::gates::codes_in(diagnostic).iter()
-                                .any(|code| matches!(*code, "G-61" | "G-167" | "G-168"))
-                            {
+                            if crate::gates::codes_in(diagnostic).contains(&"G-61") {
                                 parking.notes.push_str(&format!("\n\nAdvisory: {diagnostic}"));
                                 registry_upkeep_notices.push(diagnostic.clone());
                                 false
@@ -2262,11 +2212,6 @@ impl CasCore {
                     let msg = format!("{msg}{impact_warning}{}", evidence_warning.unwrap_or_default());
                     let msg = match allocation_warning {
                         Some(warning) => format!("{msg}\n\n{warning}"),
-                        None => msg,
-                    };
-                    // The code would count this accepted park as a refusal.
-                    let msg = match &smell_note {
-                        Some(note) => format!("{msg}\n\n{}", note.trim_end_matches("\n\n[G-180]")),
                         None => msg,
                     };
                     let artifacts_root = self.load_config().factory().artifacts_root;
@@ -2565,7 +2510,6 @@ impl CasCore {
                 recovered_epic,
                 deferred_epic_override_note,
                 epic_issue_warning,
-                spec_acceptance_warning,
                 report_gate,
                 report_covered,
                 shipped_timeout_waiver,

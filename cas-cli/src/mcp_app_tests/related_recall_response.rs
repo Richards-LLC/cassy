@@ -574,31 +574,16 @@ async fn gh1123_create_with_live_assignee_queues_dispatch() {
 }
 
 #[tokio::test]
-async fn create_path_enforces_and_persists_user_facing_demo_statement() {
+async fn create_path_persists_a_user_facing_demo_statement() {
     let temp = TempDir::new().expect("temporary project");
     let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
-    let mut request = plain_task_request("User-facing task gate");
+    let mut request = plain_task_request("User-facing task");
     request.task_type = "feature".to_string();
     request.labels = Some("ui".to_string());
-
-    let error = core
-        .cas_task_create(Parameters(request.clone()))
-        .await
-        .expect_err("user-facing create without demo must be refused");
-
-    assert!(
-        core.open_task_store()
-            .expect("task store")
-            .list(None)
-            .expect("list tasks")
-            .is_empty(),
-        "rejected creation must not leave a task row"
-    );
-
     request.demo_statement = Some("As a reader, I open the page and see the result.".into());
     core.cas_task_create(Parameters(request))
         .await
-        .expect("non-empty demo statement should permit creation");
+        .expect("create with a demo statement");
     let task = core
         .open_task_store()
         .expect("task store")

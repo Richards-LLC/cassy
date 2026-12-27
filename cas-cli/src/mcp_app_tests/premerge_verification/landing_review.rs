@@ -901,3 +901,75 @@ async fn proven_deliveries_merge_first_without_starving_the_rest_cas_01b4() {
     let about = told.iter().filter(|prompt| prompt.contains(&"b".repeat(12))).collect::<Vec<_>>();
     assert!(about.len() == 1 && about[0].contains("cas-unasked: no automatic merge is armed for it"), "{told:?}");
 }
+
+/// An independent review rejects the parked tip it read: the worker gets the
+/// delivery back and nothing is staged, published or merged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn independent_rejection_returns_a_parked_delivery_unpublished_cas_201c7102() {
+    let mut env = TestEnvGuard::temp_home();
+    let (f, core) = landing_fixture(&mut env);
+    let (repo, root) = (f.dir.path(), f.cas_dir());
+    env.set("CAS_AGENT_ROLE", "worker");
+    let sha = run(repo, &["rev-parse", LANE]);
+    crate::factory_worker_check::record_passing_test_for_tests(&root, &f.worker_path, &sha, "widget", "test(gear)");
+    let parked = call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
+    assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{parked}");
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let target = run(f._origin.path(), &["rev-parse", "main"]);
+    let latest = || cas_store::get_latest_verification_dispatch(&root, ID).unwrap();
+    let add = async |status: &str, dispatch: Option<&str>| {
+        let result = core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(serde_json::from_value(serde_json::json!({
+            "task_id":ID, "status":status, "summary":"The gear turns backwards", "dispatch_id":dispatch,
+            "coverage":r#"{"task goal":"findings"}"#,
+        })).unwrap())).await;
+        result.map(|result| format!("{result:?}")).map_err(|error| error.message.to_string())
+    };
+    let review_id = || {
+        let text = format!("{:?}", core.verification_review_prompt(Some(ID)).unwrap());
+        text.split("dispatch_id=").nth(1).unwrap().split(';').next().unwrap().to_owned()
+    };
+
+    // The recorded incident: without a review's own id, only a merge has a dispatch.
+    let refused = add("rejected", None).await.unwrap_err();
+    assert!(refused.contains("review_prompt"), "{refused}");
+    let review = review_id();
+    assert!(review.contains(&sha), "{review}");
+    // It never becomes approval authority.
+    let refused = add("approved", Some(&review)).await.unwrap_err();
+    assert!(refused.contains("only a rejection"), "{refused}");
+
+    // Neither changed criteria, an unparked push nor a re-parked tip takes it.
+    let tasks = core.open_task_store().unwrap();
+    let original = f.task();
+    let mut changed = original.clone();
+    changed.acceptance_criteria.push_str("\nAlso reverse.");
+    tasks.update(&changed).unwrap();
+    assert!(add("rejected", Some(&review)).await.unwrap_err().contains("other criteria"));
+    tasks.update(&original).unwrap();
+    let moved = commit_file(&f.worker_path, "crates/widget/src/gear.rs", "pub fn turn() { let _ = 2; }\n", "fix(cas-br01): turn again");
+    let refused = add("rejected", Some(&review)).await.unwrap_err();
+    assert!(refused.contains("no longer matches"), "{refused}");
+    let mut changed = original.clone();
+    changed.deliverables.factory_branch_anchor = Some(moved);
+    tasks.update(&changed).unwrap();
+    assert!(add("rejected", Some(&review)).await.unwrap_err().contains("another tip"));
+    assert!(latest().is_none(), "a refused verdict left a dispatch behind");
+
+    let review = review_id();
+    let recorded = add("rejected", Some(&review)).await.unwrap();
+    assert!(recorded.contains("request_changes"), "{recorded}");
+    let dispatch = latest().unwrap();
+    assert_eq!(dispatch.state, cas_types::VerificationDispatchState::Resolved);
+    let retried = add("rejected", Some(&review)).await.unwrap();
+    assert!(retried.contains("idempotent retry"), "{retried}");
+    let held = core.worktree_merge(LANE, false, Some(ID), false, Some(false), false, None).await;
+    assert!(format!("{held:?}").contains("rejected this delivery"), "{held:?}");
+    assert_eq!(latest().unwrap().id, dispatch.id, "the merge replaced a rejected review");
+
+    let returned = call(&f.supervisor, serde_json::json!({"action":"request_changes","id":ID,"reason":"Independent review: turn it forwards"})).await;
+    let task = f.task();
+    assert_eq!((task.status, &task.assignee), (TaskStatus::Open, &original.assignee), "{returned}");
+    assert_eq!(run(f._origin.path(), &["rev-parse", "main"]), target);
+    assert!(!f._origin.path().join("publications").exists() && !crate::factory_ci_retry::is_armed(&root, ID));
+    assert!(add("rejected", Some(&review)).await.unwrap_err().contains("not a parked delivery"));
+}

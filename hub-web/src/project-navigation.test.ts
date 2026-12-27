@@ -367,11 +367,12 @@ describe("project-first navigation", () => {
     // cas-38fff165: the machine filter gives way to a waiting conversation it hides, and to nothing else.
     expect(list.waitingShortcut("only-unread")).toBeUndefined();
     expect(nav.querySelectorAll(".conversation-row")).toHaveLength(1);
-    expect(list.waitingShortcut("answer-me")?.querySelector("q")?.textContent).toBe("Ship now, or hold?");
-    expect(nav.querySelectorAll(".conversation-row")).toHaveLength(3);
-    nav.querySelector<HTMLButtonElement>('.project-machine-chip[data-project-machine="prowl"]')!.click();
     list.render(nav, [rows[0]!], open);
     expect(nav.querySelector(".project-nav-empty")?.textContent).toBeTruthy();
+    // The filter left nobody waiting on the page: the shortcut drawn before it is not the request in sight.
+    expect(list.waitingShortcut("answer-me")?.isConnected).toBe(true);
+    expect(nav.querySelector(".needs-you-question")?.textContent).toBe("Ship now, or hold?");
+    list.setFilter("machine:prowl");
     document.querySelector<HTMLButtonElement>(".machine-filter")!.click();
     list.render(nav, [row("only-unread", { unread: 2 })], open);
     expect(nav.querySelector(".needs-you-section")).toBeNull();

@@ -324,7 +324,8 @@ impl Themes {
         self.library_thumbnail_with(library, name, key, scheme, capture::capture_desktop)
     }
 
-    pub(super) fn library_thumbnail_with(
+    /// [`Self::library_thumbnail`] with the capture step given, so a test needs no browser.
+    pub fn library_thumbnail_with(
         &self,
         library: &ThemeLibrary,
         name: &str,

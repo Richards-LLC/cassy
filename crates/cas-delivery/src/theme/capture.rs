@@ -810,6 +810,12 @@ mod tests {
         assert_eq!(run(&browser, stub_assets, &previews, &choice).unwrap(), shots);
         assert_eq!(runs(faded.path()), 20);
 
+        // A gallery picture is the desktop page alone, and nothing is measured for it.
+        let gallery = tempfile::tempdir().unwrap();
+        let shots = run_for(&checking_browser(gallery.path(), [200; 3]), stub_assets, &gallery.path().join("thumbnails"), &custom("Faded"), &[Viewport::Desktop]).unwrap();
+        assert_eq!(shots.captures.iter().map(|shot| (shot.viewport, shot.scheme)).collect::<Vec<_>>(), [(Viewport::Desktop, Scheme::Light), (Viewport::Desktop, Scheme::Dark)]);
+        assert_eq!((shots.unreadable.len(), runs(gallery.path())), (0, 2));
+
         let blank = tempfile::tempdir().unwrap();
         let (browser, previews) = (checking_browser(blank.path(), [255; 3]), blank.path().join("previews"));
         let mut encoder = png::Encoder::new(File::create(blank.path().join("plain-ink.png")).unwrap(), 4, 4);

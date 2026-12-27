@@ -76,7 +76,7 @@ describe("long supervisor reply disclosure", () => {
     history.reply(reply(1, "answer", long), at(9, 0));
     const view = mount(history);
     const preview = document.createElement("div");
-    preview.innerHTML = '<div class="code-frame">Preview code</div><aside class="markdown-callout" data-kind="warning">Preview warning</aside><div class="evi">Preview evidence</div>';
+    preview.innerHTML = '<div class="reply-markdown-document"><span data-file-path="/repo/report.html">report</span></div><div class="code-frame">Preview code</div><aside class="markdown-callout" data-kind="warning">Preview warning</aside><div class="evi">Preview evidence</div>';
     bubble(view, 1).querySelector("p")!.append(preview);
     history.reply(reply(2, "answer", "Latest."), at(9, 1));
     view.update();
@@ -90,6 +90,7 @@ describe("long supervisor reply disclosure", () => {
     ["short", "A short answer.", "answer"],
     ["warning", `> [!WARNING]\n> Check the deployment.\n\n${long}`, "answer"],
     ["caution", `> [!CAUTION]\n> Check the deployment.\n\n${long}`, "answer"],
+    ["HTML file", `${long}\n\n\`/repo/report.html\``, "answer"],
     ["pending decision", `${long}\n\n[Approve](reply:yes)`, "answer"],
     ["ask", long, "ask"],
     ["blocker", long, "blocker"],

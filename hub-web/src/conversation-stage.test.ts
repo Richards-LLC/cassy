@@ -52,18 +52,21 @@ describe("the thread mounts straight into the stage (cas-f285)", () => {
     const grid = openShell();
     const frame = document.createElement("iframe");
     ensureConversationStage(grid).append(frame);
+    const composer = document.querySelector<HTMLElement>("#conversation-composer-slot")!;
+    const jump = document.createElement("button"); composer.append(jump); jump.focus();
     const oldHeader = document.querySelector(".conversation-heading")!;
     const slot = document.createElement("section"), next = document.createDocumentFragment();
     next.append(document.createElement("dialog"), arrangeConversationShell(document, { selected: true, supervisor: "calm-otter-4", projectDir: "/projects/other", loaded: true, paired: true }, { grid: slot }));
-    const order = (root: ParentNode) => [...root.querySelectorAll("*")].filter((node) => node !== grid && node !== slot && !grid.contains(node)).map((node) => node.tagName + node.id);
+    const order = (root: ParentNode) => [...root.querySelectorAll("*")].filter((node) => node !== grid && node !== slot && !grid.contains(node) && node !== jump).map((node) => node.tagName + node.id);
     const expected = order(next);
     const watch = new MutationObserver(() => {}); watch.observe(document.body, { childList: true, subtree: true });
-    redrawAround(document.body, next, grid, slot);
+    redrawAround(document.body, next, new Map<Element, Element>([[grid, slot], [composer, next.querySelector("#conversation-composer-slot")!]]));
     const removed = watch.takeRecords().flatMap((record) => [...record.removedNodes]);
     watch.disconnect();
     expect(removed).toContain(oldHeader);
     expect(removed.filter((node) => node.contains(frame))).toEqual([]);
     expect(frame.isConnected).toBe(true);
+    expect(document.activeElement).toBe(jump);
     expect(order(document.body)).toEqual(expected);
   });
 

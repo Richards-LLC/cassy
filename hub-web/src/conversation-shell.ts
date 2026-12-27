@@ -507,13 +507,13 @@ function watchConversationPane(root: ParentNode): void {
   const heading = root.querySelector<HTMLElement>(".conversation-heading");
   const pane = heading?.closest<HTMLElement>(".conversation-main") ?? heading?.parentElement;
   if (!heading || !pane) return;
-  const watched = fittedPaneWidths.has(heading);
-  fittedPaneWidths.set(heading, pane.getBoundingClientRect().width);
+  const watched = fittedPaneWidths.has(pane);
+  fittedPaneWidths.set(pane, pane.getBoundingClientRect().width);
   const view = heading.ownerDocument.defaultView as (Window & typeof globalThis) | null;
   if (watched || typeof view?.ResizeObserver !== "function") return;
   const observer = new view.ResizeObserver(() => {
-    if (!heading.isConnected) observer.disconnect();
-    else if (pane.getBoundingClientRect().width !== fittedPaneWidths.get(heading)) fitConversationHost(heading.ownerDocument);
+    if (!pane.isConnected) observer.disconnect();
+    else if (pane.getBoundingClientRect().width !== fittedPaneWidths.get(pane)) fitConversationHost(pane.ownerDocument);
   });
   observer.observe(pane);
 }
@@ -691,18 +691,21 @@ export function arrangeConversationShell(document: Document, model: Conversation
 }
 
 /**
- * Redraw everything in `current` except the way down to `kept`, whose place in
- * `next` is `slot`. `kept` never leaves the page, so the iframes, scroll and
- * focus inside it stay as they are. The elements above it are kept too; their
- * markup is the same in every shell with an open thread.
+ * Redraw everything in `current` except the elements in `kept` and the way down
+ * to them; each maps to the element holding its place in `next`. They never
+ * leave the page, so the iframes, scroll and focus inside them stay as they
+ * are. The elements above them are kept too; their markup is the same in every
+ * shell with an open thread.
  */
-export function redrawAround(current: ParentNode, next: ParentNode, kept: Element, slot: Element): void {
-  const path = [...current.children].find((child) => child.contains(kept))!;
-  const place = [...next.children].find((child) => child.contains(slot))!;
-  for (const node of [...current.childNodes]) if (node !== path) node.remove();
-  const nodes = [...next.childNodes], at = nodes.indexOf(place);
-  path.before(...nodes.slice(0, at)); path.after(...nodes.slice(at + 1));
-  if (path !== kept) redrawAround(path, place, kept, slot);
+export function redrawAround(current: ParentNode, next: ParentNode, kept: ReadonlyMap<Element, Element>): void {
+  const olds = [...kept.keys()], slots = [...kept.values()];
+  const staying = [...current.children].filter((child) => olds.some((old) => child.contains(old)));
+  for (const node of [...current.childNodes]) if (!staying.includes(node as Element)) node.remove();
+  for (const node of [...next.childNodes]) {
+    if (!slots.some((slot) => node.contains(slot))) { current.insertBefore(node, staying[0] ?? null); continue; }
+    const path = staying.shift()!;
+    if (!kept.has(path)) redrawAround(path, node as Element, kept);
+  }
 }
 
 /* ---- Phone keyboard (cas-edc9) --------------------------------------------

@@ -5184,8 +5184,13 @@ function render(captureDraft = true, stoppedSelection = false): void {
   // grid, the composer, the session's status and its own attention.
   const regions = selectedSession ? conversationRegions(selectedThreadKey, supervisor) : {};
   template.content.append(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, controls, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
-  if (preservedGrid && regions.grid) redrawAround(app, template.content, preservedGrid, regions.grid);
-  else app.replaceChildren(template.content);
+  const composerSlot = document.querySelector("#conversation-composer-slot");
+  if (preservedGrid && composerSlot && regions.grid && regions.composer) {
+    // The thread's own controls above the composer (the pinned question, Jump to
+    // latest, the unsent chip) stay too, with the focus a reader left on one.
+    redrawAround(app, template.content, new Map([[preservedGrid, regions.grid], [composerSlot, regions.composer.parentElement!]]));
+    composerSlot.querySelector(":scope > form.message")!.replaceWith(regions.composer);
+  } else app.replaceChildren(template.content);
   if (preservedList && selectedThreadKey) {
     const current = preservedList.querySelector('.conversation-row[aria-current="true"]');
     const next = preservedList.querySelector(`.conversation-row[data-thread-key="${CSS.escape(selectedThreadKey)}"]`);

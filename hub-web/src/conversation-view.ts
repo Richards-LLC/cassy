@@ -2074,7 +2074,10 @@ export class ConversationView {
       const rule = this.foldReplies.get(bubble.dataset.key!);
       if (!rule) continue;
       const body = bubble.querySelector(":scope > .reply-fold-content") ?? bubble;
-      const keepVisible = [...body.children].some(node => markdownKeepsVisible.has(node));
+      // Folding wraps the reply's nodes, which would reload a running page, so a
+      // reply that names an HTML file never folds, before its card is drawn or after.
+      const keepVisible = [...body.children].some(node => markdownKeepsVisible.has(node))
+        || [...bubble.querySelectorAll<HTMLElement>("[data-file-path]")].some(node => /\.html?$/i.test(node.dataset.filePath!) && !node.closest(".reply-markdown-document"));
       syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => {
         this.following = false;
         this.placePending = false;

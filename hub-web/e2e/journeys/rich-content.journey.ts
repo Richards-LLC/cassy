@@ -524,19 +524,20 @@ for (const variant of variants) {
     test(`HUB-J22 inline reply images · ${variant.name}`, journeyPart, async ({ page, journey }, testInfo) => {
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
       const png = readFileSync(new URL("../media/evidence.png", import.meta.url));
-      const shown = "cas-85bfb/after/desktop.png";
-      const local = `local-${Buffer.from(shown).toString("base64url")}`;
+      // An absolute path anywhere under the write roots, and one relative to the artifacts directory.
+      const shown = "/repo/qa/desktop.png", relative = "cas-85bfb/after/desktop.png";
+      const admitted = [`file-${Buffer.from(shown).toString("base64url")}`, `local-${Buffer.from(relative).toString("base64url")}`];
       const tickets: string[] = [];
-      // The machine re-proves each reference; here it admits the artifacts-directory screenshot only.
+      // The machine re-proves each reference; here it admits those two only.
       await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
         const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
         tickets.push(id);
-        return id === local ? route.fulfill({ json: { ticket: "fixture-local", expires_at: new Date(journeyNow() + 60_000).toISOString() } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+        return admitted.includes(id) ? route.fulfill({ json: { ticket: "fixture-local", expires_at: new Date(journeyNow() + 60_000).toISOString() } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
       });
       // cas-b8a0: the bytes wait for the test, so the loading state is observed before they arrive.
       let releaseBytes!: () => void;
       const bytesHeld = new Promise<void>(resolve => { releaseBytes = resolve; });
-      await page.route(`**/v1/sessions/${PELICAN}/artifacts/${local}/content?*`, async route => { await bytesHeld; await route.fulfill({ contentType: "image/png", body: png, headers: { "cache-control": "private, no-store" } }); });
+      for (const id of admitted) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${id}/content?*`, async route => { await bytesHeld; await route.fulfill({ contentType: "image/png", body: png, headers: { "cache-control": "private, no-store" } }); });
       await page.route("https://example.com/phone.svg", route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="390" height="844" fill="steelblue"/><circle cx="195" cy="120" r="60" fill="white"/></svg>' }));
       const log = page.getByRole("log");
       await journey.stage("A supervisor reply shows its screenshot inline and keeps refused images as text", async () => {
@@ -544,7 +545,7 @@ for (const variant of variants) {
         await conversationRow(page).click();
         await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
         await hub.socketOpen(PELICAN);
-        hub.supervisorSays(PELICAN, `Epic progress, ready for review.\n\n![Epic progress at desktop width](${shown})\n\n![Outside the artifacts directory](/etc/shadow.png)\n\n![Remote](http://example.com/x.png)\n\n![Phone screen](https://example.com/phone.svg)`);
+        hub.supervisorSays(PELICAN, `Epic progress, ready for review.\n\n![Epic progress at desktop width](${shown})\n\n![Outside the write roots](/etc/shadow.png)\n\n![Remote](http://example.com/x.png)\n\n![Phone screen](https://example.com/phone.svg)`);
         const image = log.getByRole("img", { name: "Epic progress at desktop width" });
         await expect(image).toBeVisible();
         await expect(log.getByRole("button", { name: "Epic progress at desktop width. Enlarge image" })).toHaveAttribute("data-state", "loading");
@@ -553,7 +554,7 @@ for (const variant of variants) {
         // cas-a16f: visible passes on the placeholder; the opener turns ready on the image's load event.
         await expect(log.getByRole("button", { name: "Epic progress at desktop width. Enlarge image" })).toHaveAttribute("data-state", "ready");
         expect(await image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-        await expect(log).toContainText("![Outside the artifacts directory](/etc/shadow.png)");
+        await expect(log).toContainText("![Outside the write roots](/etc/shadow.png)");
         await expect(log).toContainText("![Remote](http://example.com/x.png)");
         // An https image loads from its own address, never through the machine, in its own shape.
         const phone = log.getByRole("button", { name: "Phone screen. Enlarge image" });
@@ -597,7 +598,7 @@ for (const variant of variants) {
         const refused = ["![Gone one](/repo/a.png)", "![Gone two](/repo/b.png)", "![Gone three](/repo/c.png)"];
         for (const mixed of [false, true]) {
           const title = mixed ? "One picture available" : "All pictures refused";
-          const lines = mixed ? [refused[0]!, `![Remaining picture](${shown})`, refused[2]!] : refused;
+          const lines = mixed ? [refused[0]!, `![Remaining picture](${relative})`, refused[2]!] : refused;
           hub.supervisorSays(PELICAN, `${title}\n\n${lines.join("\n")}`);
           const reply = log.locator(".conversation-turn").filter({ hasText: title });
           const remaining = reply.getByRole("button", { name: "Remaining picture. Enlarge image" });

@@ -1,0 +1,9 @@
+# docs/qa/bug-families/reply-image-write-roots.yaml
+title: A lone reply image outside the artifacts directory showed as Markdown text
+statement: >-
+  The same absolute path under a project write root shows as a lone image, a
+  file card and a Before and After pair, before and after a reload. An escaping
+  symlink stays the reply's text.
+tasks: [cas-9564712d]
+invariants: [HUB-J22-REPLY-IMAGES, HUB-J22-REPLY-COMPARE]
+journeys: [HUB-J22]

@@ -920,7 +920,7 @@ fn merge_source_refs(repo: &Path, args: &[&str]) -> Result<Vec<String>, McpError
 }
 
 /// Requested origin refs must be read live, never from a stale tracking cache.
-fn requested_merge_source_tip(repo: &Path, branch: &str, origin_only: bool) -> Result<Option<String>, McpError> {
+pub(super) fn requested_merge_source_tip(repo: &Path, branch: &str, origin_only: bool) -> Result<Option<String>, McpError> {
     let git = crate::worktree::GitOperations::new(repo.to_path_buf());
     if !origin_only && let Some(tip) = git.resolve_commit(&format!("refs/heads/{branch}")) {
         return Ok(Some(tip));

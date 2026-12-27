@@ -393,6 +393,19 @@ pub struct TargetAdvance {
     pub rebuilt_candidate_sha: String,
 }
 
+/// The rejection an independent review recorded on the parked tip itself. Its
+/// dispatch has no merge candidate, so nothing else here would see it.
+pub(crate) fn independent_rejection(root: &Path, task: &Task, dispatch: &VerificationDispatch) -> Result<Option<String>, String> {
+    let anchor = task.deliverables.factory_branch_anchor.as_deref();
+    if dispatch.state != cas_types::VerificationDispatchState::Resolved
+        || dispatch.repository.as_ref().is_none_or(|proof| Some(proof.head_commit.as_str()) != anchor)
+    {
+        return Ok(None);
+    }
+    Ok(cas_store::get_verification_for_dispatch(root, &dispatch.id).map_err(|e| e.to_string())?
+        .filter(|verdict| verdict.is_rejected()).map(|verdict| verdict.id))
+}
+
 pub mod carryover;
 pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
@@ -2376,6 +2389,14 @@ impl CasCore {
             .and_then(|gate| gate.retire_stale(&self.cas_root))
             .map_err(|message| fail(crate::gates::tag("G-68", message)))?;
         let latest = cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id).map_err(fail)?;
+        if let Some(dispatch) = latest.as_ref()
+            && let Some(verdict) = independent_rejection(&self.cas_root, &current, dispatch).map_err(fail)?
+        {
+            return Err(fail(format!(
+                "INDEPENDENT_REVIEW_REJECTED: {verdict} rejected this delivery; return it with {}task action=request_changes id={}",
+                crate::tools::core::guidance::caller_prefix(), task.id,
+            )));
+        }
         // A prior dispatch already rules out both delivery-specific exemptions.
         // Otherwise refresh once, before a skip can return from this function.
         let mut target_refresh = prefetched_target.cloned();

@@ -192,7 +192,7 @@ it("puts a theme's scene behind the panels, and any other look, Revert included,
   const channels = stubSceneChannels();
   const dusk = applied("dusk", "#222222", LATE);
   const scene = "<!doctype html><title>dusk</title>";
-  Object.assign((dusk.choice as { custom: SolvedTheme }).custom, { scene, scene_assets: { mesh: { id: "1234567890abcdef", media_type: "application/octet-stream", bytes: 6 } } });
+  Object.assign((dusk.choice as { custom: SolvedTheme }).custom, { scene, scene_assets: { mesh: { id: "1234567890abcdef", media_type: "application/octet-stream", bytes: 14 } } });
   expect(parseThemeState(hubState(1, dusk))?.current?.choice).toMatchObject({ custom: { scene, hasSceneAssets: true } });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   const { host, calls } = fakeHost({ a: hubState(1, dusk) });

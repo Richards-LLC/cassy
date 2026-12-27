@@ -6,6 +6,7 @@ use super::*;
 #[tokio::test]
 async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::Digest;
     use crate::theme::capture::{Served, Shots, SpecimenServer, scene_bytes};
     use crate::theme::ops::{SetRequest, Themes};
     use crate::theme::store::{Author, Intent, RevertTo, ThemeChoice, ThemeStore};
@@ -13,7 +14,7 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     let project = f.cas_dir.parent().unwrap();
     let source = "<!doctype html><title>scene</title><script>window.ready = window.sceneAssets['mesh.bin'].bytes[1]</script>";
     let texture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQWXkGAAJeAYoQeoHSAAAAAElFTkSuQmCC";
-    let mesh = b"\0\x2a\xff</script>";
+    let mesh = b"\x89GEO\x0c\0\0\0\0\x2a\xff</script>";
     for (file, bytes) in [("reef.html", source.as_bytes()), ("tex.png", &STANDARD.decode(texture).unwrap()), ("buffer.bin", mesh)] {
         std::fs::write(project.join(file), bytes).unwrap();
     }
@@ -98,8 +99,14 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
 
     // Replacements of exactly the same size and missing content both fail
     // closed. Revert reuses the checked copy even after source deletion.
-    let kept = store.dir().join("assets").join(&preview.theme.scene_assets["mesh.bin"].id);
-    std::fs::write(&kept, vec![0; mesh.len()]).unwrap();
+    let asset = &preview.theme.scene_assets["mesh.bin"];
+    assert_eq!(asset.bytes, mesh.len());
+    assert_eq!(asset.id, &format!("{:x}", sha2::Sha256::digest(mesh))[..16]);
+    let kept = store.dir().join("assets").join(&asset.id);
+    assert_eq!(std::fs::read(&kept).unwrap(), mesh);
+    let mut changed = *mesh;
+    changed[9] = 0;
+    std::fs::write(&kept, changed).unwrap();
     assert_eq!(get(scene_url.clone()).await.unwrap().status(), StatusCode::NOT_FOUND);
     assert!(themes.set(Author::operator(), request(), chrono::Utc::now()).is_err());
     std::fs::remove_file(&kept).unwrap();

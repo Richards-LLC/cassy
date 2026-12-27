@@ -132,7 +132,16 @@ For a scene on disk, add these fields to your theme spec with your own paths.
 }
 ```
 
-Preview copies the files. Preview again after editing them. In both preview and Commander, your first script can read each verified file by name from `window.sceneAssets`. Its `bytes` are a `Uint8Array`. In an async function, decode the image in memory and read the geometry directly.
+Write each `.bin` geometry file with an eight-byte header. Start with hex `89 47 45 4F`, then write the nonzero payload length as an unsigned 32-bit little-endian integer, then exactly that many bytes. The header counts toward 16 MiB. For example, to package six unsigned coordinates in Python, run this in the models directory.
+
+```python
+from pathlib import Path
+
+payload = bytes([32, 32, 96, 32, 32, 96])
+Path("fins.bin").write_bytes(b"\x89GEO" + len(payload).to_bytes(4, "little") + payload)
+```
+
+Preview copies the files. Preview again after editing them. In both preview and Commander, your first script can read each verified file by name from `window.sceneAssets`. Its `bytes` are a `Uint8Array`. For `.bin`, the array holds just the payload, so `mesh[0]` below is the first coordinate. In an async function, decode the image in memory and read the geometry directly.
 
 ```js
 const { bytes, mediaType } = window.sceneAssets["reef.png"];

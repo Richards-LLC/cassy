@@ -722,7 +722,7 @@ pub fn vocabulary() -> Value {
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
             "scene": format!("optional, one offline HTML document of up to 100,000 bytes locally. To save to the team library, keep the scene at or below {} KiB including inline assets and the whole JSON spec at or below {} KiB. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
             "scene_file": "An absolute path to a UTF-8 .html or .htm file within the project's write roots. Use instead of scene with the same size limit.",
-            "scene_assets": "For scene or scene_file, map up to 32 flat names (1–64 ASCII letters, digits, dots, underscores or dashes, no ..) to absolute paths in the project's write roots. Still PNG, JPEG, WebP, AVIF, KTX2, GLB, JSON, binary geometry (.bin) and WOFF2 files can total 16 MiB. These bundles stay local. Before your first script runs, window.sceneAssets[name] holds {mediaType, bytes} with bytes as a Uint8Array.",
+            "scene_assets": "For scene or scene_file, map up to 32 flat names (1–64 ASCII letters, digits, dots, underscores or dashes, no ..) to absolute paths in the project's write roots. Still PNG, JPEG, WebP, AVIF, KTX2, GLB, JSON, binary geometry (.bin) and WOFF2 files can total 16 MiB including headers. Start each .bin with hex 89 47 45 4F followed by the nonzero payload length as a little-endian u32 and exactly that many geometry bytes. These bundles stay local. Before your first script runs, window.sceneAssets[name] holds {mediaType, bytes} with bytes as a Uint8Array. For .bin the array contains only the payload.",
             "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB, or {light: path, dark: path} for a different still in each scheme; it needs css, which shows the right one as var(--theme-background-image)",
         },
         "surface": surface::vocabulary(),
@@ -856,6 +856,11 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn geometry_file(payload: &[u8]) -> Vec<u8> {
+        [b"\x89GEO".as_slice(), &(payload.len() as u32).to_le_bytes(), payload].concat()
+    }
+
+    #[cfg(unix)]
     #[test]
     fn scene_preview_refuses_unsafe_files_before_capture() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -882,12 +887,13 @@ mod tests {
             refuse(file(&html));
         }
         std::fs::write(&html, "<canvas>").unwrap();
-        std::fs::write(&bin, [0, 1]).unwrap();
+        let triangle = geometry_file(&[32, 32, 96, 32, 32, 96]);
+        std::fs::write(&bin, &triangle).unwrap();
         refuse(json!({"scene": "inline", "scene_file": html}));
         refuse(json!({"scene_assets": {"mesh": bin}}));
         refuse(file(&project.join("../project/scene.html")));
         let outside = env.home().join("outside.bin");
-        std::fs::write(&outside, [0, 1]).unwrap();
+        std::fs::write(&outside, &triangle).unwrap();
         let alias = project.join("alias.bin");
         std::os::unix::fs::symlink(&outside, &alias).unwrap();
         refuse(asset("mesh", &alias));
@@ -897,8 +903,22 @@ mod tests {
         let many: serde_json::Map<_, _> = (0..33).map(|i| (i.to_string(), json!(bin))).collect();
         refuse(json!({"scene": "<canvas>", "scene_assets": many}));
         let big = project.join("big.bin");
-        std::fs::File::create(&big).unwrap().set_len(16 * 1024 * 1024).unwrap();
-        refuse(json!({"scene": "<canvas>", "scene_assets": {"a": bin, "b": big}}));
+        let both = json!({"scene": "<canvas>", "scene_assets": {"a": bin, "b": big}});
+        let remaining = 16 * 1024 * 1024 - triangle.len() - 8;
+        std::fs::write(&big, geometry_file(&vec![0; remaining])).unwrap();
+        let exact = themes.preview_with(input(&both), at(0), |_, _| Ok(shots(vec![]))).unwrap();
+        let mut transferred = 0;
+        crate::theme::assets::verified(themes.store.dir(), &exact.theme, |name, mime, bytes| {
+            assert_eq!(mime, "application/octet-stream");
+            assert_eq!(bytes.len(), exact.theme.scene_assets[name].bytes);
+            if name == "a" {
+                assert_eq!(bytes, triangle);
+            }
+            transferred += bytes.len();
+        }).unwrap();
+        assert_eq!(transferred, 16 * 1024 * 1024);
+        std::fs::write(&big, geometry_file(&vec![0; remaining + 1])).unwrap();
+        refuse(both);
         for (name, bytes) in [
             ("bad.png", b"<script>".as_slice()),
             ("motion.png", b"\x89PNG\r\n\x1a\n\0\0\0\0acTL\0\0\0\0\0\0\0\0IDAT"),
@@ -906,8 +926,15 @@ mod tests {
             ("motion.avif", b"\0\0\0\x14ftypavif\0\0\0\0avis"),
             ("movie.avif", b"\0\0\0\x10ftypavif\0\0\0\0\0\0\0\x08moov"),
             ("motion.bin", b"GIF89a\0"),
-            ("script.bin", b"alert(1)"),
+            ("raw.bin", &triangle[8..]),
+            ("script.bin", b";alert(1)"),
+            ("page.bin", b"<html><body>reef</body></html>"),
             ("style.bin", b"body { color: red }"),
+            ("magic.bin", b"\x89GE0\x01\0\0\0x"),
+            ("header.bin", b"\x89GEO\x01\0\0"),
+            ("empty.bin", b"\x89GEO\0\0\0\0"),
+            ("short.bin", b"\x89GEO\x02\0\0\0x"),
+            ("trailing.bin", b"\x89GEO\x01\0\0\0xy"),
             ("script.svg", b"<svg><script>alert(1)</script></svg>"),
             ("style.css", b"p{color:red}"),
             ("script.js", b"alert(1)"),
@@ -920,15 +947,17 @@ mod tests {
         }
         for text in ["\u{feff}<!doctype html><title>reef</title>", "alert(1)", "a{color:red}"] {
             for encode in [u16::to_le_bytes, u16::to_be_bytes] {
-                std::fs::write(&bin, text.encode_utf16().flat_map(encode).collect::<Vec<_>>()).unwrap();
-                refuse(asset("mesh", &bin));
+                let encoded = project.join("utf16.bin");
+                std::fs::write(&encoded, text.encode_utf16().flat_map(encode).collect::<Vec<_>>()).unwrap();
+                refuse(asset("mesh", &encoded));
             }
         }
 
         let mut files = json!({});
         for (name, bytes) in [
             ("sun.jpg", b"\xff\xd8\xff\xe0".as_slice()),
-            ("triangle.bin", &[32, 32, 96, 32, 32, 96]),
+            ("triangle.bin", &triangle),
+            ("arbitrary.bin", &geometry_file(b";alert(1)")),
             ("sea.webp", b"RIFF\x0e\0\0\0WEBPVP8L\x02\0\0\0ab"),
             ("sky.avif", b"\0\0\0\x14ftypmif1\0\0\0\0avif"),
             ("reef.ktx2", b"\xabKTX 20\xbb\r\n\x1a\n"),
@@ -942,7 +971,7 @@ mod tests {
         }
         let spec = input(&json!({"scene": "<canvas>", "scene_assets": files}));
         let preview = themes.preview_with(spec, at(0), |_, _| Ok(shots(vec![]))).unwrap();
-        assert_eq!(preview.theme.scene_assets.len(), 8);
+        assert_eq!(preview.theme.scene_assets.len(), 9);
         assert_eq!(preview.theme.scene_assets["fin.glb"].media_type, "model/gltf-binary");
 
         // The same valid paths are never meaningful in a library entry.
@@ -966,14 +995,15 @@ mod tests {
         let mut spec = forest();
         spec["scene"] = json!("<canvas>");
         spec["scene_assets"] = json!({"mesh": path});
-        std::fs::write(&path, [0, 1]).unwrap();
+        let mesh = geometry_file(&[0, 1]);
+        std::fs::write(&path, &mesh).unwrap();
         let seen = themes.preview_with(spec.clone(), at(0), |_, _| Ok(shots(vec![]))).unwrap();
         let folder = themes.store.dir().join("assets");
         let shared = folder.join(&seen.theme.scene_assets["mesh"].id);
         let other = project.join("other.bin");
         spec["scene_assets"]["extra"] = json!(other);
         for i in [2, 3] {
-            std::fs::write(&other, [0, i]).unwrap();
+            std::fs::write(&other, geometry_file(&[0, i])).unwrap();
             let failure = themes.preview_with(spec.clone(), at(i.into()), |previews, choice| {
                 if i == 2 {
                     let mut pair = seen.report.pairs[0].clone();
@@ -986,7 +1016,7 @@ mod tests {
             }).unwrap_err();
             assert_eq!(failure.code, if i == 2 { RefusalCode::RenderUnreadable } else { RefusalCode::HubStateUnwritable });
             assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
-            assert_eq!(std::fs::read(&shared).unwrap(), [0, 1]);
+            assert_eq!(std::fs::read(&shared).unwrap(), mesh);
         }
     }
 

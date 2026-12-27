@@ -15,6 +15,7 @@ use crate::artifacts::paths::{open_beneath, open_project_file};
 
 const MAX_ASSETS: usize = 32;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
+const GEOMETRY: &str = "application/octet-stream";
 pub(super) type Bundle = BTreeMap<String, (SceneAsset, Vec<u8>)>;
 
 fn refused(reason: impl Into<String>) -> Refusal {
@@ -66,7 +67,7 @@ fn mime(ext: &str) -> Option<&'static str> {
         "glb" => "model/gltf-binary",
         "woff2" => "font/woff2",
         "json" => "application/json",
-        "bin" => "application/octet-stream",
+        "bin" => GEOMETRY,
         _ => return None,
     })
 }
@@ -124,37 +125,6 @@ fn still_avif(bytes: &[u8]) -> bool {
     still && boxes.is_empty()
 }
 
-// Geometry has no magic. A whole triangle of byte coordinates can be
-// printable. Reject recognizable containers and source signatures.
-fn geometry(bytes: &[u8]) -> bool {
-    use std::sync::LazyLock;
-    if [b"\x89PNG".as_slice(), b"\xff\xd8\xff", b"RIFF", b"GIF8", b"glTF", b"wOF2", b"\xabKTX"]
-        .iter().any(|magic| bytes.starts_with(magic)) || bytes.get(4..8) == Some(b"ftyp")
-    {
-        return false;
-    }
-
-    // Markup, stylesheet and script signatures use ASCII punctuation. Ignore
-    // zero padding in either byte order, including BOM-less UTF-16 and UTF-32.
-    let body = match bytes {
-        [0xef, 0xbb, 0xbf, rest @ ..] | [0xff, 0xfe, rest @ ..] | [0xfe, 0xff, rest @ ..]
-        | [0, 0, 0xfe, 0xff, rest @ ..] => rest,
-        _ => bytes,
-    };
-    let prefix: Vec<u8> = body.iter().copied().filter(|&b| b != 0)
-        .skip_while(u8::is_ascii_whitespace)
-        .take_while(|c| !c.is_ascii_control() || c.is_ascii_whitespace())
-        .take(4096).collect();
-    static SOURCE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(r#"(?ix-u)^(
-            <[a-z!?/][^>]*> | @[a-z]+[\s(;] | [^{;]+\{[^}]*[:}]
-          | // | /\* | ["']use\s+strict["'] | (?:async|class|const|export|function|import|let|new|throw|var|void)\s
-          | [a-z_$][\w.$]*\s*[=(\[] | [!(]\s*(?:function|\() | \([^)]*\)\s*=>
-        )"#).expect("source signatures")
-    });
-    !SOURCE.is_match(&prefix)
-}
-
 fn valid(kind: &str, bytes: &[u8]) -> bool {
     match kind {
         "image/png" | "image/jpeg" => css::still_image(bytes) == Ok(kind),
@@ -168,7 +138,8 @@ fn valid(kind: &str, bytes: &[u8]) -> bool {
         "application/json" => std::str::from_utf8(bytes).is_ok_and(|text| {
             serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
         }),
-        "application/octet-stream" => geometry(bytes),
+        GEOMETRY => bytes.len() > 8 && bytes.starts_with(b"\x89GEO")
+            && u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize == bytes.len() - 8,
         _ => false,
     }
 }
@@ -209,6 +180,9 @@ pub(super) fn read(spec: &mut ThemeSpec, project: Option<&Path>) -> Result<Bundl
             .ok_or_else(|| refused("Scene assets must be nonempty regular files totaling at most 16 MiB."))?;
         // The name is a lookup key. The real target supplies the extension.
         if !valid(kind, &bytes) {
+            if kind == GEOMETRY {
+                return Err(refused(format!("For {name}, start the .bin file with hex 89 47 45 4F, then the nonzero payload length as a little-endian u32, then exactly that many bytes.")));
+            }
             return Err(unsupported());
         }
         remaining -= bytes.len();
@@ -282,7 +256,8 @@ pub(super) fn document(dir: &Path, theme: &SolvedTheme) -> Result<Option<String>
 const table = document.currentScript.previousElementSibling;
 const assets = window.sceneAssets = Object.create(null);
 for (const [name, mediaType, data] of JSON.parse(table.textContent)) {
-    const raw = atob(data), bytes = new Uint8Array(raw.length);
+    const raw = atob(data).slice(mediaType === "application/octet-stream" ? 8 : 0);
+    const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     assets[name] = { mediaType, bytes };
 }

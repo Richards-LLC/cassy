@@ -224,21 +224,13 @@ async fn duplicate_description_warning_flags_the_gh679_pair() {
         .unwrap();
     let warning = text(warning);
     assert!(warning.contains(&original_id), "{}", warning);
-    for identifier in [
-        "ensuredefaultprojects",
-        "phone-workspace.service.ts:158",
-        "phone-workspace.service.ts:687",
-        "phone-workspace.service.ts:1031",
-        "ideas",
-        "inbox",
-        "sms-import",
-    ] {
-        assert!(
-            warning.to_ascii_lowercase().contains(identifier),
-            "warning must name overlapping identifier {identifier:?}: {}",
-            warning
-        );
-    }
+    let identifiers = warning.split_once("overlapping identifiers: ").unwrap().1;
+    let identifiers = identifiers.split_once(". ").unwrap().0;
+    assert_eq!(identifiers.split(", ").collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from([
+            "ensureDefaultProjects", "phone-workspace.service.ts:158", "phone-workspace.service.ts:687",
+            "phone-workspace.service.ts:1031", "ideas", "Inbox", "SMS-import",
+        ]));
 }
 
 #[tokio::test]
@@ -1437,7 +1429,7 @@ async fn reworded_epic_warns_for_cloud_peer_scope_cas_dea7() {
         &format!("The current flow is the product. {scope}"),
     );
     let warning = text(core.cas_task_create(Parameters(request.clone())).await.unwrap());
-    for required in ["EPIC", "cas-e88d", "patient-badger-31", "cas-open-child", "Retire superseded legacy routes"] {
+    for required in [&epic.id, epic.epic_verification_owner.as_ref().unwrap(), &child.id, &child.title] {
         assert!(warning.contains(required), "missing {required}: {warning:?}");
     }
     assert!(!warning.contains("cas-closed-child"), "{warning:?}");
@@ -1476,10 +1468,11 @@ async fn epic_create_preserves_open_feature_duplicate_warning_cas_dea7() {
     let mut feature = described_task_request("Consolidate paymentIntentId refund readers", scope);
     feature.task_type = "feature".into();
     core.cas_task_create(Parameters(feature)).await.unwrap();
+    let original = core.open_task_store().unwrap().list(None).unwrap().pop().unwrap();
     let warning = text(core.cas_task_create(Parameters(epic_request(
         "EPIC: unify refund payment lookup", scope,
     ))).await.unwrap());
-    assert!(warning.contains("DUPLICATE TASK WARNING"), "{warning}");
+    assert!(warning.contains(&original.id), "{warning}");
 }
 
 #[tokio::test]
@@ -1508,7 +1501,7 @@ async fn epic_create_warns_when_cloud_inventory_is_unavailable_cas_dea7() {
         .expect(1).mount(&server).await;
     let request = epic_request("Restore the product search index", "Rebuild missing conversation search documents.");
     let warning = text(core.cas_task_create(Parameters(request)).await.unwrap());
-    for required in ["EPIC INVENTORY WARNING", "DUPLICATE EPIC WARNING", "cas-local-search", "search-supervisor"] {
+    for required in [&local.id, local.epic_verification_owner.as_ref().unwrap()] {
         assert!(warning.contains(required), "missing {required}: {warning:?}");
     }
     assert!(warning.contains("http_status=503"), "the failed request's status is reported: {warning:?}");

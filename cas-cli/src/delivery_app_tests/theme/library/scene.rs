@@ -199,6 +199,7 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         let now = chrono::Utc::now();
         let looked = |_: &Path, _: &ThemeChoice| Ok(Shots { captures: vec![], unreadable: vec![] });
         let preview = source.preview_with(spec, now, looked).unwrap();
+        let original = scene_bytes(&hub.join("theme/previews"), &preview.theme).unwrap().unwrap();
         std::fs::remove_file(&rock).unwrap();
         let save =
             || library.save(source.library_spec(Some(&preview.preview_id)).unwrap(), Some("Backup"), None, "source");
@@ -219,12 +220,10 @@ async fn scene_and_both_plates_require_verified_team_files_before_local_preview_
         let import = || {
             target.preview_library_with_for_test(&library, get(), now, |dir, choice| {
                 assert_eq!(*choice, ThemeChoice::Custom(preview.theme.clone()));
-                // All files must be present and verified before capture. Only
-                // the scene document strips the geometry frame.
-                let document = String::from_utf8(scene_bytes(dir, &preview.theme)?.unwrap()).unwrap();
-                let base64 = base64::engine::general_purpose::STANDARD;
-                assert!(document.contains(&base64.encode(&geometry[8..])));
-                assert!(!document.contains(&base64.encode(geometry)));
+                // All files must already be present. Compare the whole
+                // document the browser receives, including its asset table.
+                let document = scene_bytes(dir, &preview.theme)?.unwrap();
+                assert_eq!(document.as_slice(), original.as_slice());
                 looked(dir, choice)
             })
         };
